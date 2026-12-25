@@ -225,11 +225,17 @@ def _raster(result, asked, isolation, account, owners) -> tuple:
     one_file = _is_a_geotiff(file["path"])
     if one_file:
         account, owners = None, []
-    key = stores.key_of(
-        "raster", file["path"], file["size"], file["mtimeNs"], asked.part,
-        None if one_file else [account, sorted(owners)],
-    )
-    return key, _record(source, account, owners, raster=file, one_file=one_file, credit=answer.get("credit")), source
+    key = _raster_key(file, asked.part, None if one_file else [account, sorted(owners)])
+    return key, _record(
+        source, account, owners, raster=file, part=asked.part, one_file=one_file, credit=answer.get("credit"),
+    ), source
+
+
+def _raster_key(file, part, opens_as=None) -> str:
+    """The key of a raster: its *file*, ``{path, size, mtimeNs}``, the *part* of
+    its output it is, and the account that opens it, for one that is not the same
+    to every account."""
+    return stores.key_of("raster", file["path"], file["size"], file["mtimeNs"], part, opens_as)
 
 
 def _file_opened(result, named, isolation) -> dict:
@@ -328,16 +334,18 @@ def _index(dataset_id, path) -> dict:
         )) from None
 
 
-def _record(source, account, owners, *, raster=None, one_file=False, credit=None) -> dict:
+def _record(source, account, owners, *, raster=None, part=None, one_file=False, credit=None) -> dict:
     """The record of *source*, just opened: the *raster*'s file, when it is one,
-    and whether it is a raster of that *one_file* alone; the account its reads
-    are made for, None for no account's; and what its opening answers."""
+    with the *part* of its output it is, and whether it is a raster of that
+    *one_file* alone; the account its reads are made for, None for no account's;
+    and what its opening answers."""
     needs = sources.needs_levels(source["width"], source["height"], source["own"])
     if source["built"] or (source["range"] is None and not needs):
         raise sources.NotASource("levels made as it opened" if source["built"] else "colors with no range")
     credit = "".join(filter(str.isprintable, " ".join(credit.split()))) if isinstance(credit, str) else ""
     return {
-        "raster": raster, "oneFile": one_file, "account": account, "owners": list(owners), "needsLevels": needs,
+        "raster": raster, "part": part, "oneFile": one_file,
+        "account": account, "owners": list(owners), "needsLevels": needs,
         "bounds": source["bounds"], "degrees": source["degrees"], "maxZoom": map_tiles.deepest_zoom(source["cell"]),
         "credit": credit[:MOST_CREDIT_CHARS] or None,
     }
@@ -416,6 +424,34 @@ def _make_levels(store, key, record) -> None:
         f"prepared a source of {source['width']:,} by {source['height']:,} cells in "
         f"{time.monotonic() - started:.1f} s, with {size / 1024 ** 2:,.0f} MB of levels"
     )
+
+
+def prepare_copies(rasters) -> None:
+    """Have the copies just made of rasters ready for a map when the rasters
+    are, *rasters* being ``(from, to)``, the paths of each (``results.copy``): a
+    source of the copy's own file, with the levels made for the other's, so
+    either goes without the other. Its tiles are read as they are asked for. A
+    copy left out is prepared at its first map, as any raster is."""
+    copies, store, last = {os.path.realpath(source): copy for source, copy in rasters}, the_store(), None
+    for key in store.keys() if copies else ():
+        try:
+            record = store.record(key)
+            if record is None or record["raster"] is None or not (record["oneFile"] and record["needsLevels"]):
+                continue
+            copy, source = copies.get(os.path.realpath(record["raster"]["path"])), store.source(key)
+            if copy is None or source is None or not store.is_ready(key, record) or _changed(record["raster"]):
+                continue
+            found, part = os.stat(copy), record.get("part")
+            file = {"path": copy, "size": found.st_size, "mtimeNs": found.st_mtime_ns}
+            store.keep(
+                _raster_key(file, part), {**record, "raster": file, "part": part}, source,
+                levels=store.at(key, stores.OVERVIEWS),
+            )
+            last = _raster_key(file, part)
+        except OSError as exc:
+            _log(f"a copied raster was not prepared as the one it was made from: {exc.strerror}")
+    if last is not None:
+        store.keep_within(stores.most_bytes(), serving=last)
 
 
 def _inputs(store, key, record, *, levels=False) -> tuple:

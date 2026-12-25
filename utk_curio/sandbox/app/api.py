@@ -1075,8 +1075,10 @@ def artifact_sessions_copy():
     a kept session of an account's (``util/results.copy``). Answers ``copied``,
     what was kept of each by its ``to``, ``{"ids", "bytes"}``, and ``failed``,
     why nothing was of any other: one copy that cannot be made is in no
-    other's way."""
+    other's way. A raster ready for a map has its copy ready too
+    (``map_tiles.prepare_copies``)."""
     from utk_curio.common.kept_sessions import account_of
+    from utk_curio.sandbox.app import map_tiles
     from utk_curio.sandbox.util import results
 
     body = request.get_json(silent=True)
@@ -1088,10 +1090,11 @@ def artifact_sessions_copy():
         and account_of(copy.get('to')) is not None for copy in copies
     ):
         abort(400, "copies must list outputs, the session they are read under and the account's session they go to")
-    copied, failed = {}, {}
+    copied, failed, rasters = {}, {}, []
     for copy in copies:
         try:
-            copied[copy['to']], _rasters = results.copy(copy['ids'], copy['session'], copy['to'])
+            copied[copy['to']], held = results.copy(copy['ids'], copy['session'], copy['to'])
+            rasters += held
         except KeyError:
             failed[copy['to']] = 'it is gone'
         except OSError as unwritten:
@@ -1099,6 +1102,7 @@ def artifact_sessions_copy():
         except Exception as error:  # noqa: BLE001 - the others are copied all the same
             print(f"[sandbox /artifact-sessions/copy] {type(error).__name__}: {error}", file=sys.__stderr__, flush=True)
             failed[copy['to']] = 'it could not be read'
+    map_tiles.prepare_copies(rasters)
     return jsonify({'copied': copied, 'failed': failed})
 
 
