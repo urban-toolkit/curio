@@ -1202,7 +1202,8 @@ def test_a_copy_names_the_package_that_ships_the_function_her_package_has_from_a
     draft = _draft(client, flow, "bob", "helpers")
     draft["sources"]["depth"]["code"] = "from scout_rasters import raster_algebra\nreturn 1\n"
     built, _ = install_draft(_key(flow.people.bob), draft, replace=False)
-    assert dict(built.manifest.package_deps) == {RASTERIZATION_DIR: "*"}
+    named = dict(built.manifest.package_deps)
+    assert named == {RASTERIZATION_DIR: "*"}
     assert draft["ownersModules"] == {
         "flood_helpers": {"package": TOOLS_DIR, "name": "Flood tools"},
         "scout_rasters": {"package": RASTERIZATION_DIR, "name": "Rasterization"},
