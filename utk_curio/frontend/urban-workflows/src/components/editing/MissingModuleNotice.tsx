@@ -131,14 +131,19 @@ function openCatalogPage(path: string): void {
 /**
  * Why a node of a package only the dataflow's owner has shows no stored
  * result to someone who has only the dataflow's link, and how they get the
- * package.
+ * package. Its words are in the page's font, in a node's output too, where
+ * the rest is code (`data-curio-words`, which test_one_font_e2e.py reads).
  */
 export function NeededPackage({ notice }: { notice: Notice }) {
   if (!notice.package) return null;
   const { name, kind } = notice.package;
   const catalog = packageCatalog(kind);
   return (
-    <div style={WRAP} data-curio-missing-module={notice.module}>
+    <div
+      style={{ ...WRAP, fontFamily: "var(--curio-font-family)" }}
+      data-curio-missing-module={notice.module}
+      data-curio-words="true"
+    >
       <span>
         {notice.why === "no-result"
           ? "This node has no stored result."

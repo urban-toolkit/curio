@@ -658,8 +658,14 @@ function CodeEditor({
                     ...((output.code === "error" || output.code === NOT_RUN) && !inCell && !dashboardOn
                         ? { marginBottom: "28px" }
                         : {}),
-                    // In a notebook cell the output takes its own height.
+                    // In a notebook cell the output takes its own height. On
+                    // the canvas the one of a node that needs a package does
+                    // too, up to 60% of the node's body, and the code gives
+                    // it up: how to get the package comes last in its words.
                     ...(inCell ? { flex: "none", maxHeight: `${NOTEBOOK_OUTPUT_MAX}px`, padding: "6px 8px 0" } : {}),
+                    ...(output.code === NEEDS_PACKAGE && !inCell && !dashboardOn
+                        ? { flex: "0 1 auto", maxHeight: "60%" }
+                        : {}),
                     fontSize: "11px",
                     fontFamily: "var(--curio-font-mono)",
                     whiteSpace: "pre-wrap",

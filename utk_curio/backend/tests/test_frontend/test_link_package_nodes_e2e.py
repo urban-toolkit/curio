@@ -19,6 +19,9 @@ server's. Bob's Run All, with nothing changed, shows the stored result of each
 node and asks the sandbox for nothing; and once a Shift+click loaded the wells
 again, Depth still shows its stored result. Nothing here draws a map.
 
+Whatever Depth says of the package it needs shows whole in a node of the usual
+size, with the button to a catalog that has it, and in the page's font.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_link_package_nodes_e2e.py -v
@@ -34,6 +37,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .test_agent_view_select_e2e import Dataflow
+from .test_one_font_e2e import _check_surface, _DrawnFonts, _fonts_settled
 from .test_package_roundtrip_e2e import uninstall_packages  # noqa: F401 - a fixture of these tests
 from .test_run_all_reuse_e2e import REUSED, _run_this_node, _wait_for_output
 from .test_saved_package_nodes_e2e import PLAY, _edge, _node, _package_id, _spec
@@ -42,6 +46,8 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     SandboxRuns,
     api_json,
+    end_routes,
+    frame_nodes,
     node_locator,
     play_node,
     read_node_output_text,
@@ -255,3 +261,70 @@ def test_someone_with_only_the_link_gets_the_stored_results_below_a_loader_the_p
     shown = read_node_output_text(bob, DEPTH)
     assert REUSED in shown and made[DEPTH] in shown, f"below wells loaded again as they were, Depth shows {shown!r}"
     assert runs.stop() == [LOADER], "Run this node on Depth computed a node"
+
+
+#: What Depth may need, and how Bob gets it: the kind of the package, its name,
+#: where it is to be had (``missingModule``), and words only that case says.
+CASES = [
+    ("node", "Flood tools", "owner", "export the package for you to import"),
+    ("model", "SAM 3", "owner", "export the model for you to import"),
+    ("node", "Flood tools", "guest", "every guest shares one account"),
+    ("node", "Flood tools", "catalog", "Add it on the Node Catalog page"),
+    ("model", "SAM 3", "catalog", "Add it on the Model Catalog page"),
+]
+#: A node's output box: how tall its content is, how much of it shows, and
+#: whether the box ends inside the node.
+_OUTPUT_BOX_JS = """(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const box = node.querySelector("[data-curio-node-output]");
+    return {
+        needs: box.scrollHeight, shows: box.clientHeight,
+        inside: box.getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom + 1,
+    };
+}"""
+
+
+def test_a_node_of_the_usual_size_shows_all_it_says_of_its_package_in_the_pages_font(flow):
+    """The server's answers are made up here, one to a case: the words, and how
+    they show, are the page's."""
+    bob = flow.person(flow.editor, "Bob")
+    flow.open(bob, "watcher", NODES)
+    answers = {
+        node_id: {"stdout": [], "stderr": "", "output": {"path": f"1789193389280_{node_id}", "dataType": "float"}}
+        for node_id in (RAIN, DEPTH)
+    }
+
+    def answer(route) -> None:
+        node_id = json.loads(route.request.post_data or "{}").get("nodeId")
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(answers[node_id]))
+
+    bob.route("**/processPythonCode", answer)
+    drawn = _DrawnFonts(bob)
+    failures: list[str] = []
+    try:
+        # A result first, which stays above the words, as after a run that worked.
+        _run_this_node(bob, DEPTH)
+        frame_nodes(bob, [DEPTH])
+        _fonts_settled(bob)
+        words = node_locator(bob, DEPTH).locator("[data-curio-missing-module]")
+        for kind, name, whose, says in CASES:
+            answers[DEPTH] = {
+                "stdout": [], "stderr": "", "output": {"path": "", "dataType": ""},
+                "missingModule": {
+                    "module": "", "distribution": None, "installable": False, "reason": "package-needed", "detail": None,
+                    "package": {"id": _package_id(FLOOD_TOOLS), "kind": kind, "name": name},
+                    "why": "changed", "from": whose,
+                },
+            }
+            play_node(bob, DEPTH)
+            expect(words).to_contain_text(says, timeout=30000)
+            expect(words.get_by_role("button")).to_have_count(1 if whose == "catalog" else 0)
+            case = f"what Depth says of {name}, from the {whose}"
+            box = bob.evaluate(_OUTPUT_BOX_JS, DEPTH)
+            if box["needs"] > box["shows"] + 1 or not box["inside"]:
+                failures.append(f"{case}: it is cut, {box}")
+            _check_surface(bob, drawn, case, f'.react-flow__node[data-id="{DEPTH}"] [data-curio-node-output]', failures)
+    finally:
+        drawn.detach()
+        end_routes(bob)
+    assert not failures, "\n".join(failures)

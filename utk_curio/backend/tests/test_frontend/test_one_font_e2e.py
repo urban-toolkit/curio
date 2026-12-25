@@ -11,7 +11,8 @@ The tests read what the browser draws, not what a stylesheet says:
 * every text shown on a surface, element by element, by its computed font:
   code (a code editor's lines and line numbers, a node's output, a ``code`` or
   ``pre`` element, an element marked ``data-curio-code``) in the code token,
-  every other text in the words token;
+  every other text, and words marked ``data-curio-words`` in one of those, in
+  the words token;
 * a few texts of each font on each surface by the font Chrome drew them in
   (DevTools' platform fonts), which must be the one Curio ships for it;
 * each font as loaded: a ``FontFace`` of it loaded, and ``document.fonts.check``.
@@ -98,6 +99,8 @@ CODE_CONTAINERS = ", ".join([
     "samp",
     "[data-curio-code]",
 ])
+#: Words inside one of those: which package a node needs, said in its output.
+WORDS_CONTAINER = "[data-curio-words]"
 
 #: How many texts of each font a surface has read as Chrome drew them.
 DRAWN_PER_FONT = 3
@@ -133,7 +136,8 @@ FIND_INPUT = ".find-widget .find-part .monaco-findInput .input"
 FONTS_TIMEOUT_MS = 15000
 
 # Every text shown under *selector*, by its computed font: code (under one of
-# *code*) in the code token's list, every other text in the words token's. Each
+# *code*, with no *words* container nearer) in the code token's list, every
+# other text in the words token's. Each
 # token's own computed list comes from a probe set in it, so the comparison is
 # the browser's own serialization. A code editor appends its own fallbacks to
 # the family it is given, so code is matched as a prefix. Text in an SVG is left
@@ -145,7 +149,7 @@ FONTS_TIMEOUT_MS = 15000
 # so that its own font is the one that drew the most. Up to *probes* of each
 # font, spread over the surface, are marked `data-curio-font-probe` for
 # DevTools to find. The texts off their font are grouped by element and font.
-_FONTS_UNDER_JS = r"""({ selector, code: codeSelector, probes }) => {
+_FONTS_UNDER_JS = r"""({ selector, code: codeSelector, words: wordsSelector, probes }) => {
     const probe = (value) => {
         const el = document.createElement('span');
         el.style.fontFamily = value;
@@ -201,7 +205,8 @@ _FONTS_UNDER_JS = r"""({ selector, code: codeSelector, probes }) => {
             const text = said(el);
             if (!text || !shown(el)) continue;
             checked += 1;
-            const kind = el.closest(codeSelector) ? 'code' : 'words';
+            const held = el.closest(`${codeSelector}, ${wordsSelector}`);
+            const kind = held && !held.matches(wordsSelector) ? 'code' : 'words';
             const family = getComputedStyle(el).fontFamily;
             if (kind === 'code' ? !isCode(family) : family !== words) {
                 const key = `${named(el)}|${kind}|${family}`;
@@ -394,7 +399,9 @@ def _check_surface(
     """Every text shown under *selector* in its font: code in the code token,
     every other text in the words token. Then a few texts of each font as
     Chrome drew them; one of each font in *drawn_in* at least."""
-    reading = page.evaluate(_FONTS_UNDER_JS, {"selector": selector, "code": CODE_CONTAINERS, "probes": DRAWN_PER_FONT})
+    reading = page.evaluate(_FONTS_UNDER_JS, {
+        "selector": selector, "code": CODE_CONTAINERS, "words": WORDS_CONTAINER, "probes": DRAWN_PER_FONT,
+    })
     try:
         if not reading["found"]:
             failures.append(f"{surface}: nothing on the page matches {selector}")

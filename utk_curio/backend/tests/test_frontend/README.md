@@ -719,7 +719,8 @@ test_frontend/
                                    # saved again since, and saves one of hers into a package of his
                                    # own: hers stays as it is
   test_link_package_nodes_e2e.py  # a node of the owner's package, for someone with only the link:
-                                  # its stored result, or which package it needs
+                                  # its stored result, below an Autark loader too, or which
+                                  # package it needs, whose words show whole
   test_workflow_deps_e2e.py   # loading a dataflow auto-installs its declared packages
   test_package_libraries_offline_e2e.py  # a package's library installs on every path that adds
                                    # it: a drawer card drop (and its menu of a package's
