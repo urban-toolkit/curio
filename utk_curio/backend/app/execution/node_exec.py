@@ -868,21 +868,19 @@ def _kept_run(
     names (:func:`wrapped_input_names`), which a node's code may have written
     to name any output. Its output is then kept too (``runs/kept.py``), and
     whoever opens the dataflow reads it through the dataflow's routes, for
-    as long as it is kept.
+    as long as it is kept. The session names the account the output goes in
+    (:func:`_goes_in`).
 
     Anything else runs in the caller's own session, as before: the play of
     someone she did not invite, an unsaved canvas, and a run whose input is
     not the dataflow's, such as one made before its first save, which reads
     the dataflow's kept outputs among its inputs under the sessions that made
-    them (:func:`resolve_kept_inputs`). The sandbox lets a kept session read
-    any kept output, so only this dataflow's names that the caller may read
-    reach one. A saved output is read from the store first, so a name its
-    manifest records that a kept run made, and that is none of the
-    dataflow's kept outputs the caller reads, is not one: the sandbox would
-    read that run's artifact, whoever's it is. A copy of a dataflow records
-    the names of the original's outputs so. A run that reads one reads in the
-    caller's own session, that output from its saved file
-    (``reads_as_caller``).
+    them (:func:`resolve_kept_inputs`). Only this dataflow's names that the
+    caller may read reach a kept session. A saved output is read from the
+    store first, so a name its manifest records that a kept run made there,
+    and that is none of the dataflow's kept outputs the caller reads, is not
+    one. A run that reads one reads in the caller's own session, that output
+    from its saved file (``reads_as_caller``).
 
     The dataflow's kept outputs are those kept on *kept_on*: the dataflow, or a
     hosted guest's own copy of it (:func:`_hosted_guests_play`). None, for a
@@ -912,8 +910,21 @@ def _kept_run(
         else:
             as_caller = as_caller or made_by_a_kept_run(name)
         made[name] = entry.made_from if entry is not None else None
-    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on, made=made,
-                    reads_as_caller=as_caller)
+    return _KeptRun(session_id=new_session_id(_goes_in(user, run, private, maker, kept_on)), private=private,
+                    made_by=maker, kept_on=kept_on, made=made, reads_as_caller=as_caller)
+
+
+def _goes_in(user, run: NodeRun, private: bool, maker: str, kept_on: str) -> str:
+    """The storage key of the account whose folder the output of *run*, a kept
+    run of *user*'s, goes in: that of the dataflow it is kept on, *kept_on*,
+    whoever of its owner and her editors, *maker*, runs it. But one that is an
+    editor's alone, as his saved keys make it or made what it reads
+    (*private*), goes in his."""
+    from utk_curio.backend.app.runs import kept
+
+    if maker != kept.OWNER_ONLY and (private or resolve_secrets(run.code, user, touch=False)):
+        return exec_user_key(user)
+    return kept.owner_key(kept_on)
 
 
 def _writes_dataflow_id(user, run: NodeRun) -> str | None:

@@ -281,7 +281,7 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
         # progress is told when that is over (``left_out_files.downloading``).
         with left_out_files.downloading():
             paths = node_exec.resolve_members_datasets(ids, project_id, user, {})
-    owner = _media_owner(project_id) if project_id and paths else None
+    owner = owner_key(project_id) if project_id and paths else None
     return {
         dataset_id: [*_file_identity(str(path)), *_downloaded(dataset_id, owner)]
         for dataset_id, path in sorted(paths.items())
@@ -1142,7 +1142,7 @@ def read_owners(entry) -> list:
     (``output_reads.reader_account``, ``viewer_routes._reader_of``): the
     dataflow owner's, for one an editor's run made (:func:`editors_key`), as
     that run read hers."""
-    return [] if editors_key(entry.made_by, entry.private_to) is None else [_media_owner(entry.project_id)]
+    return [] if editors_key(entry.made_by, entry.private_to) is None else [owner_key(entry.project_id)]
 
 
 def _entries_media(entries) -> list:
@@ -1150,7 +1150,7 @@ def _entries_media(entries) -> list:
     go: the folders their rows may name (:func:`_media_of`), each in the
     media folder its run derived in. An invited editor's run derives in his
     own (:func:`editors_key`), any other run of the dataflow in its owner's
-    (:func:`_media_owner`), whose row a delete may take before the folders
+    (:func:`owner_key`), whose row a delete may take before the folders
     go."""
     owners: dict = {}
     found = []
@@ -1158,7 +1158,7 @@ def _entries_media(entries) -> list:
         key = editors_key(entry.made_by, entry.private_to)
         if key is None:
             if entry.project_id not in owners:
-                owners[entry.project_id] = _media_owner(entry.project_id)
+                owners[entry.project_id] = owner_key(entry.project_id)
             key = owners[entry.project_id]
         found.append((entry.project_id, key, _media_of(entry.session_id, entry.media_folders)))
     return found
@@ -1412,8 +1412,9 @@ def sweep_kept_media_quietly() -> None:
             pass
 
 
-def _media_owner(project_id: str) -> str:
-    """The store whose media folder holds what the runs on *project_id*
+def owner_key(project_id: str) -> str:
+    """The storage key of the account the results of *project_id* are in
+    (``node_exec._goes_in``), whose media folder holds what the runs on it
     derived, but an invited editor's: its owner's, as those runs run as the
     owner, or the shared guest's for a hosted guest's copy or new dataflow."""
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
@@ -1427,14 +1428,14 @@ def _media_owner(project_id: str) -> str:
 def members_keys(project_id: str) -> list:
     """The storage keys of the accounts whose runs make *project_id*'s
     results, or made one that is still there: its owner's
-    (:func:`_media_owner`), its editors', and those of the editors the owner
+    (:func:`owner_key`), its editors', and those of the editors the owner
     removed since. The files a result's rows name are in their media folders,
     and its step may have named packages of their stores."""
     from utk_curio.backend.app.projects import repositories as projects
 
     made = KeptStepOutput.query.with_entities(KeptStepOutput.made_by, KeptStepOutput.private_to)
     return list(dict.fromkeys([
-        _media_owner(project_id),
+        owner_key(project_id),
         *(str(editor.user_id) for editor in projects.editors_of(project_id)),
         *filter(None, (editors_key(*row) for row in made.filter_by(project_id=project_id).distinct())),
     ]))
@@ -1586,7 +1587,7 @@ def forget_gone_nodes(now=None) -> int:
     nodes: dict = {}
     for project_id in {entry.project_id for entry in past}:
         try:
-            spec = storage.read_spec_file(_media_owner(project_id), project_id).spec
+            spec = storage.read_spec_file(owner_key(project_id), project_id).spec
             nodes[project_id] = {node["id"] for node in spec["dataflow"]["nodes"]}
         except (OSError, ValueError, LookupError, TypeError):
             log.warning("could not read the nodes of dataflow %s: its kept outputs stay", project_id)
