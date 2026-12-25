@@ -40,7 +40,6 @@ from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F40
     source,
     sources,
 )
-from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import LOADS_A_LAYER
 
 CODE = "curio.builtin/python-computation"
 #: An Autark node that computes over its input: a step only a browser runs.
@@ -48,6 +47,11 @@ AUTARK = "curio.builtin/autk-grammar"
 COMPUTE = json.dumps({"compute": [{
     "dataRef": "input_0", "attributes": {"v": "properties.count"},
     "outputColumnName": "doubled", "wgslFunction": ["return v * 2.0;"],
+}]})
+#: An Autark document that loads the one layer of Back Bay its Layer widget names.
+LOADS_A_LAYER = json.dumps({"data": [{
+    "type": "osm", "pbfFileUrl": "docs/examples/data/back_bay.osm.pbf", "outputTableName": "table_osm",
+    "autoLoadLayers": {"layers": ["[!! layer !!]"]},
 }]})
 #: A Vega-Lite chart: a step the server hands on, its output what it is given.
 CHART = "curio.builtin/vis-vega"

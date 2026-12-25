@@ -88,8 +88,7 @@ class PageReply(Reply):
 
 
 class FakeSandbox:
-    """Runs a node as an artifact named after it, or after its type when its
-    code names none, as an Autark document's does not; describes and forgets the
+    """Runs a node as an artifact named after it; describes and forgets the
     sessions it is asked about, and stores a page's result as ``page-<n>``.
     *hold* keeps the named nodes running; *outputs* gives a node's output
     instead, ``(path, dataType)`` from a callable. *derive* runs a node's
@@ -143,8 +142,7 @@ class FakeSandbox:
                     "message": f"The sandbox did not respond within {kwargs['timeout']}s on {path}.",
                 }, 504)
             return Reply({"output": {"path": path_out, "dataType": "dict"}})
-        _, named, rest = body["code"].partition("# node ")
-        node_id = rest.split("\n", 1)[0] if named else body["nodeType"]
+        node_id = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
         self.started.set()
         if node_id in self.hold:
             assert self.gate.wait(timeout=30), "the test never released the gate"
@@ -1817,62 +1815,29 @@ class TestATilesOwnStepLeftToThePage:
         assert [node for node, _body in sandbox.runs] == ["grid"]
 
 
-#: An Autark document that loads the one layer of Back Bay its Layer widget names.
-LOADS_A_LAYER = json.dumps({"data": [{
-    "type": "osm", "pbfFileUrl": "docs/examples/data/back_bay.osm.pbf", "outputTableName": "table_osm",
-    "autoLoadLayers": {"layers": ["[!! layer !!]"]},
-}]})
-
-
-def _own_nodes(node_type, content, widget, *before):
-    """An Autark node of *node_type*, pinned with *widget*, which its document
-    *content* reads; the pinned chart it feeds; and the nodes *before* it."""
-    return [
-        *before,
-        {"id": "own", "type": node_type, "content": content, "dashboardPinned": True,
-         "metadata": {"widgets": [widget]}},
-        {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True},
-    ]
-
-
 @pytest.mark.parametrize("node_type", [AUTARK, OWN_AUTARK], ids=["curios-own", "own-package"])
 class TestAnAutarkNodesOwnWidgets:
-    """A pinned Autark node's widgets are its tile's controls too, whether the
-    node is Curio's own or one its owner saved into a package: a viewer's
-    change runs its document with the new value, on the server when it only
-    loads data, and in the page when it computes."""
+    """The widgets of a pinned Autark node that computes are its tile's
+    controls, whether the node is Curio's own or one its owner saved into a
+    package: a viewer's change leaves its step to the page, which computes
+    with the new value."""
 
-    @pytest.fixture()
-    def owner(self, user_and_token, sandbox, saved):
+    def test_a_compute_nodes_changed_widget_leaves_its_step_to_the_page(
+        self, client, user_and_token, sandbox, saved, node_type,
+    ):
         from utk_curio.backend.app.projects.schemas import OutputRef
 
         user, token = user_and_token
         hold_own_package(user)
         saved.append(OutputRef(node_id="own", filename="saved-own", data_type="list"))
-        return token
-
-    def test_a_loaders_changed_widget_loads_again_with_the_new_value(self, client, owner, sandbox, node_type):
-        layer = {"name": "layer", "type": "choice", "label": "Layer", "default": "roads",
-                 "options": {"choices": ["roads", "water"], "display": "radio"}}
-        pid = _create(client, owner, _own_nodes(node_type, LOADS_A_LAYER, layer),
-                      [{"id": "own-chart", "source": "own", "target": "chart"}])
-
-        started = _run(client, pid, {"own": {"layer": "water"}})
-
-        assert started.status_code == 202, started.get_data(as_text=True)
-        body = started.get_json()
-        _wait(body["runId"])
-        ((ran, load),) = sandbox.runs
-        assert ran == node_type
-        assert 'const __expectedTables = ["table_osm_water"];' in load["code"], load["code"][:400]
-        finished = [p for k, p in _events(client, pid, body["runId"], body["token"]) if k == "step_finished"]
-        assert [(p["nodeId"], p["status"]) for p in finished] == [("own", "ok")]
-
-    def test_a_compute_nodes_changed_widget_leaves_its_step_to_the_page(self, client, owner, sandbox, node_type):
         factor = {"name": "factor", "type": "slider", "label": "Factor", "default": 2,
                   "options": {"min": 1, "max": 5, "step": 1}}
-        grid = {"id": "grid", "type": CODE, "content": "# node grid\nreturn 'rows'"}
-        pid = _create(client, owner, _own_nodes(node_type, COMPUTE.replace("2.0", "[!! factor !!]"), factor, grid), [
+        pid = _create(client, token, [
+            {"id": "grid", "type": CODE, "content": "# node grid\nreturn 'rows'"},
+            {"id": "own", "type": node_type, "content": COMPUTE.replace("2.0", "[!! factor !!]"),
+             "dashboardPinned": True, "metadata": {"widgets": [factor]}},
+            {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True},
+        ], [
             {"id": "grid-own", "source": "grid", "target": "own"},
             {"id": "own-chart", "source": "own", "target": "chart"},
         ])
