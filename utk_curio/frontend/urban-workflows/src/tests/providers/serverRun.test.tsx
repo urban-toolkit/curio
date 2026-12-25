@@ -608,6 +608,16 @@ describe("a run started on the canvas", () => {
     expect(deps.showToast).toHaveBeenCalledWith(expect.stringContaining("was not run"), "error");
   });
 
+  it("a result put back for a run that never started says what made it, not the code typed since", async () => {
+    const before = { code: "success", content: "Saved to file: old" };
+    const { hook, deps, shown } = harness([{ id: "a", data: { output: before, code: "new", executedCode: "old" } }]);
+    deps.keepDataflow.mockRejectedValue(new Error("Guest users cannot save projects"));
+
+    await act(async () => { await hook.result.current.startRun("a"); });
+
+    expect(shown("a")).toEqual({ ...before, runKey: "old" });
+  });
+
   it("a run of several nodes sends them with the outputs it reuses above them, marking none running first (#845)", async () => {
     const live = stream();
     api.start.mockResolvedValue(run("r1", [step("b"), step("c", { level: 1 }), step("chart", { level: 2, role: "forward" })], {

@@ -169,15 +169,13 @@ describe('reopening a saved dataflow', () => {
     expect(triggerExecOf('chart')).toBe(1);
   });
 
-  test('a restored node shows the output it was saved with, which says what made it', async () => {
+  test('a restored node shows the output it was saved with', async () => {
     await reopen(RESTORED);
 
     const load = api.nodes.find((n: any) => n.id === 'load');
     expect(load?.data?.output).toEqual({
       code: 'success',
       content: `Saved to file: ${RESTORED.load}`,
-      // Put back after a run that was refused, it is no newer than it was.
-      runKey: SPEC.dataflow.nodes[0].content,
     });
     expect(load?.data?.executedCode).toBe(SPEC.dataflow.nodes[0].content);
   });

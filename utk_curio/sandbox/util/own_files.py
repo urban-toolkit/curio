@@ -29,6 +29,9 @@ from xml.sax.saxutils import escape, unescape
 #: the accounts', the account's key, and the file's place in its folder.
 _OF_AN_ACCOUNT = re.compile(r"^(.*[/\\]users[/\\])([A-Za-z0-9_-]+)([/\\]media[/\\](?:kept|objects)[/\\].+)$")
 
+#: Where a text, a JSON one included, names a file of an account's media folder.
+_NAMED = re.compile(r"users[/\\]+([A-Za-z0-9_-]+)[/\\]+media[/\\]")
+
 #: What a GDAL virtual raster names each file it reads in, up to its end tag.
 _SOURCE = re.compile(r"(<SourceFilename\b[^>]*>)([^<]+)")
 
@@ -66,9 +69,10 @@ def for_node(inputs_json: str, user_key, library_keys=None) -> dict:
     """What the wrapper of a JavaScript node (``util/js_wrapper.mjs``) needs to
     do as :func:`owned` does, in the process its code runs in: the accounts of
     its run (:func:`accounts_of`), none where *inputs_json*, what it is given,
-    names no such file, and what the path of one is."""
-    accounts = accounts_of(user_key, library_keys) if "media" in inputs_json else []
-    return {"accounts": accounts, "path": _OF_AN_ACCOUNT.pattern}
+    names no file of another, and what the path of one is."""
+    accounts = accounts_of(user_key, library_keys)
+    others = any(found[1] not in accounts for found in _NAMED.finditer(inputs_json))
+    return {"accounts": accounts if others else [], "path": _OF_AN_ACCOUNT.pattern}
 
 
 def owned(value, accounts):

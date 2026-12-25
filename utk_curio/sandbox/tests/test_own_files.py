@@ -344,6 +344,22 @@ def test_a_path_moves_only_to_a_file_one_of_the_accounts_holds(tmp_path):
         assert own_path(stays, ["8"]) == stays
 
 
+def test_a_javascript_nodes_inputs_are_looked_into_only_where_they_name_a_file_of_another_account():
+    """Most name none, and a large map's rows are not read for one."""
+    from utk_curio.sandbox.util.own_files import for_node
+
+    def looked_into_for(value, *of):
+        return for_node(json.dumps({"input_0": value}), *of)["accounts"]
+
+    theirs, own = (f"/data/users/{key}/media/kept/a/tree.png" for key in ("7", "8"))
+    assert looked_into_for([{"path": own}, {"path": theirs}], "8") == ["8"]
+    assert looked_into_for({"path": theirs.replace("/", "\\")}, "9", ["8"]) == ["9", "8"]
+    for value, *of in (
+        ([own], "8"), ([theirs, own], "8", ["7"]), ({"median": 3, "media": "a/b"}, "8"), ([theirs], None),
+    ):
+        assert looked_into_for(value, *of) == [], (value, of)
+
+
 @pytest.mark.parametrize("kind", ["object", "string", "category"])
 def test_the_paths_of_a_table_move_and_the_rest_of_it_stays(tmp_path, kind):
     from utk_curio.sandbox.util.own_files import owned

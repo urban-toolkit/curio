@@ -374,8 +374,9 @@ def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sand
     assert [d for d in (written, taken_out, named) if _folder(people.bob, d).exists()] == []
 
 
-def test_a_copy_brings_a_collection_whole_with_its_downloaded_photos(client, people, monkeypatch):
-    """bob held the rows of one of its photos already."""
+@pytest.mark.parametrize("all_its_rows", [False, True], ids=["one-of-its-rows", "all-its-rows"])
+def test_a_copy_brings_a_collection_whole_with_its_downloaded_photos(client, people, monkeypatch, all_its_rows):
+    """bob held some of its rows already, and none of the photos."""
     import pandas as pd
 
     from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
@@ -388,7 +389,7 @@ def test_a_copy_brings_a_collection_whole_with_its_downloaded_photos(client, peo
     dataset, index = collection(client, auth_headers(alice), "survey", source=EXAMPLE)
     photos = index[index["kind"] == "image"]["file_id"].tolist()
     hers, his = (_folder(person, dataset["id"]) for person in (people.alice, people.bob))
-    carry._carry_collection(hers, his, {photos[0]})
+    carry._carry_collection(hers, his, set(index["file_id"]) if all_its_rows else {photos[0]})
     cached = {
         person: media_dirs.media_work_root(str(person.id)) / "objects" / dataset["id"] / f"{photos[0]}.jpg"
         for person in (people.alice, people.bob)

@@ -258,10 +258,10 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
     dataset under the same id changes its identity, and so does a download of
     a collection's files (:func:`_downloaded`), whose rows then name them.
-    *paths* are those a run
-    resolved (``node_exec.resolve_dataset_paths``), which its output is kept
-    by. Without them, as a lookup asks, each is *user*'s, or that of the member
-    of the dataflow who has it (``node_exec.resolve_members_datasets``)."""
+    *paths* are those a run resolved (``node_exec.resolve_dataset_paths``),
+    which its output is kept by. Without them, as a lookup asks, each is
+    *user*'s, or that of the member of the dataflow who has it
+    (``node_exec.resolve_members_datasets``)."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.execution import node_exec

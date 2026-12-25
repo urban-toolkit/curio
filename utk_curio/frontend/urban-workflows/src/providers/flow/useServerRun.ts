@@ -385,9 +385,11 @@ export function useServerRun({
             : undefined;
         // The played node says it runs from the click, as its own play makes it
         // say at once, rather than showing its last outcome through the wait.
-        const shownBefore: NodeOutput | undefined = targetNodeId
-            ? reactFlow.getNode(targetNodeId)?.data?.output
-            : undefined;
+        // A result put back says what made it, which the code may no longer be.
+        const held = targetNodeId ? reactFlow.getNode(targetNodeId)?.data : undefined;
+        const shownBefore: NodeOutput | undefined = held?.output?.code === "success"
+            ? { runKey: held.executedCode, ...held.output }
+            : held?.output;
         if (targetNodeId) showOnNode(targetNodeId, { code: "exec", content: "" });
         const unmark = () => {
             if (targetNodeId) showOnNode(targetNodeId, shownBefore ?? { code: "", content: "" });
