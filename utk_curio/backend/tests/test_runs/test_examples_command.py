@@ -42,7 +42,9 @@ def typed(app, monkeypatch, capsys):
             monkeypatch.setattr("sys.argv", ["curio", "examples", command, *names, *port])
             with pytest.raises(SystemExit) as end:
                 launcher.main()
-            code, said = end.value.code, capsys.readouterr().out
+            # The app served beside the command prints its own lines here too.
+            said = re.sub(r"^\[backend .*\n", "", capsys.readouterr().out, flags=re.MULTILINE)
+            code = end.value.code
             return (1, code) if isinstance(code, str) else (code or 0, re.sub(r"in \d+ s", "in N s", said))
 
         yield run
