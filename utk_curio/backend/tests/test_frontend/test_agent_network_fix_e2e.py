@@ -24,6 +24,10 @@ Editor's Save output, which both tabs show. The node's next run keeps the
 network in Ana's Data Catalog under the node's name, by which another dataflow
 of hers finds it, and the loader there hands on the same lines.
 
+In a scene of its own the agent names the four kinds of those problems and no
+line: one call mends them all, both maps draw the lines it leaves, and Undo all
+brings back those they drew before.
+
 It fails without a WebGPU adapter, so it runs on test-gpu (runner_split.py).
 """
 
@@ -73,6 +77,7 @@ from .utils import (
     DRAWER_ROOT,
     accept_confirm_dialog,
     api_json,
+    captured_agent_prompts,
     close_tools_palette,
     data_catalog_drawer,
     drag_to_canvas,
@@ -165,7 +170,10 @@ def dataflow(app_frontend, current_server: str, browser):
         opened.close()
 
 
-def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_saved_and_loaded_elsewhere(dataflow):
+def _open_in_two_tabs(dataflow) -> tuple:
+    """The dataflow run in Ana's tab and in Bob's, each map drawing the lines
+    as they are before any fix: ``(ana, bob, tabs)``, *tabs* each page with its
+    role there and whose tab it is."""
     ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_spec())
     dataflow.attach_agent()
     bob = dataflow.person(dataflow.editor, EDITOR_NAME)
@@ -178,6 +186,11 @@ def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_save
         _assert_framed(page, MAP)
         _wait_for_lines(page, [*LINES, DRAWN], f"{whose}, before the fixes")
         expect(_save_output(page)).not_to_be_checked()
+    return ana, bob, tabs
+
+
+def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_saved_and_loaded_elsewhere(dataflow):
+    ana, bob, tabs = _open_in_two_tabs(dataflow)
 
     # 1. Check, then select the lines that need work.
     panel = dataflow.ask(
@@ -286,3 +299,44 @@ def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_save
     close_tools_palette(ana, "datasets")
     run_node_and_wait(ana, loader, node_type="curio.builtin/data-loading")
     assert _shapes(_handed_lines(ana, loader)) == committed
+
+
+def test_the_network_fixer_mends_every_place_of_the_kinds_asked_and_undo_all_brings_the_lines_back(dataflow):
+    ana, _bob, tabs = _open_in_two_tabs(dataflow)
+    for page, _role, _whose in tabs:
+        keep_drawing(page, _map(MAP))
+
+    # 1. The call names four kinds and no line to mend. The card has a row for
+    # each fix all the same, and the model reads one set of numbers.
+    panel = dataflow.ask(
+        ana, "Fix them, but leave the parts that are cut off.",
+        _call("network.fix", {"nodeId": MAP, "kinds": ["end", "crossing", "touch", "duplicate"], "left": LEFT}), FIXED,
+    )
+    card = panel.get_by_role("group", name=FIXES_CARD, exact=True)
+    expect(card).to_be_visible(timeout=90000)
+    rows, titles = card.get_by_role("listitem"), [TITLES[0], TITLES[2], TITLES[1], TITLES[3]]
+    expect(rows).to_have_text([re.compile(rf"^{re.escape(title)}\s*Undo$") for title in titles])
+    expect(card.get_by_text("Left as they are: w15 and w16 are paths of a park.", exact=True)).to_be_visible()
+    expect(panel.get_by_text(FIXED, exact=True)).to_be_visible(timeout=60000)
+    read = [message["content"] for messages in captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id)
+            for message in messages if str(message.get("content")).startswith("[tool result] network.fix: ")]
+    assert read and read[0].startswith(
+        f'[tool result] network.fix: applied\n{{"summary": "4 fixes in {NETWORK}, in {EDITS} edits: 1 moved a line\'s end onto '
+        "another line, 1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice. "
+        "That mended the 4 places of this sort that the check found. The network has 18 lines now, where it had 17: 2 more from "
+        "the cuts and 1 fewer from the removals. Nothing of this sort remains. Cut off from the rest, as before: 1 part. "), read
+    edits = _edits_of(_wait_for_count_of_edits(ana, EDIT, 1 + EDITS, "the fixes, in Ana's tab")[0])[0]
+    network = {*LINES, DRAWN, *(edit["id"] for edit in edits[1:] if edit["op"] == "add")} - {TWICE}
+    assert len(network) == 18, edits
+    for page, _role, whose in tabs:
+        _wait_for_redraw(page, MAP, f"the fixes, in {whose}")
+        _wait_for_lines(page, network, f"{whose}, after the fixes")
+        keep_drawing(page, _map(MAP))
+
+    # 2. Undo all: every row says so, Ana's own edit alone is left, and both maps draw the lines they drew before.
+    card.get_by_role("button", name=f"Undo all {len(titles)}", exact=True).click()
+    expect(rows).to_have_text([re.compile(rf"^{re.escape(title)}\s*Undone$") for title in titles], timeout=30000)
+    for page, _role, whose in tabs:
+        _wait_for_edits(page, EDIT, edits[:1], f"the Undo of all, in {whose}")
+        _wait_for_redraw(page, MAP, f"the Undo of all, in {whose}")
+        _wait_for_lines(page, [*LINES, DRAWN], f"{whose}, after the Undo of all")

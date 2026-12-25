@@ -991,6 +991,8 @@ REGISTRY: dict[str, ToolContract] = {
             "layer": _text(say("layer")),
             "key": _text(say("key")),
             "tolerance": {"type": "number", "description": say("tolerance")},
+            "kinds": {"type": "array", "description": say("kinds"),
+                      "items": {"type": "string", "enum": list(network_fixes.MENDED)}},
             "fixes": _network_fixes(say("fixes")),
             "left": {"type": "array", "description": say("left"), "items": _object({
                 "lines": {"type": "array", "items": {"type": "string"}},

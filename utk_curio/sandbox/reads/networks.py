@@ -13,8 +13,9 @@ Editor feeds. The four asks:
   or of all, as such a check finds them, by the values the map selects them by.
   ``view.select`` asks it.
 - ``fix`` (:func:`fix`): the edits that mend such a layer as an agent asks, by
-  its lines' ids (``util/network_fix.py``), for the code of the Map Editor that
-  holds it. ``network.fix`` asks it, and writes them.
+  its lines' ids or by the kinds of problem (``util/network_fix.py``), for the
+  code of the Map Editor that holds it. ``network.fix`` asks it, and writes
+  them.
 - ``match`` (:func:`match`): the key values of the features of one layer a
   selection names, as ``output.match`` finds a stored table's
   (``matches.matched``). ``view.select`` asks it.
@@ -25,9 +26,12 @@ words each for the agent by its code (``application/networks.py``).
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import itertools
 import json
 import math
+import re
 from collections import Counter
 from typing import NamedTuple, Optional
 
@@ -60,6 +64,14 @@ FIXES = {
     "snap": ({"line", "to"}, {"to"}), "split": ({"line", "to"},), "join": ({"line", "to"},),
     "remove": ({"line", "to"}, {"line", "shorterThan"}),
 }
+#: The kinds of problem a call may name in place of fixes, in the order a round
+#: takes their places, each with the fix that mends one (:func:`_fix_of`); the
+#: most fixes and rounds of such a call; and how many of the places it could
+#: not mend its answer names.
+MENDED_BY = {"end": "snap", "touch": "snap", "crossing": "split", "duplicate": "remove"}
+MOST_BY_KINDS = 250
+MOST_ROUNDS = 10
+NOT_MENDED_NAMED = 8
 #: The most of a network all the removals of one agent take: a share of its
 #: length, or so many lines where that allows more.
 MOST_REMOVED = 0.1
@@ -519,8 +531,9 @@ class _Lines(NamedTuple):
     """The network a check or a fix is of: the *layer* a tab reads by the name
     *name* and whose document *selects* by a field, as a *table*; which of its
     rows are its lines (*kept*), their *shapes* in the coordinate system *crs*,
-    and their *ids* in the column *key*; and how far an end may be from a line
-    it is short of (*tolerance*, in metres)."""
+    and their *ids* in the column *key*; how far an end may be from a line it
+    is short of (*tolerance*, in metres); and the tags that say which level each
+    line is on (*level_tags*, :func:`_levels`)."""
 
     name: str
     selects: Optional[str]
@@ -532,6 +545,7 @@ class _Lines(NamedTuple):
     key: str
     ids: list
     tolerance: float
+    level_tags: list
 
     def named(self) -> dict:
         """What an answer names the layer by: its *name*, and its ``workspace``
@@ -571,6 +585,38 @@ def _lines_in(table) -> tuple:
     return kept, shapes[kept]
 
 
+#: A tag in GDAL's text of those a layer has no column for, ``"bridge"=>"yes"``.
+_OTHER_TAG = r'"((?:[^"\\]|\\.)*)"=>"((?:[^"\\]|\\.)*)"'
+
+
+def _levels(table, kept) -> tuple:
+    """``(levels, tags)``: the level each of the lines *kept* names is on
+    (``network_check.Level``), and the tags that do not tell the same of them
+    all. A tag is a column of *table*, or else read out of its column
+    ``other_tags``; ``layer`` and ``level`` count only beside a column
+    ``osm_id``."""
+    from utk_curio.sandbox.util import network_check
+
+    columns, nothing = [str(label) for label in table.columns], [""] * int(kept.sum())
+
+    def texts(name) -> list:
+        """What each line holds in the column *name*, empty for nothing."""
+        if name not in columns:
+            return nothing
+        held = _column(table, name)[kept]
+        return ["" if none else str(value) for value, none in zip(held.tolist(), held.isna().tolist())]
+
+    others = [dict(re.findall(_OTHER_TAG, text)) for text in texts("other_tags")]
+    told = {
+        tag: nothing if tag in ("layer", "level") and "osm_id" not in columns
+        else texts(tag) if tag in columns else [held.get(tag, "") for held in others]
+        for tag in network_check.LEVEL_TAGS
+    }
+    lines = list(zip(*told.values()))
+    levels = {tags: network_check.Level.of(*tags) for tags in set(lines)}
+    return [levels[tags] for tags in lines], [tag for tag, says in zip(told, zip(*levels.values())) if len(set(says)) > 1]
+
+
 def _network(layers: MapLayers, ask) -> tuple:
     """``(lines, network)``: the network *ask*'s ``layer``, ``key`` and
     ``tolerance`` name, each optional (:class:`_Lines`), and its geometry
@@ -593,12 +639,13 @@ def _network(layers: MapLayers, ask) -> tuple:
         raise _refused(422, "too-large", "the network is larger than a check takes",
                        lines=len(shapes), corners=corners, mostLines=MOST_LINES, mostCorners=MOST_CORNERS)
     key, ids = _key_of(table, kept, ask.get("key"), (layer.key, selects))
+    levels, tags = _levels(table, kept)
     try:
-        network = network_check.Network(shapes, crs)
+        network = network_check.Network(shapes, crs, levels=levels)
     except network_check.Misplaced:
         raise _refused(422, "misplaced", "the coordinates are no place in the system the layer names") from None
     tolerance = int(tolerance) if float(tolerance).is_integer() else tolerance
-    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance), network
+    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance, tags), network
 
 
 def check(layers: MapLayers, ask) -> dict:
@@ -612,7 +659,9 @@ def check(layers: MapLayers, ask) -> dict:
     two lines run that are one drawn twice (``beside``, in metres) and how many
     lines each of the first :data:`PARTS_TOLD` parts cut off from the rest has
     (``parts``); ``workspace``, the layer's when it is of one, finds it in the
-    map's document."""
+    map's document. ``aside``, only where the levels of the lines leave
+    something out, is how much (``network_check.problems``), with the ``tags``
+    that tell those levels."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -630,6 +679,7 @@ def check(layers: MapLayers, ask) -> dict:
         **lines.counted(found, len(lines.ids)), "endsOnLines": len({end for one in problems for end in one.get("ends", ())}),
         "partsAtEdge": sum(problem["kind"] == "part" and problem["atEdge"] for problem in problems),
         "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
+        **({"aside": {**found["aside"], "tags": lines.level_tags}} if "aside" in found else {}),
         "card": {
             "beside": network_check.beside_within(lines.tolerance),
             "parts": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],
@@ -714,8 +764,10 @@ def fix(layers: MapLayers, ask) -> dict:
     """The answer of ``network.fix`` (``tools.md``) but for its words: *ask*'s
     ``fixes``, each made on the lines as those before it leave them
     (``network_fix.Mending``), or a refusal that names every one that does not
-    fit. ``layer``, ``key`` and ``tolerance`` are a check's, and ``by`` is the
-    agent's name, which begins the label of each edit it wrote.
+    fit; or, for its ``kinds``, a fix of every place of those kinds, what does
+    not fit left as it is (:class:`_ByKinds`), with the numbers of the places
+    (``byKinds``). ``layer``, ``key`` and ``tolerance`` are a check's, and
+    ``by`` is the agent's name, which begins the label of each edit it wrote.
 
     ``edits`` holds each fix's own, which the node's code takes after its
     others (``feature_edits_code.settings_with``, with what ``editor`` holds).
@@ -724,7 +776,8 @@ def fix(layers: MapLayers, ask) -> dict:
     first: the layer must come out with the lines the fixes leave."""
     from utk_curio.sandbox.util import feature_edits, feature_edits_code, network_check, network_fix
 
-    fixes, by = _fixes_of(ask), ask.get("by")
+    by_kinds, by = "kinds" in ask, ask.get("by")
+    asked = _kinds_of(ask) if by_kinds else _fixes_of(ask)
     if not isinstance(by, str) or not by:
         raise _refused(400, "bad-read", "a fix says which agent makes it")
     lines, network = _network(layers, ask)
@@ -739,12 +792,20 @@ def fix(layers: MapLayers, ask) -> dict:
     before = lines.found(network)
     rows = Counter(map(feature_edits._id_key, _column(lines.table, lines.key).tolist()))
     taken = [*lines.ids, *layers.ids_brought(held, lines.key), *(edit["id"] for edit in there if edit["op"] == "add")]
-    mending = network_fix.Mending(
-        network, before["groups"], lines.ids, lines.shapes, rows, lines.tolerance, _new_ids(taken))
-    for number, asked in enumerate(fixes, start=1):
-        mending.take(number, asked)
-    if mending.misfits:
-        raise _refused(422, "misfit", "not every fix fits the network", fixes=mending.misfits)
+    mending_of = functools.partial(network_fix.Mending, held=rows, tolerance=lines.tolerance, new_ids=_new_ids(taken))
+    removed = functools.cache(lambda: _removed_before(layers, lines, network, [
+        edit for edit in there if edit["op"] == "remove" and edit.get("enabled") is not False
+        and str(edit.get("label") or "").startswith(f"{by}, ")]))
+    editor = {"layer": held.name, "key": lines.key, "crs": lines.crs, "made": held.made}
+    if by_kinds:
+        mending = _ByKinds(layers, ask, lines, network, before, mending_of, removed, editor)
+        mending.mend()
+    else:
+        mending = mending_of(network, before["groups"], lines.ids, lines.shapes)
+        for number, one in enumerate(asked, start=1):
+            mending.take(number, one)
+        if mending.misfits:
+            raise _refused(422, "misfit", "not every fix fits the network", fixes=mending.misfits)
 
     values, left = _values_of(lines, sorted(set(mending.part_of.values())))
     edits = [edit for made in mending.fixes for edit in made["edits"]]
@@ -752,7 +813,6 @@ def fix(layers: MapLayers, ask) -> dict:
         carried = values[mending.part_of[edit["id"]]] if edit["op"] == "add" else None
         if carried:
             edit["values"] = carried
-    editor = {"layer": held.name, "key": lines.key, "crs": lines.crs, "made": held.made}
     settings = feature_edits_code.normalize_edit_features(
         feature_edits_code.settings_with(layers.settings, edits, **editor))
     table, skipped = layers.edited_by(settings, held)
@@ -762,18 +822,22 @@ def fix(layers: MapLayers, ask) -> dict:
         raise _refused(422, "not-applied", "the node's own function does not make of the edits what the fixes leave",
                        skipped=max(0, skipped - layers.unmatched))
 
-    after = lines.found(mending.network)
-    _hold_together(before["groups"], after["groups"], mending)
-    _hold_together(network_check.joined(network), network_check.joined(mending.network), mending)
-    _hold_to_the_most(layers, lines, network, mending, [
-        edit for edit in there if edit["op"] == "remove" and edit.get("enabled") is not False
-        and str(edit.get("label") or "").startswith(f"{by}, ")])
+    after = mending.found if by_kinds else lines.found(mending.network)
+    for groups, now in ((before["groups"], after["groups"]),
+                        (network_check.joined(network), network_check.joined(mending.network))):
+        cut_off = _cut_off(groups, now, mending.lines, mending.network)
+        if cut_off:
+            raise _refused(422, "cuts-off", "the fixes would cut lines off", **cut_off)
+    past = mending.gone and removed().past_the_most(mending.gone, mending.gone_metres)
+    if past:
+        raise _refused(422, "removes-too-much", "the fixes would remove too much of the network", **past)
     return {
         "layer": lines.name, "key": lines.key, "tolerance": lines.tolerance,
         "fixes": [{name: value for name, value in made.items() if name != "edits"} for made in mending.fixes],
         "leftOut": mending.left_out, "columnsLeft": left,
         "before": lines.counted(before, len(lines.ids)), "after": lines.counted(after, len(mending.lines)),
         "editor": editor, "edits": [made["edits"] for made in mending.fixes],
+        **({"byKinds": mending.told()} if by_kinds else {}),
     }
 
 
@@ -840,39 +904,327 @@ def _same_lines(ids, shapes) -> Counter:
     return Counter(zip(map(_id_key, ids), shapely.to_wkb(list(shapes)).tolist()))
 
 
-def _hold_together(before, after, mending) -> None:
-    """Refuse fixes that cut lines off: the lines of one group *before* them,
-    the group of each line of the network, must all be in one group *after*,
-    that of each line they leave. By a check's groups they leave no more parts,
-    and by those of the lines that are joined (``network_check.joined``) they
-    take no two apart that only cross or come near each other then."""
+def _cut_off(before, after, own, network) -> Optional[dict]:
+    """The lines fixes cut off, the first :data:`CUT_OFF_NAMED` by their ids,
+    and how many they are; None when there is none. The lines of one group
+    *before* the fixes, the group of each line there was, must all be in one
+    group *after*, that of each of the lines *own* they leave, which *network*
+    is. By a check's groups they leave no more parts, and by those of the lines
+    that are joined (``network_check.joined``) they take no two apart that only
+    cross or come near each other then."""
     import numpy as np
 
-    lengths, stays = np.bincount(after, weights=mending.network.lengths), {}
-    came_from = [before[line.of] for line in mending.lines]
+    lengths, stays = np.bincount(after, weights=network.lengths), {}
+    came_from = [before[line.of] for line in own]
     for part, now in zip(came_from, after):
         stays[part] = max(stays.get(part, now), now, key=lambda group: lengths[group])
-    cut_off = [line.id for line, part, now in zip(mending.lines, came_from, after) if stays[part] != now]
-    if cut_off:
-        raise _refused(422, "cuts-off", "the fixes would cut lines off", lines=cut_off[:CUT_OFF_NAMED], count=len(cut_off))
+    cut_off = [line.id for line, part, now in zip(own, came_from, after) if stays[part] != now]
+    return {"lines": cut_off[:CUT_OFF_NAMED], "count": len(cut_off)} if cut_off else None
 
 
-def _hold_to_the_most(layers: MapLayers, lines: _Lines, network, mending, earlier) -> None:
-    """Refuse removals past the most one agent makes in a network
-    (:data:`MOST_REMOVED`, :data:`MOST_LINES_REMOVED`): those of *mending*,
-    with those of its *earlier* edits, over the network as it is without
-    them."""
-    count, metres, whole = mending.gone, mending.gone_metres, float(network.lengths.sum())
-    if count and earlier:
-        edits = [edit for edit in layers.settings["edits"] if not any(edit is one for one in earlier)]
-        table, _skipped = layers.edited_by({**layers.settings, "edits": edits}, lines.layer.held)
-        without = network.with_lines(_lines_in(table)[1])
-        now, whole = whole, float(without.lengths.sum())
-        count, metres = count + max(0, len(without) - len(network)), metres + max(0.0, whole - now)
-    if count > MOST_LINES_REMOVED and metres > MOST_REMOVED * whole:
-        raise _refused(422, "removes-too-much", "the fixes would remove too much of the network",
-                       percent=math.ceil(100 * metres / whole), most=round(100 * MOST_REMOVED),
-                       lines=count, mostLines=MOST_LINES_REMOVED)
+class _Removed(NamedTuple):
+    """What the earlier edits of one agent removed of a network: how many lines
+    (*count*) and *metres*, and the length of the network without those edits
+    (*whole*)."""
+
+    count: int
+    metres: float
+    whole: float
+
+    def past_the_most(self, count, metres) -> Optional[dict]:
+        """What tells that so many more lines, of so many *metres*, are past
+        the most one agent removes of a network (:data:`MOST_REMOVED`,
+        :data:`MOST_LINES_REMOVED`); None when they are not."""
+        count, metres = self.count + count, self.metres + metres
+        if count <= MOST_LINES_REMOVED or metres <= MOST_REMOVED * self.whole:
+            return None
+        return {"percent": math.ceil(100 * metres / self.whole), "most": round(100 * MOST_REMOVED),
+                "lines": count, "mostLines": MOST_LINES_REMOVED}
+
+
+def _removed_before(layers: MapLayers, lines: _Lines, network, earlier) -> _Removed:
+    """What the edits *earlier* of the node's code, those one agent removed
+    lines with, took of the *network* (:class:`_Removed`)."""
+    now = float(network.lengths.sum())
+    if not earlier:
+        return _Removed(0, 0.0, now)
+    edits = [edit for edit in layers.settings["edits"] if not any(edit is one for one in earlier)]
+    table, _skipped = layers.edited_by({**layers.settings, "edits": edits}, lines.layer.held)
+    without = network.with_lines(_lines_in(table)[1], None)
+    whole = float(without.lengths.sum())
+    return _Removed(max(0, len(without) - len(network)), max(0.0, whole - now), whole)
+
+
+# ── every place of some kinds of problem ─────────────────────────────────────
+
+def _kinds_of(ask) -> list:
+    """The kinds of problem a call names, some of :data:`MENDED_BY`, each once
+    and with no fixes beside them."""
+    kinds = ask["kinds"]
+    if "fixes" in ask or not isinstance(kinds, list) or not kinds or len(kinds) != sum(kind in kinds for kind in MENDED_BY):
+        raise _refused(400, "bad-read", f"kinds is a list of some of {', '.join(MENDED_BY)}, each once, with no fixes")
+    return kinds
+
+
+def _fix_of(problem, ids) -> dict:
+    """The fix that mends *problem*, as one of a call's ``fixes`` asks it, its
+    lines by their *ids*."""
+    line = ids[problem["line"]]
+    if problem["kind"] == "touch":
+        return {"fix": "snap", "to": line}
+    return {"fix": MENDED_BY[problem["kind"]], "line": line, "to": ids[problem["to"]]}
+
+
+class _ByKinds:
+    """The lines of a network as a call by ``kinds`` mends them: every place of
+    those kinds a check finds but those its ``left`` names, in rounds, each a
+    ``network_fix.Mending`` of the lines as the one before left them. It holds
+    what :func:`fix` reads of a ``Mending``, each line with its place in the
+    layer, and what a check finds in the lines then (*found*).
+
+    A place is one an earlier check found when both are of one kind and of the
+    same lines of the layer, those its ``line`` and ``to`` are, or are parts of
+    (its *key*). One that is left is the same place whatever its kind is by
+    then, and one of an end or of a line drawn twice whatever is beside it
+    (:meth:`_look`). The node's code takes edits up to the call's ``most``
+    characters, its comment lines left out, each under the label its ``labels``
+    give the kind of the fix."""
+
+    def __init__(self, layers: MapLayers, ask, lines: _Lines, network, found, mending_of, removed, editor):
+        from utk_curio.sandbox.util import network_check
+        from utk_curio.sandbox.util.feature_edits_code import edit_features_code, py_literal
+
+        self._ask, self._layer, self._mending_of, self._removed = ask, lines, mending_of, removed
+        self._bare, self._editor = {**layers.settings, "edits": []}, editor
+        first = mending_of(network, found["groups"], lines.ids, lines.shapes)
+        self.lines, self.network, self.found, self._joined = first.lines, network, found, network_check.joined(network)
+        self.fixes, self.left_out, self.part_of, self.gone, self.gone_metres = [], [], {}, 0, 0.0
+        #: Why each place the last round looked at is not mended, by its key,
+        #: and why each whose fix would cut lines off is not tried again.
+        self._why, self._aside = {}, {}
+        #: The characters of the node's code, with what its call says once it
+        #: holds new edits; and whether the next fix has no room there.
+        self._written, self._full = len(py_literal(editor)), False
+        with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
+            self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
+        #: The lines each entry of ``left`` names, by their places in the
+        #: layer; and the entries that named a place other than a part.
+        self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
+        self._no_part: set = set()
+        #: The lines no removal takes, both of each pair an entry names that the
+        #: first check found drawn twice, each with those entries; of each line
+        #: that would go at a place that is left, the key of that place; and of
+        #: each end that is left, by its line and where it is, the key of its
+        #: place and the entries that name it.
+        self._safe, self._goes_at, self._ends = {}, {}, {}
+        self._look()
+        self._safe = {line: by for _key, lines, kind, by in self._left_now if kind == "duplicate" for line in lines}
+        self._first, self._came_up = len(self._places), 0
+        #: The places left of those the first check found, each the lines in its
+        #: key and all its lines.
+        self._first_left = [(key[1], self._lines_of(problem)) for key, problem, left in self._places if left]
+
+    def mend(self) -> None:
+        """Mend the places in rounds, until one changes nothing, the node's
+        code is full, or the call made the most fixes or rounds it makes."""
+        for _number in range(MOST_ROUNDS):
+            if not self._round() or self._full or len(self.fixes) == MOST_BY_KINDS:
+                break
+
+    def _look(self) -> None:
+        """Keep the places the check finds now, of the kinds asked (*_places*):
+        each its key, its problem and whether it is left, in the order a round
+        takes them. An entry of ``left`` names a problem when each of its lines
+        is one of the problem's, not only the line a part is nearest to; and a
+        part only when it named no other place.
+
+        Neither line of a pair that an entry names as drawn twice goes in this
+        call, nor any part of it (*_safe*). The check names the line that would
+        go beside the longest one it runs along, and an end beside the nearest,
+        which can be another once lines were cut: what is left there stays left,
+        by the same entry and as the same place. *_stay* has the ids of the
+        lines of each place left, by the entry, and *_left_now* its key, its
+        lines, its kind and its entries, but for a part's."""
+        from utk_curio.sandbox.util import network_check
+
+        self._places, self._stay, self._left_now, order = [], {}, [], [*MENDED_BY]
+        for problem in self.found["problems"]:
+            kind, goes = problem["kind"], self.lines[problem["line"]].of
+            pair = frozenset(self.lines[problem[name]].of for name in ("line", "to") if name in problem)
+            own = {self.lines[line].of for line in network_check.lines_in([problem])}
+            by = [at for at, entry in enumerate(self._left)
+                  if any(map(own.intersection, entry)) and all(map((own | pair).intersection, entry))]
+            if kind == "duplicate" and (goes in self._goes_at or kind in self._ask["kinds"]):
+                by = by or self._safe.get(goes, [])
+            key = ("left", pair | own & set().union(*self._left[by[0]])) if by else (kind, pair)
+            if kind == "duplicate" and by:
+                key = self._goes_at.setdefault(goes, key)
+            elif kind == "end" and (by or (goes, *problem["at"]) in self._ends):
+                key, by = self._ends.setdefault((goes, *problem["at"]), (key, by))
+            if kind == "part":
+                by = [at for at in by if at not in self._no_part]
+            elif by:
+                self._no_part.update(by)
+                self._left_now.append((key, own, kind, by))
+            for at in by:
+                self._stay.setdefault(at, {})[self._ids_now(at, problem)] = None
+            if kind in self._ask["kinds"]:
+                self._places.append((key, problem, bool(by)))
+        self._places.sort(key=lambda place: order.index(place[1]["kind"]))
+
+    def _lines_of(self, problem) -> list:
+        """The lines *problem* names, each once, as they are now."""
+        named = problem["line"], *problem.get("lines", ()), problem.get("to", problem["line"])
+        return [self.lines[line] for line in dict.fromkeys(named)]
+
+    def _ids_now(self, at, problem) -> tuple:
+        """The ids the lines of the entry *at* of ``left`` have in *problem*, a
+        place left by it, in the entry's order: each the one it gives while a
+        line there has it, else that of the part of that line there. Those of
+        the place itself, where the entry has a line that is not there."""
+        there = self._lines_of(problem)
+        now = [[line.id for line in there if line.of in places] for places in self._left[at]]
+        if not all(now):
+            return tuple(line.id for line in there)
+        return tuple(given if given in ids else ids[0] for given, ids in zip(self._ask["left"][at], now))
+
+    def _round(self) -> bool:
+        """Mend each place there is but those left and those set aside, up to
+        the most fixes of a call and as many as the node's code has room for,
+        then keep the first of the fixes, those that cut no line off. The place
+        of the next fix, when that one does, is set aside. Whether the round
+        kept a fix or set a place aside."""
+        ids, of = [line.id for line in self.lines], [line.of for line in self.lines]
+        mending = self._mending_of(self.network, self.found["groups"], ids, [line.shape for line in self.lines])
+        # After each fix: the lines, how many went, their metres, and the characters the edits take.
+        after, looked, full = [(mending.lines, 0, 0.0, self._written)], [], False
+        for key, problem, left in self._places:
+            if left or key in self._aside:
+                continue
+            if len(self.fixes) + len(mending.fixes) == MOST_BY_KINDS:
+                break
+            why, misfits = self._past_the_most(mending, problem), len(mending.misfits)
+            if not why:
+                mending.take(len(self.fixes) + len(after), _fix_of(problem, ids))
+                why = mending.misfits[-1] if len(mending.misfits) > misfits else None
+            if len(mending.fixes) == len(after):
+                written = after[-1][-1] + self._size(mending)
+                full = written > self._ask.get("most", math.inf)
+                if full:
+                    break
+                after.append((self._in_order(mending), mending.gone, mending.gone_metres, written))
+            looked.append((len(mending.fixes), key, why))
+
+        kept, cut_off = self._hold_together([lines for lines, *_ in after])
+        self._full = full and not cut_off
+        if cut_off:
+            culprit = next(key for made, key, why in looked if made == kept + 1 and not why)
+            self._aside[culprit] = {"why": "cuts-off", **cut_off}
+        settled = Counter(key for made, key, why in looked if made <= kept and not why)
+        self._why = {key: why for made, key, why in looked if made <= kept and why and key not in settled}
+        there = Counter(key for key, *_ in self._places) - settled
+
+        fixes, (own, gone, metres, self._written) = mending.fixes[:kept], after[kept]
+        self.fixes += fixes
+        self.part_of.update({one["id"]: of[mending.part_of[one["id"]]] for fix in fixes for one in fix["added"]})
+        self.lines = [line._replace(of=of[line.of]) for line in own]
+        self.gone, self.gone_metres = self.gone + gone, self.gone_metres + metres
+        self._look()
+        self._came_up += sum((Counter(key for key, *_ in self._places) - there).values())
+        return kept > 0 or bool(cut_off)
+
+    def _in_order(self, mending) -> list:
+        """The lines of *mending*, in a call that leaves places as the node
+        hands them on, the parts of cut lines last. Of two lines as near, or of
+        one length, a check names the first, and the next call has to find a
+        place that is left by the lines this one names."""
+        if not self._left:
+            return mending.lines
+        last = {line_id: at for at, line_id in enumerate(mending.part_of)}
+        return sorted(mending.lines, key=lambda line: last.get(line.id, -1))
+
+    def _past_the_most(self, mending, problem) -> Optional[dict]:
+        """Why a line drawn twice stays: with it, the agent's removals would be
+        past the most (:meth:`_Removed.past_the_most`); None when it may go."""
+        if problem["kind"] != "duplicate":
+            return None
+        going = [at for at, line in enumerate(mending.lines) if line.of == problem["line"]]
+        past = self._removed().past_the_most(
+            self.gone + mending.gone + len(going),
+            self.gone_metres + mending.gone_metres + float(mending.network.lengths[going].sum()))
+        return past and {"why": "removes-too-much", **past}
+
+    def _size(self, mending) -> int:
+        """The characters the edits of the last fix of *mending* take in the
+        node's code, a line of its call each."""
+        from utk_curio.sandbox.util.feature_edits_code import py_literal, settings_with
+
+        made = mending.fixes[-1]
+        of = {one["id"]: self.lines[mending.part_of[one["id"]]].of for one in made["added"]}
+        values, _left = _values_of(self._layer, sorted({*of.values()}))
+        edits = [{**edit, "label": (self._ask.get("labels") or {}).get(made["kind"], ""),
+                  **({"values": values[of[edit["id"]]]} if edit["op"] == "add" else {})} for edit in made["edits"]]
+        return sum(len(f"\n    {py_literal(edit)},") for edit in settings_with(self._bare, edits, **self._editor)["edits"])
+
+    def _hold_together(self, after) -> tuple:
+        """``(kept, cut_off)``: how many of a round's first fixes cut no line
+        off (:func:`_cut_off`), found by halves over *after*, the lines before
+        them and after each, and what the next one cuts off, None when all of
+        them hold. The network and what the check finds in it become those
+        after the ones *kept*."""
+        from utk_curio.sandbox.util import network_check
+
+        kept, past, at, cut_off = 0, len(after), len(after) - 1, None
+        now = self.network, self.found, self._joined
+        while past - kept > 1:
+            own, found = after[at], None
+            network = self.network.with_lines([line.shape for line in own], [line.of for line in own])
+            joined = network_check.joined(network)
+            cut = _cut_off(self._joined, joined, own, network)
+            if not cut:
+                found = self._layer.found(network)
+                cut = _cut_off(self.found["groups"], found["groups"], own, network)
+            if cut:
+                past, cut_off = at, cut
+            else:
+                kept, now = at, (network, found, joined)
+            at = (kept + past) // 2
+        self.network, self.found, self._joined = now
+        return kept, cut_off
+
+    def told(self) -> dict:
+        """The numbers of the places of the kinds asked: those the first check
+        ``found`` and those that ``cameUp`` since; of them all, how many are
+        ``mended``, ``left`` as asked, ``notMended``, the first with ``why``
+        each, by the fix it takes now, and ``waiting``, the node's code being
+        ``full`` or not. ``leftMended`` has, for each place among those mended
+        that was left and that another's fix took away, the ids its lines had
+        before the call; and ``setAside`` is how many of those not mended took
+        a round of the call each, since their fix would cut lines off. Of the
+        entries of ``left``, by their places in it, ``stay`` has those of the
+        places left that are there now, for the next call: each by the ids its
+        lines have by then, once for each different set of them. ``unfit`` are
+        those that name no such place, nor one of ``leftMended``."""
+        ids, whys = [line.id for line in self.lines], {**self._why, **self._aside}
+        left = sum(left for *_, left in self._places)
+        why = [{**whys[key], **_fix_of(problem, ids)} for key, problem, left in self._places if not left and key in whys]
+        gone, count, by_key = [], Counter(), Counter(key[1] for key, *_ in self._left_now)
+        for lines, there in self._first_left:
+            its, count[lines] = {line.of for line in there}, count[lines] + 1
+            # Still there while as many of those left now have its key, or two of its lines, the key's among them.
+            if count[lines] > by_key[lines] and count[lines] > sum(
+                    key[1] == lines or lines <= own and len(its & own) > 1 for key, own, *_ in self._left_now):
+                gone.append((lines, [line.id for line in there if len(lines) == 1 or line.of in lines]))
+        return {
+            "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
+            "left": left, "notMended": len(why), "why": why[:NOT_MENDED_NAMED],
+            "waiting": len(self._places) - left - len(why), "full": self._full,
+            "setAside": sum(one["why"] == "cuts-off" for one in why),
+            "leftMended": [named for _lines, named in gone],
+            "unfit": [at for at, entry in enumerate(self._left) if at not in self._stay and not any(
+                all(map(lines.intersection, entry)) for lines, _named in gone)],
+            "stay": [[at, [*now]] for at in sorted(self._stay) for now in self._stay[at]],
+        }
 
 
 # ── a selection's features ───────────────────────────────────────────────────

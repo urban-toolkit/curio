@@ -919,6 +919,10 @@ the other.
   only the lines drawn twice".
 - It checks the lines as the map draws them, with the edits its Map Editor
   holds, committed or not.
+- It sets aside the places where two lines are on different levels, such as a
+  bridge and the street below it, and its reply says how many. The columns
+  `bridge` and `tunnel` tell it, and so do OpenStreetMap's `layer` and `level` on
+  lines with an `osm_id`.
 - Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse
   or run close together: "Check it again with 5 metres". Below 3 m, a line drawn
   twice runs within half the distance you ask for.
@@ -944,6 +948,15 @@ between it and the node that loads the lines.
 - A part cut off from the rest is joined to it over a gap of at most 15 m (five
   times the check's distance, never more than 25 m), or removed when it is shorter
   than 200 m. A dead end that short can be removed too.
+
+Ask for all of them, or for some of the kinds, such as "Fix the crossings", and it
+mends every place of them in one go, those that come up as the lines change among
+them, with at most 250 fixes. When places are left to mend, it says how many and
+asks whether to go on, or, once the Map Editor's list is full, says to run that node
+and to put a second Map Editor between it and the map. A place it cannot mend stays
+as it is, and its reply names the lines and says why: two lines share an id, for
+one, or a line that another crosses has several pieces. Say of a part cut off from
+the rest whether to join it or to remove it.
 
 In all, it removes at most a tenth of the network's length, or 3 lines when those
 are more. Remove others yourself, in the Map Editor.
