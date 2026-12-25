@@ -427,7 +427,10 @@ export function EditFeaturesBody({
   const { server, records, currentId: current } = useNodeEntries(nodeId, code);
   const undoTo = editable ? undoStep(records, current, code) : null;
   const redoTo = editable ? redoStep(records, current, code) : null;
-  const steppingRef = useRef(false);
+  // The code the Undo or Redo on its way to the server began from. While the
+  // node still shows it, another click is the same step; once it shows what
+  // that step wrote, the next one is made, the answer in or not.
+  const steppingFromRef = useRef<string | null>(null);
   const go = (step: HistoryStep | null, label: "Undo" | "Redo") => {
     if (!step || !editable) return;
     setPicked([]);
@@ -436,9 +439,9 @@ export function EditFeaturesBody({
       onWrite(step.code);
       return;
     }
-    if (steppingRef.current) return;
-    steppingRef.current = true;
     const from = code;
+    if (steppingFromRef.current === from) return;
+    steppingFromRef.current = from;
     chooseEntry(nodeId, step.current, step.code);
     void (async () => {
       try {
@@ -447,7 +450,7 @@ export function EditFeaturesBody({
       } catch (failure) {
         toast?.showToast((failure as Error)?.message || `${label} could not be made.`, "warning");
       } finally {
-        steppingRef.current = false;
+        if (steppingFromRef.current === from) steppingFromRef.current = null;
       }
     })();
   };

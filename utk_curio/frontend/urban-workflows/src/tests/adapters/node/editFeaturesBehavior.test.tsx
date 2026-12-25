@@ -137,8 +137,10 @@ function mountLive(log: EditFeaturesSettings | undefined, flowExtra: Record<stri
     provenance.current = useProvenanceContext();
     return null;
   }
+  let fromTheDoc: (text: string) => void = () => {};
   function Canvas({ children }: { children: React.ReactNode }) {
     const [live, setLive] = React.useState<any>(first);
+    fromTheDoc = (text) => setLive((now: any) => ({ ...now, defaultCode: text, code: text }));
     const flow = {
       nodes: [{ id: NODE, type: "curio.builtin/edit-features", data: live }, ...more],
       edges,
@@ -173,6 +175,8 @@ function mountLive(log: EditFeaturesSettings | undefined, flowExtra: Record<stri
     markDirty,
     codeNow,
     log: () => settingsIn(codeNow())?.edits ?? [],
+    /** Code the server wrote into the node reaches the canvas, through the dataflow's doc. */
+    codeArrives: (text: string) => act(() => fromTheDoc(text)),
     /** The entries of the node's Provenance drawer. */
     entries: (): NodeExecRecord[] => provenance.current?.getAllNodeProvenance()[NODE] ?? [],
   };
@@ -428,6 +432,29 @@ describe("on a dataflow whose history the server keeps", () => {
       "Ben changed this node after; nothing was undone.", "warning",
     ));
     expect(writeCode).toHaveBeenCalledTimes(2);
+  });
+
+  test("Redo is made as soon as the node shows what Undo put back, though the server's answer to that Undo is still on its way; a double click on Undo is one Undo", async () => {
+    const { codeArrives } = mountLive(OFF, LINKED);
+    await screen.findByTestId("interaction-connected");
+    const undo = () => screen.getByTestId("interaction-undo");
+    const redo = () => screen.getByTestId("interaction-redo");
+    await waitFor(() => expect(undo()).not.toBeDisabled());
+
+    let answerTheUndo: (value: unknown) => void = () => {};
+    writeCode.mockReturnValueOnce(new Promise((resolve) => { answerTheUndo = resolve; }));
+    writeCode.mockResolvedValueOnce({ ok: true });
+    fireEvent.click(undo());
+    fireEvent.click(undo());
+    await waitFor(() => expect(writeCode).toHaveBeenCalled());
+    codeArrives(editFeaturesCode(LOG, 2));
+    expect(redo()).not.toBeDisabled();
+    fireEvent.click(redo());
+    await waitFor(() => expect(writeCode.mock.calls.map(([, , change]) => change)).toEqual([
+      { from: editFeaturesCode(OFF, 2), code: editFeaturesCode(LOG, 2), label: "Undo" },
+      { from: editFeaturesCode(LOG, 2), code: editFeaturesCode(OFF, 2), label: "Redo" },
+    ]));
+    await act(async () => answerTheUndo({ ok: true }));
   });
 });
 

@@ -15,8 +15,10 @@ from utk_curio.backend.app.packages.domain.catalog_family import (
 )
 from utk_curio.backend.app.packages.application import package_dependencies as packages_dependencies
 from utk_curio.backend.app.packages.application import prune as packages_prune
+from utk_curio.backend.app.packages.application import python_modules as packages_python_modules
+from utk_curio.backend.app.packages.application import store_reads as packages_store_reads
 from utk_curio.backend.app.packages.application import templates as packages_templates
-from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
+from utk_curio.backend.app.packages.application.model_packages import fetched_from, weights_on_first_use
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories import (
@@ -97,13 +99,20 @@ def dataflow_package_payloads(owners) -> list[dict]:
     :func:`installed_package_payloads` and in its order, each ``readOnly``.
     A canvas of the dataflow that is not its owner's, an invited editor's or
     a watcher's, draws the nodes of a package it does not hold from these.
-    Manifests only: nothing is copied or written.
+    Manifests only: nothing is copied or written. ``importableModules`` names
+    the modules a node of the package can import, each with the package that
+    ships it (``python_modules.importable_modules``): a node saved from such a
+    canvas names that package among its needs (``factory_install``).
+    ``weightsFrom``, on a model whose weights Curio downloads, says where they
+    come from (``model_packages.fetched_from``), as the refusal of a saved
+    node that loads it does.
 
     A lock owner, as :func:`installed_package_payloads` is: the enumeration
     and the manifests are read under one hold of the owner's store's seed
     lock, so a seed or an install there is never seen halfway."""
-    # Read before the store's lock, which reading what the dataflow uses takes.
+    # Read before the store's lock, which each of the two reads takes.
     used = owners.used
+    majors_by_pkg = packages_store_reads._installed_majors_by_pkg(owners.store_key)
     out: list[dict] = []
     with package_seed_lock(owners.store_key, shared=True):
         for package_path in list_user_packages(owners.store_key):
@@ -118,6 +127,11 @@ def dataflow_package_payloads(owners) -> list[dict]:
             # The manifest's, and nothing else of the folder.
             payload.pop("readme", None)
             payload["readOnly"] = True
+            payload["importableModules"] = packages_python_modules.importable_modules(
+                owners.store_key, package_path.name, manifest, majors_by_pkg,
+            )
+            if (weights_from := fetched_from(manifest)) is not None:
+                payload["weightsFrom"] = weights_from
             out.append(payload)
     out.sort(
         key=lambda p: (-int(p.get("createdAtMs") or 0), p.get("dirName") or ""),
