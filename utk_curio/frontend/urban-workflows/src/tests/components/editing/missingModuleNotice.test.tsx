@@ -266,3 +266,55 @@ describe("a module a package ships", () => {
     )).toBeInTheDocument();
   });
 });
+
+describe("a node of the owner's package, for someone with only the dataflow's link", () => {
+  // Nothing failed and no module is missing: the node says why it shows no
+  // result, which package it needs, in bold, and how to get it.
+  const FLOOD = { id: "ai.test.flood-tools", kind: "node", name: "Flood tools" };
+  const SAM = { id: "model.meta.sam3", kind: "model", name: "SAM 3" };
+
+  describe.each([
+    ["something changed", "changed", "This node has to run again, since its code or something above it changed."],
+    ["nothing is stored", "no-result", "This node has no stored result."],
+  ])("when %s", (_when, why, first) => {
+    it.each([
+      [
+        "only the owner has the package", FLOOD, "owner",
+        "It needs Flood tools, which only this dataflow's owner has. Ask them to invite you to edit the dataflow, "
+        + "or to export the package for you to import.",
+        "",
+      ],
+      [
+        "a guest of a hosted Curio asks", FLOOD, "guest",
+        "It needs Flood tools. Adding Flood tools is not available for guest users, because every guest shares one "
+        + "account. Sign in with an account to add it.",
+        "",
+      ],
+      [
+        "the shared catalog has the package", FLOOD, "catalog",
+        "It needs Flood tools, which your account does not have. Add it on the Node Catalog page, then run this node "
+        + "again.",
+        "Open the Node Catalog",
+      ],
+      [
+        "the shared catalog has the package, a model's", SAM, "catalog",
+        "It needs SAM 3, which your account does not have. Add it on the Model Catalog page, then run this node again.",
+        "Open the Model Catalog",
+      ],
+    ])("and %s", (_whose, needed, from, how, opens) => {
+      const { container } = renderNotice({
+        module: "", distribution: null, installable: false, reason: "package-needed", detail: null,
+        package: needed, why, from,
+      } as any);
+
+      const box = container.querySelector("[data-curio-missing-module]");
+      expect(box).not.toBeNull();
+      const said = (box!.textContent ?? "").replace(/\s+/g, " ").trim();
+      expect(said.slice(0, said.length - opens.length).trim()).toBe(`${first} ${how}`);
+      expect(said.endsWith(opens)).toBe(true);
+      expect(Array.from(box!.querySelectorAll("strong, b"), (bold) => bold.textContent)).toEqual([needed.name]);
+      // The catalog's page is one press away, when it has the package.
+      expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(opens ? [opens] : []);
+    });
+  });
+});

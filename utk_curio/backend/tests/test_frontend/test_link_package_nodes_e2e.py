@@ -1,0 +1,187 @@
+"""Playwright E2E: a node of the owner's package, for someone who has only the
+dataflow's link.
+
+Ana's dataflow holds Rainfall, whose widget says how many hours it rained;
+Depth, a node of her package Flood tools, below it; and Depth doubled below
+that. She ran it. Bob opens it from its link. His account has no Flood tools,
+so Depth's code never runs for him:
+
+1. Run this node shows him Depth's stored result while nothing changed, by a
+   Shift+click too, and says nothing of running its code again.
+2. He changes Rainfall's hours and presses Run All. Depth says which package it
+   needs and how to get it, under its last result, and its header reads Needs a
+   package. The node below reads Not run, and says why.
+3. With the hours as they were, Run All shows Depth's stored result again.
+
+Run::
+
+    CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_link_package_nodes_e2e.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING
+
+import pytest
+from playwright.sync_api import expect
+
+from .test_agent_view_select_e2e import Dataflow
+from .test_package_roundtrip_e2e import uninstall_packages  # noqa: F401 - a fixture of these tests
+from .test_run_all_reuse_e2e import REUSED, _run_this_node, _wait_for_output
+from .test_saved_package_nodes_e2e import PLAY, _edge, _node, _package_id, _spec
+from .test_widget_tags_e2e import _set_number
+from .utils import (
+    _OUTPUT_ARTIFACT_JS,
+    SandboxRuns,
+    api_json,
+    node_locator,
+    read_node_output_text,
+    run_all_and_wait,
+)
+
+if TYPE_CHECKING:
+    from .utils import FrontendPage
+
+pytestmark = pytest.mark.accounts
+
+RAIN, DEPTH, BELOW = "link-rain", "link-depth", "link-below"
+NODES = (RAIN, DEPTH, BELOW)
+PYTHON = "curio.builtin/python-computation"
+HOURS = {"name": "hours", "type": "number", "label": "Hours", "default": 3}
+RAIN_CODE = "hours = [!! hours !!]\nreturn hours * 10\n"
+DEPTH_CODE = (
+    "from flood_helpers import depth\n\n"
+    "metres = depth(input_0)\n"
+    "print(f'<<depth {metres}>>')\n"
+    "return metres\n"
+)
+BELOW_CODE = "print(f'<<below {input_0 * 2}>>')\nreturn input_0 * 2\n"
+
+FLOOD_TOOLS = "test.flood-tools@1"
+#: What Depth says to Bob once something above it changed: only Ana has its package.
+NEEDS = (
+    "This node has to run again, since its code or something above it changed. It needs Flood tools, which only "
+    "this dataflow's owner has. Ask them to invite you to edit the dataflow, or to export the package for you to "
+    "import."
+)
+NOT_RUN = '"Depth", the node feeding this one, needs a package. Open it to see which.'
+
+
+def _flood_tools() -> dict[str, str]:
+    """The files of Ana's package: its one node, and the function that node calls."""
+    port = [{"cardinality": "1", "types": ["VALUE"]}]
+    manifest = {
+        "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+        "id": _package_id(FLOOD_TOOLS), "name": "Flood tools", "version": "1.0.0",
+        "description": "Test package: how deep the water stands after some rain.",
+        "publisher": "Curio tests", "license": "MIT", "permissions": [], "createdAt": "2026-12-01T12:00:00Z",
+        "compatibility": {"curioRuntime": ">=0.5.0", "major": 1},
+        "dependencies": {"js": {}, "packages": {}, "python": {}},
+        "templates": [{
+            "id": "depth", "label": "Flood depth", "description": "The depth of the water, in metres.",
+            "category": "computation", "engine": "python", "editor": "code", "behavior": "code",
+            "hasCode": True, "hasWidgets": False, "hasGrammar": False, "icon": None,
+            "inputPorts": port, "outputPorts": port, "source": "sources/depth.py",
+        }],
+    }
+    return {
+        "manifest.json": json.dumps(manifest, indent=2),
+        "sources/depth.py": DEPTH_CODE,
+        "sources/flood_helpers.py": "def depth(rain):\n    return rain / 4\n",
+    }
+
+
+def _anas_dataflow() -> dict:
+    rain = _node(RAIN, PYTHON, "Rainfall", (0, 0), RAIN_CODE)
+    rain["metadata"]["widgets"] = [HOURS]
+    return _spec("A flood, from its link", [
+        rain,
+        _node(DEPTH, f"{_package_id(FLOOD_TOOLS)}/depth", "Depth", (650, 0), DEPTH_CODE),
+        _node(BELOW, PYTHON, "Depth doubled", (1300, 0), BELOW_CODE),
+    ], [_edge(RAIN, DEPTH), _edge(DEPTH, BELOW)], packages=[FLOOD_TOOLS])
+
+
+@pytest.fixture()
+def flow(app_frontend: "FrontendPage", current_server: str, browser, uninstall_packages):  # noqa: F811
+    """Ana's dataflow, with Flood tools in her account and in no catalog."""
+    def in_the_catalog(action: str, **more) -> None:
+        api_json(f"{current_server}/api/testing/catalog-package", "unused", method="POST", timeout=60.0,
+                 payload={"action": action, "dirName": FLOOD_TOOLS, **more})
+
+    shared = Dataflow(app_frontend.base_url, current_server, browser, "link_package")
+    try:
+        shared.ana = shared.person(shared.owner, "Ana", spec=_anas_dataflow())
+        token = shared.tokens[shared.owner]
+        # Her account takes it from the shared catalog, which then lacks it.
+        in_the_catalog("plant", files=_flood_tools())
+        try:
+            uninstall_packages(token, FLOOD_TOOLS)
+            api_json(f"{current_server}/api/packages/projects/{shared.project_id}/install", token, method="POST",
+                     payload={"dirName": FLOOD_TOOLS}, timeout=60.0)
+        finally:
+            in_the_catalog("remove")
+        yield shared
+    finally:
+        shared.close()
+
+
+def _header(page, node_id: str):
+    return node_locator(page, node_id).locator(".curio-node-header")
+
+
+def test_someone_with_only_the_link_gets_a_package_nodes_stored_result_or_what_it_needs(flow):
+    ana = flow.ana
+    flow.open(ana, "owner", NODES)
+    run_all_and_wait(ana, timeout_ms=180000)
+    _wait_for_output(ana, BELOW, "<<below 15.0>>", "After Ana's Run All")
+    made = {node_id: ana.evaluate(_OUTPUT_ARTIFACT_JS, node_id) for node_id in NODES}
+    assert all(made.values()), f"a node shows no result after Ana's Run All: {made}"
+
+    bob = flow.person(flow.editor, "Bob")
+    held = api_json(f"{flow.backend}/api/packages", flow.tokens[flow.editor])["packages"]
+    assert FLOOD_TOOLS not in {row["dirName"] for row in held}, "Bob's account has Ana's package"
+    flow.open(bob, "watcher", NODES)
+    _wait_for_output(bob, DEPTH, made[DEPTH], "Ana's dataflow, opened from its link")
+
+    # 1. Nothing changed: Run this node shows him the stored result.
+    play = node_locator(bob, DEPTH).locator(PLAY)
+    expect(play).to_have_count(1)
+    # Its tooltip is its name alone, with nothing of a Shift+click.
+    expect(play).to_have_attribute("data-tooltip", play.get_attribute("aria-label"))
+    runs = SandboxRuns(bob)
+    for again in (False, True):
+        _run_this_node(bob, DEPTH, again=again)
+        shown = read_node_output_text(bob, DEPTH)
+        assert REUSED in shown and "same code, inputs and datasets." in shown and made[DEPTH] in shown, shown
+        assert "Shift+click" not in shown and "<<depth" not in shown, shown
+    assert runs.stop() == [], "Bob's Run this node computed a node"
+
+    # 2. He changes the widget above it, and runs every node.
+    _set_number(bob, RAIN, "Hours", 6)
+    runs = SandboxRuns(bob)
+    run_all_and_wait(bob, timeout_ms=180000)
+    depth = node_locator(bob, DEPTH)
+    words = depth.locator("[data-curio-missing-module]")
+    expect(words).to_have_text(NEEDS, timeout=30000)
+    expect(words.locator("strong")).to_have_text("Flood tools")
+    expect(_header(bob, DEPTH)).to_contain_text("Needs a package")
+    expect(_header(bob, DEPTH)).not_to_contain_text(re.compile("Done|Error"))
+    expect(depth.locator('[data-tooltip="Executed"]')).to_have_count(0)
+    shown = read_node_output_text(bob, DEPTH)
+    assert made[DEPTH] in shown, f"Depth's last result went: {shown!r}"
+    expect(_header(bob, BELOW)).to_contain_text("Not run")
+    expect(_header(bob, BELOW)).not_to_contain_text(re.compile("Done|Error"))
+    expect(bob.get_by_test_id(f"node-outcome-{BELOW}")).to_contain_text(NOT_RUN)
+    assert runs.stop() == [RAIN], "only the node Bob changed has code to run for him"
+
+    # 3. The widget as it was: every node shows what Ana's run made.
+    _set_number(bob, RAIN, "Hours", 3)
+    runs = SandboxRuns(bob)
+    run_all_and_wait(bob, timeout_ms=180000)
+    expect(words).to_have_count(0, timeout=30000)
+    for node_id in NODES:
+        _wait_for_output(bob, node_id, made[node_id], "After Bob set the hours back")
+        expect(_header(bob, node_id)).to_contain_text("Done")
+    assert runs.stop() == [], "with the hours as they were, Bob's Run All computed a node"

@@ -338,14 +338,17 @@ def wait_for_server_part_to_end(page, token: str, project_id: str, *,
 def _reached_the_sandbox(request) -> bool:
     """Whether the node run *request* posted reached the sandbox: its reply
     reused nothing (a request of a Run All may be answered with what the
-    node's last run kept, ``reused``). A request with no reply to read counts
-    as sent."""
+    node's last run kept, ``reused``), and does not say which package the node
+    needs in place of running it (``missingModule``, ``package-needed``). A
+    request with no reply to read counts as sent."""
     try:
         response = request.response()
         reply = response.json() if response is not None else {}
     except Exception:  # noqa: BLE001 - a reply that cannot be read counts as a run
         return True
-    return not (isinstance(reply, dict) and reply.get("reused"))
+    if not isinstance(reply, dict):
+        return True
+    return not reply.get("reused") and (reply.get("missingModule") or {}).get("reason") != "package-needed"
 
 
 class SandboxRuns:

@@ -7,14 +7,15 @@
  * its node as "No installed package provides ...": the registry was built
  * from their own stores alone. A canvas opened from the dataflow's link now
  * also lists the packages the dataflow uses from her store, read-only
- * (`GET /api/packages/dataflows/<id>`), and draws their nodes. bob's runs use
- * her copy, so his node has its Play; erin's runs read none of her packages,
- * so hers has none, but for a node that runs with nothing of its package: a
- * chart, a map, a Simple View or a Data Pool alice saved as her package's draws
- * from its input in erin's page as the built-in one does. A package the account
- * holds stays its own copy, and alice's canvas of her own dataflow asks for
- * nothing more. The registry also keeps the packages that listing gave, one
- * with no node among them, for the catalog drawer.
+ * (`GET /api/packages/dataflows/<id>`), and draws their nodes, each with its
+ * Play. bob's runs use her copy. erin's read none of her packages: a chart, a
+ * map, a Simple View or a Data Pool alice saved as her package's needs nothing
+ * of it, and draws from its input in erin's page as the built-in one does, and
+ * for a node with code to run her page asks the server, which answers with its
+ * stored result or with what it needs (`watcherPackageNodes.test.tsx`). A
+ * package the account holds stays its own copy, and alice's canvas of her own
+ * dataflow asks for nothing more. The registry also keeps the packages that
+ * listing gave, one with no node among them, for the catalog drawer.
  *
  * Drives the real registry through `refreshPackageRegistry`, as ProjectLoader
  * calls it once a dataflow opened from its link has loaded
@@ -263,12 +264,12 @@ describe("alice's dataflow, opened from its link by an account that does not hol
     expect(play(container)).not.toBeNull();
   });
 
-  test("a watcher's canvas draws it too, with no Play", async () => {
+  test("a watcher's canvas draws it too, with its Play", async () => {
     await open([], { fromItsLink: true });
     const { container, queryByTestId } = await draw("shared", "watcher");
 
     expect(queryByTestId("unresolved-node")).toBeNull();
-    expect(play(container)).toBeNull();
+    expect(play(container)).not.toBeNull();
   });
 });
 
@@ -313,21 +314,22 @@ describe("her packages as the catalog drawer reads them from the registry", () =
 
 describe("a node alice saved as her package's, on a watcher's canvas", () => {
   test.each([
-    ["chart", true],
-    ["map", true],
-    ["table", true],
-    ["pool", true],
-    // Its code may call what her package adds, which a watcher's runs do not read.
-    ["retouch", false],
-    ["counts", false],
-    ["steps", false],
-  ] as const)("%s: has its Play when it runs with nothing of her package", async (name, hasPlay) => {
+    "chart",
+    "map",
+    "table",
+    "pool",
+    // Its code may call what her package adds, which a watcher's runs do not
+    // read: its Play shows its stored result, or what it needs.
+    "retouch",
+    "counts",
+    "steps",
+  ] as const)("%s: has its Play", async (name) => {
     await open([], { fromItsLink: true });
     const { container, queryByTestId } = await draw("shared", "watcher", { nodeType: savedAs(name) });
 
     expect(tryGetNodeDescriptor(savedAs(name))?.package?.ownersCopy).toBe(true);
     expect(queryByTestId("unresolved-node")).toBeNull();
-    expect(play(container) !== null).toBe(hasPlay);
+    expect(play(container)).not.toBeNull();
   });
 
   test("a chart draws from the rows that reach it", async () => {
@@ -345,6 +347,17 @@ describe("a node alice saved as her package's, on a watcher's canvas", () => {
     const { rerender } = await draw("shared", "watcher", pool);
     await act(async () => {
       rerender(<UniversalNode data={{ ...pool, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+    expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("a run asks for a node with code to run, rather than counting it as done", async () => {
+    await open([], { fromItsLink: true });
+    const steps = { nodeId: "n1", nodeType: savedAs("steps"), input: "" };
+    const { rerender } = await draw("shared", "watcher", steps);
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...steps, triggerExec: 1 }} isConnectable />);
     });
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockDone).not.toHaveBeenCalled();
