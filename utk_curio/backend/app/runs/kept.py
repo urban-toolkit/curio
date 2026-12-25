@@ -58,7 +58,10 @@ A copy of a dataflow starts with an entry of its own for each result the
 original shows whoever copies it (``reopen.copy_results``, :func:`keep_copies`),
 under the key its own runs look up, and with a folder of its own of what each
 holds, in the copier's account (:func:`copy_sessions`), as it has the files
-their rows name: either dataflow goes without the other.
+their rows name: either dataflow goes without the other. A hosted guest's own
+copy of a dataflow every guest opens (``projects/visitor_copies.py``) starts
+with none: it shows the original's where they are (:func:`shown_entry`), so
+they do not go with what the guest's runs keep on it.
 
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
@@ -290,7 +293,8 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
 
 def _downloaded(dataset_id: str, user_key: Optional[str]) -> list:
     """How many files of the collection *dataset_id* the media folder of
-    *user_key* holds, and their bytes: the dataflow's owner's, as the rest of
+    *user_key* holds, and their bytes: the dataflow's owner's
+    (``cache_collection.cached_for``), as the rest of
     a step's key, so whoever runs it looks up one key. Empty for none, as for
     any other dataset."""
     from utk_curio.backend.app.discovery.application import cache_collection
@@ -298,7 +302,7 @@ def _downloaded(dataset_id: str, user_key: Optional[str]) -> list:
     count = 0
     if user_key:
         with contextlib.suppress(cache_collection.FolderBeingHandedOver):
-            count, size = cache_collection.cached_count(user_key, dataset_id)
+            count, size = cache_collection.cached_count(cache_collection.cached_for(user_key), dataset_id)
     return [count, size] if count else []
 
 
@@ -562,20 +566,44 @@ def dataflow_entry(project_id: str, name: str, member: Optional[str] = None) -> 
     return _newest_holding(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id, _members(member)), name)
 
 
+def copied_dataflow(project_id: Optional[str]):
+    """The row of the dataflow whose results *project_id*, a hosted guest's
+    copy of it, shows in place for each node the guest has not changed
+    (``visitor_copies.copied_row``), as whoever opens that one reads them:
+    none that is its owner's alone. None for any other dataflow, whose results
+    are all its own."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    return visitor_copies.copied_row(project_id)
+
+
+def shown_entry(project_id: str, name: str, member: Optional[str] = None) -> Optional[KeptStepOutput]:
+    """:func:`dataflow_entry`, or, for one *project_id*, a hosted guest's copy,
+    does not hold, that of the dataflow it copies (:func:`copied_dataflow`).
+    *member* is who reads *project_id*: of the other, only what whoever opens
+    it reads is found. Whose run made it is told by its own ``project_id``."""
+    entry = dataflow_entry(project_id, name, member)
+    copied = copied_dataflow(project_id) if entry is None and name else None
+    return entry if copied is None else dataflow_entry(copied.id, name)
+
+
 def project_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
     """The live output a run of *project_id* kept, its owner's, an editor's
     or a viewer's, that holds the artifact *name*, the newest, or None:
-    whether *name* is one of that dataflow's kept outputs. One that is an
-    editor's alone (:func:`account_private`) is none of them."""
+    whether *name* is one of that dataflow's kept outputs, or, for a hosted
+    guest's copy, one of those everyone reads of the dataflow it copies
+    (:func:`copied_dataflow`). One that is an editor's alone
+    (:func:`account_private`) is none of them."""
     if not name:
         return None
+    shared = KeptStepOutput.private_to.is_(None)
     editors_own = KeptStepOutput.private_to.startswith(account_private(""))
-    return _newest_holding(
-        KeptStepOutput.query.filter(
-            KeptStepOutput.project_id == project_id,
-            db.or_(KeptStepOutput.private_to.is_(None), db.not_(editors_own)),
-        ),
-        name,
+    entry = _newest_holding(KeptStepOutput.query.filter(
+        KeptStepOutput.project_id == project_id, db.or_(shared, db.not_(editors_own)),
+    ), name)
+    copied = copied_dataflow(project_id) if entry is None else None
+    return entry if copied is None else _newest_holding(
+        KeptStepOutput.query.filter(KeptStepOutput.project_id == copied.id, shared), name,
     )
 
 
@@ -1095,7 +1123,8 @@ def _named_folders(query) -> set:
 
 def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     """The runs' folders that the rows of the outputs *names*, kept on
-    *project_id*, may name: what the rows of a step that reads them may name
+    *project_id*, or on the dataflow it copies (:func:`copied_dataflow`), may
+    name: what the rows of a step that reads them may name
     too, since a step hands on rows it read (a filter, a join). A saved
     output among them (*saved*, ``{name: {"path"}}`` as a run's saved inputs
     hold them, ``node_exec.resolve_saved_inputs``) names those its data
@@ -1122,8 +1151,10 @@ def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
         KeptStepOutput.output_path.in_(names),
         *[KeptStepOutput.artifact_ids.contains(json.dumps(name)) for name in names],
     )
+    copied = copied_dataflow(project_id)
+    dataflows = [project_id, *([copied.id] if copied is not None else ())]
     return found | _named_folders(
-        KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id).filter(holding)
+        KeptStepOutput.query.filter(KeptStepOutput.project_id.in_(dataflows)).filter(holding)
     )
 
 

@@ -51,7 +51,9 @@ names the copy, made or not yet, as the guest's canvas does
 (``dashboard_copy_id``), and from the guest's first visit its runs are a
 dashboard of their own, the copy's (``dashboard:<copy id>``), which joins and
 waits on no other visitor's runs: while the guest has no copy they run the
-dataflow and keep on it, as anyone's run of it does.
+dataflow and keep on it, as anyone's run of it does. A step of the copy whose
+key there holds nothing uses what the dataflow holds under the key the step has
+there, where it is (``kept.copied_dataflow``).
 
 A step only a browser runs (an Autark compute node, or an Autark map or plot
 that also loads data or runs a pass) is the page's. The run ends asking for it
@@ -110,6 +112,7 @@ from utk_curio.backend.app.runs import jobs
 from utk_curio.backend.app.runs.kept import (
     call_key,
     canonical,
+    copied_dataflow,
     datasets_read,
     digest,
     folders_named_by,
@@ -751,11 +754,20 @@ def _run_events(
     from utk_curio.backend.app.execution.run_engine import run_events
     from utk_curio.backend.app.monitor import usage as monitor_usage
     from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
     from utk_curio.backend.app.users.connection_keys import secret_names
     from utk_curio.backend.app.users.models import User
 
     kept_on = kept_on or project_id
-    packages = packages_fingerprint(user_key)
+    # Where a step's kept output is looked for, each with the packages and the
+    # account its key is of, and whom a try reads it for: what the run keeps on,
+    # then, for a hosted guest's own copy, the dataflow it copies, whose results
+    # it uses where they are.
+    places = [(kept_on, packages_fingerprint(user_key), owner_id, reader)]
+    copied = copied_dataflow(kept_on)
+    if copied is not None:
+        places.append((copied.id, packages_fingerprint(_owner_user_dir_key(copied)), copied.user_id,
+                       page_reader(project_id, copied.id)))
     # The steps whose outputs are not kept, too big to keep (``kept.keep``) or
     # read from a saved input whose record cannot be read now, by their
     # output's name: ``(session, run's folder)``. The run's later steps still
@@ -764,7 +776,7 @@ def _run_events(
     unkept: dict = {}
     unkept_lock = threading.Lock()
 
-    def tried(node_id: str, output: dict, session: str) -> None:
+    def tried(node_id: str, output: dict, session: str, reader: Optional[str] = reader) -> None:
         # What an agent's try reads of a step a tile draws: a read that fails
         # is the try's to say, never the step's failure.
         try:
@@ -776,18 +788,22 @@ def _run_events(
         """The step's key, and the reply of the output kept under it, or None.
         A step whose key holds an output answers with it and runs nothing, as
         a step of the owner's run does (``service._run_thread``)."""
-        key = call_key(
-            call, packages=packages, node_type=step.node_type,
-            datasets=datasets_read(call.code, kept_on, db.session.get(User, owner_id)),
-        )
-        reused = kept_reply(kept_on, key, private)
-        if reused is not None and trial is not None and step.node_id in reads:
+        keys = []
+        for dataflow, packages, account, theirs in places:
+            keys.append(call_key(
+                call, packages=packages, node_type=step.node_type,
+                datasets=datasets_read(call.code, dataflow, db.session.get(User, account)),
+            ))
+            reused = kept_reply(dataflow, keys[-1], private)
+            if reused is None:
+                continue
             # Read in the session of the viewer's run that kept it, which
             # the try never forgets.
-            held_in = kept_session(kept_on, key)
+            held_in = kept_session(dataflow, keys[-1]) if trial is not None and step.node_id in reads else None
             if held_in:
-                tried(step.node_id, reused.get("output") or {}, held_in)
-        return key, reused
+                tried(step.node_id, reused.get("output") or {}, held_in, theirs)
+            return keys[0], reused
+        return keys[0], None
 
     def stored(step, code, input_ref):
         """The answer of a node no installed package provides, which nothing

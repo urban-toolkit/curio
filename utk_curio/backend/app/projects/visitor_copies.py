@@ -154,11 +154,14 @@ def _sign_in() -> Optional[str]:
     a thread of its own, which holds no request, the one a request handed
     its run (:func:`serving`); None for neither, and in a block that serves a
     visitor by name alone, whatever sign-in its request sends
-    (:func:`serving_visitor`)."""
+    (:func:`serving_visitor`). In a block that takes a guest's work over, that
+    guest's (:func:`taking_over`)."""
     from flask import has_request_context
 
     from utk_curio.backend.app.users.dependencies import get_current_session
 
+    if _TAKEN_OVER.get() is not None:
+        return _TAKEN_OVER.get()
     if _VISITOR.get() is not None:
         return None
     if not has_request_context():
@@ -221,6 +224,24 @@ def serving_visitor(visitor: Optional[str]):
         yield
     finally:
         _VISITOR.reset(token)
+
+
+#: The sign-in of the hosted guest whose work the block copies into an account
+#: (:func:`taking_over`).
+_TAKEN_OVER: ContextVar[Optional[str]] = ContextVar("visitor_copies_taken_over", default=None)
+
+
+@contextmanager
+def taking_over(sign_in: str):
+    """The block, in a request of an account's, reads what is the hosted
+    guest's signed in as *sign_in* as that guest does: their copy's datasets,
+    and the files their runs derived. Its caller has checked that the guest's
+    own live sign-in was sent (``services.keep_guest_copy``)."""
+    token = _TAKEN_OVER.set(sign_in)
+    try:
+        yield
+    finally:
+        _TAKEN_OVER.reset(token)
 
 
 def carrying(target):
@@ -523,6 +544,17 @@ def _copied(own: Optional[str]) -> Optional[str]:
         return None
     source = copied.get("copies") if isinstance(copied, dict) else None
     return source if isinstance(source, str) and source else None
+
+
+def copied_row(own: Optional[str]):
+    """The row of the dataflow that *own*, a hosted guest's copy, copies, whose
+    results the copy shows for each node the guest has not changed
+    (``runs/kept.shown_entry``, ``runs/reopen.py``). ``None`` for anything that
+    is no such copy: a dataflow, a guest's new one, and a copy of one that is
+    gone or that not every guest opens any more."""
+    source = _copied(own)
+    row = None if source is None or source.startswith(NEW) else _dataflow(source)
+    return row if every_guest_opens(row) else None
 
 
 def is_new(project_id: Optional[str]) -> bool:

@@ -1015,10 +1015,13 @@ class DiscoveryService:
     def collection_store(self, item: dict[str, Any]) -> str:
         """The key of the store that holds *item*, a collection :meth:`collection`
         found, which keeps its cached files: the dataflow owner's for one the
-        dataflow lists that anyone but her reads, else this account's."""
+        dataflow lists that anyone but her reads, else this account's
+        (``cache_collection.cached_for``)."""
+        from utk_curio.backend.app.discovery.application import cache_collection
+
         index_path = str(item.get("path") or "")
         listed = self._datasets().installed.listed_store(index_path) if index_path else None
-        return listed or self.user_key
+        return listed or cache_collection.cached_for(self.user_key)
 
     def collection_status(self, dataset_id: str, *, samples: int = 12) -> dict[str, Any]:
         """Where a collection's files are, and a few of them to show.

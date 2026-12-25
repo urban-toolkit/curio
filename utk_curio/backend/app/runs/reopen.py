@@ -30,11 +30,17 @@ shows whoever copies it (:func:`copy_results`), told by the same walk, so it
 opens with them and its runs use them; and of each their own page computed
 since, that nothing changed. What each holds is copied into the copier's
 account, so the two go apart.
+
+A hosted guest's own copy (``projects/visitor_copies.py``) is given none. A node
+the guest's plays kept no result of shows the original's, told as a run of the
+original is (:class:`_Under`), so one the guest has not changed shows it, and
+one they have shows it out of date, as the canvas they left did.
 """
 from __future__ import annotations
 
 import json
 import logging
+from typing import NamedTuple, Optional
 
 from utk_curio.backend.app.runs import kept
 
@@ -88,6 +94,44 @@ def _ran_since(last, saved, by_name: dict) -> bool:
     )
 
 
+def _planned(user_key: str, project_id: str, spec: dict):
+    """The plan of a run of the whole dataflow *project_id*, *spec*, from the
+    store *user_key* (``run_engine.plan_run``)."""
+    from utk_curio.backend.app.execution.node_names import template_labels
+    from utk_curio.backend.app.execution.run_engine import plan_run
+    from utk_curio.backend.app.packages.service import roster_templates
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    return plan_run(
+        spec, templates=roster_templates(user_key, project_id),
+        labels=template_labels(user_key, project_id),
+        packages=TemplateGrammars.for_account(user_key),
+    )
+
+
+def as_stored(project, node_id: str, node_type: str, call: kept.StepCall, read) -> bool:
+    """Whether *call*, what a run of *node_id*, of *node_type*, makes, is the
+    one a run of it makes as *project*'s dataflow is stored: its code with the
+    values written in, its engine and its wired circles. *read* reads the value
+    on one of the circles, for a dataset widget it picks
+    (``run_engine.picked_values``). What the input is made of is its caller's
+    to tell."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.execution.run_engine import picked_values, sent_code
+    from utk_curio.backend.app.packages.service import canonical_template_id
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+    user_key = _owner_user_dir_key(project)
+    plan = _planned(user_key, project.id, dataflow_docs.read(user_key, project.id))
+    step = plan.steps.get(node_id)
+    if step is None or step.role not in ("run", "browser"):
+        return False
+    stored = kept.step_call(plan, step, sent_code(plan, step, picked_values(plan, step, call.input, read)), None)
+    return canonical_template_id(node_type) == canonical_template_id(step.node_type) and (
+        (call.engine, call.code, tuple(call.slots or ())) == (stored.engine, stored.code, tuple(stored.slots or ()))
+    )
+
+
 class _Steps:
     """The nodes of *project_id*'s dataflow, *spec*, that show a result, each
     told as a run of it now would be from *owner*'s store (*user_key*), those
@@ -95,16 +139,9 @@ class _Steps:
     ``run_engine.PlanError`` for a dataflow that cannot be planned."""
 
     def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool):
-        from utk_curio.backend.app.execution.node_names import template_labels
-        from utk_curio.backend.app.execution.run_engine import plan_run, sent_code
-        from utk_curio.backend.app.packages.service import roster_templates
-        from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+        from utk_curio.backend.app.execution.run_engine import sent_code
 
-        self.plan = plan_run(
-            spec, templates=roster_templates(user_key, project_id),
-            labels=template_labels(user_key, project_id),
-            packages=TemplateGrammars.for_account(user_key),
-        )
+        self.plan = _planned(user_key, project_id, spec)
         self.kinds = ("run", "missing", "browser") if browser else ("run", "missing")
         self.sent, codes = {}, {}
         for node_id, step in self.plan.steps.items():
@@ -134,24 +171,30 @@ class _Steps:
         for level in self.plan.levels:
             for node_id in level:
                 step = self.plan.steps[node_id]
-                input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
                 if step.role == "forward":
+                    input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
                     if input_ref is not None:
                         outputs[node_id] = input_ref
                     continue
-                key = now = None
-                # A node waiting on a missing input has nothing to key.
-                if node_id in self.sent and (
-                    input_ref is not None or reads_no_input(step) or not self.plan.spec.upstream_nodes(node_id)
-                ):
-                    call = kept.step_call(self.plan, step, self.sent[node_id], input_ref)
-                    read = self.datasets[node_id]
-                    key = kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read)
-                    now = kept.made_from(
-                        call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
-                        node_type=step.node_type, datasets=read, made=made,
-                    )
-                yield node_id, step, key, now
+                yield node_id, step, *self.tell(node_id, outputs, made)
+
+    def tell(self, node_id: str, outputs: dict, made: dict) -> tuple[Optional[str], Optional[str]]:
+        """The key and what makes the output of *node_id*, whose turn it is
+        (:meth:`told`)."""
+        from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
+
+        if node_id not in self.sent:
+            return None, None
+        step = self.plan.steps[node_id]
+        input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
+        # A node waiting on a missing input has nothing to key.
+        if input_ref is None and not reads_no_input(step) and self.plan.spec.upstream_nodes(node_id):
+            return None, None
+        call, read = kept.step_call(self.plan, step, self.sent[node_id], input_ref), self.datasets[node_id]
+        return kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read), kept.made_from(
+            call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
+            node_type=step.node_type, datasets=read, made=made,
+        )
 
     def on_a_key(self, private: set) -> set:
         """The nodes whose result may rest on a person's saved key: those
@@ -174,8 +217,54 @@ def _names_of(output_path: str, artifact_ids: str) -> list:
     return [output_path, *json.loads(artifact_ids or "[]")]
 
 
+class _Kept:
+    """The outputs *entries* kept on one dataflow, the last made or reused
+    first, as a walk looks them up. One of a node of *own* is no last result."""
+
+    def __init__(self, entries: list, own=frozenset()):
+        self.by_key, self.by_made, self.last = {}, {}, {}
+        for entry in entries:
+            self.by_key.setdefault(entry.step_key, entry)
+            self.by_made.setdefault(entry.made_from, entry)
+            if entry.node_id not in own:
+                self.last.setdefault(entry.node_id, entry)
+
+    def of(self, key: Optional[str], now: Optional[str]) -> tuple:
+        """The one a run that looks up *key* uses, else the one made from
+        *now*, and how it was found; None for neither."""
+        entry = self.by_key.get(key)
+        if entry is None and now is not None:
+            return self.by_made.get(now), BY_MADE
+        return entry, BY_KEY
+
+
+class _Under(NamedTuple):
+    """The results a hosted guest's own copy shows in place, those of the
+    dataflow it copies (``kept.copied_dataflow``): *entries*, what whoever
+    opens that one reads, and *steps*, the copy's nodes told as its runs are,
+    from its owner's store. A node made as it is there has the key it has
+    there. *steps* is None when nothing is kept there."""
+
+    entries: list
+    steps: Optional[_Steps]
+
+    @classmethod
+    def of(cls, project_id: str, spec: dict, *, browser: bool) -> Optional["_Under"]:
+        """Those under *project_id*, whose dataflow is *spec*; None for one that
+        is no such copy."""
+        from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+        copied = kept.copied_dataflow(project_id)
+        if copied is None:
+            return None
+        entries = kept.dataflow_outputs(copied.id)
+        return cls(entries, _Steps(
+            copied.owner, _owner_user_dir_key(copied), copied.id, spec, browser=browser,
+        ) if entries else None)
+
+
 def _results(
-    steps: _Steps, entries: list, saved: list, *, stale: bool, own=frozenset(), tab=(),
+    steps: _Steps, entries: list, saved: list, *, stale: bool, own=frozenset(), tab=(), under: Optional[_Under] = None,
 ) -> tuple[dict, set]:
     """``({node id: (kept output, how it was found)}, the nodes that show
     nothing)``: which of *entries*, the outputs kept on a dataflow, the last
@@ -183,18 +272,17 @@ def _results(
     node in neither shows its output in *saved*. For the nodes *own*, that
     one shows over their last result: another person's run made it
     (:func:`copy_results`). One of *tab*, ``{node id: output}``, shows that one
-    over any other, and is in neither."""
+    over any other, and is in neither. *under* are the results a hosted guest's
+    copy shows in place, each after what its own runs kept."""
     from utk_curio.backend.app.execution.run_engine import passed_on
 
-    # The last made or reused of each, the entries being so ordered.
-    by_key, by_made, last = {}, {}, {}
-    for entry in entries:
-        by_key.setdefault(entry.step_key, entry)
-        by_made.setdefault(entry.made_from, entry)
-        if entry.node_id not in own:
-            last.setdefault(entry.node_id, entry)
-    by_name = {name: entry for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
+    below = under.entries if under is not None else []
+    mine, theirs = _Kept(entries, own), _Kept(below)
+    # The saved outputs are the dataflow's own: under a copy, the one it copies.
+    ran = mine.last if under is None else theirs.last
+    by_name = {name: entry for entry in [*entries, *below] for name in _names_of(entry.output_path, entry.artifact_ids)}
     made = {name: entry.made_from for name, entry in by_name.items()}
+    made_there = dict(made)  # as the runs of that one tell it
     saved_by_node = {ref.node_id: ref for ref in saved}
     outputs: dict = {}
     found: dict = {}
@@ -205,24 +293,28 @@ def _results(
             outputs[node_id], made[ref.filename] = {"path": ref.filename, "dataType": ref.data_type or ""}, now
             continue
         ref = saved_by_node.get(node_id)
-        entry, how = by_key.get(key), BY_KEY
-        if entry is None and now is not None:
-            entry, how = by_made.get(now), BY_MADE
+        entry, how = mine.of(key, now)
+        there = now
+        if below:
+            key_there, there = under.steps.tell(node_id, outputs, made_there)
+            if entry is None:
+                entry, how = theirs.of(key_there, there)
         if entry is None and ref is not None and not (
-            kept.changed(made.get(ref.filename), now)
-            or (step.role in steps.kinds and _ran_since(last.get(node_id), ref, by_name))
+            kept.changed(made.get(ref.filename), there)
+            or (step.role in steps.kinds and _ran_since(ran.get(node_id), ref, by_name))
         ):
             if stale or step.role != "browser":
                 outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
             continue
         if entry is None and stale and step.role in steps.kinds:
-            entry, how = last.get(node_id) or (ref and by_name[ref.filename]), LAST
+            entry = mine.last.get(node_id) or theirs.last.get(node_id) or (ref and by_name[ref.filename])
+            how = LAST
         if entry is None:
             # It shows nothing: the nodes below it are told by what a run of it now would make.
             left_out.add(node_id)
             if now:
                 outputs[node_id] = {"path": now}
-                made[now] = now
+                made[now], made_there[now] = now, there
             continue
         found[node_id] = entry, how
         outputs[node_id] = passed_on(json.loads(entry.output or "{}"))
@@ -239,9 +331,12 @@ def last_results(
     instead. Everyone gets the same, whoever ran them, and *member*
     (``kept.reader_of``) those their own saved keys made too. The dataflow is
     planned and its results are keyed from *owner*'s store (*user_key*), as
-    every run of it is. With *kept_on*, a hosted guest's own copy of the
-    dataflow (``projects/visitor_copies.py``), the results their plays kept on
-    it stand in, keyed as those plays key them: with the dataflow's datasets.
+    every run of it is. *kept_on*, when given, is the dataflow they are kept on.
+    One that is a hosted guest's own copy (``projects/visitor_copies.py``) shows
+    what their plays kept on it, keyed as those plays key them, and in place
+    those of the dataflow it copies (:class:`_Under`), whose saved outputs,
+    *saved*, it shows for the nodes it makes as that one does
+    (:func:`_saved_there`).
 
     With *stale*, as a canvas opens, a node with none of these shows its last
     result, marked out of date, and the nodes below are told by that result:
@@ -252,15 +347,19 @@ def last_results(
     from utk_curio.backend.app.execution.run_engine import PlanError
     from utk_curio.backend.app.projects.schemas import OutputRef
 
-    entries = kept.dataflow_outputs(kept_on or project_id, member)
-    if not entries or not isinstance(spec, dict):
+    kept_on = kept_on or project_id
+    if not isinstance(spec, dict):
         return list(saved)
+    entries, saved = kept.dataflow_outputs(kept_on, member), _saved_there(kept_on, spec, saved)
     try:
+        under = _Under.of(kept_on, spec, browser=stale)
+        if not entries and not (under and under.entries):
+            return list(saved)
         # What only a browser makes shows on a canvas alone.
         steps = _Steps(owner, user_key, project_id, spec, browser=stale)
     except PlanError:
         return list(saved)
-    found, left_out = _results(steps, entries, saved, stale=stale)
+    found, left_out = _results(steps, entries, saved, stale=stale, under=under)
     shown = {
         node_id: OutputRef(
             node_id=node_id, filename=entry.output_path,
@@ -273,8 +372,25 @@ def last_results(
     return restored + [ref for node_id, ref in shown.items() if node_id not in listed]
 
 
+def _saved_there(project_id: str, spec: dict, saved: list) -> list:
+    """Those of *saved* that hold for *spec*, the dataflow *project_id*: all of
+    them, or, for a hosted guest's own copy, whose saved outputs are those of
+    the dataflow it copies, the ones of the nodes it makes as that one does
+    (``viewer.made_as_saved``), as its dashboard shows them."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.backend.app.runs.viewer import made_as_saved
+
+    copied = kept.copied_dataflow(project_id) if saved else None
+    if copied is None:
+        return saved
+    key = _owner_user_dir_key(copied)
+    holding = made_as_saved(key, copied.id, dataflow_docs.read(key, copied.id), spec)
+    return [ref for ref in saved if ref.node_id in holding]
+
+
 def copy_results(
-    user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), tab=(), sign_in=None, bring,
+    user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), tab=(), sign_in=None, bring, copier=None,
 ) -> bool:
     """Give *copy_id*, the dataflow *user* just made as a copy of *project*'s,
     a record of its own of each result *project* shows them
@@ -287,7 +403,10 @@ def copy_results(
     a run of theirs made for that page alone, comes in place of what *project*
     shows of its node (:func:`_tabs_results`). ``bring(<runs' folders>)`` puts
     the files the rows of a result name in *user*'s account, and says whether
-    it could: a result whose files do not come is not recorded. Whether every
+    it could: a result whose files do not come is not recorded. *copier*, when
+    given, is who *user* is to *project*'s results (``kept.reader_of``): the
+    hosted guest whose own copy *project* is, which *user*, the account that
+    guest now has, takes over with the results it shows in place. Whether every
     other one could be copied.
 
     Each is recorded as a run of the copy's would have made it, from *user*'s
@@ -300,13 +419,17 @@ def copy_results(
     from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
     from utk_curio.common.kept_sessions import new_session_id
 
-    copier, account = kept.reader_of(user, project), _user_dir_key(user)
+    copier, account = copier or kept.reader_of(user, project), _user_dir_key(user)
     entries = kept.dataflow_outputs(project.id, copier)
-    names = {name for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
-    tab = {ref.node_id: ref for ref in tab if ref.filename and ref.filename not in names}
-    if not entries and not tab:
-        return True
     try:
+        under = _Under.of(project.id, spec, browser=True)
+        names = {
+            name for entry in [*entries, *(under.entries if under else ())]
+            for name in _names_of(entry.output_path, entry.artifact_ids)
+        }
+        tab = {ref.node_id: ref for ref in tab if ref.filename and ref.filename not in names}
+        if not names and not tab:
+            return True
         original = _Steps(project.owner, _owner_user_dir_key(project), project.id, spec, browser=True)
         copy = _Steps(user, account, copy_id, spec, browser=True)
     except PlanError:
@@ -321,11 +444,13 @@ def copy_results(
         # Read whole now: what is written while the files come expires the rows.
         shown = {
             node_id: (how, kept.folders_of(entry), {
-                **kept.taken_over(entry, copier),
+                **kept.taken_over(entry, copier if entry.project_id == project.id else kept.account_private(user.id)),
                 "node_id": node_id, "step_key": entry.step_key, "made_from": entry.made_from,
                 "session_id": new_session_id(account),
             }, entry.session_id)
-            for node_id, (entry, how) in _results(original, entries, saved, stale=True, own=own, tab=tab)[0].items()
+            for node_id, (entry, how) in _results(
+                original, entries, saved, stale=True, own=own, tab=tab, under=under,
+            )[0].items()
         }
         private = {node_id for node_id, (_how, _folders, record, _from) in shown.items() if record["private_to"]}
         for node_id in copy.on_a_key(private).intersection(tab):
@@ -438,19 +563,12 @@ def shown_outputs(
     dataflow that cannot be planned gives the outputs :func:`last_results`
     gives, *fed*'s left out, and no role. Nothing runs and nothing is
     written."""
-    from utk_curio.backend.app.execution.node_names import template_labels
-    from utk_curio.backend.app.execution.run_engine import PlanError, node_input, plan_run, reads_no_input
-    from utk_curio.backend.app.packages.service import roster_templates
-    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+    from utk_curio.backend.app.execution.run_engine import PlanError, node_input, reads_no_input
 
     refs = last_results(owner, user_key, project_id, spec, saved, member=member, kept_on=kept_on)
     outputs = {ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""} for ref in refs}
     try:
-        plan = plan_run(
-            spec, templates=roster_templates(user_key, project_id),
-            labels=template_labels(user_key, project_id),
-            packages=TemplateGrammars.for_account(user_key),
-        )
+        plan = _planned(user_key, project_id, spec)
     except PlanError:
         outputs.pop(fed, None)
         return outputs, {}
