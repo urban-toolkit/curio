@@ -295,13 +295,13 @@ def _opened_as_own(user, project_id: str):
     (:func:`load_shared_project`)."""
     from utk_curio.backend.app.projects.models import Project
 
-    project = db.session.get(Project, project_id)
-    if project is not None and (
-        project.user_id == user.id
-        or (visitor_copies.copies_for(user) and visitor_copies.every_guest_opens(project))
-    ):
+    try:
+        return repo.get_for_user(project_id, user.id)
+    except repo.NotFoundError:
+        project = db.session.get(Project, project_id) if visitor_copies.copies_for(user) else None
+        if not visitor_copies.every_guest_opens(project):
+            raise
         return project
-    raise repo.NotFoundError(f"Project {project_id} not found")
 
 
 #: What a guest who may not save is told, the words the page shows when its
