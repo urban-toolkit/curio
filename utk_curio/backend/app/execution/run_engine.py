@@ -228,7 +228,7 @@ def plan_run(
         parsed = by_id[node_id]
         node = saved.get(node_id, {})
         role = node_role(node, templates, packages)
-        autk_data = role == "run" and is_autk_data_node(node)
+        autk_data = role == "run" and is_autk_data_node(node, packages)
         steps[node_id] = Step(
             node_id=node_id,
             label=node_label(node, labels),

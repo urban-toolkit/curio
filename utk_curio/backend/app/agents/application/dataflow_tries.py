@@ -766,6 +766,7 @@ def _plan(asker, user_key: str, project_id: str, spec: dict, named: list, values
     reached = viewer._reached(
         parse_workflow_dict(spec, templates=templates, labels=labels),
         parse_workflow_dict(overlaid, templates=templates, labels=labels),
+        packages,
     )
     try:
         shown = _shown(asker, user_key, project_id, spec)

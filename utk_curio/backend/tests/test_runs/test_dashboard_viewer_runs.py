@@ -18,6 +18,7 @@ from datetime import timedelta
 import pytest
 
 from utk_curio.backend.tests._support import map_tiles as tiles
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
 
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
@@ -1812,6 +1813,45 @@ class TestATilesOwnStepLeftToThePage:
         assert resp.status_code == 200, resp.get_data(as_text=True)
         assert resp.get_json() == {"runId": None, "token": None, "joined": False, "nodeIds": []}
         assert [node for node, _body in sandbox.runs] == ["grid"]
+
+
+@pytest.mark.parametrize("node_type", [AUTARK, OWN_AUTARK], ids=["curios-own", "own-package"])
+class TestAnAutarkNodesOwnWidgets:
+    """The widgets of a pinned Autark node that computes are its tile's
+    controls, whether the node is Curio's own or one its owner saved into a
+    package: a viewer's change leaves its step to the page, which computes
+    with the new value."""
+
+    def test_a_compute_nodes_changed_widget_leaves_its_step_to_the_page(
+        self, client, user_and_token, sandbox, saved, node_type,
+    ):
+        from utk_curio.backend.app.projects.schemas import OutputRef
+
+        user, token = user_and_token
+        hold_own_package(user)
+        saved.append(OutputRef(node_id="own", filename="saved-own", data_type="list"))
+        factor = {"name": "factor", "type": "slider", "label": "Factor", "default": 2,
+                  "options": {"min": 1, "max": 5, "step": 1}}
+        pid = _create(client, token, [
+            {"id": "grid", "type": CODE, "content": "# node grid\nreturn 'rows'"},
+            {"id": "own", "type": node_type, "content": COMPUTE.replace("2.0", "[!! factor !!]"),
+             "dashboardPinned": True, "metadata": {"widgets": [factor]}},
+            {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True},
+        ], [
+            {"id": "grid-own", "source": "grid", "target": "own"},
+            {"id": "own-chart", "source": "own", "target": "chart"},
+        ])
+
+        started = _run(client, pid, {"own": {"factor": 3}})
+
+        assert started.status_code == 202, started.get_data(as_text=True)
+        body = started.get_json()
+        _wait(body["runId"])
+        events = _events(client, pid, body["runId"], body["token"])
+        assert [(p["nodeId"], p["status"]) for k, p in events if k == "step_finished"] == [("own", "browser")]
+        assert events[-1][0] == "run_finished" and events[-1][1]["status"] == "succeeded"
+        # Grid keeps its saved output, which the page holds.
+        assert sandbox.runs == []
 
 
 POOL = "curio.builtin/data-pool"

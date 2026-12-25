@@ -271,15 +271,20 @@ def _control_values(controls: dict) -> dict:
 # What the change reaches
 # ---------------------------------------------------------------------------
 
-def _resolved_code(parsed, node) -> Optional[str]:
+def _resolved_code(parsed, node, packages=None) -> Optional[str]:
     """A node's code as a run sends it, its widgets written in; None for a
-    node with no code."""
+    node with no code. *packages* (a ``TemplateGrammars``, the account's)
+    tells an Autark node of a package of the account's own, whose document
+    is its code as any grammar node's is."""
     from utk_curio.backend.app.execution.code_references import CodeReferenceError
+    from utk_curio.backend.app.projects.dashboard_payload import _is_autark_node
 
     if node.category == "grammar":
         language = "json"
     elif node.category == "code":
         language = "javascript" if node.engine == "javascript" else "python"
+    elif packages is not None and _is_autark_node({"type": node.raw_type}, packages):
+        language = "json"
     else:
         return None
     try:
@@ -288,16 +293,16 @@ def _resolved_code(parsed, node) -> Optional[str]:
         return None
 
 
-def _reached(saved_parsed, overlaid_parsed) -> set:
-    """The nodes the values change: those whose code a run sends differs, and
-    every node below them."""
+def _reached(saved_parsed, overlaid_parsed, packages=None) -> set:
+    """The nodes the values change: those whose code a run sends differs
+    (:func:`_resolved_code`, with *packages*), and every node below them."""
     saved_nodes = {node.id: node for node in saved_parsed.nodes}
     changed = set()
     for node in overlaid_parsed.nodes:
         before = saved_nodes.get(node.id)
         if before is None:
             continue
-        if _resolved_code(overlaid_parsed, node) != _resolved_code(saved_parsed, before):
+        if _resolved_code(overlaid_parsed, node, packages) != _resolved_code(saved_parsed, before, packages):
             changed.add(node.id)
     return _with_below(overlaid_parsed, changed)
 
@@ -317,12 +322,12 @@ def _with_below(parsed, nodes) -> set:
     return reached
 
 
-def _made_by(parsed, node) -> str:
+def _made_by(parsed, node, packages=None) -> str:
     """What makes *node*'s output in *parsed*, as one text: its type, its code
-    as written and as a run sends it (its widgets written in), its widgets, and
-    the nodes it reads, by circle."""
+    as written and as a run sends it (its widgets written in, :func:`_resolved_code`
+    with *packages*), its widgets, and the nodes it reads, by circle."""
     return canonical([
-        node.raw_type, node.content, _resolved_code(parsed, node), node.widgets,
+        node.raw_type, node.content, _resolved_code(parsed, node, packages), node.widgets,
         parsed.upstream_nodes(node.id), parsed.input_slots(node.id),
     ])
 
@@ -338,16 +343,19 @@ def made_as_saved(user_key: str, project_id: str, spec: dict, copy_spec: dict) -
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
     from utk_curio.backend.app.packages.service import roster_templates
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
     try:
         templates = roster_templates(user_key, project_id)
         labels = template_labels(user_key, project_id)
+        packages = TemplateGrammars.for_account(user_key)
         saved = parse_workflow_dict(spec, templates=templates, labels=labels)
         copied = parse_workflow_dict(copy_spec, templates=templates, labels=labels)
         before = {node.id: node for node in saved.nodes}
         changed = {
             node.id for node in copied.nodes
-            if node.id not in before or _made_by(copied, node) != _made_by(saved, before[node.id])
+            if node.id not in before
+            or _made_by(copied, node, packages) != _made_by(saved, before[node.id], packages)
         }
         return {node.id for node in copied.nodes} - _with_below(copied, changed)
     except Exception:  # noqa: BLE001 - no saved output stands in then: the copy's dashboard runs what it shows
@@ -573,6 +581,7 @@ def start_viewer_run(
     reached = _reached(
         parse_workflow_dict(spec, templates=templates, labels=labels),
         parse_workflow_dict(overlaid, templates=templates, labels=labels),
+        packages,
     )
     # A saved output the page asks for again counts as not saved, where a
     # raster it names is gone.
