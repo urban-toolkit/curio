@@ -8,14 +8,20 @@ read ``map.network``, through its route ``/network``, which ``network.check``,
   two Mercator systems, in UTM and in a state plane.
 - **The read** (``reads/networks.py``): the layers a map draws from its input by
   the names a tab gives them, the Map Editor's edits applied as its node
-  applies them, the column that tells the lines apart, the pages of an answer
-  and each refusal; the features a selection names, and the lines in problems
-  of some kinds, by the values a selection goes by.
+  applies them, the column that tells the lines apart, those that say which
+  lines are on different levels, as a bridge over a street, and so neither meet
+  nor are drawn twice, the pages of an answer and each refusal; the features a
+  selection names, and the lines in problems of some kinds, by the values a
+  selection goes by.
 - **The fixes** (``util/network_fix.py``): the edits each writes, put into the
   node's code as its caller puts them, run by the node's own function and
-  checked again; the reasons one does not fit, and what a call may not do.
+  checked again; the reasons one does not fit, one between two levels among
+  them, and what a call may not do.
 - **Its bounds**: the largest network a check and 50 fixes take, with 400
   edits, in a process of its own.
+- **Every place of some kinds**: what one call mends in rounds, the places it
+  leaves and those it cannot mend, each counted once, where it stops, and 250
+  fixes of the largest network in a process of its own.
 """
 from __future__ import annotations
 
@@ -438,6 +444,113 @@ def test_the_parts_at_the_edge_of_the_data_are_counted_whatever_an_answer_lists(
     answer = _checked(tmp_path, _table([_line(*points) for points in [*streets, *parts]]), ask=ask)
 
     assert (answer["counts"]["part"], answer["partsAtEdge"], len(answer["problems"])) == (4, 2, listed)
+
+
+#: A street, and a line that passes over it or under it halfway along.
+ALONG, PAST = [(0, 0), (100, 0)], [(50, -40), (50, 40)]
+
+
+def _counted(answer):
+    """How many problems of each kind a check finds, of those there are any,
+    and what the levels of its lines set aside, None for nothing: how many
+    crossings, ends and lines beside each other, by which tags."""
+    aside = answer.get("aside")
+    return {kind: count for kind, count in answer["counts"].items() if count}, aside and (
+        aside["crossings"], aside["ends"], aside["beside"], aside["tags"])
+
+
+@pytest.mark.parametrize("columns, tags", [
+    pytest.param({"bridge": [None, "yes"]}, ["bridge"], id="a-bridge-over-a-street"),
+    pytest.param({"tunnel": [None, "yes"]}, ["tunnel"], id="a-tunnel-under-one"),
+    pytest.param({"osm_id": [1, 2], "level": ["0", "1"]}, ["level"], id="corridors-on-two-floors"),
+    pytest.param({"osm_id": [1, 2], "layer": [None, -1]}, ["layer"], id="a-layer-below-the-ground"),
+    pytest.param({"bridge": [None, 1.0]}, ["bridge"], id="a-column-of-1-with-gaps"),
+    pytest.param({"bridge": ["F", "T"], "tunnel": ["F", "F"]}, ["bridge"], id="the-T-and-F-of-a-shapefile"),
+    pytest.param({"bridge": [None, "yes"], "tunnel": ["no", "building_passage"]}, ["bridge"], id="a-tunnel-that-neither-is"),
+    pytest.param({"osm_id": [1, 2], "other_tags": [None, '"bridge"=>"yes","layer"=>"1"']}, ["layer", "bridge"],
+                 id="the-other_tags-of-an-upload"),
+    pytest.param({"osm_id": [1, 2], "bridge": [None, None],
+                  "other_tags": ['"note"=>"\\"layer\\"=>\\"2\\""', '"layer"=>"1"']}, ["layer"], id="other_tags-beside-a-column"),
+])
+def test_lines_on_different_levels_do_not_cross(tmp_path, columns, tags):
+    """Nor does one join the other there: with nothing else to join them they
+    are two parts. The columns told are those that say another thing of each."""
+    answer = _checked(tmp_path, _lines(ALONG, PAST, **columns))
+
+    assert _counted(answer) == ({"part": 1}, (1, 0, 0, tags))
+
+
+@pytest.mark.parametrize("columns", [
+    pytest.param({"tunnel": [None, "building_passage"]}, id="a-passage-through-a-building"),
+    pytest.param({"layer": [0, 1], "level": ["0", "1"]}, id="a-layer-and-a-level-with-no-osm_id"),
+    pytest.param({"osm_id": [1, 2], "layer": ["nan", "minor"], "level": ["ground", None]}, id="a-layer-that-is-nan-or-a-word"),
+    pytest.param({"osm_id": [1, 2], "level": ["0-500", None]}, id="more-floors-than-a-line-is-on"),
+    pytest.param({"bridge": [0.0, None], "tunnel": ["No", ""]}, id="no-bridge-and-no-tunnel"),
+    pytest.param({"bridge": ["F", None]}, id="the-F-of-a-shapefile-beside-a-line-with-no-value"),
+    pytest.param({"bridge": ["null", None], "tunnel": [None, "<NA>"]}, id="the-text-of-no-value"),
+    pytest.param({"bridge": ["yes", "viaduct"]}, id="two-bridges"),
+])
+def test_lines_on_one_level_cross_whatever_their_columns_hold(tmp_path, columns):
+    assert _counted(_checked(tmp_path, _lines(ALONG, PAST, **columns))) == ({"crossing": 1}, None)
+
+
+@pytest.mark.parametrize("levels", [["0", "1", "0;1"], ["-1", "1", "-1-1"], ["1", "2", "0.5-2.5"]],
+                         ids=["a-list", "a-range", "a-range-between-half-floors"])
+def test_stairs_meet_the_corridor_of_each_floor_they_name(tmp_path, levels):
+    table = _lines(ALONG, [(0, 10), (100, 10)], [(50, 0), (50, 10)], osm_id=[1, 2, 3], level=levels)
+
+    assert _counted(_checked(tmp_path, table)) == ({"touch": 2}, None)
+
+
+@pytest.mark.parametrize("bridge, roads, counts, aside", [
+    pytest.param([(50, 0), (100, 0)], [[(0, 0), (48.3, 0)]], {"end": 1}, None, id="a-ramp-short-of-its-bridge"),
+    pytest.param([(0, 0), (50, 0), (100, 0)], [[(50, 0), (50, -40)]], {}, None, id="a-ramp-from-a-corner-of-its-bridge"),
+    pytest.param(ALONG, [[(50, 0), (50, -40)], [(0, 0), (0, -40), (50, -40)]], {}, (0, 1, 0, ["bridge"]),
+                 id="a-street-that-ends-below-a-bridge"),
+    pytest.param(ALONG, [[(50, -2), (50, -40)], [(0, 0), (0, -40), (50, -40)]], {}, (0, 1, 0, ["bridge"]),
+                 id="a-street-that-ends-beside-a-bridge"),
+])
+def test_an_end_meets_a_bridge_at_the_bridges_ends_and_at_a_corner_they_share(tmp_path, bridge, roads, counts, aside):
+    """Anywhere else along the bridge it is neither short of it nor on it."""
+    answer = _checked(tmp_path, _lines(bridge, *roads, bridge=["yes", *[None] * len(roads)]))
+
+    assert _counted(answer) == (counts, aside)
+
+
+def test_a_bridge_over_two_streets_does_not_join_them(tmp_path):
+    """They stop 2 m short of each other below it, which it crosses both to go
+    over."""
+    table = _lines([(0, 0), (50, 0)], [(50, 2), (50, 40)], [(30, -16), (70, 24)], bridge=[None, None, "yes"])
+    answer = _checked(tmp_path, table)
+
+    assert _counted(answer) == ({"end": 1, "part": 1}, (2, 0, 0, ["bridge"]))
+    assert {name: answer["problems"][0][name] for name in ("line", "to", "metres")} == {"line": "s0", "to": "s1", "metres": 2.0}
+
+
+def test_a_sidewalk_over_a_tunnel_is_not_drawn_twice_with_it(tmp_path):
+    """It runs half a metre beside it all the way."""
+    answer = _checked(tmp_path, _lines(ALONG, [(10, 0.5), (90, 0.5)], tunnel=["yes", None]))
+
+    assert _counted(answer) == ({"part": 1}, (0, 0, 1, ["tunnel"]))
+
+
+def test_a_part_is_nearest_a_line_it_could_join_and_not_a_bridge_above_it(tmp_path):
+    """The bridge starts at the street's end, so it is joined to the street,
+    and passes over a path 20 m from that street."""
+    table = _lines([(0, 0), (200, 0)], [(200, 0), (200, 40), (60, 40)], [(100, 20), (100, 60)], bridge=[None, "yes", None])
+    problems = _checked(tmp_path, table)["problems"]
+
+    assert [(one["kind"], one["line"], one["to"], one.get("metres")) for one in problems] == [("part", "s2", "s0", 20.0)]
+    assert problems[0]["at"] == pytest.approx(_lonlat(100, 20), abs=1e-6)
+
+
+def test_each_of_many_lines_may_be_on_a_level_of_its_own(tmp_path):
+    """A thousand floors, where the line of each second one passes over the line
+    of the one before."""
+    lines = [line for k in range(0, 20_000, 40) for line in ([(k, 0), (k + 15, 0)], [(k + 5, -9), (k + 5, 9)])]
+    answer = _checked(tmp_path, _lines(*lines, osm_id=range(1000), level=[str(floor) for floor in range(1000)]))
+
+    assert _counted(answer) == ({"part": 999}, (500, 0, 0, ["level"]))
 
 
 def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path, capfd):
@@ -952,7 +1065,8 @@ def _lines(*lines, crs=UTM, **columns):
 
 
 def _fix_ask(fixes, **ask):
-    return {"fix": {"by": BY, "fixes": list(fixes), **ask}}
+    """A call of *fixes*, or of the ``kinds`` of problem *ask* names in their place."""
+    return {"fix": {"by": BY, **({} if "kinds" in ask else {"fixes": list(fixes)}), **ask}}
 
 
 def _unfit(folder, table, *fixes, **how):
@@ -1331,6 +1445,83 @@ def test_an_end_on_a_line_that_shares_its_id_names_no_fix_that_would_be_refused(
     asked = {"fix": "snap", "to": "a38"}
 
     assert _unfit(tmp_path, table, asked) == [{"n": 1, **asked, "why": "no-end-on-it"}]
+
+
+@pytest.mark.parametrize("lines, columns, asked, why", [
+    pytest.param([ALONG, PAST], {"bridge": [None, "yes"]}, _split("s0", "s1"), "other-level", id="a-split"),
+    pytest.param([ALONG, [(50, -2), (50, -40)]], {"bridge": ["yes", None]}, _snap("s1", "s0"), "other-level", id="a-snap"),
+    pytest.param([ALONG, [(50, -9), (50, -40)]], {"bridge": ["yes", None]}, _join("s1", "s0"), "other-level", id="a-join"),
+    pytest.param([ALONG, [(10, 0.5), (90, 0.5)]], {"tunnel": ["yes", None]}, _remove("s1", "s0"), "other-level", id="a-removal"),
+    pytest.param([ALONG, [(50, 0), (50, -40)]], {"bridge": ["yes", None]}, {"fix": "snap", "to": "s0"}, "no-end-on-it",
+                 id="a-corner-for-the-ends-on-it"),
+])
+def test_no_fix_joins_cuts_or_removes_a_line_for_one_on_another_level(tmp_path, lines, columns, asked, why):
+    """Where the one passes over the other, or an end lies below its middle."""
+    assert _unfit(tmp_path, _lines(*lines, **columns), asked) == [{"n": 1, **asked, "why": why}]
+
+
+@pytest.mark.parametrize("asked, end", [(_snap, (52, -1)), (_join, (52, -9))], ids=["a-snap", "a-join"])
+def test_an_end_lands_on_the_end_of_its_bridge_and_not_on_a_corner_nearer_it(tmp_path, asked, end):
+    """The bridge has a corner 2 m from its end, and keeps the corners it has."""
+    table = _lines([(50, 0), (52, 0), (100, 0)], [(52, -40), end], bridge=["yes", None])
+    answer, _settings, out = _mended(tmp_path, table, asked("s1", "s0"))
+
+    assert _corners(out, "s1")[-1] == _corners(table, "s0")[0]
+    assert (_corners(out, "s0"), answer["after"]["counts"]["part"]) == (_corners(table, "s0"), 0)
+
+
+def test_a_line_that_comes_back_to_the_end_of_its_bridge_lands_beside_it(tmp_path):
+    """It starts there, and would lie on itself, there and back, with both its
+    ends at that one."""
+    table = _lines([(50, 0), (90, 0)], [(50, 0), (50, 10), (51, 0.5)], bridge=["yes", None])
+    answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+
+    assert _corners(out, "s1") == [pytest.approx(_at(*point), abs=1e-6) for point in ((50, 0), (50, 10), (51, 0))]
+    assert set(answer["after"]["counts"].values()) == {0}
+
+
+def test_a_bridge_that_starts_on_a_line_drawn_twice_starts_on_its_twin_once_that_goes(tmp_path):
+    """Straight below its start, on the part of the street that lies there, and
+    not at the end of a part nearest it, where a fix before cut the street."""
+    table = _lines([(0, 0), (100, 0)], [(10, 1), (60, 1)], [(60, 1), (60, 40)], [(30, -20), (30, 20)], bridge=[None, None, "yes", None])
+    answer, _settings, out = _mended(tmp_path, table, _split("s0", "s3"), _remove("s1", "s0"))
+
+    assert _corners(out, "s2")[0] == _corners(out, "new-11")[1] == pytest.approx(_at(60, 0), abs=1e-6)
+    assert set(answer["after"]["counts"].values()) == {0}
+
+
+def test_the_parts_of_a_line_cut_on_its_bridge_stay_on_the_bridge(tmp_path):
+    """For the fixes after it in the call, and for the check of what the node
+    hands on: a street passes below one of them."""
+    table = _lines(ALONG, [(30, -20), (30, 20)], [(70, -40), (70, 40)], bridge=["yes", "yes", None])
+    cut, street = _split("s1", "s0"), _split("s2", "s0")
+    answer, _settings, _out = _mended(tmp_path, table, cut)
+
+    assert (answer["before"]["counts"]["crossing"], answer["after"]["counts"]["crossing"]) == (1, 0)
+    assert _unfit(tmp_path, table, cut, street) == [{"n": 2, **street, "why": "other-level"}]
+
+
+def test_a_check_finds_nothing_more_once_each_place_it_names_is_mended(tmp_path):
+    """A bridge passes over an avenue of two lines, one of which lacks 2 m below
+    it; a ramp stops short of the bridge; and a tunnel starts at a corner of two
+    streets and passes below one of them."""
+    table = _lines(
+        [(0, 0), (200, 0)], [(100, -10), (100, 10)], [(100, -60), (100, -11.5)], [(100, 10), (100, 60)],
+        [(20, 40), (180, 40)], [(20, 0), (20, 40)], [(65, 40.8), (95, 40.8)], [(20, 40), (20, 60), (60, 60), (60, 20)],
+        [(0, 0), (0, -5), (99, -5)], [(101, -5), (200, -5), (200, 0)],
+        bridge=[None, "yes", *[None] * 8], tunnel=[*[None] * 7, "yes", None, None])
+    check = _checked(tmp_path, table)
+    assert _counted(check) == ({"end": 2, "crossing": 1, "touch": 1, "duplicate": 1}, (2, 0, 0, ["bridge", "tunnel"]))
+
+    fixes = [{
+        "end": lambda one: _snap(one["line"], one["to"]), "crossing": lambda one: _split(one["line"], one["to"]),
+        "touch": lambda one: {"fix": "snap", "to": one["line"]}, "duplicate": lambda one: _remove(one["line"], one["to"]),
+    }[one["kind"]](one) for one in check["problems"]]
+    _answer, _settings, out = _mended(tmp_path, table, *fixes)
+
+    # The bridge now passes over both lines of the avenue.
+    assert _counted(_checked(tmp_path, out)) == ({}, (3, 0, 0, ["bridge", "tunnel"]))
+    assert _parts(out) == 1
 
 
 def test_one_fix_that_does_not_fit_refuses_the_call_with_every_reason(tmp_path):
@@ -1771,3 +1962,511 @@ def test_a_match_is_read_in_a_child(read_children, monkeypatch):
     }), isolated
     assert _post(name, network) == isolated
     assert read_children.reads() == ["map.network"], "no child made the match"
+
+
+# ── every place of some kinds of problem ─────────────────────────────────────
+
+#: The kinds a call may name, in the order a round takes their places.
+FOUR = ["end", "touch", "crossing", "duplicate"]
+#: A street, a line drawn twice with it, and one across them both.
+TWICE = [[(0, 0), (20, 0), (60, 0), (100, 0)], [(20, 0), (20, 1.2), (60, 1.2), (60, 0)], [(40, -20), (40, 40)]]
+#: A long line and, along its end, a short one, a closed one that begins and
+#: ends where that one does, and one that starts there and runs inside it, with
+#: a line between the tops of the first two and another drawn twice.
+RING = [
+    [(0, -37), (0, 23)], [(-1, 18.7), (-1, 23)],
+    [(-1, 18.7), (-0.4, 18.7), (-0.3, 6.9), (-2, 6.9), (-2.1, 18.7), (-1, 18.7)], [(-1, 18.7), (-1.1, 9)],
+    [(-1, 23), (0, 23)], [(0.8, -30), (0.8, -10)],
+]
+
+
+def _every(folder, table, *kinds, left=(), editor=None, **ask):
+    """``(answer, settings, out)`` of a call that asks for every place of
+    *kinds* but those *left*, as :func:`_mended` gives a call's fixes, once
+    its numbers add up."""
+    labels = {kind: f"{BY}, {kind}" for kind in ("snap-end", "corner", "split", "near-duplicate")}
+    answer, settings, out = _mended(
+        folder, table, editor=editor, ask={"kinds": list(kinds), "left": list(left), "labels": labels, **ask})
+    _add_up(answer, kinds)
+    return answer, settings, out
+
+
+def _add_up(answer, kinds):
+    """Each place the first check found, and each that came up since, is
+    mended, left, not mended or waiting, and the last three are what the check
+    after the fixes finds. No fix mends less than a place, and those that were
+    left and that another's fix mended had none of their own."""
+    told, before, after, fixes = answer["byKinds"], answer["before"], answer["after"], answer["fixes"]
+    still = told["left"] + told["notMended"] + told["waiting"]
+    assert told["found"] == sum(before["counts"][kind] for kind in kinds)
+    assert told["found"] + told["cameUp"] == told["mended"] + still
+    assert still == sum(after["counts"][kind] for kind in kinds)
+    assert len(fixes) + len(told["leftMended"]) <= told["mended"] and len(told["why"]) == min(told["notMended"], 8)
+    assert [made["n"] for made in fixes] == list(range(1, len(fixes) + 1))
+    more, fewer = (sum(len(made[what]) for made in fixes) for what in ("added", "removed"))
+    assert before["lines"] + more - fewer == after["lines"]
+
+
+def _numbers(answer):
+    """How many places a call by kinds found, those that came up, those mended,
+    left, not mended and waiting."""
+    return [answer["byKinds"][name] for name in ("found", "cameUp", "mended", "left", "notMended", "waiting")]
+
+
+def _by_ids(folder, table):
+    """*table* once an agent mended it by ids: the fix of each place a check
+    finds in one call, those that do not fit taken out of it, then a check
+    again, until it finds none."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    def asked(kind, line, to=None):
+        if kind == "touch":
+            return {"fix": "snap", "to": line}
+        return {"end": _snap, "crossing": _split, "duplicate": _remove}[kind](line, to)
+
+    editor, out = _editor(), table
+    while fixes := [asked(kind, one["line"], one.get("to")) for kind in FOUR
+                    for one in _checked(folder, table, editor=editor)["problems"] if one["kind"] == kind]:
+        try:
+            _answer, settings, out = _mended(folder, table, *fixes, editor=editor)
+        except ReadRefused as refused:
+            unfit = {one["n"] for one in refused.meta["fixes"]}
+            fit = [fix for number, fix in enumerate(fixes, start=1) if number not in unfit]
+            _answer, settings, out = _mended(folder, table, *fit, editor=editor)
+        editor = {"settings": settings, "circles": 1}
+    return out
+
+
+@pytest.mark.parametrize("crs", ["EPSG:4326", UTM])
+@pytest.mark.parametrize("lines", [
+    pytest.param(_unsound, id="each-kind"),
+    pytest.param(lambda: [_line(*points) for points in (
+        [(0, 0), (100, 0)], [(10, 1.2), (60, 1.2)], [(20, 2.4), (50, 2.4)], [(30, -20), (30, 40)])], id="in-two-rounds"),
+])
+def test_one_call_by_kinds_leaves_the_lines_that_calls_by_ids_leave(tmp_path, lines, crs):
+    """To the last digit of every corner."""
+    table = _table(lines(), crs=crs)
+
+    answer, _settings, out = _every(tmp_path, table, *FOUR)
+
+    assert sorted(out.geometry.to_wkb()) == sorted(_by_ids(tmp_path, table).geometry.to_wkb())
+    assert [answer["after"]["counts"][kind] for kind in FOUR] == [0] * 4
+
+
+@pytest.mark.parametrize("kind, did", [
+    ("end", ["snap-end"] * 2), ("touch", ["corner"]), ("crossing", ["split"] * 2), ("duplicate", ["near-duplicate"])])
+def test_a_kind_asked_alone_has_its_places_mended_and_no_other(tmp_path, kind, did):
+    answer, _settings, _out = _every(tmp_path, _table(_unsound()), kind)
+
+    assert [made["kind"] for made in answer["fixes"]] == did
+    assert answer["after"]["counts"] == {**answer["before"]["counts"], kind: 0}
+
+
+@pytest.mark.parametrize("entry, now", [(["s1", "s0"], ["s1", "new-11"]), (["s1"], ["s1"])], ids=["by-both-its-lines", "by-one"])
+def test_a_place_left_stays_once_another_fix_cut_its_line(tmp_path, entry, now):
+    """The end is near a part of the street with an id of its own by then, and
+    the answer gives the entry back by the ids its lines have."""
+    table = _lines([(0, 0), (100, 0)], [(80, 2), (80, 40)], [(30, -20), (30, 40)])
+
+    answer, settings, _out = _every(tmp_path, table, "end", "crossing", left=[entry])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["split"], [2, 0, 1, 1, 0, 0])
+    [still] = _checked(tmp_path, table, editor={"settings": settings, "circles": 1})["problems"]
+    assert (still["kind"], still["line"], still["to"]) == ("end", "s1", "new-11")
+    assert answer["byKinds"]["stay"] == [[0, now]]
+    assert _numbers(_every(tmp_path, table, "end", "crossing")[0]) == [2, 0, 2, 0, 0, 0]
+
+
+def test_a_place_left_stays_in_the_next_call_by_the_ids_the_first_one_gives_back(tmp_path, monkeypatch):
+    """The first call stops once it cut the street, whose crossing with the
+    last line, one the user asked to leave, is on a part with an id of its own
+    then. By the ids that call was given, the next one mends it."""
+    from utk_curio.sandbox.reads import networks
+
+    table, left = _lines([(0, 0), (100, 0)], *([(x, -20), (x, 20)] for x in (30, 50, 80))), [["s0", "s3"]]
+    with monkeypatch.context() as patched:
+        patched.setattr(networks, "MOST_BY_KINDS", 1)
+        first, settings, _out = _every(tmp_path, table, "crossing", left=left)
+    assert (_numbers(first), first["byKinds"]["stay"]) == ([3, 0, 1, 1, 0, 1], [[0, ["new-11", "s3"]]])
+    held = {"settings": settings, "circles": 1}
+
+    again, settings, _out = _every(
+        tmp_path, table, "crossing", left=[lines for _at, lines in first["byKinds"]["stay"]], editor=held)
+
+    assert (_numbers(again), again["byKinds"]["unfit"]) == ([2, 0, 1, 1, 0, 0], [])
+    [still] = _checked(tmp_path, table, editor={"settings": settings, "circles": 1})["problems"]
+    assert (still["kind"], still["line"], still["to"]) == ("crossing", "s3", "new-14")
+    assert again["byKinds"]["stay"] == [[0, ["new-14", "s3"]]]
+    old, _settings, _out = _every(tmp_path, table, "crossing", left=left, editor=held)
+    assert (_numbers(old), old["byKinds"]["unfit"]) == ([2, 0, 2, 0, 0, 0], [0])
+
+
+@pytest.mark.parametrize("lines, numbers, rows", [
+    pytest.param([[(-30, -9), (-20, 0), (100, 0)], [(5, 1), (15, 1)], [(-40, 11), (-30, 2), (50, 2), (60, 11)], [(20, -30), (20, 30)]],
+                 [3, 0, 2, 1, 0, 0], [["s1", "s2"]], id="the-shorter-beside-another-line-then"),
+    pytest.param([[(-30, -9), (-20, 0), (100, 0)], [(30, -1), (40, -1)], [(-30, -9), (-20, 1), (20, 1), (30, 9)], [(18, -30), (18, 30)]],
+                 [3, 1, 2, 2, 0, 0], [["s0", "s2"], ["s1", "new-11"]], id="the-longer-drawn-twice-with-a-third-line-then"),
+])
+def test_two_lines_left_as_drawn_twice_both_stay_whatever_they_run_beside_once_others_are_cut(tmp_path, lines, numbers, rows):
+    """The last line cuts the street and the one along it. A check names the
+    short line beside the longest part there is then, and the street's first
+    part beside the other line's. The next call takes them as this one says."""
+    table = _lines(*lines)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, left=[["s1", "s0"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["split", "split"], numbers)
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, ids] for ids in rows], [])
+    again, _settings, out = _every(tmp_path, table, *FOUR, left=rows, editor={"settings": settings, "circles": 1})
+    assert (again["fixes"], _numbers(again)) == ([], [len(rows), 0, 0, len(rows), 0, 0])
+    assert again["byKinds"]["stay"] == list(map(list, enumerate(rows)))
+    assert {"s0", "s1"} < set(out["segment_id"])
+
+
+@pytest.mark.parametrize("lines, entry, did, numbers, row", [
+    pytest.param([[(0, 0), (100, 0)], [(100, 0), (100, 80)], [(102, -1), (140, -40)], [(30, -30), (30, 30)]],
+                 ["s2", "s0"], "split", [2, 0, 1, 1, 0, 0], ["s2", "s1"], id="once-the-one-it-was-named-by-is-cut"),
+    pytest.param([[(99, 1.5), (60, 40)], [(0, 0), (100, 0)], [(102, -1), (140, -40)]],
+                 ["s2", "s1"], "snap-end", [3, 0, 2, 1, 0, 0], ["s2", "s0"], id="once-an-earlier-line-ends-there-too"),
+])
+def test_an_end_left_beside_the_corner_of_two_lines_stays_whichever_of_them_a_check_names(
+        tmp_path, lines, entry, did, numbers, row):
+    """Both are as near, and a check names the first, the part of a cut line
+    being the last. The next call takes the place as this one says."""
+    table = _lines(*lines)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, left=[entry])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == ([did], numbers)
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, row]], [])
+    again, _settings, _out = _every(tmp_path, table, *FOUR, left=[row], editor={"settings": settings, "circles": 1})
+    assert (again["fixes"], _numbers(again), again["byKinds"]["stay"]) == ([], [1, 0, 0, 1, 0, 0], [[0, row]])
+
+
+def test_a_place_left_that_the_fix_of_another_mends_is_told_as_mended_and_not_as_left(tmp_path):
+    """The short line goes, drawn twice with the one that crosses the street,
+    and the end that lay on it moves onto the corner that one has there. The
+    street gets a corner at that end, and so shares it with both."""
+    table = _lines([(0, 0), (100, 0)], [(50, -30), (50, 0), (50, 30)], [(50.5, 0.3), (50.5, 6)], [(50.5, 0.3), (80, 20)])
+
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, left=[["s1", "s0"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["near-duplicate", "corner"], [2, 1, 3, 0, 0, 0])
+    told = answer["byKinds"]
+    assert (told["leftMended"], told["stay"], told["unfit"]) == ([["s0", "s1"]], [], [])
+
+
+def test_an_entry_of_one_line_keeps_its_other_places_once_one_of_them_is_gone(tmp_path):
+    """The second line starts on the street, and the third crosses that. A cut
+    leaves the second's first part drawn twice with the third, so it goes. The
+    place that went with it is told by the line that ended there too."""
+    table = _lines([(0, 0), (100, 0)], [(50, 0), (50, 40), (90, 60)], [(51, -20), (51, 22), (95, 40)], [(30, 20), (70, 20)],
+                   [(100, 0), (100, 20), (70, 20)])
+
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, left=[["s0"]])
+
+    before, after = (answer[then]["counts"] for then in ("before", "after"))
+    assert ([before["crossing"], before["touch"]], [after["crossing"], after["touch"]]) == ([3, 1], [1, 0])
+    told = answer["byKinds"]
+    assert (told["stay"], told["leftMended"], _numbers(answer)) == ([[0, ["s0"]]], [["s0", "s1"]], [4, 2, 5, 1, 0, 0])
+
+
+@pytest.mark.parametrize("lines, entry, was, now, rows", [
+    pytest.param([[(0, 0), (100, 0)], [(30, 1), (70, 1)], [(50, -30), (50, 0.5)]], ["s1", "s0"], "duplicate", {"end": 2},
+                 [["s1", "s0"], ["s1", "new-11"]], id="drawn-twice-and-then-short-of-two-parts"),
+    pytest.param([[(0, 0), (100, 0)], [(20, 0), (40, 0.8), (60, 0.8), (60, 40)], [(50, 12), (70, -10)]], ["s0"], "touch",
+                 {"crossing": 1, "duplicate": 1}, [["s0"]], id="ended-on-and-then-drawn-twice"),
+])
+def test_a_place_left_whose_kind_the_fixes_change_is_still_left(tmp_path, lines, entry, was, now, rows):
+    """A cut of the street leaves the short line along neither part, each of its
+    ends short of one. Or a cut of the line that starts on the street leaves
+    the part of it that runs along that; the last line crosses the street
+    too, a second place of the one line named."""
+    answer, _settings, _out = _every(tmp_path, _lines(*lines), *FOUR, left=[entry])
+
+    assert answer["before"]["counts"][was] == 1
+    assert {kind: count for kind, count in answer["after"]["counts"].items() if count} == now
+    assert _numbers(answer) == [3, 1, 2, 2, 0, 0]
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, ids] for ids in rows], [])
+
+
+def test_a_place_left_comes_back_once_where_its_lines_are_in_a_part_cut_off_too(tmp_path):
+    """The longest line is far from the three others."""
+    table = _lines([(0, 0), (100, 0)], [(20, -30), (20, 30)], [(60, -30), (60, 30)], [(-400, -400), (2000, -400)])
+
+    answer, _settings, _out = _every(tmp_path, table, "crossing", left=[["s0", "s2"]])
+
+    assert (answer["after"]["counts"]["part"], _numbers(answer)) == (1, [2, 0, 1, 1, 0, 0])
+    assert answer["byKinds"]["stay"] == [[0, ["new-11", "s2"]]]
+
+
+def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_not_once_its_place_is_gone(tmp_path):
+    """The second line crosses the street twice, on either side of the third,
+    where the street is cut. The last line's end is short of one alone, whose
+    own end moves away."""
+    table = _lines([(0, 0), (100, 0)], [(20, -10), (20, 10), (80, 10), (80, -10)], [(50, -20), (50, 5)],
+                   [(200, 0), (300, 0)], [(250, 1.5), (230, 40)], [(252, 3.2), (280, 40), (300, 0)])
+
+    answer, _settings, _out = _every(tmp_path, table, "end", "crossing", left=[["s0", "s1"], ["s5", "s4"], ["nowhere"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["snap-end", "split"], [5, 0, 3, 2, 0, 0])
+    assert answer["byKinds"]["stay"] == [[0, ["s0", "s1"]], [0, ["new-11", "s1"]]]
+    assert (answer["byKinds"]["leftMended"], answer["byKinds"]["unfit"]) == ([["s5", "s4"]], [2])
+
+
+def test_an_entry_of_left_that_names_no_place_is_told_by_its_place_in_the_list(tmp_path):
+    """One may name a part, by a line of it, and a place of a kind the call
+    does not ask for. An entry names a place when each of its lines is one of
+    its own. The others come back as they were given, since no fix cut a line
+    of theirs."""
+    left = [["s3", "s9"], ["s8"], ["s7", "s2"], ["s5", "s0"], ["nowhere"], ["s1"]]
+
+    answer, _settings, _out = _every(tmp_path, _table(_unsound()), "end", left=left)
+
+    assert answer["byKinds"]["unfit"] == [0, 4]
+    assert answer["byKinds"]["stay"] == [[at, left[at]] for at in (1, 2, 3, 5)]
+    assert _numbers(answer) == [2, 0, 1, 1, 0, 0]
+
+
+def test_a_place_that_does_not_fit_stays_with_its_reason_and_the_others_are_mended(tmp_path):
+    """The street's two first lines share an id, and one that crosses it is of
+    two pieces. The snap of a line whose both ends stop short mends the two."""
+    street = [_line((k * 10, 0), ((k + 1) * 10, 0)) for k in range(40)]
+    others = [_line((5, 2), (5, 40)), _line((201, 2), (205, 20), (209, 2)), _line((305, 1.8), (305, 40)),
+              _pieces([(105, -20), (105, 20)], [(105, 30), (105, 60)])]
+    ids = ["twice", "twice", *(f"a{k}" for k in range(2, 40)), "near", "both", "one", "across"]
+
+    answer, _settings, _out = _every(tmp_path, _table([*street, *others], crs=UTM, ids=ids), *FOUR)
+
+    assert [(made["line"], made["to"]) for made in answer["fixes"]] == [("both", "a20"), ("one", "a30")]
+    assert _numbers(answer) == [5, 0, 3, 0, 2, 0]
+    assert [{name: value for name, value in one.items() if name != "n"} for one in answer["byKinds"]["why"]] == [
+        {**_snap("near", "twice"), "why": "shared-id", "id": "twice", "count": 2},
+        {**_split("a10", "across"), "why": "several-pieces", "id": "across", "pieces": 2}]
+
+
+def test_a_place_that_does_not_fit_is_named_by_the_ids_its_lines_have_when_the_call_stops(tmp_path, monkeypatch):
+    """The line of two pieces is looked at before the cut that gives the part
+    of the street it crosses an id of its own. A call that leaves it by the
+    ids of its reason finds the place."""
+    from utk_curio.sandbox.reads import networks
+
+    table = _table([_line((0, 0), (100, 0)), _pieces([(80, -20), (80, 20)], [(80, 30), (80, 60)]), _line((30, -20), (30, 20)),
+                    _line((50, -20), (50, 20))], crs=UTM)
+    monkeypatch.setattr(networks, "MOST_BY_KINDS", 1)
+
+    answer, settings, _out = _every(tmp_path, table, "crossing")
+
+    assert ([made["to"] for made in answer["fixes"]], _numbers(answer)) == (["s2"], [3, 0, 1, 0, 1, 1])
+    [why] = answer["byKinds"]["why"]
+    assert (why["why"], {why["line"], why["to"]}) == ("several-pieces", {"s1", "new-11"})
+    left, held = [[why["line"], why["to"]]], {"settings": settings, "circles": 1}
+    assert _numbers(_every(tmp_path, table, "crossing", left=left, editor=held)[0]) == [2, 0, 1, 1, 0, 0]
+
+
+def test_a_place_that_does_not_fit_in_a_round_and_is_gone_after_it_needed_no_fix(tmp_path):
+    """The first line's end moves onto the street, and the second's, which was
+    short of that one alone, is too far from it then."""
+    table = _lines([(0, 0), (100, 0)], [(50, 1.5), (30, 40)], [(52, 3.2), (80, 40), (100, 0)])
+    assert _unfit(tmp_path, table, _snap("s1", "s0"), _snap("s2", "s1")) == [
+        {"n": 2, **_snap("s2", "s1"), "why": "too-far", "metres": 3.3, "reach": 3}]
+
+    answer, _settings, _out = _every(tmp_path, table, *FOUR)
+
+    assert (len(answer["fixes"]), _numbers(answer), answer["byKinds"]["why"]) == (1, [2, 0, 2, 0, 0, 0], [])
+
+
+def test_a_part_of_a_line_that_a_later_round_cuts_keeps_the_lines_values(tmp_path):
+    """Once the street is cut, no part of it runs along the whole of its
+    double, whose crossing the check names then: of the part of the line
+    across that the first round made. Numbers and new ids go on."""
+    table = _lines(*TWICE, width=[1.5, 2.5, 3.5])
+
+    answer, _settings, out = _every(tmp_path, table, "end", "crossing", "touch")
+
+    assert _numbers(answer) == [1, 1, 2, 0, 0, 0]
+    assert [made["added"] for made in answer["fixes"]] == [
+        [{"id": "new-11", "of": "s0"}, {"id": "new-12", "of": "s2"}], [{"id": "new-13", "of": "s1"}, {"id": "new-14", "of": "new-12"}]]
+    widths = dict(zip(out["segment_id"], out["width"]))
+    assert widths == {"s0": 1.5, "s1": 2.5, "s2": 3.5, "new-11": 1.5, "new-12": 3.5, "new-13": 2.5, "new-14": 3.5}
+
+
+def test_lines_drawn_twice_past_the_most_an_agent_removes_stay(tmp_path):
+    """The rule of a call by ids: over all its calls, three lines or a tenth of
+    the network."""
+    doubles = [[(x, 0.8), (x + 15, 0.8)] for x in (3, 23, 43, 63, 83)]
+    table = _lines(STREET, *doubles)
+    too_much = {"why": "removes-too-much", "percent": 35, "most": 10, "lines": 4, "mostLines": 3}
+
+    answer, settings, _out = _every(tmp_path, table, "duplicate")
+
+    assert ([made["line"] for made in answer["fixes"]], _numbers(answer)) == (["s1", "s2", "s3"], [5, 0, 3, 0, 2, 0])
+    assert answer["byKinds"]["why"] == [{**_remove(line, "s0"), **too_much} for line in ("s4", "s5")]
+    again, _settings, _out = _every(tmp_path, table, "duplicate", editor={"settings": settings, "circles": 1})
+    assert (again["fixes"], again["byKinds"]["why"]) == ([], answer["byKinds"]["why"])
+    assert _numbers(_every(tmp_path, _lines([(0, 0), (900, 0)], *doubles), "duplicate")[0]) == [5, 0, 5, 0, 0, 0]
+
+
+def test_the_one_fix_that_would_cut_lines_off_is_left_out(tmp_path):
+    """The short line's removal moves the end of the line inside, and leaves
+    the closed one, which has no end to move, joined to nothing. A check still
+    takes the two for one line drawn twice."""
+    table, copies = _lines(*RING), [_remove(line, "s0") for line in ("s1", "s3", "s5")]
+    assert _refused(tmp_path, table, _fix_ask(copies), editor=_editor()) == (422, "cuts-off", {"lines": ["s2"], "count": 1})
+
+    answer, _settings, out = _every(tmp_path, table, *FOUR)
+
+    assert ([made["line"] for made in answer["fixes"]], _numbers(answer)) == (["s3", "s5"], [3, 0, 2, 0, 1, 0])
+    assert answer["byKinds"]["why"] == [{**copies[0], "why": "cuts-off", "lines": ["s2"], "count": 1}]
+    assert _parts(out) == 1
+
+
+def test_a_call_that_stops_at_places_it_cannot_mend_goes_on_once_those_are_left(tmp_path):
+    """Twelve such rings: each ends a round, and a call makes ten. The same
+    call again stops at the same ten, and one that leaves those its answer
+    names mends the others."""
+    street = [(-2000, -37), *((100 * k, -37) for k in range(12))]
+    table = _lines(street, *([(x + 100 * k, y) for x, y in line] for k in range(12) for line in RING))
+
+    answer, settings, _out = _every(tmp_path, table, "duplicate")
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([36, 0, 18, 0, 10, 8], 10)
+
+    held = {"settings": settings, "circles": 1}
+    answer = _ask(tmp_path, table, _fix_ask([], kinds=["duplicate"]), editor=held)
+    assert (answer["fixes"], _numbers(answer)) == ([], [18, 0, 0, 0, 10, 8])
+    left = [[one["line"], one["to"]] for one in answer["byKinds"]["why"]]
+    assert _numbers(_every(tmp_path, table, "duplicate", left=left, editor=held)[0]) == [18, 0, 6, 8, 4, 0]
+
+
+def test_a_place_that_ended_no_round_is_not_counted_among_those_that_did(tmp_path, monkeypatch):
+    """A call of one round. The street's cut leaves another of its double, and
+    the line of two pieces, which cannot be cut, held nothing up. In the ring
+    the fixes after the one that would cut lines off wait."""
+    from utk_curio.sandbox.reads import networks
+
+    monkeypatch.setattr(networks, "MOST_ROUNDS", 1)
+    streets = _table([*(_line(*points) for points in TWICE), _pieces([(80, -20), (80, 20)], [(80, 30), (80, 60)])], crs=UTM)
+
+    answer = _ask(tmp_path, streets, _fix_ask([], kinds=["crossing"]), editor=_editor())
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([2, 1, 1, 0, 1, 1], 0)
+    answer = _ask(tmp_path, _lines(*RING), _fix_ask([], kinds=["duplicate"]), editor=_editor())
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([3, 0, 0, 0, 1, 2], 1)
+
+
+def _comb(teeth):
+    """A street of short lines, each with a sidewalk that ends 1.8 m short of it."""
+    return _lines(*([(k * 10, 0), ((k + 1) * 10, 0)] for k in range(teeth)), *([(k * 10 + 5, 1.8), (k * 10 + 5, 40)] for k in range(teeth)))
+
+
+def test_a_call_by_kinds_stops_at_250_fixes_and_the_next_one_goes_on(tmp_path):
+    table = _comb(260)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR)
+
+    assert (len(answer["fixes"]), _numbers(answer), answer["byKinds"]["full"]) == (250, [260, 0, 250, 0, 0, 10], False)
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, editor={"settings": settings, "circles": 1})
+    assert _numbers(answer) == [10, 0, 10, 0, 0, 0]
+
+
+def test_a_call_by_kinds_stops_before_the_nodes_code_is_full(tmp_path):
+    """At the last fix the characters its caller has room for hold, what the
+    node holds already counted. The same call again makes none, and one with
+    more room, as another Map Editor has, goes on."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    table, most, a_fix = _comb(20), 5_000, 600
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, most=most)
+
+    assert most - a_fix < len(edit_features_code(settings, 1, [])) <= most
+    done, waits = len(answer["fixes"]), 20 - len(answer["fixes"])
+    assert (_numbers(answer), answer["byKinds"]["full"]) == ([20, 0, done, 0, 0, waits], True)
+    held = {"settings": settings, "circles": 1}
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, most=most, editor=held)
+    assert (_numbers(answer), answer["byKinds"]["full"]) == ([waits, 0, 0, 0, 0, waits], True)
+    assert _numbers(_every(tmp_path, table, *FOUR, most=4 * most, editor=held)[0]) == [waits, 0, waits, 0, 0, 0]
+
+
+def test_a_fix_that_would_cut_lines_off_takes_no_room_in_the_nodes_code(tmp_path):
+    """The code has no room for all three removals, as many as go where the
+    closed line is not there. The first would cut it off, so it is not made,
+    and the two after it are."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    others = {f"s{at}": line for at, line in enumerate(RING) if at != 2}
+    _answer, settings, _out = _mended(
+        tmp_path, _lines(*others.values(), ids=list(others)), *(_remove(line, "s0") for line in ("s1", "s3", "s5")))
+    room = len(edit_features_code(settings, 1, [])) - 1
+
+    answer, _settings, _out = _every(tmp_path, _lines(*RING), "duplicate", most=room)
+
+    assert ([made["line"] for made in answer["fixes"]], _numbers(answer)) == (["s3", "s5"], [3, 0, 2, 0, 1, 0])
+    assert answer["byKinds"]["full"] is False
+
+
+def test_the_places_of_a_call_that_has_every_sort_of_them_add_up(tmp_path):
+    """The two ends of ``s2`` take one snap, which draws it twice with the
+    street: that came up, and waits, since the code has no room for the last
+    fix. ``s3`` is left, and ``s4``, of two pieces, cannot be cut."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    lines = [[(0, 0), (100, 0)], [(10, 1.2), (60, 1.2)], [(20, 2.4), (50, 2.4)], [(80, 1.8), (80, 40)]]
+    table = _table([*(_line(*points) for points in lines), _pieces([(5, -20), (5, 20)], [(5, 30), (5, 60)])], crs=UTM)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, left=[["s3", "s0"]])
+    assert (len(answer["fixes"]), _numbers(answer)) == (3, [5, 1, 4, 1, 1, 0])
+
+    room = len(edit_features_code(settings, 1, [])) - 1
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, left=[["s3", "s0"]], most=room)
+    assert (len(answer["fixes"]), _numbers(answer), answer["byKinds"]["full"]) == (2, [5, 1, 3, 1, 1, 1], True)
+
+
+@pytest.mark.parametrize("lines, numbers", [
+    pytest.param(_sound, [0] * 6, id="no-place"),
+    pytest.param(lambda: [_line((0, 0), (100, 0)), _pieces([(60, -30), (60, 40)], [(60, 50), (60, 90)])], [1, 0, 0, 0, 1, 0],
+                 id="none-that-fits"),
+])
+def test_kinds_with_nothing_to_mend_change_nothing(tmp_path, lines, numbers):
+    answer = _ask(tmp_path, _table(lines(), crs=UTM), _fix_ask([], kinds=FOUR), editor=_editor())
+
+    _add_up(answer, FOUR)
+    assert (_numbers(answer), answer["fixes"], answer["edits"]) == (numbers, [], [])
+    assert answer["after"] == answer["before"]
+
+
+@pytest.mark.parametrize("ask", [
+    {"kinds": []}, {"kinds": ["part"]}, {"kinds": ["end", "part"]}, {"kinds": ["end", "end"]}, {"kinds": "end"}, {"kinds": None},
+    {"kinds": [["end"]]}, {"kinds": ["end"], "fixes": [_snap("s1", "s2")]}, {"kinds": ["end"], "by": ""},
+])
+def test_a_call_by_other_than_some_of_the_four_kinds_each_once_is_refused(tmp_path, ask):
+    assert _refused(tmp_path, _table(), {"fix": {"by": BY, **ask}}, editor=_editor())[:2] == (400, "bad-read")
+
+
+def test_250_fixes_of_the_largest_network_by_kinds_are_made_in_a_process_of_its_own(read_children):
+    """Within a read's memory and the time a start gives it: its ends, two
+    corners, and as many of its crossings as a call takes after them."""
+    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.reads import networks
+
+    read_children.config.wall_timeout = supervisor.DEFAULT_WALL_TIMEOUT_SECONDS
+    table, edits = _largest()
+    network = {"oneTable": [True], "editor": _editor(*edits), "layers": [CHIP], **_fix_ask([], kinds=FOUR)}
+
+    status, answer = _post(_stored(table), network)
+
+    assert status == 200, answer
+    assert read_children.reads() == ["map.network"], "no child made the fixes"
+    _add_up(answer, FOUR)
+    assert len(answer["fixes"]) == networks.MOST_BY_KINDS == 250
+    assert answer["byKinds"]["waiting"] > 0 and answer["after"]["counts"]["end"] == 0
+
+
+def test_the_rounds_of_a_call_by_kinds_keep_the_level_of_each_line(tmp_path):
+    """The bridge, its double and the line across them are cut in two rounds,
+    and the two streets below them in neither."""
+    table = _lines(*TWICE, [(50, -30), (50, 30)], [(80, -30), (80, 30)], bridge=["yes"] * 3 + [None] * 2)
+
+    answer, _settings, out = _every(tmp_path, table, "end", "crossing", "touch")
+
+    assert [[one["of"] for one in made["added"]] for made in answer["fixes"]] == [["s0", "s2"], ["s1", "new-12"]]
+    assert _counted(_checked(tmp_path, out)) == ({"duplicate": 2, "part": 2}, (2, 0, 0, ["bridge"]))

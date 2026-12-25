@@ -14,7 +14,9 @@ Refused, it leaves the node as it was, keeps no change and shows no card, but
 for the one that says what a person can do about a map no Map Editor feeds.
 The card's Undo, of one fix or of all, takes the fixes' own edits out of the
 list again and no other. A call that saves turns on the Map Editor's Save
-output dataset instead, and its Undo turns that off again.
+output dataset instead, and its Undo turns that off again. A call that names
+kinds of problem in place of fixes has every place of them mended, as one
+change too, and answers with their numbers, in sentences for the user.
 
 The agent is one of alice's own, named as Curio's is, that holds the two tools.
 The sandbox is the fake of ``test_network_check.py``, whose answers the
@@ -269,6 +271,7 @@ def test_the_tool_offers_the_fixes_the_sandbox_makes():
     from utk_curio.sandbox.reads import networks
 
     assert set(network_fixes.FIXES) == set(networks.FIXES)
+    assert set(network_fixes.MENDED) == set(networks.MENDED_BY)
 
 
 @pytest.mark.parametrize("fix, said", [
@@ -504,7 +507,7 @@ def test_a_fix_is_ids_and_a_length_and_nothing_else(app, client, flow, fix):
 
 @pytest.mark.parametrize("params, message_id, named", [
     ({"fixes": [SNAP], "crs": "EPSG:4326"}, "network-fix.unknown-params",
-     {"keys": "nodeId, layer, key, tolerance, fixes, left, save", "unknown": "crs"}),
+     {"keys": "nodeId, layer, key, tolerance, kinds, fixes, left, save", "unknown": "crs"}),
     ({"fixes": []}, "network-fix.fixes-or-save", {"most": 50}),
     ({"fixes": [SNAP] * 51}, "network-fix.too-many", {"most": 50, "count": 51}),
     ({"fixes": [SNAP], "tolerance": 40}, "network.bad-tolerance", {"least": 0.5, "most": 10}),
@@ -592,6 +595,14 @@ def test_a_corner_asked_of_the_line_that_ends_there_names_the_fix_that_gives_it(
         _refused(app, flow, {"nodeId": "map", "fixes": [fix]}, _misfits(says))
 
     _landed(app, flow, {"fix": "snap", "to": "a1"})
+
+
+def test_a_split_of_a_street_and_the_bridge_over_it_is_refused_saying_so(app, client, flow):
+    """c1 crosses a1 with no corner of both, on a bridge."""
+    _played(client, flow, _network(bridge=["yes" if line == "c1" else None for line in LINES]))
+
+    _refused(app, flow, {"nodeId": "map", "fixes": [{"fix": "split", "line": "c1", "to": "a1"}]},
+             _misfits("c1 and a1 are on different levels, such as a bridge and the street below it"))
 
 
 @pytest.mark.parametrize("line_id, to", [('Elm "A"', 'Elm "A"'), ("north\\2", "north\\2"), (12, "12")],
@@ -1429,3 +1440,386 @@ def test_a_hosted_guest_mends_the_network_of_their_own_copy_alone(client, db, ex
     asked = client.post(f"/api/agents/projects/{hers}/attachments/{example.att}/run", json={"message": "Mend them."},
                         headers=_signed_in(example, "guest"))
     assert (asked.status_code, asked.get_json()["error"]) == (403, access.AGENTS_WATCHER_REFUSAL)
+
+
+# ── every place of some kinds of problem ─────────────────────────────────────
+
+#: The kinds a call may name. The shared file's lines have a place of each: b1
+#: ends short of a1, c1 crosses it, d1 ends on it and e1 is drawn twice with it.
+KINDS = ["end", "crossing", "touch", "duplicate"]
+WALL = {"lines": ["b1"], "why": "ends at a wall"}
+#: What an answer ends with once its fixes landed in the node Walks.
+LANDED = ("Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps Walks feeds "
+          "draw them already. The other nodes below it take them at its next run, or with Commit edits on it.")
+#: Why a place stays, as the sandbox answers it and as the agent reads it.
+WHYS = [
+    ({**SNAP, "why": "shared-id", "id": "a1", "count": 2},
+     "the end of b1 at a1 (2 lines share the id a1, and an edit would reach them all)"),
+    ({"fix": "split", "line": "a1", "to": "c1", "why": "several-pieces", "id": "c1", "pieces": 2},
+     "the crossing of a1 and c1 (c1 is a line of 2 pieces, which no split cuts)"),
+    ({"fix": "split", "line": "c1", "to": "f1", "why": "several-pieces", "id": "c1", "pieces": 2},
+     "the crossing of c1 and f1 (c1 is a line of 2 pieces, which no split cuts)"),
+    ({"fix": "snap", "line": "f1", "to": "a1", "why": "too-far", "metres": 3.3, "reach": 3},
+     "the end of f1 at a1 (the end of f1 that can move is 3.3 m from a1, past the tolerance of 3 m)"),
+    ({"fix": "snap", "to": "d1", "why": "ends-on", "ends": "d1", "id": "a1"},
+     "the ends on d1 (d1 ends on a1, which has no corner there)"),
+    ({"fix": "remove", "line": "e1", "to": "a1", "why": "cuts-off", "lines": ["h1"], "count": 1},
+     "e1, drawn twice with a1 (mending it would cut off lines that are joined to the rest now: h1)"),
+    ({"fix": "remove", "line": "e2", "to": "a1", "why": "cuts-off", "lines": ["h1", "h2"], "count": 1302},
+     "e2, drawn twice with a1 (mending it would cut off lines that are joined to the rest now: h1, h2 and 1,300 more)"),
+    ({"fix": "remove", "line": "e3", "to": "a1", "why": "removes-too-much", "percent": 35, "most": 10, "lines": 4, "mostLines": 3},
+     "e3, drawn twice with a1 (with it the agent would have removed 35% of the network, and the most is 10%, or 3 lines)"),
+    ({"fix": "remove", "line": "e4", "to": "e1", "why": "gone", "id": "e1", "by": 12},
+     "e4, drawn twice with e1 (another fix removed e1)"),
+    ({"fix": "remove", "line": "e5", "to": "a1", "why": "not-a-duplicate", "within": 1.5},
+     "e5, drawn twice with a1 (e5 is not drawn twice with a1, within 1.5 m all along, or is the longer of the two)"),
+    ({"fix": "snap", "line": "b2", "to": "a1", "why": "already"},
+     "the end of b2 at a1 (b2 already meets a1 at a corner of both)"),
+    ({"fix": "snap", "line": "b3", "to": "a1", "why": "meets"},
+     "the end of b3 at a1 (b3 and a1 meet or cross, and no end of b3 there can move)"),
+    ({"fix": "snap", "line": "b4", "to": "a1", "why": "no-open-end"},
+     "the end of b4 at a1 (b4 has no end free to move)"),
+    ({"fix": "snap", "line": 10 ** 16, "to": "a1", "why": "id-too-large", "id": 10 ** 16},
+     "the end of 10000000000000000 at a1 (10000000000000000 is a number too large for the node's code)"),
+    ({"fix": "snap", "to": "a2", "why": "no-end-on-it"},
+     "the ends on a2 (no end lies on a2 without a corner there)"),
+    ({"fix": "split", "line": "a1", "to": "c2", "why": "do-not-cross"},
+     "the crossing of a1 and c2 (a1 and c2 do not cross)"),
+    ({"fix": "split", "line": "a1", "to": "c3", "why": "other-level"},
+     "the crossing of a1 and c3 (a1 and c3 are on different levels, such as a bridge and the street below it)"),
+]
+#: What the agent does once a call stopped with places still to mend: at the
+#: most of its fixes or rounds, or at places it could not mend.
+GO_ON = "Ask the user whether to go on. If so, make the same call again, with this answer's left, if it has one."
+GO_ON_WITHOUT = ("Make the same call again, with this answer's left, if it has one, and those not mended added to it, each by its "
+                 "lines and why.")
+
+
+@pytest.mark.parametrize("params, message_id, named", [
+    ({}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"kinds": ["end"], "fixes": [SNAP]}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"kinds": ["end"], "save": True}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"kinds": []}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"kinds": "end"}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"kinds": ["end", "part"]}, "network-fix.bad-kinds", {"kinds": "end, crossing, touch, duplicate"}),
+    ({"kinds": ["end", "end"]}, "network-fix.bad-kinds", {"kinds": "end, crossing, touch, duplicate"}),
+    ({"kinds": [["end"]]}, "network-fix.bad-kinds", {"kinds": "end, crossing, touch, duplicate"}),
+    ({"kinds": ["end"], "left": [{"lines": ["b1"]}]}, "network-fix.bad-left", {"most": 20, "most_chars": 120}),
+], ids=["none-of-the-three", "kinds-and-fixes", "kinds-and-a-save", "no-kind", "a-word-for-kinds", "a-part", "a-kind-twice",
+        "a-list-for-a-kind", "a-place-left-for-no-reason"])
+def test_a_call_gives_kinds_or_fixes_or_a_save_and_no_kind_is_a_part(app, client, flow, params, message_id, named):
+    """A part is joined or removed with fixes, which the refusal says."""
+    _played(client, flow, _network())
+
+    _refused(app, flow, {"nodeId": "map", **params}, _message(message_id, **named))
+    assert flow.sandbox["asked"] == []
+
+
+@pytest.mark.parametrize("params", [
+    {"fixes": [SNAP], "kinds": None}, {"fixes": [SNAP], "kinds": [], "save": False},
+    {"kinds": ["end"], "fixes": None, "left": None, "save": None}, {"kinds": ["end"], "fixes": [], "save": False},
+], ids=["kinds-null", "kinds-empty", "fixes-null", "fixes-empty"])
+def test_a_key_that_holds_nothing_is_one_left_out(app, client, flow, params):
+    """A model whose calls the server checks may fill in every key it has."""
+    _played(client, flow, _network())
+
+    status, text, [card] = _fix(app, flow, {"nodeId": "map", **params})
+
+    assert (status, [fix["title"] for fix in card["network"]["fixes"]]) == ("applied", ["Snapped the end of b1 onto a1"]), text
+
+
+def _by_kinds(numbers, did=None, lines=8, parts=(0, 0), others=None, columns=(), **told) -> dict:
+    """The sandbox's answer to a call by kinds on a network of *lines* lines:
+    the *numbers* of its places, found, come up, mended, left, not mended and
+    waiting; how many fixes of each kind it *did*, each split two lines more and
+    each line drawn twice one fewer; how many *parts* there were and are; and
+    how many places of *others*, the kinds it did not ask for. *told* is what
+    else it says of the places, such as ``why`` some are not mended."""
+    fixes = [{"kind": kind, "added": [{}] * (2 * (kind == "split")), "removed": [{}] * (kind == "near-duplicate")}
+             for kind, count in (did or {}).items() for _ in range(count)]
+    names = ("found", "cameUp", "mended", "left", "notMended", "waiting")
+    (were, are), now = parts, lines + sum(len(fix["added"]) - len(fix["removed"]) for fix in fixes)
+    told = {"why": [], "full": False, "leftMended": [], **told}
+    aside = sum(one["why"] == "cuts-off" for one in told["why"])
+    return {
+        "fixes": fixes, "columnsLeft": list(columns), "byKinds": {**dict(zip(names, numbers)), "setAside": aside, **told},
+        "before": {"lines": lines, "counts": {**dict.fromkeys(KINDS, 0), "part": were}},
+        "after": {"lines": now, "counts": {**dict.fromkeys(KINDS, 0), **(others or {}), "part": are}}}
+
+
+#: Answers of the sandbox, and what the agent reads of each: *kinds*, the
+#: *answer*, its *edits*, the entries of left that name no place, what the
+#: agent does *now*, and the sentences *said* to the user.
+ANSWERS = [
+    pytest.param(KINDS, _by_kinds([58, 16, 74, 0, 0, 0], {"snap-end": 4, "corner": 32, "split": 8, "near-duplicate": 29}, 4522,
+                                  (156, 156)), 106, [], "", [
+        ("73 fixes in Walks, in 106 edits: 4 moved a line's end onto another line, 32 gave a line a corner where others end, "
+         "8 cut two lines where they cross, 29 removed a line drawn twice."),
+        "That mended 74 places: the 58 of this sort that the check found, and 16 that came up as the fixes changed the lines.",
+        "One of them needed no fix of its own, since another one mended it too.",
+        "The network has 4,509 lines now, where it had 4,522: 16 more from the cuts and 29 fewer from the removals.",
+        "Nothing of this sort remains.", "Cut off from the rest, as before: 156 parts."], id="all-of-them"),
+    pytest.param(["end"], _by_kinds([1, 0, 1, 0, 0, 0], {"snap-end": 1}), 2, [], "", [
+        "1 fix in Walks, in 2 edits: 1 moved a line's end onto another line.",
+        "That mended the 1 place of this sort that the check found.", "Nothing of this sort remains."], id="the-only-one"),
+    pytest.param(KINDS, _by_kinds([3, 1, 3, 1, 0, 0], {"split": 1}, parts=(3, 1), columns=["tags", "notes"]), 4, [], "", [
+        "1 fix in Walks, in 4 edits: 1 cut two lines where they cross.",
+        ("There were 4 places: the 3 of this sort that the check found, and 1 that came up as the fixes changed the lines. The "
+         "fixes mended 3 of them."),
+        "2 of them needed no fix of their own, since others mended them too.",
+        "The network has 10 lines now, where it had 8: 2 more from the cuts.", "Kept as they are: 1 place.",
+        "Cut off from the rest: 1 part, where there were 3 parts, since the fixes joined the others.",
+        "The new lines have no value in tags, notes, which an edit cannot carry."], id="one-left-and-parts-joined"),
+    pytest.param(["crossing"], _by_kinds([5, 0, 4, 1, 0, 0], {"split": 2}, leftMended=[["w5", 7]]), 8, [], "", [
+        "2 fixes in Walks, in 8 edits: 2 cut two lines where they cross.",
+        "That mended 4 of the 5 places of this sort that the check found.",
+        "One of them needed no fix of its own, since another one mended it too.",
+        "One of the mended places was to be kept, and the fix of another mended it too: w5 and 7.",
+        "The network has 12 lines now, where it had 8: 4 more from the cuts.", "Kept as they are: 1 place."],
+                 id="one-to-be-kept-that-another-fix-mended"),
+    pytest.param(KINDS, _by_kinds([6, 0, 6, 0, 0, 0], {"near-duplicate": 3}, leftMended=[
+        ["w5", "w7"], ["a1", "b1", "c1", "d1", "e1"], ["w5", "w7"]]), 3, [], "", [
+        "3 fixes in Walks, in 3 edits: 3 removed a line drawn twice.",
+        "That mended the 6 places of this sort that the check found.",
+        ("3 of the mended places were to be kept, and the fixes of others mended them too: w5 and w7; a1, b1, c1 and 2 "
+         "more."),
+        "The network has 5 lines now, where it had 8: 3 fewer from the removals.", "Nothing of this sort remains."],
+                 id="several-to-be-kept-that-others-mended"),
+    pytest.param(["duplicate"], _by_kinds([2112, 0, 250, 2, 0, 1860], {"near-duplicate": 250}, 17_000,
+                                          others={"end": 4, "touch": 30}), 250, [{"lines": ["f1", "g1"]}, {"lines": ["z9"]}],
+                 f"{GO_ON} The check finds no place for these entries of the left you gave, so name them to nobody: f1 and g1; z9.", [
+        "250 fixes in Walks, in 250 edits: 250 removed a line drawn twice.",
+        "That mended 250 of the 2,112 places of this sort that the check found.",
+        "The network has 16,750 lines now, where it had 17,000: 250 fewer from the removals.",
+        "Kept as they are: 2 places.",
+        "Still to mend: 1,860 places, since the mending stopped after 250 fixes.",
+        "Problems of other sorts that the check finds now: ends that stop short: 4, ends on a line with no corner there: 30."],
+                 id="stopped"),
+    pytest.param(KINDS, _by_kinds([300, 0, 250, 0, 1, 49], {"corner": 250}, why=[WHYS[5][0]]), 250, [], GO_ON, [
+        "250 fixes in Walks, in 250 edits: 250 gave a line a corner where others end.",
+        "That mended 250 of the 300 places of this sort that the check found.", f"Not mended, 1 place: {WHYS[5][1]}.",
+        "Still to mend: 49 places, since the mending stopped after 250 fixes."], id="stopped-with-one-not-mended"),
+    pytest.param(KINDS, _by_kinds([30, 12, 40, 0, 0, 2], {"corner": 40}), 40, [], GO_ON, [
+        "40 fixes in Walks, in 40 edits: 40 gave a line a corner where others end.",
+        ("There were 42 places: the 30 of this sort that the check found, and 12 that came up as the fixes changed the lines. The "
+         "fixes mended 40 of them."),
+        "Still to mend: 2 places, since the mending stopped after 40 fixes."], id="stopped-at-the-most-rounds"),
+    pytest.param(KINDS, _by_kinds([42, 0, 40, 0, 1, 1], {"corner": 40}, why=[WHYS[0][0]]), 40, [], GO_ON, [
+        "40 fixes in Walks, in 40 edits: 40 gave a line a corner where others end.",
+        "That mended 40 of the 42 places of this sort that the check found.", f"Not mended, 1 place: {WHYS[0][1]}.",
+        "Still to mend: 1 place, since the mending stopped after 40 fixes."],
+                 id="stopped-at-the-most-rounds-with-one-not-mended"),
+    pytest.param(KINDS, _by_kinds([5, 0, 2, 0, 0, 3], {"corner": 2}, full=True), 2, [], "", [
+        "2 fixes in Walks, in 2 edits: 2 gave a line a corner where others end.",
+        "That mended 2 of the 5 places of this sort that the check found.",
+        ("Still to mend: 3 places, and the list of Walks is full. To go on, run the node, then put a second Map Editor between it "
+         "and the map, where the rest can be mended.")], id="the-list-is-full"),
+    pytest.param(KINDS, _by_kinds([11, 0, 1, 0, 10, 0], {"corner": 1}, why=[why for why, _said in WHYS[:8]]), 1, [], "", [
+        "1 fix in Walks, in 1 edit: 1 gave a line a corner where others end.",
+        "That mended 1 of the 11 places of this sort that the check found.",
+        f"Not mended, 10 places: {'; '.join(said for _why, said in WHYS[:8])} and 2 more."], id="each-reason-one-is-not-mended"),
+    pytest.param(KINDS, _by_kinds([10, 0, 1, 0, 9, 0], {"corner": 1}, why=[why for why, _said in WHYS[8:]]), 1, [], "", [
+        "1 fix in Walks, in 1 edit: 1 gave a line a corner where others end.",
+        "That mended 1 of the 10 places of this sort that the check found.",
+        f"Not mended, 9 places: {'; '.join(said for _why, said in WHYS[8:])}."], id="each-reason-that-is-left"),
+    pytest.param(KINDS, _by_kinds([4, 0, 0, 3, 1, 0], why=[WHYS[1][0]]), 0, [], "", [
+        "Nothing changed. The check finds 4 places of this sort.", "Kept as they are: 3 places.",
+        f"Not mended, 1 place: {WHYS[1][1]}."], id="none-mended"),
+    pytest.param(KINDS, _by_kinds([19, 0, 0, 0, 1, 18], why=[WHYS[5][0]]), 0, [], GO_ON_WITHOUT, [
+        "Nothing changed. The check finds 19 places of this sort.", f"Not mended, 1 place: {WHYS[5][1]}.",
+        "Still to mend: 18 places, since the mending stopped at those it could not mend."], id="stopped-at-those-not-mended"),
+    pytest.param(["duplicate"], _by_kinds([36, 0, 18, 0, 10, 8], {"near-duplicate": 18}, 61, why=[WHYS[5][0]]), 18, [],
+                 GO_ON_WITHOUT, [
+        "18 fixes in Walks, in 18 edits: 18 removed a line drawn twice.",
+        "That mended 18 of the 36 places of this sort that the check found.",
+        "The network has 43 lines now, where it had 61: 18 fewer from the removals.",
+        f"Not mended, 10 places: {WHYS[5][1]} and 9 more.",
+        "Still to mend: 8 places, since the mending stopped at those it could not mend."],
+                 id="stopped-at-those-not-mended-after-some-fixes"),
+    pytest.param(KINDS, _by_kinds([0] * 6, parts=(1, 1)), 0, [], "", [
+        "Nothing changed: the check finds no place of this sort.", "Cut off from the rest, as before: 1 part."], id="no-place"),
+]
+
+
+@pytest.mark.parametrize("kinds, answer, edits, unfit, now, said", ANSWERS)
+def test_an_answer_by_kinds_is_sentences_whose_numbers_add_up(kinds, answer, edits, unfit, now, said):
+    """Each is there when it has something to tell, for one or for many, so
+    that no total is left for a model to work out. What the agent does then,
+    and the places left, stand apart from them, and only when there are any."""
+    from utk_curio.backend.app.agents.domain import network_fixes
+
+    told = {"summary": " ".join([*said, *[LANDED] * bool(answer["fixes"])]), **({"next": now} if now else {})}
+    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, []) == told
+    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, [WALL]) == {**told, "left": [WALL]}
+
+
+def test_a_call_by_kinds_lands_as_one_change_with_a_row_for_each_fix(app, client, flow):
+    """The model reads what the fixes did and the numbers of their places, and
+    none of their titles or of the new lines' ids. An entry of left that names
+    no place is told to it alone, and the note of the lines to nobody."""
+    yard, no_pair = {"lines": ["g1"], "why": "is a yard of its own"}, {"lines": ["f1", "g1"], "why": "face each other"}
+    _played(client, flow, _network())
+
+    status, text, [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": [WALL, no_pair, yard]})
+
+    did = "1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice"
+    assert (status, json.loads(text)) == ("applied", {
+        "summary": " ".join([
+            f"3 fixes in {NAME}, in 6 edits: {did}.", "That mended 3 of the 4 places of this sort that the check found.",
+            "The network has 9 lines now, where it had 8: 2 more from the cuts and 1 fewer from the removals.",
+            "Kept as they are: 1 place.", "Cut off from the rest, as before: 2 parts.",
+            "The new lines have no value in tags, which an edit cannot carry.", LANDED.replace("Walks", NAME)]),
+        "next": "The check finds no place for these entries of the left you gave, so name them to nobody: f1 and g1.",
+        "left": [WALL, yard]})
+    titles = ["a1: a corner where 1 line ends on it", "Split a1 and c1 where they cross", "Removed e1, drawn twice with a1"]
+    assert card == {
+        "type": "change", "tool": "network.fix", "kind": "network", "status": "applied", "nodeId": "edit-1",
+        "changeId": card["changeId"], "summary": f"3 fixes in {NAME}",
+        "lines": [did, "left as they are: b1 ends at a wall", "left as they are: g1 is a yard of its own"],
+        "network": {"by": "Network Fixer", "edits": 6, "left": [WALL, yard],
+                    "fixes": [{"n": n, "title": title, "status": "applied"} for n, title in enumerate(titles, start=1)]}}
+    labels = ["Network Fixer, corner", *["Network Fixer, split at a crossing"] * 4, "Network Fixer, drawn twice"]
+    assert [edit["label"] for edit in _edits(flow)] == labels
+    [change] = _changes(flow)
+    assert change["changeId"] == card["changeId"]
+    assert NOTE in _node(flow)["content"] and NOTE not in text + json.dumps([card, change])
+
+
+def test_a_place_left_is_kept_by_the_ids_its_lines_have_after_the_call(app, client, flow):
+    """The cut at c1 gives the half of a1 that e1 runs beside an id of its
+    own. The next call, which takes the place as the answer, the change and
+    the line the chat keeps name it, leaves it too, and one by the ids of the
+    first mends it."""
+    beside = {"lines": ["e1", "a1"], "why": "run side by side on purpose"}
+    _played(client, flow, _network())
+
+    _status, text, [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": [beside]})
+
+    [change], now = _changes(flow), {**beside, "lines": ["e1", "new-11"]}
+    assert (json.loads(text)["left"], change["left"], card["network"]["left"]) == ([now], [now], [now])
+    assert card["lines"][-1] == "left as they are: e1 and new-11 run side by side on purpose"
+    status, text, cards = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": json.loads(text)["left"]})
+    assert (status, json.loads(text)["left"], cards, len(_changes(flow))) == ("ok", [now], [], 1)
+    [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": [beside]})[2]
+    assert [fix["title"] for fix in card["network"]["fixes"]] == ["Removed e1, drawn twice with new-11"]
+
+
+def test_a_place_left_that_the_fix_of_another_mended_is_told_in_the_summary_alone(app, client, flow):
+    """Once e1 goes, the end of b1 that lay on it lies where c1 crosses a1, and
+    a1 gets a corner there, which c1 has. No place is left then, in the answer
+    or on the card."""
+    _played(client, flow, _network({
+        "a1": [(0, 0), (100, 0)], "b1": [(50.5, 0.3), (80, 20)], "c1": [(50, -30), (50, 0), (50, 30)], "e1": [(50.5, 0.3), (50.5, 6)]}))
+
+    _status, text, [card] = _fix(
+        app, flow, {"nodeId": "map", "kinds": KINDS, "left": [{"lines": ["c1", "a1"], "why": "cross on a bridge"}]})
+
+    assert ("That mended 3 places: the 2 of this sort that the check found, and 1 that came up as the fixes changed the lines. "
+            "One of the mended places was to be kept, and the fix of another mended it too: a1 and c1. The network has 3 lines "
+            "now") in json.loads(text)["summary"], text
+    [change] = _changes(flow)
+    assert (list(json.loads(text)), change["left"], card["network"]["left"]) == (["summary"], [], [])
+    assert card["lines"] == ["1 gave a line a corner where others end, 1 removed a line drawn twice"]
+
+
+def test_the_fixes_of_a_call_by_kinds_are_undone_one_at_a_time_or_all_at_once(app, client, flow):
+    """As those of a call that names each are, each with a row of its own."""
+    _played(client, flow, _network())
+    [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS})[2]
+    first, _corner, _split, last = [fix["title"] for fix in card["network"]["fixes"]]
+    assert (first, last) == ("Snapped the end of b1 onto a1", "Removed e1, drawn twice with a1")
+    held = _edits(flow)
+
+    answer = _undo(client, flow, card, fix=4).get_json()
+
+    assert [fix["status"] for fix in answer["network"]["fixes"]] == ["applied"] * 3 + ["undone"]
+    assert (answer["network"]["edits"], _edits(flow)) == (len(held) - 1, held[:-1])
+    assert _undo(client, flow, card).get_json()["status"] == "undone"
+    assert _edits(flow) == []
+
+
+def test_a_later_turn_reads_what_the_fixes_of_a_call_by_kinds_did_and_how_many_were_undone(client, flow, script):  # noqa: F811
+    """bob asks for them, and alice undoes one."""
+    _saved_for_everyone(flow)
+
+    body = _turn(client, flow, script, flow.att, ("network.fix", {"nodeId": "map", "kinds": KINDS, "left": [WALL]}),
+                 "Three places are mended.", who="bob")
+
+    _config, messages = script.calls[-1]
+    assert messages[-1]["content"].startswith(
+        f'[tool result] network.fix: applied\n{{"summary": "3 fixes in {NAME}, in 6 edits: 1 gave ')
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+    assert _undo(client, flow, card, fix=2).status_code == 200
+    lines = ["1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice",
+             "1 of them undone since", "left as they are: b1 ends at a wall"]
+    [kept] = _cards_in_the_chat(client, flow)
+    assert (kept["status"], kept["lines"]) == ("applied", lines)
+    _turn(client, flow, script, flow.att, "Two of them stand.")
+    _config, messages = script.calls[-1]
+    line = f"[3 fixes in {NAME}: {'; '.join(lines)}]"
+    assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
+
+
+def test_an_answer_by_kinds_counts_its_message_only_beside_another_call_that_made_fixes(app, client, flow):
+    """In its summary, as its own numbers are, which alone are the message's.
+    One that made none counts for nothing, and a call that names its fixes
+    counts the message as ever."""
+    _played(client, flow, _network())
+    first, second = _asking(flow), _asking(flow)
+
+    for message, params, so_far in (
+        (first, {"kinds": ["touch"]}, ""),
+        (first, {"kinds": ["end"]}, "2 (1 moved a line's end onto another line, 1 gave a line a corner where others end); "
+                                    "their edits in its list: 3."),
+        (second, {"kinds": ["end"]}, ""),
+        (second, {"kinds": ["crossing"]}, ""),
+        (second, {"fixes": [FIXES[7]]}, "2 (1 cut two lines where they cross, 1 removed a dead end); their edits in its list: 5."),
+        (second, {"kinds": ["duplicate"]}, "3 (1 cut two lines where they cross, 1 removed a line drawn twice, 1 removed a dead "
+                                           "end); their edits in its list: 6."),
+    ):
+        _status, text, _cards = _fix(app, flow, {"nodeId": "map", **params}, turn=message)
+        said = json.loads(text)["summary"] if "kinds" in params else text
+        counted = said.partition(f" Fixes made for this message so far in {NAME}: ")[2]
+        assert counted.partition(" Lines they added")[0] == so_far, text
+
+
+def test_a_call_by_kinds_that_mends_nothing_changes_nothing_and_shows_no_card(app, client, flow):
+    _played(client, flow, _network())
+    held = _node(flow)
+
+    for params, told in (
+        ({"kinds": ["end"], "left": [WALL]}, {
+            "summary": "Nothing changed. The check finds 1 place of this sort. Kept as they are: 1 place. Problems of "
+                       "other sorts that the check finds now: crossings with no shared corner: 1, ends on a line with no corner "
+                       "there: 1, lines drawn twice: 1. Cut off from the rest, as before: 2 parts.", "left": [WALL]}),
+        ({"kinds": ["end"], "tolerance": 0.5}, {
+            "summary": "Nothing changed: the check finds no place of this sort. Problems of other sorts that the check finds now: "
+                       "crossings with no shared corner: 1, ends on a line with no corner there: 1. Cut off from the rest, as "
+                       "before: 4 parts."}),
+    ):
+        status, text, cards = _fix(app, flow, {"nodeId": "map", **params})
+        assert (status, json.loads(text), cards) == ("ok", told, [])
+    assert (_node(flow), _changes(flow)) == (held, [])
+
+
+def test_a_call_by_kinds_makes_as_many_fixes_as_the_nodes_code_has_room_for(app, client, flow, monkeypatch):
+    """What the node holds counts, its comment lines too. The next call has no
+    room for the same place, and changes nothing: the summary says what the
+    user does then, and the agent is asked for no other call."""
+    from utk_curio.backend.app.agents.domain import content
+
+    _played(client, flow, _network())
+    monkeypatch.setattr(content, "PLAN_TAIL_MAX_BYTES", 1_500)
+
+    status, text, [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS})
+
+    made = len(card["network"]["fixes"])
+    waits = (f"Still to mend: {4 - made} places, and the list of {NAME} is full. To go on, run the node, then put a second Map "
+             "Editor between it and the map, where the rest can be mended.")
+    told = json.loads(text)
+    assert (status, 0 < made < 3, waits in told["summary"], "next" in told) == ("applied", True, True, False), text
+    held = _node(flow)
+    assert len(held["content"]) <= 1_500
+    status, text, cards = _fix(app, flow, {"nodeId": "map", "kinds": KINDS})
+    told = json.loads(text)
+    assert (status, waits in told["summary"], "next" in told, cards, _node(flow)) == ("ok", True, False, [], held)

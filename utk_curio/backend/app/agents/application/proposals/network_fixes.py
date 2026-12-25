@@ -1,10 +1,11 @@
 """``network.fix``: the Network Fixer mends the lines a map draws, as edits in the list of the Map Editor that feeds it.
 
-A call names lines by their ids and lengths in metres, nothing else. The
-sandbox works out the edits on the very lines the check reads
-(``networks.find``; ``fix`` in ``sandbox/reads/networks.py``), and they go
-after the node's own, labelled with the agent's name (:func:`_composed`). The
-call rewrites a node a person made, for everyone in the dataflow, so:
+A call names lines by their ids and lengths in metres, or the kinds of problem
+to mend every place of, and nothing else. The sandbox works out the edits on
+the very lines the check reads (``networks.find``; ``fix`` in
+``sandbox/reads/networks.py``), and they go after the node's own, labelled with
+the agent's name (:func:`_composed`). The call rewrites a node a person made,
+for everyone in the dataflow, so:
 
 * the dataflow's owner and the editors the owner invited ask it, or a hosted
   guest in a copy of their own: read on the server before the call reads
@@ -27,13 +28,14 @@ may take, on every call.
 A person undoes one fix or all of them from the call's card: its edits leave
 the list as it is by then (:func:`undo`).
 
-With ``save`` in place of fixes, the call turns on that Map Editor's Save
+With ``save`` in place of either, the call turns on that Map Editor's Save
 output dataset, for the same people but a hosted guest, and reads and writes
 nothing else (:func:`_save`).
 """
 
 from __future__ import annotations
 
+import json
 import sys
 
 from utk_curio.backend.app.agents.application import askers
@@ -54,7 +56,7 @@ from utk_curio.backend.app.users.capabilities import is_hosted_guest
 
 TOOL = network_fixes.TOOL
 #: What the call takes.
-PARAMS = ("nodeId", "layer", "key", "tolerance", "fixes", "left", "save")
+PARAMS = ("nodeId", "layer", "key", "tolerance", "kinds", "fixes", "left", "save")
 #: The most places a call says it leaves as they are, and the most characters
 #: it says why in.
 MOST_LEFT, MOST_WHY_CHARS = 20, 120
@@ -119,15 +121,23 @@ def _is_fix(fix) -> bool:
             and isinstance(metres, (int, float)) and not isinstance(metres, bool) and 0 < metres <= REMOVE_MOST)
 
 
-def _fixes_asked(params: dict) -> tuple[list, list]:
-    """The fixes the call asks for and the places it leaves as they are, each
-    ``{"lines", "why"}``, checked, a key given as nothing taken as left out."""
+def _mending_asked(params: dict) -> tuple[dict, list]:
+    """What the call asks mended, as the sandbox's read takes it: ``kinds`` of
+    problem, with the lines of each place it leaves, or ``fixes``; and the
+    places it leaves as they are, each ``{"lines", "why"}``. Checked, a key
+    given as nothing taken as left out."""
     from utk_curio.sandbox.reads.networks import MAX_ID_CHARS, MOST_FIXES
     from utk_curio.sandbox.util.network_fix import REMOVE_MOST
 
-    fixes = params.get("fixes")
-    if not isinstance(fixes, list) or not fixes or params.get("save"):
+    fixes, kinds = params.get("fixes"), params.get("kinds")
+    if not isinstance(kinds or fixes, list) or not (kinds or fixes) or (kinds and fixes) or params.get("save"):
         raise networks.Refused(agent_text.message("network-fix.fixes-or-save", most=MOST_FIXES), params=True)
+    if kinds:
+        if len(kinds) != sum(kind in kinds for kind in network_fixes.MENDED):
+            raise networks.Refused(agent_text.message("network-fix.bad-kinds", kinds=", ".join(network_fixes.MENDED)),
+                                   params=True)
+        left = _left(params.get("left"))
+        return {"kinds": kinds, "left": [one["lines"] for one in params.get("left") or []]}, left
     if len(fixes) > MOST_FIXES:
         raise networks.Refused(agent_text.message("network-fix.too-many", most=MOST_FIXES, count=len(fixes)), params=True)
     fixes = [{name: value for name, value in fix.items() if value is not None} if isinstance(fix, dict) else fix
@@ -136,7 +146,7 @@ def _fixes_asked(params: dict) -> tuple[list, list]:
     if bad:
         raise networks.Refused(agent_text.message("network-fix.bad-fix", numbers=", ".join(bad),
                                                   most_chars=MAX_ID_CHARS, most_metres=f"{REMOVE_MOST:g}"), params=True)
-    return fixes, _left(params.get("left"))
+    return {"fixes": fixes}, _left(params.get("left"))
 
 
 def _left(given) -> list:
@@ -205,9 +215,7 @@ def _words(project_id: str, loop_ctx: dict, named: networks.Named):
             return agent_text.message("network-fix.misfits",
                                       reasons="; ".join(dict.fromkeys(map(network_fixes.misfit, meta["fixes"]))))
         if code == "cuts-off":
-            lines, more = ", ".join(map(network_fixes.named, meta["lines"])), meta["count"] - len(meta["lines"])
-            return agent_text.message("network-fix.cuts-off", lines=agent_text.message(
-                "view-select.and-more", values=lines, more=f"{more:,}") if more else lines)
+            return agent_text.message("network-fix.cuts-off", lines=network_fixes.cut_off(meta))
         if code == "removes-too-much":
             return agent_text.message("network-fix.removes-too-much", percent=meta["percent"], most=meta["most"],
                                       most_lines=meta["mostLines"])
@@ -276,26 +284,41 @@ def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> s
 def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: networks.Named, asked: dict,
                 left: list) -> dict:
     """The change to land: the code that holds the fixes *asked* of *named*,
-    with what its card, its answer and its Undo keep of each."""
+    with what its card, its answer and its Undo keep of each. The answer alone
+    when it asks for kinds of problem and none of their places was mended."""
     from utk_curio.common import redaction
     from utk_curio.sandbox.util import js_values
+    from utk_curio.sandbox.util.feature_edits_code import EDIT_CODE_NOTE
 
-    record = attachments.get_attachment(spec, loop_ctx.get("attachment_id")) or {}
+    record, kinds = attachments.get_attachment(spec, loop_ctx.get("attachment_id")) or {}, asked.get("kinds")
     by = js_values.trim(agents_changes._agent_name(user_key, record))
+    if kinds:
+        # As many fixes as the node's code has room for, beside its comment lines.
+        notes = [feed.reading.get("comments") or EDIT_CODE_NOTE for feed in named.feeds if feed.reading is not None]
+        asked = {**asked, "labels": {kind: network_fixes.label(kind, by) for kind in network_fixes.KINDS},
+                 "most": content.PLAN_TAIL_MAX_BYTES - max(sum(len(line) + 1 for line in lines) for lines in notes)}
     found = networks.find(user_key, project_id, loop_ctx, spec, named, {"fix": {"by": by, **asked}},
                           _words(project_id, loop_ctx, named))
     # A line an edit adds carries the values of the one it was cut from: the
     # edits come out before anything is said of the answer.
     answer = dict(found.answer)
     edits, held = answer.pop("edits"), answer.pop("editor")
+    said, kept = redaction.redact_tree(answer, found.keys), {}
+    if kinds:
+        unfit = [left[at] for at in said["byKinds"]["unfit"]]
+        # By the ids their lines have now, which the next call names them by.
+        left = [{**left[at], "lines": list(map(network_fixes.named, ids))} for at, ids in said["byKinds"]["stay"]]
+        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit, left)
+        if not edits:
+            return {"answer": json.dumps(told, ensure_ascii=False)}
+        kept = {"did": network_fixes.did(fix["kind"] for fix in answer["fixes"])}
     code = _composed(named, found, answer["fixes"], edits, held, by)
-    said = redaction.redact_tree(answer, found.keys)
     titles = [network_fixes.title(fix) for fix in said["fixes"]]
     summary = network_fixes.summary(len(titles), found.editor)
     return {
         "tool": TOOL, "nodeId": found.feed.node_id, "editor": found.editor, "summary": summary, "by": by, "code": code,
-        "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left,
-        "answer": _answer(summary, found.editor, by, titles, said), "found": found,
+        "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left, "kept": kept,
+        "answer": told if kinds else _answer(summary, found.editor, by, titles, said), "found": found,
     }
 
 
@@ -370,14 +393,16 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         asked = networks.lines_asked(params)
         spec = dataflow_docs.live(user_key, project_id)
         named = _named(user_key, project_id, loop_ctx, spec, params)
-        if params.get("save") is True and not (params.get("fixes") or params.get("left")):
+        if params.get("save") is True and not any(params.get(name) for name in ("kinds", "fixes", "left")):
             return _save(user_key, project_id, loop_ctx, spec, named)
-        fixes, left = _fixes_asked(params)
-        landing = _worked_out(user_key, project_id, loop_ctx, spec, named, {"fixes": fixes, **asked}, left)
+        mending, left = _mending_asked(params)
+        landing = _worked_out(user_key, project_id, loop_ctx, spec, named, {**mending, **asked}, left)
     except networks.Refused as refused:
         if refused.params:
             return agents_tool_rounds._refuse_params(refused.text)
         return "refused", refused.text, _once_a_turn(loop_ctx, refused.card)
+    if "code" not in landing:
+        return "ok", landing["answer"], None
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, {"tool": TOOL, "summary": landing["summary"]})
 
 
@@ -440,7 +465,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     if fixes is None or keys(fixes) != fixes:
         return "refused", agent_text.message("network-fix.holds-a-key", editor=editor), None
     change = agents_changes.new_change(TOOL, proposal["summary"], nodeId=node_id, by=proposal["by"],
-                                       fixes=fixes, left=proposal["left"])
+                                       fixes=fixes, left=proposal["left"], **proposal["kept"])
     agents_changes._node(spec, node_id)["content"] = code
     put_back = agents_changes.keep(spec, loop_ctx.get("attachment_id"), change)
     written = dataflow_docs.write(user_key, project_id, spec, actor, on_refused=lambda _refused: put_back(), tied=(node_id,))
@@ -453,10 +478,16 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         "kind": "node-content-applied", "nodeId": node_id, "content": code, "agent": proposal["by"],
     })
     made = loop_ctx.setdefault(_MADE, {}).setdefault(node_id, [])
+    # An answer by kinds counts the message's fixes there while no other call made any.
+    answer, alone = proposal["answer"], proposal["kept"] and not made
     made += [(fix["kind"], edits, len(fix["added"]), len(fix["removed"])) for fix, _title, edits in proposal["fixes"]]
+    so_far = "" if alone else f" {network_fixes.so_far(made, editor)}"
+    if proposal["kept"]:
+        answer = json.dumps({**answer, "summary": answer["summary"] + so_far}, ensure_ascii=False)
+    else:
+        answer += so_far
     shown = {**part, "network": network_fixes.block(change, sum(len(fix["edits"]) for fix in change["fixes"]))}
-    return (agents_changes.LANDED, f"{proposal['answer']} {network_fixes.so_far(made, editor)}",
-            agents_changes.card(shown, change, network_fixes.lines(change)))
+    return agents_changes.LANDED, answer, agents_changes.card(shown, change, network_fixes.lines(change))
 
 
 def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):

@@ -417,12 +417,22 @@ def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow)
      "off from the rest that reach the edge of the data, where the network may go on outside it: 0 of 1. Checked on the "
      "dataflow's saved output, with the edits switched on in Walks, mended (1,200). A run skips 1,100 of those edits, whole "
      "or in part."),
-], ids=["a-sound-network", "every-kind", "shared-ids-on-the-saved-output", "edits-a-run-skips"])
+    ({"lines": 9061, "counts": {"end": 157, "crossing": 2, "duplicate": 42, "part": 118}, "linesInProblems": 565,
+      "partsAtEdge": 1, "openEnds": 1425,
+      "aside": {"crossings": 1692, "ends": 59, "beside": 166, "tags": ["layer", "level", "bridge", "tunnel"]}}, "last",
+     "At a tolerance of 3 m, the check found 319 problems in 565 of the 9,061 lines (ends that stop short: 157, crossings "
+     "with no shared corner: 2, lines drawn twice: 42, parts cut off from the rest: 118). Not counted, since the two lines "
+     "are on different levels, such as a bridge over a street, by their layer, level, bridge, tunnel: crossings: 1,692, "
+     "ends: 59, lines beside each other: 166. Parts cut off from the rest that reach the edge of the data, where the "
+     "network may go on outside it: 1 of 118. Ends near no other line, not at the network's edge: 1,425. Checked on the "
+     "dataflow's last results."),
+], ids=["a-sound-network", "every-kind", "shared-ids-on-the-saved-output", "edits-a-run-skips", "lines-on-several-levels"])
 def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said):
     """The second is what example 42's network held when an agent, which read
     the five counts and the first of the problems, told its user of 172
     problems and of 46 ends on lines with no corner there, and that its parts
-    cut off reach the edge of the photo."""
+    cut off reach the edge of the photo. The last alone has lines whose levels
+    set something aside: the streets and paths of the Loop."""
     from utk_curio.backend.app.agents.domain import networks
 
     counts = {**dict.fromkeys(networks.KINDS, 0), **numbers.get("counts", {})}
@@ -430,6 +440,24 @@ def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said)
               "edits": 0, "editsUnmatched": 0, "sharedIds": 0, **numbers, "counts": counts}
 
     assert networks.summary(answer, results, "Walks, mended") == said
+
+
+def test_what_the_lines_levels_set_aside_is_told_in_the_summary_alone(app, client, flow):
+    """A footbridge passes over s0 and joins nothing. The answer has the keys it
+    has of the sidewalks alone, and so has the card, which counts the five
+    kinds."""
+    lines = [*STREETS, [(50, -40), (50, 40)]]
+    _played(client, flow, _walks(lines, bridge=[*[None] * len(STREETS), "yes"]))
+    answer, card = _checked(app, flow, {"nodeId": "map"})
+    _played(client, flow)
+    plain, its_card = _checked(app, flow, {"nodeId": "map"})
+
+    assert card["counts"] == {**ONE_END, "part": 1}
+    assert " (ends that stop short: 1, parts cut off from the rest: 1). Not counted, since the two lines are on different " \
+           "levels, such as a bridge over a street, by their bridge: crossings: 1, ends: 0, lines beside each other: 0. " \
+           "Parts cut off from the rest " in answer["summary"]
+    assert (answer.keys(), card.keys()) == (plain.keys(), its_card.keys())
+    assert "Not counted" not in plain["summary"]
 
 
 def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_the_data(app, client, flow):

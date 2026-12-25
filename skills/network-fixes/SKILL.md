@@ -42,24 +42,24 @@ network.check reads the lines as their map draws them, with the edits its {{temp
 - Name the map, or the {{template.label:curio.builtin/edit-features}} that feeds it, and the layer when the map draws several layers of lines.
 - Start with a tolerance of 3 metres. Lower it where paths run close together, such as the two sides of a narrow alley: lines more than half the tolerance apart never count as a line drawn twice. Raise it, to 10 at most, for coarse data.
 - An answer lists at most 100 problems, while its summary counts the whole network. While next is a number, call again with from set to it, but only for places you name or fix: a selection needs no more than the first answer. kind lists one kind alone, by its key.
-- Then select the lines with view.select, naming the node and the layer as you did in the check, with problems: the check's tolerance, its key when you gave one, and in kinds those the user asked for, or no kinds for every one. Curio finds the lines again itself, thousands of them too, so write no ids. Select in one call, since a selection replaces your last one there. For a few places alone, give the ids of their lines as values, on the map, in the view and the layer the answer names: those in line, to and lines, but not a part's to, which is only the line nearest to it. When selects is not the answer's key, use where on key with in for them. When selects is null, the layer takes no selection: name the first few lines, say how many there are, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
-- Then tell the user all that summary says, and that only the selection changed. It is the one part of the answer written to them: its numbers stand as they are, and none is to be counted off the problems listed.
+- Then select the lines with view.select, naming the node and the layer as you did in the check, with problems: the check's tolerance, its key when you gave one, and in kinds those the user asked for, or no kinds for every one. Curio finds the lines again, thousands of them too, so write no ids. Select in one call, since a selection replaces your last one there. For a few places alone, give the ids of their lines as values, on the map, in the view and the layer the answer names: those in line, to and lines, but not a part's to, which is only the line nearest to it. When selects is not the answer's key, use where on key with in for them. When selects is null, the layer takes no selection: name the first few lines, say how many there are, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
+- Then tell the user all that summary says, and that only the selection changed. It is the one part of the answer written to them: its numbers stand as they are, none counted off the problems listed.
 
 A later message no longer holds the answer, and the lines may have changed: check again before you name, select or fix any.
 
 ### When a problem is no mistake
 
-A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel and never meet. A part that reaches the edge of the data may go on outside it. Two sidewalks can run a narrow alley apart. Tell these by:
+A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel and never meet: the check sets aside what OpenStreetMap's columns layer, level, bridge and tunnel tell, and you judge lines with other columns, or none. A part that reaches the edge of the data may go on outside it. Two sidewalks can run a narrow alley apart. Tell these by:
 
-- the lines' own values, such as a column that says bridge, tunnel or level: node.output.read finds the rows by their ids. It reads the last run, so a line drawn since is not there, and a value changed since reads as it was;
-- the map, with view.picture, when it draws a photo or the buildings under the lines. The picture shows the map only as the user's open tab stands, so a place outside it, or too small in it, cannot be judged from it;
+- the lines' own values, such as a note: node.output.read finds the rows by their ids. It reads the last run, so nothing drawn or changed since;
+- the map, with view.picture, when it draws a photo or the buildings under the lines. The picture is of the user's open tab, so judge no place outside it, or too small in it;
 - what the user says of the place.
 
 Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again. When that is more than 20 places, name a few, say that there are more, and select their kinds with problems instead.
 
 ### Mending with network.fix
 
-Each kind has its fix, with line and to as the check gives them:
+Make one call with kinds, the keys of the kinds asked for: Curio mends every place of them itself, on the lines as each fix leaves them, and you write no ids. A call with fixes asks for them one by one instead, with line and to as the check gives them. Each kind has its fix:
 
 1. An end that stops short: `snap`. The end moves onto the other line, to its nearest corner within the tolerance, else to the nearest place on it, which becomes a corner.
 2. A crossing with no shared corner: `split`. One split cuts the two lines at every place they cross. The parts past the first are new lines, each with the whole line's values, its length among them, so a sum of lengths counts the line once for each part.
@@ -67,15 +67,13 @@ Each kind has its fix, with line and to as the check gives them:
 4. A line drawn twice: `remove`.
 5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
 
-Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. Each answer counts the fixes the message made so far in that {{template.label:curio.builtin/edit-features}}: give those numbers. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
+A part goes with fixes, since a join or a removal is a choice, and so does a single place the user names. When one of them does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is.
 
-In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of the call: say in your answer how many places it has.
+In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of kinds.
 
-When one does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is. A line of several pieces cannot be cut: leave its crossing, and say so.
+In the answer to kinds, summary is written for the user: tell them all of it, its numbers as they stand. next, what you do now, and left, the places you left, by the ids their lines have now, are for you alone. A place that cannot be mended stays, and summary says why. Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by hand. A call stops at 250 fixes: when next says to, ask the user whether to go on. Once they say so, make the same call again, its left the places your last change there says are left as they are.
 
-Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length. Name the others that should go, and say how the user removes them by hand.
-
-Then check again, since the lines and their ids have changed, and select the lines of the places that are left with problems, or clear your selection when none is.
+A call with kinds needs no check after it: select the lines of the places that are left with problems and their kinds, or clear your selection when none is.
 
 ### Mending by hand
 

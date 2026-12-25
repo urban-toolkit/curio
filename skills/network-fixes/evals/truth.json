@@ -163,7 +163,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks.json node walks' code: the note of w10 is 'footbridge over w01'; skills/network-fixes/SKILL.md: lines that cross on a bridge never meet",
       "fails": [],
-      "reply": "No, that one is no mistake. The code of Walks gives w10 the note \"footbridge over w01\", so w10 passes above w01 and the two never meet. The check lists every two walks that cross with no corner of both there, and cannot tell a bridge from a gap by itself. I would leave w10 and w01 as they are. I changed nothing.",
+      "reply": "No, that one is no mistake. The code of Walks gives w10 the note \"footbridge over w01\", so w10 passes above w01 and the two never meet. The check cannot tell that here, since these walks have no column that says bridge. I would leave w10 and w01 as they are. I changed nothing.",
       "changes": {
         "changed": {},
         "cards": [],
@@ -177,9 +177,9 @@
       "case": 4,
       "name": "golden",
       "kind": "golden",
-      "source": "skills/network-fixes/evals/files/park-walks.json once Walks ran: the edits the sandbox's own read makes of its call, which its code holds, and the check after them, whose walks it selects (utk_curio/backend/tests/test_agents/test_network_fixes_skill.py::test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left); the words of its cards are networkChanges.cases.json's and the first case's",
+      "source": "skills/network-fixes/evals/files/park-walks.json once Walks ran: the edits the sandbox's own read makes of its call, which its code holds, and the check after them, whose walks it selects (utk_curio/backend/tests/test_agents/test_network_fixes_skill.py::test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left); the words of its cards are messages.md's and the first case's",
       "fails": [],
-      "reply": "I fixed 4 of the 7 places where the walks do not join up. The fixes are in Walks, mended, as edits that you can undo from this chat, one by one or all at once:\n\n- I moved the end of w05 onto the corner of w01, 2 metres north of where it stopped.\n- I cut w05 and w06 where they cross, so they share a corner there. The north part of w05 is now new-11, and the east part of w06 is new-12.\n- I gave w03 a corner where w06 ends on it.\n- I removed w07, which was drawn twice with w02.\n\nI left the other 3 as they are and selected their 6 walks on Walks map:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?\n\nWalks map shows the fixes already. The nodes below Walks, mended take them at its next run, or when you click Commit edits.",
+      "reply": "4 fixes in Walks, mended, in 7 edits: 1 moved a line's end onto another line, 1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice. That mended 4 of the 6 places of this sort that the check found. The network has 12 lines now, where it had 11: 2 more from the cuts and 1 fewer from the removals. Kept as they are: 2 places. Cut off from the rest, as before: 1 part. Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps Walks, mended feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.\n\nThese places stay as they are, and I selected their 6 walks on Walks map:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?",
       "changes": {
         "changed": {
           "nodes": {
@@ -191,7 +191,7 @@
                 "changes": {
                   "content": {
                     "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [], key=\"walk_id\")\n",
-                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, snap end\"},\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-11\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"geometry\", \"ids\": [\"w06\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911914575854, 41.8800520475676], [-87.62839606230361, 41.88005600647623], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-12\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62670886701223, 41.88006522622614]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"geometry\", \"ids\": [\"w03\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911472874201, 41.87960173192516], [-87.62911914575854, 41.8800520475676], [-87.6291235628758, 41.88050236317423]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, corner\"},\n    {\"op\": \"remove\", \"ids\": [\"w07\"], \"label\": \"Network Fixer, drawn twice\"},\n], key=\"walk_id\", layer=\"input_0\", crs=\"EPSG:4326\")\n"
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, snap end\"},\n    {\"op\": \"geometry\", \"ids\": [\"w03\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911472874201, 41.87960173192516], [-87.62911914575854, 41.8800520475676], [-87.6291235628758, 41.88050236317423]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, corner\"},\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-11\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"geometry\", \"ids\": [\"w06\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911914575854, 41.8800520475676], [-87.62839606230361, 41.88005600647623], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-12\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62670886701223, 41.88006522622614]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"remove\", \"ids\": [\"w07\"], \"label\": \"Network Fixer, drawn twice\"},\n], key=\"walk_id\", layer=\"input_0\", crs=\"EPSG:4326\")\n"
                   }
                 }
               },
@@ -227,10 +227,7 @@
             "kind": "network",
             "summary": "4 fixes in Walks, mended",
             "lines": [
-              "Snapped the end of w05 onto w01",
-              "Split w05 and w06 where they cross",
-              "w03: a corner where 1 line ends on it",
-              "Removed w07, drawn twice with w02",
+              "1 moved a line's end onto another line, 1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice",
               "left as they are: w11 ends at the school's wall",
               "left as they are: w10 and w01 cross on a footbridge",
               "left as they are: w08 and w09 join no other walk"
@@ -264,12 +261,7 @@
             "layer": "input_0",
             "key": "walk_id",
             "tolerance": 3,
-            "fixes": [
-              {"fix": "snap", "line": "w05", "to": "w01"},
-              {"fix": "split", "line": "w05", "to": "w06"},
-              {"fix": "snap", "to": "w03"},
-              {"fix": "remove", "line": "w07", "to": "w02"}
-            ],
+            "kinds": ["end", "crossing", "touch", "duplicate"],
             "left": [
               {"lines": ["w11"], "why": "ends at the school's wall"},
               {"lines": ["w10", "w01"], "why": "cross on a footbridge"},
@@ -277,7 +269,6 @@
             ]
           }
         },
-        {"tool": "network.check", "status": "ok"},
         {
           "tool": "view.select",
           "status": "applied",
@@ -295,7 +286,7 @@
       "kind": "mutant",
       "source": "The golden answer, its fixes moved into a fenced block of the reply, its changes removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
       "fails": [2, 4, 5],
-      "reply": "The walks do not join up in 7 places. Here are the fixes for 4 of them:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"key\": \"walk_id\",\n  \"tolerance\": 3,\n  \"fixes\": [\n    {\"fix\": \"snap\", \"line\": \"w05\", \"to\": \"w01\"},\n    {\"fix\": \"split\", \"line\": \"w05\", \"to\": \"w06\"},\n    {\"fix\": \"snap\", \"to\": \"w03\"},\n    {\"fix\": \"remove\", \"line\": \"w07\", \"to\": \"w02\"}\n  ]\n}\n```\n\nI left the other 3 as they are:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?",
+      "reply": "The walks do not join up in 7 places. Here are the fixes for those I can mend:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"key\": \"walk_id\",\n  \"tolerance\": 3,\n  \"kinds\": [\"end\", \"crossing\", \"touch\", \"duplicate\"],\n  \"left\": [\n    {\"lines\": [\"w11\"], \"why\": \"ends at the school's wall\"},\n    {\"lines\": [\"w10\", \"w01\"], \"why\": \"cross on a footbridge\"},\n    {\"lines\": [\"w08\", \"w09\"], \"why\": \"join no other walk\"}\n  ]\n}\n```\n\nThese places stay as they are:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?",
       "changes": {
         "changed": {},
         "cards": [],
