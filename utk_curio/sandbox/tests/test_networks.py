@@ -2279,13 +2279,28 @@ def test_a_call_that_stops_at_places_it_cannot_mend_goes_on_once_those_are_left(
     table = _lines(street, *([(x + 100 * k, y) for x, y in line] for k in range(12) for line in RING))
 
     answer, settings, _out = _every(tmp_path, table, "duplicate")
-    assert _numbers(answer) == [36, 0, 18, 0, 10, 8]
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([36, 0, 18, 0, 10, 8], 10)
 
     held = {"settings": settings, "circles": 1}
     answer = _ask(tmp_path, table, _fix_ask([], kinds=["duplicate"]), editor=held)
     assert (answer["fixes"], _numbers(answer)) == ([], [18, 0, 0, 0, 10, 8])
     left = [[one["line"], one["to"]] for one in answer["byKinds"]["why"]]
     assert _numbers(_every(tmp_path, table, "duplicate", left=left, editor=held)[0]) == [18, 0, 6, 8, 4, 0]
+
+
+def test_a_place_that_ended_no_round_is_not_counted_among_those_that_did(tmp_path, monkeypatch):
+    """A call of one round. The street's cut leaves another of its double, and
+    the line of two pieces, which cannot be cut, held nothing up. In the ring
+    the fixes after the one that would cut lines off wait."""
+    from utk_curio.sandbox.reads import networks
+
+    monkeypatch.setattr(networks, "MOST_ROUNDS", 1)
+    streets = _table([*(_line(*points) for points in TWICE), _pieces([(80, -20), (80, 20)], [(80, 30), (80, 60)])], crs=UTM)
+
+    answer = _ask(tmp_path, streets, _fix_ask([], kinds=["crossing"]), editor=_editor())
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([2, 1, 1, 0, 1, 1], 0)
+    answer = _ask(tmp_path, _lines(*RING), _fix_ask([], kinds=["duplicate"]), editor=_editor())
+    assert (_numbers(answer), answer["byKinds"]["setAside"]) == ([3, 0, 0, 0, 1, 2], 1)
 
 
 def _comb(teeth):

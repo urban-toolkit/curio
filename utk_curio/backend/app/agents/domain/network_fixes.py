@@ -250,7 +250,7 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, le
     alone, names = mended - len(fixes) - len(to_leave), [_shortened(list(map(named, lines))) for lines in to_leave]
     # Each place set aside took a round, and does so again in the next call, unless it is left.
     goes_on = told["waiting"] and not told["full"]
-    stuck = goes_on and told["notMended"] and len(fixes) < MOST_BY_KINDS
+    stuck = goes_on and told["setAside"] and len(fixes) < MOST_BY_KINDS
     parts, were = (_many(then["counts"]["part"], "part") for then in (after, before))
     others = {kind: after["counts"][kind] for kind in MENDED if kind not in kinds}
     added, removed = (sum(len(fix[which]) for fix in fixes) for which in ("added", "removed"))

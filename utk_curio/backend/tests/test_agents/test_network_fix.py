@@ -1540,8 +1540,9 @@ def _by_kinds(numbers, did=None, lines=8, parts=(0, 0), others=None, columns=(),
     names = ("found", "cameUp", "mended", "left", "notMended", "waiting")
     (were, are), now = parts, lines + sum(len(fix["added"]) - len(fix["removed"]) for fix in fixes)
     told = {"why": [], "full": False, "leftMended": [], **told}
+    aside = sum(one["why"] == "cuts-off" for one in told["why"])
     return {
-        "fixes": fixes, "columnsLeft": list(columns), "byKinds": {**dict(zip(names, numbers)), **told},
+        "fixes": fixes, "columnsLeft": list(columns), "byKinds": {**dict(zip(names, numbers)), "setAside": aside, **told},
         "before": {"lines": lines, "counts": {**dict.fromkeys(KINDS, 0), "part": were}},
         "after": {"lines": now, "counts": {**dict.fromkeys(KINDS, 0), **(others or {}), "part": are}}}
 
@@ -1603,6 +1604,11 @@ ANSWERS = [
         "There were 42 places: the 30 of this sort that the check found, and 12 that came up as the fixes changed the lines. The "
         "fixes mended 40 of them.",
         "Still to mend: 2 places, since the mending stopped after 40 fixes."], id="stopped-at-the-most-rounds"),
+    pytest.param(KINDS, _by_kinds([42, 0, 40, 0, 1, 1], {"corner": 40}, why=[WHYS[0][0]]), 40, [], GO_ON, [
+        "40 fixes in Walks, in 40 edits: 40 gave a line a corner where others end.",
+        "That mended 40 of the 42 places of this sort that the check found.", f"Not mended, 1 place: {WHYS[0][1]}.",
+        "Still to mend: 1 place, since the mending stopped after 40 fixes."],
+                 id="stopped-at-the-most-rounds-with-one-not-mended"),
     pytest.param(KINDS, _by_kinds([5, 0, 2, 0, 0, 3], {"corner": 2}, full=True), 2, [], "", [
         "2 fixes in Walks, in 2 edits: 2 gave a line a corner where others end.",
         "That mended 2 of the 5 places of this sort that the check found.",

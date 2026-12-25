@@ -1180,7 +1180,8 @@ class _ByKinds:
         each, by the fix it takes now, and ``waiting``, the node's code being
         ``full`` or not. ``leftMended`` has, for each place among those mended
         that was left and that another's fix took away, the ids its lines had
-        before the call. Of the
+        before the call; and ``setAside`` is how many of those not mended took
+        a round of the call each, since their fix would cut lines off. Of the
         entries of ``left``, by their places in it, ``stay`` has those of the
         places left that are there now, for the next call: each by the ids its
         lines have by then, once for each different set of them. ``unfit`` are
@@ -1198,6 +1199,7 @@ class _ByKinds:
             "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
             "left": left, "notMended": len(why), "why": why[:NOT_MENDED_NAMED],
             "waiting": len(self._places) - left - len(why), "full": self._full,
+            "setAside": sum(one["why"] == "cuts-off" for one in why),
             "leftMended": [named for _lines, named in gone],
             "unfit": [at for at, entry in enumerate(self._left) if at not in self._stay and not any(
                 all(map(lines.intersection, entry)) for lines, _named in gone)],
