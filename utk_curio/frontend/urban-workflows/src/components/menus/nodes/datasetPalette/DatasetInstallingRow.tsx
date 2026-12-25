@@ -9,8 +9,8 @@ import packageCardStyles from "../../../packages/publishing/PackageCard.module.c
 /**
  * Non-interactive "Adding…" placeholder row shown in the dataset palette
  * while a dataset is being installed (node run auto-install, manual install, or
- * import). Mirrors DatasetRow's chrome with a spinner in place of the drag
- * handle; replaced by the real DatasetRow once the install lands.
+ * import). Mirrors DatasetRow's chrome with a spinner in place of its icon;
+ * replaced by the real DatasetRow once the install lands.
  *
  * A failed install says so instead (#352). It used to be cleared as if it had
  * succeeded, which is the "entry flashes then disappears" of #217 - the toast

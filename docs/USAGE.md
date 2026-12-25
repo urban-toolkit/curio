@@ -439,7 +439,10 @@ the node or the node is selected: the editor's tabs (code, widgets, spec, output
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.
 Code and specs sit in a gray box, and a code node's output is below its code.
-A node's table, such as a Data Pool's, shows a duration column (`timedelta64`)
+A node's table, such as a Data Pool's, wraps a long text over about three lines.
+A cell that ends in `…` holds more, such as a longer text or a shape's
+coordinates, and hovering it shows the rest, as far as the screen holds it.
+The table shows a duration column (`timedelta64`)
 in days, hours, minutes and seconds, such as `25 min 30 s`, and hovering a cell
 shows the count it holds and its unit, such as `1530000000 microseconds`, which
 is what charts and the next node read.
@@ -1260,8 +1263,8 @@ properties and layers.
 3. Pick a layer, then **Add**, **Edit**, **Remove** or **Add a property**. Pick
    features on the map with a click (shift-click adds more), or by a rule such
    as `height > 100`.
-4. The map shows each edit at once, and **Commit edits** runs the nodes below
-   with them.
+4. The map draws again after each edit, and stays as it was until the new one is
+   ready. **Commit edits** runs the nodes below with your edits.
 
 Map Editor takes every input its map draws, such as a dict of tables, or a raster
 beside the layers. A raster stays on the map while you edit, and the nodes below
@@ -1684,11 +1687,11 @@ When several selections reach a Data Pool, the two selects at the top of the poo
 
 The chosen modes are saved with the dataflow.
 
-An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A selection from a chart or a Simple View highlights the features of the map's first input table, on the layer marked `"isPick": true`, the one layer a map highlights.
+An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of the map's first input table, whichever layer that is.
 
 An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. To a Data Pool, each view linked by its own dot is a visualization of its own. A node of one view has its own dot alone, and a view without an `id` has no dot.
 
-A Map Editor node and the map it edits on are linked the same way, by an interaction edge that carries selections both ways: a feature picked on the map is picked in the node, and what the node picks lights up on the map. On a node of several views, the Map Editor node edits the map whose dot the edge joins, else the node's first map.
+A Map Editor node and the map it edits on are linked the same way, by an interaction edge that carries selections both ways: a feature picked on the map is picked in the node, and what the node picks lights up on the map. What another view selected stays lit meanwhile, on every layer but the one you pick on with the node. On a node of several views, the Map Editor node edits the map whose dot the edge joins, else the node's first map.
 
 An Autark view names the columns that identify its rows with `selectFields`, on the pickable map layer or on the plot. A pick or a brush on it then sends their values, as a point selection over fields does, and a feature that holds none selects nothing. Without `selectFields`, it matches rows by position. A view that shows several tables then lights the one the document names, such as `buildings`, and any other that holds the same rows in the same order. With no table of that name, as when the document says `input_0`, it lights the row at that position in each of its tables.
 

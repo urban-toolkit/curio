@@ -3,6 +3,7 @@ import {
   DATASET_FORMAT_LABEL,
   DatasetCatalogItem,
   datasetDisplayTitle,
+  datasetSource,
   datasetSubtitle,
   shownFormat,
 } from "../../../services/datasetCatalog";
@@ -13,6 +14,7 @@ import {
   isSharedCatalogDataset,
 } from "../../../services/datasetCatalog";
 import {
+  absoluteDate,
   datasetCountCompact as datasetCount,
   relativeTimeOrEmpty as relativeTime,
 } from "./datasetDetailHelpers";
@@ -51,6 +53,9 @@ export interface DatasetCardProps {
   hasProject?: boolean;
   onDelete?: (dataset: DatasetCatalogItem) => void;
   onOpenDetails?: (dataset: DatasetCatalogItem) => void;
+  /** Another card beside it reads the same (`datasetLookAlikes`): it says the
+   *  day and the time, not how long ago. */
+  exactTime?: boolean;
 }
 
 // ── Component ────────────────────────────────────────────────────────────────
@@ -67,6 +72,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
   hasProject = true,
   onDelete,
   onOpenDetails,
+  exactTime = false,
 }) => {
   const cardBusy = busy;
   const showUninstall = isInstalled && onUninstall != null;
@@ -96,7 +102,8 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
     !isSharedCatalogDataset(dataset);
 
   const count = datasetCount(dataset);
-  const time = relativeTime(dataset.updatedAt);
+  const time = exactTime ? absoluteDate(dataset.updatedAt) : relativeTime(dataset.updatedAt);
+  const source = datasetSource(dataset);
   const version = datasetVersion(dataset.dirName);
   const metaParts = [count, time].filter(Boolean).join(" · ");
 
@@ -160,7 +167,9 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
           Nothing informative was dropped, only re-sited: the format, the row
           count, the update time and the source all read as meta text. The
           connection badge stays a badge, because - like the package card's
-          update chip - it is live state rather than description. */}
+          update chip - it is live state rather than description. A saved
+          output says the dataflow it comes from on a line of its own, which
+          wraps, in place of its store folder. */}
       <div className={styles.cardBody}>
         <h3 className={styles.cardTitle}>{title}</h3>
 
@@ -169,7 +178,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
             {[
               formatLabel,
               version,
-              datasetSubtitle(dataset),
+              source ? null : datasetSubtitle(dataset),
               metaParts,
             ]
               .filter(Boolean)
@@ -177,6 +186,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
           </span>
           <DatasetConnectionBadge dataset={dataset} className={styles.connBadge} />
         </div>
+        {source ? <p className={styles.cardNote}>{source}</p> : null}
       </div>
 
       {/* Actions */}

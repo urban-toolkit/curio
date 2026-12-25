@@ -398,6 +398,8 @@ def _run_and_capture_save(page, token: str, project_id: str, node_id: str) -> tu
     return output, response.json()
 
 
+# The two cards of its second frame read the same but for the time each was saved.
+@pytest.mark.catalog_calendar
 def test_a_dict_and_a_scalar_output_install_without_a_warning(
     app_frontend: "FrontendPage",
     current_server: str,

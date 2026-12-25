@@ -16,7 +16,6 @@ jest.mock("../../services/datasetCatalog", () => ({
   datasetCatalogApi: { preview: (...args: unknown[]) => mockPreview(...args) },
   DATASET_FORMAT_LABEL: { parquet: "Parquet" },
 }));
-jest.mock("../../utils/parsing", () => ({ shortenString: (s: string) => s }));
 
 import React from "react";
 import { render, screen } from "@testing-library/react";
@@ -95,6 +94,14 @@ test("the drawer's preview: the words in the cell, the count in its tooltip", as
   expect(rows[1]).toEqual([["2", "2"], ["1 h 1 min", "3660000000 microseconds"], ["3660000000", "3660000000"]]);
   const [, missing] = rows[2];
   expect(missing[1]).toBe(missing[0]);
+});
+
+test("the drawer's preview: a cell that shows only the start of a text says it whole in its tooltip", async () => {
+  const observation = "The north sidewalk has no line for about 60 m from the corner, where street trees cover it.";
+  mockPreview.mockResolvedValue({ ...PAGE, rows: [{ observation }], dtypes: {} });
+  const { container } = render(<DataCatalogGeoPreview dataset={DATASET} />);
+  await screen.findByText("The north sidewal…");
+  expect(cellsOf(container)).toEqual([[["The north sidewal…", observation]]]);
 });
 
 test("the Schema tab names a duration column's type with its unit as written, and marks it a number", () => {

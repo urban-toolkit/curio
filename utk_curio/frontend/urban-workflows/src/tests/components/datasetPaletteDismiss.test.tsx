@@ -41,6 +41,7 @@ jest.mock("../../services/datasetCatalog", () => ({
   useDatasetCatalog: () => ({ items: [], loading: false, refreshing: false }),
   prefetchDatasetCatalog: jest.fn(),
   groupDatasetsForPalette: () => [],
+  datasetLookAlikes: () => new Set(),
   isUserInstalledDataset: () => false,
 }));
 jest.mock("../../utils/saveOutputDataset", () => ({ buildSaveableLiveOutputs: () => [] }));

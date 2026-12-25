@@ -221,6 +221,19 @@ export function editMap(mapId: string): any {
   return maps.get(mapId);
 }
 
+/** The maps a redraw is to replace, each on the page as it is until then. */
+const leaving = new WeakSet<object>();
+
+/** Say that a redraw is to replace *map*: what is drawn on it, the tools too, goes with it. */
+export function leaveEditMap(map: any): void {
+  if (map && typeof map === "object") leaving.add(map);
+}
+
+/** Whether a redraw is to replace *map* (`leaveEditMap`). */
+export function isLeavingEditMap(map: any): boolean {
+  return !!map && typeof map === "object" && leaving.has(map);
+}
+
 /** The origin *map*'s layer manager holds now, or null when it holds none. */
 function originNow(map: any): [number, number] | null {
   try {

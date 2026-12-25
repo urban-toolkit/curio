@@ -97,6 +97,7 @@ import type {
   UseNodeStateReturn,
 } from '../../registry/types';
 import { useDataPoolBehavior } from '../../adapters/node/dataPoolBehavior';
+import { editSelection } from '../../utils/editFeatures/mapEditSelection';
 import { selectionViewsOf } from '../../hook/useSelectionViews';
 import { isSelectionEcho, selectionEchoSource, type SelectionEchoOptions } from '../../utils/selectionEcho';
 import { isActiveSelect, objectRows, type SelectDetail } from '../../utils/selectionMatch';
@@ -1416,5 +1417,51 @@ describe('a selection no person made leaves the newest one another view made', (
     await select('A', putBack([0]));
 
     expect(flags('C')).toEqual(['0', '0', '1']);
+  });
+});
+
+/** An Autark map keeps, beside a Map Editor node's pick, what a chart selected before it (providers/flow/interactionRoutes `receivedByMap`). */
+describe("a Map Editor node's pick on a map that a chart selected on", () => {
+  const EDITOR = 'curio.builtin/edit-features@1';
+  const picked = editSelection([4], 'id', 'walks', NodeType.EDIT_FEATURES);
+  const PICK_HELD = { nodeId: 'editor', details: picked, priority: 1 };
+
+  /** The map and a second chart, each linked to the chart and to the Map Editor node, after the chart's pick and then the editor's. */
+  async function edited() {
+    await renderFlow();
+    await addNodes(makeNode('chart', VEGA), makeNode('editor', EDITOR), makeNode('map', AUTARK), makeNode('other', VEGA));
+    await load(['map', 'other'].flatMap((to) => [saved(`c-${to}`, 'chart', to, 'interaction'), saved(`e-${to}`, 'editor', to, 'interaction')]));
+    await select('chart', pick([1]));
+    await select('editor', picked);
+  }
+
+  test("the map holds both, the pick last, and a chart, which has no table to edit, the pick alone", async () => {
+    await edited();
+    expect(heldBy('map')).toEqual([{ nodeId: 'chart', details: pick([1]), priority: 1, exceptOn: ['walks'] }, PICK_HELD]);
+    expect(heldBy('other')).toEqual([PICK_HELD]);
+  });
+
+  test.each([
+    ['that its pick is gone', EMPTY],
+    ['the pick it put back', putBack([0])],
+  ])('drawn again, the chart tells %s: the map holds that, beside the pick', async (_, told) => {
+    await edited();
+    await select('chart', told);
+    expect(heldBy('map')).toEqual([{ nodeId: 'chart', details: told, priority: 1, byItself: true, exceptOn: ['walks'] }, PICK_HELD]);
+  });
+
+  test("the map holds a person's next pick in the chart alone", async () => {
+    await edited();
+    await select('chart', pick([0]));
+    expect(heldBy('map')).toEqual([{ nodeId: 'chart', details: pick([0]), priority: 1 }]);
+  });
+
+  test('what the chart selected goes with its edge to the map', async () => {
+    await edited();
+    await act(async () => {
+      canvas.deleteElements({ edges: [{ id: api.edges.find(({ source, target }) => source === 'chart' && target === 'map')!.id }] });
+    });
+    await flush();
+    expect(heldBy('map')).toEqual([PICK_HELD]);
   });
 });

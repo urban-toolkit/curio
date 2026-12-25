@@ -58,7 +58,6 @@ const layer = (name: string, features: unknown[]) => ({
   dataType: "dict",
   data: { name, type: name, geojson: { type: "FeatureCollection", features } },
 });
-// Names of at most 15 characters, which a table shows whole (`shortenString` cuts a longer one).
 const PARKS = [{ type: "Feature", geometry: { type: "Point", coordinates: [-87.62, 41.88] }, properties: { name: "Grant Park" } }];
 const ROADS = [{ type: "Feature", geometry: { type: "Point", coordinates: [-87.61, 41.89] }, properties: { name: "Lake Shore Dr" } }];
 

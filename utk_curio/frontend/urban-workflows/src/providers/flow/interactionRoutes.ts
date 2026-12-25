@@ -10,8 +10,9 @@
  * there (adapters/node/autkGrammarBehavior). An edge saved before views had
  * dots joins two nodes' own handles, and carries what it always did.
  */
+import { NodeType } from '../../constants';
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
-import { selectsOfView } from '../../utils/autkSelects';
+import { byAutkLayer, newestAutkSelect, selectsOfView } from '../../utils/autkSelects';
 import { holdsSelection, isForOthers, selectsNow } from '../../utils/references/selectionTags';
 import type { IInteraction } from './flowTypes';
 
@@ -145,6 +146,33 @@ export function received(held: IInteraction[], given: IInteraction[], receiver: 
   const clearsNoneOfThese = !selectsNow(told.details) && told.nodeId !== shown?.nodeId
     && (told.nodeId === receiver || (showsOwn && selectsNow(shown.details)));
   return clearsNoneOfThese || given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
+}
+
+/** Whether *told* is a Map Editor node's own pick, or that it picks nothing any more. */
+const isEditorsPick = ({ details }: IInteraction): boolean => newestAutkSelect(details)?.source === NodeType.EDIT_FEATURES;
+
+/**
+ * What the Autark node *receiver* holds once *given*, one view's deliveries,
+ * reach it: as any view (`received`), but a Map Editor node's own pick takes
+ * the place of what was held only on the tables it is made on. That goes
+ * before the pick, with those tables (`exceptOn`), and is what its view selects
+ * now: what the view then tells by itself, as a chart drawn again tells that it
+ * lost its brush, takes the place of what it told before.
+ */
+export function receivedByMap(held: IInteraction[], given: IInteraction[], receiver: string): IInteraction[] {
+  const newest = held.filter((entry) => entry.exceptOn === undefined);
+  const next = received(newest, given, receiver);
+  if (next === newest) {
+    const sender = given[given.length - 1]?.nodeId;
+    const exceptOn = held.find((entry) => entry.nodeId === sender)?.exceptOn;
+    return exceptOn === undefined ? held
+      : [...given.map((delivery) => ({ ...delivery, exceptOn })), ...held.filter((entry) => entry.nodeId !== sender)];
+  }
+  if (!given.every(isEditorsPick)) return next;
+  const pickedOn = byAutkLayer(given).filter(({ selection }) => holdsSelection(selection.details)).map(({ layer }) => layer);
+  const before = held.filter((entry) => !isEditorsPick(entry))
+    .map((entry) => ({ ...entry, exceptOn: [...new Set([...(entry.exceptOn ?? []), ...pickedOn])] }));
+  return [...before, ...next];
 }
 
 /**

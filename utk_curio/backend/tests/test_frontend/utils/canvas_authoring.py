@@ -106,12 +106,10 @@ def _not_the_drops(page) -> set:
 _DRAG_TO_CANVAS_JS = r"""({ source, targetSelector, clientX, clientY }) => {
     const target = document.querySelector(targetSelector);
     if (!target) return `no drop target matching ${targetSelector}`;
-    // The identifying attribute and the draggable element are not always the
-    // same node: a dataset palette row carries data-dataset-id on its wrapper
-    // and puts onDragStart on an inner grip, so dispatching on the wrapper
-    // would fire nothing (events bubble up, never down). Built-in tiles and
-    // package rows are themselves draggable, so this resolves to the element
-    // itself for them.
+    // A built-in tile, a row of a list and a card are themselves draggable. A
+    // locator can also name an element around one, and dispatching there would
+    // fire nothing (events bubble up, never down), so that resolves to the
+    // draggable element inside it.
     const dragSource = source.hasAttribute("draggable")
         ? source
         : source.querySelector("[draggable]");
@@ -846,7 +844,7 @@ def drag_to_canvas_with_the_mouse(page, grip, *, at: tuple[float, float],
     moves in steps and releases, and the browser decides where each event goes.
 
     *grip* is where the press lands: an element of the draggable card or row
-    that is not a control, such as a card's title or a palette row's drag grip.
+    that is not a control, such as a card's title or a palette row's name.
     *at* is an offset from the pane's top-left corner, as for
     ``drag_to_canvas``. Fails with where the drop went when no node arrives.
     """

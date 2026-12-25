@@ -6,8 +6,7 @@ import TableCell from "@mui/material/TableCell";
 import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
-import { shortenString } from "../../utils/parsing";
-import { cellText } from "../../utils/cellText";
+import { cellShown, type CellShown } from "../../utils/cellText";
 import { durationCell } from "../../utils/durationText";
 import { visiblePreviewColumns } from "../../utils/tabularPreview";
 
@@ -46,11 +45,19 @@ export const LIT_ROW_COLOR = "#FDECEC";
 
 const LIT_ROW_STYLE = { backgroundColor: LIT_ROW_COLOR };
 
-function formatCell(value: unknown): string {
-  if (value === undefined || value === null) {
-    return "null";
-  }
-  return shortenString(cellText(value));
+/** A sentence longer than a line, in its cell: as wide as three lines of it need. */
+const WORDS_STYLE: React.CSSProperties = {
+  width: "max-content",
+  maxWidth: 320,
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
+};
+
+/** What the cell of *column* in *row* shows: a duration in words, the count it stores in its tooltip; no value as "null". */
+function shownIn(row: Record<string, unknown>, column: string, dtype: string | undefined): CellShown {
+  const duration = durationCell(row[column], dtype);
+  if (duration) return { text: duration.text, wraps: false, tooltip: duration.tooltip };
+  return row[column] === undefined || row[column] === null ? { text: "null", wraps: false } : cellShown(row[column]);
 }
 
 export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
@@ -68,6 +75,9 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
 }) => {
   const displayRows = rows.slice(0, maxRows);
   const columns = visiblePreviewColumns(displayRows, excludeColumns);
+  const cells = displayRows.map((row) => columns.map((column) => shownIn(row, column, dtypes?.[column])));
+  // A column that holds a sentence reads from the left, its header too.
+  const aligns = columns.map((_, at) => (cells.some((row) => row[at].wraps) ? "left" : "right"));
   const allRows = Math.max(totalRows ?? 0, rows.length);
   const cut = displayRows.length > 0 && allRows > displayRows.length;
 
@@ -99,10 +109,10 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
           {columns.length > 0 ? (
             <TableHead>
               <TableRow>
-                {columns.map((column) => (
+                {columns.map((column, columnIndex) => (
                   <TableCell
                     key={`${rowKeyPrefix}_header_${column}`}
-                    align="right"
+                    align={aligns[columnIndex]}
                     style={{ fontWeight: "bold" }}
                   >
                     {column}
@@ -119,7 +129,7 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
                 </TableCell>
               </TableRow>
             ) : (
-              displayRows.map((row, rowIndex) => {
+              cells.map((row, rowIndex) => {
                 // A lit row is tinted and says so; any other is drawn as it always was.
                 const lit = litRows?.has(rowIndex) === true;
                 return (
@@ -129,19 +139,15 @@ export const TabularPreviewTable: React.FC<TabularPreviewTableProps> = ({
                     style={lit ? LIT_ROW_STYLE : undefined}
                     data-curio-lit={lit ? "true" : undefined}
                   >
-                    {columns.map((column, columnIndex) => {
-                      // A duration reads in words, the count it stores in its tooltip.
-                      const duration = durationCell(row[column], dtypes?.[column]);
-                      return (
-                        <TableCell
-                          key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
-                          align="right"
-                          data-tooltip={duration?.tooltip}
-                        >
-                          {duration ? duration.text : formatCell(row[column])}
-                        </TableCell>
-                      );
-                    })}
+                    {row.map(({ text, wraps, tooltip }, columnIndex) => (
+                      <TableCell
+                        key={`${rowKeyPrefix}_cell_${rowIndex}_${columnIndex}`}
+                        align={aligns[columnIndex]}
+                        data-tooltip={tooltip}
+                      >
+                        {wraps ? <div style={WORDS_STYLE}>{text}</div> : text}
+                      </TableCell>
+                    ))}
                   </TableRow>
                 );
               })

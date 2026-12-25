@@ -19,6 +19,10 @@ check that each drop makes the node the guides describe:
 * a saved output from the Saved outputs group: a Data Loading node that reads
   it.
 
+A row of the Tools panel's lists is taken by its name, not by its icon: the
+saved output's, and one of each of the other three lists, of nodes, models and
+agents. The name took no drag once, and a press on it that moved did nothing.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_drawer_mouse_drags_e2e.py -v
@@ -26,6 +30,7 @@ Run::
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -36,12 +41,14 @@ from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
 
 import pytest
 
+from .test_package_roundtrip_e2e import _expand_package
 from .utils import (
     CANVAS_DROP_TARGET,
     api_json,
     canvas_node_type,
     dataset_widget_state,
     drag_to_canvas_with_the_mouse,
+    drag_with_the_mouse_onto_canvas,
     enable_save_output,
     node_locator,
     open_tools_palette,
@@ -89,6 +96,10 @@ WRF_LAYERS = (
 )
 DDRNET = "model.curio.ddrnet23-slim"
 DDRNET_NAME = "DDRNet23-Slim (street scenes)"
+MEDIA = "curio.media@1"
+SPLIT_VIDEO = "curio.media/split-video"
+#: Every new dataflow lists it among its agents.
+RESEARCHER = "agent.curio.researcher@1"
 
 #: Where a card from a drawer is dropped, as an offset from the canvas's
 #: top-left corner: left of the 520 px drawer, so under its scrim.
@@ -296,10 +307,72 @@ def test_a_saved_output_dragged_from_the_data_palette_becomes_a_data_loading_nod
     at = page.evaluate(_WHAT_IS_AT_JS, [point, None])
     assert at["onCanvas"], f"{point} is not on empty canvas but on {at['hit']}"
 
+    # By its name, which is its node's.
     node = drag_to_canvas_with_the_mouse(
-        page, row.locator('[draggable="true"]'), at=RIGHT_OF_THE_PALETTE
+        page, row.get_by_text("Python Computation", exact=True), at=RIGHT_OF_THE_PALETTE
     )
 
     assert (canvas_node_type(page, node) or "").split("@")[0] == LOADER_TYPE
     saved = computed_dataset_id(PRODUCER, project_id)
     _holds(page, node, saved, [saved], STARTER)
+
+
+def _wait_for_selection(page, ids: list[str]) -> None:
+    """Wait until the canvas's selected nodes are exactly *ids*."""
+    page.wait_for_function(
+        """(ids) => JSON.stringify(
+            window.__curio_reactFlow.getNodes().filter((n) => n.selected).map((n) => n.id)
+        ) === JSON.stringify(ids)""",
+        arg=ids,
+        timeout=15000,
+    )
+
+
+def test_a_node_a_model_and_an_agent_are_dragged_from_their_lists_by_their_names(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """The three other lists of the Tools panel are built from the datasets'
+    row. A node's and a model's row become their node where they are dropped, an
+    agent's attaches the agent to the canvas, and a click on a name still
+    selects the nodes the row stands for."""
+    _enter(page, app_frontend, current_server, project_spec={"dataflow": {
+        "name": "Mouse drags", "task": "", "nodes": [], "edges": [],
+        "packages": ["curio.builtin@1", MEDIA, f"{DDRNET}@1"],
+    }})
+    # At half size the two nodes fit side by side, right of the open list.
+    set_canvas_zoom(page, 0.5)
+
+    def its_name(kind: str, holder: str, name: str):
+        """The *name* of a row in what *holder* finds in the list *kind*,
+        opened, which closes the others."""
+        held = open_tools_palette(page, kind).locator(holder)
+        # An account without the packages a dataflow lists gets them as it opens it.
+        held.wait_for(state="visible", timeout=120000)
+        if kind == "packages":
+            _expand_package(held)
+        said = held.get_by_text(name, exact=True)
+        expect(said).to_be_visible(timeout=30000)
+        return said
+
+    def the_nodes():
+        return its_name("packages", f'[data-pkg-palette-coords~="{MEDIA}"]', "Split Video")
+
+    def the_models():
+        return its_name("models", f'[data-model-id="{DDRNET}"]', DDRNET_NAME)
+
+    split = drag_to_canvas_with_the_mouse(page, the_nodes(), at=(600.0, 160.0))
+    assert (canvas_node_type(page, split) or "").split("@")[0] == SPLIT_VIDEO
+    segment = drag_to_canvas_with_the_mouse(page, the_models(), at=(920.0, 160.0))
+    assert (canvas_node_type(page, segment) or "").startswith(SEGMENTATION), canvas_node_type(page, segment)
+
+    chat = page.get_by_role("button", name=re.compile(r"^Open chat with Researcher"))
+    expect(chat).to_have_count(0)
+    researcher = its_name("agents", f'[data-agent-coord="{RESEARCHER}"]', "Researcher")
+    drop = drag_with_the_mouse_onto_canvas(page, researcher, at=(600.0, 480.0))
+    assert drop["onCanvas"], f"the agent's drop landed on {drop['droppedOn']}, not on the canvas"
+    expect(chat.first).to_be_visible(timeout=30000)
+
+    the_models().click()
+    _wait_for_selection(page, [segment])
+    the_nodes().click()
+    _wait_for_selection(page, [split])

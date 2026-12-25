@@ -238,10 +238,15 @@ class TestFromAnotherProcess:
     def test_a_tile_two_processes_ask_for_at_once_sends_one_request(self, home_elsewhere, example, service):
         (tile,) = row(1)
         service.may_answer.clear()
+        # Both runs begin before the service answers: one that began after it
+        # would find the tile here, and have none to ask for.
+        begun_in_home = threading.Event()
 
         def in_home():
             home_elsewhere.here.is_home = True
-            return load(source_tiles, source_tiles.begin(PHOTO, ONE, [tile]))
+            begun = source_tiles.begin(PHOTO, ONE, [tile])
+            begun_in_home.set()
+            return load(source_tiles, begun)
 
         def from_here():
             return load(source_tiles, source_tiles.begin(PHOTO, VISITOR, [tile]))
@@ -249,7 +254,7 @@ class TestFromAnotherProcess:
         with ThreadPoolExecutor() as callers:
             loads = [callers.submit(in_home), callers.submit(from_here)]
             deadline = time.monotonic() + 30
-            while not (service.asked and "/internal/source-tiles/ask" in home_elsewhere.calls):
+            while not (service.asked and begun_in_home.is_set() and "/internal/source-tiles/ask" in home_elsewhere.calls):
                 assert time.monotonic() < deadline, "a call did not reach home"
                 time.sleep(0.002)
             service.may_answer.set()

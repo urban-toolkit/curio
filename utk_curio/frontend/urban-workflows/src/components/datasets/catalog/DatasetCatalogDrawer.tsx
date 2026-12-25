@@ -4,6 +4,7 @@ import { DrawerHeader } from "../../packages/publishing/DrawerHeader";
 import tabStyles from "../../packages/publishing/DrawerTabs.module.css";
 import {
   DATASET_IMPORT_ACCEPT,
+  datasetLookAlikes,
   isInThisDataflow,
 } from "../../../services/datasetCatalog";
 import { drawerPendingInstalls } from "../../../services/datasetCatalog/pendingInstallView";
@@ -89,6 +90,7 @@ export const DatasetCatalogDrawer: React.FC<DatasetCatalogDrawerProps> = ({
     () => drawerPendingInstalls(pendingInstalls, items, tab),
     [pendingInstalls, items, tab],
   );
+  const lookAlikes = useMemo(() => datasetLookAlikes(items), [items]);
 
   const handleDrawerTransitionEnd = useCallback(
     (e: React.TransitionEvent<HTMLElement>) => {
@@ -258,6 +260,7 @@ export const DatasetCatalogDrawer: React.FC<DatasetCatalogDrawerProps> = ({
                         // detail drawer with the rest of them.
                         onDelete={(row) => void onDelete(row)}
                         onOpenDetails={openDatasetDetails}
+                        exactTime={lookAlikes.has(dataset.id)}
                       />
                     );
                   })}

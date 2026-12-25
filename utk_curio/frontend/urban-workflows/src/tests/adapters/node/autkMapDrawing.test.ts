@@ -303,10 +303,11 @@ describe("renderMapsForReading", () => {
     // Loaded in each test, so a page that lacks the module fails the test, not the file.
     let trackMaps: (grammar: unknown) => () => void;
     let renderMapsForReading: () => Promise<void>;
+    let mapsShown: (grammar: unknown) => Promise<void>;
     let frames: ReturnType<typeof framesByHand>;
     beforeEach(() => {
         jest.isolateModules(() => {
-            ({ trackMaps, renderMapsForReading } = require("../../../adapters/node/autkMapDrawing"));
+            ({ trackMaps, renderMapsForReading, mapsShown } = require("../../../adapters/node/autkMapDrawing"));
         });
         frames = framesByHand();
     });
@@ -407,6 +408,20 @@ describe("renderMapsForReading", () => {
 
         await expect(renderMapsForReading()).resolves.toBeUndefined();
         expect(asked).not.toHaveBeenCalled();
+    });
+
+    test("mapsShown: what takes the place of a map waits until the page has shown a frame of it, and asks no other map", async () => {
+        const log: string[] = [];
+        const own = startedMap();
+        await kept(own, "own", log);
+        await kept(startedMap(), "another", log);
+        const shown = mapsShown(grammarOf(own.map)).then(() => {
+            log.push("shown");
+        });
+        await frames.run(log);
+        await frames.run(log);
+        await shown;
+        expect(log).toEqual(["own rendered", "frame end", "shown", "frame end"]);
     });
 
     test("the page holds it for the e2e captures, which read maps the same way", () => {

@@ -147,8 +147,8 @@ The farther `with_signal` is above `without_signal`, the more the look has to do
 Two counts close together, or a handful of pairs, say little.
 
 Here the screen had 74 places to compare. It wants 108 before it searches further, so the `status` in its
-`screen` table, of which a Simple View shows only the start, says `insufficient exploration blocks`. The looks
-it names in this box rest on few places, then, and a box a little to the side can have others.
+`screen` table says `insufficient exploration blocks`. The looks it names in this box rest on few places,
+then, and a box a little to the side can have others.
 
 ## Step 3: See the places on the photo (`drawn-network`, `drawn-areas`, `screened-tiles`, `tile-review`)
 
@@ -278,13 +278,13 @@ sidewalk stops though the sidewalk goes on:
    dataflow just opened, the **Output** button of its header brings up its layers.
 3. On the map, click the corners of an area around the place, and double-click the last one.
 4. Fill in the form: a verdict, then for a mapping issue what is wrong with the map and what the photo shows
-   there, an observation in your own words, and the tile. Click **Add area**. The map goes blank for a few
-   seconds, as after every edit, and draws again with the new finding, in blue while it is picked.
+   there, an observation in your own words, and the tile. Click **Add area**. The map draws again with the new
+   finding, in blue while it is picked.
 5. **Commit edits** runs the nodes below with it, in about five seconds.
 
-To read a tile's id, choose the **Tiles** layer, then **Edit areas**, and click the tile on the map: the id
-heads the form. While a tool is open a brush lights no tile, and the click takes the brush's place. To see the
-brushed tiles again, go back with the arrow at the top of the node, and brush again.
+The brushed tiles stay lit all the while. To read a tile's id, choose the **Tiles** layer, then **Edit areas**,
+and click the tile on the map: the id heads the form, and that tile alone is lit until you go back with the
+arrow at the top of the node.
 
 ## Step 6: Put the map right
 
@@ -329,10 +329,10 @@ centimeter, are not drawn on a map.
 The Map Editor's **Save output dataset** toggle, the database icon in its header, is on. Each run keeps the
 network, the tiles and the judgments together in your Data Catalog, under **Saved outputs**, by the node's
 name, in place of the ones kept before. To use them in another dataflow, find **Sidewalk network, fixed**
-with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, add it to the project, and
-drag its icon onto the canvas. A node below the one it makes reads the network as `[!! input_0:input_0 !!]` and
-the judgments as `[!! input_0:findings !!]`. A guest on a Curio started with `--deploy` saves nothing in the
-Data Catalog, and keeps the file.
+with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, where each says the dataflow it
+comes from, add it to the project, and drag it onto the canvas. A node below the one it makes reads the network
+as `[!! input_0:input_0 !!]` and the judgments as `[!! input_0:findings !!]`. A guest on a Curio started with
+`--deploy` saves nothing in the Data Catalog, and keeps the file.
 
 ## The dashboard
 

@@ -245,11 +245,13 @@ A photo's details have an **Endpoint** section: the source it is **From**, how m
 
 A runnable node that produces a dataset has a small database-icon toggle among the buttons in its header, which show while the pointer is over the node. It is **off by default**, so saving is chosen per node. When it is on, running the node saves its output into your store as `computed.<dataflowId>.<nodeId>@1`, titled with the name in the node's header: the name you gave the node, or else its kind, such as **Python Computation**.
 
+Under its title the catalog says which of your dataflows the output comes from: **From** and the name that dataflow has now, or, once you delete it, the name it had, with **(deleted)**. Two outputs that would still read the same show the day and time each was saved. Other accounts read no such line on a dataset you publish, though its details' **Lineage** tab names the dataflow.
+
 A copy of a dataflow comes with its data, in your own account: **Duplicate** on one of your dataflows, **Copy to my account** on one that ships with Curio, or **File → Save dataflow** on one someone shared with you. It brings each dataset the dataflow lists, a collection with the files already downloaded for it, every node's last result with the pictures and videos it names, and the saved outputs, as the copy's own. They stay when the original's are deleted. A dataset that a node names in its code and the dataflow does not list does not come. When some of the files do not fit, the copy is made and says which did not come.
 
 A `GeoDataFrame` output is stored as **GeoParquet** and reloads as a `GeoDataFrame`. Its CRS survives, and so does *every* geometry column, not only the active one: a frame with both a `geometry` and a `centroid` column comes back with both still typed as geometry. So a node's map output is a reusable input. (A `GeoDataFrame` with no active geometry column is stored as a plain table; GeoParquet cannot represent one.)
 
-In the catalog's preview of a saved output, a geometry column is shown as WKT (`POINT (0.67 0.33)`), and a duration column in days, hours, minutes and seconds (`25 min 30 s`), with the count it holds on hover.
+In the catalog's preview of a saved output, a geometry column is shown as WKT (`POINT (0.67 0.33)`), and a duration column in days, hours, minutes and seconds (`25 min 30 s`), with the count it holds on hover. A long text wraps over about three lines, and hovering a cell that ends in `…` shows the rest, as far as the screen holds it.
 
 Every output type a node can declare is saved, not only tables:
 

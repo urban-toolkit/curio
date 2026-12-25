@@ -178,8 +178,8 @@
   width: 100%;
 }
 
-/* The meta button highlights linked nodes (like a single dataset row); the icon
-   box is the drag handle and the caret button owns expand/collapse. */
+/* The meta button highlights linked nodes (like a single dataset row), and the
+   caret button owns expand/collapse. */
 .groupMetaButton {
   flex: 1;
   min-width: 0;
@@ -195,6 +195,8 @@
   color: inherit;
   cursor: pointer;
   text-align: left;
+  /* As a single row's: a press on selected text would drag the text. */
+  user-select: none;
 }
 
 .groupMetaButton:hover {

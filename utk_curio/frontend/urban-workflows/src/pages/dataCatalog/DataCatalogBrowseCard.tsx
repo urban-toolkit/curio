@@ -4,9 +4,11 @@ import {
   DATASET_FORMAT_LABEL,
   DatasetCatalogItem,
   datasetDisplayTitle,
+  datasetSource,
   datasetSubtitle,
   shownFormat,
 } from "../../services/datasetCatalog";
+import { absoluteDate } from "../../components/datasets/catalog/datasetDetailHelpers";
 import { isFresh, metaLeft, relativeTime } from "./dataCatalogBrowseFormat";
 import styles from "../catalog/CatalogBrowseLayout.module.css";
 
@@ -21,6 +23,9 @@ export interface DataCatalogBrowseCardProps {
   /** Right-click. The grid owns the menu, so the card only reports the event
    *  and selects itself - the same thing a left-click does. */
   onContextMenu?: (e: React.MouseEvent) => void;
+  /** Another card of the grid reads the same (`datasetLookAlikes`): it says
+   *  the day and the time, not how long ago. */
+  exactTime?: boolean;
 }
 
 export function DataCatalogBrowseCard({
@@ -30,6 +35,7 @@ export function DataCatalogBrowseCard({
   onViewDetails,
   onContextMenu,
   inAllProjects = false,
+  exactTime = false,
 }: DataCatalogBrowseCardProps) {
   const fresh = isFresh(dataset.updatedAt);
   const left = metaLeft(dataset);
@@ -70,7 +76,7 @@ export function DataCatalogBrowseCard({
           {datasetDisplayTitle(dataset)}
         </h2>
         <p className={styles.publisher}>
-          {datasetSubtitle(dataset)}
+          {datasetSource(dataset) ?? datasetSubtitle(dataset)}
           {/*{formatDatasetLocation(dataset)} · v1.0.0*/}
         </p>
         <p
@@ -98,7 +104,7 @@ export function DataCatalogBrowseCard({
           <span
             className={`${styles.liveDot} ${fresh ? styles.liveDotGreen : styles.liveDotGray}`}
           />
-          <span>{relativeTime(dataset.updatedAt)}</span>
+          <span>{exactTime ? absoluteDate(dataset.updatedAt) : relativeTime(dataset.updatedAt)}</span>
         </span>
       </div>
 

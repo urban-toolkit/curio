@@ -127,6 +127,11 @@ def is_layer_group_id(dataset_id: object) -> bool:
 # ``frontend/urban-workflows/src/services/datasetCatalog/datasetCatalogTypes.ts``.
 ACCOUNT_FOLDER_ORIGINS = {"imported.": "imported", "computed.": "computed"}
 
+# The publisher the record of a dataset an account made itself names: a file it
+# imported, an output a node of its dataflows saved. One an account published
+# names that account, in every store that holds a copy of it.
+OWN_PUBLISHER = "User"
+
 
 def account_folder_origin(dir_name: object) -> str | None:
     """The origin an account's own store folder *dir_name* gives, or None for

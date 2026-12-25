@@ -319,11 +319,10 @@ def test_a_hugging_face_model_goes_onto_a_node_and_runs(
 #: two disagree. A DataTransfer built by script ignores both writes, so they
 #: are recorded on the instance instead.
 _DRAG_MODEL_ONTO_CANVAS_JS = r"""({ modelSelector, targetSelector }) => {
-    const row = document.querySelector(modelSelector);
-    if (!row) return { error: `no model row matching ${modelSelector}` };
-    const source = row.querySelector("[draggable]");
+    const source = document.querySelector(modelSelector);
+    if (!source) return { error: `no model row matching ${modelSelector}` };
     const target = document.querySelector(targetSelector);
-    if (!source || !target) return { error: "no drag source or drop target" };
+    if (!source.draggable || !target) return { error: "no drag source or drop target" };
     const box = target.getBoundingClientRect();
     let coords = null;
     for (let fy = 0.5; fy < 0.95 && !coords; fy += 0.1) {

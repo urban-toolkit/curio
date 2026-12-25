@@ -13,6 +13,7 @@ import { useDatasetPalette } from "../../../../providers/DatasetPaletteContext";
 import { PaletteAccordion } from "../paletteAccordion";
 import {
   DATASET_CATALOG_REFRESH_EVENT,
+  datasetLookAlikes,
   groupDatasetsForPalette,
   isInThisDataflow,
   useDatasetCatalog,
@@ -99,6 +100,10 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
   const paletteEntries = useMemo(
     () => groupDatasetsForPalette(installedRows),
     [installedRows],
+  );
+  const lookAlikes = useMemo(
+    () => datasetLookAlikes(installedRows, dataflowId),
+    [installedRows, dataflowId],
   );
 
   // Outputs this dataflow's nodes saved to the account (#217). They are not in
@@ -252,6 +257,8 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
                     <DatasetRow
                       key={`${entry.dataset.origin}:${entry.dataset.id}`}
                       dataset={entry.dataset}
+                      here={dataflowId}
+                      exactTime={lookAlikes.has(entry.dataset.id)}
                     />
                   ),
                 )
@@ -265,7 +272,7 @@ export const DatasetsPaletteDropdown = memo(function DatasetsPaletteDropdown({
                   <DatasetInstallingRow key={`pending:${pending.key}`} pending={pending} />
                 ))}
                 {savedOutputRows.map((dataset) => (
-                  <DatasetRow key={`${dataset.origin}:${dataset.id}`} dataset={dataset} />
+                  <DatasetRow key={`${dataset.origin}:${dataset.id}`} dataset={dataset} here={dataflowId} />
                 ))}
               </PaletteAccordion>
             ) : null}

@@ -191,7 +191,7 @@ export type DrawnTables = {
 
 /** What a map shows of one table its document draws, as autk-map holds it. */
 export type MapTableState = {
-    /** Whether the table's layer is the one that picks: autk-map draws a highlight there only. */
+    /** Whether the table's layer is the one a click selects on. A layer lights whichever is. */
     pick: boolean;
     /** The properties of the features the layer lights, as autk-db exported them. */
     lit: Array<Record<string, unknown>>;
@@ -747,15 +747,26 @@ export function drawnTablesOf(grammar: unknown, spec: any): Map<string, any[]> {
 /** What a Map Editor node feeding a map asks of it: the layer shown alone, and the layer an action works on. */
 export type EditsView = { solo: string | null; picking: string | null };
 
+/** The positions the layer *id* of *map* lights. */
+const litOn = (map: any, id: string): number[] => {
+    const layer = layersOf(map).find((each) => idOf(each) === id);
+    return Array.isArray(layer?.highlightedIds) ? [...layer.highlightedIds] : [];
+};
+
 /**
  * *map* as the Map Editor node feeding it asks now (*now*), after what it asked
  * before (*was*): its *solo* layer shown alone, and its *picking* layer, the
- * one an action works on, the layer that picks. autk-map lights a pick on its
- * picking layer only, so the node's pick and a rule's matches show there. When
- * the layer shown alone is shown with the others again, each layer gets back
- * what it had in *before*; when an action ends with none shown alone, only the
- * layer that picked before picks again, and what was set on the layers
- * meanwhile through the map's menu stays. Layers go by their ids.
+ * one an action works on, the layer that picks. When the layer shown alone is
+ * shown with the others again, each layer gets back what it had in *before*;
+ * when an action ends with none shown alone, only the layer that picked before
+ * picks again, and what was set on the layers meanwhile through the map's menu
+ * stays. Layers go by their ids.
+ *
+ * What the other layers light, such as the tiles or the rows a linked chart
+ * selects, stays lit: autk-map clears the layer that had the click as another
+ * takes it, though a layer lights whichever has it (its `setSelection`), so
+ * each is asked for its own again. The layer an action leaves is not, since
+ * what its tools picked goes with them: true when it lost what it lit.
  */
 export function showForEdits(
     map: any,
@@ -763,8 +774,28 @@ export function showForEdits(
     now: EditsView,
     before: MapLayerState | null,
     colorMapped = false,
+): boolean {
+    if (!map) return false;
+    const left = was?.picking && was.picking !== now.picking ? was.picking : null;
+    const lit = layersOf(map).flatMap((layer) => {
+        const id = idOf(layer);
+        const positions = id && !isMapEditToolLayer(id) ? litOn(map, id) : [];
+        return id && positions.length > 0 ? [{ id, positions }] : [];
+    });
+    giveClick(map, was, now, before, colorMapped);
+    const cleared = lit.filter(({ id }) => litOn(map, id).length === 0);
+    for (const { id, positions } of cleared) if (id !== left) map.setSelection?.(id, positions);
+    return cleared.some(({ id }) => id === left);
+}
+
+/** Show the layers of *map*, and give one the click, as `showForEdits` says. */
+function giveClick(
+    map: any,
+    was: EditsView | null,
+    now: EditsView,
+    before: MapLayerState | null,
+    colorMapped: boolean,
 ): void {
-    if (!map) return;
     // One picking layer at a time: setting it takes picking off the others.
     const pick = (id: string) => {
         try {

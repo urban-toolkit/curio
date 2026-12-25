@@ -13,7 +13,7 @@
  * without them fails each test on its own.
  */
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
-import { panesOf } from "../../_support/autkArrangeViews";
+import { arrangeViews, panesOf } from "../../_support/autkArrangeViews";
 
 const views = () =>
   require("../../../adapters/node/autkViews") as {
@@ -326,4 +326,40 @@ describe("each view's element and the grammar's targets", () => {
     expect(panesModule().linksAtHand(spec)).toEqual([spec.links[0], spec.links[4]]);
     expect(panesModule().linksAtHand({ map: spec.map })).toEqual([]);
   });
+});
+
+test("a drawing held in place still shows, out of reach, and its views' names are those of the ones laid out unseen over it, until they show", () => {
+  const { holdInPlace, layOutPanes, showSheet, unseenSheet } = require("../../../adapters/node/autkViews") as typeof import("../../../adapters/node/autkViews");
+  const arrangement = arrangeViews({ map: { layerRefs: [] }, plot: { dataRef: "trees" } });
+  const wrapper = document.createElement("div");
+  document.body.appendChild(wrapper);
+  const named = () => ["autk-grammar-map-n1", "autk-grammar-plot-n1"].map((id) => document.getElementById(id) as HTMLElement);
+  layOutPanes(wrapper, "n1", arrangement);
+  const first = named();
+  // A plot names parts of its own SVG, which it draws with.
+  first[1].innerHTML = '<svg><clipPath id="autk-grammar-plot-n1-clip"></clipPath></svg>';
+
+  const held = holdInPlace(wrapper);
+  const sheet = unseenSheet(wrapper);
+  layOutPanes(sheet, "n1", arrangement);
+  const second = named();
+  expect(second.map((view) => sheet.contains(view))).toEqual([true, true]);
+  expect(document.getElementById("autk-grammar-plot-n1-clip")).not.toBeNull();
+  expect(Array.from(wrapper.querySelectorAll("[data-curio-autk-pane]")).every((pane) => sheet.contains(pane))).toBe(true);
+  for (const view of first) {
+    expect(view).toBeVisible();
+    expect(view.closest("[inert]")).toBe(held[0]);
+  }
+  for (const view of second) expect(view).not.toBeVisible();
+
+  showSheet(sheet);
+  held.forEach((element) => element.remove());
+  for (const view of second) {
+    expect(view).toBeVisible();
+    expect(view.closest("[inert]")).toBeNull();
+  }
+  // Held in its turn, a sheet is a drawing like any other.
+  expect(holdInPlace(wrapper)).toEqual([sheet]);
+  expect(named()).toEqual([null, null]);
+  wrapper.remove();
 });
