@@ -59,13 +59,13 @@ def create_user(**kwargs) -> User:
     return commit_with_retry(_apply)
 
 
-def create_session(user_id: int) -> UserSession:
+def create_session(user_id: int, *, lasts: timedelta = timedelta(days=SESSION_LIFETIME_DAYS)) -> UserSession:
     def _apply() -> UserSession:
         now = datetime.now(timezone.utc)
         session = UserSession(
             user_id=user_id,
             token=new_session_token(),
-            expires_at=now + timedelta(days=SESSION_LIFETIME_DAYS),
+            expires_at=now + lasts,
             last_seen_at=now,
         )
         db.session.add(session)

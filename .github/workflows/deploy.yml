@@ -1211,3 +1211,67 @@ jobs:
           echo "=== serving container ==="
           docker inspect -f 'name={{.Name}} image={{.Config.Image}} imageId={{.Image}} created={{.Created}} restart={{.HostConfig.RestartPolicy.Name}}' "${CURIO_CONTAINER_NAME:-curio}" 2>/dev/null || true
           EOF
+
+  # Curio runs the dataflows it ships, whose results everyone who opens them
+  # sees: every one of them in the new stack's container (`curio examples
+  # run`), then in Chrome, on this host's GPU runner, the nodes only a browser
+  # runs (scripts/examples_in_browser.py). One that fails turns the deploy red,
+  # naming the dataflow and the node, and the new version stays up. The runner
+  # is the deploy account's own on the stacks' host, so the job reaches the
+  # stack there, with no secret and no ssh, and drives it with the scripts of
+  # the stack's checkout, the release that runs.
+  examples-dev:
+    needs: deploy-dev
+    runs-on: [self-hosted, utk, gpu]
+    timeout-minutes: 60
+    permissions: {}
+    env:
+      CONTAINER: curio-dev
+      CHECKOUT: /srv/curio-dev
+      BACKEND_PORT: "5012"
+      FRONTEND_PORT: "8090"
+    steps: &examples
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run the dataflows Curio ships
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$CHECKOUT/scripts/examples_in_browser.py" ]; then
+            echo "::notice::this release does not run the dataflows it ships"
+            exit 0
+          fi
+          # The stack by its container's id, which a later deploy's has not.
+          stack="$(docker inspect -f '{{.Id}}' "$CONTAINER")"
+          python3 -m venv "$RUNNER_TEMP/examples"
+          "$RUNNER_TEMP/examples/bin/pip" install --quiet --disable-pip-version-check playwright
+          failed=0
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "=== on the server ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker exec "$stack" python curio.py examples run 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+          # The sign-in goes from one command to the other, never to the log.
+          echo "=== in Chrome ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker exec "$stack" python curio.py examples sign-in \
+            | "$RUNNER_TEMP/examples/bin/python" "$CHECKOUT/scripts/examples_in_browser.py" \
+                --page "http://localhost:$FRONTEND_PORT" --backend-port "$BACKEND_PORT" 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" = 1 ] && [ "$(docker inspect -f '{{.Id}}' "$CONTAINER" 2>/dev/null || true)" != "$stack" ]; then
+            echo "::notice::a later deploy replaced this stack while its dataflows ran, and runs them itself"
+            exit 0
+          fi
+          exit "$failed"
+
+  examples-stable:
+    needs: deploy-stable
+    runs-on: [self-hosted, utk, gpu]
+    timeout-minutes: 60
+    permissions: {}
+    env:
+      CONTAINER: curio
+      CHECKOUT: /srv/curio
+      BACKEND_PORT: "5002"
+      FRONTEND_PORT: "8080"
+    steps: *examples
