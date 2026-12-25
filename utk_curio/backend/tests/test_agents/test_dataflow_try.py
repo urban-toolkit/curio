@@ -32,6 +32,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
 from utk_curio.backend.tests.test_agents.test_node_output_read import _record_as_saved
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     calls,
@@ -39,6 +40,7 @@ from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F40
     source,
     sources,
 )
+from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import LOADS_A_LAYER
 
 CODE = "curio.builtin/python-computation"
 #: An Autark node that computes over its input: a step only a browser runs.
@@ -111,7 +113,8 @@ class Reply:
 
 
 class FakeSandbox:
-    """Runs a node as an artifact named after it, in the session the backend
+    """Runs a node as an artifact named after it, or after its type when its
+    code names none, as an Autark document's does not, in the session the backend
     names, and writes a frame where the run derives; a node in *slow* does
     not answer within its time limit, and a node whose code reads a key gets
     it as the sandbox does, from the keys the backend handed it. A read of an
@@ -164,7 +167,8 @@ class FakeSandbox:
         from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
         from utk_curio.sandbox.util.secrets import make_curio_secret
 
-        node_id = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        _, named, rest = body["code"].partition("# node ")
+        node_id = rest.split("\n", 1)[0] if named else body["nodeType"]
         with self.lock:
             self.runs.append((node_id, body, timeout))
             made = f"art-{node_id}-{len(self.runs)}"
@@ -468,6 +472,29 @@ def test_a_try_runs_the_nodes_it_names_whether_or_not_its_values_reach_them(clie
     assert [(params["fileName"], params["sessionId"]) for params, _account in sandbox.reads[2:]] == [
         ("art-load-2", session), ("art-after-4", session),
     ]
+
+
+@pytest.mark.parametrize("node_type", [AUTARK, OWN_AUTARK], ids=["curios-own", "own-package"])
+def test_a_trys_value_for_an_autark_loaders_widget_loads_again_with_it(client, people, sandbox, shown, node_type):
+    """alice's loader, Curio's own node or one she saved into a package,
+    loads the layer its Layer widget names and feeds After, and her canvas
+    shows bob what it loaded with Roads. His try of Water loads again, and
+    After runs on that, never on what the canvas shows."""
+    hold_own_package(people.alice)
+    layer = {"name": "layer", "type": "choice", "label": "Layer", "default": "roads",
+             "options": {"choices": ["roads", "water"], "display": "radio"}}
+    pid = _dataflow(client, people, [
+        {"id": "own", "type": node_type, "content": LOADS_A_LAYER, "metadata": {"widgets": [layer]}},
+        _node("after"),
+    ], [_edge("own", "after")])
+    shown["own"] = "saved-own"
+
+    answer = _answer(_try(people, pid, {"nodeIds": ["after"], "values": {"own": {"layer": "water"}}}))
+
+    assert sandbox.ran() == [node_type, "after"]
+    assert 'const __expectedTables = ["table_osm_water"];' in sandbox.body(node_type)["code"]
+    assert sandbox.body("after")["file_path"] == f"art-{node_type}-1"
+    assert [(entry["nodeId"], entry["status"]) for entry in answer["nodes"]] == [("own", "ran"), ("after", "ran")]
 
 
 def test_a_try_lays_its_values_over_the_dataflow_as_it_is_now(client, people, sandbox, monkeypatch):
