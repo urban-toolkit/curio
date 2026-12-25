@@ -1148,19 +1148,21 @@ def read_owners(entry) -> list:
 def _entries_media(entries) -> list:
     """``(project_id, media key, folders)`` of *entries*, read before they
     go: the folders their rows may name (:func:`_media_of`), each in the
-    media folder its run derived in. An invited editor's run derives in his
+    media folders that hold them. An invited editor's run derives in his
     own (:func:`editors_key`), any other run of the dataflow in its owner's
     (:func:`owner_key`), whose row a delete may take before the folders
-    go."""
+    go. The owner's holds those of an editor's shared output too
+    (``node_exec._keep_run_output``)."""
     owners: dict = {}
     found = []
     for entry in entries:
-        key = editors_key(entry.made_by, entry.private_to)
-        if key is None:
+        editor, folders = editors_key(entry.made_by, entry.private_to), _media_of(entry.session_id, entry.media_folders)
+        if editor is not None:
+            found.append((entry.project_id, editor, folders))
+        if editor is None or entry.private_to is None:
             if entry.project_id not in owners:
                 owners[entry.project_id] = owner_key(entry.project_id)
-            key = owners[entry.project_id]
-        found.append((entry.project_id, key, _media_of(entry.session_id, entry.media_folders)))
+            found.append((entry.project_id, owners[entry.project_id], folders))
     return found
 
 

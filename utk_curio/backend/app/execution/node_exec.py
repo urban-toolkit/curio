@@ -1037,8 +1037,12 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs.
     When the record of a saved output it read cannot be read now, those
     folders are not known, and it keeps no output
-    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``)."""
+    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``).
+    The files an editor's shared output names go in the owner's account, as it
+    does (:func:`_goes_in`): where they cannot, the owner's runs on it are given
+    his (:func:`_whose_files_it_reads`)."""
     from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.util.collections import kept_of
 
     if not (isinstance(output, dict) and output.get("path")):
         _forget_kept_run(kept_run)
@@ -1054,6 +1058,9 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
         key, made_from = _step_key_of(
             user, run, language=language, owners=owners, dataset_paths=dataset_paths, made=kept_run.made,
         )
+        if private_to is None and kept_run.made_by != kept.OWNER_ONLY:
+            named = folders.union(filter(None, [kept_of(media_dir)]))
+            _bring_files(run, [exec_user_key(user)], kept.owner_key(kept_on), named)
         kept.keep(
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by, made_from=made_from,
@@ -1260,12 +1267,14 @@ def _input_on(run: NodeRun, slot: int) -> dict | None:
 
 def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _InputAccess) -> list:
     """The members of the dataflow, beside the account *run* runs as, whose
-    runs derived files the rows of its inputs name, as those of a result an
-    editor's run made and the owner's reuses do, where each account's node
+    runs derived files the rows of its inputs name, as those of a result the
+    owner's run made and an editor's reuses do, where each account's node
     code runs as a system account of its own: their runs' folders opened to
     this run (``media_grants.open_to_a_run``), so its code opens those files
-    by their paths. None for a run of someone who neither owns the dataflow
-    nor edits it. Fail-open: the run then says what it cannot open."""
+    by their paths; but the folders its own account holds, as the owner's does
+    those of an editor's result (:func:`_keep_run_output`). None for a run of
+    someone who neither owns the dataflow nor edits it. Fail-open: the run
+    then says what it cannot open."""
     from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
@@ -1277,6 +1286,8 @@ def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _Inp
             return []
         members = [key for key in kept.members_keys(access.kept_on) if key != user_key]
         folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs) if members else None
+        if folders:
+            folders -= set(media_dirs.holders([user_key], folders).get(user_key, ()))
         return media_grants.open_to_a_run(members, folders) if folders else []
     except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
         print(f"[node_exec] the files the inputs of node {run.node_id} name could not be opened to its run: "
@@ -1462,10 +1473,10 @@ def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
     owner's run of it has, which whoever opens the dataflow reads. It is left
     as it was found, so their run never decides which result the dataflow
     opens with, and one that saves its output saves none here, as no run of
-    theirs on the dataflow does. None when the node must run: when nothing is
-    kept so, for an input that holds a value of its own, which no key holds,
-    and for an output that names files its run derived, which the nodes below
-    could not open (:func:`_names_files_closed_to`)."""
+    theirs on the dataflow does. A run of theirs on it opens the files its
+    rows name (:func:`_bring_what_it_reads`). None when the node must run: when
+    nothing is kept so, and for an input that holds a value of its own, which
+    no key holds."""
     from utk_curio.backend.app.runs import kept
 
     try:
@@ -1473,7 +1484,7 @@ def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
             return None
         key, _ = _step_key_of(_dataflow_row(user, run.dataflow_id).owner, run, language=language)
         reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
-        if reply is None or _names_files_closed_to(user, run.dataflow_id, reply):
+        if reply is None:
             return None
         return answer_from_kept(user, run, reply, language=language)
     except Exception as e:  # noqa: BLE001 - such a request runs its node
@@ -1481,19 +1492,46 @@ def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
         return None
 
 
-def _names_files_closed_to(user, dataflow_id: str, reply: dict) -> bool:
-    """Whether the kept output *reply* gives (``kept.kept_reply``) names files
-    a run of a member of *dataflow_id* derived, which a run of *user*, who has
-    its link alone, may not open: where each account's node code runs as a
-    system account of its own, only the dataflow's members have each other's
-    runs' folders opened to their runs (:func:`_whose_files_it_reads`)."""
+def _bring_what_it_reads(user, run: NodeRun, access: _InputAccess) -> None:
+    """Bring the files the rows of *run*'s inputs name into the account it runs
+    as, for someone who only has the dataflow's link
+    (:func:`_only_by_its_link`), where each account's node code runs as a
+    system account of its own: no other account's are opened to theirs, as
+    they are to a member's (:func:`_whose_files_it_reads`). The hosted guests
+    share one account, whose files are opened to their runs, which run as an
+    account beside it (``accounts.visitors``)."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.discovery.application.exec_collections import visitors_run
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
-    if media_dirs.account_uid_of(exec_user_key(user)) is None:
+    try:
+        user_key = exec_user_key(user)
+        if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
+            return
+        folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs)
+        if folders and _bring_files(run, kept.members_keys(access.kept_on), user_key, folders) and visitors_run(user_key):
+            media_grants.open_to_a_run([user_key], folders)
+    except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
+        print(f"[node_exec] the files the inputs of node {run.node_id} name could not be told: "
+              f"{e.__class__.__name__}", flush=True)
+
+
+def _bring_files(run: NodeRun, sources: list, into: str, folders) -> bool:
+    """Copy into the account *into* the runs' folders *folders* that the
+    accounts *sources* hold, as a copy of a dataflow gets them
+    (``carry.bring``), and say whether it could: the runs and the reads of that
+    account find there the files the rows name (``sandbox/util/own_files.py``).
+    *run*, which reads or made those rows, goes on either way."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    try:
+        carry.bring(sources, into, [], name=run.node_name or run.node_id or "a node", runs=folders)
+        return True
+    except Exception as e:  # noqa: BLE001 - the rows still name the files where they are
+        print(f"[node_exec] the files the rows of node {run.node_id} name could not be copied: "
+              f"{e.__class__.__name__}: {e}", flush=True)
         return False
-    folders = kept.folders_named_by(dataflow_id, [reply["output"].get("path"), *reply["artifactIds"]])
-    return bool(media_dirs.holders(kept.members_keys(dataflow_id), folders))
 
 
 def _stopped(run: NodeRun) -> bool:
@@ -1558,6 +1596,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if reused is not None:
         return reused, 200
     if by_link:
+        if step is run:
+            _bring_what_it_reads(user, run, access)
         # What it computes is theirs and of no dataflow: beside its inputs,
         # found above, it reads what any run of theirs does.
         run = replace(run, dataflow_id=None)
