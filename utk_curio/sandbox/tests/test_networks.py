@@ -484,6 +484,8 @@ def test_lines_on_different_levels_do_not_cross(tmp_path, columns, tags):
     pytest.param({"osm_id": [1, 2], "layer": ["nan", "minor"], "level": ["ground", None]}, id="a-layer-that-is-nan-or-a-word"),
     pytest.param({"osm_id": [1, 2], "level": ["0-500", None]}, id="more-floors-than-a-line-is-on"),
     pytest.param({"bridge": [0.0, None], "tunnel": ["No", ""]}, id="no-bridge-and-no-tunnel"),
+    pytest.param({"bridge": ["F", None]}, id="the-F-of-a-shapefile-beside-a-line-with-no-value"),
+    pytest.param({"bridge": ["null", None], "tunnel": [None, "<NA>"]}, id="the-text-of-no-value"),
     pytest.param({"bridge": ["yes", "viaduct"]}, id="two-bridges"),
 ])
 def test_lines_on_one_level_cross_whatever_their_columns_hold(tmp_path, columns):

@@ -64,9 +64,10 @@ MOST_STEPS = 3_000_000_000
 LEVEL_TAGS = ("layer", "level", "bridge", "tunnel")
 
 #: A number as those tags write it; what ``bridge`` and ``tunnel`` say of a line
-#: that is none, as a passage through a building; and the most floors one is on.
+#: that is none, as a passage through a building, or the ``F`` of a shapefile of
+#: roads; and the most floors one is on.
 _NUMBER = r"\s*([-+]?\d+(?:\.\d*)?)\s*"
-_IS_NONE = r"\s*(no?|none|nan|false|building_passage|[-+]?0+(\.0*)?)?\s*"
+_IS_NONE = r"\s*(no?|f|none|nan|null|<na>|false|building_passage|[-+]?0+(\.0*)?)?\s*"
 _MOST_FLOORS = 200
 #: How finely a corner's coordinates are compared (``cornerKey``).
 _CORNER = 1e8
