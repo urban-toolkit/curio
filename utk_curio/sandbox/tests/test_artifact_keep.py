@@ -16,6 +16,12 @@ does a write in a function it does not list. A docstring is no write, nor is
 a route named after the folder. The scan reads code as it is written: a
 statement or a path built of pieces it does not see is no write it finds.
 
+What a run of an account's dataflow makes, the keep puts in a folder of that
+account instead, through ``util/results.py``, the one module that writes there.
+So each naming of such a folder, and each call of the functions that make one,
+add to it or copy one, is made in that module, in the keep, or in a function
+:data:`ELSEWHERE` lists. What the folders hold is ``test_results_folders.py``'s.
+
 Each place that keeps an output is tested here too, a step of its keep
 failing: a table's write, a dict's or a list's JSON, a bundle's part, and the
 rows' commit, through a run in this process, a run in a process of its own,
@@ -53,8 +59,10 @@ from .test_decompress_guard import _differ, _modules
 PACKAGE = Path(__file__).resolve().parents[2]
 
 #: What the scan finds: a statement that writes the artifacts table, the
-#: artifacts folder named in a path, and a file in it named for a write.
+#: artifacts folder named in a path, a file in it named for a write, and the
+#: folder of an account's result named or written.
 ROW, FOLDER, FILE = "writes the table", "names the folder", "names a file to write"
+RESULT = "names an account's result"
 
 #: A statement that writes the artifacts table: an INSERT into it, or an
 #: UPDATE of it.
@@ -71,9 +79,19 @@ RESOLVES_A_FILE = "_resolve_stored_artifact_path"
 #: it, called or handed on, names a file in it for a write.
 HANDS_THE_FOLDER = "python_raster_dir"
 
+#: The functions that name the folder of an account's result
+#: (``common/kept_sessions.py``), and those of ``util/results.py``, called
+#: through it, that make one, add to it, or copy one.
+NAMES_A_RESULT = ("results_folder", "accounts_folder")
+WRITES_A_RESULT = ("make", "add", "copy")
+
 #: The one place, by its module and its class: what the scan finds in it is
 #: its own.
 ONE_PLACE = ("sandbox/util/parsers.py", "ArtifactKeep")
+
+#: The one module that writes the accounts' results, whose naming of them is
+#: its own.
+THE_RESULTS = "sandbox/util/results.py"
 
 #: Each other function the scan finds a write in, by its module, its name and
 #: what it is, with how many and why it may.
@@ -120,6 +138,24 @@ ELSEWHERE = {
         1, "a window of a raster a run in this process reads, with no folder of its own to write it in, is "
         "written there, one file for each content, which the sweep removes once nothing uses it",
     ),
+    ("common/kept_sessions.py", "results_folder", RESULT): (
+        1, "the folder of the result a session names, from the session alone; it makes none and writes nothing",
+    ),
+    ("backend/app/datasets/infrastructure/output_paths.py", "resolve_shared_output_path", RESULT): (
+        1, "holds the file a result's row names to the folder of that result, for the Data Catalog to read; it "
+        "writes nothing",
+    ),
+    ("sandbox/util/output_files.py", "run_output_dir", RESULT): (
+        1, "names the folder in a result for the files a run writes for its output, which its code makes and "
+        "writes itself, as it does the store's",
+    ),
+    ("sandbox/util/output_files.py", "keep_named_file", RESULT): (
+        1, "makes a result's folder for the file the output of a run in a process of its own names, moved in "
+        "before the keep of that output",
+    ),
+    ("sandbox/app/api.py", "artifact_sessions_copy", RESULT): (
+        1, "the route a copy of a dataflow gets its results by, each kept whole or not at all by results.copy",
+    ),
 }
 
 #: Each form of a write the scan finds, in a function ``f``, with what it is.
@@ -150,6 +186,15 @@ FORMS = {
     "folder-handed-through-its-module": (
         FILE, "from utk_curio.sandbox.util import rasters\n\ndef f(name):\n    return rasters.python_raster_dir() / name\n",
     ),
+    "result-named": (RESULT, "def f(session, name):\n    return results_folder(session) / name\n"),
+    "result-named-through-its-module": (
+        RESULT, "from utk_curio.common import kept_sessions\n\ndef f(session):\n    return kept_sessions.results_folder(session)\n",
+    ),
+    "result-named-from-the-accounts": (RESULT, "def f(key):\n    return accounts_folder() / key\n"),
+    "result-named-in-a-path": (RESULT, "def f(users, key, name):\n    return users / key / 'results' / name\n"),
+    "result-made": (RESULT, "def f(session):\n    return results.make(session)\n"),
+    "result-added-to": (RESULT, "def f(session, rows):\n    results.add(session, rows)\n"),
+    "result-copied": (RESULT, "def f(ids, session, to):\n    return results.copy(ids, session, to)\n"),
 }
 
 
@@ -167,6 +212,14 @@ def _callee(call):
     if isinstance(call.func, ast.Name):
         return call.func.id
     return call.func.attr if isinstance(call.func, ast.Attribute) else None
+
+
+def _names_a_result(call):
+    """Whether *call* names the folder of an account's result, or makes one,
+    adds to it or copies one through ``results``."""
+    callee = _callee(call)
+    through = call.func.value.id if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) else None
+    return callee in NAMES_A_RESULT or (through == "results" and callee in WRITES_A_RESULT)
 
 
 def _makes_its_folder(call):
@@ -210,9 +263,12 @@ def _writes(source, module):
             right = node.right
             if isinstance(right, ast.Constant) and isinstance(right.value, str):
                 found[(*where, FOLDER)] += _folder_in(right.value, True) and not _folder_in(right.value, False)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            found[(*where, RESULT)] += isinstance(node.right, ast.Constant) and node.right.value == "results"
         elif isinstance(node, ast.Call):
             callee = _callee(node)
             found[(*where, FILE)] += callee in NAMES_A_FILE or (callee == RESOLVES_A_FILE and _makes_its_folder(node))
+            found[(*where, RESULT)] += _names_a_result(node)
         elif isinstance(node, (ast.Name, ast.Attribute)):
             found[(*where, FILE)] += (node.id if isinstance(node, ast.Name) else node.attr) == HANDS_THE_FOLDER
         for child in ast.iter_child_nodes(node):
@@ -238,8 +294,12 @@ def _the_keeps(where):
 
 
 def _outside(found):
-    """What *found* holds outside the one place."""
-    return Counter({where: count for where, count in found.items() if not _the_keeps(where)})
+    """What *found* holds outside the one place, and outside the module that
+    writes the accounts' results, of those."""
+    return Counter({
+        where: count for where, count in found.items()
+        if not _the_keeps(where) and (where[0], where[2]) != (THE_RESULTS, RESULT)
+    })
 
 
 def test_every_write_of_the_artifacts_folder_or_table_is_the_keeps_or_listed_with_why():
@@ -253,7 +313,10 @@ def test_each_write_listed_elsewhere_says_why():
 
 
 def test_the_keep_is_where_the_table_is_written_and_its_files_named():
-    assert {where[2] for where in _found() if _the_keeps(where)} == {ROW, FILE}
+    """And where an account's result is made and added to, through the module
+    that writes them."""
+    assert {where[2] for where in _found() if _the_keeps(where)} == {ROW, FILE, RESULT}
+    assert any((where[0], where[2]) == (THE_RESULTS, RESULT) for where in _found())
 
 
 @pytest.mark.parametrize("form", list(FORMS))
@@ -270,6 +333,9 @@ def test_a_docstring_a_route_a_read_and_a_removal_are_no_write():
         "    client.post('/artifacts/store', label='/artifacts/store')\n"
         "    con.execute('SELECT value_str FROM artifacts WHERE id = ?', ['x'])\n"
         "    con.execute('DELETE FROM artifacts WHERE id = ?', ['x'])\n"
+        "    held = results.row('x', 'a session') or results.describe('a session')\n"
+        "    seen = set()\n"
+        "    seen.add(results.forget('a session'))\n"
         "    return _resolve_stored_artifact_path('artifacts-old/x', create_parent=False)\n"
     )
 

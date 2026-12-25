@@ -85,6 +85,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support.result_copies import copied_by_name
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -125,9 +126,10 @@ class _Reply:
 class Sandbox:
     """Answers each ``/exec`` and ``/execJs`` with a new artifact named after
     the node and its turn, the store's name of that run's output, which is all
-    its session made. An Autark node's load answers a layer list. A node whose
-    code says ``# derive`` first writes a file in the run's folder
-    (``media_dir``). Every node run is kept, in order (:meth:`sent`)."""
+    its session made, and a copy of a result holds the same, unless that
+    session was forgotten. An Autark node's load answers a layer list. A node whose code says ``# derive`` first writes
+    a file in the run's folder (``media_dir``). Every node run is kept, in
+    order (:meth:`sent`)."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -174,6 +176,9 @@ class Sandbox:
         return _Reply({"stdout": [f"ran {node}"], "stderr": "", "output": {"path": made, "dataType": data_type}})
 
     def sessions(self, method, path, **kwargs):
+        if path.endswith("/copy"):
+            with self.lock:
+                return _Reply(copied_by_name(kwargs["data"], gone=self.forgotten))
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
             with self.lock:

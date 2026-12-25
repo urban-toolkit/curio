@@ -97,6 +97,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support.result_copies import copied_here
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 
 CODE = "curio.builtin/python-computation"
@@ -201,6 +202,8 @@ def draw(monkeypatch, client, people):
         return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
 
     def sessions(method, path, **kwargs):
+        if path.endswith("/copy"):
+            return _Reply(copied_here(kwargs["data"]))
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
             return _Reply({"sessions": {s: {"bytes": 10, "ids": [state.made.get(s, "")]} for s in named}})
@@ -1334,16 +1337,19 @@ def _save_a_copy_of_a_result(client, people, draw, full):
 def _a_save_of_an_editors_result(client, people, draw, full):
     """bob, who may edit alice's dataflow, ran Draw red there, and she saves
     it with his result: her store holds its table, which the save records,
-    and her media folder no run's folder of it."""
+    and her media folder no run's folder of it, neither as his run ends, whose
+    result is kept all the same, nor as she saves."""
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.projects import access
 
-    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    hers, alices = create_project(client, people.tokens["alice"], name="Street overlays"), _key(people.alice)
     access.add_editor(people.alice, hers, "bob")
-    _draw(client, draw, people.tokens["bob"], hers, "red")
-    alices, his = _key(people.alice), list(draw.made.values())[-1]
     full.fill(media_dirs.media_work_root(alices))
+    _draw(client, draw, people.tokens["bob"], hers, "red")
+    assert full.failed and _no_run_folder(people.alice), "his run's folder did not find her disk full"
+    his = list(draw.made.values())[-1]
+    full.failed.clear()
 
     resp = client.put(f"/api/projects/{hers}", data=json.dumps({
         "outputs": [{"node_id": "draw", "filename": his, "data_type": "dataframe"}],

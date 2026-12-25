@@ -237,7 +237,7 @@ def test_a_play_with_no_such_call_sends_what_it_always_did_and_reads_and_asks_no
     from utk_curio.common import kept_sessions
 
     session = kept_sessions.new_session_id()
-    monkeypatch.setattr(kept_sessions, "new_session_id", lambda: session)
+    monkeypatch.setattr(kept_sessions, "new_session_id", lambda *_account: session)
     sandbox.rows["photo"] = tile_runs.row_of(photo.row)
     comes_in = {"input": {"path": "photo", "dataType": "dataframe"}}
 

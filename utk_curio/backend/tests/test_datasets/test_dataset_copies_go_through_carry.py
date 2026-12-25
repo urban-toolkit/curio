@@ -312,6 +312,12 @@ CALLERS = {
         {"carry.bring": 1}, "the runs' folders the rows of a copy's results name, into the copy's account",
         ("save-a-copy-result-runs-folders",),
     ),
+    ("execution/node_exec.py", "_bring_files"): Site(
+        {"carry.bring": 1},
+        "the runs' folders the rows of an editor's result name, into the dataflow's owner's account, and those of a "
+        "result someone who has only the link runs a node on, into theirs",
+        ("save-an-editors-result-runs-folders",),
+    ),
 }
 
 #: Every other function that copies a dataset's files, and why it stays
@@ -615,6 +621,19 @@ REACHED = {
     ("discovery/service.py", "DiscoveryService.start_cache._run"): Reached(
         "catches", ("installer.update_collection",), "a Cache files job, which ends failed in its error's words",
         DOWNLOAD,
+    ),
+    ("execution/node_exec.py", "_bring_what_it_reads"): Reached(
+        "catches", ("node_exec._bring_files",),
+        "the files a result names, before a run on it by someone who has only the dataflow's link: where they cannot "
+        "come, the run goes on, and says which it could not open",
+        "a run's own words for a file its code cannot open, and no answer of a copy: test_derived_files_per_run.py's "
+        "test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account has them come",
+    ),
+    ("execution/node_exec.py", "_keep_run_output"): Reached(
+        "catches", ("node_exec._bring_files",),
+        "the files an editor's result names, as his run ends: where they cannot come into the owner's account, the "
+        "result is kept all the same, and her runs on it are given his",
+        ("save-an-editors-result-runs-folders",),
     ),
     ("packages/application/example_downloads.py", "_download_files"): Reached(
         "catches, loops", FETCHES,

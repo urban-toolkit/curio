@@ -27,6 +27,7 @@ from typing import Optional
 import pyarrow
 from pyarrow import parquet
 
+from utk_curio.backend.tests._support.result_copies import copied_by_name
 from utk_curio.common import map_tiles as grid
 from utk_curio.common.kept_sessions import SESSION_HEADER
 
@@ -113,6 +114,8 @@ class Sandbox:
         self._sources: dict = {}
 
     def post(self, url, timeout=None, **asked):
+        if url.endswith("/artifact-sessions/copy"):
+            return self._copied(asked["data"])
         if not url.endswith("/map-tiles/open"):
             return self._another_read(url, asked)
         headers = dict(asked.get("headers") or {})
@@ -150,6 +153,13 @@ class Sandbox:
             output = self._held(params.get("savedPath"), session, params["fileName"])
             return Reply(200, {"wraps": [], "rasters": list(output.rasters) if output is not None else []})
         return refused(404, "not-found", "not one of the map tiles' routes")
+
+    def _copied(self, data) -> Reply:
+        """Each output a copy of a dataflow asks for (``runs/kept.copy_sessions``),
+        held under the session of the copy too."""
+        for copy in json.loads(data)["copies"]:
+            self.made.update({(copy["to"], name): self.made[(copy["session"], name)] for name in copy["ids"]})
+        return Reply(200, copied_by_name(data))
 
     def _held(self, saved_path, session, file_name) -> Optional[Output]:
         """The output a read finds: by its saved file, or by its name in the

@@ -234,14 +234,18 @@ def test_saving_the_copy_leaves_the_owners_files_as_they_were(client, user_and_t
     _reads_both(client, token, copy["id"])
 
 
-def test_a_copy_brings_the_results_the_dataflows_runs_kept(client, db, user_and_token, bobs):
+def test_a_copy_brings_the_results_the_dataflows_runs_kept(client, db, user_and_token, bobs, monkeypatch):
     """guard, the owner's rule: whoever opens the dataflow reads its results,
     so a copy brings a newer result kept for a node that saved one, and one
-    kept for a node that saved none, and reads them once the store lets go of
-    Bob's. One his saved key made is his alone, and does not come."""
+    kept for a node that saved none, each in its owner's account, and reads
+    them once the store lets go of Bob's. One his saved key made is his alone,
+    and does not come."""
     from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
-    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+    from utk_curio.backend.tests._support import sandbox_reads
+    from utk_curio.common.kept_sessions import account_of, new_session_id
 
+    sandbox_reads.every_call_answered_here(monkeypatch)
     alice, token = user_and_token
     made = {}
     for node, rows, private_to in (
@@ -260,6 +264,9 @@ def test_a_copy_brings_the_results_the_dataflows_runs_kept(client, db, user_and_
 
     assert (_outputs(copy), _warnings(copy)) == (["kept-node", "table-node"], {"keyed-node": MISSING})
     assert _no_dataset_of(alice, copy["id"], "keyed-node")
+    assert {
+        entry.node_id: account_of(entry.session_id) for entry in KeptStepOutput.query.filter_by(project_id=copy["id"])
+    } == dict.fromkeys(("table-node", "kept-node"), str(alice.id))
     _forget_the_store()
     for node, zone in (("table-node", "Bob's kept zone"), ("kept-node", "Bob's unsaved zone")):
         rows = client.get(f"/api/datasets/{computed_dataset_id(node, copy['id'])}/preview", headers=auth_headers(token))

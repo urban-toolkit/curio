@@ -138,10 +138,11 @@ def copied(request, client, db, user_and_token, sandbox):
 
 
 def _stored(name):
-    """What the store holds as *name*, whichever session made it."""
+    """What is kept as *name*, whichever session made it: in the account it
+    names, or in the store."""
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
-    return load_from_duckdb(name)
+    return load_from_duckdb(name, kept.session_of(name))
 
 
 def _rows(made: dict) -> dict:
@@ -164,8 +165,11 @@ def _visited(client, project_id) -> dict:
 
 
 def test_a_play_on_a_copy_reads_its_file_and_is_kept(client, copied, sandbox):
-    """It shows on the next open. Below, which reads only what the copy's own
-    runs kept, reads it in the kept session it is made in."""
+    """It shows on the next open. Each runs in the kept session it is made in,
+    which reads nothing of the original's: Load's output is named by the
+    copy's file, and what the copy's own runs kept by its session."""
+    from utk_curio.backend.app.projects import services
+
     made = {"draw": _play(client, copied.token, copied.id, "draw", inputs=[copied.loaded], content=DATED)}
     made["below"] = _play(client, copied.token, copied.id, "below", inputs=[made["draw"]], content=CODES["below"])
     made["mix"] = _play(client, copied.token, copied.id, "mix", inputs=[made["draw"], copied.loaded],
@@ -174,9 +178,13 @@ def test_a_play_on_a_copy_reads_its_file_and_is_kept(client, copied, sandbox):
     assert _rows(made) == {"draw": COPYS, "below": COPYS, "mix": COPYS * 2}
     assert _opens(client, copied.token, copied.id) == ({"load": copied.loaded, **made}, [])
     draw, below, mix = sandbox
-    assert [run["session_id"] for run in (draw, mix)] == [copied.token] * 2
-    assert all(is_kept_session(run["output_session"]) for run in (draw, mix))
-    assert is_kept_session(below["session_id"]) and "output_session" not in below
+    assert all(is_kept_session(run["session_id"]) and "output_session" not in run for run in sandbox)
+    assert len({draw["session_id"], below["session_id"], mix["session_id"]}) == 3
+    file = {"path": str(services.saved_output_of(copied.id, copied.loaded).path), "dataType": "dataframe"}
+    drawn = {"session": draw["session_id"]}
+    assert [run["saved_paths"] for run in sandbox] == [
+        {copied.loaded: file}, {made["draw"]: drawn}, {made["draw"]: drawn, copied.loaded: file},
+    ]
 
 
 def test_a_visitor_of_a_copys_dashboard_sees_what_its_file_makes(client, copied):

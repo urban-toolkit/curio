@@ -35,8 +35,9 @@ import pytest
 
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
+from utk_curio.backend.tests._support.result_copies import copied_by_name
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
-from utk_curio.common.kept_sessions import is_kept_session, new_session_id
+from utk_curio.common.kept_sessions import account_of, is_kept_session, new_session_id
 
 CODE = "curio.builtin/python-computation"
 TOKENS = {name: f"{name}-token-for-kept-runs" for name in ("bob", "dave", "carol")}
@@ -86,6 +87,8 @@ def sandbox(monkeypatch):
         return _Reply({"stdout": [], "stderr": "", "output": {"path": name, "dataType": "dataframe"}})
 
     def sessions(method, path, **kwargs):
+        if path.endswith("/copy"):
+            return _Reply(copied_by_name(kwargs["data"]))
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
             return _Reply({"sessions": {s: {"bytes": 10, "ids": [state["made"].get(s, "")]} for s in named}})
@@ -208,7 +211,7 @@ def test_what_an_editor_plays_is_kept_and_read_by_whoever_opens_the_dataflow(cli
 def test_whoever_opens_the_dataflow_downloads_the_file_a_result_names(client, people, sandbox):
     """A Data Export's Download, of a file bob's run wrote. On her duplicate,
     which shows that result while no run of its own made one, alice still
-    downloads it."""
+    downloads it, from the copy of it her duplicate has in her account."""
     project_id = _alices(client, people)
     _play(client, people.tokens["bob"], project_id, "a")
     session = sandbox["runs"]["a"]["session_id"]
@@ -219,7 +222,10 @@ def test_whoever_opens_the_dataflow_downloads_the_file_a_result_names(client, pe
 
     copy = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(people.tokens["alice"]))
     assert copy.status_code == 201, copy.get_data(as_text=True)
-    assert _read(client, sandbox, people.tokens["alice"], "art-a", copy.get_json()["id"], "output-file") == session
+    copy_id = copy.get_json()["id"]
+    [own] = [entry.session_id for entry in KeptStepOutput.query.filter_by(project_id=copy_id)]
+    assert own != session and account_of(own) == account_of(session) == str(people.alice.id)
+    assert _read(client, sandbox, people.tokens["alice"], "art-a", copy_id, "output-file") == own
 
 
 def test_a_members_run_reads_what_any_of_the_dataflows_runs_kept(client, people, sandbox):

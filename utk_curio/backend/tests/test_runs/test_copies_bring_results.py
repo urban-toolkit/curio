@@ -11,8 +11,9 @@ What a changed node reads comes with another account's copy: each dataset the
 original's owner put in it, with a collection's downloaded photos, and the
 packages it uses that the shared catalog holds.
 
-From then on each has its own results. The two name the same stored files,
-which the sandbox is told to forget once neither names them.
+From then on each has its own results, with their stored files, in its owner's
+account: the sandbox is told to forget those of the one that goes alone.
+What the files hold is ``test_results_in_account_folders.py``'s.
 
 The sandbox is the fake of ``test_run_all_reuses_kept.py``, and so are the
 people: alice, whose dataflow it is, and bob and dave, who only have its link
@@ -545,13 +546,13 @@ def test_a_result_made_with_a_saved_key_comes_with_its_owners_copy_alone(client,
     assert sandbox.sent() == [*CHAIN, "draw", "read"]
 
 
-def test_a_result_that_goes_while_the_copy_is_made_does_not_come(client, people, sandbox, monkeypatch):
-    """The sandbox may have forgotten its files by then: the copy computes
-    it."""
+def test_a_result_that_goes_before_its_files_are_copied_does_not_come(client, people, sandbox, monkeypatch):
+    """The sandbox has forgotten its files by then: the copy says one did not
+    come, and computes it."""
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.runs import kept
 
-    alice = people.tokens["alice"]
+    alice, told = people.tokens["alice"], []
     project_id, made = _ran(client, people)
     bring = carry.bring
 
@@ -560,12 +561,54 @@ def test_a_result_that_goes_while_the_copy_is_made_does_not_come(client, people,
         kept.forget_node(project_id, "draw")
 
     monkeypatch.setattr(carry, "bring", while_she_deletes_it)
-    copy_id = _copy(client, people, project_id, "alice")
+    copy_id = _copy(client, people, project_id, "alice", told=told)
 
+    assert told[0].count("could not be copied") == 1, told
     assert "draw" not in _open(client, alice, copy_id)
     _run(client, alice, copy_id)
     assert sandbox.sent() == [*CHAIN, "draw", "read"], sandbox.sent()
     assert _open(client, alice, copy_id)["load"] == made["load"]
+
+
+def test_a_result_that_goes_once_its_files_are_copied_comes_all_the_same(client, people, sandbox, monkeypatch):
+    """The copy has files of its own by then."""
+    from utk_curio.backend.app.runs import kept
+
+    bob, told = people.tokens["bob"], []
+    project_id, made = _ran(client, people)
+    keep = kept.keep_copies
+
+    def once_she_deleted_it(*args):
+        assert kept.forget_node(project_id, "draw") == 1
+        keep(*args)
+
+    monkeypatch.setattr(kept, "keep_copies", once_she_deleted_it)
+    copy_id = _copy(client, people, project_id, "bob", told=told)
+
+    assert _opens(client, bob, copy_id) == (made, []) and told == [None]
+    assert _outputs(_run(client, bob, copy_id)) == made and sandbox.sent() == list(CHAIN)
+
+
+def test_no_result_of_a_copy_whose_records_could_not_be_saved_is_left(client, people, sandbox, monkeypatch):
+    """Its files were copied by then, and nothing would name them."""
+    from utk_curio.backend.app.runs import kept
+
+    project_id, _made = _ran(client, people)
+    sessions, copy_sessions = [], kept.copy_sessions
+
+    def noted(copies):
+        sessions.extend(to for _ids, _session, to in copies)
+        return copy_sessions(copies)
+
+    def refused(*_args):
+        raise RuntimeError("the database is busy")
+
+    monkeypatch.setattr(kept, "copy_sessions", noted)
+    monkeypatch.setattr(kept, "keep_copies", refused)
+    copy_id = _copy(client, people, project_id, "alice")
+
+    assert _kept(copy_id) == [] and _open(client, people.tokens["alice"], copy_id) == {}
+    assert len(sessions) == len(CHAIN) and set(sandbox.forgotten) == set(sessions)
 
 
 def test_the_files_of_a_result_that_do_not_fit_are_copied_once(client, people, sandbox, monkeypatch):
@@ -617,23 +660,29 @@ def test_files_bobs_first_copy_held_come_again_when_it_goes_while_his_second_is_
 
 @COPIES
 @pytest.mark.parametrize("first_gone", ["original", "copy"])
-def test_the_stored_files_go_once_neither_the_original_nor_its_copy_is_there(client, people, sandbox, by, first_gone):
+def test_each_delete_takes_the_dataflows_own_stored_files_and_no_others(client, people, sandbox, by, first_gone):
+    from utk_curio.common.kept_sessions import account_of
+
     project_id, made = _ran(client, people)
     copy_id = _copy(client, people, project_id, by)
     theirs = {project_id: people.tokens["alice"], copy_id: people.tokens[by]}
     holds = {project_id: str(people.alice.id), copy_id: str(getattr(people, by).id)}
-    sessions = {entry.session_id for entry in _kept(project_id)}
+    sessions = {each: {entry.session_id for entry in _kept(each)} for each in holds}
     gone, left = (project_id, copy_id) if first_gone == "original" else (copy_id, project_id)
     assert _holders() == set(holds.values()), "the file draw derived is not in the account of each"
+    assert {each: {account_of(session) for session in sessions[each]} for each in holds} == {
+        each: {account} for each, account in holds.items()
+    }, "a result is not in the account of its dataflow's owner"
+    assert len(sessions[gone] | sessions[left]) == 2 * len(CHAIN), "the two name the same stored files"
 
     _delete(client, theirs[gone], gone)
 
-    assert sandbox.forgotten == [], "the sandbox was told to forget what the other dataflow shows"
+    assert set(sandbox.forgotten) == sessions[gone], "the sandbox was told to forget what the other dataflow shows"
     assert _holders() == {holds[left]}
     assert _opens(client, theirs[left], left) == (made, [])
     assert _outputs(_run(client, theirs[left], left)) == made and sandbox.sent() == list(CHAIN)
     _delete(client, theirs[left], left)
-    assert set(sandbox.forgotten) == sessions
+    assert set(sandbox.forgotten) == sessions[gone] | sessions[left]
     assert _holders() == set()
 
 
@@ -686,13 +735,14 @@ def test_one_computing_again_takes_nothing_from_the_other(client, people, sandbo
     copy_id = _copy(client, people, project_id, by)
     theirs = {project_id: people.tokens["alice"], copy_id: people.tokens[by]}
     again, other = (project_id, copy_id) if first_run == "original" else (copy_id, project_id)
+    before = {entry.session_id for entry in _kept(again)}
 
     anew = _outputs(_run(client, theirs[again], again, fresh=True))
     for later in (timedelta(hours=2), timedelta(days=60)):
         kept.prune(naive_utc_now() + later)
 
     assert not set(anew.values()) & set(made.values())
-    assert sandbox.forgotten == [], "the sandbox was told to forget what the other dataflow shows"
+    assert set(sandbox.forgotten) == before, "the sandbox was told to forget what the other dataflow shows"
     assert _opens(client, theirs[other], other) == (made, [])
     assert _opens(client, theirs[again], again) == (anew, [])
     assert _outputs(_run(client, theirs[other], other)) == made and sandbox.sent() == [*CHAIN, *CHAIN]

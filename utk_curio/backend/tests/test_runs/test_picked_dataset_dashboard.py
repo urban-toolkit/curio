@@ -176,7 +176,7 @@ def sandbox(monkeypatch):
     monkeypatch.setattr("utk_curio.backend.app.runs.kept.sandbox_request", fake)
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     return fake
 

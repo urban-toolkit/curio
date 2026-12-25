@@ -84,7 +84,7 @@ def run_all(monkeypatch):
     monkeypatch.setattr("utk_curio.backend.app.execution.node_exec.sandbox_request", heard)
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     return heard
 
@@ -107,7 +107,7 @@ def dashboard(monkeypatch):
     monkeypatch.setattr("utk_curio.backend.app.runs.kept.sandbox_request", fake)
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     monkeypatch.setattr(
         viewer, "_saved_state", lambda user_key, project_id: (storage.read_spec(user_key, project_id), []),

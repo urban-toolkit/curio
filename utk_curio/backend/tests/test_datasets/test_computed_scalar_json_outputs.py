@@ -277,7 +277,7 @@ def test_bundle_scalar_part_placeholder_when_the_row_is_missing(app, tmp_path):
     from utk_curio.backend.app.datasets.install.bundle import _serialize_scalar_part
 
     dest = tmp_path / "part.json"
-    _serialize_scalar_part(dest, "int", "no-such-artifact")
+    _serialize_scalar_part(dest, "int", "no-such-artifact", None)
     assert json.loads(dest.read_text(encoding="utf-8")) == {
         "artifactId": "no-such-artifact",
         "kind": "int",
@@ -362,4 +362,4 @@ def test_id_container_with_pruned_children_returns_none(app, monkeypatch):
 
 
 def test_resolve_output_bundle_parts_rejects_an_unrelated_kind(app):
-    assert resolve_output_bundle_parts(store_sandbox_artifact({"a": 1})) == []
+    assert resolve_output_bundle_parts(store_sandbox_artifact({"a": 1}), None) == []
