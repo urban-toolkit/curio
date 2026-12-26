@@ -1451,7 +1451,7 @@ this code does not load {left}, which the user picked for this loader; load ever
 
 ## grounding.local-file-unseen
 
-{where}: a local file Curio cannot see; the user gave no such path and no Data Catalog dataset resolves to it
+{where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it and no Data Catalog dataset resolves to it
 
 ## grounding.url-unverified-no-probe
 
@@ -1555,7 +1555,7 @@ source grounding refused: {count} ungrounded source{s}:
 
 ## grounding.allowed-user-path
 
-a path the user typed in this conversation
+a path the user typed in this conversation, or one a node of the dataflow reads, written the same way
 
 ## grounding.allowed-user-values
 
@@ -1607,7 +1607,7 @@ a saved connection key by name: {use_lines}
 
 ## grounding.source-rule
 
-Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
+Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths) and those the dataflow's nodes read (dataflowPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
 
 ## grounding.source-rule-keyed-host
 

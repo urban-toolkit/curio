@@ -303,6 +303,18 @@ describe("AgentChangeCard: dev/114 (DEC-072) the source, on one line", () => {
     );
   });
 
+  it("names a file the dataflow already reads", () => {
+    render(
+      <AgentChangeCard
+        part={withSource({ kind: "dataflow-path", label: "Path in the dataflow · docs/examples/data/chicago_loop.osm.pbf",
+                           refs: [{ kind: "dataflow-path", value: "docs/examples/data/chicago_loop.osm.pbf" }] })}
+      />,
+    );
+    expect(line()).toHaveTextContent(/^Source: docs\/examples\/data\/chicago_loop\.osm\.pbf, Path in the dataflow$/);
+    expect(line()).toHaveAttribute(
+      "data-tooltip", "docs/examples/data/chicago_loop.osm.pbf (a node of the dataflow reads it already)");
+  });
+
   it("labels synthetic data as made up in the node", () => {
     render(
       <AgentChangeCard

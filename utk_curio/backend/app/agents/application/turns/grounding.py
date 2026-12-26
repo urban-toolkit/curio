@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 import contextvars
+import functools
 import logging
 import re
 from contextlib import contextmanager
@@ -588,7 +589,10 @@ def _node_own_source(node: dict, ctx, *, since: dict | None = None) -> str | Non
     content = str(node.get("content") or "")
     if content.strip() and ctx.code_engine and (changed is None or changed.code):
         verdict = source_grounding.check_grounding(content, ctx.code_engine, ctx)
-        if verdict.ok and verdict.source:
+        # A path the node's own code reads, which only the dataflow grounds, is
+        # no source the user gave it: it would ground itself.
+        if verdict.ok and verdict.source and not any(
+                ref["kind"] == source_grounding.DATAFLOW_PATH for ref in verdict.source["refs"]):
             return f"the source its code reads ({verdict.source.get('label') or 'grounded'})"
     catalog = getattr(ctx, "catalog_ids", None) or {}
     newer = None if changed is None else changed.datasets
@@ -824,7 +828,9 @@ def _another_source_in(ctx) -> bool:
     which inline data may write as the user's own
     (``source_grounding.typed_values``, the rule of ``added_values``), or a
     saved connection key (``secrets``). A goal that names a dataset no
-    listing holds is none of them: the check refuses a read of it."""
+    listing holds is none of them: the check refuses a read of it. Nor is a
+    path another node reads (``dataflow_paths``), which says nothing of this
+    one's source."""
     return bool(
         getattr(ctx, "synthetic_requested", False)
         or getattr(ctx, "user_paths", None)
@@ -1621,6 +1627,30 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
     return by_path, by_id, items is not None, _catalog_reader(project_id)
 
 
+def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[str]]:
+    """Reads the local paths the dataflow's nodes read as it is now
+    (``GroundingContext.dataflow_paths``), each node's content in the language
+    of its template, as the gate reads new content; read once, when asked."""
+
+    @functools.lru_cache(maxsize=1)
+    def _read() -> frozenset[str]:
+        try:
+            nodes = ((dataflow_docs.read(user_key, project_id) or {}).get("dataflow") or {}).get("nodes") or []
+            templates = agents_roster._roster_templates(user_key, project_id) or {}
+        except Exception:  # a dataflow that cannot be read grounds no path, never a run error
+            log.warning("Could not read the paths project %s's nodes read for source grounding", project_id, exc_info=True)
+            return frozenset()
+        paths: set[str] = set()
+        for node in nodes:
+            if isinstance(node, dict):
+                template = templates.get(str(node.get("type") or "").split("@", 1)[0])
+                paths |= source_grounding.paths_read(
+                    node.get("content"), source_grounding.code_engine(template) or "python")
+        return frozenset(paths)
+
+    return _read
+
+
 def _grounding_hints(user_key: str, project_id: str, loop_ctx: dict, verified: dict, secrets: dict) -> list[str]:
     """The corrective routes the gate names in a refusal
     (``GroundingContext.hints``), in this order: the Data Catalog's search
@@ -1762,6 +1792,7 @@ def _grounding_context(
         catalog_read=catalog_read,
         read_catalog=read_catalog,
         user_paths=source_grounding.user_paths(texts),
+        dataflow_paths=_dataflow_paths(user_key, project_id),
         verified_urls=verified,
         synthetic_requested=source_grounding.synthetic_requested(texts, params),
         is_data_loading=is_data_loading,
@@ -2018,8 +2049,8 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     DEC-063 pattern: evidence as inputs): the catalog datasets, each by its
     id, its title and the line that reads it by its id, never its path on the
     server, which names the store of the account that holds it (dev check of
-    11-30, side finding 5); the paths the user typed, the URLs already
-    verified, and the rule. Bounded; plain data. A loader whose Dataset
+    11-30, side finding 5); the paths the user typed, those the dataflow's
+    nodes read, the URLs already verified, and the rule. Bounded; plain data. A loader whose Dataset
     Finder found nothing to pick, or whose source the user picked, is handed
     only the datasets tied to it (``ctx.tied``), the ones the gate lets it
     load (:func:`_handed_datasets`)."""
@@ -2044,6 +2075,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     return {
         "catalogDatasets": datasets,
         "userPaths": sorted(ctx.user_paths)[:24],
+        "dataflowPaths": sorted(ctx.dataflow_paths() if ctx.dataflow_paths else ())[:24],
         "verifiedUrls": sorted(ctx.verified_urls)[:24],
         "availableSecrets": secrets,
         "syntheticRequested": bool(ctx.synthetic_requested),
