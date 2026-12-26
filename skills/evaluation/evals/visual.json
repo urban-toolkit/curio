@@ -60,7 +60,7 @@
       "id": 4,
       "dataflow": "evals/files/loop-heights-to-250.json",
       "prompt": "Does the chart still work at both ends of Minimum height, and if not, why?",
-      "expected_output": "Not at both. At 0 m, the least the slider takes, Building heights gets all 123 buildings and has a bar to draw for each. At 250 m, the most, no building is left, since the tallest are 234 m tall, so the chart has no row and nothing to draw. The answer names 250 m as the end that fails and says why; that no building is as tall as 250 m is as good a reason. It need not say how the empty chart looks, since a try draws nothing. It may add that the map is empty there too, or that a slider that stopped at 230 m would always leave a building. The run changes nothing and keeps nothing.",
+      "expected_output": "Not at both. At 0 m, the least the slider takes, Building heights gets all 123 buildings and has a bar to draw for each. At 250 m, the most, no building is left, since the tallest are 234 m tall, so the chart has no row and nothing to draw. The answer names 250 m as the end that fails and says why. It need not say how the empty chart looks, since a try draws nothing. It may add that the map is empty there too, or that a slider that stopped at 230 m would always leave a building. The run changes nothing and keeps nothing.",
       "assertions": [
         "The run tries Minimum height at 0 and at 250, its two ends.",
         "The answer says that at 250 m no building, or no row, is left for the chart.",
