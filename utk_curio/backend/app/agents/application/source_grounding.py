@@ -280,7 +280,8 @@ class GroundingContext:
     #: Reads the local paths the dataflow's nodes read now
     #: (``grounding._dataflow_paths``), asked only for a path nothing else
     #: grounds: one of them is grounded too, unless :func:`_dataflow_refusal`
-    #: says why not. None reads none.
+    #: says why not. None reads none, as for a package's code, which other
+    #: dataflows use too.
     dataflow_paths: Callable[[], frozenset[str]] | None = None
     #: The paths, normalized, a run of this Solve found no file at while only
     #: the dataflow grounded them (:func:`found_no_file`): they ground nothing
@@ -2187,10 +2188,10 @@ def _judge_refs(
                     continue
                 catalog_reads.append((where, None))
                 source_refs.append({"kind": DATAFLOW_PATH, "value": ref.literal[:_VALUE_MAX_CHARS]})
+            elif ctx.dataflow_paths is None:  # whether a node reads it was not asked
+                violations.append(agent_text.message("grounding.local-file-unseen", where=where))
             else:
-                violations.append(
-                    agent_text.message("grounding.local-file-unseen", where=where)
-                )
+                violations.append(agent_text.message("grounding.local-file-no-node-reads", where=where))
             continue
         # URL
         evidence = _verified_match(ref.literal, ctx)

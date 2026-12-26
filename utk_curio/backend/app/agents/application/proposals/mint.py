@@ -392,7 +392,7 @@ def _new_template_checks(
             # template is not.
             verdict, refusal = agents_grounding._gate_generated_content(
                 user_key, project_id, loop_ctx,
-                code=code, engine=engine, node_type=None, is_data_loading=False,
+                code=code, engine=engine, node_type=None, is_data_loading=False, for_a_package=True,
             )
             if refusal:
                 return agents_tool_rounds._refuse_params(

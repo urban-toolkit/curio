@@ -24,6 +24,7 @@ import traceback
 
 import pytest
 
+from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_source_grounding_routes as grounding_routes
 from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 from utk_curio.backend.tests.test_agents.test_agent_changes import _by_id, _saved
@@ -273,6 +274,27 @@ def test_a_content_run_may_not_read_a_file_a_widget_holds(client, loop, monkeypa
     token, project = loop
     assert _by_id(_saved(client, token, project))["roofs"]["content"] == ""
     assert f"{SAPLINGS!r} (line 2): a local file Curio cannot see" in calls[-1][-1]["content"], calls[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("where", ["its source file sources/note_kind.py", "nodes[0].content"], ids=["its-source", "its-node"])
+def test_a_template_drafted_for_a_package_reads_no_file_of_this_dataflow(client, loop, monkeypatch, where):
+    """Other dataflows use the package too, so what a node of this one reads
+    grounds none of its code."""
+    drafts = routes_proposals.TestPackageBuilderTools()
+    draft = drafts._draft_params()
+    if where.startswith("its source file"):
+        draft["manifest"]["templates"][0]["source"] = "sources/note_kind.py"
+        draft["files"]["sources/note_kind.py"] = {"text": READS_THE_FILE}
+    else:
+        draft["nodes"][0]["content"] = READS_THE_FILE
+
+    body, calls = _asked(client, loop, monkeypatch, [drafts._draft_tail(draft), "I could not."])
+
+    assert grounding_routes._proposals(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], "package.draft.apply")
+    assert f"'note-kind', {where}" in refused, refused
+    assert (f"{TREES!r} (line 2): a local file Curio cannot see; the user gave no such path and no Data Catalog dataset "
+            "resolves to it") in refused, refused
 
 
 class _TreeCounts(grounding_routes.TestSolveSourceGrounding):

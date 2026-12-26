@@ -1887,6 +1887,7 @@ def _gate_generated_content(
     widgets: list | None = None,
     current: str | None = None,
     names_of: dict | None = None,
+    for_a_package: bool = False,
 ) -> tuple["source_grounding.GroundingVerdict", str | None]:
     """The ONE call every agent-authored-content boundary makes (dev/114):
     ``(verdict, refusal_text | None)``. The refusal is model-correctable
@@ -1896,12 +1897,13 @@ def _gate_generated_content(
     run resolves the node's chips with (:func:`_chip_context`); *current*,
     the content the node holds now, the user's own; *names_of*, the node a
     build writes while the user has picked no source for it, which the
-    datasets a data-loading node names tie (:func:`_grounding_context`).
-    Content whose
-    sources are grounded and that is a chart's or a map's document is then
-    checked as Solve checks one (:func:`_document_refusal`), for *node_id*'s
-    saved node, or for the node a node.create adds with the *widgets* it
-    declares: its refusal comes with a verdict that is ``ok``."""
+    datasets a data-loading node names tie (:func:`_grounding_context`);
+    *for_a_package*, whether the code is a package template's, which other
+    dataflows use too, so no path this dataflow's nodes read grounds it.
+    Content whose sources are grounded and that is a chart's or a map's
+    document is then checked as Solve checks one (:func:`_document_refusal`),
+    for *node_id*'s saved node, or for the node a node.create adds with the
+    *widgets* it declares: its refusal comes with a verdict that is ``ok``."""
     code_engine = engine if isinstance(engine, str) and engine else None
     ctx = _grounding_context(
         user_key, project_id, loop_ctx, node_type=node_type, params=params,
@@ -1909,6 +1911,8 @@ def _gate_generated_content(
         request_texts=request_texts, requested_ids=requested_ids, code_engine=code_engine, chips=chips,
         current=current, names_of=names_of,
     )
+    if for_a_package:
+        ctx.dataflow_paths = None
     verdict = source_grounding.check_grounding(code, code_engine or "python", ctx)
     if not verdict.ok:
         return verdict, source_grounding.refusal_text(verdict, ctx)

@@ -3297,7 +3297,7 @@ A package draft (`package.draft.apply`) is the one way an agent makes a node typ
 
 - **A justification.** The request's `justification` names the closest existing templates and why each is inadequate, in at most `_JUSTIFICATION_MAX_CHARS` (2,000) characters. It is review prose, not build input: it never reaches the build request or its digest, and the review card shows it before the draft's details.
 - **No reuse territory.** A new template whose label is the label of a template the project can use (`available_templates`), or whose label's slug (`template_slug`) is that template's id, is refused with that template named.
-- **Grounded code.** A new template whose nodes hold code (`template_content_kind` is `code`) passes the [source-grounding gate](#source-grounding) with its source file and the content of each node the draft creates from it. Its `source` block rides the card.
+- **Grounded code.** A new template whose nodes hold code (`template_content_kind` is `code`) passes the [source-grounding gate](#source-grounding) with its source file and the content of each node the draft creates from it. No path this dataflow's nodes read grounds it (`_gate_generated_content`'s `for_a_package`), since the package is for other dataflows too. Its `source` block rides the card.
 
 Each refusal names what to change and is a free correction. A draft the Node Builder's writing mode returns takes the same mint (`turns/delegates._mint_package_draft_from_delegate`), so a refusal goes back to the mode as a correction round. The mode learns the justification and the label rule from its prompt and from the build-request contract in its inputs.
 
