@@ -101,10 +101,10 @@ question goes through the same route, seams and grader, whom the base entry's
 ``visual-evals.md`` tells how to judge an answer about results it is not shown.
 What went wrong with the test itself, a node that failed, a view that did not
 draw, a tab that sent no picture or did not answer, a photo the server did not
-draw, or a network that could not be checked again, is a fault: the run is
-tried once more in a new browser, then ends as an error that says so
-(``fault``), and is never graded. None of this is started or imported for the
-text set.
+find or draw, a tool that raised, or a network that could not be checked
+again, is a fault: the run is tried once more in a new browser, then ends as
+an error that says so (``fault``), and is never graded. None of this is
+started or imported for the text set.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line. A failed model call's
@@ -184,6 +184,9 @@ _URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic
 #: did not: in a visual run, the test's fault and not its agent's.
 _NO_PICTURE = ("view-picture.no-tab", "view-picture.no-tab-read-instead", "view-picture.no-answer",
                "view-picture.not-drawn", "view-picture.draw-failed")
+#: What any tool that raised answers (``tool_rounds._tool_failure``): in a
+#: visual run, the test's fault too.
+_RAISED = "tools.tool-failed"
 #: How many times in all a model that misreads the picture trial's picture is
 #: shown it, before a visual run believes that it takes none.
 PICTURE_TRIALS = 3
@@ -247,6 +250,13 @@ SEAMS = (
 )
 
 
+def _starts_as(text, *names: str) -> bool:
+    """Whether *text*, what a call of a tool answered, starts as one of the
+    messages *names* does, up to the first value it is filled with."""
+    starts = (agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in names)
+    return str(text).startswith(tuple(starts))
+
+
 class _Seams:
     """What one run changes of the backend, and what it saw of it."""
 
@@ -289,8 +299,9 @@ class _Seams:
         #: The pictures the chat holds: each one's card, the picture, and
         #: what the call that added it asked for.
         self.drawn: list[tuple] = []
-        #: The first look the test itself left without a picture: what the
-        #: agent looked at, and what the tab or the server said of it; or None.
+        #: The first call the test itself failed, such as a look it left
+        #: without a picture: what the agent did, and what the tab or the
+        #: server said of it; or None.
         self.no_picture: str | None = None
         #: The turns a model that is none answers with (:class:`VisualWorker`'s
         #: captures), or None for a run the endpoint answers.
@@ -307,9 +318,11 @@ class _Seams:
 
     def looked(self, tool, text, arguments, cards, loop_ctx) -> None:
         """Note what a call of a tool saw: the picture of each of *cards*, the
-        parts it added to the chat, and, for a look the tab or the server
-        should have answered with one and did not, what it said. A tab's words
-        tell (:data:`_NO_PICTURE`); the server's start as those of a look that
+        parts it added to the chat, and, for a call the test itself failed,
+        what the agent did and what it was told: a tool that raised
+        (:data:`_RAISED`), or a look the tab or the server should have
+        answered with a picture and did not. A tab's words tell
+        (:data:`_NO_PICTURE`); the server's start as those of a look that
         asks for an image there is not, so what the tool noted on the turn
         tells (``output_pictures.NOT_DRAWN``)."""
         for card in cards:
@@ -317,11 +330,12 @@ class _Seams:
                 self.drawn.append((card, loop_ctx[view_pictures._SEEN][1], arguments or {}))
         said = None
         if output_pictures.NOT_DRAWN in loop_ctx:
-            said = f"an image a node made, and the server sent {loop_ctx.pop(output_pictures.NOT_DRAWN)}"
-        elif tool == view_pictures.TOOL:
-            starts = tuple(agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
-            if str(text).startswith(starts):
-                said = f"a view, and the tab sent {text}"
+            said = ("the agent looked at an image a node made, and the server sent "
+                    f"{loop_ctx.pop(output_pictures.NOT_DRAWN)}")
+        elif _starts_as(text, _RAISED):
+            said = f"the agent called {tool}, and the server answered {text}"
+        elif tool == view_pictures.TOOL and _starts_as(text, *_NO_PICTURE):
+            said = f"the agent looked at a view, and the tab sent {text}"
         if said and self.no_picture is None:
             self.no_picture = said.partition("\n")[0]
 
@@ -1516,7 +1530,7 @@ class VisualWorker(Worker):
         try:
             ended = super()._attempt(task, message, folder, record)
             if self.seams.no_picture and "fault" not in record:
-                record["fault"] = f"the agent looked at {self.seams.no_picture}"
+                record["fault"] = self.seams.no_picture
             self.left = self._read_what_it_left(task, ended[2], record)
             if "fault" in record:
                 record["error"] = FAULT + record["fault"]

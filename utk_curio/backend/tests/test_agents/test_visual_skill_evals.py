@@ -678,37 +678,79 @@ def _look_at_the_photo(**asked) -> dict:
 
 
 def _a_photo_in_its_row(monkeypatch) -> None:
-    """The loader's output holds one row, which names a photo: what the
-    sandbox and the photo's collection answer the tool that sees it, which
-    does the rest itself."""
-    from utk_curio.backend.app.agents.application import cell_files
+    """The loader's output holds one row, which names a photo and its street:
+    what the sandbox and the photo's collection answer the tool that sees it,
+    which does the rest itself."""
+    from utk_curio.backend.app.discovery.application import media
     from utk_curio.backend.app.projects import output_reads
 
     def rows(read, match, max_bytes, *, account):
         if match["at"]:
             raise output_reads.MatchRefused(400, "no-row", "", {"count": 1})
-        return {"count": 1, "row": 0, "cells": {"photo": "/api/datasets/data.you.photos/media/a100000000000000"}}
+        return {"count": 1, "row": 0, "cells": {
+            "photo": "/api/datasets/data.you.photos/media/a100000000000000", "street": "Clark St"}}
 
     monkeypatch.setattr(output_reads, "node_output", lambda user, user_key, project_id, spec, node_id: (
         output_reads.NodeOutput(node_id, {"path": "photos", "dataType": "dataframe"}, "run", project_id)))
     monkeypatch.setattr(output_reads, "output_read", lambda user, project_id, file_name, *, sign_in: (
         output_reads.OutputRead(file_name, "a-session", None, last=True)))
     monkeypatch.setattr(output_reads, "output_rows", rows)
-    photo = types.SimpleNamespace(row=types.SimpleNamespace(kind="image", relpath="a.jpg"))
-    monkeypatch.setattr(cell_files, "file_of_cell", lambda asker, dataflow_id, cell: (
-        cell_files.CellFile(found=photo, service=None)))
+    photo = types.SimpleNamespace(row=types.SimpleNamespace(kind="image", relpath="a.jpg"), held="a.jpg", local=None)
+    monkeypatch.setattr(media, "locate", lambda service, dataset_id, file_id, *, kept, to_draw: photo)
+
+
+def _raises(failure: Exception):
+    def fail(*_given, **_asked):
+        raise failure
+
+    return fail
 
 
 def _the_server_draws_no_photo(monkeypatch) -> dict:
     """The server finds the photo and does not draw it; the look at it."""
     from utk_curio.backend.app.discovery.application import media
 
-    def picture(service, found, **_asked):
-        raise media.DrawingUnavailable("a.jpg cannot be drawn now: the sandbox did not answer")
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(media, "picture", _raises(
+        media.DrawingUnavailable("a.jpg cannot be drawn now: the sandbox did not answer")))
+    return _look_at_the_photo()
+
+
+def _the_server_finds_no_photo(monkeypatch) -> dict:
+    """The file the row names is not there; the look at it."""
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
 
     _a_photo_in_its_row(monkeypatch)
-    monkeypatch.setattr(media, "picture", picture)
+    monkeypatch.setattr(media, "locate", _raises(ResourceNotFound("a.jpg is not there now")))
     return _look_at_the_photo()
+
+
+def _no_sandbox_reads_the_row(monkeypatch) -> dict:
+    """The sandbox does not answer the read of the row, which comes before the draw; the look at its photo."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.backend.app.projects import output_reads
+
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(output_reads, "output_rows", _raises(
+        SandboxTransportError({"message": "Could not reach the sandbox on /output-match."}, 502)))
+    return _look_at_the_photo()
+
+
+def _a_look_raises(monkeypatch) -> dict:
+    """``view.picture`` raises before it asks a tab; the look at the chart."""
+    from utk_curio.backend.app.agents.application import view_pictures
+
+    monkeypatch.setattr(view_pictures, "_plan", _raises(RuntimeError("the room cannot be read")))
+    return LOOK
+
+
+def _a_read_raises(monkeypatch) -> dict:
+    """``node.output.read`` raises; the call of it."""
+    from utk_curio.backend.app.agents.application import tools
+
+    monkeypatch.setattr(tools, "_execute_node_output_read", _raises(RuntimeError("the output cannot be read")))
+    return calls._call("node.output.read", {"nodeId": "sides"})
 
 
 #: What the test itself can fail at: how, and what the run's record says of it.
@@ -723,6 +765,16 @@ FAULTS = {
     "a photo the server did not draw": (
         _the_server_draws_no_photo,
         "the server sent no picture: a.jpg cannot be drawn now: the sandbox did not answer"),
+    "a photo the server did not find": (
+        _the_server_finds_no_photo, "the server sent no file: a.jpg is not there now"),
+    "a photo whose row no sandbox read": (
+        _no_sandbox_reads_the_row, "the agent called node.output.picture, and the server answered tool failed: Could "
+                                   "not reach the sandbox on /output-match."),
+    "a look that raised": (
+        _a_look_raises, "the agent called view.picture, and the server answered tool failed: the room cannot be read"),
+    "a read that raised": (
+        _a_read_raises,
+        "the agent called node.output.read, and the server answered tool failed: the output cannot be read"),
 }
 
 
@@ -748,14 +800,16 @@ def test_a_fault_of_the_test_is_tried_once_more_in_a_new_browser_and_is_never_gr
 MISTAKEN = {
     "a row that is not there": ({"row": 3}, "no picture: the output has 1 rows, counted from 0, so it has no row 3"),
     "a time, which only a video has": ({"at": 2}, "no picture: a.jpg has no frame at 2: "),
+    "a cell that names no file": ({"column": "street"}, "no file: the cell's text names no file"),
 }
 
 
 @pytest.mark.parametrize("what", MISTAKEN)
 def test_a_photo_its_agent_asked_for_wrong_is_no_fault_though_its_answer_starts_the_same(
         visual, tmp_path, monkeypatch, what):
-    """What the server failed to draw starts with "no picture: " too, so the
-    words cannot tell the test's fault from the agent's miss."""
+    """What the server failed to find or draw starts with "no file: " or "no
+    picture: " too, so the words cannot tell the test's fault from the agent's
+    miss."""
     asked, words = MISTAKEN[what]
     _a_photo_in_its_row(monkeypatch)
     task = _task(tmp_path)
@@ -763,6 +817,19 @@ def test_a_photo_its_agent_asked_for_wrong_is_no_fault_though_its_answer_starts_
     record = visual.run(task)
     said = [str(message.get("content")) for messages in testing_provider.captured() for message in messages]
     assert any(words in text for text in said), said
+    assert not {"error", "fault"} & set(record) and record["attempts"] == 1, record
+    assert record["grading"]["summary"]["pass_rate"] == 1.0, record
+
+
+def test_a_text_run_whose_tool_raised_is_graded_as_it_was(worker, tmp_path, monkeypatch):
+    """No tab and no sandbox answers a text run, so a tool that raised there is
+    what its agent worked with, as before."""
+    read, task = _a_read_raises(monkeypatch), _task(tmp_path)
+    testing_provider.script_chat_capabilities(tools=True)
+    testing_provider.push_replies(read, "I could not read it.", calls._grade(task))
+    record = worker.run(task)
+    said = [str(message.get("content")) for messages in testing_provider.captured() for message in messages]
+    assert any("tool failed: the output cannot be read" in text for text in said), said
     assert not {"error", "fault"} & set(record) and record["attempts"] == 1, record
     assert record["grading"]["summary"]["pass_rate"] == 1.0, record
 

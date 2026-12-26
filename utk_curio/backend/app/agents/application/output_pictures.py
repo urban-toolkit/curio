@@ -55,10 +55,11 @@ TOOL = pictures.OUTPUT_TOOL
 READS_INSTEAD = ("node.output.read",)
 #: Where a turn's loop context keeps what a call does, decided before it runs.
 _PLAN = "outputPicturePlan"
-#: Where it keeps what the last call answered when the server did not draw what
-#: the call named (:class:`_NotDrawn`), since the words of that answer start as
-#: the tool's others do. The skill evaluations read it: a photo that was not
-#: drawn is their test's fault, not their agent's (``skill_eval_worker``).
+#: Where it keeps what the last call answered when the server did not find or
+#: draw what the call named (:class:`_NotDrawn`), since the words of that answer
+#: start as the tool's others do. The skill evaluations read it: a photo that
+#: was not found or drawn is their test's fault, not their agent's
+#: (``skill_eval_worker``).
 NOT_DRAWN = "outputPictureNotDrawn"
 
 
@@ -100,11 +101,12 @@ class _Answer(Exception):
 
 
 class _NotDrawn(_Answer):
-    """What a call answers when the server did not read or draw what it
-    named, for *why*, which no other call of the model's would mend."""
+    """What a call answers when the server did not find, read or draw what it
+    named, which no other call of the model's would mend: that there is no
+    picture, for *why*, or *text*, the words a file not found comes with."""
 
-    def __init__(self, why):
-        super().__init__("error", agent_text.message("output-picture.not-drawn", why=str(why)))
+    def __init__(self, why=None, *, text: Optional[str] = None):
+        super().__init__("error", text or agent_text.message("output-picture.not-drawn", why=str(why)))
 
 
 def _refused(text: str) -> _Answer:
@@ -197,7 +199,7 @@ def see(user_key: str, project_id: str, loop_ctx: dict, minted: list) -> tuple[s
     the picture for the asker, add its card's part to *minted* and leave it
     on *loop_ctx* for the model (``view_pictures.seen``); a model that takes
     no pictures gets what the file says of itself. What the server did not
-    draw is answered so, and noted on *loop_ctx* (:data:`NOT_DRAWN`)."""
+    find or draw is answered so, and noted on *loop_ctx* (:data:`NOT_DRAWN`)."""
     plan = loop_ctx.pop(_PLAN, None)
     loop_ctx.pop(NOT_DRAWN, None)
     if plan is None:
@@ -294,7 +296,10 @@ def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, sourc
     column, cell = _cell(_row_cells(source, asked.row), asked, keys)
     named = cell_files.file_of_cell(source.reader, project_id, cell)
     if isinstance(named, cell_files.CellRefused):
-        return "error", named.text
+        if named.status in (cell_files.NOT_A_FILE, cell_files.NO_ASKER):
+            return "error", named.text
+        # The cell names a file, which the server does not find or serve.
+        raise _NotDrawn(text=named.text)
     what = _what(asked, column, keys)
     try:
         if not plan.pictures:
