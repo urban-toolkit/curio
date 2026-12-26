@@ -13,7 +13,8 @@ The rules (all runtime-enforced; prompt wording only teaches them):
 - a **local path** is grounded only when the user typed it in this
   conversation, a node of the dataflow already reads it
   (:func:`paths_read`: an agent's own writes pass this same gate, so none of
-  them is a path an agent made up) or the Data Catalog resolved it (an installed
+  them is a path an agent made up; a widget's value, which no gate judges,
+  is never one) or the Data Catalog resolved it (an installed
   dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
@@ -764,26 +765,49 @@ def scan_sources(code: object, engine: str | None = "python") -> list[SourceRef]
     return unique
 
 
-def paths_read(content: object, template: dict | None, chips: dict | None = None) -> set[str]:
+def paths_read(content: object, template: dict | None) -> set[str]:
     """The local paths a node of *template*, a roster row, reads in its
     *content*, each written whole, where Curio parses what the node holds:
-    Python code (:func:`_scan_python`), and the addresses of a chart's or a
-    map's document (:func:`_addresses`). Its chips are written first as a run
-    writes them (*chips*, :func:`_with_chips_resolved`). A note, JavaScript
-    and content that does not parse give none: their text may only name a
-    file, as a comment's does."""
+    Python code (:func:`_python_paths`), and the addresses of a chart's or a
+    map's document (:func:`_addresses`). Each is what the content itself
+    says, a chip inside it left as written, and the value a widget holds is
+    never one, since no gate judges it. A note, JavaScript and content that
+    does not parse give none: their text may only name a file, as a comment's
+    does."""
+    from utk_curio.backend.app.execution.code_references import with_chip_placeholders
+
     if not isinstance(content, str) or not content.strip() or not isinstance(template, dict):
         return set()
     try:
         if code_engine(template) == "python":
-            refs = _scan_python(_with_chips_resolved(content, "python", chips), frozenset(data_catalog_calls()))
-            return {ref.literal for ref in refs or () if ref.kind == "path" and not ref.partial}
+            return _python_paths(content)
         if template.get("contentKind") == workflow_spec.CONTENT_KIND_GRAMMAR:
-            document = json.loads(_with_chips_resolved(content, "json", chips))
+            document = json.loads(with_chip_placeholders(content))
             return {address.strip() for address in _addresses(document) if classify_literal(address) == "path"}
     except (ValueError, RecursionError, MemoryError):  # it does not parse, or nests too deep to
         pass
     return set()
+
+
+def _python_paths(code: str) -> set[str]:
+    """The local paths Python *code* reads (:func:`_scan_python`), each as the
+    code writes it, which is how the gate finds it in other code. The code is
+    parsed with each chip written as a bare name, which Python reads wherever
+    a chip may stand, an f-string's braces among them, and a path that holds
+    one gets the chip's own text back."""
+    from utk_curio.backend.app.execution.code_references import REFERENCE_RE
+
+    names: dict[str, str] = {}
+    named = REFERENCE_RE.sub(lambda chip: names.setdefault(chip.group(0), f"__curio_chip_{len(names)}__"), code)
+    paths: set[str] = set()
+    for ref in _scan_python(named, frozenset(data_catalog_calls())) or ():
+        if ref.kind == "path" and not ref.partial:
+            path = ref.literal
+            for chip, name in names.items():
+                path = path.replace(name, chip)
+            if classify_literal(path) == "path":
+                paths.add(path)
+    return paths
 
 
 def _addresses(document: object) -> list[str]:
