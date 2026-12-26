@@ -91,6 +91,10 @@
     "@urban-toolkit/autk-map": "$@urban-toolkit/autk-map",
     "@urban-toolkit/autk-plot": "$@urban-toolkit/autk-plot"
   },
+  "allowScripts": {
+    "fsevents": false,
+    "unrs-resolver": false
+  },
   "devDependencies": {
     "@babel/core": "^7.29.0",
     "@babel/preset-env": "^7.29.5",
