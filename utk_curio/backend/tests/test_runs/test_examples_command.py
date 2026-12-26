@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -96,6 +97,49 @@ def test_it_stores_the_results_as_curios_and_names_the_node_that_failed(client, 
     sandbox.clear()
     assert typed("run", "Trees") == (0, "Trees: done in N s\n1 of 1 dataflows done.\n")
     assert sandbox == []
+
+
+def _comes(path) -> None:
+    """Wait for the file *path*, a minute at most."""
+    until = time.monotonic() + 60
+    while not path.exists():
+        assert time.monotonic() < until, f"{path.name} never came"
+        time.sleep(0.01)
+
+
+def test_it_says_how_one_ended_while_a_node_of_another_runs(client, db, typed, sandbox, monkeypatch, tmp_path):  # noqa: F811
+    """Roofs ends, and the command says so while Trees' node runs: that node starts once Roofs ended, and ends once
+    the command told of it."""
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.cli import examples
+
+    ended, runs, told = threading.Event(), tmp_path / "runs", tmp_path / "told"
+    _curios(client, "Trees", ("Load", CODE, f"""import pathlib, time
+pathlib.Path({str(runs)!r}).touch()
+until = time.monotonic() + 60
+while not pathlib.Path({str(told)!r}).exists() and time.monotonic() < until:
+    time.sleep(0.01)
+return 3"""))
+    _curios(client, "Roofs", ("Count", CODE, "return 5"))
+    ask, tell = node_exec.sandbox_request, examples.tell
+
+    def trees_after_roofs(method, path, *, data=None, **more):
+        if path == "/exec" and "return 3" in data:
+            assert ended.wait(60), "Roofs never ended"
+        return ask(method, path, data=data, **more)
+
+    def tell_while_it_runs(row, *how):
+        if row["name"] != "Roofs":
+            return tell(row, *how)
+        ended.set()
+        _comes(runs)
+        tell(row, *how)
+        told.touch()
+
+    monkeypatch.setattr(node_exec, "sandbox_request", trees_after_roofs)
+    monkeypatch.setattr(examples, "tell", tell_while_it_runs)
+
+    assert typed("run") == (0, "Roofs: done in N s\nTrees: done in N s\n2 of 2 dataflows done.\n")
 
 
 def test_what_only_a_browser_runs_is_left_and_counted(client, db, typed, sandbox):  # noqa: F811
