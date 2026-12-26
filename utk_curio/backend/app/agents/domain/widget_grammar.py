@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import math
+from typing import Callable
 
 from utk_curio.backend.app.execution.code_references import (
     CHOICE_KINDS,
@@ -40,8 +41,11 @@ from utk_curio.backend.app.execution.code_references import (
     check_widget_def,
     check_widget_value,
     effective_value,
+    is_picked,
     js_number,
     normalize_widgets,
+    picked_by,
+    picked_choices,
     widget_name_or_type_problem,
     widget_with_default,
 )
@@ -194,10 +198,46 @@ def choice_problem(widget: dict, value: object, where: str) -> str | None:
     )
 
 
-def value_problem(widget: dict, value: object, where: str) -> str | None:
+def picked_problem(widget: dict, where: str, feeds: Callable[[], dict] | None = None) -> str | None:
+    """Why no value given at *where* is *widget*'s: a dataset widget an input
+    picks (``options.pickedBy``) takes its dataset from that input, and a run
+    reads no other value. None for any other widget. *feeds*, for a node on
+    the canvas, gives its ``name`` and, by circle, the node on each of its
+    ``inputs`` (its ``name``, ``id`` and ``widgets``), which the words name as
+    what to change instead."""
+    if widget.get("type") != "dataset" or not is_picked(widget):
+        return None
+    name, by = widget.get("label") or widget["name"], widget["options"]["pickedBy"]
+    if feeds is None:
+        return agent_text.message("widget.picked", where=where, widget=name, by=by)
+    node = feeds()
+    slot, _key = picked_by(widget) or (None, None)
+    source = node["inputs"].get(slot)
+    if source is None:
+        return agent_text.message(
+            "widget.picked-by-no-node", where=where, widget=name, node=node["name"], by=by,
+            choices=", ".join(picked_choices(widget)),
+        )
+    widgets = [f"{w['label']} ({w['name']})" if w.get("label") else w["name"]
+               for w in source["widgets"] if not is_picked(w)]
+    if not widgets:
+        return agent_text.message(
+            "widget.picked-by-a-node", where=where, widget=name, node=node["name"], by=by, source=source["name"],
+            source_id=source["id"],
+        )
+    return agent_text.message(
+        "widget.picked-by-widgets", where=where, widget=name, node=node["name"], by=by, source=source["name"],
+        source_id=source["id"], widgets=", ".join(widgets),
+    )
+
+
+def value_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None = None) -> str | None:
     """Why *value* cannot be *widget*'s value, or None: as the Widgets tab
-    judges a value the user sets, a choice's naming its choices."""
-    problem = _size_problem(value, where) or choice_problem(widget, value, where)
+    judges a value the user sets, a choice's naming its choices, and one an
+    input picks taking none but the empty one, which sets nothing
+    (:func:`picked_problem`, with *feeds*)."""
+    picked = picked_problem(widget, where, feeds) if value != "" else None
+    problem = picked or _size_problem(value, where) or choice_problem(widget, value, where)
     if problem:
         return problem
     message = check_widget_value(widget, value)
@@ -220,6 +260,14 @@ def _declaration_problem(widget: dict, others: list[dict], here: str) -> str | N
             if named:
                 return named
     return f"{here} ({widget['name']!r}): {message}"
+
+
+def _picked_value_problem(written: dict, widget: dict, here: str) -> str | None:
+    """Why *written*, what an agent wrote at *here* of *widget*, gives it a
+    default or a value no run reads (:func:`picked_problem`); None when it
+    gives neither, or an empty one."""
+    given = next((key for key in ("value", "default") if written.get(key)), None)
+    return picked_problem(widget, f"{here}.{given}") if given else None
 
 
 def read_widgets(raw: object, where: str) -> tuple[list[dict], list[str]]:
@@ -248,7 +296,8 @@ def read_widgets(raw: object, where: str) -> tuple[list[dict], list[str]]:
             message = widget_name_or_type_problem(given, kept)
             problem = f"{here} ({given['name']!r}): {message}" if message else None
         else:
-            problem = _declaration_problem(widget_with_default(given), kept, here)
+            problem = (_declaration_problem(widget_with_default(given), kept, here)
+                       or _picked_value_problem(given, given, here))
         if problem:
             problems.append(problem)
             continue
@@ -351,9 +400,10 @@ def template_problems(written: list[dict], declared: list[dict], where: str) -> 
             if message:
                 problems.append(f"{here} ({entry['name']!r}): {message}")
             continue
-        problem = _keeps_problem(entry, template, here) or _declaration_problem(
-            widget_with_default(_merged(template, entry)), [], here,
-        )
+        merged = _merged(template, entry)
+        problem = (_keeps_problem(entry, template, here)
+                   or _declaration_problem(widget_with_default(merged), [], here)
+                   or _picked_value_problem(entry, merged, here))
         if problem:
             problems.append(problem)
     return problems
@@ -431,13 +481,15 @@ def values_over(widgets: list[dict], values: dict) -> list[dict]:
     return with_values(widgets, values) + [{"name": n, "value": v} for n, v in values.items() if n not in names]
 
 
-def parse_values(raw: object, widgets: list[dict], where: str, label: object) -> tuple[dict | None, list[str]]:
+def parse_values(raw: object, widgets: list[dict], where: str, label: object,
+                 feeds: Callable[[], dict] | None = None) -> tuple[dict | None, list[str]]:
     """The new values *raw* (``node.settings.write``'s ``widgets``, a widget's
     name to its value) gives a node on the canvas whose widgets are *widgets*
     (its ``metadata.widgets``, as ``normalize_widgets`` reads them), or an
     error for each name the node has no widget by and each value its widget
     would not take, in the Widgets tab's words (:func:`value_problem`);
-    *label* names the node. Absent changes nothing."""
+    *label* names the node, and *feeds* what is on its inputs
+    (:func:`picked_problem`). Absent changes nothing."""
     if raw is None:
         return None, []
     if not isinstance(raw, dict) or not raw:
@@ -452,7 +504,7 @@ def parse_values(raw: object, widgets: list[dict], where: str, label: object) ->
                 widgets=", ".join(held) or "none",
             ))
             continue
-        problem = value_problem(held[name], value, here)
+        problem = value_problem(held[name], value, here, feeds)
         if problem:
             problems.append(problem)
     return (None, problems) if problems else (dict(raw), [])

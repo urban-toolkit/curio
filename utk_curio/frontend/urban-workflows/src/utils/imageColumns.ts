@@ -16,6 +16,9 @@
  *      `thumbnail` column stands in for `image_url` when both are present.
  *   2. Otherwise sniff every column's values.
  *
+ * That is what a view shows until a column is picked in it: any column either
+ * step finds images in may be, `image_url` too (`everyImageColumn`).
+ *
  * Bare base64 is only honoured in step 1. A column of long hex ids passes any
  * base64 charset test, so sniffing for it would turn ordinary id columns into
  * broken image grids; a caller who really has base64 names the column.
@@ -141,28 +144,43 @@ function columnsOf(rows: readonly FrameRow[]): string[] {
   return Array.from(seen);
 }
 
+/** The recognized names among *columns* that hold images (step 1). */
+const recognizedImageColumns = (rows: readonly FrameRow[], columns: string[]): string[] =>
+  RECOGNIZED_COLUMNS.filter(
+    (name) =>
+      columns.includes(name) &&
+      columnHoldsImages(rows, name, { allowBase64: true, requireExtension: false }),
+  );
+
+/** The columns of *columns* whose values are images, whatever their names (step 2). */
+const sniffedImageColumns = (rows: readonly FrameRow[], columns: string[]): string[] =>
+  columns.filter((name) => columnHoldsImages(rows, name, { allowBase64: false, requireExtension: true }));
+
 /**
- * The image columns of *rows*, in display order. Empty means "render a table",
- * which is exactly what Simple View did before this existed.
+ * Every column of *rows* that holds images, by either step, the recognized
+ * names first: what a person or an agent may pick one of, an `image_url`
+ * beside its `thumbnail` too.
+ */
+export function everyImageColumn(rows: readonly FrameRow[]): string[] {
+  const columns = columnsOf(rows);
+  return Array.from(new Set([...recognizedImageColumns(rows, columns), ...sniffedImageColumns(rows, columns)]));
+}
+
+/**
+ * The image columns of *rows* a view shows until one is picked, in display
+ * order. Empty means "render a table", which is exactly what Simple View did
+ * before this existed.
  */
 export function resolveImageColumns(rows: readonly FrameRow[]): string[] {
   if (!Array.isArray(rows) || rows.length === 0) return [];
   const columns = columnsOf(rows);
 
-  const recognized = RECOGNIZED_COLUMNS.filter(
-    (name) =>
-      columns.includes(name) &&
-      columnHoldsImages(rows, name, { allowBase64: true, requireExtension: false }),
-  );
+  const recognized = recognizedImageColumns(rows, columns);
   // A `thumbnail` is the small view of the row's `image_url`, as a
   // collection's rows carry both: drawing the two would show every file twice
   // and fetch each one at full size.
   if (recognized.includes('thumbnail')) {
     return recognized.filter((name) => name !== 'image_url');
   }
-  if (recognized.length > 0) return recognized;
-
-  return columns.filter((name) =>
-    columnHoldsImages(rows, name, { allowBase64: false, requireExtension: true }),
-  );
+  return recognized.length > 0 ? recognized : sniffedImageColumns(rows, columns);
 }

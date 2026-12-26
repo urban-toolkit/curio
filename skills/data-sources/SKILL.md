@@ -16,7 +16,7 @@ metadata:
 
 A node that reads data resolves its SOURCE before any code is written, in this order:
 
-1. A file path the user typed in this conversation.
+1. A file path the user typed in this conversation, or one a node of the dataflow reads.
 2. A Data Catalog dataset. Copy the row's `loader` line exactly, from catalog.search when the run has it, else as the run's dataflow context lists the dataset: `df = curio_load_data("<id>")`, which the sandbox resolves and reads by the dataset's format. Use `curio_data_path("<id>")` with your own reader only when the file needs one, such as a CSV with another delimiter.
 3. An external source: only a URL the runtime has verified.
    - When `sourceGrounding.confirmedSource` is present, that IS the user's confirmed selection for this node: build from exactly those rows (a catalog row through `curio_data_path("<datasetId>")`, a collection's or an endpoint's through `curio_load_collection("<datasetId>")`, an external row from its exact url) and nothing else. A row a person downloads (`"access": "manual-download"`) or Curio downloads (`"acquirable": true`) gets no fetch code: the node reads it once it is a Data Catalog dataset.

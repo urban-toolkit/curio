@@ -655,6 +655,27 @@ def test_a_later_turn_reads_each_trys_checks_as_the_call_gave_them(client, peopl
     assert [body for _params, body, _account in sandbox.checked] == [{"checks": checks["after"]}] * 2
 
 
+def test_a_trys_row_count_written_as_text_is_the_number_it_spells(client, people, sandbox):
+    """The call the skill evaluation of 12-26 made four times in a row: the
+    schema asks for a check's bounds as JSON text, and the model wrote
+    ``"min": "1"``."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    loop_ctx = {"asker": people.bob, "target": None, "attachment_id": "evaluator-1"}
+
+    status, text = dataflow_tries.run(people.alice_key, pid, loop_ctx, {
+        "nodeIds": ["after"], "checks": {"after": [{"check": "rows", "max": "10", "min": "1"}]}})
+
+    assert status == "ok", text
+    after = _by_node(json.loads(text))["after"]
+    assert [found["check"] for found in after["checks"]] == [_message("node-check.said-rows-between", min="1", max="10")]
+    rows = [{"check": "rows", "max": 10, "min": 1}]
+    assert [body for _params, body, _account in sandbox.checked] == [{"checks": rows}]
+    assert loop_ctx[dataflow_tries.KEPT][0]["checks"] == {"after": rows}
+
+
 def test_checks_a_try_cannot_run_are_refused_and_nothing_runs(client, people, sandbox):
     """Checks of a node the try does not name, a check off node.check's
     list, and checks given as no map of nodes are refused, saying what to

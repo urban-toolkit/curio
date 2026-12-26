@@ -16,7 +16,9 @@ loads its own data is never pinned (``dashboard_payload.tile_loads_its_own_data`
 read on the node as it stands), since the page would be refused.
 
 The change lands at once, as the agent's change (``changes.land``), held on
-its nodes in the dataflow's room as a node's settings are, in one write. Its
+its nodes in the dataflow's room as a node's settings are, in one write on the
+dataflow as it is then: only what it changes is written, so a side of a tile
+someone else set while it waited for them stays theirs. Its
 Undo puts back each tile's pin, place and size as they were before it, a field
 the node did not hold taken out again, while each tile still holds what the
 change wrote.
@@ -40,6 +42,8 @@ TOOL = "dashboard.write"
 PARAMS = ("pin", "unpin", "place")
 #: A tile's place and size as the call names them, and the node's field of each.
 PLACE = (("x", "dashboardX"), ("y", "dashboardY"), ("width", "dashboardWidth"), ("height", "dashboardHeight"))
+#: The two pairs of those fields, a place and a size, each held whole.
+PAIRS = (("dashboardX", "dashboardY"), ("dashboardWidth", "dashboardHeight"))
 #: The node's field that pins it.
 PINNED = "dashboardPinned"
 
@@ -136,9 +140,11 @@ def _tiles(nodes: dict, pin: list, unpin: list, places: dict) -> list[dict]:
     return tiles
 
 
-def _lines(tiles: list[dict], names: dict) -> list[str]:
+def _lines(tiles: list[dict], names: dict, nodes: dict) -> list[str]:
     """The card's lines: the nodes pinned, those unpinned, and each tile's
-    place and size, by the nodes' names."""
+    place and size as the change leaves them, by the nodes' names. A change
+    holds only what it changes: the other side of a pair is the one its node,
+    in *nodes* by id, holds."""
     def named(ids: list) -> str:
         return plan_scenarios._and([names.get(node_id) or node_id for node_id in ids])
 
@@ -147,8 +153,10 @@ def _lines(tiles: list[dict], names: dict) -> list[str]:
     lines = ([f"Pinned {named(pinned)}."] if pinned else []) + ([f"Unpinned {named(unpinned)}."] if unpinned else [])
     for tile in tiles:
         after = tile["after"]
-        at = f"at {after['dashboardX']:g}, {after['dashboardY']:g}" if "dashboardX" in after else ""
-        size = f"{after['dashboardWidth']:g} × {after['dashboardHeight']:g}" if "dashboardWidth" in after else ""
+        held = {**nodes[tile["id"]], **after}
+        at = f"at {held['dashboardX']:g}, {held['dashboardY']:g}" if {"dashboardX", "dashboardY"} & set(after) else ""
+        size = (f"{held['dashboardWidth']:g} × {held['dashboardHeight']:g}"
+                if {"dashboardWidth", "dashboardHeight"} & set(after) else "")
         if at or size:
             name = names.get(tile["id"]) or tile["id"]
             lines.append(f"Placed {name} {at}, {size}." if at and size else f"Placed {name} {at}." if at
@@ -213,37 +221,49 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     templates = template_labels(user_key, project_id)
     names = {tile["id"]: labels.node_label(nodes[tile["id"]], templates=templates) for tile in tiles}
     summary = "Changed the dashboard"
-    part = {"tool": TOOL, "summary": summary, "preview": "\n".join(_lines(tiles, names))}
+    part = {"tool": TOOL, "summary": summary, "preview": "\n".join(_lines(tiles, names, nodes))}
     landing = {"tool": TOOL, "tiles": tiles, "names": names, "summary": summary}
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
 
 
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """``dashboard.write``, landed: each tile's pin, place and size written
-    into its node of *spec*, the dataflow the mint read, as the agent's
-    change, in one write, with a point of the history of its own. A node
-    removed after the mint read it takes nothing (``dataflow_docs.write``'s
-    ``standing``); when every node went, nothing lands, the change is not
-    kept, and the model is told."""
+    """``dashboard.write``, landed: what the change gives each tile, its pin,
+    place and size, written into its node of the dataflow as it is now, as
+    the agent's change, in one write, with a point of the history of its own.
+    What the change leaves as the mint read it (*spec*) is not written, so a
+    side someone else set since stays theirs, and the card says the place and
+    size the tile has then. A node removed after the mint read it takes
+    nothing (``dataflow_docs.write``'s ``standing``, for one that goes after
+    this read); when every node went, nothing lands, the change is not kept,
+    and the model is told."""
+    fresh = dataflow_docs.live(user_key, project_id)
+    if fresh is None:
+        return "refused", agent_text.message("mint.no-saved-spec"), None
     attachment_id = loop_ctx.get("attachment_id")
-    tiles = []
+    tiles, nodes = [], {}
     for tile in proposal["tiles"]:
-        node = agents_changes._node(spec, tile["id"])
-        before = {field: node[field] for field in tile["after"] if field in node}
-        node.update(tile["after"])
-        tiles.append({"id": tile["id"], "before": before, "after": dict(tile["after"])})
+        node = agents_changes._node(fresh, tile["id"])
+        if node is None:
+            continue
+        nodes[tile["id"]] = node
+        after = _whole_pairs(tile["after"], node, agents_changes._node(spec, tile["id"]))
+        before = {field: node[field] for field in after if field in node}
+        node.update(after)
+        tiles.append({"id": tile["id"], "before": before, "after": after})
+    if not tiles:
+        return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(proposal["tiles"][0]["id"])), None
     change = agents_changes.new_change(TOOL, proposal["summary"], tiles=tiles)
-    put_back = agents_changes.keep(spec, attachment_id, change)
+    put_back = agents_changes.keep(fresh, attachment_id, change)
 
     def removed_meanwhile(refused: tuple) -> None:
         # A node went after the read: its tile is not the change's.
         change["tiles"] = [tile for tile in change["tiles"] if tile["id"] not in refused]
         if change["tiles"]:
-            agents_changes.keep(spec, attachment_id, change)
+            agents_changes.keep(fresh, attachment_id, change)
         else:
             put_back()
 
-    written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
+    written = dataflow_docs.write(user_key, project_id, fresh, agents_changes.actor(user_key, fresh, loop_ctx, "apply"),
                                   point={"kind": history.AGENT, "what": ""}, on_refused=removed_meanwhile,
                                   standing=tuple(tile["id"] for tile in tiles))
     if not change["tiles"]:
@@ -251,9 +271,22 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     agents_changes.landed(loop_ctx, change, {
         "kind": "dashboard-pins-applied", "tiles": [{"id": tile["id"], **tile["after"]} for tile in change["tiles"]],
     })
-    lines = _lines(change["tiles"], proposal.get("names") or {})
+    lines = _lines(change["tiles"], proposal.get("names") or {}, nodes)
     return (agents_changes.LANDED, agent_text.message("change.dashboard-written", tiles=" ".join(lines)),
-            agents_changes.card(part, change, lines))
+            agents_changes.card({**part, "preview": "\n".join(lines)}, change, lines))
+
+
+def _whole_pairs(after: dict, node: dict, read: dict) -> dict:
+    """What a change writes on *node*, a tile as it is now: *after*, the
+    fields the mint found it changes on *read*, the tile it read, and, where
+    the tile holds no more the other side of a place or a size *after* gives
+    one side of, that side too, as the call gave it and *read* held it: a
+    tile holds a pair whole or not at all."""
+    whole = dict(after)
+    for pair in PAIRS:
+        if set(pair) & set(after):
+            whole.update({field: read[field] for field in pair if field not in after and field not in node})
+    return whole
 
 
 def undo(user_key: str, project_id: str, attachment_id: str, change: dict, by: dict, label: str) -> list[dict]:

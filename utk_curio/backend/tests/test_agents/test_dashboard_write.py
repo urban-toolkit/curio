@@ -225,6 +225,140 @@ def test_the_owner_places_and_sizes_tiles_and_her_undo_puts_each_back(client, fl
     assert _tile_fields(live["parks"]) == {"dashboardPinned": True, **PARKS_PLACE}
 
 
+#: One side of the parks' tile changed, its pair given whole as dashboard.read
+#: gives it: what the call gives, the card's line, and the one field it writes.
+ONE_SIDE = {
+    "width": ({"width": 600, "height": 200}, "Sized Parks 600 × 200.", {"dashboardWidth": 600}),
+    "height": ({"width": 300, "height": 500}, "Sized Parks 300 × 500.", {"dashboardHeight": 500}),
+    "x": ({"x": 700, "y": 20}, "Placed Parks at 700, 20.", {"dashboardX": 700}),
+    "y": ({"x": 10, "y": 400}, "Placed Parks at 10, 400.", {"dashboardY": 400}),
+}
+
+
+@pytest.mark.parametrize("side", list(ONE_SIDE))
+def test_a_tile_changed_on_one_side_lands_says_its_place_or_size_and_is_undone(client, flow, script, side):
+    given, line, changed = ONE_SIDE[side]
+
+    body = _ask(client, flow, flow.token, script, {"place": [{"node": "parks", **given}]}, message="Move the parks.")
+
+    assert [card["lines"] for card in _cards(body)] == [[line]], _said(script)
+    assert line in _said(script)
+    assert _tile_fields(_live(flow)["parks"]) == {"dashboardPinned": True, **PARKS_PLACE, **changed}
+    assert [entry["canvas"] for entry in body["changes"]] == [
+        {"kind": "dashboard-pins-applied", "tiles": [{"id": "parks", **changed}]},
+    ]
+
+    undone = _undo(client, flow, flow.token, _cards(body)[0]["changeId"])
+
+    assert undone.status_code == 200, undone.get_data(as_text=True)
+    assert undone.get_json()["canvas"] == [
+        {"kind": "dashboard-pins-applied", "tiles": [{"id": "parks", **{side_: PARKS_PLACE[side_] for side_ in changed}}]},
+    ]
+    assert _tile_fields(_live(flow)["parks"]) == {"dashboardPinned": True, **PARKS_PLACE}
+
+
+def test_one_tile_made_twice_as_wide_and_another_put_under_it_land_in_one_call(client, flow, script):
+    """The call the skill evaluation of 12-26 made: the chart's width alone
+    changes, and of the tile put under it, x alone."""
+    _ask(client, flow, flow.token, script, {"pin": ["chart"], "place": [
+        {"node": "chart", "x": 320, "y": 0, "width": 590, "height": 350},
+        {"node": "parks", "x": 0, "y": 370, "width": 600, "height": 420},
+    ]})
+    # The model's replies are handed out by how many calls it took.
+    script.calls.clear()
+
+    body = _ask(client, flow, flow.token, script, {"place": [
+        {"node": "chart", "x": 320, "y": 0, "width": 1180, "height": 350},
+        {"node": "parks", "x": 320, "y": 370, "width": 600, "height": 420},
+    ]}, message="Make the chart tile twice as wide and put the map under it.")
+
+    assert [card["lines"] for card in _cards(body)] == [
+        ["Sized Building heights 1180 × 350.", "Placed Parks at 320, 370."],
+    ], _said(script)
+    live = _live(flow)
+    assert _tile_fields(live["chart"]) == {
+        "dashboardPinned": True, "dashboardX": 320, "dashboardY": 0, "dashboardWidth": 1180, "dashboardHeight": 350,
+    }
+    assert _tile_fields(live["parks"]) == {
+        "dashboardPinned": True, "dashboardX": 320, "dashboardY": 370, "dashboardWidth": 600, "dashboardHeight": 420,
+    }
+
+
+def _while_it_waits(flow, monkeypatch, change) -> None:
+    """Have a person change the dataflow, by *change* of its nodes by id,
+    while the agent's change waits for whoever is on its nodes to leave them."""
+    from utk_curio.backend.app.agents.application.proposals import changes
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    wait = changes.wait_for_people
+
+    def waited(*args, **kwargs):
+        spec = dataflow_docs.live(flow.key, flow.pid)
+        nodes = {node["id"]: node for node in spec["dataflow"]["nodes"]}
+        change(nodes)
+        spec["dataflow"]["nodes"] = list(nodes.values())
+        spec["dataflow"]["edges"] = [edge for edge in spec["dataflow"]["edges"] if edge["target"] in nodes]
+        dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+        return wait(*args, **kwargs)
+
+    monkeypatch.setattr(changes, "wait_for_people", waited)
+
+
+def test_a_side_someone_set_while_the_change_waited_stays_theirs(client, flow, script, monkeypatch):
+    _while_it_waits(flow, monkeypatch, lambda nodes: nodes["parks"].update(dashboardHeight=450))
+
+    body = _ask(client, flow, flow.token, script, {"place": [{"node": "parks", "width": 600, "height": 200}]},
+                message="Make the parks wider.")
+
+    assert _tile_fields(_live(flow)["parks"]) == {
+        "dashboardPinned": True, **PARKS_PLACE, "dashboardWidth": 600, "dashboardHeight": 450}
+    assert [card["lines"] for card in _cards(body)] == [["Sized Parks 600 × 450."]], _said(script)
+
+    undone = _undo(client, flow, flow.token, _cards(body)[0]["changeId"])
+
+    assert undone.status_code == 200, undone.get_data(as_text=True)
+    assert _tile_fields(_live(flow)["parks"]) == {"dashboardPinned": True, **PARKS_PLACE, "dashboardHeight": 450}
+
+
+def test_a_size_someone_took_off_meanwhile_comes_whole_and_goes_whole(client, flow, script, monkeypatch):
+    """A tile holds a place, or a size, whole or not at all."""
+    placed = {"dashboardPinned": True, "dashboardX": 10, "dashboardY": 20}
+
+    def automatic(nodes):
+        for field in ("dashboardWidth", "dashboardHeight"):
+            del nodes["parks"][field]
+
+    _while_it_waits(flow, monkeypatch, automatic)
+
+    body = _ask(client, flow, flow.token, script, {"place": [{"node": "parks", "width": 600, "height": 200}]},
+                message="Make the parks wider.")
+
+    assert _tile_fields(_live(flow)["parks"]) == {**placed, "dashboardWidth": 600, "dashboardHeight": 200}
+    assert [card["lines"] for card in _cards(body)] == [["Sized Parks 600 × 200."]], _said(script)
+
+    undone = _undo(client, flow, flow.token, _cards(body)[0]["changeId"])
+
+    assert undone.status_code == 200, undone.get_data(as_text=True)
+    assert _tile_fields(_live(flow)["parks"]) == placed
+
+
+@pytest.mark.parametrize("also", [True, False], ids=["one-of-two", "the-only-one"])
+def test_a_node_removed_while_the_change_waited_takes_nothing(client, flow, script, monkeypatch, also):
+    _while_it_waits(flow, monkeypatch, lambda nodes: nodes.pop("chart"))
+
+    body = _ask(client, flow, flow.token, script, {
+        "pin": ["chart"], **({"place": [{"node": "parks", "x": 700, "y": 20}]} if also else {})})
+
+    live = _live(flow)
+    assert "chart" not in live
+    if also:
+        assert [card["lines"] for card in _cards(body)] == [["Placed Parks at 700, 20."]], _said(script)
+        assert _tile_fields(live["parks"]) == {"dashboardPinned": True, **PARKS_PLACE, "dashboardX": 700}
+    else:
+        assert _cards(body) == []
+        assert "node 'chart' was removed while you worked, so nothing changed" in _said(script)
+
+
 def test_a_node_whose_spec_loads_its_own_data_is_never_pinned(client, flow, script):
     from utk_curio.backend.app.agents.domain import agent_text
 

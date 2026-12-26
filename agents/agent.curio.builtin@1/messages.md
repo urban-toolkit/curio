@@ -1165,6 +1165,22 @@ values must map a node of the scenario, by its id, to its widget values: {"<node
 
 {where}.pickedBy must be a text naming an input circle, such as input_0, or a key of the dict on it, such as input_0.camera
 
+## widget.picked
+
+{where}: {widget} is picked by {by}, and a run reads no other value: leave this one out, and set what the node on that input returns
+
+## widget.picked-by-widgets
+
+{where}: {widget} of {node} is picked by {by}, from {source}: change {widgets} there instead (node {source_id})
+
+## widget.picked-by-a-node
+
+{where}: {widget} of {node} is picked by {by}, from {source}: change what that node returns instead (node {source_id})
+
+## widget.picked-by-no-node
+
+{where}: {widget} of {node} is picked by {by}, and no node is connected to that input: connect one that returns one of its choices there: {choices}
+
 ## widget.display-choice
 
 {where}.display must be one of {choice_displays}
@@ -1409,6 +1425,10 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads the Data Catalog dataset {dataset}, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using another one
 
+## grounding.unrequested-file
+
+{read_at}: a file the dataflow's nodes read, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using this file in its place
+
 ## grounding.picks-left-out
 
 this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it, each by its id
@@ -1436,6 +1456,18 @@ this code does not load {left}, which the user picked for this loader; load ever
 ## grounding.local-file-unseen
 
 {where}: a local file Curio cannot see; the user gave no such path and no Data Catalog dataset resolves to it
+
+## grounding.local-file-no-node-reads
+
+{where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it by its whole path and no Data Catalog dataset resolves to it
+
+## grounding.local-file-missing
+
+{where}: a run of this code found no file there, though the dataflow names this path; the user gave no such path and no Data Catalog dataset resolves to it
+
+## grounding.file-not-tied-to-the-loader
+
+{where}: a file the dataflow's nodes read, which nobody gave this loader as its source; load the source the user picked for this loader or the dataset it names, or say in one line which source this loader needs
 
 ## grounding.url-unverified-no-probe
 
@@ -1541,6 +1573,10 @@ source grounding refused: {count} ungrounded source{s}:
 
 a path the user typed in this conversation
 
+## grounding.allowed-dataflow-path
+
+a path a node of the dataflow reads, written the same way
+
 ## grounding.allowed-user-values
 
 values the user typed in this conversation, as typed, added to the values the node holds
@@ -1591,7 +1627,7 @@ a saved connection key by name: {use_lines}
 
 ## grounding.source-rule
 
-Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
+Load catalog datasets ONLY by their id, written as a string in {dataset_calls} (a collection's in {collection_calls}), as each row's `use` line does: the sandbox resolves it. Open ONLY the local paths the user typed (userPaths) and those the dataflow's nodes read (dataflowPaths), and fetch ONLY these URLs (verifiedUrls). Never invent a filename, never assume a file exists, never write a URL from memory: the runtime refuses ungrounded content. If none of these fits the intent, return a one-line explanation of what source is missing instead of code.{keyed_host}{synthetic}{typed_values}
 
 ## grounding.source-rule-keyed-host
 
@@ -1956,6 +1992,38 @@ the model's server stopped sending: nothing came for {seconds} s after the last 
 ## turn.server-sent-nothing
 
 the model's server stopped sending: nothing came for {seconds} s after it was asked, so Curio stopped waiting for its reply
+
+## turn.server-unreachable
+
+the model's server could not be reached, or dropped the request; try again in a moment, or pick another model
+
+## turn.server-too-slow
+
+the model's server took too long to answer; try again in a moment, or pick another model
+
+## turn.server-busy
+
+the model's server is busy (HTTP 429); try again in a moment, or pick another model
+
+## turn.server-failed
+
+the model's server failed (HTTP {status}); try again in a moment, or pick another model
+
+## turn.server-refused
+
+the model's server refused the request (HTTP {status}); pick another model, or tell whoever runs this Curio
+
+## turn.too-long-for-the-model
+
+this is longer than the model can read at once; start a new chat, or pick another model
+
+## turn.answer-unreadable
+
+the model's server sent an answer Curio could not read; try again, or pick another model
+
+## turn.not-finished
+
+Curio could not finish this ({kind}); ask again, or tell whoever runs this Curio
 
 ## call.ended
 
