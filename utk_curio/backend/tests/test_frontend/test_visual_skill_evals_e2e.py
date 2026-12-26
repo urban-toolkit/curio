@@ -458,15 +458,15 @@ def test_a_tab_that_hangs_is_given_up_with_its_browser_and_the_next_opens_in_ano
     def opened(dataflow: str) -> str:
         return tab.open(dataflow, "token", {"n": "Its node"}, ["n"])["n"]["output"]["code"]
 
-    for limit, seconds in (("LAUNCHES_S", 15), ("OPENS_S", 5), ("ENDS_S", 5)):
-        monkeypatch.setattr(skill_eval_tab, limit, seconds)
     others, waiting = set(psutil.Process().children()), threads()
     tab = skill_eval_tab.Tab(pages, "")
     try:
         assert opened("opens") == "success"
         (driver,) = set(psutil.Process().children()) - others
         started = [driver, *driver.children(recursive=True)]
-        with pytest.raises(skill_eval_tab.Fault, match="the tab did not answer in "):
+        with pytest.raises(skill_eval_tab.Fault, match="the tab did not answer in "), monkeypatch.context() as soon:
+            for limit in ("LAUNCHES_S", "OPENS_S", "ENDS_S"):
+                soon.setattr(skill_eval_tab, limit, 5)
             if hangs == "the page":
                 opened("hangs")
             else:
