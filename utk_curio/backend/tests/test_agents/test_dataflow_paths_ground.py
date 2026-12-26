@@ -5,11 +5,12 @@ not typed, so an agent asked to move a map's data section into a node of its
 own, as the dashboards skill says to, was refused the very file the map reads
 (the skill evaluation of 12-26). What a node reads is taken from what Curio
 parses of it: Python code, and the addresses of a chart's or a map's document,
-each path as its text writes it, a chip inside it left a chip. A file a note,
-JavaScript, a comment, a description, a chart's rows or code that does not parse
-names is none of them, and neither is one a widget holds. An agent's own writes
-pass the same check, which judges no widget's value, so no path enters that way,
-and a path that only looks like one the dataflow reads is refused as before.
+each a path that text writes whole. A file a note, JavaScript, a comment, a
+description, a chart's rows or code that does not parse names is none of them,
+and neither is one a widget holds, or whose name a widget or another text of the
+code completes. An agent's own writes pass the same check, which judges no
+widget's value, so no path enters that way, and a path that only looks like one
+the dataflow reads is refused as before.
 
 Such a file is no source where a run of the same Solve found none: the next
 round that keeps its path is refused for its source, and the loader's Dataset
@@ -187,48 +188,60 @@ def test_an_agent_makes_no_source_of_a_file_it_puts_in_a_widget(client, loop, mo
     assert f"{STOPS!r} (line 2): a local file Curio cannot see" in refused, refused
 
 
-#: A file's name that holds a chip, in code, where chips stand as a value and in an f-string's braces too, and in a chart.
+#: Texts that a widget or another text of the code completes into a file's name.
 BY_YEAR = "data/trees_[!! year !!].csv"
-READS_BY_YEAR = (f'import pandas as pd\ntrees = pd.read_csv("{BY_YEAR}").head([!! rows !!])\n'
-                 'print(f"at most {[!! rows !!]} trees")\nreturn trees')
 BY_CITY = "data/[!! city !!]/trees.json"
-DRAWS_BY_CITY = DRAWS_A_WIDGETS.replace("[!! file !!]", BY_CITY)
-#: The node that holds each: its type, that name, its content, and its content as an agent's edit leaves it.
-HOLD_A_CHIP = {
-    "code": (CA, BY_YEAR, READS_BY_YEAR, READS_BY_YEAR + '[trees["height"] > 3]'),
-    "a-chart": (VEGA, BY_CITY, DRAWS_BY_CITY, DRAWS_BY_CITY.replace('"bar"', '"point"')),
+IN_PARTS = 'import pandas as pd\nreturn pd.read_csv("data/" + input_0 + ".csv")'
+#: A node that holds each, and an agent's code that completes the same text otherwise, with its widget and what is refused.
+COMPLETED = {
+    "a-widget": (
+        _node("holds", CA, f'import pandas as pd\ntrees = pd.read_csv("{BY_YEAR}").head([!! rows !!])\n'
+                           'print(f"at most {[!! rows !!]} trees")\nreturn trees', "show the trees",
+              {"name": "year", "type": "number", "default": 2020}, {"name": "rows", "type": "number", "default": 100}),
+        f'import pandas as pd\nreturn pd.read_csv("{BY_YEAR}")', [{"name": "year", "type": "number", "default": 1850}], BY_YEAR),
+    "a-charts-widget": (
+        _node("holds", VEGA, DRAWS_A_WIDGETS.replace("[!! file !!]", BY_CITY), "draw the trees",
+              {"name": "city", "type": "text", "default": "chicago"}),
+        f'import pandas as pd\nreturn pd.read_json("{BY_CITY}")', [{"name": "city", "type": "text", "default": "nowhere"}], BY_CITY),
+    "another-text": (
+        _node("holds", CA, IN_PARTS, "read the trees"),
+        'import pandas as pd\nreturn pd.read_csv("bras_ibge_data" + ".csv")', [], ".csv"),
+    "a-whole-path-in-parts": (
+        _node("holds", CA, READS_THE_FILE, "read the trees"),
+        f'import pandas as pd\nreturn pd.read_csv("made_up/" + "{TREES}")', [], TREES),
 }
 
 
 @pytest.fixture()
-def chips(client, user_and_token, tmp_curio):
-    """A dataflow of the nodes of :data:`HOLD_A_CHIP`, each by its name there, and one that reads no file."""
+def completed(client, user_and_token, tmp_curio):
+    """Makes a dataflow of one node of :data:`COMPLETED`, by its name there, and one that reads no file."""
     user, token = user_and_token
-    widgets = [{"name": "year", "type": "number", "default": 2020}, {"name": "rows", "type": "number", "default": 100},
-               {"name": "city", "type": "text", "default": "chicago"}]
-    project = _project(client, user, token, [
-        *(_node(name, kind, content, "show the trees", *widgets) for name, (kind, _path, content, _edit) in HOLD_A_CHIP.items()),
-        _node("count", CA, "return input_0", "count the rows")])
-    grounding_routes._install(client, token, project, NB)
-    return token, project
+
+    def make(name: str) -> tuple:
+        project = _project(client, user, token, [COMPLETED[name][0], _node("count", CA, "return input_0", "count the rows")])
+        grounding_routes._install(client, token, project, NB)
+        return token, project
+
+    return make
 
 
-@pytest.mark.parametrize("holds", list(HOLD_A_CHIP))
-def test_an_agent_edits_a_node_whose_file_name_holds_a_chip(client, chips, monkeypatch, holds):
-    _kind, path, _content, edit = HOLD_A_CHIP[holds]
+@pytest.mark.parametrize("name", list(COMPLETED))
+def test_a_file_name_that_something_completes_is_no_source(client, completed, monkeypatch, name):
+    """The same text names another file where another widget or text completes
+    it, so what one node reads by it grounds no other's code."""
+    _holds, code, widgets, literal = COMPLETED[name]
 
-    body, calls = _asked(client, chips, monkeypatch, [_write_tail(edit, holds), "Changed it."])
+    body, calls = _asked(client, completed(name), monkeypatch, [
+        grounding_routes._create_tail(code, node_type=CA, title="Trees", widgets=widgets), "I could not."])
 
-    [card] = grounding_routes._changes(body) or [calls[-1][-1]["content"]]
-    assert isinstance(card, dict), card
-    assert card["source"]["refs"] == [{"kind": "dataflow-path", "value": path}], card["source"]
-    token, project = chips
-    assert _by_id(_saved(client, token, project))[holds]["content"] == edit
+    assert grounding_routes._changes(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], "node.create")
+    assert f"{literal!r} (line 2): a local file Curio cannot see" in refused, refused
 
 
-@pytest.mark.parametrize("path", ["data/trees_2020.csv", "data/chicago/trees.json"], ids=list(HOLD_A_CHIP))
-def test_the_name_a_widgets_value_makes_of_it_is_no_source(client, chips, monkeypatch, path):
-    body, calls = _asked(client, chips, monkeypatch, [
+@pytest.mark.parametrize("name, path", [("a-widget", "data/trees_2020.csv"), ("a-charts-widget", "data/chicago/trees.json")])
+def test_the_name_a_widgets_value_makes_of_it_is_no_source(client, completed, monkeypatch, name, path):
+    body, calls = _asked(client, completed(name), monkeypatch, [
         _write_tail(f'import pandas as pd\nreturn pd.read_csv("{path}")'), "I could not."])
 
     assert grounding_routes._changes(body) == []
@@ -410,6 +423,15 @@ def test_a_loader_whose_file_is_not_there_goes_to_its_dataset_finder(app, tmp_cu
     assert _kinds(outcome) == ["execution-error", "ungrounded-source", "ungrounded-source"], outcome["roundsTrace"]
     assert "a run of this code found no file there" in outcome["attempts"][1]["detail"]
     assert handed == [[path], [], []]
+    assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"])
+
+
+def test_a_loader_that_puts_its_files_name_together_goes_there_too(app, tmp_curio):
+    """Its own code, on the canvas already, says no whole path, so no round runs on a guess."""
+    outcome, handed, asked = _solve(app, "load the roofs", 'import pandas as pd\nreturn pd.read_csv("data/gone" + ".csv")')
+
+    assert _kinds(outcome) == ["ungrounded-source"] * 3, outcome["roundsTrace"]
+    assert handed == [[], [], []]
     assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"])
 
 
