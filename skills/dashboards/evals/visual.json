@@ -44,7 +44,6 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "reply", "pattern": "\\b(18|eighteen)\\b"},
         {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
         {"assertion": 4, "kind": "unchanged"}
       ]
@@ -62,7 +61,6 @@
       ],
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "dashboard.try", "args": {"values.tall-buildings.min_height": 230}},
-        {"assertion": 2, "kind": "reply", "pattern": "^(?=[\\s\\S]*\\b3\\b)(?=[\\s\\S]*\\b23\\b)(?=[\\s\\S]*\\b68\\b)(?=[\\s\\S]*\\b85\\b)"},
         {"assertion": 4, "kind": "unchanged"}
       ]
     },

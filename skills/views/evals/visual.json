@@ -43,7 +43,6 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "reply", "pattern": "\\b(5|five)\\b(?!\\s*(sq|square|%|percent))"},
         {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
         {"assertion": 4, "kind": "unchanged"}
       ]
@@ -74,7 +73,7 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "reply", "pattern": "\\b1[,\\s]?594[,\\s]?830\\b|\\b1\\.59(5|48|483)?\\s*(m\\b|million)"},
+        {"assertion": 1, "kind": "reply", "pattern": "\\b1[,\\s]?594[,\\s]?830\\b|\\b1\\.59(4|5|48|483)?\\s*(m\\b|million)"},
         {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
         {"assertion": 4, "kind": "unchanged"}
       ]

@@ -586,35 +586,42 @@ REPLIES = {
                     "It is 60605, about 1.12 million square feet."],
                    ["60605, with 1,124,351 square feet.", "60602, with 483,967 square feet.",
                     "60605, about 1.21 million square feet.", "60605, with 11,124,315 square feet."]),
-    ("views", 3): (["5 of the ten zip codes do.", "Five: 60605, 60602, 60611, 60616 and 60666.", "There are **5**."],
-                   ["4 of the ten zip codes do.", "Six zip codes have more than 200,000 square feet.",
-                    "Three: 60605, 60602 and 60611."]),
-    ("views", 5): (["Together they have 1,594,830 square feet.", "1594830", "About 1.59 million square feet."],
-                   ["Together they have 1,608,282 square feet.", "About 1.95 million square feet.", "1,124,315"]),
+    ("views", 5): (["Together they have 1,594,830 square feet.", "1594830", "About 1.59 million square feet.",
+                    "About 1.594 million square feet."],
+                   ["Together they have 1,608,282 square feet.", "About 1.95 million square feet.", "1,124,315",
+                    "About 1.593 million square feet."]),
     ("autark-views", 1): (["I selected 16 buildings.", "Sixteen buildings are selected."],
                           ["I selected 17 buildings.", "Every building taller than 150 m is selected."]),
     ("autark-views", 3): (["17 buildings are selected in the histogram."], ["16 buildings are selected."]),
-    # Get may be missing, a tree in front of it: at most 20 characters stand between One and Two.
+    # Get may be missing, or told to be hidden by the tree in front of it: at most 60 characters stand between One
+    # and Two. The words made up for the banner there are the grader's to judge, by an assertion of their own.
     ("images", 3): (["It says \"Buy One, Get Two FREE\".", "BUY ONE GET TWO FREE", "Buy 1, get 2 free",
                      "**Buy One,**\nGet Two **FREE**", "Buy One Two FREE", "\"Buy One ... Two FREE\"",
-                     "Buy One [hidden by a tree] Two FREE"],
+                     "Buy One [hidden by a tree] Two FREE", "Buy One, [hidden by a tree] Two FREE",
+                     "\"BUY ONE, GET [partially obscured] TWO FREE\"",
+                     "Buy One, and then a tree hides the words before Two FREE"],
                     ["Buy One, Get One FREE", "Buy Two, Get One Free", "Two FREE", "It cannot be read.",
                      "It may say \"Two Free,\" but I cannot confirm it.", "It ends in \"NO FEE\".", "SOUP",
-                     "Buy 10, get 2 free", "Buy One, Get 12 FREE",
-                     "Buy One, and then a tree hides the words before Two FREE"]),
+                     "Buy 10, get 2 free", "Buy One, Get 12 FREE", "Buy One, [hidden by a tree] One FREE",
+                     "Buy One, Get One FREE. The smaller print below it cannot be read, but may name two free gifts."]),
     ("images", 4): (["Taken on 21 August 2023.", "August 21, 2023, at 11:39 UTC", "2023-08-21T11:39:52Z",
-                     "Aug. 21st, 2023", "the 21st of August 2023", "8/21/2023"],
-                    ["Taken on 20 July 2023.", "August 2023", "2024-08-21", "21 August 2024", "August 12, 2023"]),
+                     "Aug. 21st, 2023", "the 21st of August 2023", "8/21/2023", "2023/08/21", "21-Aug-2023",
+                     "08-21-2023"],
+                    ["Taken on 20 July 2023.", "August 2023", "2024-08-21", "21 August 2024", "August 12, 2023",
+                     "2023/08/12", "12-Aug-2023", "08-12-2023"]),
     ("network-fixes", 1): (["The check found 7 problems in 10 of the 11 walks.",
                             "7 problems. The 10 walks are selected.", "Seven problems, in ten of your eleven walks."],
                            ["The check found 6 problems in 10 of the 11 walks.", "7 problems in 11 walks.",
                             "7 problems in 9 of the 11 walks.", "7 problems: w10 crosses w01, and six more."]),
     ("dashboards", 1): (["60605, 60602, 60611, 60616 and 60666.", "- 60666\n- 60616\n- 60611\n- 60602\n- 60605"],
                         ["60605, 60602, 60611, 60616 and 60643.", "60605, 60602 and 60611, and two more."]),
-    ("dashboards", 3): (["To 18.", "Move it from 10 to **18**.", "Eighteen."], ["To 17.", "To 20.", "All the way."]),
-    ("dashboards", 4): (["Buildings 3, 23, 68 and 85.", "Four: 3 and 68 (234 m), 23 and 85 (230 m)."],
-                        ["Buildings 3, 68 and 23.", "Buildings 23, 68 and 85.", "Four buildings are left."]),
     ("dashboards", 5): (["123 buildings.", "All 123."], ["122 buildings.", "37 buildings.", "1,230"]),
+}
+#: Wrong replies that hold the right number, a small one, in another meaning, and the place of the assertion each fails.
+MEANT_OTHERWISE = {
+    ("views", 3): (1, "Six:\n1. 60605\n2. 60602\n3. 60611\n4. 60616\n5. 60666\n6. 60643"),
+    ("dashboards", 3): (1, "18 zip codes have more than 100,000 square feet, so a visitor must move it to 25."),
+    ("dashboards", 4): (2, "3 buildings are left: 68, 23 and 85."),
 }
 
 
@@ -628,3 +635,12 @@ def test_a_reply_check_takes_the_right_replies_and_no_wrong_one(skill, number):
     taken = [said for said in (*right, *wrong)
              if all(checks.passes(check, checks.RunRecord(reply=said)) for check in read)]
     assert taken == list(right)
+
+
+@pytest.mark.parametrize(("skill", "number"), MEANT_OTHERWISE)
+def test_no_check_passes_a_wrong_reply_for_a_small_number_it_means_otherwise(skill, number):
+    """The grader reads what a number stands for, which no pattern does."""
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    place, said = MEANT_OTHERWISE[skill, number]
+    assert not checks.decided(_case(skill, number).checks, checks.RunRecord(reply=said)).get(place, False)
