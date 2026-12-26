@@ -35,6 +35,17 @@ with a run's folder, running only what has no record yet. ``--scope`` runs
 each skill a scope names as its measure says (``skill_evals.Measure``): the
 skill-evals CI job runs this so, on each model of ``CURIO_EVAL_MODELS``
 (``scripts/ci_skill_evals.py``).
+
+``--set visual`` runs the visual set, each skill's ``evals/visual.json``,
+whose dataflows have run and are open in a Chrome tab when their question is
+asked: test cases alone, on workers with a sandbox each beside them and one
+server of the built page for them all (``skill_eval_tab.py``;
+``logs/sandbox-<n>.log``, ``logs/page.log``). Its ``run.json`` says ``"set":
+"visual"``, and a run's ``outputs/`` also holds ``state.json``,
+``all-calls.json`` and ``pictures/``. A scope names its own set, and may say
+that the runs are ``blind``, the cases that ask for a picture asked of a model
+that is sent none, or a ``capture``, a picture of every view of each dataflow,
+with no model asked.
 """
 
 from __future__ import annotations
@@ -45,6 +56,7 @@ import hashlib
 import json
 import os
 import queue
+import secrets
 import shutil
 import subprocess
 import sys
@@ -86,6 +98,10 @@ def add_parser(sub) -> None:
                     "CURIO_EVAL_MODEL. Writes reports, which the skill-evals CI job reads "
                     "(scripts/ci_skill_evals.py).",
     )
+    parser.add_argument("--set", choices=sorted(skill_evals.FILES), default=skill_evals.TEXT,
+                        help="which questions to ask: the text set, evals/evals.json, whose dataflows never run, or "
+                             "the visual set, evals/visual.json, whose dataflows have run and are open in a Chrome tab "
+                             "(it needs a built page, and Chrome with WebGPU)")
     parser.add_argument("--skills", default="", help="comma-separated skill names (default: every skill with evals)")
     parser.add_argument("--pilot", nargs="?", const="", default=None, metavar="SKILL",
                         help="run one skill only (the first, or SKILL) and project the whole run's time")
@@ -165,16 +181,16 @@ def _answers() -> dict[str, list[dict]]:
             for name, truth in grader_truth.shipped().items()}
 
 
-def _selected(args, evals) -> list:
+def _selected(args, evals, which: str = skill_evals.TEXT) -> list:
     by_name = {skill.name: skill for skill in evals}
     names = [name.strip() for name in args.skills.split(",") if name.strip()]
     unknown = [name for name in names if name not in by_name]
     if unknown:
-        raise SystemExit(f"no evals/evals.json for: {', '.join(unknown)}")
+        raise SystemExit(f"no evals/{skill_evals.FILES[which]} for: {', '.join(unknown)}")
     chosen = [by_name[name] for name in names] if names else list(evals)
     if args.pilot is not None:
         if args.pilot and args.pilot not in by_name:
-            raise SystemExit(f"no evals/evals.json for: {args.pilot}")
+            raise SystemExit(f"no evals/{skill_evals.FILES[which]} for: {args.pilot}")
         chosen = [by_name[args.pilot]] if args.pilot else chosen[:1]
     return chosen
 
@@ -193,6 +209,8 @@ class _Workers:
         self.total = 0
         self.states = [Path(tempfile.mkdtemp(prefix="curio-skill-eval-")) for _ in range(max(1, jobs))]
         self.processes: list[subprocess.Popen] = []
+        #: What runs beside the workers of a visual run (:class:`_VisualWorkers`).
+        self.servers: list = []
 
     def _env(self, state: Path) -> dict:
         env = {key: value for key, value in os.environ.items() if key not in _NOT_INHERITED}
@@ -209,12 +227,23 @@ class _Workers:
         return env
 
     def _log(self, process: subprocess.Popen, number: int) -> None:
-        log = self.folder / "logs" / f"worker-{number}.log"
+        self._keep(process.stderr, f"worker-{number}")
+
+    def _keep(self, lines, name: str) -> None:
+        """Write *lines*, as a process prints them, to ``logs/<name>.log``."""
+        log = self.folder / "logs" / f"{name}.log"
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as sink:
-            for line in process.stderr:
+            for line in lines:
                 sink.write(skill_evals.without_hosts(scrub(line, values=self.secrets)))
                 sink.flush()
+
+    def _start(self, state: Path, number: int, env: dict) -> subprocess.Popen | None:
+        """Worker *number*'s process; None when what it needs beside it did not start."""
+        return subprocess.Popen(
+            [sys.executable, "-u", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=state, env=env,
+        )
 
     def _feed(self, process: subprocess.Popen, number: int) -> None:
         def answer() -> dict | None:
@@ -258,10 +287,9 @@ class _Workers:
         threads = []
         try:
             for number, state in enumerate(self.states[:max(1, min(len(self.states), len(tasks)))], start=1):
-                process = subprocess.Popen(
-                    [sys.executable, "-u", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=state, env=self._env(state),
-                )
+                process = self._start(state, number, self._env(state))
+                if process is None:
+                    continue
                 self.processes.append(process)
                 for target in (self._log, self._feed):
                     thread = threading.Thread(target=target, args=(process, number), daemon=True)
@@ -280,8 +308,62 @@ class _Workers:
                 process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 process.kill()
+        for server in self.servers:
+            server.close()
         for state in self.states:
             shutil.rmtree(state, ignore_errors=True)
+
+
+class _VisualWorkers(_Workers):
+    """The visual set's workers: each with a sandbox of its own beside it,
+    and one server of the built page for them all (``skill_eval_tab.py``)."""
+
+    def __init__(self, jobs: int, folder: Path, endpoint: skill_evals.Endpoint, args, *, blind: bool):
+        super().__init__(jobs, folder, endpoint, args)
+        self.endpoint, self.blind = endpoint, blind
+        self.page = ""
+
+    def _env(self, state: Path) -> dict:
+        from utk_curio.tools import skill_eval_tab
+
+        return {
+            **super()._env(state), **skill_eval_tab.beside_a_sandbox(),
+            # Its dataflows read the files of docs/ and datasets/ from where Curio is.
+            "CURIO_LAUNCH_CWD": str(shipped.root()),
+            "CURIO_EVAL_SET": skill_evals.VISUAL, "CURIO_EVAL_PAGE": self.page,
+            "CURIO_EVAL_BLIND": "1" if self.blind else "0",
+            skill_evals.ENV_BASE_URL: self.endpoint.base_url, skill_evals.ENV_API_KEY: self.endpoint.api_key,
+            skill_evals.ENV_MODEL: self.endpoint.model,
+        }
+
+    def _serves(self, server, name: str) -> bool:
+        """Whether *server* comes to answer; it is ended with the workers."""
+        self.servers.append(server)
+        threading.Thread(target=self._keep, args=(server.process.stdout, name), daemon=True).start()
+        if server.answers():
+            return True
+        _say(f"{name} did not start: see logs/{name}.log")
+        return False
+
+    def _start(self, state: Path, number: int, env: dict) -> subprocess.Popen | None:
+        from utk_curio.tools import skill_eval_tab
+
+        if not self._serves(skill_eval_tab.sandbox(env, state), f"sandbox-{number}"):
+            return None
+        return super()._start(state, number, env)
+
+    def run(self, tasks: list) -> None:
+        from utk_curio.cli import dependencies
+        from utk_curio.tools import skill_eval_tab
+
+        # As the launcher does: the Node of an Autark node that loads data downloads what is not there.
+        dependencies.seed_duckdb_extensions()
+        page = skill_eval_tab.page_server(shipped.root())
+        self.page = page.address
+        if self._serves(page, "page"):
+            super().run(tasks)
+        else:
+            self.close()
 
 
 def _records(folder: Path) -> list[dict]:
@@ -351,31 +433,54 @@ def _report(folder: Path, chosen: list, meta: dict) -> dict:
     return summary
 
 
+def _no_endpoint() -> skill_evals.Endpoint:
+    """What stands in for an endpoint in a capture, which asks no model: a
+    host that is none, and a key of its own."""
+    return skill_evals.Endpoint(base_url="http://no-model.invalid/v1", api_key=secrets.token_hex(16), model="no-model")
+
+
 def run(args) -> int:
+    scope: dict = {}
+    measured: dict = {}
+    if args.scope:
+        try:
+            scope = json.loads(args.scope.read_text(encoding="utf-8"))
+            measured = skill_evals.measures(scope)
+        except (OSError, ValueError, skill_evals.EvalsError) as exc:
+            print(f"refused: the scope {args.scope} cannot be read: {exc}", file=sys.stderr)
+            return 2
+    # A scope says which set it measures; without one, --set does.
+    which = scope.get("set", skill_evals.TEXT) if args.scope else getattr(args, "set", skill_evals.TEXT)
+    visual = which == skill_evals.VISUAL
+    blind, capture = visual and scope.get("blind") is True, visual and scope.get("capture") is True
     try:
-        endpoint = skill_evals.Endpoint.from_env()
+        endpoint = _no_endpoint() if capture else skill_evals.Endpoint.from_env()
     except LookupError as exc:
         print(f"refused: {exc}; the endpoint is read from them, and never written", file=sys.stderr)
         return 2
     try:
-        evals = skill_evals.shipped_evals()
-    except skill_evals.EvalsError as exc:
+        evals = skill_evals.shipped_evals(which)
+        if visual:
+            from utk_curio.tools import skill_eval_tab
+
+            skill_eval_tab.built_page()
+            if args.only not in (None, skill_evals.TASK):
+                raise skill_evals.EvalsError("the visual set holds test cases alone")
+    except (skill_evals.EvalsError, FileNotFoundError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
     kinds = (args.only,) if args.only else (skill_evals.TRIGGER, skill_evals.TASK)
-    measured: dict = {}
+    if visual:
+        kinds = (skill_evals.CAPTURE if capture else skill_evals.TASK,)
     if args.scope:
-        try:
-            measured = skill_evals.measures(json.loads(args.scope.read_text(encoding="utf-8")))
-        except (OSError, ValueError, skill_evals.EvalsError) as exc:
-            print(f"refused: the scope {args.scope} cannot be read: {exc}", file=sys.stderr)
-            return 2
         chosen = [skill for skill in evals if skill.name in measured]
         unmeasurable = sorted(set(measured) - {skill.name for skill in chosen})
         if unmeasurable:
-            _say(f"no evals/evals.json, so not measured: {', '.join(unmeasurable)}")
+            _say(f"no evals/{skill_evals.FILES[which]}, so not measured: {', '.join(unmeasurable)}")
     else:
-        chosen = _selected(args, evals)
+        chosen = _selected(args, evals, which)
+    if blind:
+        chosen = list(skill_evals.looking(chosen))
     answers = None
     if skill_evals.GRADE in {*kinds, *(kind for measure in measured.values() for kind in measure.kinds)}:
         try:
@@ -383,7 +488,9 @@ def run(args) -> int:
         except ValueError as exc:
             print(f"refused: the grader truth cannot be read: {exc}", file=sys.stderr)
             return 2
-    if measured:
+    if capture:
+        planned = skill_evals.captures(chosen)
+    elif measured:
         planned = skill_evals.plan_measured(chosen, measured, answers)
     else:
         planned = skill_evals.plan(chosen, runs=max(1, args.runs), kinds=kinds, answers=answers)
@@ -393,6 +500,9 @@ def run(args) -> int:
             print(f"refused: {folder} is no run's folder", file=sys.stderr)
             return 2
         meta = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+        if meta.get("set", skill_evals.TEXT) != which:
+            print(f"refused: {folder} is a run of the other set", file=sys.stderr)
+            return 2
     else:
         from utk_curio.backend.app.common.user_storage import curio_root
 
@@ -411,12 +521,17 @@ def run(args) -> int:
             # The web search its runs ask, which the numbers of a skill whose agents search hang on.
             "search": _search(),
         }
+        if visual:
+            # No agent of the visual set searches the web.
+            del meta["search"]
+            meta.update({"set": which, **({"blind": True} if blind else {}), **({"capture": True} if capture else {})})
         if measured:
             meta["measures"] = {s.name: measured[s.name].as_dict() for s in chosen}
         _write(folder / RECORD, meta)
     left = [task for task in planned if not (folder / task.path / RECORD).is_file()]
     _say(f"{len(chosen)} skill(s), {len(planned)} runs, {len(left)} to go, {args.jobs} jobs: {folder}")
-    workers = _Workers(args.jobs, folder, endpoint, args)
+    workers = (_VisualWorkers(args.jobs, folder, endpoint, args, blind=blind) if visual
+               else _Workers(args.jobs, folder, endpoint, args))
     started = time.monotonic()
     interrupted = False
     try:
@@ -427,10 +542,15 @@ def run(args) -> int:
         workers.close()
     hours = (time.monotonic() - started) / 3600
     _report(folder, chosen, meta)
-    _write(folder / benchmark_command.BENCHMARK_FILE, benchmark.score(folder, {s.name: s for s in evals}))
+    scored = benchmark.score(folder, {s.name: s for s in evals})
+    _write(folder / benchmark_command.BENCHMARK_FILE, scored)
+    if visual:
+        # Its checks read what no grader is shown, so its summary is the benchmark's.
+        title = f"# Skill evaluation {meta['run']}, the visual set"
+        _write(folder / "summary.md", f"{title}\n\n{benchmark_command.table(scored)}")
     _say(f"wrote {folder / 'summary.md'} after {hours * 60:.1f} minutes")
     if args.pilot is not None:
-        whole = skill_evals.plan(_selected(argparse.Namespace(**{**vars(args), "pilot": None}), evals),
+        whole = skill_evals.plan(_selected(argparse.Namespace(**{**vars(args), "pilot": None}), evals, which),
                                  runs=max(1, args.runs), kinds=kinds)
         guess = skill_evals.projection(_records(folder), whole, args.jobs)
         _say(f"the whole run: {guess['runs']} runs, about {guess['hours']} hours on {args.jobs} jobs "

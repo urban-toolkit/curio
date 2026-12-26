@@ -28,6 +28,27 @@ Model Catalog's Add adds one, so ``models.search`` lists them (none by
 default). A test case may also hold ``checks``: assertions decided from a
 run's own record, with no model (``checks.py``).
 
+These are the **text set** (:data:`TEXT`), whose dataflows never run. A
+skill's folder may also hold ``evals/visual.json``, its part of the **visual
+set** (:data:`VISUAL`): its test cases' dataflows have run, and are open in a
+real browser tab, when their question is asked. The two sets are read, versioned and
+scored apart. A visual file has the same fields but ``trigger_queries``, and
+refuses any other. Its test cases may also hold:
+
+- ``selected``: what the person selected before asking, as a tab tells it
+  (``LiveSelection`` in ``viewSelections.ts``): a list, each with its
+  ``node``, the ``view`` of a node of several, the ``field``, how many
+  ``rows`` or ``tiles``, and their ``keys``.
+- ``network``: ``{"node": <map>, "layer": <name>, "tolerance": <metres>}``,
+  its layer optional: the map whose lines are checked again after the run, at
+  a tolerance ``network.check`` takes.
+
+A check there names a node of its test case's dataflow, and a ``view`` of a
+node of several alone, by its id.
+
+Only an agent that cannot write code that runs answers there: its manifest
+holds tools of :data:`LOOKS` alone and delegates to no agent.
+
 ``agent_eval.py skills`` runs each trigger query and each test case three
 times (:data:`RUNS`):
 
@@ -58,6 +79,7 @@ the model's own server behind it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -68,13 +90,34 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utk_curio import shipped
+from utk_curio.backend.app.agents.application import networks
+from utk_curio.backend.app.agents.domain import builtin, pictures, plan_topology
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
+from utk_curio.backend.app.collaboration.shared_selections import is_value
 from utk_curio.backend.app.packages.service import PACKAGE_DIR_RE as _PACKAGE
 from utk_curio.common.redaction import REDACTED_TEMPLATE
 
 #: The file of a skill's ``evals/`` folder that holds its evaluations.
 EVALS_FILE = "evals.json"
+#: The two sets of evaluations, and the file of a skill's ``evals/`` folder
+#: that holds its part of each: the text set, whose dataflows never run, and
+#: the visual one, whose dataflows have run and are open in a tab.
+TEXT, VISUAL = "text", "visual"
+FILES = {TEXT: EVALS_FILE, VISUAL: "visual.json"}
+#: The tools an agent that answers in the visual set may hold: they read, look,
+#: select, try and mend, and none writes code that runs.
+LOOKS = frozenset({
+    "dataflow.read", "node.read", "node.runtime.read", "node.output.read", "node.output.picture", "node.check",
+    "view.picture", "view.select", "dashboard.read", "dashboard.write", "dashboard.try", "dataflow.try",
+    "network.check", "network.fix", "skill.read",
+})
+#: The fields a visual file holds at its top level, and on a test case.
+_VISUAL_FIELDS = frozenset({"skill_name", "agent", "dataflow", "target", "models", "evals"})
+_VISUAL_CASE_FIELDS = frozenset({"id", "prompt", "expected_output", "assertions", "agent", "dataflow", "target",
+                                 "models", "checks", "selected", "network"})
+#: What a selection a person made before asking holds.
+_SELECTION_FIELDS = frozenset({"node", "view", "field", "rows", "tiles", "keys"})
 #: How many times each query and each test case runs, in each condition.
 RUNS = 3
 #: The trigger rate a query that should trigger passes above, and one that
@@ -91,6 +134,9 @@ TASK = "task"
 #: agent: the grader truth's (``grader_truth.py``), graded by the model measured.
 GRADE = "grade"
 KINDS = (TRIGGER, TASK, GRADE)
+#: The run that opens a dataflow of the visual set and has a picture taken of
+#: every view of it, with no model (:func:`captures`).
+CAPTURE = "capture"
 #: The variables the endpoint is read from.
 ENV_BASE_URL = "CURIO_EVAL_BASE_URL"
 ENV_API_KEY = "CURIO_EVAL_API_KEY"
@@ -153,6 +199,15 @@ class Case:
     context: Context
     #: The assertions its run's record decides, with no model (``checks.py``).
     checks: tuple = ()
+    #: In the visual set: what the person selected before asking, and the map
+    #: whose lines are checked again after the run.
+    selected: tuple = ()
+    network: Mapping | None = None
+
+    @property
+    def looks(self) -> bool:
+        """Whether a check of it asks that the model was sent a picture."""
+        return any(check.kind == case_checks.PICTURE for check in self.checks)
 
 
 @dataclass(frozen=True)
@@ -166,7 +221,7 @@ class Query:
 
 @dataclass(frozen=True)
 class SkillEvals:
-    """A skill's ``evals/evals.json``, read."""
+    """A skill's ``evals/evals.json``, or its ``evals/visual.json``, read."""
 
     name: str
     #: The skill's folder.
@@ -175,18 +230,21 @@ class SkillEvals:
     queries: tuple[Query, ...]
     #: Where the trigger queries run: the file's top-level fields.
     context: Context
+    #: The set it is of, :data:`TEXT` or :data:`VISUAL`.
+    which: str = TEXT
 
     @property
     def file(self) -> Path:
-        return self.folder / skill_format.EVALS_DIR / EVALS_FILE
+        """The file it was read from."""
+        return evals_file(self.folder, self.which)
 
 
 # --- Reading ------------------------------------------------------------------------
 
 
-def evals_file(folder) -> Path:
-    """Where the skill in *folder* keeps its evaluations."""
-    return Path(folder) / skill_format.EVALS_DIR / EVALS_FILE
+def evals_file(folder, which: str = TEXT) -> Path:
+    """Where the skill in *folder* keeps its evaluations of the set *which*."""
+    return Path(folder) / skill_format.EVALS_DIR / FILES[which]
 
 
 def _text(value) -> bool:
@@ -278,7 +336,115 @@ def _nodes(dataflow: Path) -> list[dict]:
     return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
 
 
-def _case(raw, folder: Path, default: Context | None, seen: set, problems: list[str]) -> Case | None:
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _selected(raw, nodes: Mapping, where: str, problems: list[str]) -> tuple:
+    """What the person selected before asking, as a tab tells it, its nodes
+    among *nodes*, the dataflow's."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw:
+        problems.append(f"{where}: selected must be a list of selections, each as a tab tells one")
+        return ()
+    for at, one in enumerate(raw, start=1):
+        here = f"{where}: selected[{at}]"
+        if not isinstance(one, Mapping):
+            problems.append(f"{here} is no object")
+            continue
+        unknown = sorted(set(one) - _SELECTION_FIELDS)
+        if unknown:
+            problems.append(f"{here} takes no {', '.join(unknown)}")
+        if not _text(one.get("node")) or one["node"] not in nodes:
+            problems.append(f"{here}: the dataflow holds no node {one.get('node')!r}")
+        if "view" in one and not _text(one["view"]):
+            problems.append(f"{here}: view must be the id of one of the node's views")
+        if one.get("field") is not None and not _text(one["field"]):
+            problems.append(f"{here}: field must be the column the selection goes by")
+        counts = [one[key] for key in ("rows", "tiles") if key in one]
+        if len(counts) != 1 or not _whole(counts[0]):
+            problems.append(f"{here} must say how many rows, or how many tiles, are selected")
+        if not isinstance(one.get("keys"), list) or not all(map(is_value, one["keys"])):
+            problems.append(f"{here}: keys must be a list of numbers and texts")
+    return tuple(raw)
+
+
+def _network(raw, nodes: Mapping, where: str, problems: list[str]) -> Mapping | None:
+    """The map whose lines are checked again after the run, one of *nodes*."""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or not {"node", "tolerance"} <= set(raw) <= {"node", "layer", "tolerance"}:
+        problems.append(f"{where}: network must hold a node and a tolerance, and may hold a layer")
+        return None
+    if not _text(raw["node"]) or raw["node"] not in nodes:
+        problems.append(f"{where}: network: the dataflow holds no node {raw['node']!r}")
+    if "layer" in raw and not _text(raw["layer"]):
+        problems.append(f"{where}: network: layer must name a layer of the map")
+    tolerance, least, most = raw["tolerance"], networks.LEAST_TOLERANCE, networks.MOST_TOLERANCE
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not least <= tolerance <= most:
+        problems.append(f"{where}: network: tolerance must be a number of metres from {least} to {most}")
+    return raw
+
+
+def _misnamed(holds: Mapping, nodes: Mapping) -> str | None:
+    """Why the node or the view a check *holds* is none of *nodes*, the
+    dataflow's by their ids; None when each it names is there. A node's only
+    view goes by no id: an agent's selection there is kept under none, and a
+    look at it may name none."""
+    if "node" not in holds:
+        return None
+    node, view = holds["node"], holds.get("view")
+    if not _text(node) or node not in nodes:
+        return f"the dataflow holds no node {node!r}"
+    if "view" not in holds:
+        return None
+    views = plan_topology.document_views(nodes[node].get("content")) or []
+    if len(views) < 2:
+        return f"{node!r} has one view at most: leave view out"
+    ids = [one["id"] for one in views if "id" in one]
+    return None if view in ids else f"{node!r} has no view {view!r}: its views' ids are {', '.join(ids) or 'none'}"
+
+
+def _of_a_visual_case(raw: Mapping, context: Context | None, checks: tuple, where: str,
+                      problems: list[str]) -> dict:
+    """The fields only a visual test case holds, and what every one needs: no
+    field the set does not know, a dataflow to run and open, checks that name
+    nodes and views of it, and the map a ``network`` check reads."""
+    unknown = sorted(set(raw) - _VISUAL_CASE_FIELDS)
+    if unknown:
+        problems.append(f"{where}: a visual test case holds no {', '.join(unknown)}")
+    if context is not None and context.dataflow is None:
+        problems.append(f"{where}: a visual test case needs a dataflow, which runs and is opened before it is asked")
+    nodes = {node.get("id"): node for node in _nodes(context.dataflow)} if context and context.dataflow else {}
+    for check in checks:
+        wrong = _misnamed(check.holds, nodes)
+        if wrong:
+            problems.append(f"{where}: the {check.kind} check of assertion {check.assertion}: {wrong}")
+    if raw.get("network") is None and any(check.kind == case_checks.NETWORK for check in checks):
+        problems.append(f"{where}: a network check needs the test case's network, the map it checks again")
+    return {"selected": _selected(raw.get("selected"), nodes, where, problems),
+            "network": _network(raw.get("network"), nodes, where, problems)}
+
+
+def _writes(coord: str) -> str | None:
+    """Why the agent *coord* may not answer in the visual set, by its manifest:
+    a tool that is none of :data:`LOOKS`, or an agent it delegates to. None
+    when it may."""
+    manifest = builtin.get_builtin_manifest(coord)
+    if manifest is None:
+        return f"{coord} is no agent Curio ships"
+    others = [tool.id for tool in manifest.tools if tool.id not in LOOKS]
+    if others:
+        return f"{coord} holds {', '.join(others)}, and a visual test case is asked only of an agent that looks"
+    if manifest.delegates_to:
+        return (f"{coord} delegates to {', '.join(manifest.delegates_to)}, and a visual test case is asked only of an "
+                "agent that delegates to none")
+    return None
+
+
+def _case(raw, folder: Path, default: Context | None, seen: set, problems: list[str],
+          which: str = TEXT) -> Case | None:
     where = f"evals[{raw.get('id') if isinstance(raw, Mapping) else '?'}]"
     if not isinstance(raw, Mapping):
         problems.append(f"{where} is no object")
@@ -296,11 +462,13 @@ def _case(raw, folder: Path, default: Context | None, seen: set, problems: list[
         problems.append(f"{where}: assertions must be a list of statements")
         assertions = []
     context = _context(raw, folder, default, where, problems)
-    found = case_checks.read(raw.get("checks"), len(assertions), where, problems)
+    kinds = case_checks.VISUAL_KINDS if which == VISUAL else case_checks.KINDS
+    found = case_checks.read(raw.get("checks"), len(assertions), where, problems, kinds)
+    more = _of_a_visual_case(raw, context, found, where, problems) if which == VISUAL else {}
     if context is None or not _text(raw.get("prompt")) or not _text(raw.get("expected_output")):
         return None
     return Case(id=case_id, prompt=raw["prompt"], expected_output=raw["expected_output"],
-                assertions=tuple(assertions), context=context, checks=found)
+                assertions=tuple(assertions), context=context, checks=found, **more)
 
 
 def _queries(raw, skill: skill_format.Skill | None, problems: list[str]) -> tuple[Query, ...]:
@@ -346,13 +514,14 @@ def _hands_the_chat(query: str, skill: skill_format.Skill | None, listed: set[st
     return None
 
 
-def read(folder) -> SkillEvals:
-    """The evaluations of the skill in *folder*. Raises :class:`EvalsError`
-    naming every problem of its ``evals/evals.json``, and its ``SKILL.md``'s
-    when it does not read as Curio reads a skill it ships, strictly."""
+def read(folder, which: str = TEXT) -> SkillEvals:
+    """The evaluations of the skill in *folder*, of the set *which*. Raises
+    :class:`EvalsError` naming every problem of its file, and its
+    ``SKILL.md``'s when it does not read as Curio reads a skill it ships,
+    strictly."""
     folder = Path(folder)
-    file = evals_file(folder)
-    where = f"{folder.name}/{skill_format.EVALS_DIR}/{EVALS_FILE}"
+    file = evals_file(folder, which)
+    where = f"{folder.name}/{skill_format.EVALS_DIR}/{FILES[which]}"
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -373,12 +542,20 @@ def read(folder) -> SkillEvals:
         problems.append("evals must be a list of test cases")
         cases_raw = []
     seen: set = set()
-    cases = [_case(raw, folder, default, seen, problems) for raw in cases_raw]
-    queries = _queries(data.get("trigger_queries"), skill, problems)
+    cases = [_case(raw, folder, default, seen, problems, which) for raw in cases_raw]
+    if which == VISUAL:
+        unknown = sorted(set(data) - _VISUAL_FIELDS)
+        if unknown:
+            problems.append(f"a visual file holds no {', '.join(unknown)}")
+        asked = dict.fromkeys(one.agent for one in (default, *(case.context for case in cases if case)) if one)
+        problems.extend(filter(None, map(_writes, asked)))
+        queries = ()
+    else:
+        queries = _queries(data.get("trigger_queries"), skill, problems)
     if problems or default is None:
         raise EvalsError(f"{where}: " + "; ".join(problems))
     return SkillEvals(name=folder.name, folder=folder, cases=tuple(c for c in cases if c),
-                      queries=queries, context=default)
+                      queries=queries, context=default, which=which)
 
 
 def skill_folders() -> tuple[Path, ...]:
@@ -388,9 +565,9 @@ def skill_folders() -> tuple[Path, ...]:
     return (*skill_format.shipped_folders(), *packaged)
 
 
-def shipped_evals() -> tuple[SkillEvals, ...]:
-    """The evaluations of every skill Curio ships that holds them."""
-    return tuple(read(folder) for folder in skill_folders() if evals_file(folder).is_file())
+def shipped_evals(which: str = TEXT) -> tuple[SkillEvals, ...]:
+    """The evaluations of every skill Curio ships that holds them, of the set *which*."""
+    return tuple(read(folder, which) for folder in skill_folders() if evals_file(folder, which).is_file())
 
 
 # --- Planning -----------------------------------------------------------------------
@@ -419,18 +596,24 @@ class Task:
     #: The prepared answer a grade run grades: its ``name``, ``kind``,
     #: ``fails``, ``reply``, ``changes`` and ``calls``.
     answer: Mapping | None = None
+    #: In the visual set: what the person selected before asking, and the map
+    #: whose lines are checked again after the run (:class:`Case`).
+    selected: tuple = ()
+    network: Mapping | None = None
 
     @property
     def path(self) -> str:
         return f"{self.skill}/{self.key}"
 
     def as_dict(self) -> dict:
+        only_visual = {key: value for key, value in (("selected", list(self.selected)), ("network", self.network))
+                       if value}
         return {
             "kind": self.kind, "skill": self.skill, "key": self.key, "condition": self.condition,
             "run": self.run, "message": self.message, "context": self.context.as_dict(),
             "query": self.query, "should_trigger": self.should_trigger, "case": self.case,
             "expected_output": self.expected_output, "assertions": list(self.assertions),
-            "answer": dict(self.answer) if self.answer is not None else None,
+            "answer": dict(self.answer) if self.answer is not None else None, **only_visual,
         }
 
     @classmethod
@@ -438,6 +621,7 @@ class Task:
         values = dict(data)
         values["context"] = Context.from_dict(data["context"])
         values["assertions"] = tuple(data.get("assertions") or ())
+        values["selected"] = tuple(data.get("selected") or ())
         return cls(**values)
 
 
@@ -470,6 +654,7 @@ def plan(evals: Iterable[SkillEvals], *, runs: int = RUNS, kinds: Iterable[str] 
                             kind=TASK, skill=skill.name, key=f"eval-{case.id}/{condition}/run-{run}",
                             condition=condition, run=run, message=case.prompt, context=case.context,
                             case=case.id, expected_output=case.expected_output, assertions=case.assertions,
+                            selected=case.selected, network=case.network,
                         ))
         if GRADE in kinds:
             by_id = {case.id: case for case in skill.cases}
@@ -557,7 +742,37 @@ def plan_measured(evals: Iterable[SkillEvals], chosen: Mapping[str, Measure],
     return tasks
 
 
+def looking(evals: Iterable[SkillEvals]) -> tuple[SkillEvals, ...]:
+    """The skills of *evals* with their test cases that ask for a picture
+    alone (:attr:`Case.looks`), those with none left out: what a blind run
+    asks a model that is sent no picture."""
+    found = (dataclasses.replace(skill, cases=tuple(case for case in skill.cases if case.looks)) for skill in evals)
+    return tuple(skill for skill in found if skill.cases)
+
+
+def captures(evals: Iterable[SkillEvals]) -> list[Task]:
+    """A run for each dataflow the test cases of *evals* name, where the
+    first of them whose agent sees views runs, which has a picture taken of
+    each of the dataflow's views."""
+    tasks: dict[Path, Task] = {}
+    for skill in evals:
+        for case in skill.cases:
+            flow, agent = case.context.dataflow, builtin.get_builtin_manifest(case.context.agent)
+            if flow not in tasks and any(tool.id == pictures.TOOL for tool in agent.tools):
+                tasks[flow] = Task(
+                    kind=CAPTURE, skill=skill.name, key=f"capture/{flow.stem}-{case.id}/run-1", condition=WITH_SKILL,
+                    run=1, message="Look at every view.", context=case.context, case=case.id)
+    return list(tasks.values())
+
+
 # --- Counting -----------------------------------------------------------------------
+
+
+def unseen(case: Case | None, record: Mapping) -> bool:
+    """Whether a run of *case* counts in no score: the case asks that the
+    model is sent a picture, and its model takes none. A blind run counts:
+    its model was only treated as one that takes none."""
+    return case is not None and case.looks and record.get("takesPictures") is False and not record.get("blind")
 
 
 def _mean(values: list[float]) -> float | None:
@@ -622,7 +837,9 @@ def benchmark(skill: SkillEvals, results: Iterable[Mapping]) -> dict:
     skill also says whether the skill reached the model (loaded with
     ``skill.read``, handed, or in its preamble), and the pass rate is split by
     that too."""
-    runs = [r for r in results if r.get("kind") == TASK and r.get("skill") == skill.name]
+    cases = {case.id: case for case in skill.cases}
+    runs = [r for r in results if r.get("kind") == TASK and r.get("skill") == skill.name
+            and not unseen(cases.get(r.get("case")), r)]
     summary: dict = {}
     listed = []
     means: dict[str, dict[str, float | None]] = {}

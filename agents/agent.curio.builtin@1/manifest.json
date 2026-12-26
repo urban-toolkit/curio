@@ -18,7 +18,8 @@
     "protocol.md",
     "rules/plan-rules.md",
     "skill-evals.md",
-    "tools.md"
+    "tools.md",
+    "visual-evals.md"
   ],
   "provenance": {
     "publisher": "curio",

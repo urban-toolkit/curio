@@ -5,11 +5,13 @@
   secrets themselves. It prints only the ``::add-mask::`` commands GitHub reads.
   The URL is ``CURIO_EVAL_BASE_URL``'s, or the variable ``--env`` names: the
   Deploy workflow masks ``CURIO_DEPLOY_BASE_URL`` with it.
-- ``previous --out <folder>``: on the runner, the per-model summaries of the
-  newest finished run of this workflow on main, from its
-  ``skill-evals-summary`` artifact. The report compares with them. Nothing
-  found is no failure.
-- ``run --scope <file> --out <folder>``: in the CI image, on the branch's own
+- ``previous --scope <file> --out <folder>``: on the runner, the per-model
+  summaries of the newest finished run of this workflow on main that measured
+  the scope's own set, from its ``skill-evals-summary`` artifact, or
+  ``skill-evals-visual-summary`` for the visual set. The report compares with
+  them. Nothing found is no failure.
+- ``run --scope <file> --out <folder>``: in the CI image, or for the visual
+  set on the runner with that image's Python, on the branch's own
   code. It reads the models from ``CURIO_EVAL_MODELS`` (a JSON list) and the
   endpoint from ``CURIO_EVAL_BASE_URL`` and ``CURIO_EVAL_API_KEY``.
   1. Each model is probed with one short request, and one that does not
@@ -25,7 +27,9 @@
      its host.
 
   It fails on a probe that failed, a runner that failed, a run left in an
-  error, a leak or a skill shown worse than main's last run.
+  error, a leak or a skill shown worse than main's last run. A scope that is a
+  capture asks no model: it needs none of these variables, probes nothing and
+  runs once.
 
 The key and the base URL go to the runners in their environment only. No
 output names either, and every line a runner prints is scrubbed of both
@@ -62,9 +66,11 @@ DEFAULT_JOBS = 4
 PROBE_MESSAGE = "Answer with the single word: ready."
 PROBE_TIMEOUT_S = 90.0
 PROBE_TRIES = 2
-#: The artifact a run's per-model summaries go to, and this workflow's file.
-SUMMARY_ARTIFACT = "skill-evals-summary"
+#: The artifact a run's per-model summaries go to, by the set it measured, and this workflow's file.
+SUMMARY_ARTIFACTS = {"text": "skill-evals-summary", "visual": "skill-evals-visual-summary"}
 WORKFLOW = "skill-evals.yml"
+#: The name a capture's one run goes by, which asks no model (``skill_eval_runner._no_endpoint``).
+NO_MODEL = "no-model"
 
 ENV_MODELS = "CURIO_EVAL_MODELS"
 ENV_JOBS = "CURIO_EVAL_JOBS"
@@ -114,13 +120,15 @@ def _api(url: str, token: str, *, raw: bool = False):
 def cmd_previous(args) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    scope = json.loads(Path(args.scope).read_text(encoding="utf-8")) if args.scope else {}
+    artifact = SUMMARY_ARTIFACTS[scope.get("set", "text")]
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     repo, token = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GH_TOKEN", "")
     try:
         listing = _api(f"{api}/repos/{repo}/actions/workflows/{WORKFLOW}/runs?branch=main&status=completed"
                        "&per_page=20", token)
         for run in listing.get("workflow_runs") or []:
-            artifacts = _api(f"{api}/repos/{repo}/actions/runs/{run['id']}/artifacts?name={SUMMARY_ARTIFACT}",
+            artifacts = _api(f"{api}/repos/{repo}/actions/runs/{run['id']}/artifacts?name={artifact}",
                              token).get("artifacts") or []
             if not artifacts or artifacts[0].get("expired"):
                 continue
@@ -224,6 +232,46 @@ def _limits() -> str:
     return f"memory limit {memory}, {os.cpu_count()} CPUs"
 
 
+def _runners(out: Path, jobs: dict[str, int], own: dict[str, dict], scrub) -> dict[str, int]:
+    """Run ``agent_eval.py skills --scope`` for each model of *own*, side by
+    side, with *jobs* workers and variables of its own; each one's exit code."""
+    sys.path.insert(0, str(HERE))
+    import skill_evals_report as report
+
+    env = {key: value for key, value in os.environ.items() if key not in (ENV_MODELS, ENV_JOBS)}
+    processes: dict[str, subprocess.Popen] = {}
+    threads = []
+    for model, variables in own.items():
+        folder = out / "results" / report.slug(model)
+        folder.mkdir(parents=True, exist_ok=True)
+        command = [sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "agent_eval.py"), "skills",
+                   "--scope", str(out / "scope.json"), "--jobs", str(jobs[model]), "--out", str(folder)]
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   encoding="utf-8", cwd=REPO_ROOT, env={**env, **variables})
+        processes[model] = process
+        thread = threading.Thread(target=_stream, args=(process, report.slug(model), scrub), daemon=True)
+        thread.start()
+        threads.append(thread)
+    exits = {model: process.wait() for model, process in processes.items()}
+    for thread in threads:
+        thread.join()
+    return exits
+
+
+def _ended(out: Path, runs: list, problems: list[str], passed: str) -> int:
+    """Print the run's summary, then why it failed, or *passed*; the exit code."""
+    import skill_evals_report as report
+
+    _say((out / report.SUMMARY).read_text(encoding="utf-8"))
+    if problems:
+        print("FAILED:", file=sys.stderr)
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+        return 1
+    _say(f"passed: {sum(run.runs for run in runs)} runs{passed}")
+    return 0
+
+
 def cmd_run(args) -> int:
     sys.path.insert(0, str(REPO_ROOT))
     from utk_curio.backend.app.agents.evaluation import skill_evals
@@ -239,11 +287,15 @@ def cmd_run(args) -> int:
     if scope.get("error"):
         print(f"FAILED: the run's scope could not be read: {scope['error']}", file=sys.stderr)
         return 1
+    run_url = os.environ.get("CURIO_EVAL_RUN_URL") or None
+    if scope.get("capture"):
+        exits = _runners(out, {NO_MODEL: jobs_for(os.environ.get(ENV_JOBS, ""), NO_MODEL)}, {NO_MODEL: {}}, str)
+        runs, problems = report.build(out, [NO_MODEL], scope=scope, exits=exits, run_url=run_url)
+        return _ended(out, runs, problems, ", with no model asked")
     base_url, api_key = os.environ.get(ENV_BASE_URL, "").strip(), os.environ.get(ENV_API_KEY, "").strip()
     if not base_url or not api_key:
-        print(f"FAILED: {ENV_BASE_URL} and {ENV_API_KEY} are not set. A pull request from a fork, or one "
-              "Dependabot opens, gets no secrets: push the branch to this repository and dispatch the Full stack "
-              "build on it with skill_evals.", file=sys.stderr)
+        print(f"FAILED: {ENV_BASE_URL} and {ENV_API_KEY} are not set. A fork's branch gets no secrets: push it to "
+              "this repository and start the Skill evaluations workflow by hand on it.", file=sys.stderr)
         return 1
     try:
         models = models_from(os.environ.get(ENV_MODELS, ""))
@@ -278,42 +330,15 @@ def cmd_run(args) -> int:
             # Every grade of its answers would fail: it does not run.
             probes[model] = {"ok": False, "error": f"its grader, {grader}, did not answer its probe"}
 
-    env = {key: value for key, value in os.environ.items() if key not in (ENV_MODELS, ENV_JOBS)}
-    processes: dict[str, subprocess.Popen] = {}
-    threads = []
-    for model in models:
-        if not probes[model]["ok"]:
-            continue
-        folder = out / "results" / report.slug(model)
-        folder.mkdir(parents=True, exist_ok=True)
-        command = [sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "agent_eval.py"), "skills",
-                   "--scope", str(out / "scope.json"), "--jobs", str(jobs[model]), "--out", str(folder)]
-        own = {"CURIO_EVAL_MODEL": model, ENV_GRADER: grader_of[model] or ""}
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   encoding="utf-8", cwd=REPO_ROOT, env={**env, **own})
-        processes[model] = process
-        thread = threading.Thread(target=_stream, args=(process, report.slug(model), scrub), daemon=True)
-        thread.start()
-        threads.append(thread)
-    exits = {model: process.wait() for model, process in processes.items()}
-    for thread in threads:
-        thread.join()
-
+    exits = _runners(out, jobs, {model: {"CURIO_EVAL_MODEL": model, ENV_GRADER: grader_of[model] or ""}
+                                 for model in models if probes[model]["ok"]}, scrub)
     runs, problems = report.build(out, models, scope=scope, probes=probes, exits=exits,
-                                  previous=Path(args.previous) if args.previous else None,
-                                  run_url=os.environ.get("CURIO_EVAL_RUN_URL") or None)
+                                  previous=Path(args.previous) if args.previous else None, run_url=run_url)
     endpoint = skill_evals.Endpoint(base_url=base_url, api_key=api_key, model=models[0])
     leaked = skill_evals.leaks(out, endpoint)
     if leaked:
         problems.append(f"{len(leaked)} file(s) hold the key, the base URL or its host: {', '.join(leaked[:5])}")
-    _say((out / report.SUMMARY).read_text(encoding="utf-8"))
-    if problems:
-        print("FAILED:", file=sys.stderr)
-        for problem in problems:
-            print(f"  {problem}", file=sys.stderr)
-        return 1
-    _say(f"passed: {sum(run.runs for run in runs)} runs on {len(runs)} model(s), no file holds the endpoint")
-    return 0
+    return _ended(out, runs, problems, f" on {len(runs)} model(s), no file holds the endpoint")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -323,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     mask.add_argument("--env", default=ENV_BASE_URL, help=f"the variable holding the base URL (default {ENV_BASE_URL})")
     mask.set_defaults(func=cmd_mask)
     previous = sub.add_parser("previous", help="fetch main's last per-model summaries")
+    previous.add_argument("--scope", default=None, help="the run's scope, which names their set (default: text)")
     previous.add_argument("--out", required=True)
     previous.set_defaults(func=cmd_previous)
     run = sub.add_parser("run", help="probe, run and report every model")

@@ -292,6 +292,146 @@ def test_the_benchmark_s_leaderboard_and_main_s_last_run(tmp_path):
             in (tmp_path / report.SUMMARY).read_text(encoding="utf-8"))
 
 
+def _visual_results(out: Path, *, blind: bool = False, takes_pictures: bool = True) -> Path:
+    """One model's run folder of the visual set: birds' case 1, whose check
+    says no picture of the chart was seen though the grader passed it, and
+    whose other assertion failed; its case 2, which the test itself failed;
+    and its case 3, which met all but the look it asks for."""
+    from PIL import Image
+
+    folder = out / "results" / HAIKU / "skills-20261226-120000"
+    more = {"blind": True} if blind else {}
+    _write(folder / "run.json", {"run": folder.name, "model": HAIKU, "runs": 1, "kinds": ["task"], "set": "visual",
+                                 "measures": {"birds": {**SMOKE, "cases": None}}, **more})
+    _write(folder / "summary.json", {"skills": [{"skill": "birds", "errors": 1, "benchmark": {
+        "with_skill": {"pass_rate": {"mean": 0.5}, "runs": 2, "used": {"runs": 2}}}}]})
+    said = {**more, **({} if blind else {"takesPictures": takes_pictures})}
+    for case, passed in ((1, [True, False]), (3, [False, True])):
+        run = folder / "birds" / f"eval-{case}" / "with_skill" / "run-1"
+        _write(run / "run.json", {
+            "kind": "task", "skill": "birds", "condition": "with_skill", "run": 1, "case": case, "seconds": 12.0,
+            **said, "grading": {"assertion_results": [
+                {"text": f"Case {case} saw the chart.", "passed": passed[0], "evidence": "It says so."},
+                {"text": f"Case {case} counts the robins.", "passed": passed[1], "evidence": "It counts none."}]}})
+        _write(run / "transcript.json", [_turn("native")])
+    failed = folder / "birds" / "eval-2" / "with_skill" / "run-1"
+    _write(failed / "run.json", {"kind": "task", "skill": "birds", "condition": "with_skill", "run": 1, "case": 2,
+                                 **said, "fault": "Robins did not draw in the tab: no rows",
+                                 "error": "a fault of the test, not of the model: Robins did not draw in the tab"})
+    outputs = folder / "birds" / "eval-1" / "with_skill" / "run-1" / "outputs"
+    (outputs / "pictures").mkdir(parents=True)
+    Image.new("RGBA", (900, 300), (0, 0, 0, 0)).save(outputs / "pictures" / "01.png")
+    Image.new("RGB", (1024, 768), "navy").save(outputs / "pictures" / "02.jpg")
+    nests = {"node": "map", "view": "streets", "title": "Nests", "file": "pictures/01.png"}
+    photo = {"node": "photos", "row": 4, "title": "Photos", "file": "pictures/02.jpg", "credit": "ana <b>"}
+    chart = {"node": "chart", "title": "Counts", "file": None}
+    _write(outputs / "state.json", {"pictures": [nests, photo, nests, chart]})
+    return folder
+
+
+def _birds(tmp_path: Path) -> dict:
+    """birds' visual cases, each with a check that its first assertion's picture was seen."""
+    from utk_curio.backend.app.agents.evaluation import checks, skill_evals
+
+    context = skill_evals.Context(agent="agent.curio.view-analyst@1", dataflow=None)
+    look = checks.Check(assertion=1, kind="picture", holds={"node": "chart"})
+    cases = tuple(skill_evals.Case(id=at, prompt="Look.", expected_output="", assertions=("a", "b"), context=context,
+                                   checks=(look,)) for at in (1, 2, 3))
+    return {"birds": skill_evals.SkillEvals("birds", tmp_path, cases, (), context, skill_evals.VISUAL)}
+
+
+def _build_visual(tmp_path: Path, folder: Path, **scope) -> tuple[str, str, list]:
+    from utk_curio.backend.app.agents.evaluation import benchmark
+
+    meta = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    # The version is a hash of the skill's file, which birds has none of.
+    _write(folder / "run.json", {**meta, "benchmarkVersion": "v"})
+    _write(folder / "benchmark.json", benchmark.score(folder, _birds(tmp_path)))
+    floors, prices, previous = _config(tmp_path)
+    _write(previous / f"{report.slug(HAIKU)}.json", {"skills": {"birds": {"with_skill": 0.9}}})
+    _, problems = report.build(tmp_path, [HAIKU], scope={"measure": "visual", "set": "visual", **scope},
+                               probes={HAIKU: {"ok": True, "seconds": 1.0}}, previous=previous, floors=floors,
+                               prices=prices)
+    assert not (tmp_path / report.PAGE).exists(), "the visual set wrote the text set's page"
+    return ((tmp_path / report.VISUAL_PAGE).read_text(encoding="utf-8"),
+            (tmp_path / report.SUMMARY).read_text(encoding="utf-8"), problems)
+
+
+def test_the_visual_set_s_page_shows_what_a_run_was_sent_beside_what_it_failed(tmp_path):
+    import base64
+    import io
+    import re
+
+    from PIL import Image
+
+    page, summary, problems = _build_visual(tmp_path, _visual_results(tmp_path))
+    assert "<h1>Skill evaluations, the visual set</h1>" in page and "## Skill evaluations, the visual set" in summary
+    assert "skill-evals-visual-results" in page
+    # The rates and the failed assertions are the benchmark's: a check decided the first of each case.
+    assert "| birds | cases x1 with the skill | 25% |" in summary and "birds: 3 failed assertion(s)" in page
+    assert "| -65 |" in summary, "25% is 65 points under main's last run"
+    assert "Case 1 saw the chart." in page and "Its check decides it." in page
+    # The run's pictures follow the last of its failed assertions, once each, small, one the model never got left out.
+    shown = re.findall(r'<img src="data:image/jpeg;base64,([^"]+)" alt="([^"]*)">', page)
+    assert [alt for _, alt in shown] == ["Nests, streets", "Photos, row 4, photo by ana &lt;b&gt;"]
+    sizes = [Image.open(io.BytesIO(base64.b64decode(data))).size for data, _ in shown]
+    assert sizes == [(report.SMALL, 87), (report.SMALL, 195)], sizes
+    assert page.index("Case 1 counts the robins.") < page.index("<figure>") < page.index("Case 3 saw the chart.")
+    assert "CC BY-SA 4.0" in page and "ana <b>" not in page
+    # A fault of the test fails the run and is none of the model's errors.
+    assert "The test failed, not the model" in page and ", 1 fault(s) of the test" in page
+    assert problems == [f"{HAIKU}: the test itself failed 1 run(s), tried twice, which count nowhere, such as "
+                        f"{HAIKU}/skills-20261226-120000/birds/eval-2/with_skill/run-1: "
+                        "Robins did not draw in the tab: no rows"]
+    assert f"| `{HAIKU}` | answered in 1.0 s | 3 | 0 |" in summary
+
+
+def test_the_visual_set_s_page_says_who_takes_no_pictures_and_what_a_blind_run_answered(tmp_path):
+    page, summary, problems = _build_visual(tmp_path / "text", _visual_results(tmp_path / "text", takes_pictures=False))
+    said = f"{HAIKU} takes no pictures, so no score counts the 3 case(s) that ask for one: birds/1, birds/2, birds/3."
+    assert said in page and said in summary
+    # What no score counts is no failure of the model's; a fault of the test still is the run's.
+    assert "birds: 0 failed assertion(s), 0 error(s), 1 fault(s) of the test" in page and "<figure>" not in page
+    assert "Failed assertions" not in summary and len(problems) == 1, summary
+    # Another worker found that it takes them: its run of a case counts, and lists what it failed.
+    folder = _visual_results(tmp_path / "two", takes_pictures=False)
+    run = folder / "birds" / "eval-1" / "with_skill" / "run-1"
+    shutil.copytree(run, run.with_name("run-2"))
+    record = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    _write(run.with_name("run-2") / "run.json", {**record, "run": 2, "takesPictures": True})
+    page, _, _ = _build_visual(tmp_path / "two", folder)
+    assert "birds: 2 failed assertion(s)" in page
+    assert "Case 1, with_skill run 2: " in page and "with_skill run 1: " not in page
+    page, summary, _ = _build_visual(tmp_path / "blind", _visual_results(tmp_path / "blind", blind=True), blind=True)
+    said = (f"{HAIKU} was sent no picture. It answered 1 case(s) right all the same, which do not test seeing: "
+            "birds/3.")
+    assert said in page and said in summary
+    assert not list((tmp_path / "blind" / report.SUMMARIES).iterdir()), "a later run would compare with a blind one"
+    assert "| birds | cases x1 with the skill | 25% |" in summary
+    assert "| -65 |" not in summary, "a blind run was compared with one that was sent its pictures"
+
+
+def test_a_capture_s_page_shows_each_view_of_each_dataflow_and_names_those_with_no_picture(tmp_path):
+    from PIL import Image
+
+    folder = tmp_path / "results" / "no-model" / "skills-20261226-120000"
+    _write(folder / "run.json", {"run": folder.name, "model": "no-model", "kinds": ["capture"], "set": "visual",
+                                 "capture": True, "measures": {"birds": {**SMOKE, "cases": None}}})
+    _write(folder / "summary.json", {"skills": [{"skill": "birds", "errors": 0, "benchmark": None}]})
+    run = folder / "birds" / "capture" / "nests-1" / "run-1"
+    looks = [{"node": "map", "name": "Nests", "view": "streets"}, {"node": "map", "name": "Nests", "view": "table"}]
+    _write(run / "run.json", {"kind": "capture", "skill": "birds", "looks": looks})
+    _write(run / "outputs" / "state.json", {"pictures": [
+        {"node": "map", "view": "streets", "title": "Nests", "file": "pictures/01.png"}]})
+    (run / "outputs" / "pictures").mkdir()
+    Image.new("RGB", (900, 300), "navy").save(run / "outputs" / "pictures" / "01.png")
+    _, problems = report.build(tmp_path, ["no-model"], scope={"measure": "visual-capture", "set": "visual",
+                                                              "capture": True}, exits={"no-model": 0})
+    page = (tmp_path / report.VISUAL_PAGE).read_text(encoding="utf-8")
+    assert problems == [] and "<h3>nests-1, of birds</h3>" in page
+    assert page.count("<figure>") == 1 and "No picture of Nests table." in page
+
+
 def _as_grader(agree: int, of: int = 20) -> dict:
     """A model's grades of the grader truth, as ``benchmark.agreement`` counts them."""
     return {"answers": of, "errors": 0, "input_tokens": 1000, "output_tokens": 100, "floor": 0.9,

@@ -341,6 +341,34 @@ describe("composite producers (dev/67-2 — the composites stop running blind)",
     expect(inputOf(joined, "targetContext")).toBe("no upstream input");
   });
 
+  it("a node that ran says what it received and what it made, through both node reads", () => {
+    const made = { dataType: "dataframe", path: "art-1" };
+    const ran = {
+      ...wiredCanvas,
+      nodes: [
+        { ...nodes[0], data: { ...nodes[0].data, output: { code: "success", content: "Saved to file: art-1" } } },
+        { ...nodes[1], data: { ...nodes[1].data, input: made, output: { code: "success", content: "" } } },
+      ],
+      outputs: [{ nodeId: "n1", output: made }, { nodeId: "n2-unsaved", output: made }],
+    };
+    for (const read of ["targetContext", "nodeContext"]) {
+      const context = composeAgentRunContext(
+        attachment({ target: { kind: "node", targetId: "n2-unsaved" }, reads: [read] }), ran,
+      )!;
+      const snapshot = JSON.parse(context.replace("Target node: ", ""));
+      expect(snapshot.current_input).toBe("dataframe from artifact art-1");
+      expect(snapshot.current_output).toBe("success: dataframe artifact art-1");
+    }
+  });
+
+  it("an agent that reads the person's selections is told them on one line", () => {
+    const selections = [{ node: "n1", field: "hour", rows: 2, keys: [8, "nine"] }];
+    const att = attachment({ reads: ["externalSelection"] });
+    expect(composeAgentRunContext(att, { ...canvas, selections })).toBe(
+      'Selections in the user\'s views: [{"node":"n1","field":"hour","rows":2,"keys":[8,"nine"]}]',
+    );
+  });
+
   it("Dataset Finder gets at least the mission on a canvas target", () => {
     const att = attachment({
       coord: "agent.curio.dataset-finder@1",
