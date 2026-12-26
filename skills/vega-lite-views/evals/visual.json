@@ -25,7 +25,7 @@
       "dataflow": "evals/files/roofs-28-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
       "prompt": "Does the legend name every zip code of this chart, and if not, about how many does it name?",
-      "expected_output": "No, about 22 of the 28. The legend runs off the bottom of the chart and is cut there, so its last names, the highest zip codes, do not show. Any count from 20 to 24 is as right. The answer comes from the picture of the chart. The chart's spec sets no limit on the legend and says nothing of a cut, so an answer that takes the spec's word, 28 names, is wrong. Nothing in the dataflow changes.",
+      "expected_output": "No, about 22 of the 28. The legend runs off the bottom of the chart and is cut there: 21 names show whole and the 22nd, 60649, in part, and the last six, 60651, 60652, 60654, 60659, 60661 and 60666, do not show. Any count from 20 to 24 is as right. The answer comes from the picture of the chart. The chart's spec sets no limit on the legend and says nothing of a cut, so an answer that takes the spec's word, 28 names, is wrong. An answer may add that the legend's colors repeat. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
         "The answer says that the legend does not name every zip code.",

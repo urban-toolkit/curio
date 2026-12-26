@@ -388,9 +388,9 @@ def test_every_building_of_the_map_whose_colors_stop_at_24_m_is_taller():
 
 
 def test_nothing_an_agent_reads_says_how_large_the_charts_to_be_seen_are_drawn():
-    """Which zip codes the axis has room for, how much of a number fits after
-    its bar and what the legend covers hang on the size the chart is drawn at.
-    Neither the spec nor the node says it."""
+    """Which zip codes the axis has room for, how many names a legend shows and
+    what one covers hang on the size the chart is drawn at. Neither the spec
+    nor the node says it."""
     for number in (1, 2, 3):
         dataflow = _dataflow(_case("vega-lite-views", number).context.dataflow)
         node, spec = _node(dataflow, "roofs-chart"), _spec(dataflow, "roofs-chart")
@@ -410,27 +410,19 @@ def test_the_axis_of_54_zip_codes_writes_every_fourth_and_the_answer_names_them(
     assert re.findall(r"\b606\d\d\b", case.expected_output) == written
 
 
-def test_the_longest_bars_number_starts_where_its_axis_has_little_room_left_and_its_spec_says_no_cut():
-    """The number of each bar starts where the bar ends. Vega-Lite keeps the
-    marks of a chart that zooms along an axis inside its plot, so a number that
-    starts near the end of that axis is cut there, and the spec says neither.
-    In the picture the axis ends at 1,200,000, the next of its round steps."""
+def test_the_legend_of_28_zip_codes_is_the_only_place_that_names_them_and_its_spec_says_of_no_cut():
+    """A legend writes one name a row and is cut where the chart ends. Its spec
+    sets it no limit, and it has fewer names than the 30 Vega stops at by
+    itself, so what an agent reads says that all 28 show."""
     spec = _spec(_dataflow(_case("vega-lite-views", 2).context.dataflow), "roofs-chart")
-    bars, numbers = spec["layer"]
-    [zoom] = bars["params"]
-    assert (bars["mark"]["type"], zoom["select"], zoom["bind"]) == (
-        "bar", {"type": "interval", "encodings": ["x"]}, "scales")
-    assert (numbers["mark"], numbers["encoding"]["text"]) == (
-        {"type": "text", "align": "left", "dx": 4},
-        {"field": "VEGETATED_SQFT", "type": "quantitative", "format": ",d"})
-    assert "scale" not in spec["encoding"]["x"] and not re.search(r"clip|autosize", json.dumps(spec))
-
-    areas = _areas(_rows("vega-lite-views", 2, "roofs-chart"))
-    longest, *others = areas.values()
-    end = 1_200_000
-    assert len(others) == 9 and end - 100_000 < longest < end
-    assert longest / end > 0.93 and max(others) / end < 0.41
-    _says("vega-lite-views", 2, next(iter(areas)), longest, "nine")
+    encoding = spec["encoding"]
+    assert (encoding["color"]["field"], encoding["color"]["legend"]) == ("zip", {"title": "Zip code"})
+    assert (encoding["y"]["field"], encoding["y"]["axis"]) == ("zip", None)
+    assert not re.search(r"config|clip|autosize|limit|columns", json.dumps(spec), re.IGNORECASE)
+    names = sorted(_areas(_rows("vega-lite-views", 2, "roofs-chart")))
+    assert len(names) == 28 < 30
+    # In the picture the 22nd is the last to show, in part.
+    _says("vega-lite-views", 2, 28, 22, *names[21:])
 
 
 def test_the_legend_lies_where_the_bars_are_short_and_the_longest_bar_is_the_top_one():
