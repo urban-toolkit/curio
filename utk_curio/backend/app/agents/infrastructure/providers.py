@@ -199,9 +199,9 @@ model's maximum. A turn and a stream raise :class:`ContextWindowExceeded`
 for it, before it could be read as a refusal of the tools or of the reply
 schema; what the run does then is its own (``turns/turn_loop.py``).
 
-**What a failure says.** A failure on an endpoint a person configured keeps
-the words its server gave, without the keys. One on this Curio's own
-endpoints (``ProviderConfig.on_deployment``) says one of Curio's own
+**What a failed model call says.** On an endpoint a person configured it keeps
+the words its server gave, without the keys. On one of this Curio's own
+endpoints (``ProviderConfig.on_deployment``) it says one of Curio's own
 sentences (``messages.md``), by how the request ended, its reason and its
 HTTP status, which the failure keeps as codes from where it leaves this
 module (:func:`_note_the_outcome`), and a failure no request made, a fault of
@@ -476,8 +476,9 @@ _PICTURE_AS_TEXT = re.compile(r"(?:iVBORw0KGgo|[/_]9j[/_])[A-Za-z0-9+/_-]*=*")
 
 def redacted_text(text: object, config: ProviderConfig | None) -> str:
     """What *text*, a failure or its words, says to whoever reads it: the
-    one path of a failure's words to a chat, a card, a transcript and
-    another model. On one of this Curio's own endpoints
+    one path of a failed model call's words to a chat, a card, a transcript
+    and another model, which a tool's, a job's or a node run's failure does
+    not take. On one of this Curio's own endpoints
     (``ProviderConfig.on_deployment``) a failure of a class Curio did not
     define says one of Curio's own sentences and nothing of its text
     (:func:`_in_curios_words`). Any other text, a failure of an endpoint a

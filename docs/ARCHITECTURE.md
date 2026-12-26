@@ -3195,11 +3195,12 @@ endpoint of the file's key, URL, host and port, and host, and the bytes of a
 picture that a server repeats with the request
 (`providers.without_secrets`) before it is streamed, persisted, logged or returned.
 
-**What a failed reply says.** `providers.redacted_text` is the one path of a
-failure's words to a chat, a card, a transcript and another model. A failure on
-an endpoint a person configured keeps the words its server gave, redacted as
-above. On one of this Curio's own endpoints (`on_deployment`), no text of an
-exception Curio did not write goes on:
+**What a failed model call says.** `providers.redacted_text` is the one path of a
+failed model call's words to a chat, a card, a transcript and another model, for
+the turn, the delegate's run or the Solve's work on a node that made the call. A
+failure on an endpoint a person configured keeps the words its server gave,
+redacted as above. On one of this Curio's own endpoints (`on_deployment`), no
+text of an exception Curio did not write takes that path:
 
 - An exception of a class Curio defines keeps its words, which are Curio's.
 - A failure a request to the model's server raised is told by how the request
@@ -3209,9 +3210,11 @@ exception Curio did not write goes on:
   answer Curio could not read. How it ended is read where the failure leaves
   `providers.py`, as /monitor's check of a model reads it (`_reply_outcome`),
   and goes on with the failure as a reason and a status (`_note_the_outcome`).
-- Any other failure, a fault of Curio's own code in a turn, in a delegate or in a
-  Solve's work on a node among them, names its class and nothing more
-  (`turn.not-finished`).
+- Any other failure that ends that turn, run or work, a fault of Curio's own code
+  among them, names its class and nothing more (`turn.not-finished`).
+
+A tool's, a job's and a node run's failure do not take that path: each says its
+own words, an exception's text among them.
 
 What the server of one of Curio's own endpoints said is in the backend's log,
 redacted, once for each turn and each delegate that failed
