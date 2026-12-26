@@ -64,6 +64,30 @@ class TestScanner:
         refs = sg.scan_sources("const d = await fetch('https://a.gov/data.json');", "javascript")
         assert [(r.kind, r.literal) for r in refs] == [("url", "https://a.gov/data.json")]
 
+    def test_twice_the_strings_of_a_text_take_twice_the_reading(self, monkeypatch):
+        """The scan of a text looks for the key or the keyword each string is
+        the value of right before the string alone, however long the text."""
+        read: list[int] = []
+
+        class Counted:
+            def __init__(self, pattern):
+                self.pattern = pattern
+
+            def search(self, text, start, end):
+                read.append(end - start)
+                return self.pattern.search(text, start, end)
+
+        for name in ("_SCHEMA_KEY_RE", "_PART_KEYWORD_RE"):
+            monkeypatch.setattr(sg, name, Counted(getattr(sg, name)))
+
+        def reading(strings: int) -> int:
+            read.clear()
+            assert len(sg.scan_sources('row("a.csv");\n' * strings, "javascript")) == 1
+            assert len(read) == 2 * strings
+            return sum(read)
+
+        assert reading(2000) < 3 * reading(1000)
+
     def test_extension_table_and_rooted_paths(self):
         assert sg.classify_literal("bras_geosampa_boundary.shp") == "path"
         assert sg.classify_literal("data/tracts.geojson") == "path"

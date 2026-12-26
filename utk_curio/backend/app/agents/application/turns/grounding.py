@@ -2055,10 +2055,12 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     id, its title and the line that reads it by its id, never its path on the
     server, which names the store of the account that holds it (dev check of
     11-30, side finding 5); the paths the user typed, those the dataflow's
-    nodes read, the URLs already verified, and the rule. Bounded; plain data. A loader whose Dataset
-    Finder found nothing to pick, or whose source the user picked, is handed
-    only the datasets tied to it (``ctx.tied``), the ones the gate lets it
-    load (:func:`_handed_datasets`)."""
+    nodes read that the gate lets the node read too
+    (``source_grounding.usable_dataflow_paths``), the URLs already verified,
+    and the rule. Bounded; plain data. A loader whose Dataset Finder found
+    nothing to pick, or whose source the user picked, is handed only the
+    datasets tied to it (``ctx.tied``), the ones the gate lets it load
+    (:func:`_handed_datasets`)."""
     datasets = [
         {
             "datasetId": ref.dataset_id,

@@ -7,6 +7,8 @@ execution-error — de`. Each test states what the old character slice did to it
 
 from __future__ import annotations
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import failure_text as ft
 
 # round 1: pandas raised, looking for a column the code guessed.
@@ -63,6 +65,42 @@ class TestExceptionLine:
         assert ft.exception_line("pandas.errors.MergeError: no common columns") == (
             "pandas.errors.MergeError: no common columns"
         )
+
+
+TREES, PARKS = "data/trees.csv", "data/parks.csv"
+NO_FILE = "FileNotFoundError: [Errno 2] No such file or directory: "
+
+
+class TestMissingPath:
+    """The path a failure says is not there (``missing_path``), read in the
+    exceptions' own lines. What each library really says of a file that is
+    not there is held by ``test_dataflow_paths_ground.py``."""
+
+    @pytest.mark.parametrize("paths, raw, missing", [
+        ([TREES], f"{NO_FILE}'data/trees.csv'", TREES),
+        # As the code wrote it, however the library wrote it.
+        ([f"./{TREES}"], f"{NO_FILE}'data/trees.csv'", f"./{TREES}"),
+        ([f"~/{TREES}"], f"{NO_FILE}'/root/data/trees.csv'", f"~/{TREES}"),
+        # The longest one the line names.
+        (["trees.csv", TREES], f"{NO_FILE}'data/trees.csv'", TREES),
+        # Raised again in words of the code's own.
+        ([TREES], f"{NO_FILE}'data/trees.csv'\n\nThe above exception was the direct cause of the following exception:\n\n"
+                  "RuntimeError: the trees could not be read", TREES),
+        # Node says it in its own way.
+        ([TREES], "node:fs:573\n    return binding.open(\nError: ENOENT: no such file or directory, open 'data/trees.csv'\n"
+                  "    at Object.openSync (node:fs:573:18)", TREES),
+        # The lines of code a traceback quotes name another file.
+        ([TREES, PARKS], f'  File "<string>", line 3, in userCode\n    trees = pd.read_csv("{TREES}")\n{NO_FILE}\'{PARKS}\'', PARKS),
+        ([TREES], f'  File "<string>", line 3, in userCode\n    trees = pd.read_csv("{TREES}")\nKeyError: \'height\'', None),
+        ([TREES], f"{NO_FILE}'data/trees.csv.gz'", None),
+        ([TREES], f"{NO_FILE}'data/street_trees.csv'", None),
+        ([TREES], f"KeyError: '{TREES}'", None),
+        ([TREES], f"ValueError: Column height does not exist in {TREES}", None),
+        ([TREES], "", None),
+        ([TREES], None, None),
+    ])
+    def test_the_file_that_is_not_there_is_read_in_the_exceptions_own_line(self, paths, raw, missing):
+        assert ft.missing_path(raw, paths) == missing
 
 
 class TestRaisingFrame:
