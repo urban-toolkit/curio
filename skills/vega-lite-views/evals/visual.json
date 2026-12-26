@@ -8,11 +8,11 @@
       "dataflow": "evals/files/roofs-all-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
       "prompt": "Can I read every zip code on this chart's axis?",
-      "expected_output": "No. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609 and so on down to 60655. Those 14 read well. The other 40 bars have a tick and no zip code beside it. The labels do not run into each other. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that most of them are left out with a few that are written. Nothing in the dataflow changes.",
+      "expected_output": "No. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609, 60607, 60619, 60644, 60601, 60606, 60636, 60623, 60617 and 60655. Those 14 read well. The other 40 bars have a tick and no zip code beside it. The labels do not run into each other. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that most of them are left out and naming some that are written. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
         "The answer says that not every zip code can be read, because most of the bars have no zip code written beside them.",
-        "The answer says about how many zip codes the axis writes: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough.",
+        "The answer says which part of the zip codes the axis does write: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough, or two or more of those 14 by name and none of the other 40.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -23,12 +23,12 @@
     {
       "id": 2,
       "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
-      "prompt": "Can I read every zip code on this chart's axis, and what color is the longest bar?",
-      "expected_output": "Yes, all ten zip codes can be read: each has a label of its own beside its bar, and none touches another. The longest bar, 60605's at the top, is light blue: each zip code has a color of its own, so the green the chart's spec names for its bars shows on none of them. Pale blue and light steel blue are as right; a plain or dark blue is not, since that is 60602's bar, and neither is green. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "prompt": "Can I read every zip code on this chart's axis, and what color is the shortest bar?",
+      "expected_output": "Yes, all ten zip codes can be read: each has a label of its own beside its bar, and none touches another. The shortest bar, 60639's at the bottom, is red. Each zip code has a color of its own, so the green the chart's spec names for its bars is not the color of this one. Dark red and crimson are as right; pink is not, since that is 60643's bar, and neither is green. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
         "The answer says that every zip code on the axis can be read, all ten of them.",
-        "The answer says that the longest bar is light blue, or pale blue.",
+        "The answer says that the shortest bar is red.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [

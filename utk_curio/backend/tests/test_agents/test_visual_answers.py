@@ -337,10 +337,12 @@ def test_the_five_tallest_buildings_stand_along_the_east_side_and_no_row_says_so
 
     rows = _rows("autark-views", 4, "loop-views").to_crs(3395)
     west, south, east, north = rows.total_bounds
-    places = rows.sort_values("height", ascending=False).head(5).geometry.centroid
+    tallest = rows.sort_values("height", ascending=False).head(6)
+    places = tallest.geometry.centroid
     assert ((places.x - west) / (east - west)).min() > 0.8
-    # Two at the bottom, two about halfway up, one at the top.
-    assert [round(up, 1) for up in sorted((places.y - south) / (north - south))] == [0.1, 0.1, 0.6, 0.6, 1.0]
+    # Two at the bottom, two a little above the middle, one at the top; the sixth, a little below the middle.
+    assert [round(up, 1) for up in (places.y - south) / (north - south)] == [0.1, 0.1, 0.6, 0.6, 1.0, 0.4]
+    assert round(tallest["height"].iloc[4] - tallest["height"].iloc[5]) == 6
     assert {matches._cell(shape, cut=True) for shape in rows.geometry} == {"<MultiPolygon>"}
 
 
@@ -396,21 +398,23 @@ def test_the_axis_of_54_zip_codes_writes_every_fourth_and_the_answer_names_them(
     (``labelOverlap``): the picture shows 14, one in four of the 54."""
     zips = list(_areas(_rows("vega-lite-views", 1, "roofs-chart")))
     assert len(zips) == 54 and all(zip_code.startswith("606") for zip_code in zips)
-    axis = _spec(_dataflow(_case("vega-lite-views", 1).context.dataflow), "roofs-chart")["encoding"]["y"]["axis"]
+    case = _case("vega-lite-views", 1)
+    axis = _spec(_dataflow(case.context.dataflow), "roofs-chart")["encoding"]["y"]["axis"]
     assert axis["labelOverlap"] is True
     written = zips[::4]
-    _says("vega-lite-views", 1, 54, len(written), len(zips) - len(written), *written[:5], written[-1])
+    _says("vega-lite-views", 1, 54, len(written), len(zips) - len(written))
+    assert re.findall(r"\b606\d\d\b", case.expected_output) == written
 
 
-def test_the_longest_bars_color_is_its_zip_codes_and_not_the_specs_green():
-    """The scheme colors the zip codes in their order, and its second color is light blue."""
+def test_the_shortest_bars_color_is_its_zip_codes_and_not_the_specs_green():
+    """The scheme colors the zip codes in their order: its seventh color is red, its eighth pink."""
     spec = _spec(_dataflow(_case("vega-lite-views", 2).context.dataflow), PICKED_CHART)
     assert spec["mark"]["color"] == "green"
     assert (spec["encoding"]["color"]["field"], spec["encoding"]["color"]["scale"]) == ("zip", {"scheme": "category20"})
     areas = _areas(_rows("vega-lite-views", 2, PICKED_CHART))
-    first, second, *_ = sorted(areas)
-    assert max(areas, key=areas.get) == second
-    _says("vega-lite-views", 2, second, first)
+    red, pink = sorted(areas)[6:8]
+    assert min(areas, key=areas.get) == red
+    _says("vega-lite-views", 2, red, pink)
 
 
 def test_the_legend_lies_where_the_bars_are_short_and_the_longest_bar_is_the_top_one():
