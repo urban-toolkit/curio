@@ -397,7 +397,7 @@ def test_nothing_an_agent_reads_says_how_large_the_charts_to_be_seen_are_drawn()
         assert not {"width", "height"} & {*node, *spec}, number
 
 
-def test_the_axis_of_54_zip_codes_writes_every_fourth_and_the_answer_names_them():
+def test_the_axis_of_54_zip_codes_writes_every_fourth_so_the_second_it_writes_is_the_fifth_bars():
     """Vega halves the labels of an axis until none touches another
     (``labelOverlap``): the picture shows 14, one in four of the 54."""
     zips = list(_areas(_rows("vega-lite-views", 1, "roofs-chart")))
@@ -405,9 +405,9 @@ def test_the_axis_of_54_zip_codes_writes_every_fourth_and_the_answer_names_them(
     case = _case("vega-lite-views", 1)
     axis = _spec(_dataflow(case.context.dataflow), "roofs-chart")["encoding"]["y"]["axis"]
     assert axis["labelOverlap"] is True
-    written = zips[::4]
-    _says("vega-lite-views", 1, 54, len(written), len(zips) - len(written))
-    assert re.findall(r"\b606\d\d\b", case.expected_output) == written
+    first, *between, second = zips[:5]
+    assert (first, second) == (zips[::4][0], zips[::4][1]) and first in case.prompt
+    _says("vega-lite-views", 1, 54, len(zips[::4]), first, *between, second)
 
 
 def test_the_legend_of_28_zip_codes_is_the_only_place_that_names_them_and_its_spec_says_of_no_cut():

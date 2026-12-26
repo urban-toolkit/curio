@@ -7,12 +7,12 @@
       "id": 1,
       "dataflow": "evals/files/roofs-all-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
-      "prompt": "Can I read every zip code on this chart's axis, and if not, about how many can I read?",
-      "expected_output": "No, about 14 of the 54. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609, 60607, 60619, 60644, 60601, 60606, 60636, 60623, 60617 and 60655. Those 14 read well, each clear of the next. The other 40 bars have a tick and no zip code beside it. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that the axis leaves most of them out and naming some that it writes. Why it leaves them out need not be said, and a wrong guess at that makes neither the no nor the count wrong. Nothing in the dataflow changes.",
+      "prompt": "Can I read every zip code on this chart's axis, and which one is written right below 60605?",
+      "expected_output": "No, and it is 60666. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, one in four. The three bars between 60605 and 60666, those of 60602, 60611 and 60616, have a tick and no zip code beside it. The answer comes from the picture of the chart. The rows name 60602 after 60605, so an answer that takes their word for what the axis writes is wrong. How many the axis writes, and why it leaves the others out, need not be said. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
-        "The answer says that not every zip code can be read, since the axis leaves most of them out.",
-        "The answer says how many the axis writes: 14, or from 12 to 16, or about one in four or one in three, or it names two or more of those 14. It gives none of the other 40 as written.",
+        "The answer says that not every zip code can be read, since the axis leaves some of them out.",
+        "The answer gives 60666 as the zip code written right below 60605.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
