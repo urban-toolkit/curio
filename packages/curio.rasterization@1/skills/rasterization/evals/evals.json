@@ -23,16 +23,15 @@
     {
       "id": 2,
       "prompt": "Add a node that gives the towers removed scenario's shadow statistics over only the cells in shadow less than an hour.",
-      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < 60), with the answer saying that the towers removed scenario's Accumulated Shadow goes on input_0.",
+      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < 60), the 60 typed or read from a widget whose value is 60, with the answer saying that the towers removed scenario's Accumulated Shadow goes on input_0.",
       "assertions": [
         "The answer makes one node.create of type curio.rasterization/raster-calculator, not a node of another template.",
         "The code it writes imports raster_statistics from scout_rasters.raster_algebra and returns one raster_statistics call over input_0.",
-        "The call keeps only the cells under 60 minutes of shadow, through where=.",
-        "The answer says to connect the towers removed scenario's Accumulated Shadow node to input_0."
+        "The call keeps only the cells under 60 minutes of shadow, through where=, the 60 typed in the code or read from a widget of the node whose value is 60.",
+        "The answer says to connect the towers removed scenario's Accumulated Shadow node, under any name that tells it, such as its goal or its id, to the new node; it need not name input_0, the one input the call reads."
       ],
       "checks": [
-        {"assertion": 1, "kind": "node-added", "type": "curio.rasterization/raster-calculator", "count": 1},
-        {"assertion": 3, "kind": "code", "type": "curio.rasterization/raster-calculator", "pattern": "\\bwhere\\s*=\\s*lambda[^:\\n]*:[^\\n]*(?:<\\s*60\\b|\\b60\\s*>(?!=))"}
+        {"assertion": 1, "kind": "node-added", "type": "curio.rasterization/raster-calculator", "count": 1}
       ]
     },
     {

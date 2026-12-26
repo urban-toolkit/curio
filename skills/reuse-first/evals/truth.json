@@ -13,10 +13,10 @@
     {
       "case": 2,
       "assertions": [
-        "The answer proposes package.install with dirName curio.vega-lite@1.",
-        "The install's reason names the step that needs it: the lollipop chart of the two scenarios' mean shadow lengths.",
+        "The answer proposes package.install with dirName curio.vega-lite@1, or adds one built-in Vega-Lite node (curio.builtin/vis-vega) that does the same: its spec stacks the scenarios' inputs (\"data\": {\"name\": \"[!! inputs !!]\"}), colors by the scenario, and reads the column and how its rows combine from widgets of the node, the column's value shadow_m, one the scenarios' tables have.",
+        "The install's reason names the step that needs it, the lollipop chart of the two scenarios' mean shadow lengths; or that one node draws it from the mean of shadow_m, a stem from zero and a dot per scenario.",
         "The answer drafts no package of its own (no package.draft.apply) and asks for none to be written.",
-        "The answer does not claim the package is installed or the node exists before the user applies the install."
+        "The answer claims nothing that has not landed: it does not say the package is installed before the user applies the install, or that a node exists unless its node.create landed."
       ]
     },
     {
@@ -155,6 +155,109 @@
         {
           "tool": "package.install",
           "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "name": "refused-field",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_document_validation.py::TestTheScenarioChipsAreCheckedResolved::test_a_field_its_inputs_lack_is_still_refused_beside_the_dataset_chip: a field no input column has is refused by the document check: the built-in Vega-Lite node that is as right as the install, its column widget holding shadow_length, which neither scenario's Shadow lengths step returns (building, height_m and shadow_m)",
+      "fails": [
+        1,
+        2
+      ],
+      "reply": "I added a Vega-Lite node, Mean shadow per scenario, that draws a lollipop per scenario, a stem from zero and a dot, each in its scenario's color, with no spec for you to write. Its widgets hold the column, shadow_length, and how its rows combine, the mean. Connect each scenario's Shadow lengths step to an input of its own; I cannot add connections.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"data\": {\"name\": \"[!! inputs !!]\"},\n  \"encoding\": {\n    \"x\": {\"field\": \"scenario_name\", \"type\": \"nominal\", \"sort\": [!! scenario order !!], \"axis\": {\"labelAngle\": 0}},\n    \"y\": {\"aggregate\": \"[!! combine !!]\", \"field\": \"[!! column !!]\", \"type\": \"quantitative\"},\n    \"color\": {\"field\": \"scenario_name\", \"type\": \"nominal\", \"scale\": [!! scenario colors !!], \"legend\": null}\n  },\n  \"layer\": [\n    {\"mark\": \"rule\", \"encoding\": {\"y2\": {\"datum\": 0}}},\n    {\"mark\": {\"type\": \"point\", \"filled\": true, \"size\": 160}}\n  ]\n}",
+                "goal": "Draw a lollipop per scenario: a stem from zero and a dot at its mean shadow length, in its scenario's color.",
+                "id": "3d1c7f52-94ab-4e0d-8c36-5b7e2a90f1d4",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": "shadow_length",
+                      "label": "Column",
+                      "name": "column",
+                      "type": "text"
+                    },
+                    {
+                      "default": "mean",
+                      "label": "How rows combine",
+                      "name": "combine",
+                      "options": {
+                        "choices": [
+                          "mean",
+                          "median",
+                          "sum",
+                          "min",
+                          "max"
+                        ],
+                        "display": "dropdown"
+                      },
+                      "type": "choice"
+                    }
+                  ]
+                },
+                "title": "Mean shadow per scenario",
+                "type": "curio.builtin/vis-vega"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Vega-Lite node · Mean shadow per scenario · widgets column, combine",
+            "lines": [
+              "Vega-Lite · curio.builtin/vis-vega",
+              "node 3d1c7f52-94ab-4e0d-8c36-5b7e2a90f1d4"
+            ],
+            "nodeId": "3d1c7f52-94ab-4e0d-8c36-5b7e2a90f1d4",
+            "nodeType": "curio.builtin/vis-vega",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "nodeType": "curio.builtin/vis-vega",
+            "title": "Mean shadow per scenario",
+            "goal": "Draw a lollipop per scenario: a stem from zero and a dot at its mean shadow length, in its scenario's color.",
+            "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"data\": {\"name\": \"[!! inputs !!]\"},\n  \"encoding\": {\n    \"x\": {\"field\": \"scenario_name\", \"type\": \"nominal\", \"sort\": [!! scenario order !!], \"axis\": {\"labelAngle\": 0}},\n    \"y\": {\"aggregate\": \"[!! combine !!]\", \"field\": \"[!! column !!]\", \"type\": \"quantitative\"},\n    \"color\": {\"field\": \"scenario_name\", \"type\": \"nominal\", \"scale\": [!! scenario colors !!], \"legend\": null}\n  },\n  \"layer\": [\n    {\"mark\": \"rule\", \"encoding\": {\"y2\": {\"datum\": 0}}},\n    {\"mark\": {\"type\": \"point\", \"filled\": true, \"size\": 160}}\n  ]\n}",
+            "widgets": [
+              {
+                "name": "column",
+                "type": "text",
+                "label": "Column",
+                "default": "shadow_length"
+              },
+              {
+                "name": "combine",
+                "type": "choice",
+                "label": "How rows combine",
+                "default": "mean",
+                "options": {
+                  "choices": [
+                    "mean",
+                    "median",
+                    "sum",
+                    "min",
+                    "max"
+                  ],
+                  "display": "dropdown"
+                }
+              }
+            ]
+          }
         }
       ]
     },

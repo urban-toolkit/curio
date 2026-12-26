@@ -14,6 +14,11 @@ metadata:
 ---
 ## The starter document an Autark node suggests
 
+First look whether any layer the map would draw has geometry. When none does,
+and none is a raster, write no document and delegate none: tell the user that a
+map draws only shapes, and which node should return a GeoDataFrame, its points
+built from the table's longitude and latitude columns when it has them.
+
 When an Autark node is connected to a node that has already run, and its
 editor is still empty, Curio fills it with a starter document chosen from the
 input's layers, the same way a Vega-Lite node fills itself. Until someone edits
@@ -25,11 +30,10 @@ of each), then the family the document writes and what it draws. First match
 wins:
 
 {{autk.starter_ladder}}
-- no geometry -> no document at all
 
 Column roles come from pandas dtypes: {{starter.dtype_roles}}.
 
-A map draws tables with geometry, and a raster by one band, though the ladder
-leaves rasters out. A DataFrame input is read through its one
-geometry column; one with no geometry column, or with several, cannot be drawn,
-so have the upstream node return a GeoDataFrame with its active geometry set.
+A map draws a raster by one band, though the ladder leaves rasters out. A
+DataFrame input is read through its one geometry column; one with several cannot
+be drawn either, so have its node return a GeoDataFrame with its active geometry
+set.

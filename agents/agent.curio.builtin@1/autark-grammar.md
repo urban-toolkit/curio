@@ -118,7 +118,7 @@ A map layer's or a plot's "osmElements": {elements} It reads a table the documen
 
 ## links
 
-Links a plot to a layer of a map: a selection in the plot highlights the same rows on the layer, and a pick on the layer selects them in the plot.
+Links a plot to a layer of a map: a selection in the plot highlights the same rows on the layer, and a pick on the layer selects them in the plot. A document that draws a map and a plot of one table links them, unless the user asks for them apart: {"source": "heights", "target": "buildings"}, the plot's "id" and the "id" the map is given, with "events", such as ["brushX"], on the plot.
 
 ## links-action
 

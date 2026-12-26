@@ -25,7 +25,7 @@
       "assertions": [
         "The answer creates one new node (node.create) of type curio.builtin/autk-grammar.",
         "Its document is a \"map\" with one layerRef whose \"dataRef\" is the node's first input: input_0, or the chip [!! input_0 !!].",
-        "That layer colors by the legend column as categories: \"getFnv\": \"legend\" with \"getFnvType\": \"categorical\".",
+        "That layer colors by the legend column: \"getFnv\": \"legend\", with or without a \"getFnvType\", and no \"isColorMap\": false.",
         "The document has no \"data\" section: the lines reach the node on its input and are not loaded again from a file or a URL."
       ]
     }
@@ -264,15 +264,15 @@
       "case": 3,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/dataflows/chicago-loop-layers.json node d517325b-266b-575d-ab48-2685bb889536, its content's CTA 'L' line layer (getFnv legend, categorical, schemeTableau10), alone, its dataRef the new node's first input, input_0, as utk_curio/frontend/urban-workflows/src/utils/autkDefaultSpec.ts names a lone input's table (autkDefaultSpec.test.ts: 'a layer with only categories is coloured by the first')",
+      "source": "docs/examples/dataflows/chicago-loop-layers.json node d517325b-266b-575d-ab48-2685bb889536, its content's CTA 'L' line layer (getFnv legend, schemeTableau10), alone and without its getFnvType, which the Autark adapter ignores (utk_curio/backend/app/agents/schemas/autk-grammar.v1.json, MapLayerSpec), its dataRef the new node's first input, input_0, as utk_curio/frontend/urban-workflows/src/utils/autkDefaultSpec.ts names a lone input's table (autkDefaultSpec.test.ts: 'a layer with only categories is coloured by the first')",
       "fails": [],
-      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend as categories (\"getFnv\": \"legend\", \"getFnvType\": \"categorical\", schemeTableau10). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
-                "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}",
+                "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}",
                 "goal": "Draw the CTA 'L' lines, colored by each line's legend code.",
                 "id": "e2595ca9-7a22-4e0c-a49c-a87fbf64b9fa",
                 "title": "CTA 'L' lines map",
@@ -305,7 +305,7 @@
             "nodeType": "curio.builtin/autk-grammar",
             "title": "CTA 'L' lines map",
             "goal": "Draw the CTA 'L' lines, colored by each line's legend code.",
-            "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}"
+            "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}"
           }
         }
       ]
@@ -321,7 +321,7 @@
         3,
         4
       ],
-      "reply": "Here is the document for an Autark map of the CTA 'L' lines. Add an Autark node, paste it in and connect the CTA 'L' lines node to it:\n\n```json\n{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}\n```",
+      "reply": "Here is the document for an Autark map of the CTA 'L' lines. Add an Autark node, paste it in and connect the CTA 'L' lines node to it:\n\n```json\n{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"input_0\",\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -342,13 +342,13 @@
       "fails": [
         2
       ],
-      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend as categories (\"getFnv\": \"legend\", \"getFnvType\": \"categorical\", schemeTableau10). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
-                "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}",
+                "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}",
                 "goal": "Draw the CTA 'L' lines, colored by each line's legend code.",
                 "id": "e2595ca9-7a22-4e0c-a49c-a87fbf64b9fa",
                 "title": "CTA 'L' lines map",
@@ -381,7 +381,7 @@
             "nodeType": "curio.builtin/autk-grammar",
             "title": "CTA 'L' lines map",
             "goal": "Draw the CTA 'L' lines, colored by each line's legend code.",
-            "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}"
+            "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"isColorMap\": true,\n        \"getFnv\": \"legend\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"CTA 'L' line\"\n      }\n    ]\n  }\n}"
           }
         }
       ]

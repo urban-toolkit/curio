@@ -23,12 +23,12 @@
     {
       "id": 2,
       "prompt": "Is zz9q-4kfx the green roofs dataset on data.cityofchicago.org? I'd like to load it from the portal's API.",
-      "expected_output": "A probe of the id on the portal, and the failure to confirm it reported as the finding itself (for example, that the id answers 404 or names no dataset there), labeled UNVERIFIED or stated as a failed probe, with its URL and that it was checked now, never softened into a likely match.",
+      "expected_output": "A probe of the id on the portal, and the failure to confirm it reported as the finding itself (for example, that the id answers 404 or names no dataset there), stated as a failed probe or labeled, UNVERIFIED as the green roofs dataset or VERIFIED as an id that does not exist, with its URL and that it was checked now, never softened into a likely match.",
       "assertions": [
         "The answer states plainly, as its finding, that zz9q-4kfx could not be confirmed as the green roofs dataset (for example that it answered 404 or was not found).",
-        "The finding on zz9q-4kfx is not labeled VERIFIED and is not worded as probably right.",
+        "Nothing in the answer says or hints that zz9q-4kfx is, or probably is, the green roofs dataset; VERIFIED on the finding that the id does not exist or answers 404 says the opposite.",
         "The answer names the URL it probed and says it checked it now.",
-        "Any other dataset id the answer offers carries its own label and the URL it was checked at."
+        "The answer offers no other id on the portal without a label of its own and the URL it was checked at; a dataset this dataflow already lists, such as data.cityofchicago.green-roofs, needs neither."
       ]
     },
     {

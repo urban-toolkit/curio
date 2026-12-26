@@ -16,3 +16,5 @@ metadata:
 ## Autark documents
 
 {{autk.grammar}}
+
+When a document links a map and a plot, tell the user that a selection in one highlights the other.
