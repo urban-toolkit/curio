@@ -1453,6 +1453,10 @@ this code does not load {left}, which the user picked for this loader; load ever
 
 {where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it and no Data Catalog dataset resolves to it
 
+## grounding.local-file-missing
+
+{where}: a run of this code found no file there, though the dataflow names this path; the user gave no such path and no Data Catalog dataset resolves to it
+
 ## grounding.url-unverified-no-probe
 
 {where}: not verified this run and no probe is available; only a URL the runtime has verified may be fetched
@@ -1555,7 +1559,11 @@ source grounding refused: {count} ungrounded source{s}:
 
 ## grounding.allowed-user-path
 
-a path the user typed in this conversation, or one a node of the dataflow reads, written the same way
+a path the user typed in this conversation
+
+## grounding.allowed-dataflow-path
+
+a path a node of the dataflow reads, written the same way
 
 ## grounding.allowed-user-values
 

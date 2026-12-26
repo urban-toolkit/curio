@@ -17,6 +17,8 @@ The rules (all runtime-enforced; prompt wording only teaches them):
   dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
+- a path only the dataflow's nodes read is no source where a run of the same
+  Solve found no file there (:func:`found_no_file`);
 - when the user asked for catalog datasets by id (or confirmed some for the
   node), code that reads catalog data must read one of those (#411);
 - a **URL** is grounded only when the runtime probed it this run (the dev/67-4
@@ -164,6 +166,7 @@ from utk_curio.backend.app.users.connection_keys import (  # noqa: E402
     secret_names as _secret_names,
 )
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import failure_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.execution import workflow_spec
 
@@ -273,8 +276,14 @@ class GroundingContext:
     user_paths: set[str] = field(default_factory=set)
     #: Reads the local paths the dataflow's nodes read now
     #: (``grounding._dataflow_paths``), asked only for a path nothing else
-    #: grounds: one of them is grounded too. None reads none.
+    #: grounds: one of them is grounded too, unless :func:`_dataflow_refusal`
+    #: says why not. None reads none.
     dataflow_paths: Callable[[], frozenset[str]] | None = None
+    #: The paths, normalized, a run of this Solve found no file at while only
+    #: the dataflow grounded them (:func:`found_no_file`): they ground nothing
+    #: for the rest of it. One set for all the Solve's nodes
+    #: (``VerifiedRounds._loop_grounding_ctx``).
+    missing_paths: set[str] = field(default_factory=set)
     verified_urls: dict[str, dict] = field(default_factory=dict)
     synthetic_requested: bool = False
     is_data_loading: bool = False
@@ -1941,6 +1950,36 @@ def _dataflow_match(literal: str, ctx: GroundingContext) -> bool:
     return ctx.dataflow_paths is not None and any(_norm_path(p) == wanted for p in ctx.dataflow_paths())
 
 
+def _dataflow_refusal(literal: str, ctx: GroundingContext, where: str) -> str | None:
+    """Why the path *literal*, which only the dataflow grounds, is no source
+    of the node, read at *where*, or None: a run of this Solve found no file
+    there."""
+    if _norm_path(literal) in ctx.missing_paths:
+        return agent_text.message("grounding.local-file-missing", where=where)
+    return None
+
+
+def usable_dataflow_paths(ctx: GroundingContext) -> list[str]:
+    """The paths the dataflow's nodes read that the node may read too, in
+    order (:func:`_dataflow_refusal`)."""
+    paths = ctx.dataflow_paths() if ctx.dataflow_paths is not None else ()
+    return sorted(path for path in paths if _dataflow_refusal(path, ctx, path) is None)
+
+
+def found_no_file(verdict: GroundingVerdict, failure: object, ctx: GroundingContext) -> bool:
+    """Whether *failure*, the traceback of a run of the code *verdict*
+    judged, says that a file is not there whose path only the dataflow
+    grounded (``failure_text.missing_path``). The path then grounds nothing
+    for the rest of the Solve (``ctx.missing_paths``)."""
+    missing = failure_text.missing_path(failure, [ref.literal for ref in verdict.refs if ref.kind == "path"])
+    if missing is None or not any(
+        ref["kind"] == DATAFLOW_PATH and ref["value"] == missing for ref in (verdict.source or {}).get("refs") or ()
+    ):
+        return False
+    ctx.missing_paths.add(_norm_path(missing))
+    return True
+
+
 def _verified_match(literal: str, ctx: GroundingContext) -> dict | None:
     wanted = _norm_url(literal)
     for url, evidence in ctx.verified_urls.items():
@@ -2102,6 +2141,10 @@ def _judge_refs(
             elif _user_match(ref.literal, ctx):
                 source_refs.append({"kind": "user-path", "value": ref.literal[:_VALUE_MAX_CHARS]})
             elif _dataflow_match(ref.literal, ctx):
+                refusal = _dataflow_refusal(ref.literal, ctx, where)
+                if refusal is not None:
+                    violations.append(refusal)
+                    continue
                 source_refs.append({"kind": DATAFLOW_PATH, "value": ref.literal[:_VALUE_MAX_CHARS]})
             else:
                 violations.append(
@@ -2499,6 +2542,8 @@ def refusal_text(verdict: GroundingVerdict, ctx: GroundingContext) -> str:
     for i, violation in enumerate(verdict.violations, 1):
         lines.append(f"({i}) {violation}")
     allowed = [agent_text.message("grounding.allowed-user-path")]
+    if usable_dataflow_paths(ctx):
+        allowed.append(agent_text.message("grounding.allowed-dataflow-path"))
     if ctx.is_data_loading and ctx.user_messages:
         allowed.append(agent_text.message("grounding.allowed-user-values"))
     allowed.extend(ctx.hints)

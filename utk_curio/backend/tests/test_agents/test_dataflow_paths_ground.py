@@ -9,10 +9,16 @@ chart's or a map's document. A file a note, JavaScript, a comment, a
 description or code that does not parse names is none of them. An agent's own
 writes pass the same check, so no path enters that way, and a path that only
 looks like one the dataflow reads is refused as before.
+
+Such a file is no source where a run of the same Solve found none: the next
+round that keeps its path is refused for its source, and the loader's Dataset
+Finder is asked.
 """
 from __future__ import annotations
 
 import json
+import textwrap
+import traceback
 
 import pytest
 
@@ -216,3 +222,133 @@ def test_the_file_a_loaders_own_code_reads_does_not_ground_the_loader(tmp_curio)
     assert grounding._node_own_source(loader, ctx) is None
     ctx.user_paths = {TREES}
     assert grounding._node_own_source(loader, ctx) is not None
+
+
+# -- a file that is not there -------------------------------------------------
+
+#: Code that reads a file, by what opens it, and that file, which is not there.
+READERS = {
+    "open": ("data/gone.csv", 'with open("data/gone.csv") as file:\n    return file.read()'),
+    "pandas": ("data/gone.csv", 'import pandas as pd\nreturn pd.read_csv("data/gone.csv")'),
+    "geopandas": ("data/gone.geojson", 'import geopandas as gpd\nreturn gpd.read_file("data/gone.geojson")'),
+    "rasterio": ("data/gone.tif", 'import rasterio\nreturn rasterio.open("data/gone.tif").read(1)'),
+    "duckdb": ("data/gone.parquet", 'import duckdb\nreturn duckdb.read_parquet("data/gone.parquet").df()'),
+}
+
+
+def _run_here(_endpoint, payload) -> dict:
+    """The sandbox's answer to a run of the payload's code, run in this process."""
+    names: dict = {}
+    try:
+        exec("def node():\n" + textwrap.indent(payload["code"], "    "), names)
+        names["node"]()
+    except Exception:  # noqa: BLE001 - what the run says of its failure
+        return {"stdout": [], "stderr": traceback.format_exc(), "output": {"path": "", "dataType": "str"}}
+    return {"stdout": [], "stderr": "", "output": {"path": "art-1", "dataType": "dataframe"}}
+
+
+def _solve(app, goal: str, code: str) -> tuple[dict, list, list]:
+    """A Solve's rounds on a loader whose builder writes *code* each time,
+    beside a node whose code is the same: what they came to, the files each
+    call of the builder was handed, and when the loader's Dataset Finder was
+    asked: before its rounds (None), and after them ("post")."""
+    from utk_curio.backend.app.agents.application.solve import rounds
+    from utk_curio.backend.app.projects import storage
+
+    key, project = verified_rounds.KEY, verified_rounds.PID
+    loader = _node("roofs", DL, "", goal)
+    spec = {"dataflow": {"nodes": [_node("reads", CA, code, "read the file"), loader], "edges": [], "name": "wf",
+                         "task": "map the roofs"}}
+    _seed_builtin(key)
+    storage.write_spec(key, project, spec)
+    handed, asked = [], []
+
+    def builder(inputs, refused=None):
+        handed.append(inputs["sourceGrounding"]["dataflowPaths"])
+        return "ok", code, {"executionId": f"child-{len(handed)}"}
+
+    def finder(node, ctx, *, stage=None, ask=True, rounds_failed=None):
+        asked.append(stage)
+        return {"state": "awaiting", "detail": "its Dataset Finder found 2", "wait": "pick"} if stage == "post" else {}
+
+    with app.test_request_context():
+        _events, outcome = verified_rounds._drive(rounds._verified_content_rounds(
+            key, project, spec=spec, node=loader, resolution=verified_rounds._Resolution(), config=None,
+            parent_execution_id="exec-1", parent_coord="agent.curio.dataflow-builder@1", attachment_id="att-1",
+            exec_fn=_run_here, grounding_loop_ctx={"granted": [], "manifest": None}, delegate_runner=builder,
+            resolve_source=finder,
+        ))
+    return outcome, handed, asked
+
+
+def _kinds(outcome: dict) -> list:
+    return [attempt["kind"] for attempt in outcome["attempts"]]
+
+
+@pytest.mark.parametrize("library", list(READERS))
+def test_a_loader_whose_file_is_not_there_goes_to_its_dataset_finder(app, tmp_curio, library):
+    path, code = READERS[library]
+
+    outcome, handed, asked = _solve(app, "load the roofs", code)
+
+    assert _kinds(outcome) == ["execution-error", "ungrounded-source", "ungrounded-source"], outcome["roundsTrace"]
+    assert "a run of this code found no file there" in outcome["attempts"][1]["detail"]
+    assert handed == [[path], [], []]
+    assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"])
+
+
+def test_a_last_round_that_finds_no_file_asks_the_finder_too(app, tmp_curio, monkeypatch):
+    monkeypatch.setenv("CURIO_SOLVE_MAX_ATTEMPTS", "1")
+
+    outcome, _handed, asked = _solve(app, "load the roofs", READERS["pandas"][1])
+
+    assert _kinds(outcome) == ["execution-error"]
+    assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"]), outcome["evidence"]
+
+
+def test_a_solve_runs_code_on_a_file_that_is_not_there_once(client, user_and_token, loop, monkeypatch):
+    """Once a run of the first node finds no file, no other node of the Solve
+    and no later pass of it runs code on that path."""
+    from utk_curio.backend.app.agents.application.solve import budgets
+
+    user, _token = user_and_token
+    token, project = loop
+    code = f'import pandas as pd\nreturn pd.read_csv("{TREES}").groupby("species").size()'
+    ran = []
+
+    def gone(_endpoint, payload) -> dict:
+        ran.append(payload["code"])
+        return {"stdout": [], "stderr": f"FileNotFoundError: [Errno 2] No such file or directory: '{TREES}'",
+                "output": {"path": "", "dataType": "str"}}
+
+    monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", gone)
+    # One node at a time: the second starts once the first is over.
+    monkeypatch.setattr(budgets, "SOLVE_MAX_WORKERS", 1)
+    plan = _TreeCounts("species", "ward")
+    att, landed, _calls = plan._applied_plan(client, user, token, project, monkeypatch, lambda frame: code)
+
+    solved = plan._solve(client, token, project, att)
+
+    results = [solved["results"][node["id"]] for node in landed["appliedGraph"]["nodes"]]
+    assert [result["status"] for result in results] == ["failed", "failed"], results
+    assert len(ran) == 1, ran
+
+
+def test_a_run_that_fails_otherwise_leaves_the_file_a_source(app, tmp_curio):
+    file = tmp_curio / "trees.csv"
+    file.write_text("height\n3\n", encoding="utf-8")
+
+    outcome, handed, asked = _solve(
+        app, "load the roofs", f'import pandas as pd\nreturn pd.read_csv("{file.as_posix()}")["width"]')
+
+    assert _kinds(outcome)[0] == "execution-error" and "ungrounded-source" not in _kinds(outcome)
+    assert all(paths == [file.as_posix()] for paths in handed) and asked == [None]
+
+
+def test_a_path_the_user_typed_stays_theirs_to_load(app, tmp_curio):
+    path, code = READERS["pandas"]
+
+    outcome, _handed, asked = _solve(app, f"load the roofs of {path}", code)
+
+    assert _kinds(outcome)[0] == "execution-error" and "ungrounded-source" not in _kinds(outcome)
+    assert asked == [None]

@@ -1798,6 +1798,7 @@ def _grounding_context(
         read_catalog=read_catalog,
         user_paths=source_grounding.user_paths(texts),
         dataflow_paths=_dataflow_paths(user_key, project_id),
+        missing_paths=loop_ctx.setdefault("_missing_paths", set()),
         verified_urls=verified,
         synthetic_requested=source_grounding.synthetic_requested(texts, params),
         is_data_loading=is_data_loading,
@@ -2055,10 +2056,12 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     id, its title and the line that reads it by its id, never its path on the
     server, which names the store of the account that holds it (dev check of
     11-30, side finding 5); the paths the user typed, those the dataflow's
-    nodes read, the URLs already verified, and the rule. Bounded; plain data. A loader whose Dataset
-    Finder found nothing to pick, or whose source the user picked, is handed
-    only the datasets tied to it (``ctx.tied``), the ones the gate lets it
-    load (:func:`_handed_datasets`)."""
+    nodes read that the gate lets the node read too
+    (``source_grounding.usable_dataflow_paths``), the URLs already verified,
+    and the rule. Bounded; plain data. A loader whose Dataset Finder found
+    nothing to pick, or whose source the user picked, is handed only the
+    datasets tied to it (``ctx.tied``), the ones the gate lets it load
+    (:func:`_handed_datasets`)."""
     datasets = [
         {
             "datasetId": ref.dataset_id,
@@ -2080,7 +2083,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     return {
         "catalogDatasets": datasets,
         "userPaths": sorted(ctx.user_paths)[:24],
-        "dataflowPaths": sorted(ctx.dataflow_paths() if ctx.dataflow_paths else ())[:24],
+        "dataflowPaths": source_grounding.usable_dataflow_paths(ctx)[:24],
         "verifiedUrls": sorted(ctx.verified_urls)[:24],
         "availableSecrets": secrets,
         "syntheticRequested": bool(ctx.synthetic_requested),
