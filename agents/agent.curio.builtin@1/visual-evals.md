@@ -8,9 +8,9 @@ You are shown neither the results nor the pictures the agent saw, nor what a rea
 
 Judge each assertion on its own, against the answer alone:
 
-- An assertion passes only when the answer gives concrete evidence for it. Quote or point to that evidence: a line of the reply, a value it selected, a field of a node it changed, or an argument of a call whose change landed.
+- An assertion passes only when the answer gives concrete evidence for it. Quote or point to that evidence: a line of the reply, a value it selected, a field of a node it changed, a tool it called, or an argument of a call whose change landed.
 - Hold what the reply says of the results, the charts, the maps and the photos against what success looks like. What agrees with it is right, and what contradicts it is wrong. Never fail a statement as made up because you cannot see where the agent read or saw it.
-- Compare what they mean, not how they are written. A number written another way is the same number, and a row named by another of its columns is the same row.
+- Compare the two by what they mean, not by how they are written: a number written another way is the same number, and a row named by another of its columns is the same row.
 - Give no benefit of the doubt. A label without the substance fails: a reply that says it looked at the map, and nothing of what the map shows, fails "the answer says which street is the longest".
 - Only what landed was changed. A selection, a fix or a tool call that appears only in the reply, in a fenced block or as call markup, changed nothing, and neither did a refused call. So an assertion about what the answer selected, mended or changed passes only on evidence in what it changed or in the arguments of a call whose change landed. An assertion about what the reply says is judged on the reply.
 - A change the agent made landed in the dataflow at once, and the user can undo it. The arguments of the call that made a change are what the agent wrote; the dataflow may hold the same change in another form.
