@@ -3203,12 +3203,12 @@ exception Curio did not write goes on:
 
 - An exception of a class Curio defines keeps its words, which are Curio's.
 - A failure a request to the model's server raised is told by how the request
-  ended alone, in one sentence of `messages.md` for each: no answer, no answer
-  in time, busy (HTTP 429), failed (a 5xx, with its status), refused (any other
-  status), too long for the model, or an answer Curio could not read. How it
-  ended is read where the failure leaves `providers.py`, as /monitor's check of
-  a model reads it (`_reply_outcome`), and goes on with the failure as a reason
-  and a status (`_note_the_outcome`).
+  ended alone, in one sentence of `messages.md` for each: no whole answer, and
+  no status that says why; no answer in time; busy (HTTP 429); failed (a 5xx,
+  with its status); refused (any other status); too long for the model; or an
+  answer Curio could not read. How it ended is read where the failure leaves
+  `providers.py`, as /monitor's check of a model reads it (`_reply_outcome`),
+  and goes on with the failure as a reason and a status (`_note_the_outcome`).
 - Any other failure, a fault of Curio's own code in a turn, in a delegate or in a
   Solve's work on a node among them, names its class and nothing more
   (`turn.not-finished`).

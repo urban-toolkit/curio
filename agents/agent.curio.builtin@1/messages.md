@@ -1995,7 +1995,7 @@ the model's server stopped sending: nothing came for {seconds} s after it was as
 
 ## turn.server-unreachable
 
-the model's server could not be reached; try again in a moment, or pick another model
+the model's server could not be reached, or dropped the request; try again in a moment, or pick another model
 
 ## turn.server-too-slow
 
