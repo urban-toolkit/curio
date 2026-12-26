@@ -134,7 +134,7 @@ CODE = {
     ("utk_curio/tools/skill_eval_tab.py", "<module>",
      "() => {\n    const brief = (value) => Arr"): "the JavaScript that reads what an evaluation's tab shows",
     ("utk_curio/tools/skill_eval_tab.py", "<module>",
-     "async () => {\n    await window.__curio_p"): "the JavaScript that reads Chrome's WebGPU adapter",
+     "async () => {\n    const wait = (ms) => n"): "the JavaScript that reads Chrome's WebGPU adapter",
 }
 
 
