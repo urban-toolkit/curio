@@ -1459,7 +1459,7 @@ this code does not load {left}, which the user picked for this loader; load ever
 
 ## grounding.local-file-no-node-reads
 
-{where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it and no Data Catalog dataset resolves to it
+{where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it by its whole path and no Data Catalog dataset resolves to it
 
 ## grounding.local-file-missing
 
