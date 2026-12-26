@@ -59,7 +59,9 @@ several, by its id; a node's only view is named by its node alone:
   number and its text alike, and goes by ``field`` when named.
   ``"values": []`` is no agent's selection there.
 - ``picture``: a call of the model carried a picture of ``node``, of its view
-  ``view`` or of its row ``row`` when named.
+  ``view`` or of its row ``row`` when named. ``node`` may list several nodes,
+  any of which counts: a node that shows the rows it is given and the one
+  that feeds it hold the same photo in the same row.
 - ``network``: what a check of the test case's ``network``, made again after
   the run, finds. Either ``left``, a list of ``{"kind", "line"}``: exactly as
   many problems, one of each entry's kind naming that line; or ``lines``:
@@ -121,6 +123,12 @@ class Check:
     @property
     def absent(self) -> bool:
         return bool(self.holds.get("absent"))
+
+    @property
+    def nodes(self) -> list:
+        """The nodes it names: none, one, or for a picture any of several."""
+        named = self.holds.get("node")
+        return named if isinstance(named, list) else [] if named is None else [named]
 
     def as_dict(self) -> dict:
         return {"assertion": self.assertion, "kind": self.kind, **dict(self.holds)}
@@ -414,8 +422,9 @@ def _holds(check: Check, run: RunRecord) -> bool:
         return _selects(holds, (run.state.get("selections") or {}).get(str(holds["node"])) or {})
     if kind == PICTURE:
         # A picture with no file was drawn, and reached no call of the model.
+        nodes = set(map(str, check.nodes))
         return any(
-            shown.get("file") and str(shown.get("node")) == str(holds["node"])
+            shown.get("file") and str(shown.get("node")) in nodes
             and all(shown.get(key) == holds[key] for key in ("view", "row") if key in holds)
             for shown in run.state.get("pictures") or [])
     if kind == NETWORK:

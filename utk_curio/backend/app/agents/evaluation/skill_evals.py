@@ -387,16 +387,20 @@ def _network(raw, nodes: Mapping, where: str, problems: list[str]) -> Mapping | 
     return raw
 
 
-def _misnamed(holds: Mapping, nodes: Mapping) -> str | None:
-    """Why the node or the view a check *holds* is none of *nodes*, the
+def _misnamed(check: case_checks.Check, nodes: Mapping) -> str | None:
+    """Why the node or the view *check* names is none of *nodes*, the
     dataflow's by their ids; None when each it names is there. A node's only
     view goes by no id: an agent's selection there is kept under none, and a
-    look at it may name none."""
+    look at it may name none. A picture alone may be of any of several
+    nodes, no view of theirs named."""
+    holds = check.holds
     if "node" not in holds:
         return None
     node, view = holds["node"], holds.get("view")
-    if not _text(node) or node not in nodes:
-        return f"the dataflow holds no node {node!r}"
+    several = check.kind == case_checks.PICTURE and "view" not in holds and isinstance(node, list) and node
+    for one in node if several else [node]:
+        if not _text(one) or one not in nodes:
+            return f"the dataflow holds no node {one!r}"
     if "view" not in holds:
         return None
     views = plan_topology.document_views(nodes[node].get("content")) or []
@@ -418,7 +422,7 @@ def _of_a_visual_case(raw: Mapping, context: Context | None, checks: tuple, wher
         problems.append(f"{where}: a visual test case needs a dataflow, which runs and is opened before it is asked")
     nodes = {node.get("id"): node for node in _nodes(context.dataflow)} if context and context.dataflow else {}
     for check in checks:
-        wrong = _misnamed(check.holds, nodes)
+        wrong = _misnamed(check, nodes)
         if wrong:
             problems.append(f"{where}: the {check.kind} check of assertion {check.assertion}: {wrong}")
     if raw.get("network") is None and any(check.kind == case_checks.NETWORK for check in checks):

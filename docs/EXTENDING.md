@@ -879,7 +879,7 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
   - **Who answers:** an agent whose manifest delegates to none and holds only tools that read, look, select, try or mend (`LOOKS` in [`skill_evals.py`](../utk_curio/backend/app/agents/evaluation/skill_evals.py)), so no model writes code that runs. The View Analyst, the Evaluator and the Network Fixer do.
   - **Its checks** are those above, a `tool` check's `args` reading the arguments of every call, a read's among them, and three more:
     - `selection`: a `view` of `node` holds exactly `values`, in any order, in `field` when named; `"values": []` is no agent's selection there;
-    - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named;
+    - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named. Its `node` can list several nodes, any of which counts, such as a Simple View and the node that feeds it, whose rows are the same;
     - `network`: what the new check of the case's `network` finds, either `left`, a `kind` and a `line` for each problem left, or `lines`, the ids of the lines the map draws.
 
     A check's `node` is one of the case's dataflow. A `view` names a view of a node of several, by its id; a node's only view is named by its `node` alone.

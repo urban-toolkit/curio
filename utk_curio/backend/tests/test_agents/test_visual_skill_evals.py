@@ -227,6 +227,17 @@ REFUSED = {
         lambda file: file["evals"][0].update(checks=[
             {"assertion": 1, "kind": "tool", "tool": "node.output.read", "node": "gone"}]),
         "the tool check of assertion 1: the dataflow holds no node 'gone'"),
+    "a picture of any of several nodes, one of them not there": (
+        lambda file: file["evals"][0].update(checks=[{"assertion": 1, "kind": "picture", "node": [CHART, "gone"]}]),
+        "the picture check of assertion 1: the dataflow holds no node 'gone'"),
+    "a picture of a view of any of several nodes": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "picture", "node": [CHART, "sides"], "view": "bars"}]),
+        f"the picture check of assertion 1: the dataflow holds no node ['{CHART}', 'sides']"),
+    "a selection in any of several nodes": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "selection", "node": [CHART, "sides"], "values": []}]),
+        f"the selection check of assertion 1: the dataflow holds no node ['{CHART}', 'sides']"),
 }
 
 
@@ -391,6 +402,8 @@ def test_a_picture_check_asks_that_a_model_call_carried_it():
         "of another view": (_check("picture", node="map", view="sky"), False),
         "of a row": (_check("picture", node="photos", row=4), True),
         "of another row": (_check("picture", node="photos", row=0), False),
+        "of a row of any of several nodes": (_check("picture", node=["cards", "photos"], row=4), True),
+        "of a row of none of several": (_check("picture", node=["cards", "map"], row=4), False),
         "one the chat holds and no call carried": (_check("picture", node="chart"), False),
         "none of a node, as asked": (_check("picture", node="photos", absent=True), False),
     }
