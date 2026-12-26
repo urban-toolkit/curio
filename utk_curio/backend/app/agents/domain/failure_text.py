@@ -22,6 +22,7 @@ longer than the whole budget is cut by the one rule for a kept text
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.common import redaction
@@ -70,6 +71,46 @@ def exception_line(raw: object) -> str | None:
         if m:
             return text
     return None
+
+
+#: What an exception says of a file that is not there, beside Python's own
+#: ``FileNotFoundError``: the system's words, which GDAL (geopandas, rasterio)
+#: and Node say too, DuckDB's, and those of a check the code makes itself.
+_NO_FILE_RE = re.compile(
+    r"no such file or directory|no files found that match the pattern|database does not exist|file not found",
+    re.IGNORECASE,
+)
+#: Node's own line of that failure, an ``Error`` of no other name.
+_NODE_NO_FILE = "Error: ENOENT:"
+#: How a path begins, which a library may write otherwise as it opens it.
+_PATH_START_RE = re.compile(r"^(?:~|\.{1,2})?/+")
+
+
+def missing_path(raw: object, paths: Iterable[str]) -> str | None:
+    """The one of *paths*, each as code writes it, that the failure *raw*
+    says is not there, or None. It is read in the exceptions' own lines, the
+    last first, never in the code or the frames a traceback quotes, and the
+    longest path a line names is the one it says: a line that names
+    ``data/trees.csv`` does not name ``trees.csv``."""
+    for line in reversed(_lines(raw)):
+        text = line.strip()
+        exception = _EXCEPTION_RE.match(text)
+        if exception is None and not text.startswith(_NODE_NO_FILE):
+            continue
+        no_file = _NO_FILE_RE.search(text) is not None or (
+            exception is not None and exception.group("type").rsplit(".", 1)[-1] == "FileNotFoundError")
+        named = [path for path in paths if _names_missing(text, path, no_file=no_file)]
+        if named:
+            return max(named, key=len)
+    return None
+
+
+def _names_missing(line: str, path: str, *, no_file: bool) -> bool:
+    """Whether *line*, an exception's own, names *path*, whole or as the end
+    of a longer path, as a file that is not there: anywhere in it when the
+    line is of such a file (*no_file*), else right before "does not exist"."""
+    named = rf"(?<![\w.-]){re.escape(_PATH_START_RE.sub('', path))}(?![\w/\\-]|\.\w)"
+    return re.search(named if no_file else named + r"['\"]? does not exist\b", line) is not None
 
 
 #: Long library paths carry no information past their last few segments.

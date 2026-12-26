@@ -1128,6 +1128,7 @@ flooding it cannot push real errors out of the log.
 | `/monitor`'s status row says a service has a **Query issue** | The service answers, but in a shape Curio cannot read, or with no results; for Language models, the endpoint lists no models. For a Discovery source, re-record the contract answers (`scripts/record_discovery_fixtures.py --only contracts`) and read the diff: its provider needs the change. |
 | `/monitor`'s AI row says a model is **Offline** | The model did not reply at the last hourly check: no answer, timed out (a read of the reply waited 15 seconds, or the check was not done in 20), or the HTTP status its hover card gives, which behind a gateway is the status the gateway's error for the model's server named. Language models can read Online meanwhile, as a gateway lists the models its settings name whether or not their servers answer. Check the server that serves the model; the row changes at the next check. |
 | `/monitor`'s AI row says a model has a **Query issue** | The model replied, but its reply stopped before the model finished, or the provider withheld it. Agent runs on that model can fail the same way. |
+| An agent says the model's server failed, refused the request, is busy or could not be reached | A model of `--llm-endpoint-file` failed the reply. The chat says how it failed; what the server answered is in the container's log, on the line that names the turn (`docker compose logs curio`). |
 
 ## Security checklist
 

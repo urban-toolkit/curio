@@ -3,49 +3,64 @@
 The source check (``source_grounding.py``) refused a local path the user had
 not typed, so an agent asked to move a map's data section into a node of its
 own, as the dashboards skill says to, was refused the very file the map reads
-(the skill evaluation of 12-26). Each node's content is read as the check
-reads new content, code and documents alike. An agent's own writes pass the
-same check, so no path enters that way, and a path that only looks like one the
-dataflow reads is refused as before.
+(the skill evaluation of 12-26). What a node reads is taken from what Curio
+parses of it: Python code, its chips written first, and the addresses of a
+chart's or a map's document. A file a note, JavaScript, a comment, a
+description or code that does not parse names is none of them. An agent's own
+writes pass the same check, so no path enters that way, and a path that only
+looks like one the dataflow reads is refused as before.
+
+Such a file is no source where a run of the same Solve found none: the next
+round that keeps its path is refused for its source, and the loader's Dataset
+Finder is asked. Nor is it the source of a loader whose own is known, which
+loads that one.
 """
 from __future__ import annotations
 
 import json
+import textwrap
+import traceback
 
 import pytest
 
 from utk_curio.backend.tests.test_agents import test_source_grounding_routes as grounding_routes
+from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 from utk_curio.backend.tests.test_agents.test_agent_changes import _by_id, _saved
-from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _project
+from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _project, _seed_builtin
 
 NB = "agent.curio.node-builder@1"
 CA = "curio.builtin/python-computation"
 JS = "curio.builtin/js-computation"
 DL = "curio.builtin/data-loading"
 AUTARK = "curio.builtin/autk-grammar"
+VEGA = "curio.builtin/vis-vega"
+NOTE = "curio.builtin/note"
 
-#: The file the map reads, in its document, and those the code of two nodes read.
+#: The file the map reads, in its document, the one the code of a node reads,
+#: and the one a node's widget names for its code.
 LOOP = "docs/examples/data/chicago_loop.osm.pbf"
 TREES = "data/street_trees.csv"
-STOPS = "data/transit/stops.json"
+SAPLINGS = "data/saplings.csv"
 #: The map's data section.
 DATA = [{"type": "osm", "pbfFileUrl": LOOP, "queryArea": {"geocodeArea": "Chicago", "areas": ["Loop"]},
          "outputTableName": "table_osm", "autoLoadLayers": {"layers": ["buildings"]}}]
 MAP = {"data": DATA, "map": {"layerRefs": [{"dataRef": "table_osm_buildings"}]}}
 
 
-def _node(node_id: str, node_type: str, content: str, goal: str) -> dict:
-    return {"id": node_id, "type": node_type, "content": content, "goal": goal, "x": 0, "y": 0}
+def _node(node_id: str, node_type: str, content: str, goal: str, *widgets) -> dict:
+    return {"id": node_id, "type": node_type, "content": content, "goal": goal, "x": 0, "y": 0,
+            "metadata": {"widgets": list(widgets)}}
 
 
 @pytest.fixture()
 def loop(client, user_and_token, tmp_curio):
-    """A dataflow whose map, Python node and JavaScript node each read a file."""
+    """A dataflow whose map and two Python nodes each read a file."""
     user, token = user_and_token
     project = _project(client, user, token, [
         _node("map", AUTARK, json.dumps(MAP, indent=2), "draw the Loop's buildings"),
         _node("trees", CA, f'import pandas as pd\nreturn pd.read_csv("{TREES}")', "read the street trees"),
-        _node("stops", JS, f'return JSON.parse(require("fs").readFileSync("{STOPS}", "utf8"));', "read the stops"),
+        _node("saplings", CA, "import pandas as pd\nreturn pd.read_csv([!! file !!])", "read the saplings",
+              {"name": "file", "type": "text", "default": "", "value": SAPLINGS}),
         _node("count", CA, "return input_0", "count the rows"),
         _node("roofs", DL, "", "load the rows the count reads"),
     ])
@@ -81,7 +96,7 @@ def test_a_maps_data_section_moves_into_a_node_of_its_own(client, loop, monkeypa
     assert json.loads(added["content"]) == {"data": DATA}
 
 
-@pytest.mark.parametrize("path", [LOOP, TREES, STOPS, f"./{TREES}"], ids=["a-maps", "python-s", "javascript-s", "dotted"])
+@pytest.mark.parametrize("path", [LOOP, TREES, SAPLINGS, f"./{TREES}"], ids=["a-maps", "python-s", "a-widgets", "dotted"])
 def test_a_nodes_code_may_read_a_file_another_node_reads(client, loop, monkeypatch, path):
     code = f'with open("{path}", "rb") as file:\n    return len(file.read())'
 
@@ -107,6 +122,35 @@ def test_a_path_that_only_looks_like_one_of_them_is_refused(client, loop, monkey
     assert "no node of the dataflow reads it" in refused, refused
 
 
+#: A file a node names and Curio does not see it read, and the nodes that name it so.
+STOPS = "data/transit/stops.json"
+NAME_IT = {
+    "a-note": _node("names", NOTE, f'The stops were once read from "{STOPS}".', "remember the stops"),
+    "javascript": _node("names", JS, f'return JSON.parse(require("fs").readFileSync("{STOPS}", "utf8"));',
+                        "read the stops"),
+    "a-comment-beside-a-chip": _node(
+        "names", CA, f'# once pd.read_json("{STOPS}")\nreturn input_0 * [!! factor !!]', "scale the stops",
+        {"name": "factor", "type": "number", "default": 2}),
+    "code-that-does-not-parse": _node("names", CA, f'import pandas as pd\nreturn pd.read_json("{STOPS}"',
+                                      "read the stops"),
+    "a-charts-description": _node("names", VEGA, json.dumps({"description": STOPS, "mark": "bar"}), "draw the stops"),
+}
+
+
+@pytest.mark.parametrize("named_in", list(NAME_IT))
+def test_a_file_that_is_only_named_is_no_source(client, user_and_token, tmp_curio, monkeypatch, named_in):
+    user, token = user_and_token
+    project = _project(client, user, token, [NAME_IT[named_in], _node("count", CA, "return input_0", "count the rows")])
+    grounding_routes._install(client, token, project, NB)
+
+    body, calls = _asked(client, (token, project), monkeypatch, [
+        _write_tail(f'import pandas as pd\nreturn pd.read_json("{STOPS}")'), "I could not."])
+
+    assert grounding_routes._changes(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], "node.content.write")
+    assert f"{STOPS!r} (line 2): a local file Curio cannot see" in refused, refused
+
+
 def test_a_content_run_is_handed_the_files_the_dataflow_reads_and_may_read_one(client, loop, monkeypatch):
     code = f'import pandas as pd\nreturn pd.read_csv("{TREES}")'
 
@@ -119,7 +163,7 @@ def test_a_content_run_is_handed_the_files_the_dataflow_reads_and_may_read_one(c
     assert _by_id(_saved(client, token, project))["roofs"]["content"] == code, calls[-1][-1]["content"]
     frame = calls[1][-1]["content"]
     handed, _end = json.JSONDecoder().raw_decode(frame[frame.index("\n{") + 1:])
-    assert handed["sourceGrounding"]["dataflowPaths"] == sorted([LOOP, TREES, STOPS])
+    assert handed["sourceGrounding"]["dataflowPaths"] == sorted([LOOP, TREES, SAPLINGS])
     assert handed["sourceGrounding"]["userPaths"] == []
 
 
@@ -159,3 +203,159 @@ def test_the_file_a_loaders_own_code_reads_does_not_ground_the_loader(tmp_curio)
     assert grounding._node_own_source(loader, ctx) is None
     ctx.user_paths = {TREES}
     assert grounding._node_own_source(loader, ctx) is not None
+
+
+# -- a file that is not there -------------------------------------------------
+
+#: Code that reads a file, by what opens it, and that file, which is not there.
+READERS = {
+    "open": ("data/gone.csv", 'with open("data/gone.csv") as file:\n    return file.read()'),
+    "pandas": ("data/gone.csv", 'import pandas as pd\nreturn pd.read_csv("data/gone.csv")'),
+    "geopandas": ("data/gone.geojson", 'import geopandas as gpd\nreturn gpd.read_file("data/gone.geojson")'),
+    "rasterio": ("data/gone.tif", 'import rasterio\nreturn rasterio.open("data/gone.tif").read(1)'),
+    "duckdb": ("data/gone.parquet", 'import duckdb\nreturn duckdb.read_parquet("data/gone.parquet").df()'),
+}
+
+
+def _run_here(_endpoint, payload) -> dict:
+    """The sandbox's answer to a run of the payload's code, run in this process."""
+    names: dict = {}
+    try:
+        exec("def node():\n" + textwrap.indent(payload["code"], "    "), names)
+        names["node"]()
+    except Exception:  # noqa: BLE001 - what the run says of its failure
+        return {"stdout": [], "stderr": traceback.format_exc(), "output": {"path": "", "dataType": "str"}}
+    return {"stdout": [], "stderr": "", "output": {"path": "art-1", "dataType": "dataframe"}}
+
+
+def _solve(app, goal: str, code: str, *, loop_ctx: dict | None = None) -> tuple[dict, list, list]:
+    """A Solve's rounds on a loader whose builder writes *code* each time,
+    beside a node whose code is the same: what they came to, the files each
+    call of the builder was handed, and when the loader's Dataset Finder was
+    asked: before its rounds (None), and after them ("post")."""
+    from utk_curio.backend.app.agents.application.solve import rounds
+    from utk_curio.backend.app.projects import storage
+
+    key, project = verified_rounds.KEY, verified_rounds.PID
+    loader = _node("roofs", DL, "", goal)
+    spec = {"dataflow": {"nodes": [_node("reads", CA, code, "read the file"), loader], "edges": [], "name": "wf",
+                         "task": "map the roofs"}}
+    _seed_builtin(key)
+    storage.write_spec(key, project, spec)
+    handed, asked = [], []
+
+    def builder(inputs, refused=None):
+        handed.append(inputs["sourceGrounding"]["dataflowPaths"])
+        return "ok", code, {"executionId": f"child-{len(handed)}"}
+
+    def finder(node, ctx, *, stage=None, ask=True, rounds_failed=None):
+        asked.append(stage)
+        return {"state": "awaiting", "detail": "its Dataset Finder found 2", "wait": "pick"} if stage == "post" else {}
+
+    with app.test_request_context():
+        _events, outcome = verified_rounds._drive(rounds._verified_content_rounds(
+            key, project, spec=spec, node=loader, resolution=verified_rounds._Resolution(), config=None,
+            parent_execution_id="exec-1", parent_coord="agent.curio.dataflow-builder@1", attachment_id="att-1",
+            exec_fn=_run_here, grounding_loop_ctx={"granted": [], "manifest": None} if loop_ctx is None else loop_ctx,
+            delegate_runner=builder, resolve_source=finder,
+        ))
+    return outcome, handed, asked
+
+
+def _kinds(outcome: dict) -> list:
+    return [attempt["kind"] for attempt in outcome["attempts"]]
+
+
+@pytest.mark.parametrize("library", list(READERS))
+def test_a_loader_whose_file_is_not_there_goes_to_its_dataset_finder(app, tmp_curio, library):
+    path, code = READERS[library]
+
+    outcome, handed, asked = _solve(app, "load the roofs", code)
+
+    assert _kinds(outcome) == ["execution-error", "ungrounded-source", "ungrounded-source"], outcome["roundsTrace"]
+    assert "a run of this code found no file there" in outcome["attempts"][1]["detail"]
+    assert handed == [[path], [], []]
+    assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"])
+
+
+def test_a_last_round_that_finds_no_file_asks_the_finder_too(app, tmp_curio, monkeypatch):
+    monkeypatch.setenv("CURIO_SOLVE_MAX_ATTEMPTS", "1")
+
+    outcome, _handed, asked = _solve(app, "load the roofs", READERS["pandas"][1])
+
+    assert _kinds(outcome) == ["execution-error"]
+    assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"]), outcome["evidence"]
+
+
+def test_a_file_that_is_not_there_grounds_no_other_loader_of_the_solve(app, tmp_curio):
+    solve = {"granted": [], "manifest": None}
+    _solve(app, "load the roofs", READERS["pandas"][1], loop_ctx=solve)
+
+    outcome, handed, _asked_at = _solve(app, "load the walls", READERS["pandas"][1], loop_ctx=solve)
+
+    assert set(_kinds(outcome)) == {"ungrounded-source"} and handed[0] == []
+
+
+def test_a_run_that_fails_otherwise_leaves_the_file_a_source(app, tmp_curio):
+    file = tmp_curio / "trees.csv"
+    file.write_text("height\n3\n", encoding="utf-8")
+
+    outcome, handed, asked = _solve(
+        app, "load the roofs", f'import pandas as pd\nreturn pd.read_csv("{file.as_posix()}")["width"]')
+
+    assert _kinds(outcome)[0] == "execution-error" and "ungrounded-source" not in _kinds(outcome)
+    assert all(paths == [file.as_posix()] for paths in handed) and asked == [None]
+
+
+def test_a_path_the_user_typed_stays_theirs_to_load(app, tmp_curio):
+    path, code = READERS["pandas"]
+
+    outcome, _handed, asked = _solve(app, f"load the roofs of {path}", code)
+
+    assert _kinds(outcome)[0] == "execution-error" and "ungrounded-source" not in _kinds(outcome)
+    assert asked == [None]
+
+
+# -- a loader whose source is known -------------------------------------------
+
+ASKED = "data.test.street-trees"
+LOADS_IT = f'trees = curio_load_data("{ASKED}")\n'
+READS_THE_FILE = f'import pandas as pd\nreturn pd.read_csv("{TREES}")'
+
+
+def _judged(code: str, **known):
+    """What the check says of *code* for a loader of a dataflow that reads
+    :data:`TREES`, and the files its builder is handed."""
+    from utk_curio.backend.app.agents.application import source_grounding
+
+    ctx = source_grounding.GroundingContext(
+        is_data_loading=True, code_engine="python", dataflow_paths=lambda: frozenset({TREES}),
+        catalog_ids={ASKED: source_grounding.CatalogRef(ASKED, "Street trees", "csv", "")}, **known)
+    verdict = source_grounding.check_grounding(code, "python", ctx)
+    return verdict, None if verdict.ok else source_grounding.failure_kind(verdict), ctx
+
+
+def test_a_loader_asked_for_a_dataset_does_not_load_a_file_in_its_place():
+    verdict, kind, _ctx = _judged(READS_THE_FILE, requested_dataset_ids={ASKED})
+    assert (verdict.ok, kind) == (False, "ungrounded-source")
+    assert f"{TREES!r} (line 2): a file the dataflow's nodes read, but the user asked for {ASKED!r}" in verdict.violations[0]
+
+    # Beside the dataset it was asked for, the file is a source.
+    assert _judged(LOADS_IT + READS_THE_FILE, requested_dataset_ids={ASKED})[0].ok
+
+
+@pytest.mark.parametrize("code", [READS_THE_FILE, LOADS_IT + READS_THE_FILE], ids=["alone", "beside-its-source"])
+def test_a_loader_whose_source_is_known_loads_no_other_nodes_file(code):
+    from utk_curio.backend.app.agents.application.turns import grounding
+
+    verdict, kind, ctx = _judged(code, tied=lambda catalog: catalog.dataset_id == ASKED)
+
+    assert (verdict.ok, kind) == (False, "ungrounded-source")
+    assert "a file the dataflow's nodes read, which nobody gave this loader as its source" in verdict.violations[0]
+    assert grounding._source_grounding_inputs(ctx)["dataflowPaths"] == []
+
+
+@pytest.mark.parametrize("known", [{"requested_dataset_ids": {ASKED}}, {"tied": lambda _catalog: False}],
+                         ids=["asked-for-a-dataset", "source-known"])
+def test_a_path_the_user_typed_is_theirs_to_load_there_too(known):
+    assert _judged(READS_THE_FILE, user_paths={TREES}, **known)[0].ok

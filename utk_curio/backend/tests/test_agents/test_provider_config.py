@@ -410,7 +410,9 @@ class TestWhatARunRecords:
 
     def test_provider_errors_lose_every_endpoint_of_this_curio(self, deployment):
         """Each endpoint's URL, host and port, host and key, whichever
-        configuration made the call, in both redactors."""
+        configuration made the call, in both redactors and in the words the
+        log gets. A failure on one of these endpoints says none of its text
+        but there."""
         from utk_curio.backend.app.agents.infrastructure import providers
 
         error = RuntimeError(
@@ -421,8 +423,15 @@ class TestWhatARunRecords:
         )
         own = ProviderConfig(api_key="user-secret-key", api_type="openai_compatible",
                              base_url="https://api.openai.com/v1", model="m")
-        for config_ in (pc.resolve_llm(USER), own, None):
-            for text in (pc.redact_error(error, config_), providers.redacted_text(error, config_)):
+        curios = pc.resolve_llm(USER)
+        sentence = "Curio could not finish this (RuntimeError); ask again, or tell whoever runs this Curio"
+        assert (pc.redact_error(error, curios), providers.redacted_text(error, curios)) == (sentence, sentence)
+        for config_, redactors in (
+            (curios, (providers.without_secrets,)),
+            (own, (pc.redact_error, providers.redacted_text, providers.without_secrets)),
+            (None, (pc.redact_error, providers.redacted_text, providers.without_secrets)),
+        ):
+            for text in (redactor(error, config_) for redactor in redactors):
                 for value in ("sage.example.edu", "second.example.test", "operator-secret-key",
                               "second-secret-key"):
                     assert value not in text, text

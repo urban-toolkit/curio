@@ -234,8 +234,10 @@ def picked_problem(widget: dict, where: str, feeds: Callable[[], dict] | None = 
 def value_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None = None) -> str | None:
     """Why *value* cannot be *widget*'s value, or None: as the Widgets tab
     judges a value the user sets, a choice's naming its choices, and one an
-    input picks taking none (:func:`picked_problem`, with *feeds*)."""
-    problem = picked_problem(widget, where, feeds) or _size_problem(value, where) or choice_problem(widget, value, where)
+    input picks taking none but the empty one, which sets nothing
+    (:func:`picked_problem`, with *feeds*)."""
+    picked = picked_problem(widget, where, feeds) if value != "" else None
+    problem = picked or _size_problem(value, where) or choice_problem(widget, value, where)
     if problem:
         return problem
     message = check_widget_value(widget, value)

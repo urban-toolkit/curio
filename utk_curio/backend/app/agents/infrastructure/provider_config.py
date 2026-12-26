@@ -263,9 +263,10 @@ def llm_pin(config: ProviderConfig) -> dict:
 
 
 def redact_error(text: object, config: ProviderConfig | None) -> str:
-    """Provider error text without the call's own key and without this
-    Curio's endpoint (``providers.redacted_text``), for anything persisted,
-    streamed, logged or returned."""
+    """What *text*, a failure on *config*, says to whoever reads it, in
+    anything persisted, streamed or returned: on this Curio's own endpoint
+    one of Curio's own sentences, else its words without the call's own key
+    (``providers.redacted_text``)."""
     from utk_curio.backend.app.agents.infrastructure.providers import redacted_text
 
     return redacted_text(text, config)

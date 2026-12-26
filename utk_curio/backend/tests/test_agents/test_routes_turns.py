@@ -214,17 +214,18 @@ class TestStreamRun:
             json={"message": "q1"}, headers=_auth(token),
         )
         events = self._events(r)
+        said = "Curio could not finish this (RuntimeError); ask again, or tell whoever runs this Curio"
         assert events[0][0] == "execution"
         assert events[1] == ("delta", {"text": "par"})
         assert events[-1][0] == "error"
-        assert "boom" in events[-1][1]["error"]
+        assert events[-1][1]["error"] == f"agent run failed: {said}"
         turns = client.get(
             f"/api/agents/projects/{alice_project}/attachments/{att_id}/session",
             headers=_auth(token),
         ).get_json()["turns"]
         # The partial text is NOT persisted — user turn + display-only marker.
         assert [(t["role"], bool(t.get("error"))) for t in turns] == [("user", False), ("agent", True)]
-        assert "boom" in turns[1]["text"]
+        assert turns[1]["text"] == f"(error) {said}"
 
     def test_stream_validation_errors_are_plain_json(self, client, user_and_token, tmp_curio, alice_project):
         _, token = user_and_token

@@ -503,7 +503,7 @@ class TestTheChildRunsOnItsOwnConfiguration:
 
 
 class TestADelegateFailureNeverCarriesTheKey:
-    def test_the_childs_error_is_redacted_everywhere_it_goes(self, client, user_and_token, tmp_curio, monkeypatch):
+    def test_the_childs_error_is_redacted_everywhere_it_goes(self, client, user_and_token, tmp_curio, monkeypatch, caplog):
         from utk_curio.backend import config
 
         key = "sk-delegate-secret-0123456789"
@@ -534,9 +534,11 @@ class TestADelegateFailureNeverCarriesTheKey:
         execution = next(t["execution"] for t in reversed(turns) if t.get("execution"))
         (child,) = execution["delegations"]
         assert child["status"] == "error"
-        # The failure is still reported, only without the key.
-        assert "401" in json.dumps(prompts[-1])
-        for where in (response.get_data(as_text=True), json.dumps(turns), json.dumps(prompts)):
+        # The failure is still reported: to the parent's model in Curio's own words, and in the log without the key.
+        said = "failed: Curio could not finish this (RuntimeError); ask again, or tell whoever runs this Curio"
+        assert said in json.dumps(prompts[-1])
+        assert "Error code: 401 - Incorrect API key provided: " in caplog.text
+        for where in (response.get_data(as_text=True), json.dumps(turns), json.dumps(prompts), caplog.text):
             assert key not in where
 
 

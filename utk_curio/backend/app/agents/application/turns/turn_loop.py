@@ -1546,6 +1546,7 @@ class AttachmentTurn:
             with self.at_work(), agents_providers.bounded(self._stopping):
                 yield from self.rounds()
         except Exception as exc:  # provider failure mid-stream
+            agents_providers.log_failure(f"turn {self.execution_id} of attachment {self.attachment_id}", exc, self.config)
             self.settle_error(exc)
             yield ("error", f"agent run failed: {self.redacted(exc)}")
             return
