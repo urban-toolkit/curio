@@ -153,9 +153,13 @@ jest.mock("../../../providers/CollaborationProvider", () => ({
 }));
 
 import GrammarEditor from "../../../components/editing/GrammarEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { DataflowDocContext } from "../../../providers/collab/docContext";
 import { DataflowDocProvider } from "../../../providers/collab/docProvider";
 import { dataflowToDoc, replaceText } from "../../../providers/collab/docMapping";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const { __editors } = jest.requireMock("@monaco-editor/react");
 const editor = () => __editors[__editors.length - 1];

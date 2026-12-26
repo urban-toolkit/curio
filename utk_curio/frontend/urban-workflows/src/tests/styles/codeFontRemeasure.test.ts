@@ -1,12 +1,14 @@
-import { firstFamily, fontToken, remeasureWhenTheCodeFontLoads } from "../../styles/fontTokens";
+import * as fs from "fs";
+import * as path from "path";
+import { firstFamily, fontToken, loadTheCodeFont, remeasureWhenTheCodeFontLoads } from "../../styles/fontTokens";
 
 /**
  * Monaco measures its glyphs when an editor starts and keeps the widths. An
  * editor started before Source Code Pro loaded keeps a fallback's widths, so
- * its caret and selections drift from the text once the font draws. The page
- * starts loading the code font as it starts, and Monaco measures again each
- * time a face of it lands. The e2e side, an editor started on a wider
- * stand-in, is test_one_font_e2e.py.
+ * its caret and selections drift from the text once the font draws. Every page
+ * starts loading the code font as it opens, with an editor or without, and
+ * Monaco, once it is there, measures again each time a face of it lands. The
+ * e2e side, an editor started on a wider stand-in, is test_one_font_e2e.py.
  */
 
 const CODE_STACK = '"Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Courier New", monospace';
@@ -34,11 +36,25 @@ function watched(): { fonts: FakeFonts; remeasure: jest.Mock } {
   return { fonts, remeasure };
 }
 
-describe("a code editor measures Curio's code font once it lands", () => {
-  it("starts loading the code font at the weights code uses, as the page starts", () => {
-    const { fonts } = watched();
+describe("every page starts loading Curio's code font", () => {
+  it("at the weights code uses", () => {
+    const fonts = new FakeFonts();
+    loadTheCodeFont(fonts as unknown as FontFaceSet, CODE_STACK);
     expect(fonts.loads).toEqual(['400 13px "Source Code Pro"', '600 13px "Source Code Pro"']);
   });
+
+  it("before it draws anything: the entry point asks for it, not the code editor, which loads later or never", () => {
+    const entry = fs.readFileSync(path.join(__dirname, "../../index.tsx"), "utf8");
+    expect(entry).toMatch(/^loadTheCodeFont\(\);$/m);
+    expect(entry.indexOf("loadTheCodeFont();")).toBeLessThan(entry.indexOf("ReactDOM.createRoot("));
+  });
+
+  it("does nothing where the page has no font set", () => {
+    expect(() => loadTheCodeFont(undefined, CODE_STACK)).not.toThrow();
+  });
+});
+
+describe("a code editor measures Curio's code font once it lands", () => {
 
   it("measures again when a face of the code font lands", () => {
     const { fonts, remeasure } = watched();

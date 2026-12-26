@@ -80,7 +80,11 @@ jest.mock("../../../hook/usePackageBackendRun", () => ({
 }));
 
 import CodeEditor from "../../../components/editing/CodeEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { runKeyOf } from "../../../utils/references/runKeys";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const PYTHON = "curio.builtin/python-computation";
 const CODE = "sp = input_0['sp_units']\nreturn sp";

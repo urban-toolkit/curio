@@ -44,7 +44,11 @@ jest.mock('../../components/editing/WidgetsEditor', () => ({
 }));
 
 import NodeEditor from '../../components/editing/NodeEditor';
+import { loadEditor } from '../../components/editing/Editor';
 import { writeNodeSettings } from '../../utils/nodeSettingsWriters';
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const COMBINE = {
   name: 'combine', type: 'choice', label: 'Combine', default: 'mean',

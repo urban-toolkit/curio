@@ -7,7 +7,8 @@ import { NodeTemplateId } from "../../registry/types";
 import { runsJavaScript, storedResultOnly } from "../../registry/declaredNodes";
 
 // Editor
-import Editor, { Monaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import Editor from "./Editor";
 import { useFlowContext } from "../../providers/FlowProvider";
 import { useCollab } from "../../providers/CollaborationProvider";
 import { canvasRole } from "../../providers/collab/participants";
@@ -79,6 +80,9 @@ type CodeEditorProps = {
     /** A run's code put back from the provenance drawer; each new one is
      *  written in, even when it is the code the editor loaded with. */
     restoredCode?: { code: string; nonce: number } | null;
+    /** Whether the editor is drawn: not on a dashboard where nobody can see
+     *  it. The node runs without it. */
+    showsEditor?: boolean;
 };
 
 /** dev/117: how long after the last keystroke the code is scanned for a credential literal. */
@@ -144,6 +148,7 @@ function CodeEditor({
     widgetLanguage = "python",
     chipPreviews = null,
     restoredCode = null,
+    showsEditor = true,
 }: CodeEditorProps) {
     // The code with all original markers, the node's from the first render: what
     // this floats into the node's code at mount. Floated as the editor's empty
@@ -600,33 +605,35 @@ function CodeEditor({
                     replace — dropping characters and throwing the cursor to the
                     end (dev/70). External content arrives via attachEditor /
                     applyValue in useMonacoExternalValue instead. */}
-                <Editor
-                    height="100%"
-                    language={codeLanguage}
-                    theme="vs"
-                    onChange={handleCodeChange}
-                    onMount={handleEditorMount}
-                    options={{
-                        // @ts-ignore
-                        inlineSuggest: true,
-                        fontSize: 13,
-                        fontFamily: fontToken("--curio-font-mono"),
-                        formatOnType: true,
-                        autoClosingBrackets: "always",
-                        minimap: { enabled: false },
-                        readOnly: readOnly,
-                        scrollBeyondLastLine: false,
-                        // As a Jupyter cell scrolls: never wrapped, and each
-                        // bar at rest whenever the code runs past its side.
-                        ...NODE_EDITOR_SCROLLING,
-                        // A plain input box, but on a dashboard tile.
-                        ...look.editorOptions,
-                        // Monaco draws its hover in the node, where the canvas's
-                        // zoom scales it: the Curio tooltip shows it instead
-                        // (useEditorTooltip), on a dashboard tile too.
-                        hover: { enabled: false },
-                    }}
-                />
+                {showsEditor ? (
+                    <Editor
+                        height="100%"
+                        language={codeLanguage}
+                        theme="vs"
+                        onChange={handleCodeChange}
+                        onMount={handleEditorMount}
+                        options={{
+                            // @ts-ignore
+                            inlineSuggest: true,
+                            fontSize: 13,
+                            fontFamily: fontToken("--curio-font-mono"),
+                            formatOnType: true,
+                            autoClosingBrackets: "always",
+                            minimap: { enabled: false },
+                            readOnly: readOnly,
+                            scrollBeyondLastLine: false,
+                            // As a Jupyter cell scrolls: never wrapped, and each
+                            // bar at rest whenever the code runs past its side.
+                            ...NODE_EDITOR_SCROLLING,
+                            // A plain input box, but on a dashboard tile.
+                            ...look.editorOptions,
+                            // Monaco draws its hover in the node, where the canvas's
+                            // zoom scales it: the Curio tooltip shows it instead
+                            // (useEditorTooltip), on a dashboard tile too.
+                            hover: { enabled: false },
+                        }}
+                    />
+                ) : null}
             </div>
             <div
                 ref={outputRef}

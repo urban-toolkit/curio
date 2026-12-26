@@ -552,6 +552,7 @@ def test_a_fresh_autark_node_fills_from_its_input(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _open(page, app_frontend, current_server, username="autark_input_starter", spec=_spec(GDF_LOADER, ""))
+    node_locator(page, AUTK_ID).locator(".monaco-editor").first.wait_for(state="attached", timeout=30000)
 
     # An edge alone carries no schema: nothing is written, and the body says
     # what a Vega-Lite chart says in the same place.

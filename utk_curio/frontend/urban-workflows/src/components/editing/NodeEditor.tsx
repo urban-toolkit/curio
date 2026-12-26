@@ -450,6 +450,13 @@ function NodeEditor({
             : split && shownTab === "output"
                 ? resolveInitialEditorTab({ code, grammar, widgets: widgetsTab })
                 : shownTab;
+    // A dashboard mounts every node of the dataflow, since the component that
+    // holds an editor holds the node's run too, but draws only the editor
+    // somebody can see: a pinned node's, on a tile that shows its code or its
+    // spec. On the canvas a hidden editor is drawn as well: what people type
+    // together goes through it (useYMonacoBinding).
+    const showsEditor = (pane: "code" | "grammar") =>
+        !dashboardOn || (Boolean(data.dashboardPinned) && effectiveTab === pane);
 
     const contentComponentBypass = useRef(false);
     // Set while a *load* is priming the widgets, so the marker round-trip it
@@ -895,6 +902,7 @@ function NodeEditor({
                                             widgetLanguage={widgetLanguage}
                                             chipPreviews={chipPreviews}
                                             restoredCode={restoredCode}
+                                            showsEditor={showsEditor("code")}
                                         />
                                     </Tab.Pane>
                                 ) : null}
@@ -974,6 +982,7 @@ function NodeEditor({
                                             chipPreviews={chipPreviews}
                                             restoredCode={restoredCode}
                                             starter={starter}
+                                            showsEditor={showsEditor("grammar")}
                                         />
                                     </Tab.Pane>
                                 ) : null}

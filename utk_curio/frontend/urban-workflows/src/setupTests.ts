@@ -11,6 +11,11 @@ import { resetRunDetailsForTests } from './components/agents/attach/chat/runDeta
 // the one its suite stands in whatever suites ran before (tests/mockKinds.test.ts).
 jest.mock('@urban-toolkit/autk-map', () => ({}), { virtual: true });
 
+// Monaco with its workers, which Jest cannot run. The rest of the editor's
+// file loads as on the page, on demand, with the `@monaco-editor/react` a
+// suite stands in (components/editing/monacoEditor).
+jest.mock('./components/editing/monacoSetup', () => ({}));
+
 // Show run details is a viewer's own switch, kept in the browser: each case
 // starts with it off, whatever an earlier case of its file turned on.
 beforeEach(() => {

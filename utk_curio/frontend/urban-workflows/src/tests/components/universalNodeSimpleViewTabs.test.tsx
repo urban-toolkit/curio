@@ -124,7 +124,11 @@ import "../../registry/iconRegistry";
 import { registerPackageTemplates } from "../../registry/packagesClient";
 import { clearPackageNodes } from "../../registry/nodeRegistry";
 import UniversalNode from "../../components/UniversalNode";
+import { loadEditor } from "../../components/editing/Editor";
 import { writeNodeSettings, type NodeSettings } from "../../utils/nodeSettingsWriters";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 /** The built-in templates as packages/curio.builtin@1/manifest.json declares them. */
 const MANIFEST = JSON.parse(

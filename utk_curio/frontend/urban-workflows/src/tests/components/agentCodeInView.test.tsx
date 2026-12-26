@@ -172,6 +172,7 @@ jest.mock("y-monaco", () => ({
 
 import { CollaborationProvider } from "../../providers/CollaborationProvider";
 import UniversalNode from "../../components/UniversalNode";
+import { loadEditor } from "../../components/editing/Editor";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { DataflowDocContext } from "../../providers/collab/docContext";
 import { DataflowDocProvider } from "../../providers/collab/docProvider";
@@ -182,6 +183,9 @@ import { TooltipLayer } from "../../components/tooltip/TooltipLayer";
 import { setTooltipTimings } from "../../components/tooltip/tooltipStore";
 import { bridgeLandedChangeEvent } from "../../services/agents/agentEvents";
 import type { WidgetDef } from "../../utils/widgets/widgetModel";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 type Handler = (payload?: any) => void;
 interface FakeSocket {

@@ -131,7 +131,11 @@ import { UserContext } from "../../providers/userContext";
 import { useCode } from "../../hook/useCode";
 import { restoredByNode, restoredOutputs } from "../../utils/restoredOutputs";
 import UniversalNode from "../../components/UniversalNode";
+import { loadEditor } from "../../components/editing/Editor";
 import { listedPackage, shippedManifest } from "../_support/shippedPackages";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const ALICES = "alices-flood";
 const TOOLS = "ai.test.flood-tools";

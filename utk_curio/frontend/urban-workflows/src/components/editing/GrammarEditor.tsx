@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
-import Editor, { Monaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import Editor from "./Editor";
 import { ICodeData } from "../../types";
 import { useMonacoExternalValue } from "../../hook/useMonacoExternalValue";
 import { useYMonacoBinding } from "./useYMonacoBinding";
@@ -51,6 +52,8 @@ type GrammarEditorProps = {
      *  (hook/useStarterSpec), handed in as `defaultValue`: the editor shows
      *  it, and it is not the node's spec until someone edits it. */
     starter?: string;
+    /** Whether the editor is drawn, as in CodeEditor. */
+    showsEditor?: boolean;
 };
 
 export default function GrammarEditor({
@@ -72,6 +75,7 @@ export default function GrammarEditor({
     chipPreviews = null,
     restoredCode = null,
     starter,
+    showsEditor = true,
 }: GrammarEditorProps) {
     // The spec the node holds from the first render: what this floats into the
     // node's code at mount. Floated as the editor's empty "{}", the node's code
@@ -251,31 +255,33 @@ export default function GrammarEditor({
                     replace — resetting content and throwing the cursor to the
                     end (dev/70). External content arrives via attachEditor /
                     applyValue in useMonacoExternalValue instead. */}
-                <Editor
-                    height="100%"
-                    language="json"
-                    theme="vs"
-                    path={`grammar-${nodeId}.json`}
-                    defaultValue="{}"
-                    onChange={(value) => updateGrammarContent(value ?? "{}", readOnly)}
-                    onMount={handleEditorMount}
-                    options={{
-                        fontSize: 13,
-                        fontFamily: fontToken("--curio-font-mono"),
-                        minimap: { enabled: false },
-                        readOnly: readOnly,
-                        scrollBeyondLastLine: false,
-                        formatOnType: true,
-                        autoClosingBrackets: "always",
-                        // As in CodeEditor: never wrapped, and each bar at rest
-                        // whenever the spec runs past its side.
-                        ...NODE_EDITOR_SCROLLING,
-                        // A plain input box, but on a dashboard tile.
-                        ...look.editorOptions,
-                        // As in CodeEditor: the Curio tooltip shows the hovers.
-                        hover: { enabled: false },
-                    }}
-                />
+                {showsEditor ? (
+                    <Editor
+                        height="100%"
+                        language="json"
+                        theme="vs"
+                        path={`grammar-${nodeId}.json`}
+                        defaultValue="{}"
+                        onChange={(value) => updateGrammarContent(value ?? "{}", readOnly)}
+                        onMount={handleEditorMount}
+                        options={{
+                            fontSize: 13,
+                            fontFamily: fontToken("--curio-font-mono"),
+                            minimap: { enabled: false },
+                            readOnly: readOnly,
+                            scrollBeyondLastLine: false,
+                            formatOnType: true,
+                            autoClosingBrackets: "always",
+                            // As in CodeEditor: never wrapped, and each bar at rest
+                            // whenever the spec runs past its side.
+                            ...NODE_EDITOR_SCROLLING,
+                            // A plain input box, but on a dashboard tile.
+                            ...look.editorOptions,
+                            // As in CodeEditor: the Curio tooltip shows the hovers.
+                            hover: { enabled: false },
+                        }}
+                    />
+                ) : null}
             </div>
         </div>
     );

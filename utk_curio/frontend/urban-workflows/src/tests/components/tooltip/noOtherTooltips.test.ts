@@ -38,6 +38,9 @@ const SRC = path.resolve(__dirname, "../../..");
  */
 const EXCEPTIONS: ReadonlyArray<{ what: string; under: string; reason: string }> = [];
 
+/** Curio's code editor, Monaco's loaded on demand, which every other file mounts. */
+const EDITOR = path.join(SRC, "components/editing/Editor");
+
 /** The editors the app mounts, each of which has to turn Monaco's hover off. */
 const EDITORS = ["components/editing/CodeEditor.tsx", "components/editing/GrammarEditor.tsx"];
 
@@ -210,13 +213,22 @@ function findings(file: string, text: string): Finding[] {
   return out;
 }
 
+/** The names *source*, the file *file*, imports a code editor under: Curio's, or Monaco's React wrapper itself. */
+function editorNames(file: string, source: ts.SourceFile): Set<string> {
+  const modules = source.statements.flatMap((statement) =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) ? [statement.moduleSpecifier.text] : [],
+  );
+  const own = modules.filter((module) => module.startsWith(".") && path.resolve(path.dirname(file), module) === EDITOR);
+  return new Set([
+    ...[...own, "@monaco-editor/react"].flatMap((module) => localNames(source, module, "default")),
+    ...localNames(source, "@monaco-editor/react", "Editor"),
+  ]);
+}
+
 /** The Monaco editors *text* renders, and how many of them turn Monaco's own hover off in their own options. */
 function editorHovers(file: string, text: string): { editors: number; hoverOff: number } {
   const source = parse(file, text);
-  const names = new Set([
-    ...localNames(source, "@monaco-editor/react", "default"),
-    ...localNames(source, "@monaco-editor/react", "Editor"),
-  ]);
+  const names = editorNames(file, source);
   const property = (object: ts.ObjectLiteralExpression, name: string) =>
     object.properties.find(
       (p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText(source) === name,
@@ -306,10 +318,15 @@ describe("no hover but the one Curio tooltip", () => {
 
     const editors = [
       'import Editor from "@monaco-editor/react";',
+      'import CurioEditor from "./components/editing/Editor";',
+      'import Other from "./components/Editor";',
       "const on = <Editor options={{ fontSize: 13, ...look.editorOptions }} />;",
       "const off = <Editor options={{ fontSize: 13, hover: { enabled: false } }} />;",
+      "const mine = <CurioEditor options={{ fontSize: 13 }} />;",
+      "const mineOff = <CurioEditor options={{ hover: { enabled: false } }} />;",
+      "const none = <Other options={{ fontSize: 13 }} />;",
     ].join("\n");
-    expect(editorHovers(path.join(SRC, "probe.tsx"), editors)).toEqual({ editors: 2, hoverOff: 1 });
+    expect(editorHovers(path.join(SRC, "probe.tsx"), editors)).toEqual({ editors: 4, hoverOff: 2 });
   });
 
   test("no element carries a native title", () => {
@@ -330,7 +347,7 @@ describe("no hover but the one Curio tooltip", () => {
 
   test("every Monaco editor turns its own hover off, in its own options", () => {
     const editors = files
-      .filter((file) => read(file).includes("@monaco-editor/react"))
+      .filter((file) => /@monaco-editor\/react|\/Editor["']/.test(read(file)))
       .map((file) => ({ file: relative(file), ...editorHovers(file, read(file)) }))
       .filter((editor) => editor.editors > 0);
     expect(editors.map((editor) => editor.file)).toEqual(expect.arrayContaining(EDITORS));

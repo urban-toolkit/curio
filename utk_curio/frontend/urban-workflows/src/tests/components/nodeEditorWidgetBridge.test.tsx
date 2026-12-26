@@ -71,6 +71,10 @@ jest.mock('../../components/editing/WidgetsEditor', () => {
 });
 
 import NodeEditor from '../../components/editing/NodeEditor';
+import { loadEditor } from '../../components/editing/Editor';
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const MARKER = '[!! label$INPUT_TEXT$hello !!]';
 const GRAMMAR_SPEC = `{\n  "title": "${MARKER}"\n}`;

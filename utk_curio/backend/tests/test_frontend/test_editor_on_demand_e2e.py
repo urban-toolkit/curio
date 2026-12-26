@@ -1,9 +1,10 @@
 """Playwright E2E: Monaco, the code editor, comes only with a page that shows one.
 
 It is 4 MB in files of its own, which ``components/editing/Editor.tsx`` asks for
-when an editor is drawn, and the canvas as it opens. ``window.monaco`` is set as
-they load (``components/editing/monacoSetup.ts``), so a page where it is
-undefined never loaded them: sign-in here, and a dashboard of charts in
+when an editor is drawn, the canvas as it opens, and the gallery ahead of it,
+once it is idle. ``window.monaco`` is set as they load
+(``components/editing/monacoSetup.ts``), so a page where it is undefined never
+loaded them: sign-in here, and a dashboard of charts in
 ``test_dashboard_page_e2e.py``'s
 ``test_the_owner_opens_a_dashboard_that_draws_without_a_run``. A dashboard's
 tile that shows its node's code does load it, which that module's
@@ -25,7 +26,9 @@ from .utils import (
     read_node_code,
     require_owner_view,
     run_node_and_wait,
+    stub_db_login,
     stub_login_and_enter_workflow,
+    wait_for_projects_page,
 )
 
 if TYPE_CHECKING:
@@ -66,6 +69,20 @@ def test_the_sign_in_page_never_loads_the_code_editor(app_frontend: "FrontendPag
     page.wait_for_load_state("networkidle")
 
     assert page.evaluate("typeof window.monaco") == "undefined", "the sign-in page loaded the code editor"
+
+
+def test_the_gallery_loads_the_code_editor_ahead_of_the_canvas(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """So the first dataflow somebody opens from it shows its editors at once."""
+    stub_db_login(
+        page, app_frontend.base_url, current_server,
+        username=f"on_demand_{uuid.uuid4().hex[:8]}", name="Editor On Demand",
+        project_name="Editor on demand", project_spec=_spec(),
+    )
+    page.goto(f"{app_frontend.base_url}/projects")
+    wait_for_projects_page(page, timeout=45000)
+    page.wait_for_function("typeof window.monaco === 'object'", timeout=30000)
 
 
 def test_a_nodes_editor_takes_typing_and_runs_with_nothing_from_outside_the_stack(
