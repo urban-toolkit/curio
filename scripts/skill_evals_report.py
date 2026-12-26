@@ -882,7 +882,8 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
             for fault in row.faults:
                 parts.append(f"<li>The test failed, not the model: <code>{escape(fault)}</code></li>")
             parts.append("</ul></details>")
-    parts.append('<p class="muted">Pass rates are the share of a test case\'s assertions its grader passed, '
+    passed = "that passed, by its checks or else its grader" if scope.get("set") == VISUAL else "its grader passed"
+    parts.append(f'<p class="muted">Pass rates are the share of a test case\'s assertions {passed}, '
                  "averaged over the runs. Native turns: agent turns that called tools natively, of all turns. "
                  "Cut calls: model calls the output cap cut, of all calls. Cost: tokens at the list prices of "
                  "scripts/skill_eval_prices.json, the grader's among them.</p>")

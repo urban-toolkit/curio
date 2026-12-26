@@ -297,6 +297,38 @@ def test_a_map_nobody_has_written_that_draws_no_lines_says_so(app, client, flow)
     assert (status, text, cards) == ("error", _message("network.no-lines", node="Plain map"), [])
 
 
+def test_an_evaluation_checks_a_runs_network_again_as_the_tool_does(client, flow, monkeypatch):
+    """The worker of a visual run checks the map its test case names once
+    more after the run, by this tool's own code, on the dataflow as it is then
+    (``skill_eval_worker.VisualWorker``): every problem, however many one
+    answer lists, and the ids of the lines the map draws, for the test case's
+    ``network`` check. Of a network it cannot check it keeps why."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.sandbox.reads import networks
+    from utk_curio.tools import skill_eval_worker
+
+    worker = skill_eval_worker.VisualWorker.__new__(skill_eval_worker.VisualWorker)
+    worker.user_key = flow.key
+
+    def now(**asked) -> dict:
+        spec = dataflow_docs.read(flow.key, flow.pid)
+        return worker._network({"node": "map", "tolerance": 3, **asked}, flow.pid, spec, flow.alice)
+
+    # A fifth walk leaves s0 at a corner of its own and ends as short of s2 as s1 does.
+    _played(client, flow, _walks([[(0, 0), (50, 0), (100, 0), (200, 0)], *STREETS[1:], [(50, 0), (50, 98.2)]]))
+    monkeypatch.setattr(networks, "MOST_PROBLEMS", 1)
+    found = now()
+    assert sorted((one["kind"], one["line"], one["to"]) for one in found["problems"]) == [
+        ("end", "s1", "s2"), ("end", "s4", "s2")]
+    assert (found["key"], found["lines"]) == ("segment_id", ["s0", "s1", "s2", "s3", "s4"])
+
+    _join(flow, content={"edits": editor_code({"op": "remove", "ids": ["s1", "s4"]}, key="segment_id")})
+    mended = now(layer="Sidewalks")
+    assert (mended["problems"], mended["lines"]) == ([], ["s0", "s2", "s3"])
+    refused = now(layer="Roads")
+    assert list(refused) == ["refused"] and "Roads" in refused["refused"], refused
+
+
 def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, client, flow):
     _join(flow, {"id": "alone", "type": EDITOR, "title": "Spare edits", "content": editor_code(key="segment_id")},
           edges=[("walks", "alone")])
