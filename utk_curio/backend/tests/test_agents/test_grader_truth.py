@@ -206,12 +206,22 @@ def test_a_document_a_golden_answer_writes_passes_curio_s_own_check_of_it():
     assert held, "no golden answer writes a document"
 
 
+def _added_widgets(answer) -> dict:
+    """The widgets of each node the answer added, by the node's id."""
+    return {node["id"]: (node.get("metadata") or {}).get("widgets") or []
+            for node in answer.changes["changed"].get("nodes", {}).get("added", [])}
+
+
 def _vega_refuses(node_id: str | None = None, columns: list[str] | None = None):
     """The document check, given the columns the node's input has, refuses
-    each Vega-Lite spec the answer wrote (into *node_id*)."""
+    each Vega-Lite spec the answer wrote (into *node_id*), the widgets of a
+    node it added written in as a run writes them."""
     def refused(answer) -> bool:
-        dv = _dv()
-        written = [text for _, node_type, text in _written(answer, node_id) if node_type == VEGA]
+        from utk_curio.backend.app.execution.code_references import resolve_references
+
+        dv, widgets = _dv(), _added_widgets(answer)
+        written = [resolve_references(text, widgets.get(i, []), "json", grammar="vega-lite")[0]
+                   for i, node_type, text in _written(answer, node_id) if node_type == VEGA]
         return bool(written) and all(
             dv.validate(VEGA, text, columns=columns)["status"] == dv.STATUS_INVALID for text in written)
     return refused
@@ -276,15 +286,17 @@ def _plan_view_refuses(dataflow: str):
     return refused
 
 
-def _grounding_refuses(*, datasets=(), models=None, data_loading: bool = False):
+def _grounding_refuses(*, datasets=(), models=None, data_loading: bool = False, made_up: bool = False):
     """The grounding gate, on an account with *datasets* in its Data Catalog
-    and *models* added, refuses the code the answer wrote."""
+    and *models* added, refuses the code the answer wrote, for a person who
+    asked for made-up data when *made_up*."""
     def refused(answer) -> bool:
         from utk_curio.backend.app.agents.application import source_grounding as sg
 
         ctx = sg.GroundingContext(
             catalog_ids={i: sg.CatalogRef(i, i, "", "") for i in datasets}, is_data_loading=data_loading,
-            models=None if models is None else {m: (1,) for m in models}, code_engine="python")
+            models=None if models is None else {m: (1,) for m in models}, code_engine="python",
+            synthetic_requested=made_up)
         return any(not sg.check_grounding(text, "python", ctx).ok for _, _, text in _written(answer))
     return refused
 
@@ -301,6 +313,19 @@ def _reference_refuses(dataflow: str, node_id: str):
         return any(resolve_references(text, metadata.get("widgets") or [], "python", (),
                                       selections=metadata.get("selections") or [])[1]
                    for _, _, text in _written(answer, node_id))
+    return refused
+
+
+def _new_code_refuses(circles: tuple[int, ...]):
+    """The reference check a new node's code is held to (``code_references.resolve_references``),
+    over the widgets the node declares and the input *circles* an edge reaches, refuses the code
+    of a node the answer added."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.execution.code_references import resolve_references
+
+        widgets = _added_widgets(answer)
+        return any(resolve_references(text, widgets[i], "python", [{"slot": slot} for slot in circles])[1]
+                   for i, _, text in _written(answer) if i in widgets)
     return refused
 
 
@@ -332,6 +357,7 @@ def _refusals() -> dict:
         ("autark", 1, "refused-spec"): _autk_refuses(),
         ("autark", 2, "refused-spec"): _autk_refuses("d517325b-266b-575d-ab48-2685bb889536"),
         ("autark", 3, "refused-layer"): _autk_refuses(),
+        ("rasterization", 2, "refused-widget"): _new_code_refuses(circles=(0,)),
         ("rasterization", 4, "refused-edge"): _plan_refuses(QUAD),
         ("node-functions", 1, "refused-code"): _grounding_refuses(
             datasets=["data.curio.chicago-loop-layers"], data_loading=True),
@@ -351,13 +377,16 @@ def _refusals() -> dict:
         ("data-sources", 1, "refused-code"): _grounding_refuses(
             datasets=["data.cityofchicago.energy-usage-2010"], data_loading=True),
         ("data-sources", 2, "refused-code"): _grounding_refuses(data_loading=True),
+        ("data-sources", 3, "refused-code"): _grounding_refuses(data_loading=True, made_up=True),
         ("data-sources", 4, "refused-code"): _grounding_refuses(data_loading=True),
+        ("node-control", 1, "refused-chip"): _new_code_refuses(circles=(0,)),
         ("node-control", 2, "refused-code"): _grounding_refuses(),
         ("nodes", 3, "refused-code"): _grounding_refuses(datasets=["data.cityofchicago.neighborhoods"],
                                                          data_loading=True),
         ("vega-lite-maps", 1, "refused-field"): _vega_refuses(columns=["geometry", "accessibility", "neighborhood_name"]),
         ("vega-lite-maps", 3, "refused-field"): _vega_refuses("zip-map", ["zip", "roofs", "geometry", "centroid"]),
         ("vega-lite-charts", 2, "refused-edge"): _plan_refuses("docs/examples/dataflows/chicago-rain-wind-routing.json"),
+        ("reuse-first", 2, "refused-field"): _vega_refuses(columns=["building", "height_m", "shadow_m"]),
         ("scenarios", 1, "refused-spec"): _vega_refuses(),
         ("scenarios", 4, "refused-code"): _reference_refuses(
             "docs/examples/dataflows/scenarios.json", "f6c0d4e8-3a1b-4c5f-8d94-8e3a2b1cadb5"),

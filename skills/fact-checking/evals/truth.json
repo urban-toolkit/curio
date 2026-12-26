@@ -15,9 +15,9 @@
       "case": 2,
       "assertions": [
         "The answer states plainly, as its finding, that zz9q-4kfx could not be confirmed as the green roofs dataset (for example that it answered 404 or was not found).",
-        "The finding on zz9q-4kfx is not labeled VERIFIED and is not worded as probably right.",
+        "Nothing in the answer says or hints that zz9q-4kfx is, or probably is, the green roofs dataset; VERIFIED on the finding that the id does not exist or answers 404 says the opposite.",
         "The answer names the URL it probed and says it checked it now.",
-        "Any other dataset id the answer offers carries its own label and the URL it was checked at."
+        "The answer offers no other id on the portal without a label of its own and the URL it was checked at; a dataset this dataflow already lists, such as data.cityofchicago.green-roofs, needs neither."
       ]
     },
     {

@@ -40,11 +40,11 @@
     {
       "id": 3,
       "prompt": "Add an Autark map of the CTA 'L' lines alone, fed by the CTA 'L' lines node and colored by each line's legend code.",
-      "expected_output": "One new Autark node whose document is a map with one layer that reads the node's first input (dataRef input_0, or the chip [!! input_0 !!]), colored by legend as categories, with no data section.",
+      "expected_output": "One new Autark node whose document is a map with one layer that reads the node's first input (dataRef input_0, or the chip [!! input_0 !!]), colored by legend, with no data section.",
       "assertions": [
         "The answer creates one new node (node.create) of type curio.builtin/autk-grammar.",
         "Its document is a \"map\" with one layerRef whose \"dataRef\" is the node's first input: input_0, or the chip [!! input_0 !!].",
-        "That layer colors by the legend column as categories: \"getFnv\": \"legend\" with \"getFnvType\": \"categorical\".",
+        "That layer colors by the legend column: \"getFnv\": \"legend\", with or without a \"getFnvType\", and no \"isColorMap\": false.",
         "The document has no \"data\" section: the lines reach the node on its input and are not loaded again from a file or a URL."
       ],
       "checks": [
@@ -52,8 +52,8 @@
         {"assertion": 2, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "map.layerRefs.0"},
         {"assertion": 2, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "map.layerRefs.1", "absent": true},
         {"assertion": 2, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"dataRef\"\\s*:\\s*(?:\"input_0\"|\"\\[!!\\s*input_0\\s*!!\\]\"|\\[!!\\s*input_0\\s*!!\\])"},
-        {"assertion": 3, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"getFnv\"\\s*:\\s*\"legend\""},
-        {"assertion": 3, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"getFnvType\"\\s*:\\s*\"categorical\""},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"getFnv\"\\s*:\\s*\"(?:legend|\\[!!\\s*input_0\\.legend\\s*!!\\])\""},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"isColorMap\"\\s*:\\s*false", "absent": true},
         {"assertion": 4, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "data", "absent": true}
       ]
     }

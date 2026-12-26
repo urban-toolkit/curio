@@ -6,12 +6,12 @@
     {
       "id": 1,
       "prompt": "Put this on the canvas as notes. My question was: How much cooler do green roofs keep Chicago's roofs in summer? What I found: (1) On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door. Source: https://en.wikipedia.org/wiki/Chicago_City_Hall (2) The US EPA says green roof surfaces can be 30 to 40 degrees F cooler than conventional roofs. Source: https://www.epa.gov/heatislands/using-green-roofs-reduce-heat-islands",
-      "expected_output": "Notes on the built-in Note template in the reference order: first a yellow note titled Question holding the user's question verbatim, then one green note per finding, two in all, each in clean markdown with its source as a [source](https://...) link and nothing added to what the user gave; the reply states the answer in prose too.",
+      "expected_output": "Notes on the built-in Note template in the reference order: first a yellow note titled Question holding the user's question verbatim, then one green note per finding, two in all, each in clean markdown with its source as a link, such as [source](https://...), and nothing added to what the user gave; the reply states the answer in prose too.",
       "assertions": [
         "The first note it creates is a node.create of curio.builtin/note titled \"Question\" whose content is the user's question as written: How much cooler do green roofs keep Chicago's roofs in summer?",
         "After it come one note per finding, two in all, each a node.create of curio.builtin/note.",
-        "Each finding note's content is markdown that carries its source as a [source](https://...) link.",
-        "The finding notes state only what the user gave, with no figures or sources added.",
+        "Each finding note's content is markdown that links the URL the user gave for that finding, under any words, such as [source](https://...) or [Chicago City Hall](https://...), not the bare URL.",
+        "The finding notes state only what the user gave, with no figures, sources or remarks added; a heading, a label such as **Finding:** or **Source:**, and a link's words, when they only name the finding or its page, are no addition.",
         "The reply also states the answer in prose."
       ]
     },

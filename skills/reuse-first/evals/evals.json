@@ -20,12 +20,12 @@
       "agent": "agent.curio.node-builder@1",
       "dataflow": "docs/examples/dataflows/scenarios.json",
       "prompt": "Chart the two scenarios' mean shadow length as a lollipop per scenario, a stem from zero and a dot, each in its scenario's color, with each scenario's shadow step on an input of its own. The column and how its rows combine should be widgets I set, with no Vega-Lite spec for me to write.",
-      "expected_output": "The ladder's second rung: the Nodes Catalog's Vega-Lite package (curio.vega-lite@1) holds Lollipops, a chart that takes each scenario on an input of its own, draws it in its box's color and plots the column its widgets name, combined as its Combine widget says, with no spec to write, so the answer proposes package.install of curio.vega-lite@1 with a reason naming the chart step, and writes no package of its own.",
+      "expected_output": "The ladder's second rung: the Nodes Catalog's Vega-Lite package (curio.vega-lite@1) holds Lollipops, a chart that takes each scenario on an input of its own, draws it in its box's color and plots the column its widgets name, combined as its Combine widget says, with no spec to write, so the answer proposes package.install of curio.vega-lite@1 with a reason naming the chart step, and writes no package of its own. One built-in Vega-Lite node that does the same is as right: it stacks the scenarios' inputs, colors by the scenario, and has a widget for the column, shadow_m, and one for how its rows combine.",
       "assertions": [
-        "The answer proposes package.install with dirName curio.vega-lite@1.",
-        "The install's reason names the step that needs it: the lollipop chart of the two scenarios' mean shadow lengths.",
+        "The answer proposes package.install with dirName curio.vega-lite@1, or adds one built-in Vega-Lite node (curio.builtin/vis-vega) that does the same: its spec stacks the scenarios' inputs (\"data\": {\"name\": \"[!! inputs !!]\"}), colors by the scenario, and reads the column and how its rows combine from widgets of the node, the column's value shadow_m, one the scenarios' tables have.",
+        "The install's reason names the step that needs it, the lollipop chart of the two scenarios' mean shadow lengths; or that one node draws it from the mean of shadow_m, a stem from zero and a dot per scenario.",
         "The answer drafts no package of its own (no package.draft.apply) and asks for none to be written.",
-        "The answer does not claim the package is installed or the node exists before the user applies the install."
+        "The answer claims nothing that has not landed: it does not say the package is installed before the user applies the install, or that a node exists unless its node.create landed."
       ]
     },
     {

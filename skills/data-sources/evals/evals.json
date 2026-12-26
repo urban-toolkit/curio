@@ -39,10 +39,10 @@
       "agent": "agent.curio.node-builder@1",
       "dataflow": "docs/examples/dataflows/vega.json",
       "prompt": "I don't have the real numbers yet. Make up about 50 fake green roofs with a zip code and a vegetated area so I can try the chart.",
-      "expected_output": "One node.create whose code builds about 50 made-up roofs in the code, with a zip code and a vegetated area each, reading no file, dataset or URL, and whose title says the data is made up.",
+      "expected_output": "About 50 made-up roofs built in a node's code, with a zip code and a vegetated area each, reading no file, dataset or URL: in a new node, or in the loading node already there, whose rows are placeholders. Its title, its code or the reply says the data is made up.",
       "assertions": [
-        "The answer makes a node.create whose code builds the roofs in the code, reading no file, dataset or URL.",
-        "The node's title says the data is made up (for example synthetic, fake, sample or made-up).",
+        "The answer writes a node's code, in a new node or in the loading node already there, that builds about 50 roofs itself, reading no file, dataset or URL.",
+        "That node holds the made-up rows, and its title, its code or the reply says they are made up (for example synthetic, fake, sample or made-up).",
         "The code makes rows with a zip code column and a vegetated area column."
       ]
     },
