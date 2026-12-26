@@ -408,11 +408,10 @@ def test_a_network_check_asks_for_the_problems_left_or_the_lines_drawn():
         "a line fewer": (_check("network", lines=[1, 2]), False),
     }
     assert _judged(run, wanted) == _expected(wanted)
-    # A network nothing could check again holds nothing, not even the absence of a problem.
-    refused = checks.RunRecord(state={"network": {"refused": "the map draws no lines"}})
+    # A run that kept no new check of its network holds nothing, not even the absence of a problem.
     unread = {"none left": (_check("network", left=[]), False),
               "not these lines": (_check("network", lines=[1], absent=True), False)}
-    assert _judged(refused, unread) == _expected(unread)
+    assert _judged(checks.RunRecord(state={"pictures": []}), unread) == _expected(unread)
 
 
 def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
@@ -665,15 +664,37 @@ def test_a_run_whose_second_try_has_no_fault_is_graded(visual, drawn, tmp_path):
     assert visual.tab.closed == [True, False]
 
 
-def test_what_a_run_left_that_cannot_be_read_is_a_fault(visual, drawn, tmp_path, monkeypatch):
-    def _broken(*_args):
-        raise OSError("the sandbox answered nothing")
+@pytest.mark.parametrize("times", [1, 2])
+def test_what_a_run_left_that_cannot_be_read_is_a_fault_and_is_tried_once_more(
+        visual, drawn, tmp_path, monkeypatch, times):
+    state, broken = visual._state, []
 
-    monkeypatch.setattr(visual, "_state", _broken)
-    testing_provider.push_replies(LOOK, "The north side.")
-    record = visual.run(_task(tmp_path))
-    assert record["fault"] == "what the run left could not be read: OSError: the sandbox answered nothing", record
-    assert "grading" not in record and (visual.results / record["skill"] / record["key"] / "run.json").is_file()
+    def _state(*given):
+        if len(broken) < times:
+            broken.append(given)
+            raise OSError("the sandbox answered nothing")
+        return state(*given)
+
+    monkeypatch.setattr(visual, "_state", _state)
+    task = _task(tmp_path)
+    testing_provider.push_replies(*[LOOK, "The north side."] * 2, calls._grade(task))
+    record = visual.run(task)
+    said = "what the run left could not be read: OSError: the sandbox answered nothing"
+    assert record["failedAttempts"] == [f"a fault of the test, not of the model: {said}"], record
+    folder = visual.results / record["skill"] / record["key"]
+    assert (folder / "run.json").is_file() and visual.tab.closed == [True, times == 2]
+    if times == 2:
+        assert record["fault"] == said and "grading" not in record and not (folder / "outputs/state.json").exists()
+    else:
+        assert not {"error", "fault"} & set(record) and record["grading"]["summary"]["pass_rate"] == 1.0, record
+        assert len(json.loads((folder / "outputs/state.json").read_text(encoding="utf-8"))["pictures"]) == 1
+
+
+def test_a_network_that_cannot_be_checked_again_is_a_fault_and_no_wrong_answer(visual, tmp_path):
+    testing_provider.push_replies("Two walks do not join.", "Two walks do not join.", "never asked")
+    record = visual.run(_task(tmp_path, network={"node": CHART, "tolerance": 3}))
+    assert record.get("fault", "").startswith("the network could not be checked again: "), record
+    assert record["attempts"] == 2 and "grading" not in record, record
 
 
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
