@@ -181,6 +181,9 @@ _URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic
 #: did not: in a visual run, the test's fault and not its agent's.
 _NO_PICTURE = ("view-picture.no-tab", "view-picture.no-tab-read-instead", "view-picture.no-answer",
                "view-picture.not-drawn", "view-picture.draw-failed")
+#: How many times in all a model that misreads the picture trial's picture is
+#: shown it, before a visual run believes that it takes none.
+PICTURE_TRIALS = 3
 #: How the error of a run the test itself failed starts.
 FAULT = "a fault of the test, not of the model: "
 #: How long a visual run's dataflow may run, and how often it is asked how far
@@ -1240,6 +1243,21 @@ class Worker:
         return {"error": problem, "grader": {"model": grader,"attempts": GRADER_ATTEMPTS, **spent}}
 
 
+def _asked_again(probe):
+    """*probe* (``providers.probe_pictures``) for a worker whose every later
+    run goes by its answer: a model that misread the picture is shown it again,
+    :data:`PICTURE_TRIALS` times in all. A refusal by the endpoint is believed
+    at once."""
+    def probe_pictures(config, usage_out=None):
+        for _ in range(PICTURE_TRIALS):
+            answer = probe(config, usage_out)
+            if answer[2] != providers.TRIAL_MISREAD:
+                break
+        return answer
+
+    return probe_pictures
+
+
 class VisualWorker(Worker):
     """The worker of the visual set: when a question is asked, its dataflow
     has run in the sandbox beside this backend, and is open in a Chrome tab
@@ -1258,6 +1276,7 @@ class VisualWorker(Worker):
 
         self.blind = blind
         super().__init__(endpoint, results, stop_early=True)
+        providers.probe_pictures = _asked_again(providers.probe_pictures)
         self.tab = skill_eval_tab.Tab(page, skill_eval_tab.serve(self.app))
 
     def _settings(self) -> type:

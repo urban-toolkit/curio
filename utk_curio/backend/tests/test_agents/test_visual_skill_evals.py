@@ -770,6 +770,65 @@ def test_each_worker_asks_a_model_once_whether_it_takes_pictures(app, monkeypatc
     assert counts == {"VisualWorker": 1, "Worker": 3}
 
 
+@pytest.fixture()
+def started(app, tmp_path, monkeypatch):
+    """A visual worker made as its process makes one, but for its app, which
+    is this test's, its server and its tab."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+    from utk_curio.tools import skill_eval_tab, skill_eval_worker
+
+    calls._taken_off_after(monkeypatch)
+    monkeypatch.setattr(skill_eval_worker, "create_app", lambda settings: app)
+    monkeypatch.setattr(skill_eval_tab, "serve", lambda app: "http://localhost:1")
+    monkeypatch.setattr(skill_eval_tab, "Tab", lambda page, backend: Opened())
+    made = []
+
+    def _start():
+        endpoint = skill_evals.Endpoint(base_url="http://llm.example.org/v1", api_key="k", model="looker")
+        made.append(skill_eval_worker.VisualWorker(endpoint, tmp_path / "results", page="http://localhost:2"))
+        return made[0]
+
+    yield _start
+    for worker in made:
+        worker.context.pop()
+
+
+#: What a model answers each time it is shown the picture trial's number, what
+#: its runs then go by, and how many times it is asked.
+SIGHT = {
+    "it reads it": (["read"], True, 1),
+    "it misreads it once": (["misread", "read"], True, 2),
+    "it misreads it twice": (["misread", "misread", "read"], True, 3),
+    "it misreads it each time": (["misread"] * 4, False, 3),
+    "the endpoint refuses it": (["refused", "read"], False, 1),
+}
+
+
+@pytest.mark.parametrize("what", SIGHT)
+def test_a_misread_picture_is_shown_again_before_a_worker_goes_by_it(started, monkeypatch, what):
+    """Each later account is told what the first found, so one unlucky
+    reading would leave a model out of every picture case of the worker."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    answers, takes, asked = SIGHT[what]
+    trials = iter(answers)
+
+    def probe(config, usage_out=None):
+        cause = next(trials)
+        return cause == "read", f"the picture was {cause}", cause
+
+    monkeypatch.setattr(providers, "probe_pictures", probe)
+    worker, believed = started(), []
+    for _ in range(2):
+        record: dict = {}
+        with worker.app.app_context():
+            worker._ready_pictures(types.SimpleNamespace(kind="task"), record)
+        believed.append(record["takesPictures"])
+        worker._sign_in()
+    assert believed == [takes, takes]
+    assert len(answers) - len(list(trials)) == asked
+
+
 def test_a_model_that_cannot_say_whether_it_takes_pictures_is_an_error_and_no_fault(visual, tmp_path, monkeypatch):
     from utk_curio.backend.app.agents.infrastructure import chat_capabilities
     from utk_curio.tools import skill_eval_worker
