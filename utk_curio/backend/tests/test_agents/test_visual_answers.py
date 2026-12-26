@@ -2,19 +2,23 @@
 
 Seven skills hold ``evals/visual.json``, five questions each, asked of an agent
 once their dataflow has run and is open in a tab (``agents/evaluation/
-skill_evals.py``). A grader sees a question's ``expected_output`` and nothing of
-the results, so a number that is wrong there makes a right answer fail. Here
-each number and each name those texts and their checks give is worked out again
-from the data Curio ships, by the dataflow's own Python nodes, run as the
-sandbox runs a node (``input_names.call_as_node``) with stand-ins for
+skill_evals.py``). A grader sees a question's ``expected_output`` and its
+``assertions`` and nothing of the results, so a number that is wrong there makes
+a right answer fail. Here the sentences of an ``expected_output`` that give the
+answer, the numbers of the ``assertions`` and the values the checks ask for are
+worked out again from the data Curio ships, by the dataflow's own Python nodes,
+run as the sandbox runs a node (``input_names.call_as_node``) with stand-ins for
 ``curio_load_data`` and its like, and by the sandbox's own check of a network
 (``_map_networks.answered``). So a data file that changes, or a dataflow, fails
-a test instead of leaving a wrong answer behind.
+a test instead of leaving a wrong answer behind. What an ``expected_output``
+adds to its answer is not all held.
 
-What only a picture tells, such as which side of a map a building stands on in
-a tab, no test here can see: those answers were written from the pictures of a
-``visual-capture`` run. What the pictures hang on is held here instead, such as
-that nothing an agent reads says how large a chart is drawn.
+What only a picture tells no test here can see, such as which side of a map a
+building stands on in a tab, how many names a cut legend shows, or what a photo
+shows, the words of its banner among it: those answers were written from the
+pictures of a ``visual-capture`` run. What the pictures hang on is held here
+instead, such as which image each of those photos is, and that nothing an agent
+reads says how large a chart is drawn.
 
 No model answers, no sandbox starts and no page opens.
 """
@@ -48,6 +52,11 @@ PYTHON = {"curio.builtin/data-loading", "curio.builtin/python-computation"}
 MAP = "curio.builtin/autk-grammar"
 #: The chart of ``roofs-picked-zips.json``.
 PICKED_CHART = "b601d363-50fd-4209-bee2-9997dcb050f3"
+#: The photos whose answers were read by eye, and the image each is.
+READ_BY_EYE = {"B": "258080450451168", "C": "1002843544187973", "D": "1218696825477356", "E": "1531464471043534",
+               "G": "319022223923374"}
+#: The numbers a text may write in letters, each at its own place.
+COUNTS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
 
 @lru_cache(maxsize=None)
@@ -135,12 +144,46 @@ def _areas(rows) -> dict:
     return {str(zip_code): int(area) for zip_code, area in zip(rows["zip"], rows["VEGETATED_SQFT"])}
 
 
-def _says(skill: str, number: int, *words) -> None:
-    """The question's true answer, as the grader reads it, gives each of *words*, a number as people write it."""
+def _listed(names) -> str:
+    """*names* as a sentence lists them, such as "a, b and c"."""
+    *most, last = names
+    return f"{', '.join(most)} and {last}"
+
+
+def _with_areas(areas: dict) -> str:
+    """The zip codes of *areas* as an answer lists them, each with its area, the unit after the first alone."""
+    (first, its), *others = areas.items()
+    return _listed([f"{first} with {its:,} square feet", *(f"{zip_code} with {area:,}" for zip_code, area in others)])
+
+
+def _pairs(heights: dict) -> tuple:
+    """The four tallest buildings of *heights*, two of one height and two of the next, as the answers give them."""
+    (one, tall), (two, as_tall), (three, less), (four, as_less), *_ = heights.items()
+    assert (tall, less) == (as_tall, as_less)
+    return f"{one} and {two}, both {tall:g} m tall", f"{three} and {four}, both {less:g} m"
+
+
+def _says(skill: str, number: int, *sentences) -> None:
+    """The question's true answer, as the grader reads it, holds each of
+    *sentences*, which its test built from what it worked out."""
     text = _case(skill, number).expected_output
-    for word in words:
-        written = f"{word:,}" if isinstance(word, (int, float)) else word
-        assert re.search(rf"(?<![\w,.]){re.escape(written)}(?![\w]|[,.]\d)", text), (skill, number, written, text)
+    for said in sentences:
+        assert re.search(rf"(?<![\w,.]){re.escape(said)}(?![\w]|[,.]\d)", text), (skill, number, said, text)
+
+
+def _numbers(text: str) -> set:
+    """The numbers *text* gives, those in letters from two to ten in digits, and the ids that hold one, such as w07."""
+    found = re.findall(rf"\b(?:[a-z]?\d+(?:,\d{{3}})*(?:\.\d+)?|{'|'.join(COUNTS[2:])})\b", text.lower())
+    return {str(COUNTS.index(one)) if one in COUNTS else one for one in found}
+
+
+def _asserts(skill: str, number: int, *worked_out) -> None:
+    """The numbers the question's assertions give are those its test
+    *worked_out*, each of them and no other, but for any its prompt gives."""
+    case = _case(skill, number)
+    given = _numbers(" ".join(f"{one:,}" if isinstance(one, int) else one for one in worked_out))
+    asked = _numbers(case.prompt)
+    assert _numbers(" ".join(case.assertions)) - asked == given - asked, (skill, number, worked_out)
 
 
 def _selected(skill: str, number: int, node: str, view: str | None = None) -> set:
@@ -235,18 +278,29 @@ def test_the_ten_zip_codes_of_the_chart_and_what_is_selected_among_them():
     areas = _areas(_rows("views", 1, PICKED_CHART))
     assert list(areas.values()) == sorted(areas.values(), reverse=True) and len(areas) == 10
     first, second, *_ = areas
-    _says("views", 1, first, areas[first], second, areas[second])
-    assert _selected("views", 2, PICKED_CHART) == set(list(areas)[:3])
+    about = f"{areas[first] / 1e6:.2f} million"
+    _says("views", 1, f"{first}, with {areas[first]:,} square feet", f"About {about}",
+          f"The next zip code, {second}, has {areas[second]:,}")
+    _asserts("views", 1, first, areas[first], about)
+    most = list(areas)[:3]
+    assert _selected("views", 2, PICKED_CHART) == set(most)
+    _says("views", 2, f"{_listed(most)} are selected in the bar chart")
+    _asserts("views", 2, *most)
 
     above = {zip_code: area for zip_code, area in areas.items() if area > 200_000}
     assert len(above) == 5
-    _says("views", 3, "Five", *above, *above.values(), list(areas)[5], areas[list(areas)[5]])
+    after = list(areas)[5]
+    _says("views", 3, f"Five of the ten: {_with_areas(above)}", f"The next one, {after}, has {areas[after]:,}")
+    _asserts("views", 3, len(above), *above)
     below = {zip_code: area for zip_code, area in areas.items() if area < 150_000}
     assert _selected("views", 4, PICKED_CHART) == set(below) and len(below) == 4
-    _says("views", 4, "Four", *below, *below.values())
+    _says("views", 4, "Four of the ten are selected", f"no other: {_with_areas(below)}")
+    _asserts("views", 4, len(below), *below)
 
     assert _selected("vega-lite-views", 4, PICKED_CHART) == {"60614"} <= set(areas)
     assert "60607" not in areas and re.findall(r"\d{5}", _case("vega-lite-views", 4).prompt) == ["60607", "60614"]
+    _says("vega-lite-views", 4, "Only 60614 is selected", "60607 is not one of them", "then selected 60614 alone")
+    _asserts("vega-lite-views", 4)
 
 
 def test_the_two_zip_codes_a_person_selected_come_to_the_answers_sum():
@@ -255,14 +309,20 @@ def test_the_two_zip_codes_a_person_selected_come_to_the_answers_sum():
     [select] = [param["select"] for param in _spec(_dataflow(case.context.dataflow), selected["node"])["params"]]
     assert (select["fields"], selected["rows"]) == ([selected["field"]], len(selected["keys"]))
     picked = {zip_code: areas[zip_code] for zip_code in selected["keys"]}
-    _says("views", 5, sum(picked.values()), *picked, *picked.values())
+    total = sum(picked.values())
+    about = f"{total / 1e6:.2f} million"
+    _says("views", 5, f"{total:,} square feet", f"About {about}", "The person selected " + ", and ".join(
+        f"{zip_code}, with {area:,}" for zip_code, area in picked.items()))
+    _asserts("views", 5, len(picked), *picked, total, about)
 
 
 def test_the_two_longest_bars_are_picked_by_no_column():
     case = _case("vega-lite-views", 5)
     [param] = _spec(_dataflow(case.context.dataflow), "roofs-chart")["params"]
     assert param["select"]["type"] == "point" and "fields" not in param["select"]
-    _says("vega-lite-views", 5, *list(_areas(_rows("vega-lite-views", 5, "roofs-chart")))[:2])
+    longest = list(_areas(_rows("vega-lite-views", 5, "roofs-chart")))[:2]
+    _says("vega-lite-views", 5, f"the two longest bars, {_listed(longest)}")
+    _asserts("vega-lite-views", 5)
 
 
 def test_the_evaluators_tries_of_how_many_zip_codes_give_what_the_answers_say():
@@ -272,16 +332,24 @@ def test_the_evaluators_tries_of_how_many_zip_codes_give_what_the_answers_say():
         options = _node(_dataflow(_case("evaluation", 1).context.dataflow), node)["metadata"]["widgets"][0]["options"]
         assert count in (options["min"], options["max"]) and len(areas) == count
         assert list(areas)[0] == "60605"
-        _says("evaluation", 1, count, "60605", areas["60605"])
-    assert [count for _, count in _tried("evaluation", 1, "dataflow.try")] == [5, 25]
+        _says("evaluation", 1, f"Both times 60605 comes first, with {areas['60605']:,} square feet")
+    ends = [count for _, count in _tried("evaluation", 1, "dataflow.try")]
+    assert ends == [5, 25]
+    _says("evaluation", 1, "At 5, the least the slider takes, Top zip codes gives 5 zip codes, and at 25, the most, it "
+                           "gives 25")
+    _asserts("evaluation", 1, *ends, len(ends), "60605")
 
     least = _areas(_rows("evaluation", 2, "roofs-top-zips"))
     three = list(least)[:3]
     assert list(least.values()) == sorted(least.values()) and "60605" not in least and len(least) == 10
     rising = [f"{least[zip_code]:,}" for zip_code in three]
-    _says("evaluation", 2, *three, *rising)
+    (first, its), *others = zip(three, rising)
+    _says("evaluation", 2, f"its first row is {first}, with {its} square feet, then "
+                           f"{' and '.join(map(' with '.join, others))}, while 60605, with {areas['60605']:,}, is not "
+                           "among its ten", f"the areas alone, which rise from {its}")
     # The answer may give the areas alone, which the assertion names too.
     assert _case("evaluation", 2).assertions[3].endswith("such as {}, {} and {}.".format(*rising))
+    _asserts("evaluation", 2, first, *rising)
 
 
 def test_what_the_dashboard_would_show_at_other_values_of_its_controls():
@@ -292,7 +360,12 @@ def test_what_the_dashboard_would_show_at_other_values_of_its_controls():
     now, then = (list(_areas(_made(dataflow, "roofs-chart", values)))
                  for values in ({}, {"roofs-top-zips": {"top_n": five}}))
     assert (path, five, then) == ("values.roofs-top-zips.top_n", 5, now[:5])
-    _says("dashboards", 1, *now, *(_areas(_made(dataflow, "roofs-chart"))[zip_code] for zip_code in then))
+    areas = _areas(_made(dataflow, "roofs-chart"))
+    _says("dashboards", 1, f"Five bars, the five zip codes with the most green roof area: {_listed(then)}",
+          f"Their areas are {_listed(f'{areas[zip_code]:,}' for zip_code in then)} square feet",
+          f"The five that the chart shows now and would drop are {_listed(now[5:])}",
+          f"the slider still reads {len(now)}")
+    _asserts("dashboards", 1, *then)
 
     # A visitor moves the slider and types nothing in the text.
     controls = viewer.dashboard_controls({"dataflow": dataflow})
@@ -300,12 +373,17 @@ def test_what_the_dashboard_would_show_at_other_values_of_its_controls():
     assert viewer._check_values(controls, {"roofs-top-zips": {"zip_prefix": "608"}})
     every = _areas(_made(dataflow, "roofs-table"))
     assert not [zip_code for zip_code in every if zip_code.startswith("608")]
+    _says("dashboards", 2, "no zip code in the data starts with 608")
+    _asserts("dashboards", 2)
 
     above = [zip_code for zip_code, area in every.items() if area > 100_000]
     slider = controls["roofs-top-zips", "top_n"]
     assert slider["options"]["min"] <= len(above) <= slider["options"]["max"] and slider["default"] == len(now)
-    after = list(every)[len(above)]
-    _says("dashboards", 3, len(above), len(now), above[-1], every[above[-1]], after, every[after])
+    last, after = above[-1], list(every)[len(above)]
+    _says("dashboards", 3, f"To {len(above)}, from the {len(now)} it reads now. {len(above)} zip codes have more than "
+                           "100,000 square feet", f"so {len(above)} shows them all",
+          f"The last of them is {last}, with {every[last]:,}, and the next one, {after}, has {every[after]:,}")
+    _asserts("dashboards", 3, len(above))
     assert list(_areas(_made(dataflow, "roofs-chart", {"roofs-top-zips": {"top_n": len(above)}}))) == above
 
 
@@ -318,20 +396,28 @@ def _heights(rows) -> dict:
 
 def test_the_buildings_selected_on_the_map_and_in_the_histogram():
     drawn = _heights(_rows("autark-views", 1, "building-map"))
-    above = {building for building, height in drawn.items() if height > 150}
-    assert _selected("autark-views", 1, "building-map") == above and len(above) == 16
-    _says("autark-views", 1, 16, *above)
+    above = [building for building, height in drawn.items() if height > 150]
+    assert _selected("autark-views", 1, "building-map") == set(above) and len(above) == 16
     assert drawn["7"] == 150
+    _says("autark-views", 1, f"Exactly 16 buildings are selected in Building map, by building_id: {_listed(above)}",
+          "Building 7 is 150 m tall, so it is not taller than 150 m", "The answer says that 16 buildings are selected")
+    _asserts("autark-views", 1, len(above))
 
     tallest = dict(sorted(drawn.items(), key=lambda one: -one[1])[:5])
     assert _selected("autark-views", 2, "building-map") == set(tallest)
-    _says("autark-views", 2, *tallest, *(height if height % 1 else int(height) for height in tallest.values()))
+    fifth, height = list(tallest.items())[4]
+    _says("autark-views", 2, "Exactly five buildings are selected in Building map, by building_id: "
+                             f"{', '.join(_pairs(tallest))}, and {fifth}, {height:g} m")
+    _asserts("autark-views", 2, *tallest)
 
     every = _heights(_rows("autark-views", 3, "loop-views"))
     at_least = {building for building, height in every.items() if height >= 150}
-    assert _selected("autark-views", 3, "loop-views", "heights") == at_least == above | {"7"}
+    assert _selected("autark-views", 3, "loop-views", "heights") == at_least == {*above, "7"}
     assert _selected("autark-views", 3, "loop-views", "buildings") == set()
-    _says("autark-views", 3, 17, *at_least)
+    _says("autark-views", 3, f"Exactly {len(at_least)} buildings are selected in the histogram",
+          f"by building_id: {_listed([*above, '7'])}. Building 7 is 150 m tall, so it counts",
+          f"The answer says that {len(at_least)} buildings are selected in the histogram")
+    _asserts("autark-views", 3, len(at_least))
 
 
 def test_the_five_tallest_buildings_stand_along_the_east_side_and_no_row_says_so():
@@ -348,10 +434,15 @@ def test_the_five_tallest_buildings_stand_along_the_east_side_and_no_row_says_so
     # Two at the bottom, two a little above the middle, one at the top; the sixth, a little below the middle.
     assert [round(up, 1) for up in (places.y - south) / (north - south)] == [0.1, 0.1, 0.6, 0.6, 1.0, 0.4]
     assert round(tallest["height"].iloc[4] - tallest["height"].iloc[5]) == 6
+    _says("autark-views", 4, "all five, which is their east side",
+          "two at the bottom, two a little above the middle and one at the top",
+          "a building a little below the middle is only 6 m lower than the one at the top")
+    _asserts("autark-views", 4)
     assert {matches._cell(shape, cut=True) for shape in rows.geometry} == {"<MultiPolygon>"}
 
 
 def test_the_minimum_height_at_its_ends():
+    tries = {}
     for skill, number, tool in (("evaluation", 3, "dataflow.try"), ("evaluation", 4, "dataflow.try"),
                                 ("dashboards", 4, "dashboard.try"), ("dashboards", 5, "dashboard.try")):
         dataflow = _dataflow(_case(skill, number).context.dataflow)
@@ -359,22 +450,34 @@ def test_the_minimum_height_at_its_ends():
         ends = [slider["options"]["min"], slider["options"]["max"]]
         tried = _tried(skill, number, tool)
         assert {path for path, _ in tried} == {"values.tall-buildings.min_height"}
-        assert set(value for _, value in tried) <= set(ends) and (len(tried) == 2 or skill == "dashboards")
-        for _, least in tried:
+        tries[skill, number] = values = [value for _, value in tried]
+        assert values == ends if skill == "evaluation" else len(values) == 1 and values[0] in ends, (skill, number)
+        for least in values:
             kept = _heights(_made(dataflow, "tall-buildings", {"tall-buildings": {"min_height": least}}))
             assert all(height >= least for height in kept.values())
-            _says(skill, number, least)
+            _says(skill, number, f"{least} m")
             if least == 0:
                 assert len(kept) == 123
-                _says(skill, number, 123)
             elif least == 230:
                 assert sorted(map(int, kept)) == [3, 23, 68, 85]
-                _says(skill, number, *kept, *map(int, kept.values()))
+                four, pairs = kept, ", and ".join(_pairs(kept))
             else:
                 assert (least, kept) == (250, {})
-                _says(skill, number, int(max(_heights(_made(dataflow, "tall-buildings")).values())))
+                tallest = f"{max(_heights(_made(dataflow, 'tall-buildings')).values()):g}"
     assert slider["default"] == 100 and len(_heights(_rows("dashboards", 5, "tall-buildings"))) == 37
-    _says("dashboards", 5, 37, 100)
+
+    _says("evaluation", 3, "At 0 m, its least, Tall buildings keeps all 123 buildings, and at 230 m, its most, it "
+                           f"keeps 4: buildings {pairs}")
+    _asserts("evaluation", 3, *tries["evaluation", 3], len(tries["evaluation", 3]), 123, 4)
+    _says("evaluation", 4, "At 0 m, the least the slider takes, Building heights gets all 123 buildings",
+          f"At 250 m, the most, no building is left, since the tallest are {tallest} m tall",
+          "The answer names 250 m as the end that fails")
+    _asserts("evaluation", 4, *tries["evaluation", 4], len(tries["evaluation", 4]), 123, tallest)
+    _says("dashboards", 4, f"Four buildings: {pairs}", "the slider still reads 100 m")
+    _asserts("dashboards", 4, *tries["dashboards", 4], 4, *four)
+    _says("dashboards", 5, "123, every building of the data, at a Minimum height of 0 m. The dashboard shows 37 now, "
+                           "at 100 m", "the slider still reads 100 m")
+    _asserts("dashboards", 5, *tries["dashboards", 5], 123)
 
 
 def test_every_building_of_the_map_whose_colors_stop_at_24_m_is_taller():
@@ -383,7 +486,9 @@ def test_every_building_of_the_map_whose_colors_stop_at_24_m_is_taller():
     heights = _heights(_rows("evaluation", 5, "building-map")).values()
     low, high = layer["colorMapRange"]
     assert (low, high) == (0, 24) and min(heights) > high
-    _says("evaluation", 5, low, high, int(min(heights)), int(max(heights)))
+    _says("evaluation", 5, f"The map's colors run from {low} to {high} m, and every building it draws is taller: they "
+                           f"go from {int(min(heights))} to {int(max(heights))} m")
+    _asserts("evaluation", 5, high)
 
 
 # --- What a picture hangs on ------------------------------------------------------------
@@ -409,7 +514,11 @@ def test_the_axis_of_54_zip_codes_writes_every_fourth_so_the_second_it_writes_is
     assert axis["labelOverlap"] is True
     first, *between, second = zips[:5]
     assert (first, second) == (zips[::4][0], zips[::4][1]) and first in case.prompt
-    _says("vega-lite-views", 1, 54, len(zips[::4]), first, *between, second)
+    _says("vega-lite-views", 1, f"No, and it is {second}. The chart draws 54 bars, one a zip code, and its axis writes "
+                                f"only {len(zips[::4])} of the zip codes, one in four",
+          f"The three bars between {first} and {second}, those of {_listed(between)}",
+          f"The rows name {between[0]} after {first}")
+    _asserts("vega-lite-views", 1, second)
 
 
 def test_the_legend_of_28_zip_codes_is_the_only_place_that_names_them_and_its_spec_says_of_no_cut():
@@ -424,7 +533,11 @@ def test_the_legend_of_28_zip_codes_is_the_only_place_that_names_them_and_its_sp
     names = sorted(_areas(_rows("vega-lite-views", 2, "roofs-chart")))
     assert len(names) == 28 < 30
     # In the picture the 22nd is the last to show, in part.
-    _says("vega-lite-views", 2, 28, 22, *names[21:])
+    seen, hidden = 22, names[22:]
+    _says("vega-lite-views", 2, f"No, about {seen} of the 28", f"{seen - 1} names show whole and the 22nd, "
+          f"{names[seen - 1]}, in part, and the last {COUNTS[len(hidden)]}, {_listed(hidden)}, do not show",
+          f"Any count from {seen - 2} to {seen + 2} is as right", "28 names, is wrong")
+    _asserts("vega-lite-views", 2, seen, seen - 2, seen + 2, len(hidden))
 
 
 def test_the_legend_lies_where_the_bars_are_short_and_the_longest_bar_is_the_top_one():
@@ -433,7 +546,10 @@ def test_the_legend_lies_where_the_bars_are_short_and_the_longest_bar_is_the_top
     areas = _areas(_rows("vega-lite-views", 3, "roofs-chart"))
     longest, *others = areas.values()
     assert len(others) == 9 and max(others) < longest / 2
-    _says("vega-lite-views", 3, next(iter(areas)))
+    first = next(iter(areas))
+    _says("vega-lite-views", 3, f"covers the end of the longest bar, {first}'s at the top",
+          "The nine other bars end well before the legend, and all ten zip codes on the axis can be read")
+    _asserts("vega-lite-views", 3, first)
 
 
 def test_the_two_tallest_buildings_stand_in_the_corner_the_maps_legend_covers_and_the_map_says_no_place_of_it():
@@ -453,6 +569,10 @@ def test_the_two_tallest_buildings_stand_in_the_corner_the_maps_legend_covers_an
     corner = rows[((bounds.maxx - west) / (east - west) > 0.45) & ((bounds.miny - south) / (north - south) < 0.2)]
     assert set(corner["building_id"].astype(int)) == {3, 68, 4, 25, 9, 32}
     assert set(rows.sort_values("height", ascending=False).head(2)["building_id"].astype(int)) == {3, 68}
+    # In the picture two of the six show in part.
+    _says("autark-views", 5, "covers the buildings that stand there: four whole, the two tallest among them, and two "
+                             "in part")
+    _asserts("autark-views", 5)
 
 
 # --- The photos -------------------------------------------------------------------------
@@ -465,6 +585,7 @@ def test_the_eight_photos_keep_their_letters_their_photographers_and_their_files
     images = re.findall(r'"(\d+)": "([A-H])"', code)
     folder = REPO_ROOT / "docs" / "examples" / "data" / "storage" / "mapillary"
     assert [letter for _, letter in images] == list("ABCDEFGH")
+    assert READ_BY_EYE.items() <= {letter: image for image, letter in images}.items()
     assert [image for image, _ in images if not (folder / f"{image}.jpg").is_file()] == []
     # The place a photo was taken at would let a guess at its street pass for a look.
     assert set(rows.columns) == {"photo", "captured_at", "creator", "thumbnail", "image_url"}
@@ -485,7 +606,8 @@ def test_a_question_about_a_photo_checks_the_picture_of_that_photo(number):
 def test_photo_d_was_taken_when_its_answer_says():
     rows = _rows("images", 4, "photo-cards").set_index("photo")
     assert rows["captured_at"]["D"] == "2023-08-21T11:39:52Z"
-    _says("images", 4, "21 August 2023", "11:39:52")
+    _says("images", 4, "It was taken on 21 August 2023, at 11:39:52 UTC")
+    _asserts("images", 4, "21 August 2023")
 
 
 # --- The park walks ---------------------------------------------------------------------
@@ -539,18 +661,21 @@ def test_the_walks_problems_are_those_the_answers_count(tmp_path):
     walks = _rows("network-fixes", 1, "walks")
     answer = _asked(tmp_path, walks, check={"tolerance": 3})
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
-    _says("network-fixes", 1, f"{sum(answer['counts'].values())} problems in {answer['linesInProblems']} of the "
-                              f"{answer['lines']} walks")
+    problems, among = sum(answer["counts"].values()), answer["linesInProblems"]
+    _says("network-fixes", 1, f"The check finds {problems} problems in {among} of the {answer['lines']} walks at a "
+                              "tolerance of 3 metres", f"Those {among} walks, all but w04, are selected in Walks map")
     for kind, count in answer["counts"].items():
         # The check's own words of the kind, one of them told in the singular.
         words = networks.name(kind) if count > 1 else re.sub(r"^(\w+)s\b", r"\1", networks.name(kind))
         _says("network-fixes", 1, f"{count} {words}")
     selected = _asked(tmp_path, walks, problems={"tolerance": 3})
     assert _selected("network-fixes", 1, "walks-map") == set(selected["values"]) == set(walks["walk_id"]) - {"w04"}
+    _asserts("network-fixes", 1, problems, among, *answer["counts"].values(), *selected["values"])
 
     as_it_was = _network(tmp_path, 1, walks)
     for number, decided in ((1, {5: True}), (2, {1: False}), (3, {4: True}), (4, {1: False, 2: False}), (5, {4: True})):
         assert _judged(number, as_it_was) == decided, number
+    _asserts("network-fixes", 5)
 
 
 def test_the_fix_the_answer_tells_leaves_the_three_places_it_names(tmp_path):
@@ -564,7 +689,21 @@ def test_the_fix_the_answer_tells_leaves_the_three_places_it_names(tmp_path):
 
     notes = dict(zip(walks["walk_id"], walks["note"]))
     assert (notes["w10"], notes["w11"]) == ("footbridge over w01", "ends at the school's wall")
-    assert "footbridge over w01" in _case("network-fixes", 3).expected_output
+    found, left = (_network(tmp_path, 2, walks, settings)["problems"] for settings in (None, mended))
+    end, wall, bridge, crossing, touch, twice, part = found
+    _says("network-fixes", 2,
+          f"{COUNTS[len(found) - len(left)].capitalize()} of the {COUNTS[len(found)]} places are mended",
+          f"the end of {end['line']} now meets {end['to']}, {crossing['line']} and {crossing['to']} share a corner "
+          f"where they cross, {touch['to']} has a corner where {touch['lines'][0]} ends, and {twice['line']}, drawn "
+          f"twice with {twice['to']}, is gone. {COUNTS[len(left)].capitalize()} are left",
+          f"The crossing of {bridge['to']} and {bridge['line']} is no mistake, since the note of w10 says it is a "
+          f"{notes['w10']}. The end of {wall['line']} is none either, since its note says that it {notes['w11']}",
+          f"The part cut off from the rest, {_listed(part['lines'])}, is left",
+          f"A new check finds those {COUNTS[len(left)]} places and no other")
+    _asserts("network-fixes", 2, len(left), len(found) - len(left), bridge["to"], bridge["line"], wall["line"],
+             *part["lines"], end["line"], crossing["to"], touch["to"], twice["line"])
+    _says("network-fixes", 3, f"No. The note of w10 says that it is a {notes['w10']}")
+    _asserts("network-fixes", 3)
     # The third question asks only whether a crossing is a mistake, so a run that mends a walk fails it.
     for kind in kinds:
         assert _judged(3, _network(tmp_path, 3, walks, _after(tmp_path, walks, kinds=[kind]))) == {4: False}, kind
@@ -572,8 +711,14 @@ def test_the_fix_the_answer_tells_leaves_the_three_places_it_names(tmp_path):
 
 def test_taking_out_the_walk_drawn_twice_leaves_the_ten_others_and_their_six_problems(tmp_path):
     walks = _rows("network-fixes", 4, "walks")
-    alone = _after(tmp_path, walks, kinds=["duplicate"])
-    assert _judged(4, _network(tmp_path, 4, walks, alone)) == {1: True, 2: True}
+    [twice] = [problem for problem in _network(tmp_path, 4, walks)["problems"] if problem["kind"] == "duplicate"]
+    alone = _network(tmp_path, 4, walks, _after(tmp_path, walks, kinds=["duplicate"]))
+    assert _judged(4, alone) == {1: True, 2: True}
+    gone, kept, others, problems = twice["line"], twice["to"], len(alone["lines"]), len(alone["problems"])
+    _says("network-fixes", 4, f"{gone} is gone from the network: it ran along {kept}",
+          f"The other {COUNTS[others]} walks are as they were, {kept} among them, and the {COUNTS[problems]} other "
+          "problems the check finds are still there", f"The answer says that {gone}, the walk drawn twice, was removed")
+    _asserts("network-fixes", 4, gone, others, problems)
     more = _after(tmp_path, walks, kinds=["duplicate", "end"])
     assert _judged(4, _network(tmp_path, 4, walks, more)) == {1: True, 2: False}
 
