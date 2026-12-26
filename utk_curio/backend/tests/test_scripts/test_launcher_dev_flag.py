@@ -295,7 +295,7 @@ def test_stale_tree_is_reinstalled_and_the_bundle_survives(checkout, monkeypatch
     ran = []
     monkeypatch.setattr(frontend_build.subprocess, "run", lambda cmd, **kw: ran.append(cmd))
     _build(checkout, "production\n\n")
-    (checkout / "dist" / "bundle.js").write_text("the bundle", encoding="utf-8")
+    (checkout / "dist" / "main.js").write_text("the bundle", encoding="utf-8")
     (checkout / "node_modules").mkdir()
     (checkout / "node_modules" / frontend_build.NODE_STAMP).write_text("24", encoding="utf-8")
     (checkout / "node_modules" / "marker").write_text("x", encoding="utf-8")
@@ -310,7 +310,7 @@ def test_stale_tree_is_reinstalled_and_the_bundle_survives(checkout, monkeypatch
     assert not (checkout / "node_modules" / "marker").exists()   # tree reinstalled
     assert ["npm", "install"] in ran
     assert ["npm", "run", "build"] not in ran                    # bundle kept
-    assert (checkout / "dist" / "bundle.js").read_text() == "the bundle"
+    assert (checkout / "dist" / "main.js").read_text() == "the bundle"
     assert (checkout / "node_modules" / frontend_build.NODE_STAMP).read_text() == str(NODE_MAJOR)
 
 

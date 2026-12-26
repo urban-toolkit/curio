@@ -1,8 +1,8 @@
 /**
  * A node's code or spec editor: Monaco's, in a file of its own that a page
- * loads once it shows an editor. The gallery asks for that file ahead, once it
- * is idle, the canvas as it opens (`loadEditor`, src/index.tsx), and a
- * dashboard when a tile shows its code.
+ * loads once it shows an editor. The canvas's part asks for that file as it
+ * arrives (`loadEditor`, pages/dataflow/CanvasRoute.tsx), and a dashboard when
+ * a tile shows its code.
  */
 import React, { Suspense, useState } from "react";
 import type { EditorProps } from "@monaco-editor/react";

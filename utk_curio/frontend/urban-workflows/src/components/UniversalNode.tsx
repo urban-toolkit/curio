@@ -51,8 +51,6 @@ import { agentCategoryIcon, agentCategoryKey } from './menus/nodes/agentsPalette
 import badgeStyles from './agents/attach/AgentAvatarBadge.module.css';
 import ErrorBoundary from "./ErrorBoundary";
 import { NodeOutcomeStrip } from './nodes/NodeOutcomeStrip';
-import './Node.css';
-import 'bootstrap/dist/css/bootstrap.min.css';
 
 // The body calls its descriptor's `useNodeBehavior`. Calling a *different* hook
 // at the same call site violates React's rules of hooks and corrupts the state

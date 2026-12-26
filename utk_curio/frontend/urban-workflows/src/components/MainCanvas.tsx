@@ -1,4 +1,3 @@
-import "reactflow/dist/style.css";
 import React, { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import ReactFlow, {
     Background,
@@ -52,7 +51,6 @@ import type { CreateCodeNodeOptions } from "../hook/codeNodes";
 import { useCode } from "../hook/useCode";
 import { ToolsMenu, UpMenu } from "components/menus";
 import UniDirectionalEdge from "./edges/UniDirectionalEdge";
-import "./MainCanvas.css";
 import VersionBadge from "./VersionBadge";
 import {
     buildDatasetLoaderNodeOptions,

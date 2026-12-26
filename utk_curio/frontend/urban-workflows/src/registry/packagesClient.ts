@@ -53,6 +53,7 @@ import {
   setOwnersCopies,
   withSuspendedRegistryNotifications,
 } from './nodeRegistry';
+import { registryFiller } from './registryFiller';
 import type {
   HandleDef,
   NodeCategory,
@@ -611,3 +612,6 @@ export async function loadInstalledPackages(): Promise<NodeDescriptor[]> {
     return [];
   }
 }
+
+// The page holds the registry from here on, and a refresh fills it.
+registryFiller.fill = loadInstalledPackages;

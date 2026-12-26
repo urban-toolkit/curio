@@ -75,7 +75,6 @@ import {
     nodeModelType,
     readModelDragPayload,
 } from "../services/packages/modelApplication";
-import "./styles.css";
 import { useStarterContext } from "../providers/StarterProvider";
 import { useCode } from "../hook/useCode";
 import { ICodeData } from "types";

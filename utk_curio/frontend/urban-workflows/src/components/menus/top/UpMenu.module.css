@@ -17,10 +17,6 @@
 
 /* ── Save state ──────────────────────────────────────────────────────────── */
 
-.saveStatus {
-  font-size: var(--curio-font-size-sm);
-}
-
 .unsavedIcon {
   color: var(--curio-top-bar-unsaved);
 }

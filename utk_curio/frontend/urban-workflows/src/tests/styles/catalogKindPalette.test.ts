@@ -60,10 +60,10 @@ describe.each(KINDS)("the %s kind colours", (kind) => {
 
 describe("the kind icon", () => {
   it.each(["model", "scenario"])("of a %s wears its kind's tint", (kind) => {
-    expect(declaredValue(KIND_ICONS, `.kindIcon_${kind}`, "background")).toBe(
+    expect(declaredValue(KIND_ICONS, `:where(.kindIcon_${kind})`, "background")).toBe(
       `var(--curio-kind-${kind}-bg)`,
     );
-    expect(declaredValue(KIND_ICONS, `.kindIcon_${kind}`, "color")).toBe(
+    expect(declaredValue(KIND_ICONS, `:where(.kindIcon_${kind})`, "color")).toBe(
       `var(--curio-kind-${kind}-on-tint)`,
     );
   });
@@ -72,10 +72,10 @@ describe("the kind icon", () => {
     // CatalogKindIcon's class is `kindIcon_<kind>`, and a source's kind key is
     // `source`: a rule under any name that is not a kind key never applies.
     expect(Object.keys(CATALOG_KIND_META)).toContain("source");
-    expect(declaredValue(KIND_ICONS, ".kindIcon_source", "background")).toBe(
+    expect(declaredValue(KIND_ICONS, ":where(.kindIcon_source)", "background")).toBe(
       "var(--curio-kind-source-bg)",
     );
-    expect(declaredValue(KIND_ICONS, ".kindIcon_source", "color")).toBe(
+    expect(declaredValue(KIND_ICONS, ":where(.kindIcon_source)", "color")).toBe(
       "var(--curio-kind-source-on-tint)",
     );
 

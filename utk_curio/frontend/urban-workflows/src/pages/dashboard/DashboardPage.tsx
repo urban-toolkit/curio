@@ -26,8 +26,6 @@ import { useFlowInSight } from "../../hook/useFlowInSight";
 import DashboardTopBar, { useDashboardLeaveGuard } from "./DashboardTopBar";
 import { DASHBOARD_FIT_OPTIONS, useDashboardFit } from "./useDashboardFit";
 import styles from "./DashboardPage.module.css";
-import "reactflow/dist/style.css";
-import "../../components/MainCanvas.css";
 
 export const NOTHING_PINNED_TITLE = "Nothing is pinned to this dashboard yet.";
 export const NOTHING_PINNED_BODY =

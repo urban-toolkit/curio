@@ -31,6 +31,10 @@ import pytest
 from utk_curio.cli.arguments import backend_url_arg, base_path_arg
 from utk_curio.cli.static_server import run_spa_static_server
 
+#: A name as the build gives one, after what the file holds.
+HASH = "0123456789abcdef0123"
+SCRIPT = f"main.{HASH}.js"
+
 INDEX_BODY = "<!doctype html><title>curio</title><div id=root></div>"
 ASSET_BODY = "console.log('real bundle');"
 
@@ -67,7 +71,7 @@ def spa_server(tmp_path_factory):
     """The server at the root of the host, serving a two-file dist tree."""
     dist = tmp_path_factory.mktemp("dist")
     (dist / "index.html").write_text(INDEX_BODY, encoding="utf-8")
-    (dist / "bundle.js").write_text(ASSET_BODY, encoding="utf-8")
+    (dist / SCRIPT).write_text(ASSET_BODY, encoding="utf-8")
     return _start(dist)
 
 
@@ -98,7 +102,7 @@ def test_client_routes_fall_back_to_index(spa_server, path):
 
 
 def test_real_asset_is_served_verbatim(spa_server):
-    status, body = _get(spa_server, "/bundle.js", accept=ANY_ACCEPT)
+    status, body = _get(spa_server, f"/{SCRIPT}", accept=ANY_ACCEPT)
     assert status == 200
     assert body == ASSET_BODY
 
@@ -124,7 +128,7 @@ def test_missing_asset_still_404s(spa_server):
 # The index.html webpack writes: its <base> is "/" and the bundle is relative.
 BUILT_INDEX = (
     '<!doctype html><html><head><base href="/">'
-    '<script defer="defer" src="bundle.js"></script></head>'
+    f'<script defer="defer" src="{SCRIPT}"></script></head>'
     "<body><div id=root></div></body></html>"
 )
 UNDER_APP = BUILT_INDEX.replace('<base href="/">', '<base href="/app/">')
@@ -135,7 +139,7 @@ def app_server(tmp_path_factory):
     """The server with ``--base-path /app``."""
     dist = tmp_path_factory.mktemp("dist-app")
     (dist / "index.html").write_text(BUILT_INDEX, encoding="utf-8")
-    (dist / "bundle.js").write_text(ASSET_BODY, encoding="utf-8")
+    (dist / SCRIPT).write_text(ASSET_BODY, encoding="utf-8")
     return _start(dist, "/app")
 
 
@@ -157,7 +161,7 @@ def test_base_path_points_the_page_at_the_prefix(app_server, path):
     assert body == UNDER_APP
 
 
-@pytest.mark.parametrize("path", ["/app/bundle.js", "/bundle.js"])
+@pytest.mark.parametrize("path", [f"/app/{SCRIPT}", f"/{SCRIPT}"])
 def test_base_path_serves_assets_with_or_without_the_prefix(app_server, path):
     status, body = _get(app_server, path, accept=ANY_ACCEPT)
     assert status == 200
@@ -175,6 +179,69 @@ def test_head_reports_the_page_it_would_send(app_server):
     with urllib.request.urlopen(request, timeout=5) as response:
         assert response.status == 200
         assert int(response.headers["Content-Length"]) == len(UNDER_APP.encode("utf-8"))
+
+
+#: What the build names after its content: a part of the page, the scripts
+#: several parts share, their maps, and the fonts, pictures, workers and wasm.
+KEPT_FOR_A_YEAR = [SCRIPT, f"4108.{HASH}.js", f"canvas.{HASH}.js.map", f"{HASH}.woff2", f"{HASH}.wasm", f"{HASH}.js"]
+#: What it does not: a build that changes one leaves its name as it was.
+ASKED_ABOUT_EACH_TIME = ["12345.icon.js", "favicon.ico", "page-files.json", f"{HASH[:-1]}.js", f"{HASH}4.js", f"a{HASH}.js"]
+
+
+@pytest.fixture(scope="module")
+def built_server(tmp_path_factory):
+    """The server with ``--base-path /app`` on a dist of every kind of file."""
+    dist = tmp_path_factory.mktemp("dist-built")
+    (dist / "index.html").write_text(BUILT_INDEX, encoding="utf-8")
+    for name in KEPT_FOR_A_YEAR + ASKED_ABOUT_EACH_TIME:
+        (dist / name).write_text(ASSET_BODY, encoding="utf-8")
+    return _start(dist, "/app")
+
+
+def _cache_control(base: str, path: str, method: str = "GET", accept: str = ANY_ACCEPT, **headers):
+    """The status of the answer, and every ``Cache-Control`` it carries."""
+    request = urllib.request.Request(f"{base}{path}", method=method, headers={"Accept": accept, **headers})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.headers.get_all("Cache-Control")
+    except urllib.error.HTTPError as answer:
+        with answer:
+            return answer.code, answer.headers.get_all("Cache-Control")
+
+
+@pytest.mark.parametrize("prefix", ["/app/", "/"])
+@pytest.mark.parametrize("name", KEPT_FOR_A_YEAR)
+def test_a_file_named_after_its_content_is_kept_for_a_year(built_server, prefix, name):
+    kept = ["public, max-age=31536000, immutable"]
+    assert _cache_control(built_server, prefix + name) == (200, kept)
+    assert _cache_control(built_server, prefix + name, method="HEAD") == (200, kept)
+    assert _cache_control(built_server, f"{prefix}{name}?v=2") == (200, kept)
+
+
+@pytest.mark.parametrize("name", ASKED_ABOUT_EACH_TIME)
+def test_any_other_file_is_asked_about_each_time(built_server, name):
+    """Without a ``Cache-Control`` a browser keeps a file for a while of its own
+    choosing, so a deploy could leave it with an old one."""
+    assert _cache_control(built_server, f"/app/{name}") == (200, ["no-cache"])
+
+
+def test_a_file_the_browser_has_already_is_not_sent_again(built_server):
+    later = {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+    assert _cache_control(built_server, "/app/12345.icon.js", **later) == (304, ["no-cache"])
+    assert _cache_control(built_server, f"/app/{SCRIPT}", **later) == (304, ["public, max-age=31536000, immutable"])
+
+
+def test_a_file_a_deploy_replaced_is_not_kept_missing(built_server):
+    """A tab open since before the deploy asks for it, and the next build can
+    bring the same name back."""
+    status, kept = _cache_control(built_server, f"/app/canvas.{HASH[::-1]}.js")
+    assert (status, kept) == (404, None)
+
+
+@pytest.mark.parametrize("path", ["/app/", "/app/index.html", "/app/projects", f"/app/{HASH}"])
+def test_the_page_itself_is_asked_about_each_time(built_server, path):
+    """It names the files of the build it came with."""
+    assert _cache_control(built_server, path, accept=HTML_ACCEPT) == (200, ["no-cache"])
 
 
 @pytest.mark.parametrize(
@@ -199,7 +266,7 @@ def hosted_server(tmp_path_factory):
     """``--base-path /app --backend-url https://curio.example.org/app/api``."""
     dist = tmp_path_factory.mktemp("dist-hosted")
     (dist / "index.html").write_text(BUILT_INDEX, encoding="utf-8")
-    (dist / "bundle.js").write_text(ASSET_BODY, encoding="utf-8")
+    (dist / SCRIPT).write_text(ASSET_BODY, encoding="utf-8")
     return _start(dist, "/app", "https://curio.example.org/app/api")
 
 

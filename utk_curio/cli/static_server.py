@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from html import escape as html_escape
+from http import HTTPStatus
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 from utk_curio.common.backend_address import backend_base_url
@@ -34,6 +35,23 @@ DASHBOARD_PATH_RE = re.compile(
     r"^/dashboard/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
     r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/?$"
 )
+
+# A name the build made from what the file holds: a hash of 20 hex digits, alone
+# (a font's, a picture's) or after the name of the part of the page it is
+# (``canvas.<hash>.js``, webpack.config.js).
+NAMED_BY_CONTENT_RE = re.compile(r"(?:^|\.)[0-9a-f]{20}\.\w")
+
+
+def kept_by_the_browser(path: str) -> str:
+    """The ``Cache-Control`` of the built file a request's *path* names.
+
+    One named by its content is kept a year and not asked about again: a build
+    that changes the file gives it another name, which the page then asks for.
+    Any other, an icon's among them, is asked about each time, and sent again
+    only when it has changed.
+    """
+    name = path.partition("?")[0].rpartition("/")[2]
+    return "public, max-age=31536000, immutable" if NAMED_BY_CONTENT_RE.search(name) else "no-cache"
 
 
 def sign_in_cookie(base_path: str) -> str:
@@ -214,6 +232,8 @@ def run_spa_static_server(
         # a Content-Length. A kept connection that sends no request for
         # ``request_start_timeout`` seconds is closed (RequestHeadDeadline).
         protocol_version = "HTTP/1.1"
+        # Whether this request is answered with a built file, not with the page.
+        _sends_a_file = False
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=dist_dir, **kwargs)
@@ -262,13 +282,22 @@ def run_spa_static_server(
             if with_body:
                 self.wfile.write(body)
 
+        def send_response(self, code, message=None):
+            super().send_response(code, message)
+            # A file, sent or unchanged since the browser's copy of it. An error
+            # says nothing: a file that is missing now must not stay missing.
+            if self._sends_a_file and code in (HTTPStatus.OK, HTTPStatus.NOT_MODIFIED):
+                self.send_header("Cache-Control", kept_by_the_browser(self.path))
+
         def do_GET(self):
-            if self._serves_index():
+            self._sends_a_file = not self._serves_index()
+            if not self._sends_a_file:
                 return self._send_index(with_body=True)
             return super().do_GET()
 
         def do_HEAD(self):
-            if self._serves_index():
+            self._sends_a_file = not self._serves_index()
+            if not self._sends_a_file:
                 return self._send_index(with_body=False)
             return super().do_HEAD()
 

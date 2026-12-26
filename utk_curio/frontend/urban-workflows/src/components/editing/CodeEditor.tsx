@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 
-import "bootstrap/dist/css/bootstrap.min.css";
 import { NodeTemplateId } from "../../registry/types";
 // A JavaScript node runs on the JavaScript interpreter, a package's too: on
 // the Python one the sandbox raises a SyntaxError on its source.

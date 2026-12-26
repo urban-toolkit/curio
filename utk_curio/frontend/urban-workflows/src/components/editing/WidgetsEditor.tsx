@@ -1,8 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
-// Bootstrap
-import "bootstrap/dist/css/bootstrap.min.css";
-import "./WidgetsEditor.css";
 import styles from "./widgets/WidgetTags.module.css";
 import { WidgetTag } from "./widgets/WidgetTag";
 import { WidgetControl } from "./widgets/WidgetControl";

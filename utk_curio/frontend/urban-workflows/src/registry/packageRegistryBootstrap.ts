@@ -3,14 +3,18 @@
  * ``packagesApi.refreshPackageRegistry`` (and providers) never depend on
  * ``window.curio`` — that hook could be absent if bundles split or evaluate
  * in an unexpected order, which left the palette empty despite a signed-in session.
+ *
+ * Every page can ask for a refresh, and this module brings no kind of node to
+ * those that draw none (``registryFiller.ts``).
  */
 
-import { loadInstalledPackages } from './packagesClient';
 import { getToken } from '../utils/authApi';
 import { isStandaloneDashboard } from '../standalone/dashboardPayload';
 import { forgetNodeFunctions } from '../services/packages/nodeFunctions';
 import { markOpenedFromLink } from './projectPackagesStore';
+import { registryFiller } from './registryFiller';
 import { registryLoadSettled, registryLoadStarted } from './registryReadiness';
+import { forgetTemplateLabels, readTemplateLabels } from './templateLabels';
 import type { NodeDescriptor } from './types';
 
 /** The packages the registry holds, each template by its id, its package's
@@ -34,7 +38,8 @@ function notifyTemplatesAfterPackageRefresh(): void {
 /**
  * Fetch installed packages, register descriptors, then reload ``/starters`` so
  * package default bodies appear in ``StarterProvider`` (required for
- * {@link usePackageNodeBehavior} injection on new kinds).
+ * {@link usePackageNodeBehavior} injection on new kinds). A page that holds no
+ * registry reads what the packages call their nodes, and nothing else.
  *
  * Registers every installed package. The per-dataflow scope is applied when the
  * palette is read (``getPaletteNodeTypes``), so this does not need re-running
@@ -61,14 +66,20 @@ export function refreshPackageRegistry(opts?: { openedFromLink?: string }): Prom
   // (`registryReadiness`), and `UnresolvedNode` would show "Loading node..." on
   // every tile forever rather than render the page the viewer was sent.
   if (!getToken() && !isStandaloneDashboard()) return Promise.resolve();
+  // No load of the registry, so none is marked (`registryReadiness`): a canvas
+  // opened from here would take its registry, still empty, for a filled one.
+  if (!registryFiller.fill) return isStandaloneDashboard() ? Promise.resolve() : readTemplateLabels();
   registryLoadStarted();
-  return loadInstalledPackages()
+  return registryFiller.fill()
     .then((descriptors) => {
       notifyTemplatesAfterPackageRefresh();
       // What a node's code can call follows its packages: when they change,
       // the headers read it again. A load that failed, or that a later one
       // superseded, registers nothing and says nothing of them.
-      if (Array.isArray(descriptors) && descriptors.length > 0) forgetNodeFunctions(packagesHeld(descriptors));
+      if (Array.isArray(descriptors) && descriptors.length > 0) {
+        forgetNodeFunctions(packagesHeld(descriptors));
+        forgetTemplateLabels();
+      }
     })
     .finally(registryLoadSettled);
 }

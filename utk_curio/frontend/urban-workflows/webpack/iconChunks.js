@@ -12,9 +12,17 @@
  * Before the minimizer runs, this plugin finds the chunks that hold nothing but
  * those modules, marks their files minimized, which TerserPlugin passes over,
  * and drops their source map, so SourceMapDevToolPlugin writes none for them.
+ *
+ * It also leaves the hash out of their names. Every page loads a list of the
+ * names a number alone does not tell, and with 2,582 hashes it would come to
+ * about 100 KB. webpack writes the most common name as a rule, so the icons'
+ * is a plain text here, set on each chunk: from a function it would list them
+ * all.
  */
 
 const PLUGIN = "IconChunksAsWritten";
+
+const ICON_FILE = "[id].icon.js";
 
 const ICON_MODULE = /[\\/]@fortawesome[\\/]free-(solid|brands)-svg-icons[\\/]fa[A-Z0-9][A-Za-z0-9]*\.js$/;
 
@@ -27,6 +35,11 @@ class IconChunksAsWritten {
   apply(compiler) {
     const { Compilation, sources } = compiler.webpack;
     compiler.hooks.thisCompilation.tap(PLUGIN, (compilation) => {
+      compilation.hooks.afterOptimizeChunks.tap(PLUGIN, (chunks) => {
+        for (const chunk of chunks) {
+          if (isIconChunk(chunk, compilation.chunkGraph)) chunk.filenameTemplate = ICON_FILE;
+        }
+      });
       compilation.hooks.processAssets.tap(
         { name: PLUGIN, stage: Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE },
         () => {

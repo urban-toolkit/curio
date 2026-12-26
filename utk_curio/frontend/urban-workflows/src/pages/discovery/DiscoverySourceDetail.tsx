@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { CatalogDetailHeader } from "../../components/catalog/CatalogDetailHeader";
 import { useDatasetDetails } from "../../components/datasets/catalog/datasetDetailsContext";
+import { useDatasetDetailsAhead } from "../../components/datasets/catalog/DatasetDetailsProvider";
 import {
   DISCOVERY_AUTH_LABEL,
   DISCOVERY_CATALOG_REFRESH_EVENT,
@@ -88,6 +89,7 @@ export const DiscoverySourceBody: React.FC<DiscoverySourceBodyProps> = ({
   const [source, setSource] = React.useState<DiscoverySourceRow | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const { openDatasetDetails } = useDatasetDetails();
+  useDatasetDetailsAhead();
   // Read again when the roster changes, such as a key saved in API Settings:
   // whether the source can be searched depends on it.
   const [nonce, setNonce] = React.useState(0);
