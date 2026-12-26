@@ -136,9 +136,11 @@ def _tiles(nodes: dict, pin: list, unpin: list, places: dict) -> list[dict]:
     return tiles
 
 
-def _lines(tiles: list[dict], names: dict) -> list[str]:
+def _lines(tiles: list[dict], names: dict, nodes: dict) -> list[str]:
     """The card's lines: the nodes pinned, those unpinned, and each tile's
-    place and size, by the nodes' names."""
+    place and size as the change leaves them, by the nodes' names. A change
+    holds only what it changes: the other side of a pair is the one its node,
+    in *nodes* by id, holds."""
     def named(ids: list) -> str:
         return plan_scenarios._and([names.get(node_id) or node_id for node_id in ids])
 
@@ -147,8 +149,10 @@ def _lines(tiles: list[dict], names: dict) -> list[str]:
     lines = ([f"Pinned {named(pinned)}."] if pinned else []) + ([f"Unpinned {named(unpinned)}."] if unpinned else [])
     for tile in tiles:
         after = tile["after"]
-        at = f"at {after['dashboardX']:g}, {after['dashboardY']:g}" if "dashboardX" in after else ""
-        size = f"{after['dashboardWidth']:g} × {after['dashboardHeight']:g}" if "dashboardWidth" in after else ""
+        held = {**nodes[tile["id"]], **after}
+        at = f"at {held['dashboardX']:g}, {held['dashboardY']:g}" if {"dashboardX", "dashboardY"} & set(after) else ""
+        size = (f"{held['dashboardWidth']:g} × {held['dashboardHeight']:g}"
+                if {"dashboardWidth", "dashboardHeight"} & set(after) else "")
         if at or size:
             name = names.get(tile["id"]) or tile["id"]
             lines.append(f"Placed {name} {at}, {size}." if at and size else f"Placed {name} {at}." if at
@@ -213,7 +217,7 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     templates = template_labels(user_key, project_id)
     names = {tile["id"]: labels.node_label(nodes[tile["id"]], templates=templates) for tile in tiles}
     summary = "Changed the dashboard"
-    part = {"tool": TOOL, "summary": summary, "preview": "\n".join(_lines(tiles, names))}
+    part = {"tool": TOOL, "summary": summary, "preview": "\n".join(_lines(tiles, names, nodes))}
     landing = {"tool": TOOL, "tiles": tiles, "names": names, "summary": summary}
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
 
@@ -226,9 +230,9 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     ``standing``); when every node went, nothing lands, the change is not
     kept, and the model is told."""
     attachment_id = loop_ctx.get("attachment_id")
-    tiles = []
+    tiles, nodes = [], {}
     for tile in proposal["tiles"]:
-        node = agents_changes._node(spec, tile["id"])
+        node = nodes[tile["id"]] = agents_changes._node(spec, tile["id"])
         before = {field: node[field] for field in tile["after"] if field in node}
         node.update(tile["after"])
         tiles.append({"id": tile["id"], "before": before, "after": dict(tile["after"])})
@@ -251,7 +255,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     agents_changes.landed(loop_ctx, change, {
         "kind": "dashboard-pins-applied", "tiles": [{"id": tile["id"], **tile["after"]} for tile in change["tiles"]],
     })
-    lines = _lines(change["tiles"], proposal.get("names") or {})
+    lines = _lines(change["tiles"], proposal.get("names") or {}, nodes)
     return (agents_changes.LANDED, agent_text.message("change.dashboard-written", tiles=" ".join(lines)),
             agents_changes.card(part, change, lines))
 
