@@ -18,7 +18,8 @@ decides, so only the checks can pass those.
 
 The second question finds the worker's browser killed as it is asked: the run
 is the test's fault, not a wrong answer. A capture then has every view's
-picture taken with no model at all.
+picture taken with no model at all. Last, a tab whose page hangs, and one whose
+browser's driver does, are given up after their limit.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -128,20 +130,43 @@ def _chunks(text: str, call: tuple | None):
     yield {**chunk({}), "choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
 
 
-def _kill_the_workers_browser() -> int:
-    """End the browser of the worker this test's run started, as a crash ends
-    one; how many of its processes there were."""
+def _of_the_workers_browser() -> list:
+    """The processes of the browser of the worker this test's run started,
+    each after what it is: ``driver``, Playwright's, or its own name."""
     import psutil
 
-    found = []
+    children, found = [], []
     for process in psutil.Process().children(recursive=True):
         with contextlib.suppress(psutil.Error):
             if any(part.endswith("skill_eval_worker.py") for part in process.cmdline()):
-                found += [child for child in process.children(recursive=True) if "chrome" in child.name().lower()]
+                children += process.children(recursive=True)
+    for child in children:
+        with contextlib.suppress(psutil.Error):
+            found.append(("driver" if "run-driver" in child.cmdline() else child.name().lower(), child))
+    return found
+
+
+def _kill_the_workers_browser() -> int:
+    """End that browser, as a crash ends one; how many of its processes there were."""
+    import psutil
+
+    found = [process for what, process in _of_the_workers_browser() if "chrome" in what]
     for process in found:
         with contextlib.suppress(psutil.Error):
             process.kill()
     return len(found)
+
+
+def _started_with() -> dict:
+    """The names of the variables that browser's processes started with, by
+    what each is, but for one that shows none, as a sandboxed one of Chrome's."""
+    import psutil
+
+    held: dict = {}
+    for what, process in _of_the_workers_browser():
+        with contextlib.suppress(psutil.Error):
+            held.setdefault(what, set()).update(process.environ())
+    return held
 
 
 class Model:
@@ -151,6 +176,8 @@ class Model:
         self.key = uuid.uuid4().hex + uuid.uuid4().hex
         #: The keys it was asked with, each request of a run's turn, and the prompts it graded.
         self.keys, self.turns, self.graded, self.killed = set(), [], [], []
+        #: How many times it was shown the trial's picture, and what the browser of its last run started with.
+        self.trials, self.started_with = 0, {}
         model = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -190,6 +217,7 @@ class Model:
         if CLOSED in said:
             if done:
                 return "I could not see it.", None
+            self.started_with = _started_with()
             self.killed.append(_kill_the_workers_browser())
             return "", CALLS[0]
         return ("", CALLS[done]) if done < len(CALLS) else (ANSWER, None)
@@ -333,6 +361,12 @@ def test_a_run_whose_tab_closed_is_the_tests_fault_and_is_not_graded(ran, reques
         assert f"{SKILL}/2" not in scored["cases"] and scored["overall"]["errors"]["count"] == 1, scored
 
 
+def test_the_browser_and_its_driver_start_with_neither_the_endpoint_nor_its_key(ran):
+    held = ran.model.started_with
+    assert "PATH" in held.get("driver", ()) and "PATH" in held.get("chrome", ()), held
+    assert not {"CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY"} & set().union(*held.values())
+
+
 def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, request):
     ran = _run(tmp_path, {}, {**MEASURES, "capture": True})
     with _kept_when_it_fails(request, ran.folder):
@@ -349,6 +383,84 @@ def test_the_workflows_check_finds_chrome_drawing_on_the_gpu():
     ran = subprocess.run([sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "skill_eval_tab.py")],
                          capture_output=True, text=True, timeout=300, check=False)
     assert ran.returncode == 0 and ran.stdout.startswith("OK: Chrome draws on "), (ran.stdout, ran.stderr[-2000:])
+
+
+#: A dataflow's page as a tab reads one, its one node drawn. That of the dataflow ``hangs`` starts, once it
+#: loaded, a script that never ends.
+PAGE = b"""<!doctype html><div data-curio-room-role="owner"></div><div class="react-flow__node" data-id="n"></div>
+<script>
+window.__curio_awareness = {};
+window.__curio_reactFlow = { getNodes: () => [{ id: 'n', data: { output: { code: 'success' } } }] };
+if (location.pathname.endsWith('/hangs')) addEventListener('load', () => setTimeout(() => { for (;;); }, 300));
+</script>"""
+
+
+@pytest.fixture()
+def pages():
+    """The address of a server whose every page is :data:`PAGE`."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(PAGE)
+
+        def log_message(self, *_args):
+            """Nothing."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://localhost:{server.server_address[1]}"
+    server.shutdown()
+
+
+def _still_going(processes: list) -> list:
+    """Those of *processes* that run: a zombie, which only waits to be reaped, runs nothing."""
+    import psutil
+
+    going = []
+    for process in processes:
+        with contextlib.suppress(psutil.Error):
+            if process.status() != psutil.STATUS_ZOMBIE:
+                going.append(process)
+    return going
+
+
+@pytest.mark.parametrize("hangs", ["the page", "the driver"])
+def test_a_tab_that_hangs_is_given_up_with_its_browser_and_the_next_opens_in_another(pages, monkeypatch, hangs):
+    import psutil
+
+    from utk_curio.tools import skill_eval_tab
+
+    def threads() -> int:
+        return sum(thread.name == "skill-eval-tab" for thread in threading.enumerate())
+
+    def opened(dataflow: str) -> str:
+        return tab.open(dataflow, "token", {"n": "Its node"}, ["n"])["n"]["output"]["code"]
+
+    for limit, seconds in (("LAUNCHES_S", 15), ("OPENS_S", 5), ("ENDS_S", 5)):
+        monkeypatch.setattr(skill_eval_tab, limit, seconds)
+    others, waiting = set(psutil.Process().children()), threads()
+    tab = skill_eval_tab.Tab(pages, "")
+    try:
+        assert opened("opens") == "success"
+        (driver,) = set(psutil.Process().children()) - others
+        started = [driver, *driver.children(recursive=True)]
+        with pytest.raises(skill_eval_tab.Fault, match="the tab did not answer in "):
+            if hangs == "the page":
+                opened("hangs")
+            else:
+                driver.suspend()
+                tab.close()
+        # Nothing of the browser given up goes on, nor does the thread that waited for it.
+        until = time.monotonic() + 10
+        while (_still_going(started) or threads() > waiting + 1) and time.monotonic() < until:
+            time.sleep(0.1)
+        assert len(started) > 1 and not _still_going(started)
+        assert threads() == waiting + 1
+        assert opened("opens") == "success"
+    finally:
+        tab.close(browser=True)
 
 
 def test_nothing_a_run_started_outlives_it(ran):

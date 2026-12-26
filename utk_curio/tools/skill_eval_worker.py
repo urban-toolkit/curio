@@ -1272,7 +1272,10 @@ class VisualWorker(Worker):
         })
 
     def close(self) -> None:
-        self.tab.close(browser=True)
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        with contextlib.suppress(Fault):  # one that does not close is ended
+            self.tab.close(browser=True)
 
     # Each request, and each read of its own, has a database session of its
     # own, as those of the tab have beside it.
@@ -1476,8 +1479,12 @@ class VisualWorker(Worker):
                 record["tabSaid"] = self.tab.picture(folder / "outputs" / "tab.png")
             return ended
         finally:
-            # After a fault the next tab opens in a new browser.
-            self.tab.close(browser="fault" in record)
+            try:
+                # After a fault the next tab opens in a new browser.
+                self.tab.close(browser="fault" in record)
+            except Fault as fault:
+                if "error" not in record:
+                    record.update(fault=str(fault), error=f"{FAULT}{fault}")
 
     def _tried_again(self, status: int | None, record: dict, failed: list) -> float | None:
         """A fault of the test is tried once more, at once."""

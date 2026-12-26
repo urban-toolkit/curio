@@ -525,10 +525,11 @@ def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
 
 class Opened:
     """The tab of a visual worker, with no browser: its dataflow opens with
-    every view drawn, unless the next of *faults* says why it does not."""
+    every view drawn, unless the next of *faults* says why it does not, and
+    its first *stuck* closes do not end."""
 
-    def __init__(self, *faults):
-        self.faults, self.opened, self.closed = list(faults), [], []
+    def __init__(self, *faults, stuck: int = 0):
+        self.faults, self.opened, self.closed, self.stuck = list(faults), [], [], stuck
 
     def open(self, project_id, token, nodes, views) -> dict:
         from utk_curio.tools.skill_eval_tab import Fault
@@ -542,7 +543,11 @@ class Opened:
                 for node in nodes}
 
     def close(self, *, browser: bool = False) -> None:
+        from utk_curio.tools.skill_eval_tab import Fault
+
         self.closed.append(browser)
+        if len(self.closed) <= self.stuck:
+            raise Fault("the tab did not answer in 20 s")
 
     def picture(self, path) -> list:
         return ["WebGPU: the device was lost"]
@@ -697,6 +702,23 @@ def test_a_network_that_cannot_be_checked_again_is_a_fault_and_no_wrong_answer(v
     assert record["attempts"] == 2 and "grading" not in record, record
 
 
+def test_a_tab_that_does_not_close_is_a_fault_unless_its_run_was_an_error_already(visual, tmp_path, monkeypatch):
+    visual.tab, task = Opened(stuck=1), _task(tmp_path)
+    testing_provider.push_replies("The north side.", "The north side.", calls._grade(task))
+    record = visual.run(task)
+    assert record["failedAttempts"] == ["a fault of the test, not of the model: the tab did not answer in 20 s"], record
+    assert not {"error", "fault"} & set(record) and record["grading"]["summary"]["pass_rate"] == 1.0, record
+
+    def _broken(project_id):
+        raise RuntimeError("no such dataflow")
+
+    visual.tab = Opened(stuck=1)
+    monkeypatch.setattr(visual, "_run_dataflow", _broken)
+    record = visual.run(task)
+    assert (record["error"], record["attempts"]) == ("RuntimeError: no such dataflow", 1), record
+    assert "fault" not in record
+
+
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
     visual.blind = True
     testing_provider.script_chat_capabilities(tools=True)
@@ -814,6 +836,62 @@ def test_a_tab_is_open_once_its_room_its_nodes_and_its_views_are_there():
     failed = canvas(**{CHART: {"shown": True, "output": {"code": "error", "content": "no rows"}}})
     with pytest.raises(skill_eval_tab.Fault, match="Sides chart did not draw in the tab: no rows"):
         skill_eval_tab._waits_for(failed, names, [CHART])
+
+
+@pytest.fixture()
+def chrome(monkeypatch):
+    """Playwright with no browser behind it: a page holds the one node *n*,
+    drawn, at once. ``stuck`` names the call of the first browser that does
+    not come back, and ``started`` holds the environment each driver started
+    with."""
+    canvas = {"role": "owner", "bound": True, "nodes": {"n": {"shown": True, "output": {"code": "success"}}}}
+    state = types.SimpleNamespace(stuck=None, started=[], over=threading.Event())
+
+    def start():
+        state.started.append(dict(os.environ))
+        stuck = state.stuck if len(state.started) == 1 else None
+        playwright = mock.MagicMock()
+        context = playwright.chromium.launch.return_value.new_context.return_value
+        page = context.new_page.return_value
+        page.evaluate.side_effect = lambda *_: canvas if stuck != "evaluate" else state.over.wait(20)
+        context.close.side_effect = lambda: None if stuck != "close" else state.over.wait(20)
+        return playwright
+
+    api = types.ModuleType("playwright.sync_api")
+    api.Error, api.sync_playwright = type("Error", (Exception,), {}), lambda: types.SimpleNamespace(start=start)
+    monkeypatch.setitem(sys.modules, api.__name__, api)
+    yield state
+    state.over.set()
+
+
+@pytest.mark.parametrize("stuck", ["evaluate", "close"])
+def test_a_browser_that_does_not_answer_ends_as_a_fault_and_the_next_tab_opens_in_another(chrome, monkeypatch, stuck):
+    from utk_curio.tools import skill_eval_tab
+
+    for limit in ("LAUNCHES_S", "OPENS_S", "ENDS_S"):
+        monkeypatch.setattr(skill_eval_tab, limit, 1, raising=False)
+    chrome.stuck, tab = stuck, skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
+
+    def opened() -> dict:
+        return tab.open("flow", "token", {"n": "Node"}, ["n"])
+
+    with pytest.raises(skill_eval_tab.Fault, match="the tab did not answer in "):
+        opened()
+        tab.close()
+    assert opened()["n"]["output"] == {"code": "success"} and len(chrome.started) == 2
+    tab.close(browser=True)
+
+
+def test_a_browser_starts_without_the_endpoint_and_its_key(chrome, monkeypatch):
+    from utk_curio.tools import skill_eval_tab
+
+    monkeypatch.setenv("CURIO_EVAL_BASE_URL", "https://llm.example.org/v1")
+    monkeypatch.setenv("CURIO_EVAL_API_KEY", "k")
+    tab = skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
+    tab.open("flow", "token", {"n": "Node"}, ["n"])
+    tab.close(browser=True)
+    (held,) = chrome.started
+    assert "PATH" in held and not {"CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY"} & set(held)
 
 
 def test_only_an_adapter_that_draws_on_a_gpu_is_a_real_one():
