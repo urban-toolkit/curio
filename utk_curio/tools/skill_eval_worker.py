@@ -97,9 +97,11 @@ runs, so no sandbox either.
 whose dataflow has run and is open in a Chrome tab when its question is asked.
 Beside this backend it has a sandbox, which the runner starts, a database in a
 file, its backend served on a port and a browser (``skill_eval_tab.py``). The
-question goes through the same route, seams and grader. What went wrong
-with the test itself, a node that failed, a view that did not draw or a tab
-that sent no picture, is a fault: the run is tried once more in a new browser,
+question goes through the same route, seams and grader, whom the base entry's
+``visual-evals.md`` tells how to judge an answer about results it is not shown.
+What went wrong with the test itself, a node that failed, a view that did not
+draw, a tab that sent no picture or did not answer, or a network that could not
+be checked again, is a fault: the run is tried once more in a new browser,
 then ends as an error that says so (``fault``), and is never graded. None of
 this is started or imported for the text set.
 
@@ -137,7 +139,7 @@ from utk_curio.backend.app.agents.application.turns import delegates as agents_d
 from utk_curio.backend.app.agents.application.turns import prompts, titles  # noqa: E402
 from utk_curio.backend.app.agents.domain import agent_text, pictures, tool_names  # noqa: E402
 from utk_curio.backend.app.agents.domain import skills as skill_format  # noqa: E402
-from utk_curio.backend.app.agents.evaluation import run_context, skill_evals  # noqa: E402
+from utk_curio.backend.app.agents.evaluation import benchmark, run_context, skill_evals  # noqa: E402
 from utk_curio.backend.app.agents.evaluation.report import scrub  # noqa: E402
 from utk_curio.backend.app.agents.infrastructure import provider_config, providers  # noqa: E402
 from utk_curio.backend.extensions import db  # noqa: E402
@@ -767,6 +769,8 @@ class Worker:
     served = False
     #: What a run's context says beside its dataflow (``run_context.compose``).
     beside: dict = {}
+    #: The page whose section :data:`GRADER_SECTION` tells the grader how to judge.
+    judged_by = GRADER_PAGE
 
     @property
     def grader(self) -> str:
@@ -1198,7 +1202,7 @@ class Worker:
             "tools": json.dumps(calls or [], ensure_ascii=False),
         }
         where = f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}"
-        system = agent_text.section(GRADER_PAGE, GRADER_SECTION)
+        system = agent_text.section(self.judged_by, GRADER_SECTION)
         message = agent_text.fill(agent_text.section(GRADER_PAGE, GRADER_TASK_SECTION), values, where)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": message}]
         config = provider_config.resolve_llm(self.user_key)
@@ -1264,6 +1268,7 @@ class VisualWorker(Worker):
     signed in as the run's account (``skill_eval_tab.py``)."""
 
     served = True
+    judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}
     #: The views a capture looks at, each its node and its id there.

@@ -488,7 +488,7 @@ class TestTheSources:
             "default_preamble.md", "examples.md", "dataflow-block.md",
             "tools.md", "rules/plan-rules.md", "protocol.md", "frames.md",
             "delegate-contracts.md", "conversation-title.md", "keyword-types.md", "messages.md",
-            "autark-grammar.md", "skill-evals.md", "model-checks.md",
+            "autark-grammar.md", "skill-evals.md", "visual-evals.md", "model-checks.md",
         }
         assert {path.relative_to(BASE).as_posix() for path in BASE.rglob("*.md")} - {"README.md"} == set(pages)
         # What the agents know of each feature is a skill Curio ships, one

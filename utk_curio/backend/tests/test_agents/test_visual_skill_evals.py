@@ -306,7 +306,7 @@ def test_a_check_of_a_visual_run_is_none_of_the_text_sets(tmp_path):
 # --- The versions ---------------------------------------------------------------------
 
 
-def test_the_text_sets_version_is_its_files_and_the_visual_ones_its_dataflows_too(tmp_path):
+def test_the_text_sets_version_is_its_files_and_the_visual_one_takes_its_dataflows_and_its_page(tmp_path, monkeypatch):
     from utk_curio.backend.app.agents.domain import agent_text
     from utk_curio.backend.app.agents.evaluation import benchmark, skill_evals
 
@@ -326,6 +326,13 @@ def test_the_text_sets_version_is_its_files_and_the_visual_ones_its_dataflows_to
     second = versions()
     assert second[0] == first[0], "the text set's version hangs on a dataflow"
     assert second[1] != first[1], "the visual set's version does not hang on its dataflow's data"
+
+    page_file, edited = agent_text.page_file, tmp_path / "visual-evals.md"
+    edited.write_text(page_file("visual-evals.md").read_text(encoding="utf-8") + "One more line.\n", encoding="utf-8")
+    monkeypatch.setattr(agent_text, "page_file", lambda page: edited if page == edited.name else page_file(page))
+    third = versions()
+    assert third[0] == second[0], "the text set's version hangs on how the visual set is judged"
+    assert third[1] != second[1], "the visual set's version does not hang on how it is judged"
 
 
 # --- The checks -----------------------------------------------------------------------
@@ -505,9 +512,10 @@ def test_a_visual_runs_sandbox_asks_the_backend_its_worker_serves(monkeypatch):
 
 def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
     """A run of the text set has its database in memory, keeps the three
-    files it kept, records nothing of a tab, and sends the context of a
-    dataflow none of whose nodes ran; nothing of the visual set is imported
-    until a visual run asks for it."""
+    files it kept, records nothing of a tab, sends the context of a
+    dataflow none of whose nodes ran and is graded by the words it was;
+    nothing of the visual set is imported until a visual run asks for it."""
+    from utk_curio.backend.app.agents.domain import agent_text
     from utk_curio.tools import skill_eval_runner, skill_eval_worker
 
     task = _task(tmp_path)
@@ -521,6 +529,7 @@ def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
     sent = "\n".join(str(message.get("content")) for message in testing_provider.captured()[0])
     assert "waiting for input (declared: DEFAULT): wired from node sides" in sent
     assert "never-executed (declared: DEFAULT)" in sent and "Selections in" not in sent
+    assert testing_provider.captured()[-1][0]["content"] == agent_text.section("skill-evals.md", "grader")
 
     settings = worker._settings()
     assert settings.SQLALCHEMY_DATABASE_URI == "sqlite://" and not hasattr(settings, "SQLALCHEMY_ENGINE_OPTIONS")
@@ -736,6 +745,21 @@ def test_a_tab_that_does_not_close_is_a_fault_unless_its_run_was_an_error_alread
     record = visual.run(task)
     assert (record["error"], record["attempts"]) == ("RuntimeError: no such dataflow", 1), record
     assert "fault" not in record
+
+
+def test_a_visual_runs_grader_is_not_told_that_nothing_ran(visual, tmp_path):
+    """Its page says how to judge an answer about results the grader is not
+    shown; its message is the text set's."""
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    task = _task(tmp_path)
+    testing_provider.push_replies("The north side.", calls._grade(task))
+    assert "error" not in visual.run(task)
+    system, message = testing_provider.captured()[-1]
+    assert "Nothing ran" not in system["content"] and "had run and was open" in system["content"]
+    assert system["content"] == agent_text.section("visual-evals.md", "grader")
+    asked = agent_text.section("skill-evals.md", "grader-task").partition("{prompt}")[0]
+    assert message["content"].startswith(f"{asked}{task.message}")
 
 
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
