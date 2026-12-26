@@ -669,7 +669,7 @@ def test_a_trys_row_count_written_as_text_is_the_number_it_spells(client, people
         "nodeIds": ["after"], "checks": {"after": [{"check": "rows", "max": "10", "min": "1"}]}})
 
     assert status == "ok", text
-    [after] = json.loads(text)["nodes"]
+    after = _by_node(json.loads(text))["after"]
     assert [found["check"] for found in after["checks"]] == [_message("node-check.said-rows-between", min="1", max="10")]
     rows = [{"check": "rows", "max": 10, "min": 1}]
     assert [body for _params, body, _account in sandbox.checked] == [{"checks": rows}]

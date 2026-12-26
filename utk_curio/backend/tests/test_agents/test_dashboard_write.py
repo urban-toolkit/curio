@@ -264,6 +264,8 @@ def test_one_tile_made_twice_as_wide_and_another_put_under_it_land_in_one_call(c
         {"node": "chart", "x": 320, "y": 0, "width": 590, "height": 350},
         {"node": "parks", "x": 0, "y": 370, "width": 600, "height": 420},
     ]})
+    # The model's replies are handed out by how many calls it took.
+    script.calls.clear()
 
     body = _ask(client, flow, flow.token, script, {"place": [
         {"node": "chart", "x": 320, "y": 0, "width": 1180, "height": 350},
@@ -272,7 +274,7 @@ def test_one_tile_made_twice_as_wide_and_another_put_under_it_land_in_one_call(c
 
     assert [card["lines"] for card in _cards(body)] == [
         ["Sized Building heights 1180 × 350.", "Placed Parks at 320, 370."],
-    ], body["content"]
+    ], _said(script)
     live = _live(flow)
     assert _tile_fields(live["chart"]) == {
         "dashboardPinned": True, "dashboardX": 320, "dashboardY": 0, "dashboardWidth": 1180, "dashboardHeight": 350,
