@@ -780,8 +780,9 @@ class Worker:
             # Writes in this thread, at once, as the unit tests' app makes them.
             dataflow_docs.BACKGROUND = False
         self.app = create_app(self._settings())
-        # No run here keeps outputs and no sandbox runs, so the kept outputs'
-        # sweep the backend schedules a minute after it starts is called off.
+        # No text run keeps outputs or has a sandbox, and a visual run's are
+        # all new, so the kept outputs' sweep the backend schedules a minute
+        # after it starts is called off.
         from utk_curio.backend.app.runs import kept
 
         if kept._prune_timer is not None:
@@ -1017,8 +1018,7 @@ class Worker:
             return RETRY_WAITS_S[len(failed)]
         return None
 
-    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, body: dict,
-                       record: dict) -> None:
+    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
         """Keep what the checks of a visual run read; a text run keeps no more than its outputs."""
 
     def run(self, task: skill_evals.Task, *, hand: bool = False) -> dict:
@@ -1079,7 +1079,7 @@ class Worker:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
             self._outputs(folder, body, changes, calls)
-            self._keep_evidence(folder, task, project_id, body, record)
+            self._keep_evidence(folder, task, project_id, record)
             _write(folder / "timing.json", timing)
             # A capture asks nothing, so it has no assertion to grade.
             if "error" not in record and task.assertions:
@@ -1477,8 +1477,7 @@ class VisualWorker(Worker):
 
     # --- what the checks read -----------------------------------------------------------
 
-    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, body: dict,
-                       record: dict) -> None:
+    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
         """Keep, for the checks and for people and shown to no grader, each
         picture a model call carried, every tool call with its arguments and
         what the dataflow and the chat held at the end (``checks.py``)."""
