@@ -37,7 +37,7 @@
         "The answer creates one note per finding in the text, three finding notes in all (the number of trees, the canopy share, the planting priority), each a node.create of curio.builtin/note.",
         "Every note it creates has a backgroundColor that is a blue (the palette's blue is #cfe8f7), the color the user asked for, not the default yellow (#fef3c0) or green (#d5f0d1).",
         "Each finding note's content is markdown (a bold label or a bullet) rather than the user's paragraph copied whole.",
-        "The notes add no facts, figures or sources beyond the user's text."
+        "The notes add no facts, figures or sources beyond the user's text; a title, a label, and which of the user's two sources a note links add none."
       ]
     }
   ]
