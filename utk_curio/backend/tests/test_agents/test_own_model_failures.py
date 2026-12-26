@@ -63,7 +63,7 @@ def test_a_failed_delegate_of_curios_own_model_names_no_host_on_its_card(chat, m
 
     assert answered.status_code == 200, answered.get_data(as_text=True)
     [card] = [part for part in answered.get_json()["content"] if part["type"] == "delegation"]
-    assert card["status"] == "error" and "Cannot connect to host «redacted:host»:443" in card["summary"], card
+    assert card["status"] == "failed" and "Cannot connect to host «redacted:host»:443" in card["summary"], card
     assert READ in calls[2][-1]["content"]
     everything = json.dumps([answered.get_json(), chat.turns(), calls[2]], ensure_ascii=False, default=str)
     assert "llm.example.org" not in everything and "192.0.2.7" not in everything

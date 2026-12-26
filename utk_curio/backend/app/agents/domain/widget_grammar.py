@@ -207,21 +207,28 @@ def picked_problem(widget: dict, where: str, feeds: Callable[[], dict] | None = 
     what to change instead."""
     if widget.get("type") != "dataset" or not is_picked(widget):
         return None
-    said = {"where": where, "widget": widget.get("label") or widget["name"], "by": widget["options"]["pickedBy"]}
+    name, by = widget.get("label") or widget["name"], widget["options"]["pickedBy"]
     if feeds is None:
-        return agent_text.message("widget.picked", **said)
+        return agent_text.message("widget.picked", where=where, widget=name, by=by)
     node = feeds()
     slot, _key = picked_by(widget) or (None, None)
     source = node["inputs"].get(slot)
     if source is None:
-        return agent_text.message("widget.picked-by-no-node", **said, node=node["name"],
-                                  choices=", ".join(picked_choices(widget)))
-    said.update(node=node["name"], source=source["name"], source_id=source["id"])
+        return agent_text.message(
+            "widget.picked-by-no-node", where=where, widget=name, node=node["name"], by=by,
+            choices=", ".join(picked_choices(widget)),
+        )
     widgets = [f"{w['label']} ({w['name']})" if w.get("label") else w["name"]
                for w in source["widgets"] if not is_picked(w)]
     if not widgets:
-        return agent_text.message("widget.picked-by-a-node", **said)
-    return agent_text.message("widget.picked-by-widgets", **said, widgets=", ".join(widgets))
+        return agent_text.message(
+            "widget.picked-by-a-node", where=where, widget=name, node=node["name"], by=by, source=source["name"],
+            source_id=source["id"],
+        )
+    return agent_text.message(
+        "widget.picked-by-widgets", where=where, widget=name, node=node["name"], by=by, source=source["name"],
+        source_id=source["id"], widgets=", ".join(widgets),
+    )
 
 
 def value_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None = None) -> str | None:

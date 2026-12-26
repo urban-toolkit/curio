@@ -14,7 +14,7 @@ The rules (all runtime-enforced; prompt wording only teaches them):
   conversation, a node of the dataflow already reads it
   (:func:`paths_read`: an agent's own writes pass this same gate, so none of
   them is a path an agent made up) or the Data Catalog resolved it (an installed
-  dataset's real path — the same truth ``catalog.search`` serves); the portable
+  dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
 - when the user asked for catalog datasets by id (or confirmed some for the
