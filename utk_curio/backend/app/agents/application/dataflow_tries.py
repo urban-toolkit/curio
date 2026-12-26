@@ -128,6 +128,7 @@ def _call(params: dict, target: Optional[dict]) -> tuple[Optional[list], Optiona
     checks = params.get("checks") if params.get("checks") is not None else {}
     if not isinstance(checks, dict):
         return None, None, {}, agent_text.message("dataflow-try.checks-not-map")
+    checks = {node_id: node_checks.read_checks(listed) for node_id, listed in checks.items()}
     for node_id, listed in checks.items():
         problems = node_checks.check_problems(listed)
         if problems:

@@ -391,7 +391,11 @@ def test_an_output_of_several_parts_is_checked_one_part_at_a_time(app, client, f
          _message("node-check.unknown-fields", index=1, name="unique", fields="column", unknown="values"),
          _message("node-check.range-bounds", index=2),
      ]))),
-], ids=["a-field-it-does-not-take", "no-checks", "eleven-checks", "a-part-below-0", "checks-off-the-list"])
+    ({"checks": [{"check": "rows", "min": count} for count in ("a few", "2.5", "-1", "1,000", "", True, None)]},
+     lambda: _message("node-check.checks-refused", problems="; ".join(
+         _message("node-check.rows-bounds", index=index) for index in range(7)))),
+], ids=["a-field-it-does-not-take", "no-checks", "eleven-checks", "a-part-below-0", "checks-off-the-list",
+        "row-counts-that-are-no-whole-number"])
 def test_a_call_the_list_does_not_hold_is_refused_saying_what_to_change_and_reads_nothing(
     app, client, flow, params, said,
 ):
@@ -402,6 +406,43 @@ def test_a_call_the_list_does_not_hold_is_refused_saying_what_to_change_and_read
 
     assert (status, str(text)) == ("refused", said())
     assert flow.sandbox["asked"] == [] and "nodeChecks" not in loop_ctx
+
+
+def test_a_row_count_written_as_text_is_the_number_it_spells(app, client, flow):
+    """The tool's schema asks for a bound as JSON text, so a model writes
+    ``"min": "1"``: the check runs with the number, and says it as one."""
+    mine = _play(client, flow.tokens["alice"], flow.pid, "heights")
+    flow.sandbox["frames"][mine] = _buildings()
+
+    status, text, _loop_ctx = _check(app, flow, {"nodeId": "heights", "checks": [
+        {"check": "rows", "min": "1", "max": "25"}, {"check": "rows", "max": "1000"}]})
+
+    assert status == "ok", text
+    assert json.loads(text)["checks"] == [
+        {"check": _message("node-check.said-rows-between", min="1", max="25"), "passed": False, "count": 30},
+        {"check": _message("node-check.said-rows-at-most", max="1,000"), "passed": True, "count": 30},
+    ]
+    [asked] = flow.sandbox["asked"]
+    assert asked["body"]["checks"] == [{"check": "rows", "min": 1, "max": 25}, {"check": "rows", "max": 1000}]
+
+
+def test_the_other_bounds_written_as_text_are_read_as_their_columns_values(app, client, flow):
+    """A range's bounds and the values of an among check reach the sandbox as
+    they were written, which reads each as a value of its column."""
+    mine = _play(client, flow.tokens["alice"], flow.pid, "heights")
+    flow.sandbox["frames"][mine] = _buildings()
+    as_text = [{"check": "range", "column": "height_m", "above": "0"},
+               {"check": "range", "column": "height_m", "min": "0", "below": "151"},
+               {"check": "among", "column": "height_m", "values": ["0", "150"]}]
+    as_numbers = [{"check": "range", "column": "height_m", "above": 0},
+                  {"check": "range", "column": "height_m", "min": 0, "below": 151},
+                  {"check": "among", "column": "height_m", "values": [0, 150]}]
+
+    def outcome(checks) -> list:
+        return [(found["passed"], found["failing"])
+                for found in _answer(app, flow, {"nodeId": "heights", "checks": checks})["checks"]]
+
+    assert outcome(as_text) == outcome(as_numbers) == [(False, len(ZERO_HIGH)), (True, 0), (True, 0)]
 
 
 def test_a_value_its_column_does_not_compare_with_is_refused_in_the_sandboxs_words(app, client, flow, tmp_path):
