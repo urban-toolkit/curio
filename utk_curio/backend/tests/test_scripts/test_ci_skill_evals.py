@@ -146,6 +146,75 @@ def test_a_model_that_does_not_answer_its_probe_runs_nothing_and_fails_the_node(
         assert KEY not in text and "models.example.invalid" not in text
 
 
+#: A model's own server, made up, and what the gateway before it says when it cannot reach it.
+SERVER = "gpu-7.models.example.org"
+SAID = (f"Error code: 500 - litellm.InternalServerError: Hosted_vllmException - Cannot connect to host {SERVER}:443 "
+        "ssl:True [Connect call failed ('192.0.2.7', 443)]")
+#: What is kept of it.
+LEFT = ("Error code: 500 - litellm.InternalServerError: Hosted_vllmException - Cannot connect to host "
+        "«redacted:host»:443 ssl:True [Connect call failed ('«redacted:host»', 443)]")
+
+
+def _named_a_host(out: Path, *printed: str) -> list:
+    """Which of the texts *printed* and the files under *out* name the model's own server."""
+    texts = {f"printed {at}": text for at, text in enumerate(printed)}
+    texts.update({path.name: path.read_text(encoding="utf-8") for path in out.rglob("*") if path.is_file()})
+    assert {"summary.md", "curio-skill-evals-report.html"} <= set(texts), sorted(texts)
+    return sorted(name for name, text in texts.items() if SERVER in text or "192.0.2.7" in text)
+
+
+def test_a_failed_probe_names_no_model_s_server_in_the_log_the_summary_or_the_report(tmp_path, monkeypatch, capsys):
+    """The probe itself, on a client whose every request the gateway answers
+    with the name of the model's own server, which it could not reach."""
+    import openai
+
+    class Failed(Exception):
+        status_code = 500
+
+    class Client:
+        def __init__(self, **settings):
+            self.chat = self.completions = self
+
+        def create(self, **request):
+            raise Failed(SAID)
+
+    monkeypatch.setattr(openai, "OpenAI", Client)
+    monkeypatch.setattr(node.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    monkeypatch.setenv(node.ENV_MODELS, '["gemma4"]')
+    monkeypatch.delenv(node.ENV_GRADER, raising=False)
+    monkeypatch.delenv(node.ENV_JOBS, raising=False)
+    code, out = _run(tmp_path, _scope(tmp_path, {"measure": "smoke", "measures": {"nodes": {}}}))
+    captured = capsys.readouterr()
+    assert code == 1
+    assert _named_a_host(out, captured.out, captured.err) == []
+    assert f"probe gemma4: FAILED, Failed 500: {LEFT}" in captured.out
+    assert LEFT in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_runner_s_line_names_no_model_s_server_in_the_log(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
+    monkeypatch.setenv(node.ENV_API_KEY, KEY)
+    monkeypatch.setenv(node.ENV_MODELS, '["gemma4"]')
+    monkeypatch.delenv(node.ENV_GRADER, raising=False)
+    monkeypatch.delenv(node.ENV_JOBS, raising=False)
+    monkeypatch.setattr(node, "probe", lambda model, base_url, api_key, scrub: {"ok": True, "seconds": 1.0})
+
+    class Runner:
+        def __init__(self, command, **kwargs):
+            self.stdout = io.StringIO(f"[1/2] nodes/eval-1/with_skill/run-1 12.0s\n{SAID}\n")
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(node.subprocess, "Popen", Runner)
+    _, out = _run(tmp_path, _scope(tmp_path, {"measure": "smoke", "measures": {"nodes": {}}}))
+    captured = capsys.readouterr()
+    assert _named_a_host(out, captured.out, captured.err) == []
+    assert f"[gemma4] [1/2] nodes/eval-1/with_skill/run-1 12.0s\n[gemma4] {LEFT}\n" in captured.out
+
+
 def test_a_model_whose_grader_does_not_answer_its_probe_runs_nothing(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv(node.ENV_BASE_URL, BASE_URL)
     monkeypatch.setenv(node.ENV_API_KEY, KEY)
