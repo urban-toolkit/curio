@@ -539,7 +539,12 @@ def run(args) -> int:
         workers.close()
     hours = (time.monotonic() - started) / 3600
     _report(folder, chosen, meta)
-    _write(folder / benchmark_command.BENCHMARK_FILE, benchmark.score(folder, {s.name: s for s in evals}))
+    scored = benchmark.score(folder, {s.name: s for s in evals})
+    _write(folder / benchmark_command.BENCHMARK_FILE, scored)
+    if visual:
+        # Its checks read what no grader is shown, so its summary is the benchmark's.
+        title = f"# Skill evaluation {meta['run']}, the visual set"
+        _write(folder / "summary.md", f"{title}\n\n{benchmark_command.table(scored)}")
     _say(f"wrote {folder / 'summary.md'} after {hours * 60:.1f} minutes")
     if args.pilot is not None:
         whole = skill_evals.plan(_selected(argparse.Namespace(**{**vars(args), "pilot": None}), evals, which),

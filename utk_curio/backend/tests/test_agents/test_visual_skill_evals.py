@@ -562,7 +562,7 @@ FAULTS = {
         _step("sides", "ok"), _step("shadows", "browser")]}, "Shadows: only a browser runs it"),
     "a run that was stopped": ({"status": "cancelled", "error": "", "steps": []}, "The run was cancelled."),
     "a view that did not draw": ("Sides chart did not draw in the tab: no rows", "no rows"),
-    "a look no tab answered": (None, "had no picture: no picture: the person who asked has no tab open"),
+    "a look no tab answered": (None, "the tab sent no picture: the person who asked has no tab open on this dataflow"),
 }
 
 
