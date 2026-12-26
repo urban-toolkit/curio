@@ -51,7 +51,8 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
 
 A test case of the visual set, whose dataflow has run and is open in a tab,
 may hold three more, read from the run's ``outputs/state.json``, which holds
-what the dataflow and the chat held at its end:
+what the dataflow and the chat held at its end. A ``view`` is one of a node of
+several, by its id; a node's only view is named by its node alone:
 
 - ``selection``: the view ``view`` of ``node`` (its only one with a selection
   when none is named) holds exactly the values ``values``, in any order, a
@@ -242,10 +243,14 @@ class RunRecord:
             for node in (spec.get("dataflow") or {}).get("nodes") or []:
                 if isinstance(node, Mapping) and node.get("id") is not None:
                     types[str(node["id"])] = str(node.get("type") or "")
-        # A visual run keeps every call's arguments, in a file no grader is shown.
+        # A visual run keeps every call's arguments, in a file no grader is
+        # shown: there null is a call that gave none, as an empty object is.
         calls = _json(folder / "outputs" / "all-calls.json")
         if calls is None:
             calls = _json(folder / "outputs" / "calls.json")
+        elif isinstance(calls, list):
+            calls = [{**call, "arguments": call.get("arguments") or {}} if isinstance(call, Mapping) else call
+                     for call in calls]
         state = _json(folder / "outputs" / "state.json")
         return cls(calls=calls if isinstance(calls, list) else [],
                    changed=changes.get("changed") if isinstance(changes.get("changed"), dict) else {},

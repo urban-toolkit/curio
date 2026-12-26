@@ -26,8 +26,13 @@ import ast
 import dataclasses
 import hashlib
 import json
+import os
+import sys
+import threading
 import types
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -149,14 +154,14 @@ def _visual(**case) -> dict:
          "assertions": ["The answer names a side."], **case}]}
 
 
-def _skill(tmp_path, visual: dict) -> Path:
-    """A skill's folder that holds *visual* and the dataflow it names."""
+def _skill(tmp_path, visual: dict, flow: dict = FLOW) -> Path:
+    """A skill's folder that holds *visual* and the dataflow it names, *flow*."""
     folder = tmp_path / "street-trees"
     (folder / "evals").mkdir(parents=True, exist_ok=True)
     (folder / "SKILL.md").write_text(
         "---\nname: street-trees\ndescription: Use this skill when counting street trees.\n---\n## Trees\n",
         encoding="utf-8")
-    (folder / "evals" / "flow.json").write_text(json.dumps(FLOW), encoding="utf-8")
+    (folder / "evals" / "flow.json").write_text(json.dumps(flow), encoding="utf-8")
     (folder / "evals" / "visual.json").write_text(json.dumps(visual), encoding="utf-8")
     return folder
 
@@ -202,6 +207,8 @@ REFUSED = {
     "a selection with no keys": (lambda file: file["evals"][0].update(selected=[{"node": CHART, "rows": 1}]),
                                  "keys must be a list"),
     "a network with no tolerance": (lambda file: file["evals"][0].update(network={"node": CHART}), "a tolerance"),
+    "a network at a tolerance network.check refuses": (
+        lambda file: file["evals"][0].update(network={"node": CHART, "tolerance": 12}), "from 0.5 to 10"),
     "a network on a node that is not there": (
         lambda file: file["evals"][0].update(network={"node": "gone", "tolerance": 3}), "no node 'gone'"),
     "a network check with no network": (
@@ -216,6 +223,10 @@ REFUSED = {
     "a selection check with no list": (
         lambda file: file["evals"][0].update(checks=[
             {"assertion": 1, "kind": "selection", "node": CHART, "values": 3}]), "values must be a list"),
+    "a check of a node that is not there": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "tool", "tool": "node.output.read", "node": "gone"}]),
+        "the tool check of assertion 1: the dataflow holds no node 'gone'"),
 }
 
 
@@ -228,6 +239,35 @@ def test_a_visual_file_is_refused_by_name(tmp_path, what):
     change(file)
     with pytest.raises(skill_evals.EvalsError) as refused:
         skill_evals.read(_skill(tmp_path, file), skill_evals.VISUAL)
+    assert words in str(refused.value), refused.value
+
+
+@pytest.mark.parametrize("check", [{"kind": "selection", "values": [1]}, {"kind": "picture"}],
+                         ids=lambda check: check["kind"])
+@pytest.mark.parametrize("node, view, words", [
+    ("one", "walks", "'one' has one view at most: leave view out"),
+    (CHART, "bars", f"{CHART!r} has one view at most: leave view out"),
+    ("two", "parks", "'two' has no view 'parks': its views' ids are walks, roads"),
+    ("two", "roads", None),
+])
+def test_a_check_names_a_view_of_a_node_of_several_alone(tmp_path, check, node, view, words):
+    """A selection in a node's only view is kept under no id of the view's
+    (``shared_selections.NODE_VIEW``), so a check that named that id would
+    fail the right answer: the reader refuses it."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    def maps(node_id: str, *views: str) -> dict:
+        return {"id": node_id, "type": "curio.builtin/autk-grammar", "in": "DEFAULT", "out": "DEFAULT", "goal": "",
+                "content": json.dumps({"map": [{"id": one, "layerRefs": [{"dataRef": "input_0"}]} for one in views]})}
+
+    flow = {"dataflow": {**FLOW["dataflow"], "nodes": [
+        *FLOW["dataflow"]["nodes"], maps("one", "walks"), maps("two", "walks", "roads")]}}
+    folder = _skill(tmp_path, _visual(checks=[{"assertion": 1, "node": node, "view": view, **check}]), flow)
+    if words is None:
+        assert skill_evals.read(folder, skill_evals.VISUAL).cases[0].checks[0].holds["view"] == view
+        return
+    with pytest.raises(skill_evals.EvalsError) as refused:
+        skill_evals.read(folder, skill_evals.VISUAL)
     assert words in str(refused.value), refused.value
 
 
@@ -266,7 +306,7 @@ def test_a_check_of_a_visual_run_is_none_of_the_text_sets(tmp_path):
 # --- The versions ---------------------------------------------------------------------
 
 
-def test_the_text_sets_version_is_its_files_and_the_visual_ones_its_dataflows_too(tmp_path):
+def test_the_text_sets_version_is_its_files_and_the_visual_one_takes_its_dataflows_and_its_page(tmp_path, monkeypatch):
     from utk_curio.backend.app.agents.domain import agent_text
     from utk_curio.backend.app.agents.evaluation import benchmark, skill_evals
 
@@ -286,6 +326,13 @@ def test_the_text_sets_version_is_its_files_and_the_visual_ones_its_dataflows_to
     second = versions()
     assert second[0] == first[0], "the text set's version hangs on a dataflow"
     assert second[1] != first[1], "the visual set's version does not hang on its dataflow's data"
+
+    page_file, edited = agent_text.page_file, tmp_path / "visual-evals.md"
+    edited.write_text(page_file("visual-evals.md").read_text(encoding="utf-8") + "One more line.\n", encoding="utf-8")
+    monkeypatch.setattr(agent_text, "page_file", lambda page: edited if page == edited.name else page_file(page))
+    third = versions()
+    assert third[0] == second[0], "the text set's version hangs on how the visual set is judged"
+    assert third[1] != second[1], "the visual set's version does not hang on how it is judged"
 
 
 # --- The checks -----------------------------------------------------------------------
@@ -368,11 +415,10 @@ def test_a_network_check_asks_for_the_problems_left_or_the_lines_drawn():
         "a line fewer": (_check("network", lines=[1, 2]), False),
     }
     assert _judged(run, wanted) == _expected(wanted)
-    # A network nothing could check again holds nothing, not even the absence of a problem.
-    refused = checks.RunRecord(state={"network": {"refused": "the map draws no lines"}})
+    # A run that kept no new check of its network holds nothing, not even the absence of a problem.
     unread = {"none left": (_check("network", left=[]), False),
               "not these lines": (_check("network", lines=[1], absent=True), False)}
-    assert _judged(refused, unread) == _expected(unread)
+    assert _judged(checks.RunRecord(state={"pictures": []}), unread) == _expected(unread)
 
 
 def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
@@ -387,6 +433,25 @@ def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
         {"tool": "node.output.read", "status": "ok",
          "arguments": {"nodeId": "rows", "where": {"column": "height_m", "op": ">=", "value": 80}}}]), encoding="utf-8")
     assert checks.passes(asked, checks.RunRecord.of(tmp_path))
+
+
+def test_a_call_with_no_arguments_is_on_the_agents_own_node_whether_it_gave_none_or_null(tmp_path):
+    """A text run's calls hold the arguments of no read, so there null says
+    nothing of the node a call was on."""
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    on = {node: _check("tool", tool="node.output.read", node=node) for node in ("rows", "chart")}
+    judged = {}
+    for file in ("calls.json", "all-calls.json"):
+        for gave in ({}, None):
+            (outputs / file).write_text(json.dumps([{"tool": "node.output.read", "status": "ok", "arguments": gave}]),
+                                        encoding="utf-8")
+            run = checks.RunRecord.of(tmp_path, attached="rows")
+            judged[file, gave is None] = [checks.passes(on[node], run) for node in ("rows", "chart")]
+    assert judged == {("calls.json", False): [True, False], ("calls.json", True): [False, False],
+                      ("all-calls.json", False): [True, False], ("all-calls.json", True): [True, False]}
 
 
 # --- What starts, and with what environment -------------------------------------------
@@ -407,17 +472,50 @@ def test_a_visual_runs_sandbox_holds_no_endpoint_and_shares_its_workers_state(mo
     assert not {"CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY", *llm_endpoint.BACKEND_ONLY_VARIABLES} & set(held)
     assert (held["CURIO_ISOLATION"], held["FLASK_USE_RELOADER"], held["CURIO_SKIP_DEP_INSTALL"]) == ("off", "0", "1")
     shared = ("CURIO_STATE_DIR", "CURIO_SHARED_DATA", "CURIO_LAUNCH_CWD", "CURIO_PACKAGES_ROOT",
-              "FLASK_SANDBOX_HOST", "FLASK_SANDBOX_PORT", "CURIO_SANDBOX_TOKEN")
+              "FLASK_SANDBOX_HOST", "FLASK_SANDBOX_PORT", "FLASK_BACKEND_HOST", "FLASK_BACKEND_PORT",
+              "CURIO_SANDBOX_TOKEN")
     assert {name: held[name] for name in shared} == {name: worker[name] for name in shared}
     again = skill_eval_tab.beside_a_sandbox()
     assert again["CURIO_SANDBOX_TOKEN"] != beside["CURIO_SANDBOX_TOKEN"], "every start has the same token"
 
 
+def test_a_visual_runs_sandbox_asks_the_backend_its_worker_serves(monkeypatch):
+    """The Node of a JavaScript node, or of an Autark node that loads data,
+    asks the backend at ``backend_base_url()``: in the sandbox's environment,
+    where the worker's own is served."""
+    from flask import Flask
+    from werkzeug.serving import make_server
+
+    from utk_curio.common.backend_address import backend_base_url
+    from utk_curio.tools import skill_eval_tab
+
+    served, app = [], Flask(__name__)
+    app.add_url_rule("/live", view_func=lambda: "the worker's own")
+
+    def run(app, *, host, port, request_handler, **_more):
+        served.append(make_server(host, port, app, threaded=True, request_handler=request_handler))
+        served[0].serve_forever()
+
+    app.extensions["socketio"] = types.SimpleNamespace(run=run)
+    for name in ("FLASK_BACKEND_HOST", "FLASK_BACKEND_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    worker = {**os.environ, **skill_eval_tab.beside_a_sandbox()}
+    with mock.patch.dict(os.environ, worker):
+        skill_eval_tab.serve(app)
+    try:
+        with mock.patch.dict(os.environ, skill_eval_tab.sandbox_environment(worker)):
+            with urllib.request.urlopen(f"{backend_base_url()}/live", timeout=10) as answer:
+                assert answer.read() == b"the worker's own"
+    finally:
+        served[0].shutdown()
+
+
 def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
     """A run of the text set has its database in memory, keeps the three
-    files it kept, records nothing of a tab, and sends the context of a
-    dataflow none of whose nodes ran; nothing of the visual set is imported
-    until a visual run asks for it."""
+    files it kept, records nothing of a tab, sends the context of a
+    dataflow none of whose nodes ran and is graded by the words it was;
+    nothing of the visual set is imported until a visual run asks for it."""
+    from utk_curio.backend.app.agents.domain import agent_text
     from utk_curio.tools import skill_eval_runner, skill_eval_worker
 
     task = _task(tmp_path)
@@ -431,6 +529,7 @@ def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
     sent = "\n".join(str(message.get("content")) for message in testing_provider.captured()[0])
     assert "waiting for input (declared: DEFAULT): wired from node sides" in sent
     assert "never-executed (declared: DEFAULT)" in sent and "Selections in" not in sent
+    assert testing_provider.captured()[-1][0]["content"] == agent_text.section("skill-evals.md", "grader")
 
     settings = worker._settings()
     assert settings.SQLALCHEMY_DATABASE_URI == "sqlite://" and not hasattr(settings, "SQLALCHEMY_ENGINE_OPTIONS")
@@ -454,10 +553,11 @@ def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):
 
 class Opened:
     """The tab of a visual worker, with no browser: its dataflow opens with
-    every view drawn, unless the next of *faults* says why it does not."""
+    every view drawn, unless the next of *faults* says why it does not, and
+    its first *stuck* closes do not end."""
 
-    def __init__(self, *faults):
-        self.faults, self.opened, self.closed = list(faults), [], []
+    def __init__(self, *faults, stuck: int = 0):
+        self.faults, self.opened, self.closed, self.stuck = list(faults), [], [], stuck
 
     def open(self, project_id, token, nodes, views) -> dict:
         from utk_curio.tools.skill_eval_tab import Fault
@@ -471,7 +571,11 @@ class Opened:
                 for node in nodes}
 
     def close(self, *, browser: bool = False) -> None:
+        from utk_curio.tools.skill_eval_tab import Fault
+
         self.closed.append(browser)
+        if len(self.closed) <= self.stuck:
+            raise Fault("the tab did not answer in 20 s")
 
     def picture(self, path) -> list:
         return ["WebGPU: the device was lost"]
@@ -593,15 +697,69 @@ def test_a_run_whose_second_try_has_no_fault_is_graded(visual, drawn, tmp_path):
     assert visual.tab.closed == [True, False]
 
 
-def test_what_a_run_left_that_cannot_be_read_is_a_fault(visual, drawn, tmp_path, monkeypatch):
-    def _broken(*_args):
-        raise OSError("the sandbox answered nothing")
+@pytest.mark.parametrize("times", [1, 2])
+def test_what_a_run_left_that_cannot_be_read_is_a_fault_and_is_tried_once_more(
+        visual, drawn, tmp_path, monkeypatch, times):
+    state, broken = visual._state, []
 
-    monkeypatch.setattr(visual, "_state", _broken)
-    testing_provider.push_replies(LOOK, "The north side.")
-    record = visual.run(_task(tmp_path))
-    assert record["fault"] == "what the run left could not be read: OSError: the sandbox answered nothing", record
-    assert "grading" not in record and (visual.results / record["skill"] / record["key"] / "run.json").is_file()
+    def _state(*given):
+        if len(broken) < times:
+            broken.append(given)
+            raise OSError("the sandbox answered nothing")
+        return state(*given)
+
+    monkeypatch.setattr(visual, "_state", _state)
+    task = _task(tmp_path)
+    testing_provider.push_replies(*[LOOK, "The north side."] * 2, calls._grade(task))
+    record = visual.run(task)
+    said = "what the run left could not be read: OSError: the sandbox answered nothing"
+    assert record["failedAttempts"] == [f"a fault of the test, not of the model: {said}"], record
+    folder = visual.results / record["skill"] / record["key"]
+    assert (folder / "run.json").is_file() and visual.tab.closed == [True, times == 2]
+    if times == 2:
+        assert record["fault"] == said and "grading" not in record and not (folder / "outputs/state.json").exists()
+    else:
+        assert not {"error", "fault"} & set(record) and record["grading"]["summary"]["pass_rate"] == 1.0, record
+        assert len(json.loads((folder / "outputs/state.json").read_text(encoding="utf-8"))["pictures"]) == 1
+
+
+def test_a_network_that_cannot_be_checked_again_is_a_fault_and_no_wrong_answer(visual, tmp_path):
+    testing_provider.push_replies("Two walks do not join.", "Two walks do not join.", "never asked")
+    record = visual.run(_task(tmp_path, network={"node": CHART, "tolerance": 3}))
+    assert record.get("fault", "").startswith("the network could not be checked again: "), record
+    assert record["attempts"] == 2 and "grading" not in record, record
+
+
+def test_a_tab_that_does_not_close_is_a_fault_unless_its_run_was_an_error_already(visual, tmp_path, monkeypatch):
+    visual.tab, task = Opened(stuck=1), _task(tmp_path)
+    testing_provider.push_replies("The north side.", "The north side.", calls._grade(task))
+    record = visual.run(task)
+    assert record["failedAttempts"] == ["a fault of the test, not of the model: the tab did not answer in 20 s"], record
+    assert not {"error", "fault"} & set(record) and record["grading"]["summary"]["pass_rate"] == 1.0, record
+
+    def _broken(project_id):
+        raise RuntimeError("no such dataflow")
+
+    visual.tab = Opened(stuck=1)
+    monkeypatch.setattr(visual, "_run_dataflow", _broken)
+    record = visual.run(task)
+    assert (record["error"], record["attempts"]) == ("RuntimeError: no such dataflow", 1), record
+    assert "fault" not in record
+
+
+def test_a_visual_runs_grader_is_not_told_that_nothing_ran(visual, tmp_path):
+    """Its page says how to judge an answer about results the grader is not
+    shown; its message is the text set's."""
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    task = _task(tmp_path)
+    testing_provider.push_replies("The north side.", calls._grade(task))
+    assert "error" not in visual.run(task)
+    system, message = testing_provider.captured()[-1]
+    assert "Nothing ran" not in system["content"] and "had run and was open" in system["content"]
+    assert system["content"] == agent_text.section("visual-evals.md", "grader")
+    asked = agent_text.section("skill-evals.md", "grader-task").partition("{prompt}")[0]
+    assert message["content"].startswith(f"{asked}{task.message}")
 
 
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
@@ -653,6 +811,65 @@ def test_each_worker_asks_a_model_once_whether_it_takes_pictures(app, monkeypatc
             assert chat_capabilities.picture_capability(config, worker.user_key).pictures is True
         counts[made.__name__] = len(asked)
     assert counts == {"VisualWorker": 1, "Worker": 3}
+
+
+@pytest.fixture()
+def started(app, tmp_path, monkeypatch):
+    """A visual worker made as its process makes one, but for its app, which
+    is this test's, its server and its tab."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+    from utk_curio.tools import skill_eval_tab, skill_eval_worker
+
+    calls._taken_off_after(monkeypatch)
+    monkeypatch.setattr(skill_eval_worker, "create_app", lambda settings: app)
+    monkeypatch.setattr(skill_eval_tab, "serve", lambda app: "http://localhost:1")
+    monkeypatch.setattr(skill_eval_tab, "Tab", lambda page, backend: Opened())
+    made = []
+
+    def _start():
+        endpoint = skill_evals.Endpoint(base_url="http://llm.example.org/v1", api_key="k", model="looker")
+        made.append(skill_eval_worker.VisualWorker(endpoint, tmp_path / "results", page="http://localhost:2"))
+        return made[0]
+
+    yield _start
+    for worker in made:
+        worker.context.pop()
+
+
+#: What a model answers each time it is shown the picture trial's number, what
+#: its runs then go by, and how many times it is asked.
+SIGHT = {
+    "it reads it": (["read"], True, 1),
+    "it misreads it once": (["misread", "read"], True, 2),
+    "it misreads it twice": (["misread", "misread", "read"], True, 3),
+    "it misreads it each time": (["misread"] * 4, False, 3),
+    "the endpoint refuses it": (["refused", "read"], False, 1),
+}
+
+
+@pytest.mark.parametrize("what", SIGHT)
+def test_a_misread_picture_is_shown_again_before_a_worker_goes_by_it(started, monkeypatch, what):
+    """Each later account is told what the first found, so one unlucky
+    reading would leave a model out of every picture case of the worker."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    answers, takes, asked = SIGHT[what]
+    trials = iter(answers)
+
+    def probe(config, usage_out=None):
+        cause = next(trials)
+        return cause == "read", f"the picture was {cause}", cause
+
+    monkeypatch.setattr(providers, "probe_pictures", probe)
+    worker, believed = started(), []
+    for _ in range(2):
+        record: dict = {}
+        with worker.app.app_context():
+            worker._ready_pictures(types.SimpleNamespace(kind="task"), record)
+        believed.append(record["takesPictures"])
+        worker._sign_in()
+    assert believed == [takes, takes]
+    assert len(answers) - len(list(trials)) == asked
 
 
 def test_a_model_that_cannot_say_whether_it_takes_pictures_is_an_error_and_no_fault(visual, tmp_path, monkeypatch):
@@ -721,6 +938,62 @@ def test_a_tab_is_open_once_its_room_its_nodes_and_its_views_are_there():
     failed = canvas(**{CHART: {"shown": True, "output": {"code": "error", "content": "no rows"}}})
     with pytest.raises(skill_eval_tab.Fault, match="Sides chart did not draw in the tab: no rows"):
         skill_eval_tab._waits_for(failed, names, [CHART])
+
+
+@pytest.fixture()
+def chrome(monkeypatch):
+    """Playwright with no browser behind it: a page holds the one node *n*,
+    drawn, at once. ``stuck`` names the call of the first browser that does
+    not come back, and ``started`` holds the environment each driver started
+    with."""
+    canvas = {"role": "owner", "bound": True, "nodes": {"n": {"shown": True, "output": {"code": "success"}}}}
+    state = types.SimpleNamespace(stuck=None, started=[], over=threading.Event())
+
+    def start():
+        state.started.append(dict(os.environ))
+        stuck = state.stuck if len(state.started) == 1 else None
+        playwright = mock.MagicMock()
+        context = playwright.chromium.launch.return_value.new_context.return_value
+        page = context.new_page.return_value
+        page.evaluate.side_effect = lambda *_: canvas if stuck != "evaluate" else state.over.wait(20)
+        context.close.side_effect = lambda: None if stuck != "close" else state.over.wait(20)
+        return playwright
+
+    api = types.ModuleType("playwright.sync_api")
+    api.Error, api.sync_playwright = type("Error", (Exception,), {}), lambda: types.SimpleNamespace(start=start)
+    monkeypatch.setitem(sys.modules, api.__name__, api)
+    yield state
+    state.over.set()
+
+
+@pytest.mark.parametrize("stuck", ["evaluate", "close"])
+def test_a_browser_that_does_not_answer_ends_as_a_fault_and_the_next_tab_opens_in_another(chrome, monkeypatch, stuck):
+    from utk_curio.tools import skill_eval_tab
+
+    for limit in ("LAUNCHES_S", "OPENS_S", "ENDS_S"):
+        monkeypatch.setattr(skill_eval_tab, limit, 1, raising=False)
+    chrome.stuck, tab = stuck, skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
+
+    def opened() -> dict:
+        return tab.open("flow", "token", {"n": "Node"}, ["n"])
+
+    with pytest.raises(skill_eval_tab.Fault, match="the tab did not answer in "):
+        opened()
+        tab.close()
+    assert opened()["n"]["output"] == {"code": "success"} and len(chrome.started) == 2
+    tab.close(browser=True)
+
+
+def test_a_browser_starts_without_the_endpoint_and_its_key(chrome, monkeypatch):
+    from utk_curio.tools import skill_eval_tab
+
+    monkeypatch.setenv("CURIO_EVAL_BASE_URL", "https://llm.example.org/v1")
+    monkeypatch.setenv("CURIO_EVAL_API_KEY", "k")
+    tab = skill_eval_tab.Tab("http://localhost:1", "http://localhost:2")
+    tab.open("flow", "token", {"n": "Node"}, ["n"])
+    tab.close(browser=True)
+    (held,) = chrome.started
+    assert "PATH" in held and not {"CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY"} & set(held)
 
 
 def test_only_an_adapter_that_draws_on_a_gpu_is_a_real_one():

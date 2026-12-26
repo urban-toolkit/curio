@@ -387,9 +387,21 @@ def test_the_visual_set_s_page_shows_what_a_run_was_sent_beside_what_it_failed(t
 
 
 def test_the_visual_set_s_page_says_who_takes_no_pictures_and_what_a_blind_run_answered(tmp_path):
-    page, summary, _ = _build_visual(tmp_path / "text", _visual_results(tmp_path / "text", takes_pictures=False))
+    page, summary, problems = _build_visual(tmp_path / "text", _visual_results(tmp_path / "text", takes_pictures=False))
     said = f"{HAIKU} takes no pictures, so no score counts the 3 case(s) that ask for one: birds/1, birds/2, birds/3."
     assert said in page and said in summary
+    # What no score counts is no failure of the model's; a fault of the test still is the run's.
+    assert "birds: 0 failed assertion(s), 0 error(s), 1 fault(s) of the test" in page and "<figure>" not in page
+    assert "Failed assertions" not in summary and len(problems) == 1, summary
+    # Another worker found that it takes them: its run of a case counts, and lists what it failed.
+    folder = _visual_results(tmp_path / "two", takes_pictures=False)
+    run = folder / "birds" / "eval-1" / "with_skill" / "run-1"
+    shutil.copytree(run, run.with_name("run-2"))
+    record = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    _write(run.with_name("run-2") / "run.json", {**record, "run": 2, "takesPictures": True})
+    page, _, _ = _build_visual(tmp_path / "two", folder)
+    assert "birds: 2 failed assertion(s)" in page
+    assert "Case 1, with_skill run 2: " in page and "with_skill run 1: " not in page
     page, summary, _ = _build_visual(tmp_path / "blind", _visual_results(tmp_path / "blind", blind=True), blind=True)
     said = (f"{HAIKU} was sent no picture. It answered 1 case(s) right all the same, which do not test seeing: "
             "birds/3.")

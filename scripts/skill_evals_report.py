@@ -223,9 +223,11 @@ def _protocols(transcript) -> tuple[list[str], bool]:
     return found, fell_back
 
 
-def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dict | None = None) -> None:
+def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dict | None = None,
+                unseen: bool = False) -> None:
     """Count one run on *row*. *checked* holds what the run's checks say of an
-    assertion where its grader said otherwise, by its place."""
+    assertion where its grader said otherwise, by its place. An *unseen* run,
+    which no score counts, lists no failed assertion."""
     checked = checked or {}
     row.runs += 1
     if record.get("fault"):
@@ -245,7 +247,7 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dic
     row.input_tokens += int(timing.get("input_tokens") or 0) + int(grader.get("inputTokens") or 0)
     row.output_tokens += int(timing.get("output_tokens") or 0) + int(grader.get("outputTokens") or 0)
     row.seconds += float(record.get("seconds") or 0)
-    for place, result in enumerate(grading.get("assertion_results") or [], start=1):
+    for place, result in enumerate([] if unseen else grading.get("assertion_results") or [], start=1):
         if isinstance(result, dict) and not checked.get(place, result.get("passed") is True):
             evidence = "Its check decides it." if place in checked else str(result.get("evidence") or "")[:400]
             row.failures.append({
@@ -304,8 +306,11 @@ def read_model(model: str, folder: Path | None, *, floors: dict, previous: dict 
             # A grade of a prepared answer, no run of the skill: the graders' table counts it.
             continue
         relative = path.parent.relative_to(folder.parent.parent).as_posix()
+        # Of two workers one may have found that the model takes pictures: its runs of the case count.
+        unseen = (record.get("takesPictures") is False
+                  and f"{record['skill']}/{record.get('case')}" in ((found.scored or {}).get("unseen") or ()))
         _add_record(rows[record["skill"]], record, relative, _json(path.with_name("transcript.json")),
-                    checked.get(path.parent.relative_to(folder).as_posix()))
+                    checked.get(path.parent.relative_to(folder).as_posix()), unseen)
     found.rows = [rows[name] for name in sorted(rows)]
     return found
 

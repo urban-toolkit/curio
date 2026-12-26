@@ -4,8 +4,9 @@ The set is every skill's ``evals/evals.json`` (its test cases and trigger
 queries) with the grader's words (``skill-evals.md``). Its **version** is a hash
 of those files (:func:`version`): numbers compare only within one version. The
 visual set (``evals/visual.json``) is scored apart, by the same rules, and its
-version also takes each dataflow its test cases name, on whose data their
-answers hang.
+version also takes the page that tells its grader how to judge
+(``visual-evals.md``) and each dataflow its test cases name, on whose data
+their answers hang.
 
 :func:`score` reads one model's run folder (``agent_eval.py skills``) and
 gives, per skill and over every case:
@@ -50,8 +51,10 @@ from utk_curio.backend.app.agents.evaluation import skill_evals
 
 #: The shape of ``benchmark.json``, which a later change to it moves.
 FORMAT = 1
-#: The grader's words, part of the set: the base entry's page the worker grades with.
+#: The grader's words, part of the set: the base entry's page the worker grades
+#: with, and the one that says how an answer of the visual set is judged.
 GRADER_PAGE = "skill-evals.md"
+VISUAL_GRADER_PAGE = "visual-evals.md"
 #: How many characters of the set's hash its version keeps.
 VERSION_CHARS = 12
 #: The intervals: their confidence, how many resamples, and the seed, so a
@@ -76,12 +79,15 @@ def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
     """The set's version: a hash of every skill's file of it and of the
     grader's words, and for the visual set of each dataflow its test cases
     name; the same for the same files wherever they are."""
+    evals = sorted(evals, key=lambda found: found.name)
+    visual = any(skill.which == skill_evals.VISUAL for skill in evals)
     digest = hashlib.sha256()
-    try:
-        digest.update(agent_text.page_file(GRADER_PAGE).read_bytes())
-    except (agent_text.AgentTextError, OSError):
-        digest.update(b"")
-    for skill in sorted(evals, key=lambda found: found.name):
+    for page in (GRADER_PAGE, VISUAL_GRADER_PAGE) if visual else (GRADER_PAGE,):
+        try:
+            digest.update(agent_text.page_file(page).read_bytes())
+        except (agent_text.AgentTextError, OSError):
+            digest.update(b"")
+    for skill in evals:
         digest.update(b"\0" + skill.name.encode("utf-8") + b"\0" + skill.file.read_bytes())
         if skill.which == skill_evals.VISUAL:
             for flow in dict.fromkeys(case.context.dataflow for case in skill.cases):

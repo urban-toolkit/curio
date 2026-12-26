@@ -302,10 +302,11 @@ def test_an_evaluation_checks_a_runs_network_again_as_the_tool_does(client, flow
     more after the run, by this tool's own code, on the dataflow as it is then
     (``skill_eval_worker.VisualWorker``): every problem, however many one
     answer lists, and the ids of the lines the map draws, for the test case's
-    ``network`` check. Of a network it cannot check it keeps why."""
+    ``network`` check. A network the tool refuses is a fault of the test,
+    which says why."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.sandbox.reads import networks
-    from utk_curio.tools import skill_eval_worker
+    from utk_curio.tools import skill_eval_tab, skill_eval_worker
 
     worker = skill_eval_worker.VisualWorker.__new__(skill_eval_worker.VisualWorker)
     worker.user_key = flow.key
@@ -325,8 +326,8 @@ def test_an_evaluation_checks_a_runs_network_again_as_the_tool_does(client, flow
     _join(flow, content={"edits": editor_code({"op": "remove", "ids": ["s1", "s4"]}, key="segment_id")})
     mended = now(layer="Sidewalks")
     assert (mended["problems"], mended["lines"]) == ([], ["s0", "s2", "s3"])
-    refused = now(layer="Roads")
-    assert list(refused) == ["refused"] and "Roads" in refused["refused"], refused
+    with pytest.raises(skill_eval_tab.Fault, match="the network could not be checked again: .*Roads"):
+        now(layer="Roads")
 
 
 def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, client, flow):

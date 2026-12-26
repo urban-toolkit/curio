@@ -40,7 +40,11 @@ refuses any other. Its test cases may also hold:
   ``node``, the ``view`` of a node of several, the ``field``, how many
   ``rows`` or ``tiles``, and their ``keys``.
 - ``network``: ``{"node": <map>, "layer": <name>, "tolerance": <metres>}``,
-  its layer optional: the map whose lines are checked again after the run.
+  its layer optional: the map whose lines are checked again after the run, at
+  a tolerance ``network.check`` takes.
+
+A check there names a node of its test case's dataflow, and a ``view`` of a
+node of several alone, by its id.
 
 Only an agent that cannot write code that runs answers there: its manifest
 holds tools of :data:`LOOKS` alone and delegates to no agent.
@@ -77,7 +81,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import math
 import os
 import re
 import statistics
@@ -87,7 +90,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utk_curio import shipped
-from utk_curio.backend.app.agents.domain import builtin, pictures
+from utk_curio.backend.app.agents.application import networks
+from utk_curio.backend.app.agents.domain import builtin, pictures, plan_topology
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
 from utk_curio.backend.app.collaboration.shared_selections import is_value
@@ -336,7 +340,7 @@ def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _selected(raw, nodes: set, where: str, problems: list[str]) -> tuple:
+def _selected(raw, nodes: Mapping, where: str, problems: list[str]) -> tuple:
     """What the person selected before asking, as a tab tells it, its nodes
     among *nodes*, the dataflow's."""
     if raw is None:
@@ -366,7 +370,7 @@ def _selected(raw, nodes: set, where: str, problems: list[str]) -> tuple:
     return tuple(raw)
 
 
-def _network(raw, nodes: set, where: str, problems: list[str]) -> Mapping | None:
+def _network(raw, nodes: Mapping, where: str, problems: list[str]) -> Mapping | None:
     """The map whose lines are checked again after the run, one of *nodes*."""
     if raw is None:
         return None
@@ -377,23 +381,46 @@ def _network(raw, nodes: set, where: str, problems: list[str]) -> Mapping | None
         problems.append(f"{where}: network: the dataflow holds no node {raw['node']!r}")
     if "layer" in raw and not _text(raw["layer"]):
         problems.append(f"{where}: network: layer must name a layer of the map")
-    tolerance = raw["tolerance"]
-    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not 0 < tolerance < math.inf:
-        problems.append(f"{where}: network: tolerance must be a number of metres above 0")
+    tolerance, least, most = raw["tolerance"], networks.LEAST_TOLERANCE, networks.MOST_TOLERANCE
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not least <= tolerance <= most:
+        problems.append(f"{where}: network: tolerance must be a number of metres from {least} to {most}")
     return raw
+
+
+def _misnamed(holds: Mapping, nodes: Mapping) -> str | None:
+    """Why the node or the view a check *holds* is none of *nodes*, the
+    dataflow's by their ids; None when each it names is there. A node's only
+    view goes by no id: an agent's selection there is kept under none, and a
+    look at it may name none."""
+    if "node" not in holds:
+        return None
+    node, view = holds["node"], holds.get("view")
+    if not _text(node) or node not in nodes:
+        return f"the dataflow holds no node {node!r}"
+    if "view" not in holds:
+        return None
+    views = plan_topology.document_views(nodes[node].get("content")) or []
+    if len(views) < 2:
+        return f"{node!r} has one view at most: leave view out"
+    ids = [one["id"] for one in views if "id" in one]
+    return None if view in ids else f"{node!r} has no view {view!r}: its views' ids are {', '.join(ids) or 'none'}"
 
 
 def _of_a_visual_case(raw: Mapping, context: Context | None, checks: tuple, where: str,
                       problems: list[str]) -> dict:
     """The fields only a visual test case holds, and what every one needs: no
-    field the set does not know, a dataflow to run and open, and the map a
-    ``network`` check reads."""
+    field the set does not know, a dataflow to run and open, checks that name
+    nodes and views of it, and the map a ``network`` check reads."""
     unknown = sorted(set(raw) - _VISUAL_CASE_FIELDS)
     if unknown:
         problems.append(f"{where}: a visual test case holds no {', '.join(unknown)}")
     if context is not None and context.dataflow is None:
         problems.append(f"{where}: a visual test case needs a dataflow, which runs and is opened before it is asked")
-    nodes = {node.get("id") for node in _nodes(context.dataflow)} if context and context.dataflow else set()
+    nodes = {node.get("id"): node for node in _nodes(context.dataflow)} if context and context.dataflow else {}
+    for check in checks:
+        wrong = _misnamed(check.holds, nodes)
+        if wrong:
+            problems.append(f"{where}: the {check.kind} check of assertion {check.assertion}: {wrong}")
     if raw.get("network") is None and any(check.kind == case_checks.NETWORK for check in checks):
         problems.append(f"{where}: a network check needs the test case's network, the map it checks again")
     return {"selected": _selected(raw.get("selected"), nodes, where, problems),

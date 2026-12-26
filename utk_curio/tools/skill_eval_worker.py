@@ -97,9 +97,11 @@ runs, so no sandbox either.
 whose dataflow has run and is open in a Chrome tab when its question is asked.
 Beside this backend it has a sandbox, which the runner starts, a database in a
 file, its backend served on a port and a browser (``skill_eval_tab.py``). The
-question goes through the same route, seams and grader. What went wrong
-with the test itself, a node that failed, a view that did not draw or a tab
-that sent no picture, is a fault: the run is tried once more in a new browser,
+question goes through the same route, seams and grader, whom the base entry's
+``visual-evals.md`` tells how to judge an answer about results it is not shown.
+What went wrong with the test itself, a node that failed, a view that did not
+draw, a tab that sent no picture or did not answer, or a network that could not
+be checked again, is a fault: the run is tried once more in a new browser,
 then ends as an error that says so (``fault``), and is never graded. None of
 this is started or imported for the text set.
 
@@ -137,7 +139,7 @@ from utk_curio.backend.app.agents.application.turns import delegates as agents_d
 from utk_curio.backend.app.agents.application.turns import prompts, titles  # noqa: E402
 from utk_curio.backend.app.agents.domain import agent_text, pictures, tool_names  # noqa: E402
 from utk_curio.backend.app.agents.domain import skills as skill_format  # noqa: E402
-from utk_curio.backend.app.agents.evaluation import run_context, skill_evals  # noqa: E402
+from utk_curio.backend.app.agents.evaluation import benchmark, run_context, skill_evals  # noqa: E402
 from utk_curio.backend.app.agents.evaluation.report import scrub  # noqa: E402
 from utk_curio.backend.app.agents.infrastructure import provider_config, providers  # noqa: E402
 from utk_curio.backend.extensions import db  # noqa: E402
@@ -181,6 +183,9 @@ _URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic
 #: did not: in a visual run, the test's fault and not its agent's.
 _NO_PICTURE = ("view-picture.no-tab", "view-picture.no-tab-read-instead", "view-picture.no-answer",
                "view-picture.not-drawn", "view-picture.draw-failed")
+#: How many times in all a model that misreads the picture trial's picture is
+#: shown it, before a visual run believes that it takes none.
+PICTURE_TRIALS = 3
 #: How the error of a run the test itself failed starts.
 FAULT = "a fault of the test, not of the model: "
 #: How long a visual run's dataflow may run, and how often it is asked how far
@@ -764,6 +769,8 @@ class Worker:
     served = False
     #: What a run's context says beside its dataflow (``run_context.compose``).
     beside: dict = {}
+    #: The page whose section :data:`GRADER_SECTION` tells the grader how to judge.
+    judged_by = GRADER_PAGE
 
     @property
     def grader(self) -> str:
@@ -1021,7 +1028,7 @@ class Worker:
             return RETRY_WAITS_S[len(failed)]
         return None
 
-    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
+    def _keep_evidence(self, folder: Path) -> None:
         """Keep what the checks of a visual run read; a text run keeps no more than its outputs."""
 
     def run(self, task: skill_evals.Task, *, hand: bool = False) -> dict:
@@ -1082,7 +1089,7 @@ class Worker:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
             self._outputs(folder, body, changes, calls)
-            self._keep_evidence(folder, task, project_id, record)
+            self._keep_evidence(folder)
             _write(folder / "timing.json", timing)
             # A capture asks nothing, so it has no assertion to grade.
             if "error" not in record and task.assertions:
@@ -1195,7 +1202,7 @@ class Worker:
             "tools": json.dumps(calls or [], ensure_ascii=False),
         }
         where = f"{agent_text.PAGE_PREFIX}{GRADER_PAGE}"
-        system = agent_text.section(GRADER_PAGE, GRADER_SECTION)
+        system = agent_text.section(self.judged_by, GRADER_SECTION)
         message = agent_text.fill(agent_text.section(GRADER_PAGE, GRADER_TASK_SECTION), values, where)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": message}]
         config = provider_config.resolve_llm(self.user_key)
@@ -1240,22 +1247,41 @@ class Worker:
         return {"error": problem, "grader": {"model": grader,"attempts": GRADER_ATTEMPTS, **spent}}
 
 
+def _asked_again(probe):
+    """*probe* (``providers.probe_pictures``) for a worker whose every later
+    run goes by its answer: a model that misread the picture is shown it again,
+    :data:`PICTURE_TRIALS` times in all. A refusal by the endpoint is believed
+    at once."""
+    def probe_pictures(config, usage_out=None):
+        for _ in range(PICTURE_TRIALS):
+            answer = probe(config, usage_out)
+            if answer[2] != providers.TRIAL_MISREAD:
+                break
+        return answer
+
+    return probe_pictures
+
+
 class VisualWorker(Worker):
     """The worker of the visual set: when a question is asked, its dataflow
     has run in the sandbox beside this backend, and is open in a Chrome tab
     signed in as the run's account (``skill_eval_tab.py``)."""
 
     served = True
+    judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}
     #: The views a capture looks at, each its node and its id there.
     looks: list = []
+    #: What the last attempt left for the checks to read (:meth:`_state`).
+    left: dict | None = None
 
     def __init__(self, endpoint: skill_evals.Endpoint, results: Path, *, page: str, blind: bool = False):
         from utk_curio.tools import skill_eval_tab
 
         self.blind = blind
         super().__init__(endpoint, results, stop_early=True)
+        providers.probe_pictures = _asked_again(providers.probe_pictures)
         self.tab = skill_eval_tab.Tab(page, skill_eval_tab.serve(self.app))
 
     def _settings(self) -> type:
@@ -1270,7 +1296,10 @@ class VisualWorker(Worker):
         })
 
     def close(self) -> None:
-        self.tab.close(browser=True)
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        with contextlib.suppress(Fault):  # one that does not close is ended
+            self.tab.close(browser=True)
 
     # Each request, and each read of its own, has a database session of its
     # own, as those of the tab have beside it.
@@ -1457,21 +1486,29 @@ class VisualWorker(Worker):
         return status, body
 
     def _attempt(self, task: skill_evals.Task, message: str, folder: Path, record: dict):
-        """One attempt, its tab closed whatever happened. One the test itself
-        failed says so (``fault``), and keeps how the tab looked."""
+        """One attempt: what it left is read while it can still be tried again,
+        and its tab is closed whatever happened. One the test itself failed
+        says so (``fault``), and keeps how the tab looked."""
+        from utk_curio.tools.skill_eval_tab import Fault
+
         for key in ("fault", "tabSaid"):
             record.pop(key, None)
         try:
             ended = super()._attempt(task, message, folder, record)
             if self.seams.no_picture and "fault" not in record:
                 record["fault"] = f"the agent looked at a view, and the tab sent {self.seams.no_picture}"
+            self.left = self._read_what_it_left(task, ended[2], record)
             if "fault" in record:
                 record["error"] = FAULT + record["fault"]
                 record["tabSaid"] = self.tab.picture(folder / "outputs" / "tab.png")
             return ended
         finally:
-            # After a fault the next tab opens in a new browser.
-            self.tab.close(browser="fault" in record)
+            try:
+                # After a fault the next tab opens in a new browser.
+                self.tab.close(browser="fault" in record)
+            except Fault as fault:
+                if "error" not in record:
+                    record.update(fault=str(fault), error=f"{FAULT}{fault}")
 
     def _tried_again(self, status: int | None, record: dict, failed: list) -> float | None:
         """A fault of the test is tried once more, at once."""
@@ -1485,36 +1522,48 @@ class VisualWorker(Worker):
 
     # --- what the checks read -----------------------------------------------------------
 
-    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
+    def _read_what_it_left(self, task: skill_evals.Task, project_id: str | None, record: dict) -> dict | None:
+        """What an attempt left (:meth:`_state`), or None when that cannot be
+        read. Then nothing can judge the attempt, which is the test's fault,
+        unless it ended as an error already."""
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        if project_id is None:
+            return None
+        try:
+            with self._as_the_account() as account:
+                return self._state(task, project_id, account)
+        except Exception as exc:  # noqa: BLE001 - whatever it is, the attempt cannot be judged
+            if "error" not in record:
+                record.setdefault("fault", str(exc) if isinstance(exc, Fault) else (
+                    f"what the run left could not be read: {type(exc).__name__}: {exc}"))
+            return None
+
+    def _files(self) -> list:
+        """The file each picture a model call carried is kept in, in the order they were sent."""
+        return [f"pictures/{number:02d}.{'png' if picture.media_type == pictures.MEDIA_TYPE else 'jpg'}"
+                for number, picture in enumerate(self.seams.pictures, start=1)]
+
+    def _keep_evidence(self, folder: Path) -> None:
         """Keep, for the checks and for people and shown to no grader, each
         picture a model call carried, every tool call with its arguments and
         what the dataflow and the chat held at the end (``checks.py``)."""
-        outputs, files = folder / "outputs", []
-        for number, picture in enumerate(self.seams.pictures, start=1):
-            files.append(f"pictures/{number:02d}.{'png' if picture.media_type == pictures.MEDIA_TYPE else 'jpg'}")
-            (outputs / files[-1]).parent.mkdir(parents=True, exist_ok=True)
-            (outputs / files[-1]).write_bytes(picture.data)
+        outputs = folder / "outputs"
+        for file, picture in zip(self._files(), self.seams.pictures):
+            (outputs / file).parent.mkdir(parents=True, exist_ok=True)
+            (outputs / file).write_bytes(picture.data)
         _write(outputs / "all-calls.json", scrub(self.seams.tool_calls, values=self.secrets))
-        if project_id is None:
-            return
-        try:
-            with self._as_the_account() as account:
-                state = self._state(task, project_id, account, files)
-        except Exception as exc:  # noqa: BLE001 - what the run left cannot be read, so nothing can judge it
-            if "error" not in record:
-                record["fault"] = f"what the run left could not be read: {type(exc).__name__}: {exc}"
-                record["error"] = FAULT + record["fault"]
-            return
-        _write(outputs / "state.json", scrub(state, values=self.secrets))
+        if self.left is not None:
+            _write(outputs / "state.json", scrub(self.left, values=self.secrets))
 
-    def _state(self, task: skill_evals.Task, project_id: str, account, files: list) -> dict:
+    def _state(self, task: skill_evals.Task, project_id: str, account) -> dict:
         """The agents' selections in the dataflow as it is now, by node and
-        view; the pictures the chat holds, each with its file among *files*
-        when a model call carried it; and, for a case that names a network,
-        what a new check of it finds."""
+        view; the pictures the chat holds, each with its file when a model
+        call carried it; and, for a case that names a network, what a new
+        check of it finds."""
         from utk_curio.backend.app.collaboration import dataflow_docs, shared_selections
 
-        spec, selections = dataflow_docs.read(self.user_key, project_id), {}
+        spec, selections, files = dataflow_docs.read(self.user_key, project_id), {}, self._files()
         for node in spec["dataflow"]["nodes"]:
             held = shared_selections.entries(node.get("metadata"))
             if held:
@@ -1554,10 +1603,11 @@ class VisualWorker(Worker):
 
     def _network(self, asked: dict, project_id: str, spec: dict, account) -> dict:
         """What ``network.check`` finds now in the map *asked* names, by its
-        own code, and the ids of the lines that map draws; or why it cannot
-        say (``refused``)."""
+        own code, and the ids of the lines that map draws. Raises ``Fault``
+        when it is refused."""
         from utk_curio.backend.app.agents.application import networks
         from utk_curio.backend.app.projects.output_reads import MatchRefused
+        from utk_curio.tools.skill_eval_tab import Fault
 
         params = {"nodeId": asked["node"], **{key: value for key, value in asked.items() if key != "node"}}
         loop_ctx = {"asker": account}
@@ -1576,7 +1626,7 @@ class VisualWorker(Worker):
                 {"match": {"field": answer["key"],
                            "top": {"column": answer["key"], "n": NETWORK_LINES, "order": "smallest"}}})
         except (networks.Refused, MatchRefused) as refused:
-            return {"refused": str(refused)}
+            raise Fault(f"the network could not be checked again: {refused}") from refused
         return {"layer": answer["layer"], "key": answer["key"], "tolerance": answer["tolerance"],
                 "problems": listed, "lines": lines["values"]}
 

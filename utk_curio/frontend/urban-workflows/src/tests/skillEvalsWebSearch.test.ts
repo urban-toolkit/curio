@@ -240,6 +240,14 @@ describe("The skill evaluations' web search", () => {
         for (const [, name] of visual.matchAll(/^ {6}- \*(\w+)$/gm)) expect(jobLines("evaluate")).toContain(`      - &${name}`);
     });
 
+    test("each step of the visual set's job that starts the tool keeps its files in the runner's temporary folder", () => {
+        const starts = /python (utk_curio\/tools\/skill_eval_tab\.py|scripts\/ci_skill_evals\.py run)/;
+        const folders = steps("visual").filter((step) => starts.test(step)).map((step) => stepEnv(step, "TMPDIR"));
+        expect(folders).toEqual(["${{ runner.temp }}", "${{ runner.temp }}"]);
+        // The first job's run in a container, and go with it.
+        expect(jobLines("evaluate").join("\n")).not.toContain("TMPDIR");
+    });
+
     test("a run's scope picks one of the two jobs, whose artifacts and pages have names of their own", () => {
         const gates = ["evaluate", "visual"].map((name) => jobLines(name).find((line) => /^ {4}if: /.test(line))?.trim());
         const scopes = `contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope)`;
