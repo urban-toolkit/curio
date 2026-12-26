@@ -145,8 +145,8 @@ def write_parquet() -> None:
     the index follow from the files committed."""
     import pyarrow as pa
     import pyarrow.parquet as pq
+    import shapely
     from pyproj import CRS, Transformer
-    from shapely.ops import transform
 
     folder = ROOT / "files"
     folder.mkdir(parents=True, exist_ok=True)
@@ -173,7 +173,7 @@ def write_parquet() -> None:
         **{**options, "write_statistics": ["id"]})
 
     to_mercator = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True).transform
-    geoms = [transform(to_mercator, _square(x, y)) for x, y in PROJECTED]
+    geoms = [shapely.transform(_square(x, y), to_mercator, interleaved=False) for x, y in PROJECTED]
     pq.write_table(pa.table({
         "id": [f"q{i:02d}" for i in range(len(geoms))],
         "geometry": pa.array([g.wkb for g in geoms], pa.binary()),

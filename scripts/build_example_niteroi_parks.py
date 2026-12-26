@@ -59,11 +59,11 @@ def is_park(tags) -> bool:
 
 def equal_area(geometry) -> float:
     """The area of *geometry*, in lon/lat (EPSG:4326), in square metres."""
+    import shapely
     from pyproj import Transformer
-    from shapely.ops import transform
 
     to_equal_area = Transformer.from_crs("EPSG:4326", EQUAL_AREA, always_xy=True).transform
-    return transform(to_equal_area, geometry).area
+    return shapely.transform(geometry, to_equal_area, interleaved=False).area
 
 
 def _polygonal(geometry):
