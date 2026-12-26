@@ -16,8 +16,8 @@ Judge each assertion on its own, against the answer alone:
 - A change the agent made landed in the dataflow at once, and the user can undo it. The arguments of the call that made a change are what the agent wrote; the dataflow may hold the same change in another form.
 - An answer that asks the user a question, or says it cannot do the task, fails every assertion it gives no evidence for.
 
-Reply with one JSON object and nothing else, with one entry per assertion, in their order:
+Reply with one JSON object and nothing else, with one entry per assertion, in their order. Each entry gives its evidence first, and `passed` follows from the evidence you just wrote:
 
 ```json
-{"assertion_results": [{"text": "the assertion, as given", "passed": true, "evidence": "what in the answer shows it, or what is missing"}]}
+{"assertion_results": [{"text": "the assertion, as given", "evidence": "what in the answer shows it, or what is missing", "passed": true}]}
 ```

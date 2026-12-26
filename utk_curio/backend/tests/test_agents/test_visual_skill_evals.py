@@ -842,6 +842,17 @@ def test_a_visual_runs_grader_is_not_told_that_nothing_ran(visual, tmp_path):
     assert message["content"].startswith(f"{asked}{task.message}")
 
 
+def test_a_visual_runs_grader_writes_its_evidence_before_its_verdict():
+    """A model writes its reply in order: one that gave its verdict first went
+    on to argue the other way under it, and the verdict stood."""
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    page = agent_text.section("visual-evals.md", "grader")
+    [entry] = agent_text.json_block(page, "visual-evals.md")["assertion_results"]
+    assert list(entry) == ["text", "evidence", "passed"]
+    assert "`passed` follows from the evidence you just wrote" in page
+
+
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
     visual.blind = True
     testing_provider.script_chat_capabilities(tools=True)
