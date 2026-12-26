@@ -93,6 +93,16 @@ runs, so no sandbox either.
   it and whether its server refused the room, so how long a model thinks can
   be read call by call.
 
+**The visual set** (``evals/visual.json``) is asked by a :class:`VisualWorker`,
+whose dataflow has run and is open in a Chrome tab when its question is asked.
+Beside this backend it has a sandbox, which the runner starts, a database in a
+file, its backend served on a port and a browser (``skill_eval_tab.py``). The
+question goes through the same route, seams and grader. What went wrong
+with the test itself, a node that failed, a view that did not draw or a tab
+that sent no picture, is a fault: the run is tried once more in a new browser,
+then ends as an error that says so (``fault``), and is never graded. None of
+this is started or imported for the text set.
+
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line. A failed model call's
 words lose every other host they name (``skill_evals.without_hosts``) where
@@ -118,18 +128,18 @@ if str(REPO_ROOT) not in sys.path:
 
 from utk_curio.backend import config as backend_config  # noqa: E402
 from utk_curio.backend.app import create_app  # noqa: E402
-from utk_curio.backend.app.agents.application import attachments, skill_runs, tool_rounds  # noqa: E402
+from utk_curio.backend.app.agents.application import attachments, skill_runs, tool_rounds, view_pictures  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import prompts, titles  # noqa: E402
-from utk_curio.backend.app.agents.domain import agent_text, tool_names  # noqa: E402
+from utk_curio.backend.app.agents.domain import agent_text, pictures, tool_names  # noqa: E402
 from utk_curio.backend.app.agents.domain import skills as skill_format  # noqa: E402
 from utk_curio.backend.app.agents.evaluation import run_context, skill_evals  # noqa: E402
 from utk_curio.backend.app.agents.evaluation.report import scrub  # noqa: E402
 from utk_curio.backend.app.agents.infrastructure import provider_config, providers  # noqa: E402
 from utk_curio.backend.extensions import db  # noqa: E402
-from utk_curio.common import llm_endpoint  # noqa: E402
+from utk_curio.common import env_flags, llm_endpoint  # noqa: E402
 
 #: The base entry's page that holds the grader's words, its two sections, and
 #: the one that tells the report card a reply ends with.
@@ -162,8 +172,23 @@ OPENAI_COMPATIBLE = "openai_compatible"
 EVAL_ENDPOINT_NAME = "Evaluation endpoint"
 #: Loggers that print each request's URL at their INFO level, and the
 #: connection libraries below httpx2 and httpx. Gemini's SDK (google-genai)
-#: sends through httpx2, and its own loggers print no URL.
-_URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic", "urllib3")
+#: sends through httpx2, and its own loggers print no URL. Werkzeug's prints
+#: each request a visual worker's backend is served.
+_URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic", "urllib3", "werkzeug")
+#: What ``view.picture`` answers when the tab that should have drawn the view
+#: did not: in a visual run, the test's fault and not its agent's.
+_NO_PICTURE = ("view-picture.no-tab", "view-picture.no-tab-read-instead", "view-picture.no-answer",
+               "view-picture.not-drawn", "view-picture.draw-failed")
+#: How the error of a run the test itself failed starts.
+FAULT = "a fault of the test, not of the model: "
+#: How long a visual run's dataflow may run, and how often it is asked how far
+#: it is, in seconds.
+DATAFLOW_S, POLL_S = 600, 0.5
+#: How often an open dataflow is read, until two reads agree, and at most how many times.
+SETTLE_S, SETTLES = 1.0, 30
+#: The most lines of a network whose ids are kept, as many as a check takes
+#: (``sandbox/reads/networks.py``).
+NETWORK_LINES = 10_000
 
 
 class _Config:
@@ -251,6 +276,16 @@ class _Seams:
         #: None once one answered: a run that failed is tried again only when
         #: its model's server failed it so (:func:`_transient`).
         self.failed: BaseException | None = None
+        #: The pictures the run's model calls carried, each once, in the order they were sent.
+        self.pictures: list = []
+        #: The pictures the chat holds: each one's card, the picture, and
+        #: what the call that added it asked for.
+        self.drawn: list[tuple] = []
+        #: What ``view.picture`` answered when the tab drew it nothing, or None.
+        self.no_picture: str | None = None
+        #: The turns a model that is none answers with (:class:`VisualWorker`'s
+        #: captures), or None for a run the endpoint answers.
+        self.script: list | None = None
 
     def texts(self, *, chat: bool | None = None) -> list[str]:
         """The system turns sent: the chat's, the others', or all of them."""
@@ -260,6 +295,18 @@ class _Seams:
         """Note one tool call of the run: its tool, its status and the
         arguments it gave, as the model gave them."""
         self.tool_calls.append({"tool": tool, "status": status, "arguments": arguments})
+
+    def looked(self, tool, text, arguments, cards, loop_ctx) -> None:
+        """Note what a call of a tool saw: the picture of each of *cards*, the
+        parts it added to the chat, and, for a look a tab should have
+        answered, what it said when the tab drew it nothing."""
+        for card in cards:
+            if card.get("type") == "picture":
+                self.drawn.append((card, loop_ctx[view_pictures._SEEN][1], arguments or {}))
+        if tool == view_pictures.TOOL and self.no_picture is None:
+            starts = tuple(agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
+            if str(text).startswith(starts):
+                self.no_picture = str(text).partition("\n")[0]
 
     def delegated(self, capability, inputs) -> dict:
         """Note one delegation of the run as it starts, among its tool calls,
@@ -343,8 +390,11 @@ class _Seams:
             # The run's own call, or a delegate's (a delegation runs now).
             own = seams.delegating is None
             try:
-                turn = chat_turn(config, messages, max_output_tokens, usage, tools=tools, tool_choice=tool_choice,
-                                 reply_schema=reply_schema, thinking_tokens=thinking_tokens)
+                if seams.script is not None:
+                    turn = seams.script.pop(0) if seams.script else providers.ChatTurn("Done.")
+                else:
+                    turn = chat_turn(config, messages, max_output_tokens, usage, tools=tools, tool_choice=tool_choice,
+                                     reply_schema=reply_schema, thinking_tokens=thinking_tokens)
             except BaseException as exc:
                 if own:
                     seams.failed = exc
@@ -365,6 +415,7 @@ class _Seams:
                     if message.get("role") == "system":
                         text = str(message.get("content") or "")
                         seams.systems.append((_CATALOG_MARK in text, text))
+                    seams.pictures += [seen for seen in message.get("pictures") or () if seen not in seams.pictures]
             return turn
 
         def _redacted_text(text, config):
@@ -377,12 +428,14 @@ class _Seams:
             # copied first, as a check may change what it reads. Whether the
             # turn made the call already (made_again) is passed on as it came.
             arguments = copy.deepcopy(req.get("params"))
+            cards = len(minted)
             seams.requests += 1
             try:
                 status, text = execute(user_key, project_id, loop_ctx, req, tool_calls, minted, made_again=made_again)
             finally:
                 seams.requests -= 1
             seams.called(req.get("tool"), status, arguments)
+            seams.looked(req.get("tool"), text, arguments, minted[cards:], loop_ctx)
             return status, text
 
         def _mint_plan(user_key, project_id, loop_ctx, plan):
@@ -705,6 +758,10 @@ class Worker:
 
     #: How many evaluation accounts this worker has signed in to.
     accounts = 0
+    #: Whether its backend is served, to a tab beside its own runs.
+    served = False
+    #: What a run's context says beside its dataflow (``run_context.compose``).
+    beside: dict = {}
 
     @property
     def grader(self) -> str:
@@ -720,11 +777,13 @@ class Worker:
         self.results = results
         self.stop_early = stop_early
         self.folders = {folder.name: folder for folder in skill_evals.skill_folders()}
-        # Writes in this thread, at once, as the unit tests' app makes them.
-        dataflow_docs.BACKGROUND = False
-        self.app = create_app(_Config)
-        # No run here keeps outputs and no sandbox runs, so the kept outputs'
-        # sweep the backend schedules a minute after it starts is called off.
+        if not self.served:
+            # Writes in this thread, at once, as the unit tests' app makes them.
+            dataflow_docs.BACKGROUND = False
+        self.app = create_app(self._settings())
+        # No text run keeps outputs or has a sandbox, and a visual run's are
+        # all new, so the kept outputs' sweep the backend schedules a minute
+        # after it starts is called off.
         from utk_curio.backend.app.runs import kept
 
         if kept._prune_timer is not None:
@@ -742,6 +801,13 @@ class Worker:
         ),)
         self.seams = _Seams()
         self.seams.install()
+
+    def _settings(self) -> type:
+        """The settings its app is made with."""
+        return _Config
+
+    def close(self) -> None:
+        """End what the worker started beside its backend: nothing, in the text set."""
 
     # --- one run ----------------------------------------------------------------------
 
@@ -844,14 +910,14 @@ class Worker:
             raise RuntimeError(f"{context.agent} could not be attached ({status}): {body.get('error')}")
         return body
 
-    @staticmethod
-    def _request(message: str, attachment: dict, spec: dict) -> dict:
+    def _request(self, message: str, attachment: dict, spec: dict) -> dict:
         """What a browser sends to run *message* on *attachment*: the message,
         and beside it the context its chat composes of the canvas, when the
         agent's reads compose any (``agentsApi.runAttachment``)."""
         flow = spec.get("dataflow") if isinstance(spec.get("dataflow"), dict) else {}
         context = run_context.compose(attachment.get("reads") or [], attachment.get("target"), spec,
-                                      name=str(flow.get("name") or ""), goal=str(flow.get("task") or ""))
+                                      name=str(flow.get("name") or ""), goal=str(flow.get("task") or ""),
+                                      **self.beside)
         return {"message": message, "context": context} if context else {"message": message}
 
     def _text_of(self, name: str) -> str | None:
@@ -904,6 +970,14 @@ class Worker:
             return how, f"the run loaded {name}"
         return None, None
 
+    def _before(self, task: skill_evals.Task, project_id: str, record: dict) -> dict:
+        """The run's dataflow as its question finds it."""
+        return self._spec(project_id)
+
+    def _ask(self, url: str, request: dict) -> tuple[int, dict]:
+        """Ask *request* of the run's agent and wait for its turn to end."""
+        return self._json("POST", url, request)
+
     def _attempt(self, task: skill_evals.Task, message: str, folder: Path, record: dict):
         """One attempt at *task*'s run, on a dataflow and an attachment of its
         own; returns ``(the run's status or None, its reply, project id, the
@@ -918,12 +992,12 @@ class Worker:
             project_id = self._project(task.context)
             attachment = self._attach(project_id, task.context)
             attachment_id = attachment["attachmentId"]
-            before = self._spec(project_id)
+            before = self._before(task, project_id, record)
             url = f"/api/agents/projects/{project_id}/attachments/{attachment_id}/run"
             request = self._request(message, attachment, before)
             record["contextChars"] = len(request.get("context") or "")
             try:
-                status, body = self._json("POST", url, request)
+                status, body = self._ask(url, request)
                 record["stoppedEarly"] = False
                 if status >= 400:
                     record["error"] = f"the run answered {status}: {body.get('error') or body}"
@@ -937,6 +1011,16 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - a run that cannot start is an error, not a crash
             record["error"] = f"{type(exc).__name__}: {exc}"
         return status, body, project_id, before
+
+    def _tried_again(self, status: int | None, record: dict, failed: list) -> float | None:
+        """How long to wait before a run that ended so, after the tries that
+        *failed*, is tried again; None for one that stays as it ended."""
+        if len(failed) < len(RETRY_WAITS_S) and _transient(status, record.get("error"), self.seams.failed):
+            return RETRY_WAITS_S[len(failed)]
+        return None
+
+    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
+        """Keep what the checks of a visual run read; a text run keeps no more than its outputs."""
 
     def run(self, task: skill_evals.Task, *, hand: bool = False) -> dict:
         """Run *task* and write its files; returns its record. A run the model's
@@ -962,10 +1046,11 @@ class Worker:
             self._sign_in()
             attempt_started = time.monotonic()
             status, body, project_id, before = self._attempt(task, message, folder, record)
-            if not _transient(status, record.get("error"), self.seams.failed) or len(failed) >= len(RETRY_WAITS_S):
+            wait = self._tried_again(status, record, failed)
+            if wait is None:
                 break
             failed.append(record["error"])
-            time.sleep(RETRY_WAITS_S[len(failed) - 1])
+            time.sleep(wait)
         record["attempts"] = len(failed) + 1
         if failed:
             record["failedAttempts"] = failed
@@ -995,8 +1080,10 @@ class Worker:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
             self._outputs(folder, body, changes, calls)
+            self._keep_evidence(folder, task, project_id, record)
             _write(folder / "timing.json", timing)
-            if "error" not in record:
+            # A capture asks nothing, so it has no assertion to grade.
+            if "error" not in record and task.assertions:
                 grading = self._grade(task, body, changes, calls)
                 record["grading"] = grading
                 if grading.get("error"):
@@ -1151,6 +1238,343 @@ class Worker:
         return {"error": problem, "grader": {"model": grader,"attempts": GRADER_ATTEMPTS, **spent}}
 
 
+class VisualWorker(Worker):
+    """The worker of the visual set: when a question is asked, its dataflow
+    has run in the sandbox beside this backend, and is open in a Chrome tab
+    signed in as the run's account (``skill_eval_tab.py``)."""
+
+    served = True
+    #: The views each node of the run's dataflow draws (:meth:`_views_of`).
+    views: dict = {}
+    #: The views a capture looks at, each its node and its id there.
+    looks: list = []
+
+    def __init__(self, endpoint: skill_evals.Endpoint, results: Path, *, page: str, blind: bool = False):
+        from utk_curio.tools import skill_eval_tab
+
+        self.blind = blind
+        super().__init__(endpoint, results, stop_early=True)
+        self.tab = skill_eval_tab.Tab(page, skill_eval_tab.serve(self.app))
+
+    def _settings(self) -> type:
+        """A database in a file, opened as a served backend opens its own: in
+        memory every thread shares one connection."""
+        from utk_curio.backend.app.common.user_storage import curio_root
+
+        curio_root().mkdir(parents=True, exist_ok=True)
+        return type("_ServedConfig", (_Config,), {
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{curio_root() / 'evaluation.db'}",
+            "SQLALCHEMY_ENGINE_OPTIONS": backend_config.Config.SQLALCHEMY_ENGINE_OPTIONS,
+        })
+
+    def close(self) -> None:
+        self.tab.close(browser=True)
+
+    # Each request, and each read of its own, has a database session of its
+    # own, as those of the tab have beside it.
+
+    def _sign_in(self) -> None:
+        with self.app.app_context():
+            super()._sign_in()
+
+    def _json(self, method: str, path: str, payload=None) -> tuple[int, dict]:
+        with self.app.app_context():
+            return super()._json(method, path, payload)
+
+    # --- what the model can see ---------------------------------------------------------
+
+    def _carry_endpoint(self, before: str) -> None:
+        """What the text set carries, and whether the model takes pictures,
+        which each account asks it once (``chat_capabilities.picture_capability``)."""
+        from utk_curio.backend.app.agents.repositories import model_catalog
+
+        super()._carry_endpoint(before)
+        config = provider_config.deployment_config(before)
+        if config is None:
+            return
+        found = model_catalog.remembered_picture_capability(before, config.api_type, config.base_url, config.model)
+        if found is not None:
+            model_catalog.remember_picture_capability(
+                self.user_key, config.api_type, config.base_url, config.model, found)
+
+    def _ready_pictures(self, task: skill_evals.Task, record: dict) -> None:
+        """Say on *record* whether the model takes pictures, asked before the
+        run's own question. A blind run treats it as one that takes none, and
+        a capture, which no model answers, asks nothing. A model that cannot
+        be asked says nothing of pictures, so its run ends as an error."""
+        from utk_curio.backend.app.agents.infrastructure import chat_capabilities
+        from utk_curio.backend.app.agents.repositories import model_catalog
+
+        config = provider_config.resolve_llm(self.user_key)
+        whose = (self.user_key, config.api_type, config.base_url, config.model)
+        if task.kind == skill_evals.CAPTURE:
+            model_catalog.remember_chat_capabilities(*whose, {"tools": True, "reason": "a capture asks no model"})
+        if self.blind or task.kind == skill_evals.CAPTURE:
+            model_catalog.remember_picture_capability(
+                *whose, {"pictures": not self.blind, "reason": "a blind run" if self.blind else "a capture"})
+            if self.blind:
+                record["blind"] = True
+            return
+        for wait in (0, *RETRY_WAITS_S):
+            time.sleep(wait)
+            found = chat_capabilities.picture_capability(config, self.user_key)
+            if found.source != chat_capabilities.SOURCE_UNKNOWN:
+                record["takesPictures"], record["takesPicturesWhy"] = found.pictures, found.reason
+                return
+        raise RuntimeError(f"the model did not say whether it takes pictures: {found.reason}")
+
+    # --- the dataflow, run and open -----------------------------------------------------
+
+    def _before(self, task: skill_evals.Task, project_id: str, record: dict) -> dict:
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        self.beside, self.views, self.looks = {}, {}, []
+        with self.app.app_context():
+            self._ready_pictures(task, record)
+        try:
+            labels = self._run_dataflow(project_id)
+            spec = self._spec(project_id)
+            with self.app.app_context():
+                self.views = self._views_of(spec)
+            named = {node["id"]: labels.get(node["id"]) or node["id"] for node in spec["dataflow"]["nodes"]}
+            held = self.tab.open(project_id, self.headers["Authorization"].split()[1], named, self.views)
+            spec = self._settled(project_id)
+            if task.kind == skill_evals.CAPTURE:
+                self.looks = [(node, view) for node, drawn in self.views.items() for view in drawn]
+                record["looks"] = [{"node": node, "name": named[node], "view": view} for node, view in self.looks]
+                if not self.looks:
+                    raise Fault("the dataflow draws no view")
+        except Fault as fault:
+            record["fault"] = str(fault)
+            raise
+        stored = self._stored(project_id, spec)
+        self.beside = {"selected": task.selected, "live": {
+            node: {"input": shown["input"], "output": shown["output"], "stored": stored.get(node)}
+            for node, shown in held.items()}}
+        return spec
+
+    def _run_dataflow(self, project_id: str) -> dict:
+        """Run the dataflow on the server and wait for its end: each node's
+        label, by its id. Raises ``Fault`` unless every node finished."""
+        from utk_curio.cli import examples
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        until = time.monotonic() + DATAFLOW_S
+        status, run = self._json("POST", f"/api/projects/{project_id}/runs", {})
+        while status < 400:
+            status, run = self._json("GET", f"/api/runs/{run['id']}")
+            if run.get("status") not in examples.GOING:
+                break
+            if time.monotonic() > until:
+                raise Fault(f"the dataflow still ran after {DATAFLOW_S} s")
+            time.sleep(POLL_S)
+        if status >= 400:
+            raise Fault(f"the dataflow did not run ({status}): {run.get('error')}")
+        wrong = examples.problems(run) + [f"{step['label']}: only a browser runs it, or what it reads"
+                                          for step in run["steps"] if step["status"] in examples.LEFT]
+        if wrong:
+            raise Fault("the dataflow did not finish: " + "; ".join(wrong))
+        return {step["nodeId"]: step["label"] for step in run["steps"]}
+
+    def _views_of(self, spec: dict) -> dict:
+        """The views each node of *spec* draws, by its id: those of an Autark
+        node of several by their own ids, its maps before its plots, and None
+        for the one view of any other. A node that draws none is left out."""
+        from utk_curio.backend.app.agents.application import networks
+        from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+        from utk_curio.backend.app.projects import dashboard_payload
+        from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+        packages, workflow, found = TemplateGrammars.for_account(self.user_key), parse_workflow_dict(spec), {}
+        for node in workflow.nodes:
+            if packages.node(node.raw_type).view is None:
+                continue
+            saved, drawn = {"type": node.raw_type, "content": node.content}, [None]
+            if (dashboard_payload._is_autark_node(saved, packages)
+                    and not dashboard_payload.draws_a_starter(saved, packages)):
+                # One whose document does not read is waited for, so its tab says why it draws nothing.
+                views = networks.document_views(workflow, node)
+                drawn = [None] if views is None else [view.id for view in views]
+            if drawn:
+                found[node.id] = drawn if len(drawn) > 1 else [None]
+        return found
+
+    def _settled(self, project_id: str) -> dict:
+        """The dataflow once two reads of it agree: a run records outputs in
+        it, and a tab may write to it as it opens."""
+        from utk_curio.tools.skill_eval_tab import Fault
+
+        spec = self._spec(project_id)
+        for _ in range(SETTLES):
+            time.sleep(SETTLE_S)
+            last, spec = spec, self._spec(project_id)
+            if spec == last:
+                return spec
+        raise Fault("the dataflow went on changing in its tab")
+
+    def _account(self):
+        """The run's evaluation account, for a read of its own."""
+        from utk_curio.backend.app.users.models import User
+
+        return db.session.get(User, int(self.user_key))
+
+    def _stored(self, project_id: str, spec: dict) -> dict:
+        """The stored output each node of *spec* shows, by its id: a chart's
+        or a map's is what it is given."""
+        from utk_curio.backend.app.projects import output_reads
+        from utk_curio.backend.app.runs.reopen import shown_outputs
+
+        with self.app.app_context():
+            to = output_reads.shown_to(self._account(), self.user_key, project_id)
+            outputs, _roles = shown_outputs(to.owner, self.user_key, to.planned, spec, to.saved, **to.terms)
+        return outputs
+
+    # --- the question -------------------------------------------------------------------
+
+    def _ask(self, url: str, request: dict) -> tuple[int, dict]:
+        """The run's question, or a capture's looks at every view, at most as
+        many in a turn as a turn sees."""
+        if not self.looks:
+            return super()._ask(url, request)
+        status, body = 0, {}
+        for at in range(0, len(self.looks), pictures.MAX_PER_TURN):
+            self.seams.script = [
+                providers.ChatTurn("", tool_calls=(providers.ToolCall(
+                    f"look-{number}", tool_names.wire_name(pictures.TOOL),
+                    {"nodeId": node, **({"view": view} if view else {})}),))
+                for number, (node, view) in enumerate(self.looks[at:at + pictures.MAX_PER_TURN], start=at)
+            ]
+            status, body = super()._ask(url, request)
+            if status >= 400:
+                break
+        return status, body
+
+    def _attempt(self, task: skill_evals.Task, message: str, folder: Path, record: dict):
+        """One attempt, its tab closed whatever happened. One the test itself
+        failed says so (``fault``), and keeps how the tab looked."""
+        for key in ("fault", "tabSaid"):
+            record.pop(key, None)
+        try:
+            ended = super()._attempt(task, message, folder, record)
+            if self.seams.no_picture and "fault" not in record:
+                record["fault"] = f"the agent looked at a view, and the tab sent {self.seams.no_picture}"
+            if "fault" in record:
+                record["error"] = FAULT + record["fault"]
+                record["tabSaid"] = self.tab.picture(folder / "outputs" / "tab.png")
+            return ended
+        finally:
+            # After a fault the next tab opens in a new browser.
+            self.tab.close(browser="fault" in record)
+
+    def _tried_again(self, status: int | None, record: dict, failed: list) -> float | None:
+        """A fault of the test is tried once more, at once."""
+        faults = [error for error in failed if error.startswith(FAULT)]
+        if "fault" in record:
+            return None if faults else 0.0
+        return super()._tried_again(status, record, [error for error in failed if error not in faults])
+
+    def _held(self, task: skill_evals.Task, text: str | None) -> tuple[str | None, str | None]:
+        return (None, None) if task.kind == skill_evals.CAPTURE else super()._held(task, text)
+
+    # --- what the checks read -----------------------------------------------------------
+
+    def _keep_evidence(self, folder: Path, task: skill_evals.Task, project_id: str | None, record: dict) -> None:
+        """Keep, for the checks and for people and shown to no grader, each
+        picture a model call carried, every tool call with its arguments and
+        what the dataflow and the chat held at the end (``checks.py``)."""
+        outputs, files = folder / "outputs", []
+        for number, picture in enumerate(self.seams.pictures, start=1):
+            files.append(f"pictures/{number:02d}.{'png' if picture.media_type == pictures.MEDIA_TYPE else 'jpg'}")
+            (outputs / files[-1]).parent.mkdir(parents=True, exist_ok=True)
+            (outputs / files[-1]).write_bytes(picture.data)
+        _write(outputs / "all-calls.json", scrub(self.seams.tool_calls, values=self.secrets))
+        if project_id is None:
+            return
+        try:
+            with self.app.app_context():
+                state = self._state(task, project_id, files)
+        except Exception as exc:  # noqa: BLE001 - what the run left cannot be read, so nothing can judge it
+            if "error" not in record:
+                record["fault"] = f"what the run left could not be read: {type(exc).__name__}: {exc}"
+                record["error"] = FAULT + record["fault"]
+            return
+        _write(outputs / "state.json", scrub(state, values=self.secrets))
+
+    def _state(self, task: skill_evals.Task, project_id: str, files: list) -> dict:
+        """The agents' selections in the dataflow as it is now, by node and
+        view; the pictures the chat holds, each with its file among *files*
+        when a model call carried it; and, for a case that names a network,
+        what a new check of it finds."""
+        from utk_curio.backend.app.collaboration import dataflow_docs, shared_selections
+
+        spec, account = dataflow_docs.read(self.user_key, project_id), self._account()
+        selections = {}
+        for node in spec["dataflow"]["nodes"]:
+            held = shared_selections.entries(node.get("metadata"))
+            if held:
+                selections[node["id"]] = {
+                    view: {key: entry[key] for key in ("field", "layer", "values") if key in entry}
+                    for view, entry in held.items()}
+        shown = []
+        for card, picture, asked in self.seams.drawn:
+            node, view = card["nodeId"], card.get("view")
+            if view is None and "tool" not in card:
+                # A look that names no view of an Autark node of several sees its first.
+                view = self.views.get(node, [None])[0]
+            shown.append({
+                "node": node, "view": view, "row": card.get("row"), "column": asked.get("column"), "at": card.get("at"),
+                "title": card.get("title"), "width": card.get("width"), "height": card.get("height"),
+                "file": files[self.seams.pictures.index(picture)] if picture in self.seams.pictures else None,
+                "credit": self._credit(spec, project_id, account, card, asked),
+            })
+        state = {"selections": selections, "pictures": shown}
+        if task.network:
+            state["network"] = self._network(task.network, project_id, spec, account)
+        return state
+
+    def _credit(self, spec: dict, project_id: str, account, card: dict, asked: dict) -> str | None:
+        """Who made the photo of *card*, as the row that names it says (``creator``)."""
+        from utk_curio.backend.app.agents.application import node_outputs, output_rows
+
+        if card.get("row") is None:
+            return None
+        found = node_outputs.to_read(spec, card["nodeId"], user_key=self.user_key, project_id=project_id,
+                                     reader=account)
+        part = int(asked.get("part") or 0)
+        source = output_rows.Source(found.reads[part], found.reader, found.dataflow,
+                                    part if len(found.reads) > 1 else None)
+        creator = (output_rows.row_at(source, card["row"]).get("cells") or {}).get("creator")
+        return creator if isinstance(creator, str) and creator.strip() else None
+
+    def _network(self, asked: dict, project_id: str, spec: dict, account) -> dict:
+        """What ``network.check`` finds now in the map *asked* names, by its
+        own code, and the ids of the lines that map draws; or why it cannot
+        say (``refused``)."""
+        from utk_curio.backend.app.agents.application import networks
+        from utk_curio.backend.app.projects.output_reads import MatchRefused
+
+        params = {"nodeId": asked["node"], **{key: value for key, value in asked.items() if key != "node"}}
+        loop_ctx = {"asker": account}
+        try:
+            named = networks.named_by(self.user_key, project_id, loop_ctx, spec, params)
+            found, listed, first = None, [], 1
+            while first:
+                found = networks.find(self.user_key, project_id, loop_ctx, spec, named,
+                                      {"check": {**networks.lines_asked(params), "from": first}})
+                listed += map(networks.networks.listed, found.answer["problems"])
+                first = found.answer["next"]
+            answer = found.answer
+            table = named.drawn.table_of(answer["layer"], answer.get("workspace"))
+            lines = networks.ask(
+                named.workflow, found.who, named.drawn, found.feed, table and [table], found.results.held,
+                {"match": {"field": answer["key"],
+                           "top": {"column": answer["key"], "n": NETWORK_LINES, "order": "smallest"}}})
+        except (networks.Refused, MatchRefused) as refused:
+            return {"refused": str(refused)}
+        return {"layer": answer["layer"], "key": answer["key"], "tolerance": answer["tolerance"],
+                "problems": listed, "lines": lines["values"]}
+
+
 def _protocol() -> "object":
     """This process's stdout for the protocol alone: anything else printed
     goes to stderr."""
@@ -1171,21 +1595,28 @@ def main(argv: list | None = None) -> int:
     results = Path(os.environ["CURIO_EVAL_RESULTS"])
     stop_early = os.environ.get("CURIO_EVAL_FULL_TRIGGER_RUNS") != "1"
     hand = os.environ.get("CURIO_EVAL_HAND") == "1"
-    worker = Worker(endpoint, results, stop_early=stop_early)
-    protocol.write(json.dumps({"ready": True}) + "\n")
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        message = json.loads(line)
-        if message.get("stop"):
-            break
-        task = skill_evals.Task.from_dict(message["task"])
-        try:
-            record = worker.run(task, hand=hand)
-        except Exception as exc:  # noqa: BLE001 - the worker goes on to the next run
-            record = {"error": f"{type(exc).__name__}: {exc}"}
-        protocol.write(json.dumps({"done": task.path, "error": bool(record.get("error")),
-                                   "seconds": record.get("seconds")}) + "\n")
+    if os.environ.get("CURIO_EVAL_SET") == skill_evals.VISUAL:
+        worker = VisualWorker(endpoint, results, page=os.environ["CURIO_EVAL_PAGE"],
+                              blind=env_flags.flag("CURIO_EVAL_BLIND"))
+    else:
+        worker = Worker(endpoint, results, stop_early=stop_early)
+    try:
+        protocol.write(json.dumps({"ready": True}) + "\n")
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            message = json.loads(line)
+            if message.get("stop"):
+                break
+            task = skill_evals.Task.from_dict(message["task"])
+            try:
+                record = worker.run(task, hand=hand)
+            except Exception as exc:  # noqa: BLE001 - the worker goes on to the next run
+                record = {"error": f"{type(exc).__name__}: {exc}"}
+            protocol.write(json.dumps({"done": task.path, "error": bool(record.get("error")),
+                                       "seconds": record.get("seconds")}) + "\n")
+    finally:
+        worker.close()
     return 0
 
 

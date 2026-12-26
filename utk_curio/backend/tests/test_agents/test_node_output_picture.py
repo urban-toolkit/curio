@@ -236,6 +236,26 @@ def test_a_videos_frame_at_a_time_an_item_of_a_list_and_the_one_file_a_row_names
     assert [(part.get("row"), part.get("at")) for part in _parts(body)] == [(2, 2.5), (0, None), (1, None)]
 
 
+def test_an_evaluation_credits_a_photo_to_whom_its_row_names(client, flow):
+    """The skill evaluations' report shows a photo an agent saw, so the worker
+    of a visual run keeps who made it, as its row's ``creator`` says, when it
+    says so (``skill_eval_worker.VisualWorker``)."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.tools import skill_eval_worker
+
+    worker = skill_eval_worker.VisualWorker.__new__(skill_eval_worker.VisualWorker)
+    worker.user_key = flow.key
+    name = _play(client, flow.token, flow.pid, "heights")
+    flow.sandbox["frames"][name] = _photos("alice").assign(creator=["ana", None, " "])
+    spec = dataflow_docs.read(flow.key, flow.pid)
+
+    def credit(card, **asked):
+        return worker._credit(spec, flow.pid, flow.alice, {"nodeId": "heights", **card}, asked)
+
+    assert [credit({"row": row}, column="photo") for row in range(3)] == ["ana", None, None]
+    assert credit({}) is None, "a raster, or a view, names no row"
+
+
 def test_a_raster_the_node_returned_is_drawn_within_the_canvas_bounds(client, flow, script, seen, monkeypatch):
     """A raster output names no file: the call names no row, and the raster
     is drawn as the canvas reads it, for the account whose run made it,
