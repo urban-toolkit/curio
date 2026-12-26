@@ -22,12 +22,12 @@ separate pieces and nothing else joins them up.
 
 The second makes the scripted provider this Curio's own endpoint
 (``/api/testing/llm-deployment``), which the monitor counts and a key a user
-set for their own is not, under a model name of the test's own, so no other
-test's requests count on it; runs one scripted agent turn on it
-(``utils/scripted_llm.py``); and reads its requests and their times back from
-the route and from the page, opened on the Usage tab by its URL, then its
-line in the Status tab's AI row, with its tokens, requests and failed
-requests over the 7 days the route counts.
+set for their own is not, under a model name of the test's own
+(:data:`SCRIPTED_MODEL`), so no other test's requests count on it; runs one
+scripted agent turn on it (``utils/scripted_llm.py``); and reads its requests
+and their times back from the route and from the page, opened on the Usage tab
+by its URL, then its line in the Status tab's AI row, with its tokens, requests
+and failed requests over the 7 days the route counts.
 
 The third runs two Python nodes through the backend as Play does
 (``/processPythonCode``), one that fails, and reads them in the Usage tab's
@@ -349,7 +349,8 @@ def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, p
     page.get_by_role("heading", name="Recent errors").wait_for(timeout=30000)
 
     # 10. A browser error travels: window handler -> public POST -> ring buffer
-    #    -> render. The marker makes it unambiguous which entry is ours.
+    #    -> render. The marker makes it unambiguous which entry is ours, on a
+    #    stack whose log still holds an earlier run's too.
     #
     # LAST on purpose, and nothing may click after it. This harness serves the
     # frontend through webpack-dev-server, whose client shows a full-page
@@ -358,7 +359,7 @@ def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, p
     # built bundle, so working around it here beats weakening the test: the
     # assertion below reads the DOM rather than clicking, so the overlay
     # cannot affect it.
-    marker = "curio-e2e-marker-9f3a1c"
+    marker = f"curio-e2e-marker-{uuid.uuid4().hex[:6]}"
     page.evaluate(
         """(marker) => {
             window.dispatchEvent(new ErrorEvent('error', {
@@ -374,6 +375,10 @@ def test_monitor_page_shows_stats_errors_and_polls(app_frontend: FrontendPage, p
 #: The agent the turn runs: one that attaches to the canvas, so the dataflow
 #: needs no node.
 RESEARCHER = "agent.curio.researcher@1"
+#: The model the turn runs on, the same in every run of the test: the history
+#: outlives a run, and past eight models the page's chart joins those with the
+#: fewest requests into one line, so a new name each run would not always show.
+SCRIPTED_MODEL = "scripted-monitor-performance"
 #: The windows the route views the requests in.
 WINDOWS = ("24h", "7d", "90d")
 #: A duration as the page writes it (``formatMs``): "850 ms", "1.2 s".
@@ -408,8 +413,7 @@ def test_a_turn_on_curios_own_model_shows_in_llm_performance(app_frontend: Front
     #    configuration of their own runs on it, and the monitor counts its
     #    requests and no other test's. Put back whatever happens, so no later
     #    test of the stack finds the stand-in.
-    suffix = uuid.uuid4().hex[:8]
-    model = f"scripted-{suffix}"
+    suffix, model = uuid.uuid4().hex[:8], SCRIPTED_MODEL
     session = stub_db_user(current_server, username=f"monitor_llm_{suffix}",
                            name="Monitor Performance", project_name="Monitor performance")
     token = session["token"]
