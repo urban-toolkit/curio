@@ -51,6 +51,7 @@ for (( run = 1; run <= runs; run++ )); do
   done
   [[ -z "$addopts" ]] || export PYTEST_ADDOPTS="${addopts//"$token"/$suffix}"
   (( runs == 1 )) || echo "::group::Run $run of $runs"
+  (( run == 1 )) || sleep 65
   if (( run > 1 )) && [[ -n "${CURIO_CI_FRESH_STACK:-}" ]] && ! fresh_stack "$CURIO_CI_FRESH_STACK"; then
     failed+=("$run")
     echo "Run $run of $runs did not start: the stack did not come back."
