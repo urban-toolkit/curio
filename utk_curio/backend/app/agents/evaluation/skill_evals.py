@@ -604,14 +604,16 @@ class Task:
     #: whose lines are checked again after the run (:class:`Case`).
     selected: tuple = ()
     network: Mapping | None = None
+    #: What a capture looks at beside the views: photos, each a node and a row of it.
+    photos: tuple = ()
 
     @property
     def path(self) -> str:
         return f"{self.skill}/{self.key}"
 
     def as_dict(self) -> dict:
-        only_visual = {key: value for key, value in (("selected", list(self.selected)), ("network", self.network))
-                       if value}
+        only_visual = {key: value for key, value in (("selected", list(self.selected)), ("network", self.network),
+                                                     ("photos", list(map(list, self.photos)))) if value}
         return {
             "kind": self.kind, "skill": self.skill, "key": self.key, "condition": self.condition,
             "run": self.run, "message": self.message, "context": self.context.as_dict(),
@@ -626,6 +628,7 @@ class Task:
         values["context"] = Context.from_dict(data["context"])
         values["assertions"] = tuple(data.get("assertions") or ())
         values["selected"] = tuple(data.get("selected") or ())
+        values["photos"] = tuple(map(tuple, data.get("photos") or ()))
         return cls(**values)
 
 
@@ -757,8 +760,9 @@ def looking(evals: Iterable[SkillEvals]) -> tuple[SkillEvals, ...]:
 def captures(evals: Iterable[SkillEvals]) -> list[Task]:
     """A run for each dataflow the test cases of *evals* name, where the
     first of them whose agent sees views runs, which has a picture taken of
-    each of the dataflow's views."""
+    each of the dataflow's views and of each photo their checks ask for."""
     tasks: dict[Path, Task] = {}
+    photos: dict[Path, dict] = {}
     for skill in evals:
         for case in skill.cases:
             flow, agent = case.context.dataflow, builtin.get_builtin_manifest(case.context.agent)
@@ -766,7 +770,9 @@ def captures(evals: Iterable[SkillEvals]) -> list[Task]:
                 tasks[flow] = Task(
                     kind=CAPTURE, skill=skill.name, key=f"capture/{flow.stem}-{case.id}/run-1", condition=WITH_SKILL,
                     run=1, message="Look at every view.", context=case.context, case=case.id)
-    return list(tasks.values())
+            photos.setdefault(flow, {}).update({(check.nodes[0], check.holds["row"]): None for check in case.checks
+                                                if check.kind == case_checks.PICTURE and "row" in check.holds})
+    return [dataclasses.replace(task, photos=tuple(photos[flow])) for flow, task in tasks.items()]
 
 
 # --- Counting -----------------------------------------------------------------------

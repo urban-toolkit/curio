@@ -411,7 +411,8 @@ def test_the_visual_set_s_page_says_who_takes_no_pictures_and_what_a_blind_run_a
     assert "| -65 |" not in summary, "a blind run was compared with one that was sent its pictures"
 
 
-def test_a_capture_s_page_shows_each_view_of_each_dataflow_and_names_those_with_no_picture(tmp_path):
+def _captured(tmp_path, looks: list, seen: list) -> str:
+    """The page of a capture that looked at *looks* in one dataflow, and has a picture of each of *seen*."""
     from PIL import Image
 
     folder = tmp_path / "results" / "no-model" / "skills-20261226-120000"
@@ -419,17 +420,31 @@ def test_a_capture_s_page_shows_each_view_of_each_dataflow_and_names_those_with_
                                  "capture": True, "measures": {"birds": {**SMOKE, "cases": None}}})
     _write(folder / "summary.json", {"skills": [{"skill": "birds", "errors": 0, "benchmark": None}]})
     run = folder / "birds" / "capture" / "nests-1" / "run-1"
-    looks = [{"node": "map", "name": "Nests", "view": "streets"}, {"node": "map", "name": "Nests", "view": "table"}]
     _write(run / "run.json", {"kind": "capture", "skill": "birds", "looks": looks})
     _write(run / "outputs" / "state.json", {"pictures": [
-        {"node": "map", "view": "streets", "title": "Nests", "file": "pictures/01.png"}]})
+        {**one, "title": "Nests", "file": f"pictures/{number:02d}.png"} for number, one in enumerate(seen, start=1)]})
     (run / "outputs" / "pictures").mkdir()
-    Image.new("RGB", (900, 300), "navy").save(run / "outputs" / "pictures" / "01.png")
+    for number in range(1, len(seen) + 1):
+        Image.new("RGB", (900, 300), "navy").save(run / "outputs" / "pictures" / f"{number:02d}.png")
     _, problems = report.build(tmp_path, ["no-model"], scope={"measure": "visual-capture", "set": "visual",
                                                               "capture": True}, exits={"no-model": 0})
     page = (tmp_path / report.VISUAL_PAGE).read_text(encoding="utf-8")
     assert problems == [] and "<h3>nests-1, of birds</h3>" in page
+    return page
+
+
+def test_a_capture_s_page_shows_each_view_of_each_dataflow_and_names_those_with_no_picture(tmp_path):
+    looks = [{"node": "map", "name": "Nests", "view": "streets"}, {"node": "map", "name": "Nests", "view": "table"}]
+    page = _captured(tmp_path, looks, [{"node": "map", "view": "streets"}])
     assert page.count("<figure>") == 1 and "No picture of Nests table." in page
+
+
+def test_a_capture_s_page_shows_the_photos_it_looked_at_and_says_so_of_a_dataflow_with_nothing_to_see(tmp_path):
+    looks = [{"node": "cards", "name": "Nests", "row": row} for row in (0, 4)]
+    page = _captured(tmp_path / "photos", looks, [{"node": "cards", "view": None, "row": 4, "credit": "Ana"}])
+    assert page.count("<figure>") == 1 and "Nests, row 4, photo by Ana" in page
+    assert "No picture of Nests row 0." in page and "draws no view" not in page
+    assert "It draws no view" in _captured(tmp_path / "table", [], [])
 
 
 def _as_grader(agree: int, of: int = 20) -> dict:

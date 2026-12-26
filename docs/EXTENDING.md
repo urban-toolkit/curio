@@ -902,7 +902,7 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
     - `visual`: every test case, three runs both ways;
     - `visual-smoke`: every test case, once, with the skill;
     - `visual-blind`: every test case with a `picture` check, once, of a model that is sent no picture. One it still answers right does not test seeing;
-    - `visual-capture`: a picture of every view of each dataflow, with no model and no key.
+    - `visual-capture`: a picture of every view of each dataflow, and of each photo a `picture` check names by its row, with no model and no key.
 
     `auto` measures nothing of a change to `evals/visual.json`, or to a dataflow only it names.
   - **Its other inputs:** `graders`, a JSON list in place of `CURIO_EVAL_GRADER`, and `jobs`, the workers each model runs, a number or a JSON object of a number per model, in place of the repository variable `CURIO_EVAL_JOBS`. With neither, a model runs 4 workers, and 2 of the visual set.

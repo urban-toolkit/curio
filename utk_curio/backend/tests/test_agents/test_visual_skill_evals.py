@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import sys
@@ -800,6 +801,46 @@ def test_a_capture_looks_at_every_view_and_asks_no_model(visual, drawn, tmp_path
     assert record["looks"] == [{"node": CHART, "name": "Sides chart", "view": None}]
     outputs = visual.results / task.path / "outputs"
     assert [path.name for path in (outputs / "pictures").iterdir()] == ["01.png"]
+    assert testing_provider.captured() == []
+
+
+def test_a_capture_looks_at_each_photo_a_check_asks_for_too(visual, drawn, tmp_path, monkeypatch):
+    """A question about a photo is seen in the row that names it, which no view draws."""
+    from PIL import Image
+
+    from utk_curio.backend.app.agents.application import output_pictures
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    def _look(user_key, project_id, loop_ctx, plan, minted):
+        photo, row = io.BytesIO(), plan.asked.row
+        Image.new("RGB", (40, 30), (60 * row, 0, 0)).save(photo, "JPEG")
+        return output_pictures._keep(user_key, project_id, loop_ctx, plan, photo.getvalue(), f"row {row}",
+                                     ("the photo", "now"), minted, row=row)
+
+    monkeypatch.setattr(output_pictures, "_look", _look)
+    monkeypatch.setattr(visual, "_credit", lambda *_given: "Ana")
+    file, asked = _visual(), ((["sides", CHART], 2), ("sides", 0), ("sides", 2))
+    file["evals"] = [{**file["evals"][0], "id": number, "checks": [
+        {"assertion": 1, "kind": "picture", "node": node, "row": row}]} for number, (node, row) in enumerate(asked, 1)]
+    (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, file), skill_evals.VISUAL)])
+    assert task.photos == (("sides", 2), ("sides", 0))
+    assert skill_evals.Task.from_dict(json.loads(json.dumps(task.as_dict()))) == task
+    record = visual.run(task)
+    assert "error" not in record, record
+    assert record["looks"][1:] == [{"node": "sides", "name": "Sides", "row": row} for row in (2, 0)]
+    state = json.loads((visual.results / task.path / "outputs" / "state.json").read_text(encoding="utf-8"))
+    assert [(shown["node"], shown["row"], shown["file"]) for shown in state["pictures"]] == [
+        (CHART, None, "pictures/01.png"), ("sides", 2, "pictures/02.jpg"), ("sides", 0, "pictures/03.jpg")]
+    assert testing_provider.captured() == []
+
+
+def test_a_capture_of_a_dataflow_that_draws_no_view_is_no_fault(visual, tmp_path):
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    table = {"dataflow": {**FLOW["dataflow"], "nodes": FLOW["dataflow"]["nodes"][:1], "edges": []}}
+    (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, _visual(), table), skill_evals.VISUAL)])
+    record = visual.run(task)
+    assert not {"error", "fault"} & set(record) and (record["looks"], record["attempts"]) == ([], 1), record
     assert testing_provider.captured() == []
 
 

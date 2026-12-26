@@ -1262,6 +1262,15 @@ def _asked_again(probe):
     return probe_pictures
 
 
+def _looks_at(look: dict, number: int) -> providers.ChatTurn:
+    """The turn of a capture that looks at *look*, one of its views or photos
+    (``VisualWorker.looks``), the *number*th."""
+    tool = pictures.OUTPUT_TOOL if "row" in look else pictures.TOOL
+    asked = {"nodeId": look["node"], **{key: look[key] for key in ("view", "row") if look.get(key) is not None}}
+    call = providers.ToolCall(f"look-{number}", tool_names.wire_name(tool), asked)
+    return providers.ChatTurn("", tool_calls=(call,))
+
+
 class VisualWorker(Worker):
     """The worker of the visual set: when a question is asked, its dataflow
     has run in the sandbox beside this backend, and is open in a Chrome tab
@@ -1271,8 +1280,10 @@ class VisualWorker(Worker):
     judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}
-    #: The views a capture looks at, each its node and its id there.
-    looks: list = []
+    #: What a capture looks at: each view, its ``node`` and its id there
+    #: (``view``), and each photo, its ``node`` and its ``row``. None for a run
+    #: that asks a model.
+    looks: list | None = None
     #: What the last attempt left for the checks to read (:meth:`_state`).
     left: dict | None = None
 
@@ -1370,7 +1381,7 @@ class VisualWorker(Worker):
     def _before(self, task: skill_evals.Task, project_id: str, record: dict) -> dict:
         from utk_curio.tools.skill_eval_tab import Fault
 
-        self.beside, self.views, self.looks = {}, {}, []
+        self.beside, self.views, self.looks = {}, {}, None
         with self.app.app_context():
             self._ready_pictures(task, record)
         try:
@@ -1382,10 +1393,10 @@ class VisualWorker(Worker):
             held = self.tab.open(project_id, self._token, named, self.views)
             spec = self._settled(project_id)
             if task.kind == skill_evals.CAPTURE:
-                self.looks = [(node, view) for node, drawn in self.views.items() for view in drawn]
-                record["looks"] = [{"node": node, "name": named[node], "view": view} for node, view in self.looks]
-                if not self.looks:
-                    raise Fault("the dataflow draws no view")
+                # A Simple View draws none: what it shows is seen as its rows' photos.
+                self.looks = [{"node": node, "view": view} for node, drawn in self.views.items() for view in drawn]
+                self.looks += [{"node": node, "row": row} for node, row in task.photos]
+                record["looks"] = [{"name": named[look["node"]], **look} for look in self.looks]
         except Fault as fault:
             record["fault"] = str(fault)
             raise
@@ -1468,17 +1479,16 @@ class VisualWorker(Worker):
     # --- the question -------------------------------------------------------------------
 
     def _ask(self, url: str, request: dict) -> tuple[int, dict]:
-        """The run's question, or a capture's looks at every view, at most as
-        many in a turn as a turn sees."""
-        if not self.looks:
+        """The run's question, or a capture's looks at every view and photo,
+        at most as many in a turn as a turn sees. A dataflow with none to look
+        at has a turn that looks at nothing."""
+        if self.looks is None:
             return super()._ask(url, request)
         status, body = 0, {}
-        for at in range(0, len(self.looks), pictures.MAX_PER_TURN):
+        for at in range(0, len(self.looks) or 1, pictures.MAX_PER_TURN):
             self.seams.script = [
-                providers.ChatTurn("", tool_calls=(providers.ToolCall(
-                    f"look-{number}", tool_names.wire_name(pictures.TOOL),
-                    {"nodeId": node, **({"view": view} if view else {})}),))
-                for number, (node, view) in enumerate(self.looks[at:at + pictures.MAX_PER_TURN], start=at)
+                _looks_at(look, number)
+                for number, look in enumerate(self.looks[at:at + pictures.MAX_PER_TURN], start=at)
             ]
             status, body = super()._ask(url, request)
             if status >= 400:
