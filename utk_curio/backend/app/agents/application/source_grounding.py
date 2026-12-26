@@ -14,11 +14,15 @@ The rules (all runtime-enforced; prompt wording only teaches them):
   conversation, a node of the dataflow already reads it
   (:func:`paths_read`: an agent's own writes pass this same gate, so none of
   them is a path an agent made up) or the Data Catalog resolved it (an installed
-  dataset's real path — the same truth ``catalog.search`` serves); the portable
+  dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
+- a path only the dataflow's nodes read is no source where a run of the same
+  Solve found no file there (:func:`found_no_file`), nor of a loader whose
+  source is known (:func:`_dataflow_refusal`);
 - when the user asked for catalog datasets by id (or confirmed some for the
-  node), code that reads catalog data must read one of those (#411);
+  node), code that reads catalog data, or a file only the dataflow's nodes
+  read, must read one of those (#411);
 - a **URL** is grounded only when the runtime probed it this run (the dev/67-4
   gate: ``verified``, or ``401``/``403`` = the endpoint exists behind a
   credential) or an already-verified candidate row in this session carries
@@ -69,9 +73,11 @@ from __future__ import annotations
 
 import ast
 import importlib.machinery
+import json
 import os
 import re
 import sys
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
@@ -162,6 +168,7 @@ from utk_curio.backend.app.users.connection_keys import (  # noqa: E402
     secret_names as _secret_names,
 )
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import failure_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.execution import workflow_spec
 
@@ -271,8 +278,14 @@ class GroundingContext:
     user_paths: set[str] = field(default_factory=set)
     #: Reads the local paths the dataflow's nodes read now
     #: (``grounding._dataflow_paths``), asked only for a path nothing else
-    #: grounds: one of them is grounded too. None reads none.
+    #: grounds: one of them is grounded too, unless :func:`_dataflow_refusal`
+    #: says why not. None reads none.
     dataflow_paths: Callable[[], frozenset[str]] | None = None
+    #: The paths, normalized, a run of this Solve found no file at while only
+    #: the dataflow grounded them (:func:`found_no_file`): they ground nothing
+    #: for the rest of it. One set for all the Solve's nodes
+    #: (``VerifiedRounds._loop_grounding_ctx``).
+    missing_paths: set[str] = field(default_factory=set)
     verified_urls: dict[str, dict] = field(default_factory=dict)
     synthetic_requested: bool = False
     is_data_loading: bool = False
@@ -559,17 +572,22 @@ _EXPORT_CALL_RE = re.compile(
 )
 
 
+#: How many characters before a string the regex scan reads for the key or the
+#: keyword it is the value of, the spaces between them among them.
+_LOOK_BACK = 64
+
+
 def _in_part_keyword(code: str, start: int, part_calls: list[int]) -> bool:
     """Whether the literal at *start* is the ``part=`` of a ``curio_load_data``
     call still open there, for the regex scan: an argument of that call, not
     of a call inside it."""
-    if not _PART_KEYWORD_RE.search(code, 0, start):
+    if not _PART_KEYWORD_RE.search(code, max(0, start - _LOOK_BACK), start):
         return False
-    opened = [call for call in part_calls if call < start]
+    opened = bisect_left(part_calls, start)
     if not opened:
         return False
     depth = 0
-    for char in code[code.index("(", opened[-1]):start]:
+    for char in code[code.index("(", part_calls[opened - 1]):start]:
         depth += (char == "(") - (char == ")")
         if depth == 0:
             return False
@@ -668,34 +686,51 @@ def _call_name(node: ast.Call) -> str | None:
     return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
 
 
+def _lines_of(code: str) -> Callable[[int], int]:
+    """The line of each place of *code*, asked for in the places' order, so
+    each of its characters is read once."""
+    line, read = 1, 0
+
+    def line_at(place: int) -> int:
+        nonlocal line, read
+        line, read = line + code.count("\n", read, place), place
+        return line
+
+    return line_at
+
+
 def _scan_regex(code: str, loaders: tuple[str, ...]) -> list[SourceRef]:
     refs: list[SourceRef] = []
     call_spans: list[tuple[int, int]] = []
     part_calls: list[int] = []
-    catalog_calls = _catalog_call_re(loaders)
+    catalog_calls, line_at = _catalog_call_re(loaders), _lines_of(code)
     for match in (catalog_calls.finditer(code) if catalog_calls is not None else ()):
         call_spans.append(match.span())
         if match.group(1) == PART_CALL:
             part_calls.append(match.start())
-        refs.append(SourceRef(
-            "catalog-id", match.group(3), code.count("\n", 0, match.start()) + 1, call=match.group(1),
-        ))
+        refs.append(SourceRef("catalog-id", match.group(3), line_at(match.start()), call=match.group(1)))
     call_spans.extend(match.span() for match in _OUTPUT_FILE_CALL_RE.finditer(code))
     call_spans.extend(match.span() for match in _EXPORT_CALL_RE.finditer(code))
+    call_spans.sort()
+    # The calls begun before the string read now, and where the last of them ends.
+    begun, ends, line_at = 0, 0, _lines_of(code)
     for match in _STRING_LITERAL_RE.finditer(code):
-        if any(a <= match.start() < b for a, b in call_spans):
+        start = match.start()
+        while begun < len(call_spans) and call_spans[begun][0] <= start:
+            ends = max(ends, call_spans[begun][1])
+            begun += 1
+        if start < ends:
             continue
         # Keyed on the KEY, not on the host: any document's own `$schema`, not
         # a list of schema sites to trust.
-        if _SCHEMA_KEY_RE.search(code, 0, match.start()):
+        if _SCHEMA_KEY_RE.search(code, max(0, start - _LOOK_BACK), start):
             continue
-        if _in_part_keyword(code, match.start(), part_calls):
+        if _in_part_keyword(code, start, part_calls):
             continue
         body = match.group("body")
         kind = classify_literal(body)
         if kind:
-            line = code.count("\n", 0, match.start()) + 1
-            refs.append(SourceRef(kind, body.strip(), line))
+            refs.append(SourceRef(kind, body.strip(), line_at(start)))
     return refs
 
 
@@ -729,10 +764,43 @@ def scan_sources(code: object, engine: str | None = "python") -> list[SourceRef]
     return unique
 
 
-def paths_read(content: object, engine: str | None) -> set[str]:
-    """The local paths *content*, a node's code or its document, reads, as the
-    gate finds them in new content (:func:`scan_sources`), each written whole."""
-    return {ref.literal for ref in scan_sources(content, engine) if ref.kind == "path" and not ref.partial}
+def paths_read(content: object, template: dict | None, chips: dict | None = None) -> set[str]:
+    """The local paths a node of *template*, a roster row, reads in its
+    *content*, each written whole, where Curio parses what the node holds:
+    Python code (:func:`_scan_python`), and the addresses of a chart's or a
+    map's document (:func:`_addresses`). Its chips are written first as a run
+    writes them (*chips*, :func:`_with_chips_resolved`). A note, JavaScript
+    and content that does not parse give none: their text may only name a
+    file, as a comment's does."""
+    if not isinstance(content, str) or not content.strip() or not isinstance(template, dict):
+        return set()
+    try:
+        if code_engine(template) == "python":
+            refs = _scan_python(_with_chips_resolved(content, "python", chips), frozenset(data_catalog_calls()))
+            return {ref.literal for ref in refs or () if ref.kind == "path" and not ref.partial}
+        if template.get("contentKind") == workflow_spec.CONTENT_KIND_GRAMMAR:
+            document = json.loads(_with_chips_resolved(content, "json", chips))
+            return {address.strip() for address in _addresses(document) if classify_literal(address) == "path"}
+    except (ValueError, RecursionError, MemoryError):  # it does not parse, or nests too deep to
+        pass
+    return set()
+
+
+def _addresses(document: object) -> list[str]:
+    """Each address a chart's or a map's *document* loads: the text a key
+    that ends in "url" gives, as Vega-Lite's ``url`` and Autark's
+    ``pbfFileUrl`` and its other files' do. Its other texts, a title or a
+    description among them, load nothing."""
+    found: list[str] = []
+    pending = [document]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            found += [text for key, text in value.items() if key.lower().endswith("url") and isinstance(text, str)]
+            pending += value.values()
+        elif isinstance(value, list):
+            pending += value
+    return found
 
 
 #: A call of a function Curio gives node code, for the scan of a text.
@@ -1884,6 +1952,41 @@ def _dataflow_match(literal: str, ctx: GroundingContext) -> bool:
     return ctx.dataflow_paths is not None and any(_norm_path(p) == wanted for p in ctx.dataflow_paths())
 
 
+def _dataflow_refusal(literal: str, ctx: GroundingContext, where: str) -> str | None:
+    """Why the path *literal*, which only the dataflow grounds, is no source
+    of the node, read at *where*, or None: a run of this Solve found no file
+    there, or the node is a loader whose source is known
+    (``GroundingContext.tied``), which a file nobody gave it is not. Where
+    the user asked for datasets by id, their own check judges the read too
+    (:func:`_unrequested_catalog_reads`)."""
+    if _norm_path(literal) in ctx.missing_paths:
+        return agent_text.message("grounding.local-file-missing", where=where)
+    if ctx.tied is not None:
+        return agent_text.message("grounding.file-not-tied-to-the-loader", where=where)
+    return None
+
+
+def usable_dataflow_paths(ctx: GroundingContext) -> list[str]:
+    """The paths the dataflow's nodes read that the node may read too, in
+    order (:func:`_dataflow_refusal`)."""
+    paths = ctx.dataflow_paths() if ctx.dataflow_paths is not None else ()
+    return sorted(path for path in paths if _dataflow_refusal(path, ctx, path) is None)
+
+
+def found_no_file(verdict: GroundingVerdict, failure: object, ctx: GroundingContext) -> bool:
+    """Whether *failure*, the traceback of a run of the code *verdict*
+    judged, says that a file is not there whose path only the dataflow
+    grounded (``failure_text.missing_path``). The path then grounds nothing
+    for the rest of the Solve (``ctx.missing_paths``)."""
+    missing = failure_text.missing_path(failure, [ref.literal for ref in verdict.refs if ref.kind == "path"])
+    if missing is None or not any(
+        ref["kind"] == DATAFLOW_PATH and ref["value"] == missing for ref in (verdict.source or {}).get("refs") or ()
+    ):
+        return False
+    ctx.missing_paths.add(_norm_path(missing))
+    return True
+
+
 def _verified_match(literal: str, ctx: GroundingContext) -> dict | None:
     wanted = _norm_url(literal)
     for url, evidence in ctx.verified_urls.items():
@@ -1926,9 +2029,10 @@ def _not_tied_message(read_at: str, catalog: CatalogRef, ctx: GroundingContext) 
     )
 
 
-def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: GroundingContext) -> list[str]:
+def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str | None]], ctx: GroundingContext) -> list[str]:
     """#411: the user asked for particular catalog datasets. Code that reads
-    catalog data but none of those put another dataset in their place, so each
+    catalog data, or a file only the dataflow grounds (a read that names no
+    dataset), but none of those put another source in their place, so each
     read is refused with both named. A requested dataset read beside another
     one (a boundary to clip by) stays grounded."""
     requested = ctx.requested_dataset_ids or set()
@@ -1936,6 +2040,7 @@ def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: Ground
         return []
     asked = ", ".join(repr(d) for d in sorted(requested))
     return [
+        agent_text.message("grounding.unrequested-file", read_at=read_at, asked=asked) if dataset_id is None else
         agent_text.message("grounding.unrequested-dataset", read_at=read_at, dataset=repr(dataset_id), asked=asked)
         for read_at, dataset_id in catalog_reads
     ]
@@ -1992,14 +2097,15 @@ def _picks_left_out(
 
 def _judge_refs(
     refs: list[SourceRef], ctx: GroundingContext, functions: dict,
-) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
+) -> tuple[list[str], list[dict], list[tuple[str, str | None]]]:
     """``(violations, source refs, catalog reads)`` for the scan's literals:
     a Data Catalog id must be one of this project's, of the kind the call's
     argument names on the functions page; a path must be user-, dataflow- or
     catalog-known; a URL must be verified (session evidence or a probe now)."""
     violations: list[str] = []
     source_refs: list[dict] = []
-    catalog_reads: list[tuple[str, str]] = []  # #411: (where, dataset id)
+    # #411: (where, dataset id), None for a file only the dataflow grounds.
+    catalog_reads: list[tuple[str, str | None]] = []
     for ref in refs:
         where = f"{ref.literal!r} (line {ref.line})"
         if ref.kind == "catalog-id":
@@ -2045,6 +2151,11 @@ def _judge_refs(
             elif _user_match(ref.literal, ctx):
                 source_refs.append({"kind": "user-path", "value": ref.literal[:_VALUE_MAX_CHARS]})
             elif _dataflow_match(ref.literal, ctx):
+                refusal = _dataflow_refusal(ref.literal, ctx, where)
+                if refusal is not None:
+                    violations.append(refusal)
+                    continue
+                catalog_reads.append((where, None))
                 source_refs.append({"kind": DATAFLOW_PATH, "value": ref.literal[:_VALUE_MAX_CHARS]})
             else:
                 violations.append(
@@ -2442,6 +2553,8 @@ def refusal_text(verdict: GroundingVerdict, ctx: GroundingContext) -> str:
     for i, violation in enumerate(verdict.violations, 1):
         lines.append(f"({i}) {violation}")
     allowed = [agent_text.message("grounding.allowed-user-path")]
+    if usable_dataflow_paths(ctx):
+        allowed.append(agent_text.message("grounding.allowed-dataflow-path"))
     if ctx.is_data_loading and ctx.user_messages:
         allowed.append(agent_text.message("grounding.allowed-user-values"))
     allowed.extend(ctx.hints)

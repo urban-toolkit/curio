@@ -91,7 +91,7 @@ runs, so no sandbox either.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line. A failed model call's
-words lose every other host they name (``llm_endpoint.without_hosts``) where
+words lose every other host they name (``skill_evals.without_hosts``) where
 Curio takes its own endpoint out of them (``providers.redacted_text``): a
 gateway's error names the model's own server behind it.
 """
@@ -357,7 +357,7 @@ class _Seams:
         def _redacted_text(text, config):
             # A failed model call's words, before a record, a transcript, a
             # delegate's caller or a grade holds them.
-            return llm_endpoint.without_hosts(redacted_text(text, config))
+            return skill_evals.without_hosts(redacted_text(text, config))
 
         def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted, *, made_again=False):
             # A native call or a fenced toolRequest, its params as given:

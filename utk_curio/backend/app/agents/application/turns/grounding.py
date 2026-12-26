@@ -1629,13 +1629,16 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
 
 def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[str]]:
     """Reads the local paths the dataflow's nodes read as it is now
-    (``GroundingContext.dataflow_paths``), each node's content in the language
-    of its template, as the gate reads new content; read once, when asked."""
+    (``GroundingContext.dataflow_paths``), in what Curio parses of each
+    node's content by its template (``source_grounding.paths_read``), its
+    chips written as the gate writes a node's (:func:`_chip_context`); read
+    once, when asked."""
 
     @functools.lru_cache(maxsize=1)
     def _read() -> frozenset[str]:
         try:
-            nodes = ((dataflow_docs.read(user_key, project_id) or {}).get("dataflow") or {}).get("nodes") or []
+            spec = dataflow_docs.read(user_key, project_id) or {}
+            nodes = (spec.get("dataflow") or {}).get("nodes") or []
             templates = agents_roster._roster_templates(user_key, project_id) or {}
         except Exception:  # a dataflow that cannot be read grounds no path, never a run error
             log.warning("Could not read the paths project %s's nodes read for source grounding", project_id, exc_info=True)
@@ -1643,9 +1646,10 @@ def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[st
         paths: set[str] = set()
         for node in nodes:
             if isinstance(node, dict):
-                template = templates.get(str(node.get("type") or "").split("@", 1)[0])
+                content = node.get("content")
+                chips = _chip_context(spec, node.get("id")) if "[!!" in str(content or "") else None
                 paths |= source_grounding.paths_read(
-                    node.get("content"), source_grounding.code_engine(template) or "python")
+                    content, templates.get(str(node.get("type") or "").split("@", 1)[0]), chips)
         return frozenset(paths)
 
     return _read
@@ -1793,6 +1797,7 @@ def _grounding_context(
         read_catalog=read_catalog,
         user_paths=source_grounding.user_paths(texts),
         dataflow_paths=_dataflow_paths(user_key, project_id),
+        missing_paths=loop_ctx.setdefault("_missing_paths", set()),
         verified_urls=verified,
         synthetic_requested=source_grounding.synthetic_requested(texts, params),
         is_data_loading=is_data_loading,
@@ -2075,7 +2080,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
     return {
         "catalogDatasets": datasets,
         "userPaths": sorted(ctx.user_paths)[:24],
-        "dataflowPaths": sorted(ctx.dataflow_paths() if ctx.dataflow_paths else ())[:24],
+        "dataflowPaths": source_grounding.usable_dataflow_paths(ctx)[:24],
         "verifiedUrls": sorted(ctx.verified_urls)[:24],
         "availableSecrets": secrets,
         "syntheticRequested": bool(ctx.synthetic_requested),

@@ -4,7 +4,7 @@
 base URL and host it takes out of everything it writes. When that endpoint is
 a gateway, its error names the model's own server behind it ("Cannot connect
 to host <server>:443"), which none of those values is. A failed model call's
-words now lose every host they name (``llm_endpoint.without_hosts``) before a
+words now lose every host they name (``skill_evals.without_hosts``) before a
 run's record, its transcript, its delegate's card or its grade holds them, and
 so does each line of a worker's log.
 
@@ -79,9 +79,9 @@ NAMING_NONE = (
 
 
 def _without_hosts(text: str) -> str:
-    from utk_curio.common import llm_endpoint
+    from utk_curio.backend.app.agents.evaluation import skill_evals
 
-    without_hosts = getattr(llm_endpoint, "without_hosts", None)
+    without_hosts = getattr(skill_evals, "without_hosts", None)
     assert without_hosts is not None, "nothing takes the hosts an error names out of it"
     return without_hosts(text)
 

@@ -233,6 +233,11 @@ class VerifiedRounds:
         # The kind of the refusal the next round answers, when a check refused.
         self.refused: str | None = None
         self.url_evidence: list[dict] = []
+        # The source gate's verdict on the round's code, once it passed, and
+        # whether the round's run then failed on a file that is not there,
+        # whose path only the dataflow grounded (``source_grounding.found_no_file``).
+        self.grounded: source_grounding.GroundingVerdict | None = None
+        self.found_no_file = False
         self.confirmed_source: dict | None = None
         # Why the node's Dataset Finder, asked before the first round, found
         # nothing to pick, when it did, and the card its record named then:
@@ -331,10 +336,13 @@ class VerifiedRounds:
         for every round, one probe budget. dev/116 live fix (2026-09-09): the
         budget is the LOOP's own — a failed round spends up to five calls and
         the run-wide four starved every correction of its evidence. The probe
-        cache and the verified map stay shared with the caller's context."""
+        cache, the verified map and the paths a run found no file at
+        (``GroundingContext.missing_paths``) stay shared with the caller's
+        context, and so with a Solve's other nodes and its later passes."""
         loop_ctx = dict(shared)
         loop_ctx["_probe_cache"] = shared.setdefault("_probe_cache", {})
         loop_ctx["_verified_urls"] = shared.setdefault("_verified_urls", {})
+        loop_ctx["_missing_paths"] = shared.setdefault("_missing_paths", set())
         loop_ctx["_egress_budget"] = egress.CallBudget(agents_budgets.LOOP_EGRESS_CALLS)
         return loop_ctx
 
@@ -451,6 +459,7 @@ class VerifiedRounds:
                 round_index == 0 and self.start_from_current and str(self.node.get("content") or "").strip()
             )
             self.declared, self.widgets = None, []
+            self.grounded, self.found_no_file = None, False
             if self.use_current:
                 self.candidate = str(self.node.get("content") or "")
             else:
@@ -734,6 +743,7 @@ class VerifiedRounds:
             self.candidate, self.grounding_ctx.code_engine or "python", self.grounding_ctx,
         )
         if gate.ok:
+            self.grounded = gate
             return None
         if not self.use_current and agents_rounds._is_prose_decline(self.candidate):
             # The delegate followed its rule ("return a one-line explanation
@@ -1484,6 +1494,12 @@ class VerifiedRounds:
             # again would only download it again.
             self.stopped_by = "blocker"
             return BREAK
+        if self.grounded is not None and round_evidence.get("kind") == "execution-error":
+            # A file that is not there, whose path only the dataflow grounded:
+            # the next round that keeps it is refused for its source, and a
+            # last one asks for the node's source as that refusal does (_finish).
+            self.found_no_file = source_grounding.found_no_file(
+                self.grounded, round_evidence.get("stderrTail") or round_evidence.get("detail"), self.grounding_ctx)
         self.previous_attempt = self.candidate
         self.previous_widgets = self._declared_list()
         self.previous_error = round_evidence.get("stderrTail") or round_evidence.get("detail") or ""
@@ -1745,7 +1761,7 @@ class VerifiedRounds:
             self.is_data_loading
             and self.resolve_source is not None
             and final_verdict == "fail"
-            and final_evidence.get("kind") in ("ungrounded-source", "source-missing")
+            and (final_evidence.get("kind") in ("ungrounded-source", "source-missing") or self.found_no_file)
         )
         if refused_for_its_source and self.found_no_source is not None and not self._offered_since():
             # The node's Dataset Finder, asked before the first round, found
@@ -1754,9 +1770,10 @@ class VerifiedRounds:
             # keeps its own failure, with why.
             final_evidence = {**final_evidence, "discovery": kept_text.kept(self.found_no_source, None, 600)}
         elif refused_for_its_source:
-            # dev/126: the round itself proved the source is missing — the gate
-            # refused the literal the builder wrote, or the builder declined and
-            # named what it needs. THIS is where the old dead end was: a failure
+            # dev/126: the round itself proved the source is missing: the gate
+            # refused the literal the builder wrote, the run of it found no
+            # file there (found_no_file), or the builder declined and named
+            # what it needs. THIS is where the old dead end was: a failure
             # whose remedy text asked the user to attach the Dataset Finder by
             # hand. Discovery is initiated on that evidence, the attempt trail is
             # kept (the user sees what was tried), and the node WAITS instead of

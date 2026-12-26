@@ -1425,6 +1425,10 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads the Data Catalog dataset {dataset}, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using another one
 
+## grounding.unrequested-file
+
+{read_at}: a file the dataflow's nodes read, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using this file in its place
+
 ## grounding.picks-left-out
 
 this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it, each by its id
@@ -1452,6 +1456,14 @@ this code does not load {left}, which the user picked for this loader; load ever
 ## grounding.local-file-unseen
 
 {where}: a local file Curio cannot see; the user gave no such path, no node of the dataflow reads it and no Data Catalog dataset resolves to it
+
+## grounding.local-file-missing
+
+{where}: a run of this code found no file there, though the dataflow names this path; the user gave no such path and no Data Catalog dataset resolves to it
+
+## grounding.file-not-tied-to-the-loader
+
+{where}: a file the dataflow's nodes read, which nobody gave this loader as its source; load the source the user picked for this loader or the dataset it names, or say in one line which source this loader needs
 
 ## grounding.url-unverified-no-probe
 
@@ -1555,7 +1567,11 @@ source grounding refused: {count} ungrounded source{s}:
 
 ## grounding.allowed-user-path
 
-a path the user typed in this conversation, or one a node of the dataflow reads, written the same way
+a path the user typed in this conversation
+
+## grounding.allowed-dataflow-path
+
+a path a node of the dataflow reads, written the same way
 
 ## grounding.allowed-user-values
 
@@ -1972,6 +1988,38 @@ the model's server stopped sending: nothing came for {seconds} s after the last 
 ## turn.server-sent-nothing
 
 the model's server stopped sending: nothing came for {seconds} s after it was asked, so Curio stopped waiting for its reply
+
+## turn.server-unreachable
+
+the model's server could not be reached; try again in a moment, or pick another model
+
+## turn.server-too-slow
+
+the model's server took too long to answer; try again in a moment, or pick another model
+
+## turn.server-busy
+
+the model's server is busy (HTTP 429); try again in a moment, or pick another model
+
+## turn.server-failed
+
+the model's server failed (HTTP {status}); try again in a moment, or pick another model
+
+## turn.server-refused
+
+the model's server refused the request (HTTP {status}); pick another model, or tell whoever runs this Curio
+
+## turn.too-long-for-the-model
+
+this is longer than the model can read at once; start a new chat, or pick another model
+
+## turn.answer-unreadable
+
+the model's server sent an answer Curio could not read; try again, or pick another model
+
+## turn.not-finished
+
+Curio could not finish this ({kind}); ask again, or tell whoever runs this Curio
 
 ## call.ended
 

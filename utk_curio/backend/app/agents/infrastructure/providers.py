@@ -199,6 +199,17 @@ model's maximum. A turn and a stream raise :class:`ContextWindowExceeded`
 for it, before it could be read as a refusal of the tools or of the reply
 schema; what the run does then is its own (``turns/turn_loop.py``).
 
+**What a failure says.** A failure on an endpoint a person configured keeps
+the words its server gave, without the keys. One on this Curio's own
+endpoints (``ProviderConfig.on_deployment``) says one of Curio's own
+sentences (``messages.md``), by how the request ended, its reason and its
+HTTP status, which the failure keeps as codes from where it leaves this
+module (:func:`_note_the_outcome`), and a failure no request made, a fault of
+Curio's own code among them, names its class alone
+(:func:`redacted_text`). The words the server gave go to the backend's log:
+with the turn or the delegate they failed (:func:`log_failure`), or where
+another failure takes their place (:func:`_in_its_place`).
+
 **The native-tools trial.** :func:`probe_native_tools` asks an
 OpenAI-compatible endpoint whether its model calls tools natively, as a turn
 is asked: one request offering one tool, streamed through the same reading
@@ -243,11 +254,13 @@ import base64
 import contextvars
 import itertools
 import json
+import logging
 import queue
 import re
 import socket
 import threading
 import time
+import traceback
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
@@ -258,28 +271,30 @@ from utk_curio.backend.app.common import service_checks, sink_keys
 from utk_curio.backend.app.monitor import llm_performance as monitor_llm_performance
 from utk_curio.common.redaction import map_texts
 
+log = logging.getLogger(__name__)
+
 
 class NativeToolsRefused(RuntimeError):
     """The endpoint refused a request that offered native tools (a 400 or a
-    422). The message is the endpoint's reason, with the key taken out."""
+    422). The message is what :func:`redacted_text` says of the refusal."""
 
 
 class ReplySchemaRefused(RuntimeError):
     """The endpoint refused a request that carried a reply schema (a 400 or a
-    422). The message is the endpoint's reason, with the key taken out."""
+    422). The message is what :func:`redacted_text` says of the refusal."""
 
 
 class PicturesRefused(RuntimeError):
     """The endpoint refused a request that carried a picture (a 400, a 413 or
     a 422), which says nothing of the tools it offered, its reply schema or
-    its length (see the module docstring). The message is the endpoint's
-    reason, with the key taken out."""
+    its length (see the module docstring). The message is what
+    :func:`redacted_text` says of the refusal."""
 
 
 class ContextWindowExceeded(RuntimeError):
     """The endpoint refused a request too long for its model's context window
-    (see the module docstring). The message is the endpoint's reason, with the
-    key taken out."""
+    (see the module docstring). The message is what :func:`redacted_text`
+    says of the refusal."""
 
 
 class ReplyCutShort(RuntimeError):
@@ -459,15 +474,25 @@ _PICTURE_AS_TEXT = re.compile(r"(?:iVBORw0KGgo|[/_]9j[/_])[A-Za-z0-9+/_-]*=*")
 
 
 def redacted_text(text: object, config: ProviderConfig | None) -> str:
+    """What *text*, a failure or its words, says to whoever reads it: the
+    one path of a failure's words to a chat, a card, a transcript and
+    another model. On one of this Curio's own endpoints
+    (``ProviderConfig.on_deployment``) a failure of a class Curio did not
+    define says one of Curio's own sentences and nothing of its text
+    (:func:`_in_curios_words`). Any other text, a failure of an endpoint a
+    person configured among them, keeps its words, as
+    :func:`without_secrets` leaves them."""
+    if getattr(config, "on_deployment", False) and isinstance(text, BaseException) and not _is_curios(text):
+        return _in_curios_words(text)
+    return without_secrets(text, config)
+
+
+def without_secrets(text: object, config: ProviderConfig | None) -> str:
     """Provider error text without the call's own key, without any of this
     Curio's own endpoints (their keys, their URLs, their hosts and ports, or
-    their hosts), and without the bytes of a picture (:data:`_PICTURE_AS_TEXT`).
-    An error of one of this Curio's own endpoints names no host at all
-    (``llm_endpoint.without_hosts``); one of an endpoint a person configured
-    keeps its other hosts, which are theirs to read. For any message that is
-    persisted, streamed, logged or returned."""
+    their hosts), and without the bytes of a picture (:data:`_PICTURE_AS_TEXT`)."""
     from utk_curio.backend import config as settings
-    from utk_curio.common.llm_endpoint import redact_endpoints, without_hosts
+    from utk_curio.common.llm_endpoint import redact_endpoints
     from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
 
     endpoints = tuple(settings.DEFAULT_LLM_ENDPOINTS or ())
@@ -477,13 +502,117 @@ def redacted_text(text: object, config: ProviderConfig | None) -> str:
         keys[f"llm-deployment-key-{number}"] = endpoint.api_key
     message = redact(message, {name: value for name, value in keys.items() if value}) or message
     message = _PICTURE_AS_TEXT.sub(REDACTED_TEMPLATE.format(name="picture"), message)
-    message = redact_endpoints(message, (endpoint.base_url for endpoint in endpoints))
-    return without_hosts(message) if getattr(config, "on_deployment", False) else message
+    return redact_endpoints(message, (endpoint.base_url for endpoint in endpoints))
+
+
+#: What the name of a module of Curio's begins with.
+_CURIOS = "utk_curio."
+#: The attribute on which a failure a model call raised keeps how the call
+#: ended (:func:`_note_the_outcome`).
+_OUTCOME = "curio_call_outcome"
+#: Why a call its server refused as too long for its model ended, beside the
+#: reasons of ``service_checks``.
+_TOO_LONG = "too_long"
+#: The most characters of a server's words one entry of the log holds: a
+#: server may answer with a whole page.
+_LOGGED_CHARS = 4000
+
+
+def _is_curios(failure: BaseException) -> bool:
+    """Whether Curio defines the class of *failure*, whose words are then
+    Curio's own."""
+    return type(failure).__module__.startswith(_CURIOS)
+
+
+def _note_the_outcome(exc: BaseException) -> None:
+    """Keep on *exc*, what a request to a model's server raised, how the
+    request ended: a ``service_checks.Outcome``, a reason and an HTTP status
+    and no word of *exc*, read as /monitor's check reads one
+    (:func:`_reply_outcome`), or :data:`_TOO_LONG`. Read before a key's scrub
+    takes off the errors *exc* was raised from (:func:`_without_keys`). One
+    Curio's own code raised (:func:`_raised_by_curio`) says nothing of the
+    server and keeps none, nor does one that takes no attribute: either is
+    told as a failure no request made."""
+    if _raised_by_curio(exc):
+        return
+    outcome = service_checks.query_issue(_TOO_LONG) if _too_long(exc) else _reply_outcome(exc)
+    try:
+        setattr(exc, _OUTCOME, outcome)
+    except Exception:  # a failure that takes no attribute is told as one no request made
+        return
+
+
+def _raised_by_curio(exc: BaseException) -> bool:
+    """Whether a line of Curio's own code raised *exc*, not one of an SDK, of
+    the HTTP library or of Python's own library it called."""
+    raised_at = None
+    for raised_at, _line in traceback.walk_tb(exc.__traceback__):
+        pass
+    return raised_at is not None and str(raised_at.f_globals.get("__name__")).startswith(_CURIOS)
+
+
+def _in_curios_words(failure: BaseException) -> str:
+    """The sentence of ``messages.md`` that says how *failure* ended a
+    request to a model's server, by the outcome it keeps
+    (:func:`_note_the_outcome`), or, for a failure no request made, that
+    Curio could not finish, naming the failure's class."""
+    outcome = getattr(failure, _OUTCOME, None)
+    if outcome is None:
+        return agent_text.message("turn.not-finished", kind=type(failure).__name__)
+    if outcome.reason == service_checks.NO_ANSWER:
+        return agent_text.message("turn.server-unreachable")
+    if outcome.reason == service_checks.TIMED_OUT:
+        return agent_text.message("turn.server-too-slow")
+    if outcome.reason == _TOO_LONG:
+        return agent_text.message("turn.too-long-for-the-model")
+    if outcome.http_status == 429:
+        return agent_text.message("turn.server-busy")
+    if outcome.http_status is not None and outcome.http_status >= 500:
+        return agent_text.message("turn.server-failed", status=outcome.http_status)
+    if outcome.http_status is not None:
+        return agent_text.message("turn.server-refused", status=outcome.http_status)
+    return agent_text.message("turn.answer-unreadable")
 
 
 def _redacted(exc: BaseException, config: ProviderConfig) -> str:
-    """SDK error text as :func:`redacted_text` leaves it."""
+    """*exc*, what a request to a model's server raised, as
+    :func:`redacted_text` tells it, once how it ended is noted."""
+    _note_the_outcome(exc)
     return redacted_text(exc, config)
+
+
+def _in_its_place(exc: BaseException, config: ProviderConfig) -> str:
+    """The words of *exc* for what goes on in its place, another failure or
+    a trial's answer (:func:`_redacted`). On one of this Curio's own
+    endpoints the words its server gave go no further, so the backend's log
+    gets them here."""
+    if getattr(config, "on_deployment", False):
+        log.warning("the model %s refused a request: %s", config.model, _as_logged(exc, config))
+    return _redacted(exc, config)
+
+
+def _as_logged(failure: BaseException, config: ProviderConfig | None) -> str:
+    """The class and the words of *failure* for the backend's log, the words
+    without the keys and the endpoints :func:`without_secrets` takes out, then
+    cut to :data:`_LOGGED_CHARS`."""
+    return f"{type(failure).__name__}: {without_secrets(failure, config)[:_LOGGED_CHARS]}"
+
+
+def log_failure(what: str, failure: BaseException, config: ProviderConfig | None) -> None:
+    """Write *failure*, which ended *what*, a turn or a delegate's run on
+    *config*, to the backend's log, for whoever runs this Curio, who finds
+    there what :func:`redacted_text` leaves unsaid: its class and its words
+    (:func:`_as_logged`), or, for a fault no request to the model's server
+    made and no class of Curio's tells, its traceback. /monitor shows no line
+    of that log. A call Stop or the clock ended (:class:`CallEnded`) is no
+    failure, and is not written."""
+    if isinstance(failure, CallEnded):
+        return
+    if _is_curios(failure) or getattr(failure, _OUTCOME, None) is not None:
+        told = _as_logged(failure, config)
+    else:
+        told = without_secrets("".join(traceback.format_exception(failure)), config)
+    log.error("%s failed: %s", what, told)
 
 
 def _call_keys(config: ProviderConfig):
@@ -1292,10 +1421,16 @@ def _gemini_text(response) -> str:
     )
 
 
+#: A reason of Gemini's API, as its enums name each (``MAX_TOKENS``).
+_REASON_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
 def _reason_name(reason) -> str:
     """A reason Gemini gives by its name (``MAX_TOKENS``): an enum, whose
-    text is not its name."""
-    return str(getattr(reason, "name", None) or reason)
+    text is not its name. One that is no name, as a server before Gemini may
+    write one, is ``OTHER``, the API's own for a reason it does not name."""
+    name = str(getattr(reason, "name", None) or reason)
+    return name if not name or _REASON_NAME.fullmatch(name) else "OTHER"
 
 
 def _gemini_stop_reason(response) -> str:
@@ -1694,17 +1829,19 @@ def run_chat_turn(
     except CallEnded:
         raise
     except Exception as exc:
+        # How it ended goes on with it, as codes, whatever a key's scrub takes off.
+        _note_the_outcome(exc)
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
         if _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
-            raise PicturesRefused(keys.text(_redacted(exc, config))) from cause
+            raise PicturesRefused(keys.text(_in_its_place(exc, config))) from cause
         if _too_long(exc):
-            raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from cause
+            raise ContextWindowExceeded(keys.text(_in_its_place(exc, config))) from cause
         if _status_code_of(exc) in (400, 422):
             if tools:
-                raise NativeToolsRefused(keys.text(_redacted(exc, config))) from cause
+                raise NativeToolsRefused(keys.text(_in_its_place(exc, config))) from cause
             if reply_schema:
-                raise ReplySchemaRefused(keys.text(_redacted(exc, config))) from cause
+                raise ReplySchemaRefused(keys.text(_in_its_place(exc, config))) from cause
         if not keys:
             raise
         raise _without_keys(exc, keys) from None
@@ -2582,12 +2719,13 @@ def stream_chat_turn(
         except CallEnded:
             raise
         except Exception as exc:
+            _note_the_outcome(exc)
             if not started and _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
-                raise PicturesRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
+                raise PicturesRefused(keys.text(_in_its_place(exc, config))) from (None if keys else exc)
             if not started and _too_long(exc):
-                raise ContextWindowExceeded(keys.text(_redacted(exc, config))) from (None if keys else exc)
+                raise ContextWindowExceeded(keys.text(_in_its_place(exc, config))) from (None if keys else exc)
             if tools and not started and _status_code_of(exc) in (400, 422):
-                raise NativeToolsRefused(keys.text(_redacted(exc, config))) from (None if keys else exc)
+                raise NativeToolsRefused(keys.text(_in_its_place(exc, config))) from (None if keys else exc)
             if not keys:
                 raise
             raise _without_keys(exc, keys) from None
@@ -2821,7 +2959,7 @@ def probe_native_tools(config: ProviderConfig, usage_out: dict | None = None) ->
         return None, str(exc), TRIAL_ENDED
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
         if _status_code_of(exc) in (400, 422):
-            return False, f"the endpoint refused a tool: {_redacted(exc, config)}", TRIAL_REFUSED
+            return False, f"the endpoint refused a tool: {_in_its_place(exc, config)}", TRIAL_REFUSED
         return None, f"could not ask the endpoint: {_redacted(exc, config)}", TRIAL_UNANSWERED
     if turn.tool_calls:
         return True, "the model called the tool it was offered", TRIAL_CALLED
@@ -2887,7 +3025,7 @@ def probe_pictures(config: ProviderConfig, usage_out: dict | None = None) -> tup
         return None, str(exc), TRIAL_ENDED
     except Exception as exc:  # noqa: BLE001 - every failure is an answer here
         if _status_code_of(exc) in (400, 422):
-            return False, f"the endpoint refused a picture: {_redacted(exc, config)}", TRIAL_REFUSED
+            return False, f"the endpoint refused a picture: {_in_its_place(exc, config)}", TRIAL_REFUSED
         return None, f"could not ask the endpoint: {_redacted(exc, config)}", TRIAL_UNANSWERED
     if pictures.says_number(turn.text, pictures.TRIAL_NUMBER):
         return True, "the model read the number in the picture", TRIAL_READ
@@ -3083,10 +3221,25 @@ def _reply_outcome(cause: BaseException) -> service_checks.Outcome:
     return _listing_outcome(cause)
 
 
+#: The HTTP status of each kind of error of Anthropic's API, which an error
+#: event of a stream names by its kind alone.
+_ANTHROPIC_STATUSES = {
+    "invalid_request_error": 400, "authentication_error": 401, "billing_error": 402, "permission_error": 403,
+    "not_found_error": 404, "request_too_large": 413, "rate_limit_error": 429, "api_error": 500,
+    "timeout_error": 504, "overloaded_error": 529,
+}
+
+
 def _sent_in_the_stream(exc: BaseException) -> bool:
-    """Whether *exc* is the OpenAI SDK's error for an error event in a
-    stream its server opened with a 2xx: its ``APIError`` itself, not one of
-    its kinds for a status, a connection, or an answer it could not read."""
+    """Whether *exc* is an SDK's error for an error event in a stream its
+    server opened with a 2xx: the OpenAI SDK's ``APIError`` itself, not one
+    of its kinds for a status, a connection, or an answer it could not read,
+    or the Anthropic SDK's ``APIStatusError``, which carries that 2xx beside
+    the event it holds as its ``body``."""
+    if type(exc).__module__.partition(".")[0] == "anthropic":
+        import anthropic
+
+        return isinstance(exc, anthropic.APIStatusError) and 200 <= exc.status_code < 300
     import openai
 
     return isinstance(exc, openai.APIError) and not isinstance(
@@ -3097,8 +3250,12 @@ def _sent_in_the_stream(exc: BaseException) -> bool:
 def _named_status(exc: BaseException) -> int | None:
     """The HTTP error status (400 to 599) an error event names in its
     ``code``, a number or its digits as LiteLLM writes it (``"500"``), read
-    from the SDK's error or the event's body; None when it names none."""
+    from the SDK's error or the event's body, or by Anthropic's kind of the
+    error (:data:`_ANTHROPIC_STATUSES`); None when it names none."""
     body = getattr(exc, "body", None)
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict) and isinstance(error.get("type"), str) and error["type"] in _ANTHROPIC_STATUSES:
+        return _ANTHROPIC_STATUSES[error["type"]]
     for code in (getattr(exc, "code", None), body.get("code") if isinstance(body, dict) else None):
         number = int(code) if isinstance(code, str) and code.isascii() and code.isdigit() else code
         if isinstance(number, int) and not isinstance(number, bool) and 400 <= number <= 599:

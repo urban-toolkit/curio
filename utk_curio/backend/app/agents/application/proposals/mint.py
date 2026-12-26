@@ -811,8 +811,8 @@ def _feeds(user_key: str, project_id: str, spec: dict, node: dict) -> dict:
     inputs = {}
     for slot, source_id in zip(flow.input_slots(node["id"]), flow.upstream_nodes(node["id"])):
         source = nodes.get(source_id) or {}
-        inputs[slot] = {"id": source_id, "name": labels.node_label(source, templates=templates) or source_id,
-                        "widgets": normalize_widgets((source.get("metadata") or {}).get("widgets"))}
+        inputs.setdefault(slot, {"id": source_id, "name": labels.node_label(source, templates=templates) or source_id,
+                                 "widgets": normalize_widgets((source.get("metadata") or {}).get("widgets"))})
     return {"name": labels.node_label(node, templates=templates), "inputs": inputs}
 
 
