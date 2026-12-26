@@ -18,9 +18,10 @@ at a photo, selects buildings on the map and answers; and it grades, failing
 each assertion that a check decides, so only the checks can pass those.
 
 The second question finds the worker's browser killed as it is asked: the run
-is the test's fault, not a wrong answer. A capture then has every view's
-picture taken with no model at all. Last, a tab whose page hangs, and one whose
-browser's driver does, are given up after their limit.
+is the test's fault, not a wrong answer. A capture then has a picture taken of
+every view, and of the photo a check asks for, with no model at all. Last, a
+tab whose page hangs, and one whose browser's driver does, are given up after
+their limit.
 """
 
 from __future__ import annotations
@@ -393,8 +394,10 @@ def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, req
         (path,) = ran.folder.glob(f"{SKILL}/capture/*/run-1/run.json")
         record = _json(path)
         assert ran.code == 0 and "error" not in record, record
-        assert [look["node"] for look in record["looks"]] == [CHART, MAP, WALKS_MAP]
-        _assert_the_pictures_are_drawn(path.parent / "outputs", ["01.png", "02.png", "03.png"])
+        # Every view, then the photo a check asks for, in the row that names it.
+        assert [(look["node"], look.get("row")) for look in record["looks"]] == [
+            (CHART, None), (MAP, None), (WALKS_MAP, None), (PHOTO_CARDS, 1)]
+        _assert_the_pictures_are_drawn(path.parent / "outputs", ["01.png", "02.png", "03.png", "04.jpg"])
 
 
 def test_the_workflows_check_finds_chrome_drawing_on_the_gpu():
