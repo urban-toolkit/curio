@@ -6,10 +6,10 @@ own, as the dashboards skill says to, was refused the very file the map reads
 (the skill evaluation of 12-26). What a node reads is taken from what Curio
 parses of it: Python code, and the addresses of a chart's or a map's document,
 each path as its text writes it, a chip inside it left a chip. A file a note,
-JavaScript, a comment, a description or code that does not parse names is none
-of them, and neither is one a widget holds. An agent's own writes pass the same
-check, which judges no widget's value, so no path enters that way, and a path
-that only looks like one the dataflow reads is refused as before.
+JavaScript, a comment, a description, a chart's rows or code that does not parse
+names is none of them, and neither is one a widget holds. An agent's own writes
+pass the same check, which judges no widget's value, so no path enters that way,
+and a path that only looks like one the dataflow reads is refused as before.
 
 Such a file is no source where a run of the same Solve found none: the next
 round that keeps its path is refused for its source, and the loader's Dataset
@@ -150,6 +150,12 @@ NAME_IT = {
     "code-that-does-not-parse": _node("names", CA, f'import pandas as pd\nreturn pd.read_json("{STOPS}"',
                                       "read the stops"),
     "a-charts-description": _node("names", VEGA, json.dumps({"description": STOPS, "mark": "bar"}), "draw the stops"),
+    "a-charts-rows": _node("names", VEGA, json.dumps({
+        "data": {"values": [{"line": "Red", "url": STOPS}]}, "mark": "bar"}), "draw the stops"),
+    "a-charts-named-rows": _node("names", VEGA, json.dumps({
+        "datasets": {"lines": [{"line": "Red", "stopsUrl": STOPS}]}, "data": {"name": "lines"}, "mark": "bar",
+    }), "draw the stops"),
+    "a-charts-notes": _node("names", VEGA, json.dumps({"usermeta": {"sourceUrl": STOPS}, "mark": "bar"}), "draw the stops"),
 }
 
 

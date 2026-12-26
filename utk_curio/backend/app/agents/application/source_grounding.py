@@ -810,18 +810,24 @@ def _python_paths(code: str) -> set[str]:
     return paths
 
 
+#: The keys that hold a document's own rows, inline or by name, and its
+#: author's notes. Nothing under them is loaded: a ``url`` there is a column.
+_ROWS_AND_NOTES = frozenset({"values", "datasets", "usermeta"})
+
+
 def _addresses(document: object) -> list[str]:
     """Each address a chart's or a map's *document* loads: the text a key
     that ends in "url" gives, as Vega-Lite's ``url`` and Autark's
-    ``pbfFileUrl`` and its other files' do. Its other texts, a title or a
-    description among them, load nothing."""
+    ``pbfFileUrl`` and its other files' do, outside its rows and notes
+    (:data:`_ROWS_AND_NOTES`). Its other texts, a title or a description
+    among them, load nothing."""
     found: list[str] = []
     pending = [document]
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
             found += [text for key, text in value.items() if key.lower().endswith("url") and isinstance(text, str)]
-            pending += value.values()
+            pending += [held for key, held in value.items() if key not in _ROWS_AND_NOTES]
         elif isinstance(value, list):
             pending += value
     return found
