@@ -18,9 +18,11 @@ The rules (all runtime-enforced; prompt wording only teaches them):
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
 - a path only the dataflow's nodes read is no source where a run of the same
-  Solve found no file there (:func:`found_no_file`);
+  Solve found no file there (:func:`found_no_file`), nor of a loader whose
+  source is known (:func:`_dataflow_refusal`);
 - when the user asked for catalog datasets by id (or confirmed some for the
-  node), code that reads catalog data must read one of those (#411);
+  node), code that reads catalog data, or a file only the dataflow's nodes
+  read, must read one of those (#411);
 - a **URL** is grounded only when the runtime probed it this run (the dev/67-4
   gate: ``verified``, or ``401``/``403`` = the endpoint exists behind a
   credential) or an already-verified candidate row in this session carries
@@ -1953,9 +1955,14 @@ def _dataflow_match(literal: str, ctx: GroundingContext) -> bool:
 def _dataflow_refusal(literal: str, ctx: GroundingContext, where: str) -> str | None:
     """Why the path *literal*, which only the dataflow grounds, is no source
     of the node, read at *where*, or None: a run of this Solve found no file
-    there."""
+    there, or the node is a loader whose source is known
+    (``GroundingContext.tied``), which a file nobody gave it is not. Where
+    the user asked for datasets by id, their own check judges the read too
+    (:func:`_unrequested_catalog_reads`)."""
     if _norm_path(literal) in ctx.missing_paths:
         return agent_text.message("grounding.local-file-missing", where=where)
+    if ctx.tied is not None:
+        return agent_text.message("grounding.file-not-tied-to-the-loader", where=where)
     return None
 
 
@@ -2022,9 +2029,10 @@ def _not_tied_message(read_at: str, catalog: CatalogRef, ctx: GroundingContext) 
     )
 
 
-def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: GroundingContext) -> list[str]:
+def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str | None]], ctx: GroundingContext) -> list[str]:
     """#411: the user asked for particular catalog datasets. Code that reads
-    catalog data but none of those put another dataset in their place, so each
+    catalog data, or a file only the dataflow grounds (a read that names no
+    dataset), but none of those put another source in their place, so each
     read is refused with both named. A requested dataset read beside another
     one (a boundary to clip by) stays grounded."""
     requested = ctx.requested_dataset_ids or set()
@@ -2032,6 +2040,7 @@ def _unrequested_catalog_reads(catalog_reads: list[tuple[str, str]], ctx: Ground
         return []
     asked = ", ".join(repr(d) for d in sorted(requested))
     return [
+        agent_text.message("grounding.unrequested-file", read_at=read_at, asked=asked) if dataset_id is None else
         agent_text.message("grounding.unrequested-dataset", read_at=read_at, dataset=repr(dataset_id), asked=asked)
         for read_at, dataset_id in catalog_reads
     ]
@@ -2088,14 +2097,15 @@ def _picks_left_out(
 
 def _judge_refs(
     refs: list[SourceRef], ctx: GroundingContext, functions: dict,
-) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
+) -> tuple[list[str], list[dict], list[tuple[str, str | None]]]:
     """``(violations, source refs, catalog reads)`` for the scan's literals:
     a Data Catalog id must be one of this project's, of the kind the call's
     argument names on the functions page; a path must be user-, dataflow- or
     catalog-known; a URL must be verified (session evidence or a probe now)."""
     violations: list[str] = []
     source_refs: list[dict] = []
-    catalog_reads: list[tuple[str, str]] = []  # #411: (where, dataset id)
+    # #411: (where, dataset id), None for a file only the dataflow grounds.
+    catalog_reads: list[tuple[str, str | None]] = []
     for ref in refs:
         where = f"{ref.literal!r} (line {ref.line})"
         if ref.kind == "catalog-id":
@@ -2145,6 +2155,7 @@ def _judge_refs(
                 if refusal is not None:
                     violations.append(refusal)
                     continue
+                catalog_reads.append((where, None))
                 source_refs.append({"kind": DATAFLOW_PATH, "value": ref.literal[:_VALUE_MAX_CHARS]})
             else:
                 violations.append(

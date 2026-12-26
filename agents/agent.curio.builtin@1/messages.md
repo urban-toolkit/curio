@@ -1425,6 +1425,10 @@ edges[{i}].{field} {view}: no map or plot of {endpoint} has an id; name the view
 
 {read_at}: loads the Data Catalog dataset {dataset}, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using another one
 
+## grounding.unrequested-file
+
+{read_at}: a file the dataflow's nodes read, but the user asked for {asked}; load the dataset the user asked for, or ask the user before using this file in its place
+
 ## grounding.picks-left-out
 
 this code does not load {left}, which the user picked for this loader; load every dataset the user picked for it, each by its id
@@ -1456,6 +1460,10 @@ this code does not load {left}, which the user picked for this loader; load ever
 ## grounding.local-file-missing
 
 {where}: a run of this code found no file there, though the dataflow names this path; the user gave no such path and no Data Catalog dataset resolves to it
+
+## grounding.file-not-tied-to-the-loader
+
+{where}: a file the dataflow's nodes read, which nobody gave this loader as its source; load the source the user picked for this loader or the dataset it names, or say in one line which source this loader needs
 
 ## grounding.url-unverified-no-probe
 

@@ -12,7 +12,8 @@ looks like one the dataflow reads is refused as before.
 
 Such a file is no source where a run of the same Solve found none: the next
 round that keeps its path is refused for its source, and the loader's Dataset
-Finder is asked.
+Finder is asked. Nor is it the source of a loader whose own is known, which
+loads that one.
 """
 from __future__ import annotations
 
@@ -352,3 +353,47 @@ def test_a_path_the_user_typed_stays_theirs_to_load(app, tmp_curio):
 
     assert _kinds(outcome)[0] == "execution-error" and "ungrounded-source" not in _kinds(outcome)
     assert asked == [None]
+
+
+# -- a loader whose source is known -------------------------------------------
+
+ASKED = "data.test.street-trees"
+LOADS_IT = f'trees = curio_load_data("{ASKED}")\n'
+
+
+def _judged(code: str, **known):
+    """What the check says of *code* for a loader of a dataflow that reads
+    :data:`TREES`, and the files its builder is handed."""
+    from utk_curio.backend.app.agents.application import source_grounding
+
+    ctx = source_grounding.GroundingContext(
+        is_data_loading=True, code_engine="python", dataflow_paths=lambda: frozenset({TREES}),
+        catalog_ids={ASKED: source_grounding.CatalogRef(ASKED, "Street trees", "csv", "")}, **known)
+    verdict = source_grounding.check_grounding(code, "python", ctx)
+    return verdict, None if verdict.ok else source_grounding.failure_kind(verdict), ctx
+
+
+def test_a_loader_asked_for_a_dataset_does_not_load_a_file_in_its_place():
+    verdict, kind, _ctx = _judged(READS_THE_FILE, requested_dataset_ids={ASKED})
+    assert (verdict.ok, kind) == (False, "ungrounded-source")
+    assert f"{TREES!r} (line 2): a file the dataflow's nodes read, but the user asked for {ASKED!r}" in verdict.violations[0]
+
+    # Beside the dataset it was asked for, the file is a source.
+    assert _judged(LOADS_IT + READS_THE_FILE, requested_dataset_ids={ASKED})[0].ok
+
+
+@pytest.mark.parametrize("code", [READS_THE_FILE, LOADS_IT + READS_THE_FILE], ids=["alone", "beside-its-source"])
+def test_a_loader_whose_source_is_known_loads_no_other_nodes_file(code):
+    from utk_curio.backend.app.agents.application.turns import grounding
+
+    verdict, kind, ctx = _judged(code, tied=lambda catalog: catalog.dataset_id == ASKED)
+
+    assert (verdict.ok, kind) == (False, "ungrounded-source")
+    assert "a file the dataflow's nodes read, which nobody gave this loader as its source" in verdict.violations[0]
+    assert grounding._source_grounding_inputs(ctx)["dataflowPaths"] == []
+
+
+@pytest.mark.parametrize("known", [{"requested_dataset_ids": {ASKED}}, {"tied": lambda _catalog: False}],
+                         ids=["asked-for-a-dataset", "source-known"])
+def test_a_path_the_user_typed_is_theirs_to_load_there_too(known):
+    assert _judged(READS_THE_FILE, user_paths={TREES}, **known)[0].ok
