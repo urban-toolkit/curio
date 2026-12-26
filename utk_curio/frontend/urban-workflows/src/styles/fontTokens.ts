@@ -34,27 +34,40 @@ export function firstFamily(stack: string): string {
 /** The weights code is set in (fonts.css declares Source Code Pro at both). */
 const CODE_WEIGHTS = [400, 600];
 
+const pageFonts = (): FontFaceSet | undefined => (typeof document === "undefined" ? undefined : document.fonts);
+
+/**
+ * Starts loading the code font, as every page does when it opens: before any
+ * text on it needs the font, and whether or not it has a code editor.
+ */
+export function loadTheCodeFont(
+  fonts: FontFaceSet | undefined = pageFonts(),
+  codeStack: string = fontToken("--curio-font-mono"),
+): void {
+  const family = firstFamily(codeStack);
+  if (!fonts || !family) return;
+  for (const weight of CODE_WEIGHTS) {
+    void fonts.load(`${weight} 13px "${family}"`).catch(() => undefined);
+  }
+}
+
 /**
  * Monaco measures its glyphs when an editor starts and keeps the widths for
  * every editor of that font. An editor started before the code font loaded
  * keeps a fallback's widths, so its caret and selections drift from the text
- * once the font draws. The code font starts loading as the page does, and
- * *remeasure* (`monaco.editor.remeasureFonts`) runs each time a face of it
- * lands: a weight, or a subset that loads when text first needs it.
+ * once the font draws. *remeasure* (`monaco.editor.remeasureFonts`) runs each
+ * time a face of it lands: a weight, or a subset that loads when text first
+ * needs it. A face that landed before Monaco came is measured as it is.
  */
 export function remeasureWhenTheCodeFontLoads(
   remeasure: () => void,
-  fonts: FontFaceSet | undefined = typeof document === "undefined" ? undefined : document.fonts,
+  fonts: FontFaceSet | undefined = pageFonts(),
   codeStack: string = fontToken("--curio-font-mono"),
 ): void {
-  if (!fonts) return;
   const family = firstFamily(codeStack);
-  if (!family) return;
+  if (!fonts || !family) return;
   fonts.addEventListener("loadingdone", (event) => {
     const faces = (event as FontFaceSetLoadEvent).fontfaces ?? [];
     if (faces.some((face) => firstFamily(face.family) === family)) remeasure();
   });
-  for (const weight of CODE_WEIGHTS) {
-    void fonts.load(`${weight} 13px "${family}"`).catch(() => undefined);
-  }
 }

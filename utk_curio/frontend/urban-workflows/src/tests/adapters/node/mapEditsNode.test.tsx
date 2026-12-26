@@ -54,12 +54,16 @@ jest.mock("../../../components/editing/WidgetsEditor", () => ({ __esModule: true
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
 import { useAutkViewBehavior } from "../../../adapters/node/autkViewBehavior";
 import NodeEditor from "../../../components/editing/NodeEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { useNodeState } from "../../../hook/useNodeState";
 import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../../providers/ProvenanceProvider";
 import { ProvenanceDrawerContext, type NodeProvenanceTarget } from "../../../providers/provenanceDrawerContext";
 import { editFeaturesCode, normalizeEditFeatures, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { grammarRuns, nodeInput, resetAutkNodeMocks } from "../../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const LOADER = "buildings";
 const NODE = "interaction";

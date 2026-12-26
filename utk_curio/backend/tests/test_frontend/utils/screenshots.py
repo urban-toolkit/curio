@@ -19,6 +19,7 @@ from .capture_waits import (
     CODE_WEBFONT_FAMILY,
     WEBFONT_FAMILY,
     _wait_for_changes_kept,
+    _wait_for_editors_loaded,
     _wait_for_functions_read,
     _wait_for_map_tiles,
     _wait_for_no_node_running,
@@ -808,6 +809,9 @@ def save_workflow_test_screenshot(
 
     if not allow_running:
         _wait_for_no_node_running(page)
+
+    # Before the fit: a notebook cell is as tall as its editor.
+    _wait_for_editors_loaded(page)
 
     # Pin the ReactFlow viewport to a deterministic fitView before any
     # capture, so baselines and subsequent comparisons share the same

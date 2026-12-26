@@ -287,6 +287,9 @@ def test_the_owner_opens_a_dashboard_that_draws_without_a_run(
         ".filter((n) => n.style?.display !== 'none').map((n) => n.id)"
     )
     assert visible == [CHART], f"tiles on the page: {visible!r}"
+    # And nobody can see the code or the spec of any of the three, so the page
+    # never loaded the code editor.
+    assert page.evaluate("typeof window.monaco") == "undefined", "a dashboard of charts loaded the code editor"
 
 
 def _serve_hosted(app_frontend: "FrontendPage", current_server: str, monkeypatch) -> str:

@@ -1,7 +1,8 @@
 """What a capture waits for first: the dataflow a canvas page opens, the
 viewport fit, toasts swept away, the webfont, no node running, the server
-holding the tab's last change, each Data Pool's preview read, and each Autark
-map's map tiles come. Also a viewport that has landed after a move.
+holding the tab's last change, each code editor loaded, each Data Pool's preview
+read, and each Autark map's map tiles come. Also a viewport that has landed after
+a move.
 """
 
 import contextlib
@@ -461,6 +462,28 @@ def _wait_for_changes_kept(page) -> bool:
     """
     try:
         page.wait_for_function(_CHANGES_SETTLED_JS, timeout=CHANGES_KEPT_TIMEOUT_MS)
+        return True
+    except Exception:  # noqa: BLE001 - a settle wait must never fail a test
+        return False
+
+
+#: How long a capture waits for the page's code editors to have loaded.
+EDITORS_LOADED_TIMEOUT_MS = 15000
+
+# True once no code or spec editor on the page still waits for Monaco, which
+# loads on demand (``data-curio-editor`` on what ``Editor.tsx`` shows until then).
+_EDITORS_LOADED_JS = """() => !document.querySelector('[data-curio-editor="loading"]')"""
+
+
+def _wait_for_editors_loaded(page) -> bool:
+    """Wait until every code and spec editor on the page has loaded, so a frame
+    shows the code, not "Loading...", and a notebook cell has its code's height.
+    Returns whether it did.
+
+    Never raises: an editor that never loads shows up as a diff.
+    """
+    try:
+        page.wait_for_function(_EDITORS_LOADED_JS, timeout=EDITORS_LOADED_TIMEOUT_MS)
         return True
     except Exception:  # noqa: BLE001 - a settle wait must never fail a test
         return False

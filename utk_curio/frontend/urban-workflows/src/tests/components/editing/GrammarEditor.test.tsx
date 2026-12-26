@@ -78,7 +78,11 @@ jest.mock("../../../providers/CollaborationProvider", () => ({
 }));
 
 import GrammarEditor from "../../../components/editing/GrammarEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { SCROLLBAR_PX } from "../../../components/editing/nodeEditorScrolling";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const { __editors, __setDiagnosticsOptions } = jest.requireMock("@monaco-editor/react");
 const lastEditor = () => __editors[__editors.length - 1];

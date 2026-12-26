@@ -144,6 +144,7 @@ def test_an_empty_vega_node_maps_a_geodataframe_artifact(
     require_owner_view(page)
     node_locator(page, LOADER_ID).wait_for(state="visible", timeout=45000)
     node_locator(page, VEGA_ID).wait_for(state="visible", timeout=45000)
+    node_locator(page, VEGA_ID).locator(".monaco-editor").first.wait_for(state="attached", timeout=30000)
 
     # An edge alone carries no schema, so nothing has been written yet.
     before = _grammar_value(page, VEGA_ID)

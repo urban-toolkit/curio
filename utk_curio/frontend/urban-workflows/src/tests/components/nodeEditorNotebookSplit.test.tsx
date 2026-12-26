@@ -33,8 +33,12 @@ jest.mock("../../components/editing/WidgetsEditor", () => ({ __esModule: true, d
 jest.mock("../../components/editing/CodeEditor", () => ({ __esModule: true, default: () => <div data-testid="code-editor" /> }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { loadEditor } from "../../components/editing/Editor";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { NodeHeaderSlotContext } from "../../components/editing/nodeHeaderSlot";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const OUTPUT_ID = "vega-n1";
 

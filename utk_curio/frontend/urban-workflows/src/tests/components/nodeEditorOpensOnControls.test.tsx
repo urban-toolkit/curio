@@ -68,6 +68,10 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { loadEditor } from "../../components/editing/Editor";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const DATA: WidgetDef = { name: "data", type: "dataset", label: "Data", default: "" };
 const FILE_NAME: WidgetDef = { name: "file_name", type: "text", label: "File name", default: "" };

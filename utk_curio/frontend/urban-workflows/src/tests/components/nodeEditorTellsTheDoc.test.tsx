@@ -49,6 +49,10 @@ jest.mock('../../components/editing/WidgetsEditor', () => ({
 }));
 
 import NodeEditor from '../../components/editing/NodeEditor';
+import { loadEditor } from '../../components/editing/Editor';
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const props = {
   setSendCodeCallback: jest.fn(),

@@ -12,6 +12,10 @@
  * code node's code, whose pane stays mounted and hidden, and above a chart or
  * a map, which fills the rest of the tile. A viewer's change asks for a run
  * and never marks the dataflow to save, and a tile's code is read-only.
+ *
+ * The page mounts every node of the dataflow, since the component that holds a
+ * node's editor holds its run too, but draws only the editors people can see,
+ * so a dashboard of charts never loads the code editor.
  */
 import React from "react";
 import { fireEvent, render, within } from "@testing-library/react";
@@ -47,11 +51,15 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 jest.mock("../../components/editing/WidgetsEditor", () => ({ __esModule: true, default: () => null }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { loadEditor } from "../../components/editing/Editor";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const baseProps = {
   setSendCodeCallback: jest.fn(),
   setOutputCallback: jest.fn(),
-  data: { nodeId: "n1", outputCallback: jest.fn() },
+  data: { nodeId: "n1", outputCallback: jest.fn(), dashboardPinned: true },
   output: { code: "", content: "" },
   nodeType: "curio.builtin/python-computation",
   readOnly: false,
@@ -92,10 +100,13 @@ function nodeData(widgets: WidgetDef[]) {
 
 /** The Bootstrap pane the code editor sits in. */
 function codePane(container: HTMLElement): HTMLElement {
-  const pane = container.querySelector("[data-testid='monaco']")?.closest<HTMLElement>(".tab-pane");
+  const pane = container.querySelector("[data-curio-functions]")?.closest<HTMLElement>(".tab-pane");
   if (!pane) throw new Error("no code pane rendered");
   return pane;
 }
+
+/** How many code or spec editors are drawn, in any pane. */
+const editorsDrawn = (container: HTMLElement) => container.querySelectorAll("[data-testid='monaco']").length;
 
 test("a pinned code node shows its code pane, where its output is", () => {
   mockDashboardOn = true;
@@ -150,8 +161,9 @@ describe("a pinned node's widgets are its tile's controls (#1117)", () => {
     expect(pane.querySelector("[data-widget-controls]")).not.toBeNull();
     expect(within(pane).getByRole("radio", { name: "five" })).toBeTruthy();
     expect(pane.querySelector("[data-testid='monaco']")).toBeNull();
-    // Its editor holds the node's run: mounted, in a pane that is not shown.
+    // What holds the node's run: mounted, in a pane that is not shown.
     expect(codePane(container).classList.contains("active")).toBe(false);
+    expect(editorsDrawn(container)).toBe(0);
   });
 
   test("a chart shows them above its output, which fills the rest of the tile", () => {
@@ -248,6 +260,43 @@ describe("a pinned node's widgets are its tile's controls (#1117)", () => {
 
     expect(container.querySelector("[data-widget-controls]")).toBeNull();
     expect(activePane(container).querySelector("[data-testid='monaco']")).not.toBeNull();
+  });
+});
+
+describe("an editor nobody can see is not drawn on a dashboard", () => {
+  const chart = { nodeType: "curio.builtin/vis-vega", outputId: "vega-n1", code: false, grammar: true, defaultValue: "{}" };
+  const map = {
+    nodeType: "curio.builtin/autk-grammar", contentComponent: <div />, code: false, grammar: true, defaultValue: "{}",
+  };
+  const notPinned = { nodeId: "n1", outputCallback: jest.fn() };
+
+  test.each([
+    ["a chart's spec, behind the chart", chart],
+    ["a map's document, behind the map", map],
+    ["the code of a node that is not pinned, whose tile is not shown", { data: notPinned }],
+    ["the document of an Autark node that is not pinned", { ...map, contentComponent: undefined, data: notPinned }],
+  ])("%s", (_what, props) => {
+    mockDashboardOn = true;
+
+    const { container } = render(<NodeEditor {...baseProps} {...props} />);
+
+    expect(editorsDrawn(container)).toBe(0);
+  });
+
+  test("a tile with nothing but its document to show draws it", () => {
+    mockDashboardOn = true;
+
+    const { container } = render(<NodeEditor {...baseProps} {...map} contentComponent={undefined} />);
+
+    expect(activePane(container).querySelector("[data-testid='monaco']")).not.toBeNull();
+  });
+
+  test("on the canvas it is drawn, behind the chart too: what people type together goes through it", () => {
+    const { container } = render(<NodeEditor {...baseProps} {...chart} data={notPinned} />);
+    fireEvent.click(within(container).getByLabelText("Output"));
+
+    expect(activePane(container).querySelector("#vega-n1")).not.toBeNull();
+    expect(editorsDrawn(container)).toBe(1);
   });
 });
 

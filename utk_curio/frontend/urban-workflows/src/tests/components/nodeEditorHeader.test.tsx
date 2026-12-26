@@ -45,8 +45,12 @@ jest.mock("../../components/editing/WidgetsEditor", () => ({
 }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { loadEditor } from "../../components/editing/Editor";
 import { clearVegaLiteTemplate, registerVegaLiteTemplate } from "../_support/vegaLiteTemplate";
 import { chipsOf, draggedText, eachCategory, headerRow, openCategory } from "../_support/stripCategories";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const PACKAGE_BARS = "curio.vega-lite/bars@1";
 const WIDGETS = [

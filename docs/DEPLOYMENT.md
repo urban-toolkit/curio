@@ -674,6 +674,7 @@ You have two TLS options depending on what your IT department provides. Pick one
 
 ```caddy
 lab-name.your-uni.edu {
+    encode zstd gzip
     handle_path /curio/api/* { reverse_proxy localhost:5002 }
     handle_path /curio/* { reverse_proxy localhost:8080 }
     redir /curio /curio/ 301
@@ -684,6 +685,7 @@ lab-name.your-uni.edu {
 
 ```caddy
 lab-name.your-uni.edu {
+    encode zstd gzip
     tls /etc/ssl/certs/lab-name.crt /etc/ssl/private/lab-name.key
     handle_path /curio/api/* { reverse_proxy localhost:5002 }
     handle_path /curio/* { reverse_proxy localhost:8080 }

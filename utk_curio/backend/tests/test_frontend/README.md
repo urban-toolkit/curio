@@ -645,7 +645,7 @@ test_frontend/
     environment.py            # REPO_ROOT, state_root, stack flags and public config, debug_log
     sandbox.py                # direct sandbox calls, execute_workflow_programmatically
     vega_svg.py               # Vega-Lite SVG helpers
-    capture_waits.py          # viewport fit, dismiss_toasts, webfont and running-node waits
+    capture_waits.py          # viewport fit, dismiss_toasts, webfont, loaded-editor and running-node waits
     images.py                 # captures (a Curio tooltip hidden unless kept), _compare_images
     dialogs.py                # accept_confirm_dialog, wait_for_drawer_closed, leave_agent_badge
     screenshots.py            # save_workflow_test_screenshot, mint, re-mint and candidates, frame_nodes
@@ -697,6 +697,8 @@ test_frontend/
   test_canvas_authoring_e2e.py     # build by hand: dataset -> drag -> connect -> run
   test_multi_input_authoring_e2e.py # two palette-dragged producers wired into one node's circles (#159, #662)
   test_canvas_delete_key_e2e.py    # Delete and Backspace both delete; neither does inside Monaco (#153)
+  test_editor_on_demand_e2e.py     # sign-in never loads Monaco, and the gallery loads it ahead; on the canvas
+                                   # an editor takes typing and runs, with no request outside the test stack
   test_autark_grammar_edit_e2e.py  # a mid-document grammar edit sticks on the first keystroke (#157)
   test_project_page_scroll_e2e.py  # the projects grid scrolls inside the viewport (#161) - no canvas
   test_global_imports_e2e.py       # an upstream import reaches downstream; np/wkt need none (#158)

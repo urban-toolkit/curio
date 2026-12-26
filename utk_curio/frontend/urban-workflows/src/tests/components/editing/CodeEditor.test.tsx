@@ -128,6 +128,7 @@ jest.mock("../../../utils/palettePackageFactoryDraft", () => ({
 }));
 
 import CodeEditor from "../../../components/editing/CodeEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { SCROLLBAR_PX } from "../../../components/editing/nodeEditorScrolling";
 import { NotebookViewContext } from "../../../providers/flow/notebookViewContext";
 import { clearPackageNodes } from "../../../registry/nodeRegistry";
@@ -135,6 +136,9 @@ import { forgetNodeFunctions } from "../../../services/packages/nodeFunctions";
 import { packagesApi } from "../../../services/packages/packagesApi";
 import { clearToken, setToken } from "../../../utils/authApi";
 import { registerSavedNode } from "../../_support/savedNode";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const { __editors, __setModelMarkers, __monacoStub } = jest.requireMock("@monaco-editor/react");
 const lastEditor = () => __editors[__editors.length - 1];

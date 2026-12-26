@@ -159,6 +159,10 @@ jest.mock("../../hook/useNodeState", () => {
 });
 
 import UniversalNode from "../../components/UniversalNode";
+import { loadEditor } from "../../components/editing/Editor";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 type MockScheduler = {
   unstable_flushUntilNextPaint: () => void;

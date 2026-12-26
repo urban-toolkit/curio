@@ -140,6 +140,7 @@ def test_editing_a_middle_line_of_the_autark_grammar_sticks(
     grammar_tab = node_el.locator('.nav-link[data-rr-ui-event-key="grammar"]').first
     grammar_tab.wait_for(state="visible", timeout=20000)
     grammar_tab.dispatch_event("click")
+    node_el.locator(".monaco-editor").first.wait_for(state="attached", timeout=30000)
 
     # An edge alone carries no schema, so nothing has been written yet.
     before = _grammar_value(page, node_id)

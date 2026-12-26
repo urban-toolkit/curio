@@ -71,7 +71,11 @@ jest.mock("../../../hook/usePackageBackendRun", () => ({
 }));
 
 import CodeEditor from "../../../components/editing/CodeEditor";
+import { loadEditor } from "../../../components/editing/Editor";
 import { clearCurrentProject, setCurrentProject } from "../../../registry/projectPackagesStore";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 const PYTHON = "curio.builtin/python-computation";
 const CODE = 'trees = curio_load_data("imported.xstreet-trees")\nreturn trees';

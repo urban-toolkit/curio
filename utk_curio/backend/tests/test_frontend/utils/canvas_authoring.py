@@ -876,9 +876,9 @@ def drag_to_canvas_with_the_mouse(page, grip, *, at: tuple[float, float],
     return node_id
 
 
-# Monaco is bundled and pinned on ``window`` by index.tsx, so the editor
-# instance is reachable; it is found by DOM containment because a canvas holds
-# one editor per code node and ``getEditors()`` returns all of them.
+# Monaco is on ``window`` once an editor has loaded it (monacoSetup.ts), so the
+# editor instance is reachable; it is found by DOM containment because a canvas
+# holds one editor per code node and ``getEditors()`` returns all of them.
 _SET_NODE_CODE_JS = r"""({ nodeId, code }) => {
     const nodeEl = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
     if (!nodeEl) return "node is not on the canvas";

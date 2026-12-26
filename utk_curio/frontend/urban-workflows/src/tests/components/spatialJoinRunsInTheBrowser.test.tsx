@@ -104,6 +104,10 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 }));
 
 import NodeEditor from "../../components/editing/NodeEditor";
+import { loadEditor } from "../../components/editing/Editor";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 /** What each node feeding the join handed it, from dev's evidence. */
 const ON_THE_GROUND = { path: "1794945771869_ab89a326", dataType: "geodataframe" };

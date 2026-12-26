@@ -198,8 +198,12 @@ jest.mock("../../registry/nodeRegistry", () => {
 });
 
 import UniversalNode from "../../components/UniversalNode";
+import { loadEditor } from "../../components/editing/Editor";
 import { inputsByPath, ONE_ROW, resetAutkNodeMocks } from "../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../_support/autkNode";
+
+// The editor loads on demand (components/editing/Editor): here, before the first case.
+beforeAll(loadEditor);
 
 type MockScheduler = {
   unstable_flushUntilNextPaint: () => void;

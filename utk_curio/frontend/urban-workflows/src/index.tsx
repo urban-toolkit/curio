@@ -1,13 +1,11 @@
 import "./styles/fonts.css";
 import "./styles/curioTokens.css";
 import "./styles/base.css";
-import React from "react";
+import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import * as monaco from "monaco-editor";
-import { loader } from "@monaco-editor/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { curioMuiTheme } from "./styles/muiTheme";
-import { remeasureWhenTheCodeFontLoads } from "./styles/fontTokens";
+import { loadTheCodeFont } from "./styles/fontTokens";
 import {
   Routes,
   Route,
@@ -15,38 +13,8 @@ import {
   useParams,
 } from "react-router-dom";
 
-(self as any).MonacoEnvironment = {
-  getWorker(_: string, label: string) {
-    if (label === "json") {
-      return new Worker(
-        new URL("monaco-editor/esm/vs/language/json/json.worker", import.meta.url)
-      );
-    }
-    if (label === "css" || label === "scss" || label === "less") {
-      return new Worker(
-        new URL("monaco-editor/esm/vs/language/css/css.worker", import.meta.url)
-      );
-    }
-    if (label === "html" || label === "handlebars" || label === "razor") {
-      return new Worker(
-        new URL("monaco-editor/esm/vs/language/html/html.worker", import.meta.url)
-      );
-    }
-    if (label === "typescript" || label === "javascript") {
-      return new Worker(
-        new URL("monaco-editor/esm/vs/language/typescript/ts.worker", import.meta.url)
-      );
-    }
-    return new Worker(
-      new URL("monaco-editor/esm/vs/editor/editor.worker", import.meta.url)
-    );
-  },
-};
-
-loader.config({ monaco });
-(window as unknown as { monaco: typeof monaco }).monaco = monaco;
-// An editor started before the code font loaded measures it once it lands.
-remeasureWhenTheCodeFontLoads(() => monaco.editor.remeasureFonts());
+// As the page opens, before any text on it asks for the font.
+loadTheCodeFont();
 
 import "./registry";
 import { refreshPackageRegistry } from "./registry/packageRegistryBootstrap";
@@ -74,6 +42,7 @@ import { ToastProvider } from "./providers/ToastProvider";
 import { listenForPeerDatasetCatalogRefresh } from "./services/datasetCatalog";
 import { BackendHealthBanner } from "./providers/BackendHealthBanner";
 import { MainCanvas } from "./components/MainCanvas";
+import { loadEditor } from "./components/editing/Editor";
 import { ReactFlowProvider } from "reactflow";
 import ProvenanceProvider from "./providers/ProvenanceProvider";
 import { RequireAuth } from "./components/RequireAuth";
@@ -102,11 +71,18 @@ import MonitorPage from "./pages/monitor/MonitorPage";
 import SettingsPage from "./pages/settings/SettingsPage";
 import { installClientErrorReporter } from "./utils/clientErrorReporter";
 
-const MainCanvasRoute: React.FC = () => (
-  <DataflowProviders>
-    <MainCanvas />
-  </DataflowProviders>
-);
+const MainCanvasRoute: React.FC = () => {
+  // The code editor loads beside the dataflow, so it is there once the nodes are.
+  useEffect(() => {
+    void loadEditor();
+  }, []);
+
+  return (
+    <DataflowProviders>
+      <MainCanvas />
+    </DataflowProviders>
+  );
+};
 
 /**
  * A dataflow's dashboard: the same project, the same id, rendered as a page.
@@ -141,6 +117,14 @@ const HomeRedirect: React.FC = () => {
 
 const ProjectsRoute: React.FC = () => {
   const { skipProjectPage } = useUserContext();
+
+  // A dataflow opens from here, so the code editor loads ahead of it, once the
+  // page is idle, or after two seconds in Safari, which does not say when.
+  useEffect(() => {
+    const ahead = () => void loadEditor();
+    if ("requestIdleCallback" in window) window.requestIdleCallback(ahead);
+    else setTimeout(ahead, 2_000);
+  }, []);
 
   if (skipProjectPage) return <Navigate to="/dataflow" replace />;
 
