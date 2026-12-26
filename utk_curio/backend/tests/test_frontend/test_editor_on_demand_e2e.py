@@ -34,6 +34,8 @@ from .utils import (
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
+pytestmark = pytest.mark.accounts
+
 NODE = "typed-node"
 CODE = "return 40 + 2"
 TYPED = "  # typed"
@@ -62,7 +64,6 @@ def _spec() -> dict:
     }
 
 
-@pytest.mark.accounts
 def test_the_sign_in_page_never_loads_the_code_editor(app_frontend: "FrontendPage", page):
     page.goto(f"{app_frontend.base_url}/auth/signin")
     page.get_by_role("button", name="Sign in", exact=True).wait_for(timeout=45000)
