@@ -768,11 +768,14 @@ class Endpoint:
 
 #: What stands in place of a host an error names.
 _HOST = REDACTED_TEMPLATE.format(name="host")
-#: The last label that makes a bare name a host's: one that servers' names end
-#: with, or a country's two letters, but for those that end a file's name.
-_HOST_ENDS = (r"(?:com|org|net|edu|gov|mil|io|ai|dev|app|cloud|run|space|site|online|tech|xyz|network|local"
-              r"|localdomain|localhost|internal|intranet|lan|home|corp|svc|cluster|test|example|invalid"
-              r"|(?!(?:py|md|js|ts|sh|so|db|gz|id)\b)[a-z]{2})")
+#: The last label that makes a bare name a host's: one of these, which servers'
+#: names end with, or a country's two letters, but for those that end a file's.
+_HOST_ENDS = "|".join((
+    "com", "org", "net", "edu", "gov", "mil", "io", "ai", "dev", "app", "cloud", "run", "space", "site", "online",
+    "tech", "xyz", "network", "local", "localdomain", "localhost", "internal", "intranet", "lan", "home", "corp",
+    "svc", "cluster", "test", "example", "invalid",
+))
+_FILE_ENDS = "|".join(("py", "md", "js", "ts", "sh", "so", "db", "gz", "id"))
 #: The ways an error names a host. A dotted name of Curio's own, such as a
 #: module, a tool, an agent or a file, is in none of them.
 _HOST_FORMS = tuple(re.compile(form, re.IGNORECASE) for form in (
@@ -786,7 +789,8 @@ _HOST_FORMS = tuple(re.compile(form, re.IGNORECASE) for form in (
     # Before its port, a container's one word among them.
     r"(?<![\w.-])(?=[\w.-]*[a-z])\w[\w.-]*(?<!\.py)(?<!\.c)(?=:\d{2,5}(?![\w:]|\.\d))",
     # Alone, as several labels, those a certificate's wildcard stands before among them.
-    rf"(?<![\w.-])(?:\*?\.)?(?!utk_curio\.)(?:[\w-]+\.)+{_HOST_ENDS}(?![\w@-]|\.\w)",
+    rf"(?<![\w.-])(?:\*?\.)?(?!utk_curio\.)(?:[\w-]+\.)+"
+    rf"(?:{_HOST_ENDS}|(?!(?:{_FILE_ENDS})\b)[a-z]{{2}})(?![\w@-]|\.\w)",
 ))
 
 
