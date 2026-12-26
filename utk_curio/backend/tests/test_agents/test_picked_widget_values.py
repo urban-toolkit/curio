@@ -6,7 +6,8 @@ refused wherever an agent gives one, by one rule
 (``widget_grammar.picked_problem``): a change of a node's settings and a
 scenario's copy name the node on that input and its widgets, which are what to
 change; a node a plan or a node.create adds, and the code of a content run,
-declare the widget with no value of its own.
+declare the widget with no value of its own. An empty value sets nothing, so
+the call that gives one lands with its others.
 
 The dataflow is the flood example's: two depth loaders read their period from
 one node's widget. New names are imported inside each test, so the module
@@ -29,6 +30,8 @@ LATER = "data.test.depth-2050"
 CHOICES = {"2020 - 2050": "data.test.depth-2020", "2050 - 2080": LATER}
 TIMELINE = {"name": "timeline", "type": "choice", "label": "Projection period", "default": "2020 - 2050",
             "options": {"choices": list(CHOICES)}}
+#: A widget of a loader's own beside the Data an input picks.
+YEAR = {"name": "year", "type": "number", "label": "Year", "default": 2020}
 LOADS = "return curio_load_data([!! data !!])"
 
 
@@ -59,7 +62,7 @@ def flood(client, user_and_token, tmp_curio):
                 _node("report", CA, "Period of the report", "return '2020 - 2050'"),
                 _node("with", DL, "Depth with NbS", LOADS, _picked("input_1")),
                 _node("reported", DL, "Reported depth", LOADS, _picked("input_0")),
-                _node("alone", DL, "Depth alone", LOADS, _picked("input_0")),
+                _node("alone", DL, "Depth alone", LOADS, _picked("input_0"), YEAR),
             ],
             "edges": [
                 {"id": "period-with", "source": "period", "target": "with", "targetHandle": "in_1"},
@@ -116,6 +119,18 @@ def test_the_widget_of_the_node_on_that_input_takes_the_value(client, flood, mon
     assert nodes["period"]["metadata"]["widgets"][0]["value"] == "2050 - 2080"
 
 
+def test_an_empty_value_for_it_sets_nothing_and_the_calls_other_values_land(client, flood, monkeypatch):
+    token, project = flood
+    _install(client, token, project, NB)
+    att = _attach(client, token, project, NB)
+    body, calls = _ask(client, token, project, att, monkeypatch, [
+        _tail("node.settings.write", nodeId="alone", widgets={"data": "", "year": 2050}), "Changed it."])
+    assert [card["status"] for card in _cards(body)] == ["applied"], calls[-1][-1]
+    values = {widget["name"]: widget.get("value")
+              for widget in _by_id(_saved(client, token, project))["alone"]["metadata"]["widgets"]}
+    assert values["year"] == 2050 and not values["data"], values
+
+
 def test_a_scenarios_copy_takes_no_value_for_a_widget_an_input_picks(client, flood, monkeypatch):
     said = _refused(client, flood, monkeypatch, DFB, "scenario.duplicate", scenario="nbs",
                     values={"with": {"data": LATER}})
@@ -149,6 +164,12 @@ def test_a_widget_an_input_picks_is_declared_with_no_value(declared, key):
     # Declared with none, as a plan and a node.create may, it stands.
     widgets, problems = _grammar().parse_widgets([_picked("input_0")], "nodes[0].widgets", declared)
     assert problems == [] and widgets[0]["options"]["pickedBy"] == "input_0"
+
+
+@pytest.mark.parametrize("value, problem", [("", None), (LATER, f"v: {LEFT_OUT}"), (None, f"v: {LEFT_OUT}")],
+                         ids=["empty", "a-dataset", "null"])
+def test_the_empty_value_alone_is_none_at_all(value, problem):
+    assert _grammar().value_problem(_picked("input_0"), value, "v") == problem
 
 
 def test_code_a_content_run_writes_declares_no_value_for_a_widget_an_input_picks():
