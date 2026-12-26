@@ -1,0 +1,59 @@
+{
+  "dataflow": {
+    "categories": {"city": ["Chicago"], "topic": ["Mobility and streets"], "complexity": ["Beginner"]},
+    "nodes": [
+      {
+        "id": "street-photos",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 0,
+        "content": "# Street photos around Lincoln Park, from Mapillary, each by the photographer\n# its row names in creator, licensed CC BY-SA 4.0.\nphotos = curio_load_collection(\"data.curio.mapillary-sample\")\n\n# Eight of them, named A to H.\nletters = {\n    \"447100391015308\": \"A\",\n    \"258080450451168\": \"B\",\n    \"1002843544187973\": \"C\",\n    \"1218696825477356\": \"D\",\n    \"1531464471043534\": \"E\",\n    \"1046144131526483\": \"F\",\n    \"319022223923374\": \"G\",\n    \"743734547923524\": \"H\",\n}\nphotos[\"photo\"] = photos[\"image_id\"].map(letters)\nshown = photos.dropna(subset=[\"photo\"]).sort_values(\"photo\", ignore_index=True)\n\nreturn shown[[\"photo\", \"captured_at\", \"creator\", \"thumbnail\", \"image_url\"]]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load eight street photos around Lincoln Park, named A to H, each with its photographer and the time it was taken, in UTC.",
+        "title": "Street photos",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "photo-cards",
+        "type": "curio.builtin/vis-simple",
+        "x": 645,
+        "y": 0,
+        "content": "",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show each photo as a card.",
+        "title": "Photo cards",
+        "metadata": {
+          "keywords": []
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-street-photosout-photo-cardsin",
+        "source": "street-photos",
+        "sourceHandle": "out",
+        "target": "photo-cards",
+        "targetHandle": "in"
+      }
+    ],
+    "name": "Street photos",
+    "task": "",
+    "timestamp": 1798243200000,
+    "provenance_id": "street-photos",
+    "packages": [],
+    "datasets": [
+      {
+        "datasetId": "data.curio.mapillary-sample",
+        "dirName": "data.curio.mapillary-sample@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-26T00:00:00Z"
+      }
+    ]
+  }
+}
