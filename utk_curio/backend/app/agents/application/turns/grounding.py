@@ -1629,13 +1629,17 @@ def _grounding_catalog(project_id: str, base: dict | None) -> tuple[dict, dict, 
 
 def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[str]]:
     """Reads the local paths the dataflow's nodes read as it is now
-    (``GroundingContext.dataflow_paths``), each node's content in the language
-    of its template, as the gate reads new content; read once, when asked."""
+    (``GroundingContext.dataflow_paths``), in what Curio parses of each
+    node's content by its template (``source_grounding.paths_read``), its
+    chips written as the gate writes a node's (:func:`_chip_context`); read
+    once, when asked."""
+    from utk_curio.backend.app.packages import service as packages_services
 
     @functools.lru_cache(maxsize=1)
     def _read() -> frozenset[str]:
         try:
-            nodes = ((dataflow_docs.read(user_key, project_id) or {}).get("dataflow") or {}).get("nodes") or []
+            spec = dataflow_docs.read(user_key, project_id) or {}
+            nodes = (spec.get("dataflow") or {}).get("nodes") or []
             templates = agents_roster._roster_templates(user_key, project_id) or {}
         except Exception:  # a dataflow that cannot be read grounds no path, never a run error
             log.warning("Could not read the paths project %s's nodes read for source grounding", project_id, exc_info=True)
@@ -1643,9 +1647,10 @@ def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[st
         paths: set[str] = set()
         for node in nodes:
             if isinstance(node, dict):
-                template = templates.get(str(node.get("type") or "").split("@", 1)[0])
-                paths |= source_grounding.paths_read(
-                    node.get("content"), source_grounding.code_engine(template) or "python")
+                content = node.get("content")
+                template = templates.get(packages_services.canonical_template_id(node.get("type")))
+                chips = _chip_context(spec, node.get("id")) if "[!!" in str(content or "") else None
+                paths |= source_grounding.paths_read(content, template, chips)
         return frozenset(paths)
 
     return _read
