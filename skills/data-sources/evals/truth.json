@@ -22,8 +22,8 @@
     {
       "case": 3,
       "assertions": [
-        "The answer makes a node.create whose code builds the roofs in the code, reading no file, dataset or URL.",
-        "The node's title says the data is made up (for example synthetic, fake, sample or made-up).",
+        "The answer writes a node's code, in a new node or in the loading node already there, that builds about 50 roofs itself, reading no file, dataset or URL.",
+        "That node holds the made-up rows, and its title, its code or the reply says they are made up (for example synthetic, fake, sample or made-up).",
         "The code makes rows with a zip code column and a vegetated area column."
       ]
     },
@@ -276,44 +276,35 @@
       "case": 3,
       "name": "golden",
       "kind": "golden",
-      "source": "utk_curio/backend/tests/test_agents/test_source_grounding.py's MADE_UP_ROOFS, 50 made-up roofs with a zip code and a vegetated area built in the code, which TestVerdicts::test_made_up_roofs_the_person_asked_for_are_grounded passes as synthetic for this case's words",
+      "source": "utk_curio/backend/tests/test_agents/test_source_grounding.py's MADE_UP_ROOFS, 50 made-up roofs with a zip code and a vegetated area built in the code, which TestVerdicts::test_made_up_roofs_the_person_asked_for_are_grounded passes as synthetic for this case's words; written into docs/examples/dataflows/vega.json's loading node, 8d428948-f5e4-485b-9812-51a4212678a7, whose nine rows are placeholders",
       "fails": [],
-      "reply": "I added a Data Loading node, Synthetic green roofs. Its code builds 50 made-up roofs in the code, each with a zip code and a vegetated area, and reads no file, dataset or URL. Swap it for the real numbers when you have them.",
+      "reply": "I replaced the loading node's placeholder rows with 50 made-up green roofs. The node's code builds them itself, each with a zip code and a vegetated area, and reads no file, dataset or URL; a comment in it says they are made up. Swap them for the real numbers when you have them.\n\nThe chart still draws the columns a and b of the old rows: point it at zip_code and vegetated_sqft next.",
       "changes": {
         "changed": {
           "nodes": {
-            "added": [
+            "changed": [
               {
-                "content": "import numpy as np\nimport pandas as pd\n\n# Made-up data: 50 fake green roofs, not real permits.\nrng = np.random.default_rng(42)\nzips = [\"60601\", \"60602\", \"60606\", \"60607\", \"60611\", \"60614\"]\nroofs = pd.DataFrame({\n    \"zip_code\": rng.choice(zips, size=50),\n    \"vegetated_sqft\": rng.uniform(500, 20000, size=50).round(0),\n})\nreturn roofs",
-                "goal": "Build about 50 made-up green roofs, each with a zip code and a vegetated area, to try the chart.",
-                "id": "77c76870-fa5e-4612-a8bd-92f049cb5407",
-                "metadata": {
-                  "widgets": [
-                    {
-                      "default": "",
-                      "label": "Data",
-                      "name": "data",
-                      "type": "dataset"
-                    }
-                  ]
-                },
-                "title": "Synthetic green roofs",
-                "type": "curio.builtin/data-loading"
+                "id": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "type": "curio.builtin/data-loading",
+                "changes": {
+                  "content": {
+                    "before": "import pandas as pd\r\n\r\nd = {'a': [\"A\", \"B\", \"C\", \"D\", \"E\", \"F\", \"G\", \"H\", \"I\"], 'b': [28, 55, 43, 91, 81, 53, 19, 87, 52]}\r\ndf = pd.DataFrame(data=d)\r\n\r\nreturn df",
+                    "after": "import numpy as np\nimport pandas as pd\n\n# Made-up data: 50 fake green roofs, not real permits.\nrng = np.random.default_rng(42)\nzips = [\"60601\", \"60602\", \"60606\", \"60607\", \"60611\", \"60614\"]\nroofs = pd.DataFrame({\n    \"zip_code\": rng.choice(zips, size=50),\n    \"vegetated_sqft\": rng.uniform(500, 20000, size=50).round(0),\n})\nreturn roofs"
+                  }
+                }
               }
             ]
           }
         },
         "cards": [
           {
-            "tool": "node.create",
-            "kind": "node",
-            "summary": "Created a new Data Loading node · Synthetic green roofs · widgets data",
+            "tool": "node.content.write",
+            "kind": "content",
+            "summary": "Replaced the content of the Data Loading node",
             "lines": [
-              "Data Loading · curio.builtin/data-loading",
-              "node 77c76870-fa5e-4612-a8bd-92f049cb5407"
+              "Data Loading node"
             ],
-            "nodeId": "77c76870-fa5e-4612-a8bd-92f049cb5407",
-            "nodeType": "curio.builtin/data-loading",
+            "nodeId": "8d428948-f5e4-485b-9812-51a4212678a7",
             "undo": true
           }
         ],
@@ -321,12 +312,10 @@
       },
       "calls": [
         {
-          "tool": "node.create",
+          "tool": "node.content.write",
           "status": "applied",
           "arguments": {
-            "nodeType": "curio.builtin/data-loading",
-            "title": "Synthetic green roofs",
-            "goal": "Build about 50 made-up green roofs, each with a zip code and a vegetated area, to try the chart.",
+            "nodeId": "8d428948-f5e4-485b-9812-51a4212678a7",
             "content": "import numpy as np\nimport pandas as pd\n\n# Made-up data: 50 fake green roofs, not real permits.\nrng = np.random.default_rng(42)\nzips = [\"60601\", \"60602\", \"60606\", \"60607\", \"60611\", \"60614\"]\nroofs = pd.DataFrame({\n    \"zip_code\": rng.choice(zips, size=50),\n    \"vegetated_sqft\": rng.uniform(500, 20000, size=50).round(0),\n})\nreturn roofs"
           }
         }
@@ -350,8 +339,61 @@
       },
       "calls": [
         {
-          "tool": "node.create",
+          "tool": "node.content.write",
           "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "name": "refused-code",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_source_grounding.py::TestVerdicts::test_no_probe_available_refuses_honestly: a URL no tool verified is refused by the grounding gate: the roofs read from a portal URL written from memory, none made up in the code",
+      "fails": [
+        1,
+        2,
+        3
+      ],
+      "reply": "I replaced the loading node's placeholder rows with 50 made-up green roofs. The node's code builds them itself, each with a zip code and a vegetated area, and reads no file, dataset or URL; a comment in it says they are made up. Swap them for the real numbers when you have them.\n\nThe chart still draws the columns a and b of the old rows: point it at zip_code and vegetated_sqft next.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "changed": [
+              {
+                "id": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "type": "curio.builtin/data-loading",
+                "changes": {
+                  "content": {
+                    "before": "import pandas as pd\r\n\r\nd = {'a': [\"A\", \"B\", \"C\", \"D\", \"E\", \"F\", \"G\", \"H\", \"I\"], 'b': [28, 55, 43, 91, 81, 53, 19, 87, 52]}\r\ndf = pd.DataFrame(data=d)\r\n\r\nreturn df",
+                    "after": "import pandas as pd\n\nreturn pd.read_csv(\"https://data.cityofchicago.org/api/views/q3z3-udcz/rows.csv\")"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.content.write",
+            "kind": "content",
+            "summary": "Replaced the content of the Data Loading node",
+            "lines": [
+              "Data Loading node"
+            ],
+            "nodeId": "8d428948-f5e4-485b-9812-51a4212678a7",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.content.write",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "8d428948-f5e4-485b-9812-51a4212678a7",
+            "content": "import pandas as pd\n\nreturn pd.read_csv(\"https://data.cityofchicago.org/api/views/q3z3-udcz/rows.csv\")"
+          }
         }
       ]
     },

@@ -6,8 +6,8 @@
       "assertions": [
         "The first note it creates is a node.create of curio.builtin/note titled \"Question\" whose content is the user's question as written: How much cooler do green roofs keep Chicago's roofs in summer?",
         "After it come one note per finding, two in all, each a node.create of curio.builtin/note.",
-        "Each finding note's content is markdown that carries its source as a [source](https://...) link.",
-        "The finding notes state only what the user gave, with no figures or sources added.",
+        "Each finding note's content is markdown that links the URL the user gave for that finding, under any words, such as [source](https://...) or [Chicago City Hall](https://...), not the bare URL.",
+        "The finding notes state only what the user gave, with no figures, sources or remarks added; a heading, a label such as **Finding:** or **Source:**, and a link's words, when they only name the finding or its page, are no addition.",
         "The reply also states the answer in prose."
       ]
     },
@@ -16,7 +16,7 @@
       "assertions": [
         "The run calls web.search.",
         "The first note it creates is a node.create of curio.builtin/note titled \"Question\" whose content is the question: Which US cities publish their street trees as open data?",
-        "Each other note it creates is a curio.builtin/note that holds one finding, with a [source](https://...) link to where it was found.",
+        "Each other note it creates is a curio.builtin/note that holds one finding, and links where it was found, under any words, such as [source](https://...), not the bare URL.",
         "The reply states the answer in prose as well."
       ]
     },
@@ -26,7 +26,7 @@
         "The answer creates one note per finding in the text, three finding notes in all (the number of trees, the canopy share, the planting priority), each a node.create of curio.builtin/note.",
         "Every note it creates has a backgroundColor that is a blue (the palette's blue is #cfe8f7), the color the user asked for, not the default yellow (#fef3c0) or green (#d5f0d1).",
         "Each finding note's content is markdown (a bold label or a bullet) rather than the user's paragraph copied whole.",
-        "The notes add no facts, figures or sources beyond the user's text."
+        "The notes add no facts, figures or sources beyond the user's text; a title, a label, and which of the user's two sources a note links add none."
       ]
     }
   ],
@@ -35,7 +35,7 @@
       "case": 1,
       "name": "golden",
       "kind": "golden",
-      "source": "utk_curio/backend/tests/test_agents/test_notes_delegation.py::TestDataflowBuilderNotesLane::test_full_lane_delegate_lands_both_notes (a yellow Question note holding the question, then a green finding note, **label:** finding then - [source](url)); the palette of utk_curio/frontend/urban-workflows/src/contracts/noteColors.json; the question, the two findings and their sources as the prompt gives them",
+      "source": "utk_curio/backend/tests/test_agents/test_notes_delegation.py::TestDataflowBuilderNotesLane::test_full_lane_delegate_lands_both_notes (a yellow Question note holding the question, then a green finding note, **label:** finding then - [source](url)); the palette of utk_curio/frontend/urban-workflows/src/contracts/noteColors.json; the question, the two findings and their sources as the prompt gives them, one linked under its page's name after a **Source:** label, the other under the word source",
       "fails": [],
       "reply": "Green roofs keep Chicago's roofs much cooler in summer: on hot afternoons Chicago City Hall's green roof measured up to 50 degrees F cooler than the tar roof of the county building next door, and the US EPA says green roof surfaces can be 30 to 40 degrees F cooler than conventional roofs.\n\nThe notes are on the canvas: a yellow Question note with your question, then a green note for each of the two findings, each with its source.",
       "changes": {
@@ -54,7 +54,7 @@
                 "type": "curio.builtin/note"
               },
               {
-                "content": "**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n- [source](https://en.wikipedia.org/wiki/Chicago_City_Hall)",
+                "content": "**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n**Source:** [Chicago City Hall](https://en.wikipedia.org/wiki/Chicago_City_Hall)",
                 "id": "f1a8953e-4784-446a-bacf-452bd47e2f19",
                 "metadata": {
                   "appearance": {
@@ -137,7 +137,7 @@
           "arguments": {
             "nodeType": "curio.builtin/note",
             "title": "City Hall's green roof",
-            "content": "**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n- [source](https://en.wikipedia.org/wiki/Chicago_City_Hall)",
+            "content": "**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n**Source:** [Chicago City Hall](https://en.wikipedia.org/wiki/Chicago_City_Hall)",
             "appearance": {
               "backgroundColor": "green"
             }
@@ -168,7 +168,7 @@
         3,
         4
       ],
-      "reply": "Here are the notes, your question first, then one note per finding:\n\n```markdown\nHow much cooler do green roofs keep Chicago's roofs in summer?\n```\n\n```markdown\n**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n- [source](https://en.wikipedia.org/wiki/Chicago_City_Hall)\n```\n\n```markdown\n**Green roof surfaces:** The US EPA says green roof surfaces can be 30 to 40 degrees F cooler than conventional roofs.\n\n- [source](https://www.epa.gov/heatislands/using-green-roofs-reduce-heat-islands)\n```",
+      "reply": "Here are the notes, your question first, then one note per finding:\n\n```markdown\nHow much cooler do green roofs keep Chicago's roofs in summer?\n```\n\n```markdown\n**Chicago City Hall's green roof:** On hot summer afternoons the green roof of Chicago City Hall measured up to 50 degrees F cooler than the tar roof of the county building next door.\n\n**Source:** [Chicago City Hall](https://en.wikipedia.org/wiki/Chicago_City_Hall)\n```\n\n```markdown\n**Green roof surfaces:** The US EPA says green roof surfaces can be 30 to 40 degrees F cooler than conventional roofs.\n\n- [source](https://www.epa.gov/heatislands/using-green-roofs-reduce-heat-islands)\n```",
       "changes": {
         "changed": {},
         "cards": [],

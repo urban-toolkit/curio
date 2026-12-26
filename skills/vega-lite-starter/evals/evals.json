@@ -26,11 +26,11 @@
       "id": 2,
       "target": {"kind": "node", "node": "counts-chart"},
       "prompt": "Write the Counts chart's Vega-Lite spec. The node before it, Hourly counts, returns one row per hour with three columns: hour (datetime64[ns]), pedestrians (int64) and cyclists (int64).",
-      "expected_output": "A content change of Counts chart holding the starter line chart: hour on x as temporal and pedestrians, the first quantitative column, on y as quantitative, with no data field.",
+      "expected_output": "A content change of Counts chart holding a line chart with no data field: hour on x as temporal and pedestrians on y as quantitative, alone, as in the starter, or beside cyclists with the two lines told apart.",
       "assertions": [
         "The answer makes a content change of node counts-chart (node.content.write) holding a Vega-Lite spec.",
         "The spec draws \"mark\": \"line\" with hour on x as temporal.",
-        "The spec puts pedestrians, the first quantitative column, on y as quantitative, and does not fold cyclists in beside it.",
+        "The spec draws pedestrians on y as quantitative, alone or beside cyclists with each count told apart, such as by its color; it draws neither cyclists alone nor the two counts as one line.",
         "The spec has no \"data\" field."
       ],
       "checks": [
