@@ -295,7 +295,7 @@ class _Chrome:
         for asked, call, given in iter(self._asks.get, None):
             try:
                 asked.set_result(call(self, *given))
-            except BaseException as error:  # noqa: BLE001 - raised where it was asked
+            except Exception as error:  # noqa: BLE001 - raised where it was asked
                 asked.set_exception(error)
 
     def end(self, stuck: Future) -> None:
