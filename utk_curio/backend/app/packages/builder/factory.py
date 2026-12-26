@@ -215,19 +215,25 @@ class _InstalledBase:
 
 
 def _leave_the_packages_own_files(
-    templates: list[dict], sources: dict[str, Any], files: Iterable[str], of_its_templates: set[str],
+    templates: list[dict], sources: dict[str, Any], files: Iterable[str], of_its_templates: set[str], saved: Any,
 ) -> None:
     """Give another file name, in *templates* and in *sources*, to a template
     whose source would be written over a file of the package's own: one of
     *files* that no template it has installed names (*of_its_templates*), such
     as a module its nodes import. A node called Labels, saved into a package
-    that ships ``labels.py``, is ``labels-2.py``. Names are compared in lower
-    case, as some disks do."""
+    that ships ``labels.py``, is ``labels-2.py``. So is the node just saved
+    (*saved*), when it has code and another template names its file too: the
+    other's code stays. Names are compared in lower case, as some disks do."""
     own = {path.lower() for path in files} - {path.lower() for path in of_its_templates}
     taken = own | {str(template.get("source")).lower() for template in templates}
     for template in templates:
         source = template.get("source")
-        if not isinstance(source, str) or source.lower() not in own:
+        if not isinstance(source, str):
+            continue
+        others = own
+        if template["id"] == saved and saved in sources:
+            others = own | {str(other.get("source")).lower() for other in templates if other is not template}
+        if source.lower() not in others:
             continue
         stem, _, ending = source.rpartition(".")
         n = 2
@@ -301,7 +307,7 @@ def _onto_installed_package(
     for unnamed in of_its_templates - sources_of(templates):
         files.pop(unnamed, None)
     sources = dict(draft.get("sources") or {})
-    _leave_the_packages_own_files(templates, sources, files, of_its_templates)
+    _leave_the_packages_own_files(templates, sources, files, of_its_templates, draft.get("saved"))
 
     # An installed template the draft does not name keeps its source, which
     # the source validator needs to find among the draft's sources.
@@ -669,11 +675,14 @@ def _write_archive(handle: IO[bytes], prepared: _Prepared) -> None:
             json.dumps(prepared.manifest_authoring, indent=2, sort_keys=True).encode("utf-8"),
         )
 
-        # 2. sources/<filename> — one starter per template, deterministic ordering.
+        # 2. sources/<filename>: one starter per template, in the order of their
+        # ids, and a file two templates name once.
+        starters: dict[str, str] = {}
         for template_id in sorted(prepared.sources):
             entry = prepared.sources[template_id]
-            arcname = f"sources/{entry['filename']}"
-            _add_entry(zf, arcname, entry["code"].encode("utf-8"))
+            starters[f"sources/{entry['filename']}"] = entry["code"]
+        for arcname, code in starters.items():
+            _add_entry(zf, arcname, code.encode("utf-8"))
             written.add(arcname)
 
         # 3. README.md / LICENSE — optional.
