@@ -24,7 +24,7 @@ jest.mock("../../components/datasets/catalog/DatasetDetailModal", () => ({
 }));
 
 import { ToastProvider, useToastContext } from "../../providers/ToastProvider";
-import { DatasetDetailsProvider } from "../../components/datasets/catalog/DatasetDetailsProvider";
+import { DatasetDetailsProvider, loadDatasetDetails } from "../../components/datasets/catalog/DatasetDetailsProvider";
 import {
   useDatasetDetails,
   viewDatasetDetailsToast,
@@ -74,7 +74,15 @@ function renderApp() {
 
 const details = () => screen.queryByRole("dialog", { name: "Dataset details" });
 
+test("the modal, a part of its own that no page loads first, comes as it is opened", async () => {
+  renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  expect(await screen.findByRole("dialog", { name: "Dataset details" })).toHaveAttribute("data-dataset-id", "imported.bikes");
+});
+
 describe("a toast about a dataset", () => {
+  beforeAll(loadDatasetDetails);
+
   test("offers View details, which opens the dataset's details", () => {
     renderApp();
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
@@ -106,6 +114,8 @@ describe("a toast about a dataset", () => {
 });
 
 describe("the dataset details provider", () => {
+  beforeAll(loadDatasetDetails);
+
   test("closes its modal when the page under it changes", () => {
     // The app root sits above every page, so a modal opened on one page must
     // not follow you onto the next.

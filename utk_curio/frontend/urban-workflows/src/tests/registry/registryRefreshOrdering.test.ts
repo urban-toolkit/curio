@@ -7,7 +7,7 @@
  * refresh that FINISHED last won, not the one that STARTED last.
  *
  * That is reachable on an ordinary page load. Several surfaces call
- * `refreshPackageRegistry` on the same tick (`index.tsx`, `UserProvider`,
+ * `refreshPackageRegistry` on the same tick (`nodeSystem.ts`, `UserProvider`,
  * `ProjectLoader`, `ToolsMenu`), each taking a snapshot of what is installed.
  * Import a package before those settle and the import's own refresh can land
  * first, only for a boot refresh holding the older snapshot to land after it

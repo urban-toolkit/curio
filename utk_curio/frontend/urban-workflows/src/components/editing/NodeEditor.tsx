@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import Tab from "react-bootstrap/Tab";
-import "bootstrap/dist/css/bootstrap.min.css";
 import CodeEditor from "./CodeEditor";
 import GrammarEditor from "./GrammarEditor";
 import WidgetsEditor from "./WidgetsEditor";
@@ -12,7 +11,6 @@ import Nav from "react-bootstrap/Nav";
 import Row from "react-bootstrap/Row";
 import CSS from "csstype";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import "./NodeEditor.css";
 
 import {
     faToolbox,

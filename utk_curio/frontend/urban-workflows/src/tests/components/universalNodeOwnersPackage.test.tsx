@@ -130,6 +130,7 @@ jest.mock("../../adapters/node/dataSummaryBehavior", () => ({ useDataSummaryBeha
 // the adapters, in the order packagesClient.test.ts uses.
 import "../../registry/builtinBehaviors";
 import "../../registry/iconRegistry";
+import "../../registry/packagesClient";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
 import { clearCurrentProject, setCurrentProject } from "../../registry/projectPackagesStore";
 import { clearPackageNodes, registeredPackage, tryGetNodeDescriptor } from "../../registry/nodeRegistry";

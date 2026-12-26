@@ -1,6 +1,8 @@
-/* Shared type icons — aligned with palette menus (faDatabase / faCube). */
+/* Shared type icons, aligned with palette menus (faDatabase / faCube). The
+   icon's own look sits in :where(), so it has no specificity: the class its
+   caller gives it wins whichever of the two stylesheets the page loads last. */
 
-.kindIcon {
+:where(.kindIcon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -9,11 +11,11 @@
   line-height: 1;
 }
 
-.kindIcon_dataset,
-.kindIcon_package,
-.kindIcon_dataflow,
-.kindIcon_agent,
-.kindIcon_skill {
+:where(.kindIcon_dataset),
+:where(.kindIcon_package),
+:where(.kindIcon_dataflow),
+:where(.kindIcon_agent),
+:where(.kindIcon_skill) {
   background: var(--curio-surface-muted);
   color: var(--curio-text-primary);
 }
@@ -21,14 +23,14 @@
 /* The source glyph is tinted rather than neutral, because it is also the
    FALLBACK a source with no icon renders in the grid - where the neutral
    treatment would read as a missing image rather than a deliberate mark. */
-.kindIcon_source {
+:where(.kindIcon_source) {
   background: var(--curio-kind-source-bg);
   color: var(--curio-kind-source-on-tint);
 }
 
 /* Tinted for the same reason: the model glyph is the avatar of every model
    card, in the browse grid and in the canvas drawer. */
-.kindIcon_model {
+:where(.kindIcon_model) {
   background: var(--curio-kind-model-bg);
   color: var(--curio-kind-model-on-tint);
 }
@@ -36,25 +38,25 @@
 /* Tinted to match the scenario cards, whose strips all wear this kind's
    colour: the page header, the drawers and the details view name the kind in
    the colour its cards wear. */
-.kindIcon_scenario {
+:where(.kindIcon_scenario) {
   background: var(--curio-kind-scenario-bg);
   color: var(--curio-kind-scenario-on-tint);
 }
 
-.size_sm {
+:where(.size_sm) {
   width: 22px;
   height: 22px;
   font-size: 11px;
   border-radius: 6px;
 }
 
-.size_md {
+:where(.size_md) {
   width: 36px;
   height: 36px;
   font-size: 16px;
 }
 
-.size_lg {
+:where(.size_lg) {
   width: 48px;
   height: 48px;
   font-size: 22px;

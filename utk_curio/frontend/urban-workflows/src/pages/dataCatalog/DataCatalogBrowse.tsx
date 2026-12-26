@@ -16,7 +16,7 @@ import {
   useDatasetCatalog,
   useDatasetImport,
 } from "../../services/datasetCatalog";
-import { useFlowContext } from "../../providers/FlowProvider";
+import { useFlowContext } from "../../providers/flow/flowContext";
 import { useToastContext } from "../../providers/ToastProvider";
 import { hostedGuestSignInNote, useHostedGuest } from "../../components/apiSettings/useHostedGuest";
 import { DataCatalogBrowseCard } from "./DataCatalogBrowseCard";
@@ -25,6 +25,7 @@ import {
   useDatasetDetails,
   viewDatasetDetailsToast,
 } from "../../components/datasets/catalog/datasetDetailsContext";
+import { useDatasetDetailsAhead } from "../../components/datasets/catalog/DatasetDetailsProvider";
 import { ORIGIN_FILTERS, quickFormatFilters } from "./dataCatalogBrowseConstants";
 import { CatalogHeaderImport } from "../catalog/CatalogHeaderImport";
 import { CatalogPageHeader } from "../catalog/CatalogPageHeader";
@@ -59,6 +60,7 @@ export const DataCatalogBrowse: React.FC = () => {
   const { datasetId: linkedDatasetId } = useParams<{ datasetId?: string }>();
   const navigate = useNavigate();
   const { openDatasetDetails } = useDatasetDetails();
+  useDatasetDetailsAhead();
   useEffect(() => {
     if (!linkedDatasetId) return;
     openDatasetDetails(decodeURIComponent(linkedDatasetId), {

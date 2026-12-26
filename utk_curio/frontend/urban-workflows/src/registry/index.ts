@@ -21,8 +21,6 @@ import '../adapters/autkGrammarAdapter';
 // `__curioPendingPackages__`. We drain those here so registration
 // completes deterministically.
 import * as ReactNS from 'react';
-import { getToken } from '../utils/authApi';
-import { requestHeaders } from '../utils/requestHeaders';
 import * as ReactFlowNS from 'reactflow';
 import { fetchData, storeOutput } from '../services/api';
 import { pictureOfTheMountedView, pictureWithinBounds, providePicture, svgPicture } from '../utils/viewPictures';
@@ -35,33 +33,17 @@ import {
   setAgentSelectionStatus,
 } from '../utils/references/agentSelections';
 import { registerBehavior } from './behaviorRegistry';
+// What every page has on `window.curio`: `backendUrl`, `getAuthToken`,
+// `requestHeaders` and `refreshPackageRegistry`.
+import './pageGlobals';
 
 if (typeof window !== 'undefined') {
   const w = window as any;
   w.React = ReactNS;
   w.ReactFlow = ReactFlowNS;
-  // ``backendUrl`` is the runtime resolution of the host's ``BACKEND_URL``
-  // env var. Packages should read this instead of inlining
-  // the env var at their own build time — that path bakes
-  // the URL into the published catalog bundle and breaks for any
-  // deployment that doesn't match the build host.
-  w.curio = {
-    ...(w.curio ?? {}),
+  // Added to the object, not spread into another: `backendUrl` is a getter.
+  Object.assign(w.curio, {
     registerBehavior,
-    // A getter, like getAuthToken below: resolved on every read, so a
-    // package bundle sees the runtime value, never a string captured at load.
-    get backendUrl() {
-      return backendUrl();
-    },
-    // A getter, not a value: a package bundle evaluates once at load, long
-    // before sign-in, so a captured string would be stale forever. Packages
-    // whose backend needs to know WHO is calling (for the caller's own keys)
-    // send this as a Bearer header.
-    getAuthToken: () => getToken(),
-    // The headers every request of the page sends, for a package's own call
-    // to the backend: the sign-in, and the dataflow the page shows, by which a
-    // start of several backend processes sends the call to its process.
-    requestHeaders: () => requestHeaders(getToken()),
     // The canvas's own reader of an output, so a package's node reads one as
     // a built-in node does: from what a dashboard page carries or a viewer's
     // run made, else on the open dataflow's route (services/dataflowReads.ts),
@@ -95,7 +77,7 @@ if (typeof window !== 'undefined') {
     setAgentSelectionStatus,
     onShowAgentSelection,
     selectionInTheMountedView,
-  };
+  });
   const pending: Array<(c: { registerBehavior: typeof registerBehavior }) => void> =
     Array.isArray(w.__curioPendingPackages__) ? w.__curioPendingPackages__ : [];
   for (const fn of pending) {
@@ -154,4 +136,3 @@ export type {
 export type {
   GrammarAdapter,
 } from './grammarAdapter';
-import { backendUrl } from '../utils/backendUrl';

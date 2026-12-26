@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 import { DiscoveryCatalogBrowse } from '../../pages/discovery/DiscoveryCatalogBrowse';
-import { DatasetDetailsProvider } from '../../components/datasets/catalog/DatasetDetailsProvider';
+import { DatasetDetailsProvider, loadDatasetDetails } from '../../components/datasets/catalog/DatasetDetailsProvider';
 import { DiscoverySourceDetail } from '../../pages/discovery/DiscoverySourceDetail';
 import { invalidateDiscoveryCatalogCache } from '../../services/discoveryCatalog';
 import type { DiscoverySourceRow } from '../../services/discoveryCatalog';
@@ -128,6 +128,8 @@ function renderAt(entry: string) {
     </MemoryRouter>
   );
 }
+
+beforeAll(loadDatasetDetails);
 
 beforeEach(() => {
   invalidateDiscoveryCatalogCache();

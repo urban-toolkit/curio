@@ -67,7 +67,7 @@ export function SaveStatus({ saving, onSave }: { saving: boolean; onSave: () => 
     return (
         <button
             type="button"
-            className={clsx(headerStyles.barButton, styles.saveStatus)}
+            className={headerStyles.barButton}
             disabled={saving}
             onClick={onSave}
             data-tooltip={tooltip}

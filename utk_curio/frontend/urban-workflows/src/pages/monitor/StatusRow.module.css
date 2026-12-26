@@ -12,7 +12,9 @@
   margin: 0 0 10px;
 }
 
-.headTitle {
+/* Two classes, so the row's margin outweighs the page heading's
+   (MonitorPage.module.css). */
+.head .headTitle {
   margin: 0;
 }
 
