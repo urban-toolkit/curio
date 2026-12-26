@@ -19,9 +19,8 @@
  * (`layOutPanes`, `viewTargets`), the selections each view receives
  * (`receivedByView`) and what each lights, on its own map or plot alone
  * (`lightViews`), a pick read from the map that picked
- * (`autkMapState.pickOn`), a brush from the plot that brushed (`plotEntryOf`),
- * the views a redraw keeps (`autkMapView.keepMapViews`) and a raster's edges
- * bled on each map (`autkRasters.bleedRasterEdges`).
+ * (`autkMapState.pickOn`), a brush from the plot that brushed (`plotEntryOf`)
+ * and the views a redraw keeps (`autkMapView.keepMapViews`).
  */
 import type { ViewArrangement, ViewPane } from '@urban-toolkit/autk-grammar';
 import { autkViewProblem } from '../../contracts/autkGrammar';

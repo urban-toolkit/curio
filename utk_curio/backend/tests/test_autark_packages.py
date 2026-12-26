@@ -14,13 +14,14 @@ urban-toolkit/autark#161 (``destroy()`` ends a database's DuckDB-Wasm worker at
 once), which autk-grammar's data adapter uses too. The frontend's vendors three
 more:
 
-- autk-map 5.0.0-curio.4, release 5.0.0 with urban-toolkit/autark#162 (a map's
+- autk-map 5.0.0-curio.5, release 5.0.0 with urban-toolkit/autark#162 (a map's
   tiles can be selected), urban-toolkit/autark#163 (a tile's address can name
-  the tile by its edges, ``{bbox-epsg-3857}``), urban-toolkit/autark#174 (a
-  raster is colored once, as it is drawn, each of its distinct values once) and
-  urban-toolkit/autark#175 (the map draws its arrows itself, thin lines stay
-  whole on terrain, the ground shows through a lit area, and ``idle`` waits for
-  the last map tiles to be drawn);
+  the tile by its edges, ``{bbox-epsg-3857}``), urban-toolkit/autark#164 (no
+  dark line beside the empty parts of a map tile or a raster),
+  urban-toolkit/autark#174 (a raster is colored once, as it is drawn, each of
+  its distinct values once) and urban-toolkit/autark#175 (the map draws its
+  arrows itself, thin lines stay whole on terrain, the ground shows through a
+  lit area, and ``idle`` waits for the last map tiles to be drawn);
 - autk-plot 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
   urban-toolkit/autark#175 (axis titles in their place at any scale of the
   page, and brushes on parallel coordinates that take what they cover);
@@ -110,13 +111,14 @@ GRAMMAR_VERSION = "5.7.5"
 
 #: The Autark packages Curio vendors until their releases hold their changes:
 #: autk-db 5.0.0-curio.1, release 5.0.0 with urban-toolkit/autark#161; autk-map
-#: 5.0.0-curio.4, release 5.0.0 with urban-toolkit/autark#162,
-#: urban-toolkit/autark#163, urban-toolkit/autark#174 and
-#: urban-toolkit/autark#175; autk-plot 5.0.0-curio.1, release 5.0.0 with
-#: autk-plot's changes of urban-toolkit/autark#175; and autk-grammar
-#: 5.7.5-curio.1, release 5.7.5 with urban-toolkit/autk-grammar#55. For each its
-#: tarball in ``VENDOR``, its version, its npm integrity, and the dependencies
-#: of its release on npm, which it keeps.
+#: 5.0.0-curio.5, release 5.0.0 with urban-toolkit/autark#162,
+#: urban-toolkit/autark#163, urban-toolkit/autark#164,
+#: urban-toolkit/autark#174 and urban-toolkit/autark#175; autk-plot
+#: 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
+#: urban-toolkit/autark#175; and autk-grammar 5.7.5-curio.1, release 5.7.5 with
+#: urban-toolkit/autk-grammar#55. For each its tarball in ``VENDOR``, its
+#: version, its npm integrity, and the dependencies of its release on npm,
+#: which it keeps.
 VENDORED = {
     "autk-db": {
         "tarball": "urban-toolkit-autk-db-5.0.0-curio.1.tgz",
@@ -134,9 +136,9 @@ VENDORED = {
         },
     },
     "autk-map": {
-        "tarball": "urban-toolkit-autk-map-5.0.0-curio.4.tgz",
-        "version": "5.0.0-curio.4",
-        "integrity": "sha512-UjX8jEwpTW1H75llWmGfOTJokwe4NbYuWPIewYkIEPTBHlQtiR9z3OyVBMy2XVHvHF+GdO2lOnhun7pKCaVjbA==",
+        "tarball": "urban-toolkit-autk-map-5.0.0-curio.5.tgz",
+        "version": "5.0.0-curio.5",
+        "integrity": "sha512-E60QJA6gz2NSGBQfPlYSrvfISUOpoUY9fC2dg1WYJ/0DWSK13rW/dQ+0Rn2JQkfYJIJztY1NIJMg0SeyhJbq3w==",
         "dependencies": {
             "@kninnug/constrainautor": "^4.1.0",
             "@types/geojson": "^7946.0.16",

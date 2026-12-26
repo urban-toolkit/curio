@@ -20,14 +20,13 @@ import {
   CURIO_RASTER_SOURCE,
   RASTER_EXPORT_MISSING,
   loadGeoTiffParams,
-  bleedIntoClearCells,
+  colorRasters,
   resolveRasterInputs,
   withRasterSources,
   type CurioRasterSource,
 } from "../../../adapters/node/autkRasters";
 import cases from "../../../utils/raster/rasterWire.cases.json";
 import { RASTER_MAX_CELLS, RASTER_MAX_SIDE } from "../../../utils/raster/rasterLoad";
-import { grammarThatRan } from "../../_support/autkGrammarMaps";
 
 // The autk-map build the app bundles, as CommonJS: its LayerManager places a
 // map by the first collection it loads, with no WebGPU.
@@ -441,9 +440,7 @@ describe("a map that starts with a raster", () => {
 // What replaces recolorRasters: autk-grammar 4.2 colors a raster's cells in its
 // scheme itself (`updateColorMap`, with `colorMapCenter` and `colorMapReverse`)
 // and takes autk-map's transfer function on a raster layer (`transferFunction`).
-// Curio writes that transfer function into every raster layer it draws, and
-// keeps #718's edge bleed, run after the grammar's run on the layer the
-// grammar's lookup finds (`mapLayer`), whatever its title.
+// Curio writes that transfer function into every raster layer it draws.
 describe("withOpaqueRasters", () => {
   const RASTER = { type: CURIO_RASTER_SOURCE, outputTableName: "input_0" };
   const OPAQUE = { opacityMin: 1, opacityMax: 1 };
@@ -583,114 +580,28 @@ describe("withLayersOverRasters", () => {
   });
 });
 
-describe("bleedRasterEdges", () => {
-  // A map as autk-map keeps it: its layers by id, one raster here whose two
-  // cells are a red cell with a value and a cell with no data.
-  function rasterMap(layerId: string, typeLayer = "raster") {
-    const layer: any = {
-      layerInfo: { id: layerId, typeLayer },
-      rasterResX: 2,
-      rasterResY: 1,
-      rasterData: new Float32Array([200, 10, 10, 255, 0, 0, 0, 0]),
-      makeLayerDataDirty: jest.fn(),
-    };
-    const map = {
-      layerManager: { searchByLayerId: (id: string) => (id === layerId ? layer : null) },
-      requestRender: jest.fn(),
-    };
-    return { map, layer };
-  }
-
-  test("repro: a titled raster's clear cells take a neighbor's color: the grammar's lookup finds the layer under its title", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const { map, layer } = rasterMap("Accumulated shadow (minutes)");
-    const spec = { map: { layerRefs: [{ dataRef: "input_0", title: "Accumulated shadow (minutes)", getFnv: "band_1" }] } };
-    bleedRasterEdges(grammarThatRan(spec, map), spec);
-    expect(Array.from(layer.rasterData)).toEqual([200, 10, 10, 255, 200, 10, 10, 0]);
+describe("colorRasters", () => {
+  /** A map with a layer of each of *types*, which names in *colored* each one whose colors are read. */
+  const mapOf = (colored: string[], ...types: string[]) => ({
+    layerManager: {
+      layers: types.map((typeLayer, i) => ({
+        layerInfo: { id: `${typeLayer} ${i}`, typeLayer },
+        get rasterData() { colored.push(`${typeLayer} ${i}`); return new Float32Array(4); },
+      })),
+    },
   });
 
-  test("repro: the cells written in place are marked for the GPU, then the map is asked for a frame", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const { map, layer } = rasterMap("input_0");
-    let cellsWhenAsked: number[] = [];
-    map.requestRender.mockImplementation(() => { cellsWhenAsked = Array.from(layer.rasterData); });
-    const spec = { map: { layerRefs: [{ dataRef: "input_0", colorMapInterpolator: "interpolateReds" }] } };
-    bleedRasterEdges(grammarThatRan(spec, map), spec);
-    // autk-map uploads a layer's cells only when they are marked, and draws on demand.
-    expect(layer.makeLayerDataDirty).toHaveBeenCalled();
-    expect(map.requestRender).toHaveBeenCalled();
-    expect(layer.makeLayerDataDirty.mock.invocationCallOrder[0]).toBeLessThan(map.requestRender.mock.invocationCallOrder[0]);
-    expect(cellsWhenAsked).toEqual([200, 10, 10, 255, 200, 10, 10, 0]);
+  test("every raster of every map is colored, and no other layer", () => {
+    const first: string[] = [];
+    const second: string[] = [];
+    colorRasters({ maps: [mapOf(first, "raster", "buildings", "raster"), mapOf(second, "tiles", "raster")] });
+    expect(first).toEqual(["raster 0", "raster 2"]);
+    expect(second).toEqual(["raster 1"]);
   });
 
-  test("repro: two maps that draw a raster of one table each bleed their own cells, once", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const first = rasterMap("heat");
-    const second = rasterMap("heat");
-    const spec = { map: [{ layerRefs: [{ dataRef: "heat" }] }, { workspace: "south", layerRefs: [{ dataRef: "heat" }] }] };
-    bleedRasterEdges(grammarThatRan(spec, first.map, second.map), spec);
-    for (const { map, layer } of [first, second]) {
-      expect(Array.from(layer.rasterData)).toEqual([200, 10, 10, 255, 200, 10, 10, 0]);
-      expect(layer.makeLayerDataDirty).toHaveBeenCalledTimes(1);
-      expect(map.requestRender).toHaveBeenCalledTimes(1);
+  test("guard: a grammar that drew no map, or a map with no layers, is no error", () => {
+    for (const grammar of [undefined, {}, { maps: [] }, { maps: [{}] }, { maps: [mapOf([])] }]) {
+      expect(() => colorRasters(grammar)).not.toThrow();
     }
-  });
-
-  test("repro: two layers of one map that draw one raster under two titles each bleed theirs", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const shaded = rasterMap("Shade");
-    const plain = rasterMap("Shade, plain");
-    const layers: Record<string, any> = { Shade: shaded.layer, "Shade, plain": plain.layer };
-    const map = { layerManager: { searchByLayerId: (id: string) => layers[id] ?? null }, requestRender: jest.fn() };
-    const spec = { map: { layerRefs: [{ dataRef: "shade", title: "Shade" }, { dataRef: "shade", title: "Shade, plain" }] } };
-    bleedRasterEdges(grammarThatRan(spec, map), spec);
-    expect(Array.from(shaded.layer.rasterData)).toEqual([200, 10, 10, 255, 200, 10, 10, 0]);
-    expect(Array.from(plain.layer.rasterData)).toEqual([200, 10, 10, 255, 200, 10, 10, 0]);
-  });
-
-  test("guard: a layer that is not a raster is left as drawn", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const { map, layer } = rasterMap("buildings", "buildings");
-    const spec = { map: { layerRefs: [{ dataRef: "buildings", getFnv: "height" }] } };
-    bleedRasterEdges(grammarThatRan(spec, map), spec);
-    expect(layer.makeLayerDataDirty).not.toHaveBeenCalled();
-    expect(map.requestRender).not.toHaveBeenCalled();
-  });
-
-  test("guard: a grammar that drew no map, or has no lookup, is no error", () => {
-    const { bleedRasterEdges } = require("../../../adapters/node/autkRasters");
-    const spec = { map: { layerRefs: [{ dataRef: "input_0" }] } };
-    expect(() => bleedRasterEdges({}, spec)).not.toThrow();
-    expect(() => bleedRasterEdges(grammarThatRan(spec), spec)).not.toThrow();
-    expect(() => bleedRasterEdges(grammarThatRan({ plot: {} }), { plot: {} })).not.toThrow();
-  });
-});
-
-describe("bleedIntoClearCells", () => {
-  // Four values a cell: red, green, blue, alpha.
-  const cell = (rgba: Float32Array, i: number) => Array.from(rgba.slice(i * 4, i * 4 + 4));
-
-  test("a clear region takes the color of the nearest cell with a value, and stays clear", () => {
-    // 4 by 1: blue, clear, clear, red.
-    const rgba = new Float32Array([0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255]);
-    bleedIntoClearCells(rgba, 4, 1);
-    expect(cell(rgba, 1)).toEqual([0, 0, 255, 0]);
-    expect(cell(rgba, 2)).toEqual([255, 0, 0, 0]);
-    expect(cell(rgba, 0)).toEqual([0, 0, 255, 255]);
-    expect(cell(rgba, 3)).toEqual([255, 0, 0, 255]);
-  });
-
-  test("it reaches across rows and through a whole clear region", () => {
-    // 3 by 3, one green cell in a corner.
-    const rgba = new Float32Array(9 * 4);
-    rgba.set([0, 255, 0, 255], 0);
-    bleedIntoClearCells(rgba, 3, 3);
-    for (let i = 1; i < 9; i++) expect(cell(rgba, i)).toEqual([0, 255, 0, 0]);
-  });
-
-  test("a raster with no value at all is left as it is", () => {
-    const rgba = new Float32Array(4 * 4);
-    bleedIntoClearCells(rgba, 2, 2);
-    expect(Array.from(rgba).every((v) => v === 0)).toBe(true);
   });
 });

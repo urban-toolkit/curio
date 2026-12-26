@@ -21,10 +21,10 @@
  * cells in its layer's scheme; Curio hands it every raster layer with every
  * cell that has a value opaque (`withOpaqueRasters`), the base-map layers a map
  * lists after a raster as plain geometry, which autk-map then draws over it
- * (`withLayersOverRasters`), and once the map is
- * drawn, keeps linear sampling from drawing dark seams at the edges of the
- * cells with no data (`bleedRasterEdges`). Nothing in Autark is changed; the
- * grammar's data adapter, and that database's `getRaster`, are wrapped.
+ * (`withLayersOverRasters`), and once it has run, has each raster colored, so
+ * one autk-map cannot color fails the run (`colorRasters`). Nothing in Autark
+ * is changed; the grammar's data adapter, and that database's `getRaster`, are
+ * wrapped.
  *
  * A raster comes as GeoTIFF bytes: a Python node's rasterio dataset is asked
  * of the sandbox by its artifact (`/raster`; a standalone dashboard carries
@@ -38,7 +38,8 @@ import dashboardRuns from '../../contracts/dashboardRuns.json';
 import { fetchRaster } from '../../services/api';
 import { writtenTables, type AutkRasterInput } from '../../utils/autkInput';
 import { GRAMMAR_RASTER_SOURCES, autkTableKey, autkWorkspaceOf } from './autkDataCompile';
-import { mapLayerRefs } from './autkViews';
+import { grammarMaps } from './autkMapDrawing';
+import { layersOf } from './autkMapState';
 import { writeGeoTiff } from '../../utils/raster/geotiffWriter';
 import {
     RASTER_MAX_CELLS,
@@ -394,78 +395,15 @@ export function withLayersOverRasters(spec: any): any {
 }
 
 /**
- * Give each clear cell of *rgba* (autk-map's colored cells, four 0..255
- * values a cell, rows of *width*) the color of the nearest cell with a value,
- * keeping it clear. autk-map samples a raster linearly and a clear cell is
- * black, so every edge between a cell with no data and one with a value was
- * drawn as a dark line. One pass outward from every colored cell.
+ * Read the colors of every raster the maps of *grammar* draw, once it has run.
+ * autk-map colors a raster as its colors are first read, which without this is
+ * in the map's next frame: what it throws there, as for a color scheme it does
+ * not know, reaches no one. Here it reaches the run.
  */
-export function bleedIntoClearCells(rgba: Float32Array, width: number, height: number): void {
-    const cells = width * height;
-    const seen = new Uint8Array(cells);
-    const queue = new Int32Array(cells);
-    let head = 0, tail = 0;
-    for (let i = 0; i < cells; i++) {
-        if (rgba[i * 4 + 3] !== 0) { seen[i] = 1; queue[tail++] = i; }
-    }
-    if (tail === 0) return;
-    while (head < tail) {
-        const from = queue[head++];
-        const x = from % width;
-        const neighbors = [
-            x > 0 ? from - 1 : -1, x < width - 1 ? from + 1 : -1,
-            from >= width ? from - width : -1, from + width < cells ? from + width : -1,
-        ];
-        for (const to of neighbors) {
-            if (to < 0 || seen[to]) continue;
-            seen[to] = 1;
-            rgba[to * 4] = rgba[from * 4];
-            rgba[to * 4 + 1] = rgba[from * 4 + 1];
-            rgba[to * 4 + 2] = rgba[from * 4 + 2];
-            queue[tail++] = to;
-        }
-    }
-}
-
-/**
- * Give the clear cells of every raster each map drew their nearest colored
- * neighbor's color (`bleedIntoClearCells`), once the grammar has run. The
- * grammar's lookup (`mapLayers`) finds the layers each map drew for a table,
- * on that map alone (by its index, `autkViews`), and each layer of the
- * document is the one of its own id there, its title if it has one; a layer
- * that is not a raster is left as drawn. The cells are written in place,
- * which autk-map cannot see, so the layer is marked for the GPU
- * (`makeLayerDataDirty`) and its map, which draws on demand
- * (`autkMapDrawing`), is asked for a frame. A raster whose edges cannot be
- * bled is drawn as autk-map drew it, and *report*, the node's, says so: the
- * map is right without it, and autk-map 5 throws where autk-map 4 logged. What
- * autk-map throws as it colors one is thrown on: it does so at the first read
- * of the colors, here, and every frame of the map would throw the same.
- */
-export function bleedRasterEdges(grammar: any, spec: any, report?: (message: string) => void): void {
-    if (typeof grammar?.mapLayers !== 'function') return;
-    for (const { index, ref } of mapLayerRefs(spec)) {
-        if (typeof ref?.dataRef !== 'string') continue;
-        const layerId = typeof ref.title === 'string' && ref.title !== '' ? ref.title : ref.dataRef;
-        let coloring = false;
-        try {
-            const found = (grammar.mapLayers(ref.dataRef, index) as Array<{ map: any; layerId: string }>)
-                .find((drawn) => drawn.layerId === layerId);
-            const layer = found?.map?.layerManager?.searchByLayerId?.(found.layerId);
-            if (layer?.layerInfo?.typeLayer !== 'raster') continue;
-            coloring = true;
-            const rgba = layer.rasterData;
-            coloring = false;
-            if (!(rgba instanceof Float32Array) || !(layer.rasterResX > 0) || !(layer.rasterResY > 0)) continue;
-            bleedIntoClearCells(rgba, layer.rasterResX, layer.rasterResY);
-            layer.makeLayerDataDirty?.();
-            found!.map.requestRender?.();
-        } catch (error) {
-            if (coloring) throw error;
-            const message = `The raster "${layerId}" is drawn with dark lines between its cells with no value and the others, `
-                + `as autk-map drew it: ${error instanceof Error ? error.message : String(error)}`;
-            if (report) report(message);
-            else console.warn('[autk-map]', message);
+export function colorRasters(grammar: unknown): void {
+    for (const map of grammarMaps(grammar)) {
+        for (const layer of layersOf(map)) {
+            if (layer?.layerInfo?.typeLayer === 'raster') void layer.rasterData;
         }
     }
 }

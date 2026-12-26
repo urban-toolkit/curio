@@ -10,7 +10,9 @@ rasters as map tiles"). Here the image is each kind an input can bring:
   footprints and trees, and alone on Media's Mosaic Map, whose document names
   its input already;
 - a GeoTIFF of 15,000 by 4,100 cells, more than an Autark map loads at its own
-  size, which a Data Loading node takes too.
+  size, which a Data Loading node takes too;
+- a Python node's raster with a hole of cells with no data, along which no dark
+  line runs, whether it is drawn as map tiles or as a layer.
 
 The same map is drawn for another account that opens the dataflow by its link,
 for a dashboard's visitor who is not signed in, whose page holds no raster, and
@@ -237,6 +239,49 @@ def _shows_the_areas(pixels: np.ndarray, *, ratio: float = COLUMNS / ROWS, stree
 
 
 # ---------------------------------------------------------------------------
+# An image with a hole
+# ---------------------------------------------------------------------------
+
+#: A Python node's raster of one color, 640 by 480 cells of 1 m, with a hole in
+#: its middle: cells with no data, in a circle, whose edge crosses the pixels of
+#: a map at every offset. No map tile lies in it whole.
+SAND = (230, 200, 60)
+HOLE_CODE = f"""import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+
+rows, columns = np.mgrid[:480, :640]
+cells = np.full((480, 640, 3), {SAND}, dtype="uint8")
+cells[(rows - 240) ** 2 + (columns - 320) ** 2 < 100 ** 2] = 0
+path = curio_output_file("hole.tif")
+with rasterio.open(path, "w", driver="GTiff", width=640, height=480, count=3, dtype="uint8", nodata=0,
+                   crs="EPSG:3857", transform=from_origin(-9754000, 5147000, 1, 1)) as made:
+    made.write(cells.transpose(2, 0, 1))
+return rasterio.open(path)"""
+#: The same raster as a layer of the map, in its own colors.
+IN_ITS_COLORS = {"dataRef": "input_0", "rgbBands": ["band_1", "band_2", "band_3"]}
+
+
+def _shows_no_dark_edge(pixels: np.ndarray) -> None:
+    """*pixels*, a map's canvas, show the image, the map's ground in its hole,
+    and along their edges nothing darker than both, in red, in which the two are
+    as bright."""
+    ground = pixels[0, 0]
+    image, bare = (np.abs(pixels - color).max(axis=2) <= NEAR for color in (SAND, ground))
+    high, wide = image.shape
+    middle = high // 2, wide // 2
+    assert image.mean() > 0.5 and bare[middle], (
+        f"the image covers {image.mean():.0%} of the canvas, with {tuple(pixels[middle].tolist())} in its hole, "
+        f"not {tuple(ground.tolist())}")
+    edges, brightness = int((~(image | bare)).sum()), min(SAND[0], int(ground[0]))
+    assert edges > 300, f"only {edges} pixels lie on an edge"
+    dark = brightness - pixels[..., 0] > 2 * NEAR
+    assert not dark.any(), (
+        f"{int(dark.sum())} of the {edges} pixels on an edge are darker than the image and the map's ground: "
+        f"{int(pixels[..., 0].min())} in red, not {brightness}")
+
+
+# ---------------------------------------------------------------------------
 # The drone photos of a collection
 # ---------------------------------------------------------------------------
 
@@ -328,6 +373,14 @@ def _of_the_areas(name: str, layer: dict, **more) -> dict:
         _map(MAP_TITLE, [layer], title=TITLE, credit=CREDIT, **more),
         _node(LAYER, PYTHON, 0, STREETS_CODE, y=520, saveOutputDataset=True),
     )
+
+
+def _of_the_hole(name: str, *, as_tiles: bool) -> dict:
+    """The dataflow *name*, whose map draws the image with a hole, as map tiles
+    or as a layer."""
+    layer = json.dumps({"map": {"layerRefs": [IN_ITS_COLORS]}}, indent=2)
+    mapped = _map(name, []) if as_tiles else _node(MAP, AUTARK, 700, layer, title=name, width=600, height=480)
+    return _spec(name, _node(IMAGE, PYTHON, 0, HOLE_CODE, saveOutputDataset=True), mapped)
 
 
 def _photos_loader(collection: str, x: int = 0, **more) -> dict:
@@ -585,6 +638,27 @@ def test_a_geotiff_a_data_loading_node_takes_draws_alone_under_its_own_credit(
     _shows_the_image(page, _shows_the_areas, asked, current_server, dataflow, title="Basemap",
                      credit="Example County, 2024", what="a GeoTIFF of the Data Catalog as map tiles")
     save_node_closeup(page, STEM, MAP, test_name="geotiff", still=True, sweep_toasts=True)
+
+
+@pytest.mark.parametrize("as_tiles", [True, False], ids=["as-map-tiles", "as-a-layer"])
+def test_no_dark_line_runs_along_the_cells_with_no_data_of_a_raster(
+    app_frontend: "FrontendPage", current_server: str, page, as_tiles: bool,
+):
+    """A Python node's raster with a hole of cells with no data, as map tiles
+    and as a layer. The hole's edge fades into the map's ground, and so does the
+    edge of the tiles' image: neither is drawn darker than what lies on both its
+    sides."""
+    page.emulate_media(reduced_motion="reduce")
+    username, token = _account(current_server, "hole_owner")
+    stub_db_login(page, app_frontend.base_url, current_server, username=username, name="Hole Owner")
+    dataflow = _new_dataflow(current_server, token, _of_the_hole("A raster with a hole", as_tiles=as_tiles))
+    _open(page, app_frontend.base_url, dataflow, "owner")
+    _play_the_map(page)
+    what = f"a raster with a hole as {'map tiles' if as_tiles else 'a layer'}"
+    assert_autark_map_drawn(page, MAP, timeout=120000, attach_as=what)
+    if as_tiles:
+        _draws_map_tiles(page, "Basemap")
+    _canvas_shows(page, _shows_no_dark_edge, what)
 
 
 def test_a_collections_photos_draw_side_by_side_for_whoever_opens_the_dataflow_or_its_dashboard(

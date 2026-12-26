@@ -3,14 +3,13 @@
  * too. What Curio does to a map once the grammar drew it either fails the run
  * that does it, saying why, or, with no run to fail, tells the person in a
  * warning: a node never stays half drawn, and a map's R key, a hidden map
- * framed once it is shown, a camera tour, a raster's edges and the e2e reader
- * of the maps throw nothing out of their handlers.
+ * framed once it is shown, a camera tour and the e2e reader of the maps throw
+ * nothing out of their handlers.
  *
  * - adapters/node/autkMapView: `frameMaps` and `keepMapViews` throw what the
  *   framing of a run throws; the R key, the resize that frames a hidden map
  *   and the tour report it.
- * - adapters/node/autkRasters `bleedRasterEdges`: a raster whose edges cannot
- *   be bled is reported, and the others are bled; one autk-map cannot color
+ * - adapters/node/autkRasters `colorRasters`: a raster autk-map cannot color
  *   throws what autk-map said.
  * - adapters/node/autkMapDrawing `renderMapsForReading`: a map that cannot be
  *   asked for a frame leaves the others asked.
@@ -48,7 +47,7 @@ jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { 
 import { act } from '@testing-library/react';
 import { renderMapsForReading, trackMaps } from '../../../adapters/node/autkMapDrawing';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews } from '../../../adapters/node/autkMapView';
-import { bleedRasterEdges } from '../../../adapters/node/autkRasters';
+import { colorRasters } from '../../../adapters/node/autkRasters';
 import { MAP_METRES } from '../../../utils/editFeatures/layerCoordinates';
 import { cameraView, projectionOf, showView } from '../../../utils/editFeatures/mapEditGeometry';
 import { drawnExports, drawnMaps, grammarRuns, resetAutkNodeMocks, showToast } from '../../_support/autkNodeMocks';
@@ -209,44 +208,11 @@ describe('a map framed by its node', () => {
   });
 });
 
-describe("a raster's edges", () => {
-  /** A raster layer of two cells, the first colored, the second clear. */
-  const raster = () => ({
-    layerInfo: { typeLayer: 'raster' },
-    rasterData: new Float32Array([0.2, 0.4, 0.6, 1, 0, 0, 0, 0]),
-    rasterResX: 2,
-    rasterResY: 1,
-    makeLayerDataDirty: jest.fn(),
-  });
-
-  test('a raster whose layer autk-map cannot find is reported, and the others are bled', () => {
-    const rain = raster();
-    const map = { layerManager: { searchByLayerId: (id: string) => (id === 'rain' ? rain : null) }, requestRender: jest.fn() };
-    const grammar = {
-      mapLayers: (table: string) => {
-        if (table === 'heat') throw new Error('Layer "heat" not found.');
-        return [{ map, layerId: table }];
-      },
-    };
-    const report = jest.fn();
-    const spec = { map: { layerRefs: [{ dataRef: 'heat' }, { dataRef: 'rain' }] } };
-    expect(() => bleedRasterEdges(grammar, spec, report)).not.toThrow();
-
-    expect(report).toHaveBeenCalledTimes(1);
-    expect(report.mock.calls[0][0]).toContain('The raster "heat" is drawn with dark lines');
-    expect(report.mock.calls[0][0]).toContain('Layer "heat" not found.');
-    // The clear cell takes its colored neighbor's color, and the map draws it.
-    expect(Array.from(rain.rasterData.slice(4, 7))).toEqual(Array.from(rain.rasterData.slice(0, 3)));
-    expect(rain.makeLayerDataDirty).toHaveBeenCalled();
-    expect(map.requestRender).toHaveBeenCalled();
-  });
-
-  test('a raster autk-map cannot color throws what autk-map said, and is not reported as drawn', () => {
-    const map = { layerManager: { searchByLayerId: uncolored }, requestRender: jest.fn() };
-    const grammar = { mapLayers: (table: string) => [{ map, layerId: table }] };
-    const report = jest.fn();
-    expect(() => bleedRasterEdges(grammar, { map: { layerRefs: [{ dataRef: 'rain' }] } }, report)).toThrow(NO_SCHEME);
-    expect(report).not.toHaveBeenCalled();
+describe('the rasters of a drawn map', () => {
+  test('a raster autk-map cannot color throws what autk-map said', () => {
+    const map = shownMap();
+    map.layerManager.layers.push(uncolored());
+    expect(() => colorRasters({ maps: [map] })).toThrow(NO_SCHEME);
   });
 });
 
@@ -319,7 +285,7 @@ describe('an Autark node', () => {
     drawnExports.of = (_table, handed) => handed;
     drawnMaps.make = () => {
       const map = shownMap();
-      map.layerManager.searchByLayerId = uncolored;
+      map.layerManager.layers.push(uncolored());
       return map;
     };
     const node = mountAutkNode('throws-3');

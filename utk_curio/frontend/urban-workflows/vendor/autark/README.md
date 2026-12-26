@@ -15,10 +15,11 @@ Both of Curio's npm trees install it: the frontend's `package.json` names it as 
 
 ## autk-map
 
-`urban-toolkit-autk-map-5.0.0-curio.4.tgz` is `@urban-toolkit/autk-map` 5.0.0, from its tag `@urban-toolkit/autk-map@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of four pull requests on top, packed at `e56e3bf49b319fbf8da0a71c23264a3bbad0d4d6`:
+`urban-toolkit-autk-map-5.0.0-curio.5.tgz` is `@urban-toolkit/autk-map` 5.0.0, from its tag `@urban-toolkit/autk-map@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of five pull requests on top, packed at `cfebb373a3723450650d22ff8216a9d37b3e78a9`:
 
 - urban-toolkit/autark#162: a map's tiles can be selected. The map's layer menu shows the Hover and Click button on a basemap too, and a layer that loses its selection in that menu reports an empty pick.
 - urban-toolkit/autark#163: a tile's address can name the tile by its edges, `{bbox-epsg-3857}`, as well as by `{z}`, `{x}` and `{y}`.
+- urban-toolkit/autark#164: beside the empty parts of a map tile or a raster, the color next to them fades out. 5.0.0 draws a dark line there.
 - urban-toolkit/autark#174: a raster is colored once, when it is drawn, and each of its distinct values once. 5.0.0 colors every cell at each load and each new color map.
 - urban-toolkit/autark#175, its changes of autk-map:
   - the arrows between a map's regions, and the shapes of its own drawing tools, are drawn by the map in its canvas, where 5.0.0 lays an SVG over it. An arrow takes its selection's color, where 5.0.0 draws every one in the same;
@@ -29,14 +30,14 @@ Both of Curio's npm trees install it: the frontend's `package.json` names it as 
 
 Two fixes that Autark's main has of its own come with them. A double-click on a hidden layer is dropped, where 5.0.0 applies it once the layer is shown again. A message about a tile that failed leaves out the query of its address, where 5.0.0 shows the address whole.
 
-It was built with Node 26 from the tag's lockfile: `npm ci`, then autk-core's and autk-map's builds. Its `dist/` is 5.0.0's file for file but for `autk-map.js` and `autk-map.umd.cjs` with their maps, and the declarations of `api`, `index`, `layer`, `layer-raster`, `layer-tiles`, `map`, `map-flat`, `map-picking`, `map-style`, `map-terrain`, `map-ui`, `region-drawer`, `renderer`, `selection-overlay`, `tile-loader`, `tile-source`, `tile-view`, `types-events` and `types-layers`; the declarations of `drawn-shapes`, `mipmaps`, `pipeline-tile-marks`, `tile-marks` and `tile-set` are new. Its version was set to `5.0.0-curio.4` in autk-map's `package.json`, then `npm pack`. Its dependencies are 5.0.0's.
+It was built with Node 26 from the tag's lockfile: `npm ci`, then autk-core's and autk-map's builds. Its `dist/` is 5.0.0's file for file but for `autk-map.js` and `autk-map.umd.cjs` with their maps, and the declarations of `api`, `index`, `layer`, `layer-raster`, `layer-tiles`, `map`, `map-flat`, `map-picking`, `map-style`, `map-terrain`, `map-ui`, `pipeline-triangle-raster`, `region-drawer`, `renderer`, `selection-overlay`, `tile-loader`, `tile-source`, `tile-view`, `types-events` and `types-layers`; the declarations of `drawn-shapes`, `mipmaps`, `pipeline-tile-marks`, `tile-marks` and `tile-set` are new. Its version was set to `5.0.0-curio.5` in autk-map's `package.json`, then `npm pack`. Its dependencies are 5.0.0's.
 
-- SHA-256: `45da05d673372f773beb2718f4a3e0f3993009031780b708348a7b2a56e7c1d7`
-- npm integrity: `sha512-UjX8jEwpTW1H75llWmGfOTJokwe4NbYuWPIewYkIEPTBHlQtiR9z3OyVBMy2XVHvHF+GdO2lOnhun7pKCaVjbA==`
+- SHA-256: `416d729b1bb9bb828f4b52d66b5b56680e1ce11902cc5f441cc9802d0e134083`
+- npm integrity: `sha512-E60QJA6gz2NSGBQfPlYSrvfISUOpoUY9fC2dg1WYJ/0DWSK13rW/dQ+0Rn2JQkfYJIJztY1NIJMg0SeyhJbq3w==`
 
 ## autk-plot
 
-`urban-toolkit-autk-plot-5.0.0-curio.1.tgz` is `@urban-toolkit/autk-plot` 5.0.0, from its tag `@urban-toolkit/autk-plot@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of autk-plot in urban-toolkit/autark#175 on top, packed at autk-map's commit:
+`urban-toolkit-autk-plot-5.0.0-curio.1.tgz` is `@urban-toolkit/autk-plot` 5.0.0, from its tag `@urban-toolkit/autk-plot@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of autk-plot in urban-toolkit/autark#175 on top, packed at `e56e3bf49b319fbf8da0a71c23264a3bbad0d4d6`:
 
 - a plot's axis titles, and its tick labels where they are crowded, stand at any scale of the page where they do at full size. 5.0.0 places them by the page's scale, which the canvas's zoom sets;
 - a brush on an axis of parallel coordinates takes the lines whose value there it covers. 5.0.0 also takes a line that passes the brush within 10 pixels of the axis, and can take one with no value there.
