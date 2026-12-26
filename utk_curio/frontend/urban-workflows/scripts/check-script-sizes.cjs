@@ -19,15 +19,14 @@ const fail = (why) => {
   console.error(why);
   process.exit(1);
 };
-const read = (name) => {
+/** Where the build put the file *name*, which has to be there. */
+const built = (name) => {
   const file = path.join(dist, name);
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : fail(`There is no ${name} in ${dist}`);
+  if (!fs.existsSync(file)) fail(`There is no ${name} in ${dist}`);
+  return file;
 };
-const total = (scripts) =>
-  scripts.reduce((sum, script) => {
-    const file = path.join(dist, script);
-    return sum + (fs.existsSync(file) ? fs.statSync(file).size : fail(`There is no ${script} in ${dist}`));
-  }, 0);
+const read = (name) => fs.readFileSync(built(name), "utf8");
+const total = (scripts) => scripts.reduce((sum, script) => sum + fs.statSync(built(script)).size, 0);
 
 // Every script the page itself names, whatever it is called: its name says
 // what it holds, and there can be more than one.
