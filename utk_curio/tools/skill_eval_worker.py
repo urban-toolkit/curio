@@ -90,7 +90,10 @@ runs, so no sandbox either.
   be read call by call.
 
 Every file is scrubbed of the key, the base URL and its host before it is
-written (``report.scrub``), and so is every log line.
+written (``report.scrub``), and so is every log line. A failed model call's
+words lose every other host they name (``skill_evals.without_hosts``) where
+Curio takes its own endpoint out of them (``providers.redacted_text``): a
+gateway's error names the model's own server behind it.
 """
 
 from __future__ import annotations
@@ -197,6 +200,7 @@ SEAMS = (
     (skill_runs, "for_delegated"),
     (skill_runs, "read"),
     (providers, "run_chat_turn"),
+    (providers, "redacted_text"),
     (tool_rounds, "_execute_tool_request"),
     (agents_plans, "_mint_dataflow_plan"),
     (agents_delegates, "_resolve_delegate_request"),
@@ -267,6 +271,7 @@ class _Seams:
         seams = self
         pool, resolve, read = skill_runs._pool, prompts._resolve_prompt_text, skill_runs.read
         for_chat, for_delegated, chat_turn = skill_runs.for_chat, skill_runs.for_delegated, providers.run_chat_turn
+        redacted_text = providers.redacted_text
         execute, mint_plan = tool_rounds._execute_tool_request, agents_plans._mint_dataflow_plan
         resolve_delegate = agents_delegates._resolve_delegate_request
         delegation_part = agents_delegates._delegation_part_for
@@ -349,6 +354,11 @@ class _Seams:
                         seams.systems.append((_CATALOG_MARK in text, text))
             return turn
 
+        def _redacted_text(text, config):
+            # A failed model call's words, before a record, a transcript, a
+            # delegate's caller or a grade holds them.
+            return skill_evals.without_hosts(redacted_text(text, config))
+
         def _execute(user_key, project_id, loop_ctx, req, tool_calls, minted, *, made_again=False):
             # A native call or a fenced toolRequest, its params as given:
             # copied first, as a check may change what it reads. Whether the
@@ -402,6 +412,7 @@ class _Seams:
         wrappers = {
             "_pool": _pool, "_resolve_prompt_text": _resolve, "for_chat": _for_chat,
             "for_delegated": _for_delegated, "read": _read, "run_chat_turn": _chat_turn,
+            "redacted_text": _redacted_text,
             "_execute_tool_request": _execute, "_mint_dataflow_plan": _mint_plan,
             "_resolve_delegate_request": _resolve_delegate, "_delegation_part_for": _delegation_part,
             "_generate_conversation_title": _no_title,

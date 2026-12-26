@@ -27,7 +27,9 @@ on a command line. The workers inherit this process's environment but
 Curio started with ``--agent-search-url`` does, and ``run.json`` names that
 search (``search``, :func:`_search`). Nothing written holds the key, the base
 URL or its host: the workers scrub every file and log line, and the runner
-reads every file again at the end and fails if one does. ``--pilot`` runs
+reads every file again at the end and fails if one does. A failed model
+call's words and a worker's log name no other host either
+(``skill_evals.without_hosts``). ``--pilot`` runs
 one skill and says how long the whole run would take. ``--resume`` goes on
 with a run's folder, running only what has no record yet. ``--scope`` runs
 each skill a scope names as its measure says (``skill_evals.Measure``): the
@@ -211,7 +213,7 @@ class _Workers:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as sink:
             for line in process.stderr:
-                sink.write(scrub(line, values=self.secrets))
+                sink.write(skill_evals.without_hosts(scrub(line, values=self.secrets)))
                 sink.flush()
 
     def _feed(self, process: subprocess.Popen, number: int) -> None:
