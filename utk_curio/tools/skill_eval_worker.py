@@ -31,6 +31,10 @@ runs, so no sandbox either.
   instruction's and its capabilities' skills, the dataflow's packages'), and
   the preamble leaves out its text (``prompts._resolve_prompt_text``), for a
   delegated run too.
+- **Used:** a run used the skill when it reached a model: loaded, handed or
+  in the preamble, handed to a delegate, or handed to a chat on the canvas
+  with a view tool's result (``skill_runs.handed_on_touch``,
+  ``handedWithAView`` in its record), which is no load of the chat's own.
 - **Checked on every run:** a run with the skill held it (listed, handed or
   in its preamble, or handed to a run it delegated to); a run without it held
   it nowhere, and the skill's text is in no system turn its model calls were
@@ -199,6 +203,7 @@ SEAMS = (
     (skill_runs, "for_chat"),
     (skill_runs, "for_delegated"),
     (skill_runs, "read"),
+    (skill_runs, "handed_on_touch"),
     (providers, "run_chat_turn"),
     (providers, "redacted_text"),
     (tool_rounds, "_execute_tool_request"),
@@ -224,6 +229,8 @@ class _Seams:
         self.handed_off: str | None = None
         self.capturing = True
         self.loaded: list[str] = []
+        #: The skills a view tool's result handed the run's chat, which its chat never loaded.
+        self.handed_with_a_view: list[str] = []
         self.runs: list[dict] = []
         #: Each system turn a model call was sent, as (whether a chat's, its text).
         self.systems: list[tuple[bool, str]] = []
@@ -270,6 +277,7 @@ class _Seams:
         that takes the same parameters, passed on as they came."""
         seams = self
         pool, resolve, read = skill_runs._pool, prompts._resolve_prompt_text, skill_runs.read
+        handed_on_touch = skill_runs.handed_on_touch
         for_chat, for_delegated, chat_turn = skill_runs.for_chat, skill_runs.for_delegated, providers.run_chat_turn
         redacted_text = providers.redacted_text
         execute, mint_plan = tool_rounds._execute_tool_request, agents_plans._mint_dataflow_plan
@@ -323,6 +331,11 @@ class _Seams:
                 if name == seams.watch:
                     raise _Loaded()
             return status, text
+
+        def _handed_on_touch(user_key, project_id, run, spec, node_id):
+            handed = handed_on_touch(user_key, project_id, run, spec, node_id)
+            seams.handed_with_a_view += [skill.name for skill in handed if skill.name not in seams.handed_with_a_view]
+            return handed
 
         def _chat_turn(config, messages, max_output_tokens=None, usage_out=None, *, tools=None, tool_choice="auto",
                        reply_schema=None, thinking_tokens=None):
@@ -411,7 +424,8 @@ class _Seams:
 
         wrappers = {
             "_pool": _pool, "_resolve_prompt_text": _resolve, "for_chat": _for_chat,
-            "for_delegated": _for_delegated, "read": _read, "run_chat_turn": _chat_turn,
+            "for_delegated": _for_delegated, "read": _read, "handed_on_touch": _handed_on_touch,
+            "run_chat_turn": _chat_turn,
             "redacted_text": _redacted_text,
             "_execute_tool_request": _execute, "_mint_dataflow_plan": _mint_plan,
             "_resolve_delegate_request": _resolve_delegate, "_delegation_part_for": _delegation_part,
@@ -961,8 +975,11 @@ class Worker:
         record["skills"] = self.seams.runs
         how, problem = self._held(task, text)
         record["held"] = how
-        # What reached a model of the skill: loaded, handed or placed, or handed to a delegate.
-        record["used"] = record["loaded"] or how in ("handed", "placed") or bool(self._delegates_held(task.skill, text))
+        record["handedWithAView"] = list(self.seams.handed_with_a_view)
+        # What reached a model of the skill: loaded, handed or placed, handed
+        # with a view's result, or handed to a delegate.
+        record["used"] = (record["loaded"] or how in ("handed", "placed") or task.skill in record["handedWithAView"]
+                          or bool(self._delegates_held(task.skill, text)))
         if problem and "error" not in record:
             record["error"] = f"the condition was not met: {problem}"
         record["calls"] = self.seams.calls
