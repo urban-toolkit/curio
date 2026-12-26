@@ -829,7 +829,7 @@ Each skill Curio ships holds its evaluations in `evals/evals.json`, as agentskil
 - `models`, at the top level or on a test case: the Model Catalog's model packages its evaluation account holds, such as `["model.curio.ddrnet23-slim@1"]`; each run adds them to its account first, as the Model Catalog's Add does, so `models.search` lists them and node code may load them.
 - `checks`, on a test case: assertions its run's own record decides, with no model ([`checks.py`](../utk_curio/backend/app/agents/evaluation/checks.py)).
   - Each check names its assertion by its place, from 1, and one kind:
-    - `tool`, a call that landed, on a `node`, with `args`;
+    - `tool`, a call that landed, on a `node`, with `args`. Its `tool` can list several tools, a call of any of which counts, such as `["dataflow.try", "dashboard.try"]` where either one tries the widget;
     - `delegate`;
     - `node-added`;
     - `edge-added`;
@@ -879,13 +879,13 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
   - **Who answers:** an agent whose manifest delegates to none and holds only tools that read, look, select, try or mend (`LOOKS` in [`skill_evals.py`](../utk_curio/backend/app/agents/evaluation/skill_evals.py)), so no model writes code that runs. The View Analyst, the Evaluator and the Network Fixer do.
   - **Its checks** are those above, a `tool` check's `args` reading the arguments of every call, a read's among them, and three more:
     - `selection`: a `view` of `node` holds exactly `values`, in any order, in `field` when named; `"values": []` is no agent's selection there;
-    - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named;
+    - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named. Its `node` can list several nodes, any of which counts, such as a Simple View and the node that feeds it, whose rows are the same;
     - `network`: what the new check of the case's `network` finds, either `left`, a `kind` and a `line` for each problem left, or `lines`, the ids of the lines the map draws.
 
     A check's `node` is one of the case's dataflow. A `view` names a view of a node of several, by its id; a node's only view is named by its `node` alone.
   - **Its grader** reads how to judge in [`visual-evals.md`](../agents/agent.curio.builtin@1/visual-evals.md): it is shown neither the results nor the pictures, so it holds what a reply says of them against the case's `expected_output`, which states what is true.
   - **To run it,** add `--set visual` to the command above. It needs the built page (`npm ci` and `npm run build` in `utk_curio/frontend/urban-workflows`) and Google Chrome with WebGPU; `python utk_curio/tools/skill_eval_tab.py` says whether that Chrome draws on a GPU. A dataflow with a JavaScript node, or an Autark node that loads data, also needs Node.js and the sandbox's packages (`npm ci` in the repository's root). Each worker has a sandbox and a browser of its own beside it.
-  - **A fault of the test,** such as a node that failed, a view that did not draw, a tab that sent no picture or stopped answering, or a network that could not be checked again, is no wrong answer. The run is tried once more in a new browser, then ends as an error whose `run.json` says why (`fault`), which no rate counts.
+  - **A fault of the test,** such as a node that failed, a view that did not draw, a tab that sent no picture or stopped answering, a photo the server did not find or draw, a tool that raised, or a network that could not be checked again, is no wrong answer. The run is tried once more in a new browser, then ends as an error whose `run.json` says why (`fault`), which no rate counts.
   - **What a run keeps besides,** in its `outputs/`, which its grader is not shown: `pictures/`, each picture the model was sent; `all-calls.json`, each call with its arguments; and `state.json`, the agents' selections, the chat's pictures and the network's new check.
   - **A model that takes no pictures:** each worker asks its model whether it does before the first question (`takesPictures` in `run.json`), up to three times while it misreads the picture it is shown. The scores of one that does not leave out the test cases with a `picture` check.
 - **On GitHub.** The Skill evaluations workflow ([`skill-evals.yml`](../.github/workflows/skill-evals.yml)) runs only when someone starts it, from the Actions tab or with `gh workflow run skill-evals.yml --ref <branch> -f scope=<scope>`, on the branch whose skills it measures.
@@ -902,7 +902,7 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
     - `visual`: every test case, three runs both ways;
     - `visual-smoke`: every test case, once, with the skill;
     - `visual-blind`: every test case with a `picture` check, once, of a model that is sent no picture. One it still answers right does not test seeing;
-    - `visual-capture`: a picture of every view of each dataflow, with no model and no key.
+    - `visual-capture`: a picture of every view of each dataflow, and of each photo a `picture` check names by its row, with no model and no key.
 
     `auto` measures nothing of a change to `evals/visual.json`, or to a dataflow only it names.
   - **Its other inputs:** `graders`, a JSON list in place of `CURIO_EVAL_GRADER`, and `jobs`, the workers each model runs, a number or a JSON object of a number per model, in place of the repository variable `CURIO_EVAL_JOBS`. With neither, a model runs 4 workers, and 2 of the visual set.
@@ -915,4 +915,4 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
 
     Each skill's floor in [`skill_eval_floors.json`](../scripts/skill_eval_floors.json), 15 points under its baseline, shows on the report beside its pass rate and fails nothing.
 
-  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, and `test_visual_skill_evals_e2e.py` runs it in Chrome.
+  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, `test_visual_answers.py` works out again what its answers and their assertions take from the data Curio ships, and `test_visual_skill_evals_e2e.py` runs it in Chrome.

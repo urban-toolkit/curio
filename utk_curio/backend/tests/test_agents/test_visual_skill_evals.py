@@ -25,6 +25,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import sys
@@ -227,6 +228,24 @@ REFUSED = {
         lambda file: file["evals"][0].update(checks=[
             {"assertion": 1, "kind": "tool", "tool": "node.output.read", "node": "gone"}]),
         "the tool check of assertion 1: the dataflow holds no node 'gone'"),
+    "a call of any of no tools": (
+        lambda file: file["evals"][0].update(checks=[{"assertion": 1, "kind": "tool", "tool": []}]),
+        "checks[1]: tool must name a tool, or list several, not []"),
+    "a call of any of several tools, one of them no text": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", 3]}]),
+        "checks[1]: tool must name a tool, or list several, not ['dataflow.try', 3]"),
+    "a picture of any of several nodes, one of them not there": (
+        lambda file: file["evals"][0].update(checks=[{"assertion": 1, "kind": "picture", "node": [CHART, "gone"]}]),
+        "the picture check of assertion 1: the dataflow holds no node 'gone'"),
+    "a picture of a view of any of several nodes": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "picture", "node": [CHART, "sides"], "view": "bars"}]),
+        f"the picture check of assertion 1: the dataflow holds no node ['{CHART}', 'sides']"),
+    "a selection in any of several nodes": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "selection", "node": [CHART, "sides"], "values": []}]),
+        f"the selection check of assertion 1: the dataflow holds no node ['{CHART}', 'sides']"),
 }
 
 
@@ -391,6 +410,8 @@ def test_a_picture_check_asks_that_a_model_call_carried_it():
         "of another view": (_check("picture", node="map", view="sky"), False),
         "of a row": (_check("picture", node="photos", row=4), True),
         "of another row": (_check("picture", node="photos", row=0), False),
+        "of a row of any of several nodes": (_check("picture", node=["cards", "photos"], row=4), True),
+        "of a row of none of several": (_check("picture", node=["cards", "map"], row=4), False),
         "one the chat holds and no call carried": (_check("picture", node="chart"), False),
         "none of a node, as asked": (_check("picture", node="photos", absent=True), False),
     }
@@ -433,6 +454,26 @@ def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
         {"tool": "node.output.read", "status": "ok",
          "arguments": {"nodeId": "rows", "where": {"column": "height_m", "op": ">=", "value": 80}}}]), encoding="utf-8")
     assert checks.passes(asked, checks.RunRecord.of(tmp_path))
+
+
+def test_a_tool_check_that_lists_tools_takes_a_call_of_any_of_them():
+    """``dataflow.try`` and ``dashboard.try`` both try a widget, and an agent
+    is told to test a dashboard's controls with the second."""
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    either, others = ["dataflow.try", "dashboard.try"], ["node.read", "dataflow.read"]
+    asked = {"values": {"rows": {"top_n": 5}}}
+    run = checks.RunRecord(calls=[{"tool": "dataflow.try", "status": "refused", "arguments": asked},
+                                  {"tool": "dashboard.try", "status": "ok", "arguments": asked}])
+    wanted = {
+        "a call of one it lists": (_check("tool", tool=either, args={"values.rows.top_n": 5}), True),
+        "a call of one, with other values": (_check("tool", tool=either, args={"values.rows.top_n": 25}), False),
+        "a call of none it lists": (_check("tool", tool=others), False),
+        "a call of one, which did not land": (_check("tool", tool=["dataflow.try"]), False),
+        "no call of any, where one was made": (_check("tool", tool=either, absent=True), False),
+        "no call of any, where none was": (_check("tool", tool=others, absent=True), True),
+    }
+    assert _judged(run, wanted) == _expected(wanted)
 
 
 def test_a_call_with_no_arguments_is_on_the_agents_own_node_whether_it_gave_none_or_null(tmp_path):
@@ -658,6 +699,87 @@ def _step(node: str, status: str, said: str = "") -> dict:
     return {"nodeId": node, "label": node.title(), "status": status, "stderrTail": said}
 
 
+def _look_at_the_photo(**asked) -> dict:
+    """A call that looks at the photo the loader's one row names (:func:`_a_photo_in_its_row`)."""
+    return calls._call("node.output.picture", {"nodeId": "sides", "row": 0, **asked})
+
+
+def _a_photo_in_its_row(monkeypatch) -> None:
+    """The loader's output holds one row, which names a photo and its street:
+    what the sandbox and the photo's collection answer the tool that sees it,
+    which does the rest itself."""
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.app.projects import output_reads
+
+    def rows(read, match, max_bytes, *, account):
+        if match["at"]:
+            raise output_reads.MatchRefused(400, "no-row", "", {"count": 1})
+        return {"count": 1, "row": 0, "cells": {
+            "photo": "/api/datasets/data.you.photos/media/a100000000000000", "street": "Clark St"}}
+
+    monkeypatch.setattr(output_reads, "node_output", lambda user, user_key, project_id, spec, node_id: (
+        output_reads.NodeOutput(node_id, {"path": "photos", "dataType": "dataframe"}, "run", project_id)))
+    monkeypatch.setattr(output_reads, "output_read", lambda user, project_id, file_name, *, sign_in: (
+        output_reads.OutputRead(file_name, "a-session", None, last=True)))
+    monkeypatch.setattr(output_reads, "output_rows", rows)
+    photo = types.SimpleNamespace(row=types.SimpleNamespace(kind="image", relpath="a.jpg"), held="a.jpg", local=None)
+    monkeypatch.setattr(media, "locate", lambda service, dataset_id, file_id, *, kept, to_draw: photo)
+
+
+def _raises(failure: Exception):
+    def fail(*_given, **_asked):
+        raise failure
+
+    return fail
+
+
+def _the_server_draws_no_photo(monkeypatch) -> dict:
+    """The server finds the photo and does not draw it; the look at it."""
+    from utk_curio.backend.app.discovery.application import media
+
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(media, "picture", _raises(
+        media.DrawingUnavailable("a.jpg cannot be drawn now: the sandbox did not answer")))
+    return _look_at_the_photo()
+
+
+def _the_server_finds_no_photo(monkeypatch) -> dict:
+    """The file the row names is not there; the look at it."""
+    from utk_curio.backend.app.discovery.application import media
+    from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
+
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(media, "locate", _raises(ResourceNotFound("a.jpg is not there now")))
+    return _look_at_the_photo()
+
+
+def _no_sandbox_reads_the_row(monkeypatch) -> dict:
+    """The sandbox does not answer the read of the row, which comes before the draw; the look at its photo."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+    from utk_curio.backend.app.projects import output_reads
+
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(output_reads, "output_rows", _raises(
+        SandboxTransportError({"message": "Could not reach the sandbox on /output-match."}, 502)))
+    return _look_at_the_photo()
+
+
+def _a_look_raises(monkeypatch) -> dict:
+    """``view.picture`` raises before it asks a tab; the look at the chart."""
+    from utk_curio.backend.app.agents.application import view_pictures
+
+    monkeypatch.setattr(view_pictures, "_plan", _raises(RuntimeError("the room cannot be read")))
+    return LOOK
+
+
+def _a_read_raises(monkeypatch) -> dict:
+    """``node.output.read`` raises; the call of it."""
+    from utk_curio.backend.app.agents.application import tools
+
+    monkeypatch.setattr(tools, "_execute_node_output_read", _raises(RuntimeError("the output cannot be read")))
+    return calls._call("node.output.read", {"nodeId": "sides"})
+
+
 #: What the test itself can fail at: how, and what the run's record says of it.
 FAULTS = {
     "a node that failed": ({"status": "failed", "error": None, "steps": [
@@ -667,6 +789,19 @@ FAULTS = {
     "a run that was stopped": ({"status": "cancelled", "error": "", "steps": []}, "The run was cancelled."),
     "a view that did not draw": ("Sides chart did not draw in the tab: no rows", "no rows"),
     "a look no tab answered": (None, "the tab sent no picture: the person who asked has no tab open on this dataflow"),
+    "a photo the server did not draw": (
+        _the_server_draws_no_photo,
+        "the server sent no picture: a.jpg cannot be drawn now: the sandbox did not answer"),
+    "a photo the server did not find": (
+        _the_server_finds_no_photo, "the server sent no file: a.jpg is not there now"),
+    "a photo whose row no sandbox read": (
+        _no_sandbox_reads_the_row, "the agent called node.output.picture, and the server answered tool failed: Could "
+                                   "not reach the sandbox on /output-match."),
+    "a look that raised": (
+        _a_look_raises, "the agent called view.picture, and the server answered tool failed: the room cannot be read"),
+    "a read that raised": (
+        _a_read_raises,
+        "the agent called node.output.read, and the server answered tool failed: the output cannot be read"),
 }
 
 
@@ -674,17 +809,56 @@ FAULTS = {
 def test_a_fault_of_the_test_is_tried_once_more_in_a_new_browser_and_is_never_graded(
         visual, tmp_path, monkeypatch, what):
     how, words = FAULTS[what]
+    look = how(monkeypatch) if callable(how) else LOOK
     if isinstance(how, dict):
         _ends(visual, monkeypatch, how)
-    elif how:
+    elif isinstance(how, str):
         visual.tab = Opened(how, how)
-    testing_provider.push_replies(LOOK, "I could not see it.", LOOK, "I could not see it.", "never asked")
+    testing_provider.push_replies(look, "I could not see it.", look, "I could not see it.", "never asked")
     record = visual.run(_task(tmp_path))
     assert words in record["fault"], record
     assert record["error"] == f"a fault of the test, not of the model: {record['fault']}"
     assert (record["attempts"], len(record["failedAttempts"])) == (2, 1), record
     assert "grading" not in record and record["tabSaid"] == ["WebGPU: the device was lost"], record
     assert visual.tab.closed == [True, True], "a tab after a fault opened in the browser it failed in"
+
+
+#: Looks at the same photo that their agent asks for wrong: how, and what the tool answers.
+MISTAKEN = {
+    "a row that is not there": ({"row": 3}, "no picture: the output has 1 rows, counted from 0, so it has no row 3"),
+    "a time, which only a video has": ({"at": 2}, "no picture: a.jpg has no frame at 2: "),
+    "a cell that names no file": ({"column": "street"}, "no file: the cell's text names no file"),
+}
+
+
+@pytest.mark.parametrize("what", MISTAKEN)
+def test_a_photo_its_agent_asked_for_wrong_is_no_fault_though_its_answer_starts_the_same(
+        visual, tmp_path, monkeypatch, what):
+    """What the server failed to find or draw starts with "no file: " or "no
+    picture: " too, so the words cannot tell the test's fault from the agent's
+    miss."""
+    asked, words = MISTAKEN[what]
+    _a_photo_in_its_row(monkeypatch)
+    task = _task(tmp_path)
+    testing_provider.push_replies(_look_at_the_photo(**asked), "I could not see it.", calls._grade(task))
+    record = visual.run(task)
+    said = [str(message.get("content")) for messages in testing_provider.captured() for message in messages]
+    assert any(words in text for text in said), said
+    assert not {"error", "fault"} & set(record) and record["attempts"] == 1, record
+    assert record["grading"]["summary"]["pass_rate"] == 1.0, record
+
+
+def test_a_text_run_whose_tool_raised_is_graded_as_it_was(worker, tmp_path, monkeypatch):
+    """No tab and no sandbox answers a text run, so a tool that raised there is
+    what its agent worked with, as before."""
+    read, task = _a_read_raises(monkeypatch), _task(tmp_path)
+    testing_provider.script_chat_capabilities(tools=True)
+    testing_provider.push_replies(read, "I could not read it.", calls._grade(task))
+    record = worker.run(task)
+    said = [str(message.get("content")) for messages in testing_provider.captured() for message in messages]
+    assert any("tool failed: the output cannot be read" in text for text in said), said
+    assert not {"error", "fault"} & set(record) and record["attempts"] == 1, record
+    assert record["grading"]["summary"]["pass_rate"] == 1.0, record
 
 
 def test_a_run_whose_second_try_has_no_fault_is_graded(visual, drawn, tmp_path):
@@ -762,6 +936,17 @@ def test_a_visual_runs_grader_is_not_told_that_nothing_ran(visual, tmp_path):
     assert message["content"].startswith(f"{asked}{task.message}")
 
 
+def test_a_visual_runs_grader_writes_its_evidence_before_its_verdict():
+    """A model writes its reply in order: one that gave its verdict first went
+    on to argue the other way under it, and the verdict stood."""
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    page = agent_text.section("visual-evals.md", "grader")
+    [entry] = agent_text.json_block(page, "visual-evals.md")["assertion_results"]
+    assert list(entry) == ["text", "evidence", "passed"]
+    assert "`passed` follows from the evidence you just wrote" in page
+
+
 def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
     visual.blind = True
     testing_provider.script_chat_capabilities(tools=True)
@@ -787,6 +972,46 @@ def test_a_capture_looks_at_every_view_and_asks_no_model(visual, drawn, tmp_path
     assert record["looks"] == [{"node": CHART, "name": "Sides chart", "view": None}]
     outputs = visual.results / task.path / "outputs"
     assert [path.name for path in (outputs / "pictures").iterdir()] == ["01.png"]
+    assert testing_provider.captured() == []
+
+
+def test_a_capture_looks_at_each_photo_a_check_asks_for_too(visual, drawn, tmp_path, monkeypatch):
+    """A question about a photo is seen in the row that names it, which no view draws."""
+    from PIL import Image
+
+    from utk_curio.backend.app.agents.application import output_pictures
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    def _look(user_key, project_id, loop_ctx, plan, minted):
+        photo, row = io.BytesIO(), plan.asked.row
+        Image.new("RGB", (40, 30), (60 * row, 0, 0)).save(photo, "JPEG")
+        return output_pictures._keep(user_key, project_id, loop_ctx, plan, photo.getvalue(), f"row {row}",
+                                     ("the photo", "now"), minted, row=row)
+
+    monkeypatch.setattr(output_pictures, "_look", _look)
+    monkeypatch.setattr(visual, "_credit", lambda *_given: "Ana")
+    file, asked = _visual(), ((["sides", CHART], 2), ("sides", 0), ("sides", 2))
+    file["evals"] = [{**file["evals"][0], "id": number, "checks": [
+        {"assertion": 1, "kind": "picture", "node": node, "row": row}]} for number, (node, row) in enumerate(asked, 1)]
+    (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, file), skill_evals.VISUAL)])
+    assert task.photos == (("sides", 2), ("sides", 0))
+    assert skill_evals.Task.from_dict(json.loads(json.dumps(task.as_dict()))) == task
+    record = visual.run(task)
+    assert "error" not in record, record
+    assert record["looks"][1:] == [{"node": "sides", "name": "Sides", "row": row} for row in (2, 0)]
+    state = json.loads((visual.results / task.path / "outputs" / "state.json").read_text(encoding="utf-8"))
+    assert [(shown["node"], shown["row"], shown["file"]) for shown in state["pictures"]] == [
+        (CHART, None, "pictures/01.png"), ("sides", 2, "pictures/02.jpg"), ("sides", 0, "pictures/03.jpg")]
+    assert testing_provider.captured() == []
+
+
+def test_a_capture_of_a_dataflow_that_draws_no_view_is_no_fault(visual, tmp_path):
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    table = {"dataflow": {**FLOW["dataflow"], "nodes": FLOW["dataflow"]["nodes"][:1], "edges": []}}
+    (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, _visual(), table), skill_evals.VISUAL)])
+    record = visual.run(task)
+    assert not {"error", "fault"} & set(record) and (record["looks"], record["attempts"]) == ([], 1), record
     assert testing_provider.captured() == []
 
 

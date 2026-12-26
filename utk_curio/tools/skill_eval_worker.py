@@ -100,10 +100,11 @@ file, its backend served on a port and a browser (``skill_eval_tab.py``). The
 question goes through the same route, seams and grader, whom the base entry's
 ``visual-evals.md`` tells how to judge an answer about results it is not shown.
 What went wrong with the test itself, a node that failed, a view that did not
-draw, a tab that sent no picture or did not answer, or a network that could not
-be checked again, is a fault: the run is tried once more in a new browser,
-then ends as an error that says so (``fault``), and is never graded. None of
-this is started or imported for the text set.
+draw, a tab that sent no picture or did not answer, a photo the server did not
+find or draw, a tool that raised, or a network that could not be checked
+again, is a fault: the run is tried once more in a new browser, then ends as
+an error that says so (``fault``), and is never graded. None of this is
+started or imported for the text set.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line. A failed model call's
@@ -132,7 +133,7 @@ if str(REPO_ROOT) not in sys.path:
 from utk_curio.backend import config as backend_config  # noqa: E402
 from utk_curio.backend.app import create_app  # noqa: E402
 from utk_curio.backend.app.agents.application import askers, attachments, skill_runs, tool_rounds  # noqa: E402
-from utk_curio.backend.app.agents.application import view_pictures  # noqa: E402
+from utk_curio.backend.app.agents.application import output_pictures, view_pictures  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates  # noqa: E402
@@ -183,6 +184,9 @@ _URL_LOGGERS = ("httpx2", "httpx", "httpcore2", "httpcore", "openai", "anthropic
 #: did not: in a visual run, the test's fault and not its agent's.
 _NO_PICTURE = ("view-picture.no-tab", "view-picture.no-tab-read-instead", "view-picture.no-answer",
                "view-picture.not-drawn", "view-picture.draw-failed")
+#: What any tool that raised answers (``tool_rounds._tool_failure``): in a
+#: visual run, the test's fault too.
+_RAISED = "tools.tool-failed"
 #: How many times in all a model that misreads the picture trial's picture is
 #: shown it, before a visual run believes that it takes none.
 PICTURE_TRIALS = 3
@@ -246,6 +250,13 @@ SEAMS = (
 )
 
 
+def _starts_as(text, *names: str) -> bool:
+    """Whether *text*, what a call of a tool answered, starts as one of the
+    messages *names* does, up to the first value it is filled with."""
+    starts = (agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in names)
+    return str(text).startswith(tuple(starts))
+
+
 class _Seams:
     """What one run changes of the backend, and what it saw of it."""
 
@@ -288,7 +299,9 @@ class _Seams:
         #: The pictures the chat holds: each one's card, the picture, and
         #: what the call that added it asked for.
         self.drawn: list[tuple] = []
-        #: What ``view.picture`` answered when the tab drew it nothing, or None.
+        #: The first call the test itself failed, such as a look it left
+        #: without a picture: what the agent did, and what the tab or the
+        #: server said of it; or None.
         self.no_picture: str | None = None
         #: The turns a model that is none answers with (:class:`VisualWorker`'s
         #: captures), or None for a run the endpoint answers.
@@ -305,15 +318,26 @@ class _Seams:
 
     def looked(self, tool, text, arguments, cards, loop_ctx) -> None:
         """Note what a call of a tool saw: the picture of each of *cards*, the
-        parts it added to the chat, and, for a look a tab should have
-        answered, what it said when the tab drew it nothing."""
+        parts it added to the chat, and, for a call the test itself failed,
+        what the agent did and what it was told: a tool that raised
+        (:data:`_RAISED`), or a look the tab or the server should have
+        answered with a picture and did not. A tab's words tell
+        (:data:`_NO_PICTURE`); the server's start as those of a look that
+        asks for an image there is not, so what the tool noted on the turn
+        tells (``output_pictures.NOT_DRAWN``)."""
         for card in cards:
             if card.get("type") == "picture":
                 self.drawn.append((card, loop_ctx[view_pictures._SEEN][1], arguments or {}))
-        if tool == view_pictures.TOOL and self.no_picture is None:
-            starts = tuple(agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
-            if str(text).startswith(starts):
-                self.no_picture = str(text).partition("\n")[0]
+        said = None
+        if output_pictures.NOT_DRAWN in loop_ctx:
+            said = ("the agent looked at an image a node made, and the server sent "
+                    f"{loop_ctx.pop(output_pictures.NOT_DRAWN)}")
+        elif _starts_as(text, _RAISED):
+            said = f"the agent called {tool}, and the server answered {text}"
+        elif tool == view_pictures.TOOL and _starts_as(text, *_NO_PICTURE):
+            said = f"the agent looked at a view, and the tab sent {text}"
+        if said and self.no_picture is None:
+            self.no_picture = said.partition("\n")[0]
 
     def delegated(self, capability, inputs) -> dict:
         """Note one delegation of the run as it starts, among its tool calls,
@@ -1262,6 +1286,15 @@ def _asked_again(probe):
     return probe_pictures
 
 
+def _looks_at(look: dict, number: int) -> providers.ChatTurn:
+    """The turn of a capture that looks at *look*, one of its views or photos
+    (``VisualWorker.looks``), the *number*th."""
+    tool = pictures.OUTPUT_TOOL if "row" in look else pictures.TOOL
+    asked = {"nodeId": look["node"], **{key: look[key] for key in ("view", "row") if look.get(key) is not None}}
+    call = providers.ToolCall(f"look-{number}", tool_names.wire_name(tool), asked)
+    return providers.ChatTurn("", tool_calls=(call,))
+
+
 class VisualWorker(Worker):
     """The worker of the visual set: when a question is asked, its dataflow
     has run in the sandbox beside this backend, and is open in a Chrome tab
@@ -1271,8 +1304,10 @@ class VisualWorker(Worker):
     judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}
-    #: The views a capture looks at, each its node and its id there.
-    looks: list = []
+    #: What a capture looks at: each view, its ``node`` and its id there
+    #: (``view``), and each photo, its ``node`` and its ``row``. None for a run
+    #: that asks a model.
+    looks: list | None = None
     #: What the last attempt left for the checks to read (:meth:`_state`).
     left: dict | None = None
 
@@ -1370,7 +1405,7 @@ class VisualWorker(Worker):
     def _before(self, task: skill_evals.Task, project_id: str, record: dict) -> dict:
         from utk_curio.tools.skill_eval_tab import Fault
 
-        self.beside, self.views, self.looks = {}, {}, []
+        self.beside, self.views, self.looks = {}, {}, None
         with self.app.app_context():
             self._ready_pictures(task, record)
         try:
@@ -1382,10 +1417,10 @@ class VisualWorker(Worker):
             held = self.tab.open(project_id, self._token, named, self.views)
             spec = self._settled(project_id)
             if task.kind == skill_evals.CAPTURE:
-                self.looks = [(node, view) for node, drawn in self.views.items() for view in drawn]
-                record["looks"] = [{"node": node, "name": named[node], "view": view} for node, view in self.looks]
-                if not self.looks:
-                    raise Fault("the dataflow draws no view")
+                # A Simple View draws none: what it shows is seen as its rows' photos.
+                self.looks = [{"node": node, "view": view} for node, drawn in self.views.items() for view in drawn]
+                self.looks += [{"node": node, "row": row} for node, row in task.photos]
+                record["looks"] = [{"name": named[look["node"]], **look} for look in self.looks]
         except Fault as fault:
             record["fault"] = str(fault)
             raise
@@ -1468,17 +1503,16 @@ class VisualWorker(Worker):
     # --- the question -------------------------------------------------------------------
 
     def _ask(self, url: str, request: dict) -> tuple[int, dict]:
-        """The run's question, or a capture's looks at every view, at most as
-        many in a turn as a turn sees."""
-        if not self.looks:
+        """The run's question, or a capture's looks at every view and photo,
+        at most as many in a turn as a turn sees. A dataflow with none to look
+        at has a turn that looks at nothing."""
+        if self.looks is None:
             return super()._ask(url, request)
         status, body = 0, {}
-        for at in range(0, len(self.looks), pictures.MAX_PER_TURN):
+        for at in range(0, len(self.looks) or 1, pictures.MAX_PER_TURN):
             self.seams.script = [
-                providers.ChatTurn("", tool_calls=(providers.ToolCall(
-                    f"look-{number}", tool_names.wire_name(pictures.TOOL),
-                    {"nodeId": node, **({"view": view} if view else {})}),))
-                for number, (node, view) in enumerate(self.looks[at:at + pictures.MAX_PER_TURN], start=at)
+                _looks_at(look, number)
+                for number, look in enumerate(self.looks[at:at + pictures.MAX_PER_TURN], start=at)
             ]
             status, body = super()._ask(url, request)
             if status >= 400:
@@ -1496,7 +1530,7 @@ class VisualWorker(Worker):
         try:
             ended = super()._attempt(task, message, folder, record)
             if self.seams.no_picture and "fault" not in record:
-                record["fault"] = f"the agent looked at a view, and the tab sent {self.seams.no_picture}"
+                record["fault"] = self.seams.no_picture
             self.left = self._read_what_it_left(task, ended[2], record)
             if "fault" in record:
                 record["error"] = FAULT + record["fault"]

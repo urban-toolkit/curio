@@ -1,0 +1,102 @@
+{
+  "dataflow": {
+    "categories": {"city": ["Chicago"], "topic": ["Building and energy"], "complexity": ["Beginner"]},
+    "nodes": [
+      {
+        "id": "tall-buildings",
+        "type": "curio.builtin/python-computation",
+        "x": 0,
+        "y": 215,
+        "content": "# SCOUT's Chicago Loop buildings, with their heights in meters.\nbuildings = curio_load_data(\"data.scout.loop-buildings\")\n\n# The buildings at least as tall as the minimum height, the tallest first.\ntall = buildings[buildings[\"height\"] >= [!! min_height !!]]\ntall = tall.sort_values([\"height\", \"building_id\"], ascending=[False, True], ignore_index=True)\n\n# Mark the frame as buildings, so an Autark map extrudes each footprint\n# to its height.\ntall.metadata = {\"layerType\": \"buildings\"}\nreturn tall\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load SCOUT's Chicago Loop buildings and their heights from the Data Catalog, and keep those at least as tall as the minimum height, the tallest first.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "min_height",
+              "type": "slider",
+              "label": "Minimum height",
+              "default": 100,
+              "options": {
+                "min": 0,
+                "max": 250,
+                "step": 10,
+                "units": "m"
+              }
+            }
+          ]
+        },
+        "title": "Tall buildings"
+      },
+      {
+        "id": "height-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 645,
+        "y": 0,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"Each building's height, the tallest first. A click on a bar picks its building.\",\n  \"params\": [\n    {\n      \"name\": \"pick\",\n      \"select\": {\n        \"type\": \"point\",\n        \"fields\": [\n          \"building_id\"\n        ]\n      }\n    }\n  ],\n  \"mark\": {\n    \"type\": \"bar\",\n    \"cursor\": \"pointer\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"building_id\",\n      \"type\": \"nominal\",\n      \"sort\": \"-y\",\n      \"title\": \"Building\"\n    },\n    \"y\": {\n      \"field\": \"height\",\n      \"type\": \"quantitative\",\n      \"title\": \"Height (m)\"\n    },\n    \"color\": {\n      \"condition\": [\n        {\n          \"param\": \"pick\",\n          \"empty\": false,\n          \"value\": \"#e45756\"\n        },\n        {\n          \"test\": \"datum.interacted === '1'\",\n          \"value\": \"#e45756\"\n        }\n      ],\n      \"value\": \"#4c78a8\"\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"building_id\",\n        \"type\": \"nominal\",\n        \"title\": \"Building\"\n      },\n      {\n        \"field\": \"height\",\n        \"type\": \"quantitative\",\n        \"title\": \"Height (m)\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Chart the buildings' heights, the tallest first; a click on a bar picks its building on the map.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Building heights"
+      },
+      {
+        "id": "building-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 645,
+        "y": 430,
+        "content": "{\n  \"map\": {\n    \"highlightColor\": \"#e45756\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"height\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateViridis\",\n        \"colorMapRange\": [\n          0,\n          240\n        ],\n        \"title\": \"Building height (m)\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the buildings in 3D, colored by height; a pick on a building picks its bar in the chart.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Building map"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-tall-buildingsout-height-chartin",
+        "source": "tall-buildings",
+        "sourceHandle": "out",
+        "target": "height-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-tall-buildingsout-building-mapin",
+        "source": "tall-buildings",
+        "sourceHandle": "out",
+        "target": "building-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-height-chartin/out-building-mapin/out",
+        "source": "height-chart",
+        "sourceHandle": "in/out",
+        "target": "building-map",
+        "targetHandle": "in/out",
+        "type": "Interaction"
+      }
+    ],
+    "name": "Tall buildings of the Loop",
+    "task": "",
+    "timestamp": 1798243200000,
+    "provenance_id": "loop-heights-to-250",
+    "packages": [],
+    "datasets": [
+      {
+        "datasetId": "data.scout.loop-buildings",
+        "dirName": "data.scout.loop-buildings@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-26T00:00:00Z"
+      }
+    ]
+  }
+}

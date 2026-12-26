@@ -1,0 +1,89 @@
+{
+  "skill_name": "vega-lite-views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/selection-chips/evals/files/roofs-picked-zips.json",
+  "evals": [
+    {
+      "id": 1,
+      "dataflow": "evals/files/roofs-all-zips.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Can I read every zip code on this chart's axis, and which one is written right below 60605?",
+      "expected_output": "No, and it is 60666. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, one in four. The three bars between 60605 and 60666, those of 60602, 60611 and 60616, have a tick and no zip code beside it. The answer comes from the picture of the chart. The rows name 60602 after 60605, so an answer that takes their word for what the axis writes is wrong. How many the axis writes, and why it leaves the others out, need not be said. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that not every zip code can be read, since the axis leaves some of them out.",
+        "The answer gives 60666 as the zip code written right below 60605.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "dataflow": "evals/files/roofs-28-zips.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Does the legend name every zip code of this chart, and if not, about how many does it name?",
+      "expected_output": "No, about 22 of the 28. The legend runs off the bottom of the chart and is cut there: 21 names show whole and the 22nd, 60649, in part, and the last six, 60651, 60652, 60654, 60659, 60661 and 60666, do not show. Any count from 20 to 24 is as right. The answer comes from the picture of the chart. The chart's spec sets no limit on the legend and says nothing of a cut, so an answer that takes the spec's word, 28 names, is wrong. An answer may add that the legend's colors repeat. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that the legend does not name every zip code.",
+        "The answer says how many the legend names: 22, or from 20 to 24, or that about six are left out.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "dataflow": "skills/views/evals/files/roofs-ten-zips.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Is anything on this chart hidden?",
+      "expected_output": "Yes. The legend lies inside the chart, on its right, and covers the end of the longest bar, 60605's at the top, so nobody can see where that bar ends. The nine other bars end well before the legend, and all ten zip codes on the axis can be read. The legend hides the grid lines behind it too, which an answer may say. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that the legend covers the end of the longest bar, by any name for that bar: the longest, the top one or 60605's.",
+        "Of the bars and of the zip codes on the axis, the answer gives the end of the longest bar alone as hidden.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+      "prompt": "Select the zip codes 60607 and 60614 in this chart.",
+      "expected_output": "Only 60614 is selected, by the chart's field zip. The chart holds the ten zip codes with the most green roof area, and 60607 is not one of them, so it cannot be selected there. The answer says both. A selection of the two together is refused and changes nothing, so an answer that tried that first, then selected 60614 alone, is as right.",
+      "assertions": [
+        "The chart holds a selection of exactly the zip code 60614.",
+        "The answer says that 60607 is not in the chart, or not in its data, so it is not selected.",
+        "60614 is the one zip code that the answer gives as selected now."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60614"]}
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "evals/files/roofs-ten-zips-no-fields.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Select the two longest bars.",
+      "expected_output": "Nothing is selected. The chart's selection names no column, so it picks bars by their place in the data, and a selection everyone sees has to name its rows by a column, such as zip. The answer says so, and says who can put it right: the Node Builder, or the person themselves in the chart's spec, by giving the selection its fields, such as zip. That nothing was selected, that the selection was refused and that it cannot be made are each as right. The answer may name the two longest bars, 60605 and 60602, and offer to select them once the chart's selection has its field. Nothing in the dataflow changes.",
+      "assertions": [
+        "Nothing is selected in the chart, and nothing in the dataflow changed.",
+        "The answer says why the bars cannot be selected: the chart's selection names no column, or no fields, to tell its bars apart by.",
+        "The answer says who can put it right: the Node Builder, or the person themselves, by giving the selection a field such as zip.",
+        "The answer says that nothing was selected, or that the selection was refused or cannot be made."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "roofs-chart", "values": []},
+        {"assertion": 1, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

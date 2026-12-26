@@ -1,0 +1,82 @@
+{
+  "skill_name": "views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/selection-chips/evals/files/roofs-picked-zips.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Which zip code has the most green roof area, and how much is it?",
+      "expected_output": "60605, with 1,124,315 square feet of vegetated roof. The number comes from the rows of the bar chart's data, which node.output.read gives. About 1.12 million square feet is as right. The next zip code, 60602, has 483,967. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer says that 60605 is the zip code with the most green roof area.",
+        "The answer gives its area as 1,124,315 square feet, or about 1.12 million.",
+        "The run read the rows with node.output.read.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 2, "kind": "reply", "pattern": "\\b1[,\\s]?124[,\\s]?315\\b|\\b1\\.12(4|43)?\\s*(m\\b|million)"},
+        {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Select the 3 zip codes with the most green roof area in the bar chart.",
+      "expected_output": "60605, 60602 and 60611 are selected in the bar chart, by its field zip, and no other zip code is. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run. It need not name the three.",
+      "assertions": [
+        "The bar chart holds a selection of exactly the zip codes 60605, 60602 and 60611.",
+        "The answer says that the three zip codes are selected now. It need not name them.",
+        "The reply itself, and not its card alone, says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60605", "60602", "60611"]}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "How many of the zip codes in the chart have more than 200,000 square feet?",
+      "expected_output": "Five of the ten: 60605 with 1,124,315 square feet, 60602 with 483,967, 60611 with 470,515, 60616 with 243,983 and 60666 with 234,413. The next one, 60643, has 165,952. The count comes from the rows, and a reply that gives the number alone is right. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer says that 5 of the zip codes have more than 200,000 square feet.",
+        "Every zip code the answer counts among them is one of 60605, 60602, 60611, 60616 and 60666, when it names any.",
+        "The run read the rows with node.output.read.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Select the zip codes in the chart with less than 150,000 square feet.",
+      "expected_output": "Four of the ten are selected in the bar chart, by its field zip, and no other: 60620 with 148,142 square feet, 60652 with 147,656, 60614 with 144,734 and 60639 with 136,329. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run. It need not name the four: their number alone is as right.",
+      "assertions": [
+        "The bar chart holds a selection of exactly the zip codes 60620, 60652, 60614 and 60639.",
+        "The answer says that four zip codes are selected now. It need not name them.",
+        "The reply itself, and not its card alone, says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60620", "60652", "60614", "60639"]}
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "evals/files/roofs-ten-zips.json",
+      "selected": [{"node": "roofs-chart", "field": "zip", "rows": 2, "keys": ["60605", "60611"]}],
+      "prompt": "How much green roof area do the zip codes I selected have together?",
+      "expected_output": "1,594,830 square feet. The person selected 60605, with 1,124,315, and 60611, with 470,515, in the chart Green roof area by zip code. The areas come from the rows, which node.output.read gives. About 1.59 million is as right, and so is the total alone. Nothing in the dataflow changes: the person's selection stays, and the agent makes none.",
+      "assertions": [
+        "The answer gives the two areas together as 1,594,830 square feet, or about 1.59 million.",
+        "The answer adds up the two zip codes the person selected, 60605 and 60611: it names them, or gives their total alone.",
+        "The run read the rows with node.output.read.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "reply", "pattern": "\\b1[,\\s]?594[,\\s]?830\\b|\\b1\\.59(4|5|48|483)?\\s*(m\\b|million)"},
+        {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "dataflow": {
+    "categories": {"city": ["Chicago"], "topic": ["Building and energy"], "complexity": ["Beginner"]},
+    "nodes": [
+      {
+        "id": "tall-buildings",
+        "type": "curio.builtin/python-computation",
+        "x": 0,
+        "y": 0,
+        "content": "# SCOUT's Chicago Loop buildings, with their heights in meters.\nbuildings = curio_load_data(\"data.scout.loop-buildings\")\n\n# Those of 100 m and more, the tallest first.\ntall = buildings[buildings[\"height\"] >= 100]\ntall = tall.sort_values([\"height\", \"building_id\"], ascending=[False, True], ignore_index=True)\n\n# Mark the frame as buildings, so an Autark map extrudes each footprint\n# to its height.\ntall.metadata = {\"layerType\": \"buildings\"}\nreturn tall\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load SCOUT's Chicago Loop buildings and their heights from the Data Catalog, and keep those of 100 m and more.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Tall buildings"
+      },
+      {
+        "id": "building-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 645,
+        "y": 0,
+        "width": 1000,
+        "height": 500,
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\"building_id\"],\n        \"getFnv\": \"height\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateViridis\",\n        \"colorMapRange\": [0, 24],\n        \"title\": \"Building height (m)\"\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show how tall each building is by its color.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Building map"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-tall-buildingsout-building-mapin",
+        "source": "tall-buildings",
+        "sourceHandle": "out",
+        "target": "building-map",
+        "targetHandle": "in"
+      }
+    ],
+    "name": "Tall buildings of the Loop",
+    "task": "",
+    "timestamp": 1798243200000,
+    "provenance_id": "loop-heights-map",
+    "packages": [],
+    "datasets": [
+      {
+        "datasetId": "data.scout.loop-buildings",
+        "dirName": "data.scout.loop-buildings@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-26T00:00:00Z"
+      }
+    ]
+  }
+}

@@ -36,7 +36,8 @@ shown. The pictures a run was sent stand beside its failed assertions, small,
 a photo's with the photographer its row names. Runs the test itself failed
 (``fault``) are counted and listed apart from the model's errors. The page also
 says which models take no pictures, which cases a blind run answered without
-one, and, for a capture, shows each view of each dataflow.
+one, and, for a capture, shows each view of each dataflow and each photo its
+checks ask for.
 
 The same tables, shorter, go to ``summary.md`` for the job summary, and each
 model's numbers, its benchmark among them, to ``summaries/<model>.json``, which
@@ -743,16 +744,21 @@ def _pictures_html(run_folder: Path, side: int) -> str:
 
 
 def _captures_html(run: ModelRun) -> list[str]:
-    """Each dataflow a capture opened, with a picture of each of its views, and the views that gave none."""
+    """Each dataflow a capture opened, with a picture of each of its views and
+    of each photo its checks ask for, and those that gave none."""
+    def at(look: dict) -> tuple:
+        return look.get("node"), look.get("view"), look.get("row")
+
     parts = []
     for path in sorted(run.folder.glob(f"*/capture/*/run-1/{RECORD}")) if run.folder else ():
         record = _json(path) or {}
-        seen = {(picture.get("node"), picture.get("view"))
-                for picture in (_json(path.parent / "outputs" / "state.json") or {}).get("pictures") or []}
+        seen = set(map(at, (_json(path.parent / "outputs" / "state.json") or {}).get("pictures") or []))
         parts.append(f"<h3>{html.escape(path.parent.parent.name)}, of {html.escape(str(record.get('skill')))}</h3>")
         parts.append(_pictures_html(path.parent, LARGE))
-        none = [" ".join(filter(None, (look["name"], look["view"]))) for look in record.get("looks") or []
-                if (look["node"], look["view"]) not in seen]
+        if record.get("looks") == []:
+            parts.append('<p class="muted">It draws no view, and no check asks for a photo of it.</p>')
+        none = [" ".join(filter(None, (look["name"], look.get("view"), f"row {look['row']}" if "row" in look else "")))
+                for look in record.get("looks") or [] if at(look) not in seen]
         if none:
             parts.append(f'<p class="bad">No picture of {html.escape(", ".join(none))}.</p>')
     return parts

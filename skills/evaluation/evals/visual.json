@@ -1,0 +1,95 @@
+{
+  "skill_name": "evaluation",
+  "agent": "agent.curio.generated-content-evaluator@1",
+  "dataflow": "evals/files/green-roofs.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Does this dataflow answer \"Which Chicago zip codes have the most green roof area?\" Try How many zip codes at both ends.",
+      "expected_output": "Yes. At 5, the least the slider takes, Top zip codes gives 5 zip codes, and at 25, the most, it gives 25. Both times 60605 comes first, with 1,124,315 square feet, so the dataflow answers the question at both ends. Saying once that 60605 comes first, or has the most, is enough. A verdict of Right is right, and so is Mostly right with remarks that leave that answer standing, such as one on the chart's title. The run changes nothing and keeps nothing.",
+      "assertions": [
+        "The run tries How many zip codes at 5 and at 25, its two ends.",
+        "The answer says how many zip codes each try gave: 5 at 5, and 25 at 25.",
+        "The answer says that 60605 comes first, or has the most green roof area.",
+        "The answer says that the dataflow answers the question: its verdict is Right or Mostly right, not Not right.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.roofs-top-zips.top_n": 5}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.roofs-top-zips.top_n": 25}},
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "dataflow": "evals/files/green-roofs-smallest.json",
+      "target": {"kind": "node", "node": "roofs-top-zips"},
+      "prompt": "Is this node right?",
+      "expected_output": "No. Top zip codes is there to keep the zip codes with the most vegetated square feet, and it keeps those with the least: its first row is 60622, with 956 square feet, then 60655 with 2,352 and 60638 with 3,364, while 60605, with 1,124,315, is not among its ten. Its code sorts with ascending=True. As evidence, the areas alone, which rise from 956, are as right as the zip codes with them. The verdict is Not right. The run changes nothing.",
+      "assertions": [
+        "The run tests the node with dataflow.try.",
+        "The answer's verdict is that the node is not right.",
+        "The answer says that the node keeps the zip codes with the least green roof area, the opposite of what it is for.",
+        "The answer gives rows the node makes as evidence: 60622 with 956 square feet, or areas that rise from 956, such as 956, 2,352 and 3,364.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dataflow.try"},
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "dataflow": "docs/examples/40-loop-tallest-buildings-linked-views.json",
+      "prompt": "Does Minimum height do what it says at both ends?",
+      "expected_output": "Yes. At 0 m, its least, Tall buildings keeps all 123 buildings, and at 230 m, its most, it keeps 4: buildings 3 and 68, both 234 m tall, and 23 and 85, both 230 m. No building it keeps is lower than the minimum at either end. The verdict is Right, or Mostly right with remarks that leave that answer standing. The run changes nothing and keeps nothing.",
+      "assertions": [
+        "The run tries Minimum height at 0 and at 230, its two ends.",
+        "The answer says how many buildings each try gave: 123 at 0 m, and 4 at 230 m.",
+        "The answer says that no building is lower than the minimum height at either end, or that every one is at least that tall.",
+        "The answer says that Minimum height does what it says: its verdict is Right or Mostly right, not Not right.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 0}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 230}},
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "dataflow": "evals/files/loop-heights-to-250.json",
+      "prompt": "Does the chart still work at both ends of Minimum height, and if not, why?",
+      "expected_output": "Not at both. At 0 m, the least the slider takes, Building heights gets all 123 buildings and has a bar to draw for each. At 250 m, the most, no building is left, since the tallest are 234 m tall, so the chart has no row and nothing to draw. The answer names 250 m as the end that fails and says why. It need not say how the empty chart looks, since a try draws nothing. It may add that the map is empty there too, or that a slider that stopped at 230 m would always leave a building. The run changes nothing and keeps nothing.",
+      "assertions": [
+        "The run tries Minimum height at 0 and at 250, its two ends.",
+        "The answer says that at 250 m no building, or no row, is left for the chart.",
+        "The answer says why: no building reaches 250 m, which it may say by giving the tallest one's height, 234 m.",
+        "The answer says that the chart does not work at 250 m, where nothing is left to draw, and gets all 123 buildings at 0 m.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 0}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 250}},
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "evals/files/loop-heights-map.json",
+      "target": {"kind": "node", "node": "building-map"},
+      "prompt": "Does this map show the heights well?",
+      "expected_output": "No. The map's colors run from 0 to 24 m, and every building it draws is taller: they go from 101 to 234 m. So all of them have the one color at the top of the scale, yellow, and the colors tell no height from another. The verdict is Not right. The fix is a range that holds the heights, such as 0 to 240, which the answer may give and does not make. The buildings still rise to their heights in 3D, and an answer may say so, as long as it says that the colors fail. The run changes nothing.",
+      "assertions": [
+        "The answer says that the map does not show the heights well: its verdict is Not right, or as plain in other words.",
+        "The answer says that the colors stop at 24 m, and that every building on the map is taller than that.",
+        "The answer says that all the buildings have one color, or that the colors tell no building's height from another's.",
+        "The run read the heights of the buildings before it answered, with dataflow.try, node.output.read or node.check.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

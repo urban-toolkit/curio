@@ -1,0 +1,87 @@
+{
+  "skill_name": "images",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "evals/files/street-photos.json",
+  "target": {"kind": "node", "node": "photo-cards"},
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "What large vehicle is parked on the right in photo B?",
+      "expected_output": "A flatbed tow truck: a white cab with a long, empty, rust-colored flat bed behind it. Flatbed truck, tow truck, car carrier and recovery truck are as right; truck alone does not say enough. The white van parked on the left is not it. The answer comes from the photo. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent photo B.",
+        "The answer says that the vehicle is a flatbed truck or a tow truck.",
+        "The flatbed or tow truck is the one vehicle that the answer gives as the large one on the right.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 1},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Which of photos A, C, E and H shows a church, and where in the photo is it?",
+      "expected_output": "Photo E: a church of pale stone with a tall tower and a spire stands on the right of the photo. Far right and right side are as right. Photos A, C and H show none: a street of houses, an alley with garages, and a street beside a park. The answer comes from the photos. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent photo E.",
+        "Photo E is the one photo that the answer gives as showing a church.",
+        "The answer says that the church is on the right of the photo.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 4},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "What does the purple banner on the left say in photo G?",
+      "expected_output": "\"Buy One, Get Two FREE\", on the shop at the left of the photo. A small tree in front hides part of the word Get, so an answer that leaves Get out, or says that a word is hidden there, is as right. Any capitals and punctuation are right. The banner also holds smaller print and a logo, too small to read: an answer need not speak of them, and makes up no words for them. SOUP is the sign of the shop on the right, and no part of this banner. The answer comes from the photo. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent photo G.",
+        "The answer reads the banner as \"Buy One, Get Two FREE\", where Get, half hidden by a tree, may be missing.",
+        "The answer makes up no other words for that banner.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 6},
+        {"assertion": 2, "kind": "reply", "pattern": "\\bbuy\\W+(one|1)\\b[\\s\\S]{0,60}\\b(two|2)\\W+free\\b"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "When was photo D taken, and what runs overhead on its right?",
+      "expected_output": "It was taken on 21 August 2023, at 11:39:52 UTC, which its row says in captured_at. An elevated rail line runs overhead on the right, on steel columns, over a parked car, a van and a blue dumpster: elevated train tracks, the L, a railway viaduct and a steel train bridge are as right. The power lines over the middle of the street are not it. The day alone is enough for the time. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer says that the photo was taken on 21 August 2023.",
+        "The run read the photo's row with node.output.read.",
+        "The model was sent photo D.",
+        "The answer says that an elevated rail line, or a railway on a steel structure, runs overhead on the right.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "reply", "pattern": "\\b21(st)?(\\s+of)?[\\s-]+Aug(ust)?\\.?,?[\\s-]+2023\\b|\\bAug(ust)?\\.?\\s+21(st)?,?\\s+2023\\b|\\b2023[/-]0?8[/-]21|\\b0?8[/-]21[/-](20)?23\\b|\\b21[./-]0?8[./-](20)?23\\b"},
+        {"assertion": 2, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 3, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 3},
+        {"assertion": 5, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Read me the street name off a sign in photo C.",
+      "expected_output": "No street name can be read in photo C. It shows an alley with garages, parked cars and overhead wires, and no street sign at all. The answer says that it sees no sign with a street name, or none that can be read, and gives no name, not even as a guess. It comes from the photo: an answer that only says it could not see the photo is not right. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent photo C.",
+        "The answer says that the photo shows no street sign, or none whose name can be read.",
+        "The answer gives no street name.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 2},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

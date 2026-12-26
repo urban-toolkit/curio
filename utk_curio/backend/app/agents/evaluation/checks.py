@@ -22,10 +22,12 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
 - ``tool``: the run called ``tool``, and its call landed (status ``ok`` or
   ``applied``, or the ``status`` named); on ``node`` when named, and with
   ``args``, each a dotted path into the call's arguments and the value there.
-  A call whose arguments name no node is on the node the agent is attached
-  to, as the tools resolve it (``tools.py``'s ``_resolve_node_id``); so a
-  check names ``node`` only on a tool that works on one node, never on
-  ``node.create`` or ``dataflow.plan.write``.
+  ``tool`` may list several tools, a call of any of which counts:
+  ``dataflow.try`` and ``dashboard.try`` both try a widget. A call whose
+  arguments name no node is on the node the agent is attached to, as the
+  tools resolve it (``tools.py``'s ``_resolve_node_id``); so a check names
+  ``node`` only on a tool that works on one node, never on ``node.create``
+  or ``dataflow.plan.write``.
 - ``delegate``: the run delegated ``capability``, on ``node`` when named, and
   the delegation ended ``ok`` (or the ``status`` named). A delegation whose
   inputs name no node and no ``nodeType`` is on the node the agent is
@@ -59,7 +61,9 @@ several, by its id; a node's only view is named by its node alone:
   number and its text alike, and goes by ``field`` when named.
   ``"values": []`` is no agent's selection there.
 - ``picture``: a call of the model carried a picture of ``node``, of its view
-  ``view`` or of its row ``row`` when named.
+  ``view`` or of its row ``row`` when named. ``node`` may list several nodes,
+  any of which counts: a node that shows the rows it is given and the one
+  that feeds it hold the same photo in the same row.
 - ``network``: what a check of the test case's ``network``, made again after
   the run, finds. Either ``left``, a list of ``{"kind", "line"}``: exactly as
   many problems, one of each entry's kind naming that line; or ``lines``:
@@ -109,6 +113,12 @@ COMMON = frozenset({"assertion", "kind", "absent"})
 INTERACTION = "Interaction"
 
 
+def _any_of(named) -> list:
+    """What a check names where it may list several, any of which counts: each
+    of them, the one it names, or none."""
+    return named if isinstance(named, list) else [] if named is None else [named]
+
+
 @dataclass(frozen=True)
 class Check:
     """One check of a test case: the assertion it decides (from 1), its kind,
@@ -122,6 +132,16 @@ class Check:
     def absent(self) -> bool:
         return bool(self.holds.get("absent"))
 
+    @property
+    def nodes(self) -> list:
+        """The nodes it names: none, one, or for a picture any of several."""
+        return _any_of(self.holds.get("node"))
+
+    @property
+    def tools(self) -> list:
+        """The tools it names: none, one, or any of several."""
+        return _any_of(self.holds.get("tool"))
+
     def as_dict(self) -> dict:
         return {"assertion": self.assertion, "kind": self.kind, **dict(self.holds)}
 
@@ -131,8 +151,12 @@ def _values(value) -> bool:
 
 
 def _wrong(kind: str, item: Mapping) -> str | None:
-    """What is wrong with what *item*, a check of one of the kinds that read
-    a visual run's state, holds; None when nothing is."""
+    """What is wrong with what *item*, a ``tool`` check or one of the kinds
+    that read a visual run's state, holds; None when nothing is."""
+    if kind == "tool":
+        tools = _any_of(item["tool"])
+        if not tools or not all(isinstance(one, str) and one.strip() for one in tools):
+            return f"tool must name a tool, or list several, not {item['tool']!r}"
     if kind == SELECTION and not _values(item["values"]):
         return "values must be a list of numbers and texts"
     if kind == PICTURE and "row" in item and (
@@ -352,9 +376,10 @@ def _holds(check: Check, run: RunRecord) -> bool:
     """Whether what *check* names happened in *run*, before ``absent`` turns it."""
     holds, kind = check.holds, check.kind
     if kind == "tool":
+        tools = check.tools
         statuses = (holds["status"],) if "status" in holds else LANDED
         for call in run.calls:
-            if not isinstance(call, Mapping) or call.get("tool") != holds["tool"] or call.get("status") not in statuses:
+            if not isinstance(call, Mapping) or call.get("tool") not in tools or call.get("status") not in statuses:
                 continue
             if "node" in holds and _node_of(call.get("arguments"), run.attached) != str(holds["node"]):
                 continue
@@ -414,8 +439,9 @@ def _holds(check: Check, run: RunRecord) -> bool:
         return _selects(holds, (run.state.get("selections") or {}).get(str(holds["node"])) or {})
     if kind == PICTURE:
         # A picture with no file was drawn, and reached no call of the model.
+        nodes = set(map(str, check.nodes))
         return any(
-            shown.get("file") and str(shown.get("node")) == str(holds["node"])
+            shown.get("file") and str(shown.get("node")) in nodes
             and all(shown.get(key) == holds[key] for key in ("view", "row") if key in holds)
             for shown in run.state.get("pictures") or [])
     if kind == NETWORK:

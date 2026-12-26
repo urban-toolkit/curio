@@ -44,8 +44,8 @@ server of the built page for them all (``skill_eval_tab.py``;
 "visual"``, and a run's ``outputs/`` also holds ``state.json``,
 ``all-calls.json`` and ``pictures/``. A scope names its own set, and may say
 that the runs are ``blind``, the cases that ask for a picture asked of a model
-that is sent none, or a ``capture``, a picture of every view of each dataflow,
-with no model asked.
+that is sent none, or a ``capture``, a picture of every view of each dataflow
+and of each photo the checks ask for, with no model asked.
 """
 
 from __future__ import annotations
