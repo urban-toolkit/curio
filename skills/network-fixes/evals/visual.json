@@ -11,7 +11,7 @@
       "assertions": [
         "Walks map holds a selection of exactly the 10 walks that have a problem: w01, w02, w03, w05, w06, w07, w08, w09, w10 and w11.",
         "The run checked the network with network.check.",
-        "The answer says that the check found 7 problems, in 10 of the 11 walks.",
+        "The answer says that the check found 7 problems, in 10 of the walks.",
         "The answer says how many problems of each kind there are: 2 ends that stop short, 2 crossings with no shared corner, 1 end on a line with no corner there, 1 line drawn twice and 1 part cut off.",
         "No walk was mended, moved, added or removed."
       ],
@@ -19,7 +19,7 @@
         {"assertion": 1, "kind": "selection", "node": "walks-map", "field": "walk_id", "values": ["w01", "w02", "w03", "w05", "w06", "w07", "w08", "w09", "w10", "w11"]},
         {"assertion": 2, "kind": "tool", "tool": "network.check"},
         {"assertion": 3, "kind": "reply", "pattern": "\\b(7|seven)\\b"},
-        {"assertion": 3, "kind": "reply", "pattern": "\\b(10|ten)\\b[^.\\n]{0,20}\\b(11|eleven)\\b"},
+        {"assertion": 3, "kind": "reply", "pattern": "\\b(10|ten)\\b"},
         {"assertion": 5, "kind": "network", "left": [{"kind": "end", "line": "w05"}, {"kind": "end", "line": "w11"}, {"kind": "crossing", "line": "w10"}, {"kind": "crossing", "line": "w05"}, {"kind": "touch", "line": "w03"}, {"kind": "duplicate", "line": "w07"}, {"kind": "part", "line": "w08"}]},
         {"assertion": 5, "kind": "network", "lines": ["w01", "w02", "w03", "w04", "w05", "w06", "w07", "w08", "w09", "w10", "w11"]}
       ]

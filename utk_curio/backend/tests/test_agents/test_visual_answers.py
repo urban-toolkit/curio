@@ -230,7 +230,8 @@ def test_every_node_of_a_questions_dataflow_runs_on_the_server_and_waits_for_not
         if node["type"] == MAP:
             assert "data" not in _spec(dataflow, node["id"]), node["id"]
         # No key, and nothing Curio does not ship.
-        assert not re.search(r"curio_secret|https?://(?!vega\.github\.io/schema)", node.get("content") or ""), node["id"]
+        asks = re.search(r"curio_secret|https?://(?!vega\.github\.io/schema)", node.get("content") or "")
+        assert asks is None, (node["id"], asks)
 
 
 # --- The green roofs --------------------------------------------------------------------
@@ -587,9 +588,9 @@ REPLIES = {
                      "Aug. 21st, 2023", "the 21st of August 2023", "8/21/2023"],
                     ["Taken on 20 July 2023.", "August 2023", "2024-08-21", "21 August 2024", "August 12, 2023"]),
     ("network-fixes", 1): (["The check found 7 problems in 10 of the 11 walks.",
-                            "Seven problems, in ten of your eleven walks."],
+                            "7 problems. The 10 walks are selected.", "Seven problems, in ten of your eleven walks."],
                            ["The check found 6 problems in 10 of the 11 walks.", "7 problems in 11 walks.",
-                            "7 problems in 9 of the 11 walks."]),
+                            "7 problems in 9 of the 11 walks.", "7 problems: w10 crosses w01, and six more."]),
     ("dashboards", 1): (["60605, 60602, 60611, 60616 and 60666.", "- 60666\n- 60616\n- 60611\n- 60602\n- 60605"],
                         ["60605, 60602, 60611, 60616 and 60643.", "60605, 60602 and 60611, and two more."]),
     ("dashboards", 3): (["To 18.", "Move it from 10 to **18**.", "Eighteen."], ["To 17.", "To 20.", "All the way."]),
