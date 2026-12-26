@@ -275,6 +275,8 @@ class TestVerifiedRounds:
         assert len(outcome["attempts"]) == 3 and len(inputs) == 3
         assert all(a["kind"] == "execution-error" for a in outcome["attempts"])
 
+    @pytest.mark.filterwarnings(
+        "ignore:(?s)Exception in thread.*a socket the test refuses:pytest.PytestUnhandledThreadExceptionWarning")
     def test_a_run_that_raises_past_every_except_ends_the_round_with_it(self, app, tmp_curio):
         """A round's run is on a thread of its own, which hands the round its
         result. What no Exception handler takes, as a test's network guard

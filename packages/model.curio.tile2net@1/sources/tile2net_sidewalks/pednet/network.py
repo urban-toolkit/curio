@@ -253,18 +253,16 @@ class PedNet:
             swntw.geometry = swntw.simplify(0.6)
             sw_modif_uni = gpd.GeoDataFrame(
                 geometry=shapely.get_parts(swntw.geometry.union_all()), crs=3857)
-            sw_uni_lines = sw_modif_uni.explode()
-            sw_uni_lines.reset_index(drop=True, inplace=True)
+            sw_uni_lines = sw_modif_uni.explode().reset_index(drop=True)
             sw_uni_lines.geometry = sw_uni_lines.simplify(2)
-            sw_uni_lines.dropna(inplace=True)
+            sw_uni_lines = sw_uni_lines.dropna()
             sw_uni_line2 = sw_uni_lines.copy()
 
             try:
                 sw_cl1 = clean_deadend_dangles(sw_uni_line2)
                 sw_extended = extend_lines(sw_cl1, 10, extension=0)
 
-                sw_cleaned = remove_false_nodes(sw_extended)
-                sw_cleaned.reset_index(drop=True, inplace=True)
+                sw_cleaned = remove_false_nodes(sw_extended).reset_index(drop=True)
                 sw_cleaned.geometry = sw_cleaned.geometry.set_crs(3857)
 
                 self.sidewalk = sw_cleaned
@@ -356,12 +354,11 @@ class PedNet:
         segments = [self.crosswalk, self.sidewalk] if isinstance(connect, list) else [self.crosswalk, connect, self.sidewalk]
         combined = pd.concat(segments)
 
-        combined.dropna(inplace=True)
+        combined = combined.dropna()
         combined.geometry = combined.geometry.set_crs(3857)
         combined.geometry = combined.geometry.to_crs(4326)
         combined = combined[~combined.geometry.isna()]
-        combined.drop_duplicates(subset='geometry', inplace=True)
-        combined.reset_index(drop=True, inplace=True)
+        combined = combined.drop_duplicates(subset='geometry').reset_index(drop=True)
         self.complete_net = combined
         return combined
 

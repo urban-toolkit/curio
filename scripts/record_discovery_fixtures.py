@@ -208,8 +208,8 @@ def write_walk_clip(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     container = av.open(str(path), mode="w")
     stream = container.add_stream("libx264", rate=rate)
-    stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
-    stream.options = {"crf": "30", "preset": "veryfast"}
+    stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = width, height, "yuv420p"
+    stream.codec_context.options = {"crf": "30", "preset": "veryfast"}
     for index in range(rate * seconds):
         offset = index * 4
         frame = np.empty((height, width, 3), dtype=np.uint8)

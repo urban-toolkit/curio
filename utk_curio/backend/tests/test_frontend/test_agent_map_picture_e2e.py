@@ -121,7 +121,7 @@ def legend_held(picture: bytes, legend: dict, shown: bytes) -> float:
     box = tuple(round(value) for value in (legend["left"], legend["top"], legend["left"] + legend["width"],
                                            legend["top"] + legend["height"]))
     there = drawn.crop(box).resize(tab.size)
-    near = sum(1 for one, other in zip(there.getdata(), tab.getdata())
+    near = sum(1 for one, other in zip(there.get_flattened_data(), tab.get_flattened_data())
                if max(abs(a - b) for a, b in zip(one, other)) <= 24)
     return near / max(1, tab.size[0] * tab.size[1])
 

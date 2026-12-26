@@ -751,7 +751,7 @@ def _footprints_drawn(page, node_id: str, *, timeout: float = 30000):
         image = _map_image(page, node_id)
         if image is not None:
             background = image.getpixel((0, 0))
-            unlike = sum(1 for pixel in image.getdata()
+            unlike = sum(1 for pixel in image.get_flattened_data()
                          if max(abs(a - b) for a, b in zip(pixel, background)) > 6)
             drawn = unlike / (image.width * image.height)
         if drawn > 0.05 or time.monotonic() >= deadline:
@@ -868,7 +868,7 @@ def _grid_picture(page, node_id: str, *, timeout: float = 30000):
     while True:
         image = _map_image(page, node_id, _AUTK_MAP_PIXELS_IN_FRAME_JS)
         assert image is not None, f"Autark node {node_id} has no map canvas"
-        if len(set(image.getdata())) > GRID_COLOURS or time.monotonic() >= deadline:
+        if len(set(image.get_flattened_data())) > GRID_COLOURS or time.monotonic() >= deadline:
             break
         page.wait_for_timeout(500)
     allure.attach(_image_to_png_bytes(image), name=f"{node_id}: canvas pixels", attachment_type=allure.attachment_type.PNG)
@@ -929,7 +929,7 @@ def test_a_table_in_any_coordinate_system_is_drawn_at_its_place_or_refused_in_wo
     }
     assert ended["degrees"] == "done", f"the map of the grid in degrees did not draw: {said['degrees']}"
     first = _grid_picture(page, maps["degrees"])
-    colours = len(set(first.getdata()))
+    colours = len(set(first.get_flattened_data()))
     assert colours > GRID_COLOURS, f"the map of the grid in degrees holds {colours} colours, too few for its 100 cells"
 
     problems = []

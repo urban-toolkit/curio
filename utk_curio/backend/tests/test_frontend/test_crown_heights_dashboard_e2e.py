@@ -526,7 +526,7 @@ def _maps_drawn(page, ids: dict[str, str], what: str, *, frame: bool = False) ->
         if frame:
             frame_nodes(page, [ids[key]])
         _wait_for_map_drawn(page, ids[key], what)
-        colours = len(set(_map_pixels(page, ids[key]).getdata()))
+        colours = len(set(_map_pixels(page, ids[key]).get_flattened_data()))
         assert colours > 8, f"the map {key} after {what} holds {colours} colours: a background, not a map"
 
 

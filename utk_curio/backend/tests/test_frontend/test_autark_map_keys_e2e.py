@@ -249,7 +249,7 @@ def _magenta_share(page, node_id: str) -> float:
     frame_nodes(page, [node_id])
     url = page.evaluate(_AUTK_MAP_PIXELS_IN_FRAME_JS, node_id)
     assert url, f"Autark node {node_id} has no map canvas"
-    pixels = list(Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB").getdata())
+    pixels = list(Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB").get_flattened_data())
     return sum(1 for pixel in pixels if math.dist(pixel, MAGENTA) < 40) / len(pixels)
 
 

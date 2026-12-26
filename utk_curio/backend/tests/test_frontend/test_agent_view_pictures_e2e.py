@@ -355,7 +355,7 @@ def chat_holds_only_its_id(room: Room, picture_id: str, node_id: str, title: str
 def pixels(png: bytes) -> list[tuple]:
     from PIL import Image
 
-    return list(Image.open(BytesIO(png)).convert("RGBA").getdata())
+    return list(Image.open(BytesIO(png)).convert("RGBA").get_flattened_data())
 
 
 # The chart's canvas in the page, at the size its view laid it out at (a

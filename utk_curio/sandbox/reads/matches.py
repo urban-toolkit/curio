@@ -503,8 +503,10 @@ def _tied_keys(con, tied: str, column, taken: list) -> tuple[int, list, bool]:
     took = {(isinstance(key, str), key) for key in taken}
     found: dict = {}
     with _comparing(column):
-        reader = con.execute(f"SELECT k FROM (SELECT CASE WHEN {tied} THEN k END AS k FROM t) "
-                             f"WHERE k IS NOT NULL").to_arrow_reader(TIED_READ_ROWS)
+        # ``sql``, not ``execute``: from DuckDB 2.0 on, an Arrow reader of an
+        # executed statement holds all of its rows before it gives the first.
+        reader = con.sql(f"SELECT k FROM (SELECT CASE WHEN {tied} THEN k END AS k FROM t) "
+                         f"WHERE k IS NOT NULL").to_arrow_reader(TIED_READ_ROWS)
         try:
             for batch in reader:
                 for key in pc.unique(batch.column(0)).to_pylist():

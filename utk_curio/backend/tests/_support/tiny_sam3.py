@@ -199,7 +199,7 @@ def clip(path: Path, seconds: float = CLIP_SECONDS) -> None:
 
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=CLIP_RATE)
-        stream.width, stream.height, stream.pix_fmt = 96, 64, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 96, 64, "yuv420p"
         for index in range(int(seconds * CLIP_RATE)):
             for packet in stream.encode(av.VideoFrame.from_ndarray(street(index), format="rgb24")):
                 out.mux(packet)

@@ -378,6 +378,27 @@ def test_a_saved_node_that_names_its_file_and_sends_no_text_leaves_the_file_ther
     assert files == kept
 
 
+@pytest.mark.parametrize("saved, other", [("demo-kind", "other-kind"), ("other-kind", "demo-kind")])
+def test_a_node_saved_over_a_file_two_templates_name_keeps_its_code_and_leaves_the_others(tmp_path, saved, other):
+    """Two templates of a package may name one file. The code of a node saved
+    over one of them is in a file of its own, and the other keeps what the
+    file held, whichever of the two comes first in the package."""
+    both = _draft()["manifest"]
+    [first] = both["templates"]
+    both["templates"] = [{**first, "id": name, "source": "sources/shared.py"} for name in ("demo-kind", "other-kind")]
+    installed = _installed(tmp_path, both, {"sources/shared.py": "return 'old'\n"})
+
+    draft = _draft(manifest=both, saved=saved, sources={
+        saved: {"filename": "shared.py", "code": "return 'mine'\n"},
+        other: {"filename": "shared.py", "code": _STARTER_CODE_SENTINEL},
+    })
+    manifest, files = _built_onto(installed, draft)
+    assert files == {"sources/shared.py": "return 'old'\n", "sources/shared-2.py": "return 'mine'\n"}
+    assert {template["id"]: template["source"] for template in manifest["templates"]} == {
+        saved: "sources/shared-2.py", other: "sources/shared.py",
+    }
+
+
 def test_a_handler_of_the_packages_backend_is_the_nodes_that_names_it(tmp_path):
     """The backend runs a node of a template that names a handler. A code node
     saved in its place runs its own code, and the backend stays the package's."""

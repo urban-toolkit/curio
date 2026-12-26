@@ -822,9 +822,10 @@ def _track(run, video, end):
     with av.open(overlay["path"], "w", options={"movflags": "+faststart"}) as out:
         rate = Fraction(1000 * len(frames), shown[-1] + gaps[-1]).limit_denominator(1000)
         drawn = out.add_stream("h264", rate=rate)
-        drawn.width, drawn.height, drawn.pix_fmt = width, height, "yuv420p"
-        drawn.codec_context.time_base = MILLISECOND
-        drawn.codec_context.max_b_frames = 0
+        context = drawn.codec_context
+        context.width, context.height, context.pix_fmt = width, height, "yuv420p"
+        context.time_base = MILLISECOND
+        context.max_b_frames = 0
         # SAM 3 holds each frame back until it has seen a few after it, so it
         # can drop an object that was never really there. _follow's generator
         # holds the run's guard of the kernels library: it is closed on every

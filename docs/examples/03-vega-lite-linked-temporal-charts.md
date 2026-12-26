@@ -37,7 +37,7 @@ df = pd.read_parquet(
     columns=['CAMERA ID', 'VIOLATION DATE', 'VIOLATIONS', 'LATITUDE', 'LONGITUDE'],
 )
 df['VIOLATION DATE'] = pd.to_datetime(df['VIOLATION DATE'], format='%m/%d/%Y')
-df.dropna(inplace=True)
+df = df.dropna()
 df['CAMERA ID'] = df['CAMERA ID'].astype('category')
 return df
 ```

@@ -83,3 +83,9 @@ include-package-data = true
 [tool.setuptools.dynamic]
 version = {attr = "utk_curio.__version__"}
 
+# For the sandbox's suite, whose root is the repository. The same settings as
+# the backend's and the e2e suite's, utk_curio/backend/pytest.ini, which says why.
+[tool.pytest.ini_options]
+junit_family = "xunit1"
+filterwarnings = ["ignore:Use `@` matmul:PendingDeprecationWarning"]
+

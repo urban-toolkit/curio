@@ -57,7 +57,7 @@ def _main_length_of(container, stream):
 
 def _main_by_decoding(container, stream, rate, length, every_seconds, max_frames_per_video):
     """Media's ``_by_decoding``: the first frame at or past each sample time."""
-    stream.thread_type = "AUTO"
+    stream.codec_context.thread_type = "AUTO"
     step = 0
     for index, frame in enumerate(container.decode(stream)):
         if step >= max_frames_per_video or (length is not None and step * every_seconds >= length):
@@ -110,7 +110,7 @@ def _main_cut_frames(path: str, start: float, width: int) -> list:
     frames = []
     with av.open(path) as container:
         stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
+        stream.codec_context.thread_type = "AUTO"
         context = stream.codec_context
         out_width = 2 * (min(width, context.width) // 2)
         out_height = 2 * round(context.height * out_width / context.width / 2)
@@ -145,7 +145,7 @@ def _main_sample(run, video, end):
     frames, times = [], []
     with av.open(video["path"]) as container:
         stream = container.streams.video[0]
-        stream.thread_type = "AUTO"
+        stream.codec_context.thread_type = "AUTO"
         width = 2 * (min(run.width, stream.codec_context.width) // 2)
         height = 2 * round(stream.codec_context.height * width / stream.codec_context.width / 2)
         container.seek(int(run.from_seconds / stream.time_base), stream=stream, backward=True)
@@ -189,7 +189,7 @@ def _steady(path: Path, seconds: float, rate, size: tuple[int, int], codec: str 
     width, height = size
     with av.open(str(path), "w") as out:
         stream = out.add_stream(codec, rate=rate, options=options or {})
-        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = width, height, "yuv420p"
         for index in range(round(seconds * rate)):
             for packet in stream.encode(av.VideoFrame.from_ndarray(_picture(index, width, height), format="rgb24")):
                 out.mux(packet)
@@ -205,7 +205,7 @@ def _at_times(path: Path, times: list[float], size: tuple[int, int] = (64, 48)) 
     base = Fraction(1, 10000)
     with av.open(str(path), "w") as out:
         stream = out.add_stream("h264", rate=30, options={"bf": "0"})
-        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = width, height, "yuv420p"
         stream.codec_context.time_base = base
         stream.time_base = base
         for index, t in enumerate(times):
@@ -225,7 +225,7 @@ def _raw(path: Path, fmt: str, codec: str, frames: int, rate: int, size: tuple[i
     width, height = size
     out = av.open(str(path), "w", format=fmt)
     stream = out.add_stream(codec, rate=rate)
-    stream.width, stream.height, stream.pix_fmt = width, height, pix_fmt
+    stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = width, height, pix_fmt
     for index in range(frames):
         for packet in stream.encode(av.VideoFrame.from_ndarray(_picture(index, width, height), format="rgb24")):
             out.mux(packet)

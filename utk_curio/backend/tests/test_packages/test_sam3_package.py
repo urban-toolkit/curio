@@ -250,7 +250,7 @@ def walk(tmp_path):
     image = np.full((32, 32, 3), 40, dtype=np.uint8)
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=WALK_RATE)
-        stream.width, stream.height, stream.pix_fmt = 32, 32, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 32, 32, "yuv420p"
         for _ in range(int(33 * WALK_RATE)):
             for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
                 out.mux(packet)
@@ -807,7 +807,7 @@ def test_every_frame_up_to_the_parts_end_decodes_with_frame_threading(videos, tm
             return getattr(self._container, name)
 
         def decode(self, stream):
-            decoded_as.append(stream.thread_type)
+            decoded_as.append(stream.codec_context.thread_type)
             return self._container.decode(stream)
 
     with _staged(tmp_path) as module:
@@ -1027,7 +1027,7 @@ def _whole_walk(tmp_path: Path) -> dict:
     image = np.full((32, 32, 3), 40, dtype=np.uint8)
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=10)
-        stream.width, stream.height, stream.pix_fmt = 32, 32, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 32, 32, "yuv420p"
         for _ in range(round(WALK_SECONDS * 10)):
             for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
                 out.mux(packet)

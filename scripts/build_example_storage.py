@@ -207,8 +207,8 @@ def write_survey(root: Path) -> None:
     clip = root / "survey" / "2025" / "clip_01.mp4"
     container = av.open(str(clip), mode="w")
     stream = container.add_stream("libx264", rate=10)
-    stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
-    stream.options = {"crf": "32", "preset": "veryfast"}
+    stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 64, 48, "yuv420p"
+    stream.codec_context.options = {"crf": "32", "preset": "veryfast"}
     for index in range(10):
         frame = av.VideoFrame.from_ndarray(np.asarray(_frame(64, 48, index)), format="rgb24")
         for packet in stream.encode(frame):

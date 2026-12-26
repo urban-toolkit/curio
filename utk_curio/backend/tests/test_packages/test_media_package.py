@@ -570,7 +570,7 @@ def _raw_mjpeg(path: Path, frames: int = 25) -> None:
 
     out = av.open(str(path), "w", format="mjpeg")
     stream = out.add_stream("mjpeg", rate=25)
-    stream.width, stream.height, stream.pix_fmt = 32, 24, "yuvj420p"
+    stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 32, 24, "yuvj420p"
     for i in range(frames):
         image = np.full((24, 32, 3), i * 9, dtype=np.uint8)
         for packet in stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")):
@@ -628,7 +628,7 @@ def test_sample_video_frames_reads_each_video_once_with_frame_threading(folder_c
             return self._container.seek(*args, **kwargs)
 
         def decode(self, *args, **kwargs):
-            threading = args[0].thread_type if args else None
+            threading = args[0].codec_context.thread_type if args else None
             reads.append(getattr(threading, "name", threading))
             return self._container.decode(*args, **kwargs)
 
@@ -829,7 +829,7 @@ def _clip(path: Path, seconds: float, rate: int = 10, size: tuple[int, int] = (9
     width, height = size
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=rate)
-        stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = width, height, "yuv420p"
         for index in range(round(seconds * rate)):
             image = np.full((height, width, 3), 40, dtype=np.uint8)
             left = (4 * index) % (width - 16)

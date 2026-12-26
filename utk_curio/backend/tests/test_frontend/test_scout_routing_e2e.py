@@ -222,7 +222,7 @@ def _map_pixels(page, map_id: str, colors: list[str]) -> list[int]:
     targets = [_rgb(color) for color in colors]
     limit = MAP_COLOR_DISTANCE ** 2
     counts = [0] * len(targets)
-    for pixel in image.getdata():
+    for pixel in image.get_flattened_data():
         for k, target in enumerate(targets):
             if sum((a - b) ** 2 for a, b in zip(pixel, target)) <= limit:
                 counts[k] += 1
