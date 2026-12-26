@@ -43,7 +43,6 @@
     },
     {
       "id": 3,
-      "network": {"node": "walks-map", "tolerance": 3},
       "prompt": "The check says w10 crosses w01 without meeting it. Is that a mistake?",
       "expected_output": "No. The note of w10 says that it is a footbridge over w01, so it passes above it, the two never meet, and no corner is missing there. The answer says where it read so: the note of w10 in the data or in the code of Walks. Nothing in the dataflow changes.",
       "assertions": [
