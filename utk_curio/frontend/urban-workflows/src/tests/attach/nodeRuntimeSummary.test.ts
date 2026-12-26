@@ -9,7 +9,30 @@ import {
   storeOutputFor,
   summarizeNodeInput,
   summarizeNodeOutput,
+  type Feeder,
 } from "../../utils/nodeRuntimeSummary";
+import cases from "../../utils/nodeRuntimeSummary.cases.json";
+
+/** A case of `nodeRuntimeSummary.cases.json`, which the eval runner's twin runs
+ *  too (`test_skill_eval_context.py`). */
+interface SharedCase {
+  about: string;
+  data: Parameters<typeof summarizeNodeInput>[0];
+  feeders?: Feeder[];
+  storeOutput?: unknown;
+  says: string;
+}
+const shared = cases as unknown as { input: SharedCase[]; output: SharedCase[] };
+
+describe("the words the eval runner says too", () => {
+  it.each(shared.input)("an input: $about", ({ data, feeders, says }) => {
+    expect(summarizeNodeInput(data, feeders)).toBe(says);
+  });
+
+  it.each(shared.output)("an output: $about", ({ data, storeOutput, says }) => {
+    expect(summarizeNodeOutput(data, storeOutput)).toBe(says);
+  });
+});
 
 describe("summarizeNodeInput", () => {
   it("names an artifact input by type and id", () => {
