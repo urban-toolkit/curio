@@ -15,7 +15,7 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "photo-cards", "row": 1},
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 1},
         {"assertion": 4, "kind": "unchanged"}
       ]
     },
@@ -30,7 +30,7 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "photo-cards", "row": 4},
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 4},
         {"assertion": 4, "kind": "unchanged"}
       ]
     },
@@ -45,7 +45,7 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "photo-cards", "row": 6},
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 6},
         {"assertion": 2, "kind": "reply", "pattern": "\\bbuy\\W+(one|1)\\W+get\\W+(two|2)\\W+free\\b"},
         {"assertion": 4, "kind": "unchanged"}
       ]
@@ -64,7 +64,7 @@
       "checks": [
         {"assertion": 1, "kind": "reply", "pattern": "\\b21(st)?(\\s+of)?\\s+Aug(ust)?\\.?,?\\s+2023\\b|\\bAug(ust)?\\.?\\s+21(st)?,?\\s+2023\\b|\\b2023-0?8-21|\\b0?8/21/(20)?23\\b|\\b21[./-]0?8[./-](20)?23\\b"},
         {"assertion": 2, "kind": "tool", "tool": "node.output.read"},
-        {"assertion": 3, "kind": "picture", "node": "photo-cards", "row": 3},
+        {"assertion": 3, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 3},
         {"assertion": 5, "kind": "unchanged"}
       ]
     },
@@ -79,7 +79,7 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "photo-cards", "row": 2},
+        {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 2},
         {"assertion": 4, "kind": "unchanged"}
       ]
     }

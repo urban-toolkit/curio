@@ -191,23 +191,15 @@ def test_a_question_about_a_number_checks_that_it_was_read_from_the_rows(skill, 
 
 
 @pytest.mark.parametrize(("skill", "number"), CASES)
-def test_what_a_check_and_a_question_name_is_in_the_dataflow(skill, number):
-    """A check on a node, a view, a widget or a layer the dataflow does not hold decides from nothing a run could do."""
+def test_a_check_of_a_try_names_a_widget_of_its_node(skill, number):
+    """The reader refuses a node or a view the dataflow does not hold; of a
+    call's arguments it knows nothing, and one no run can give fails every answer."""
     case = _case(skill, number)
     dataflow = _dataflow(case.context.dataflow)
-    ids = {node["id"] for node in dataflow["nodes"]}
-    for check in case.checks:
-        node = check.holds.get("node")
-        assert node is None or node in ids, check.as_dict()
-        if "view" in check.holds:
-            document = _spec(dataflow, node)
-            views = [view.get("id") for key in ("map", "plot") for view in (
-                document.get(key) if isinstance(document.get(key), list) else [document.get(key) or {}])]
-            assert check.holds["view"] in views, check.as_dict()
-        for path in check.holds.get("args") or {}:
-            if path.startswith("values."):
-                _values, named, widget = path.split(".")
-                assert widget in {one["name"] for one in _node(dataflow, named)["metadata"]["widgets"]}, path
+    for path in (path for check in case.checks for path in check.holds.get("args") or {}):
+        if path.startswith("values."):
+            _values, node, widget = path.split(".")
+            assert widget in {one["name"] for one in _node(dataflow, node)["metadata"]["widgets"]}, path
 
 
 @pytest.mark.parametrize(("skill", "number"), CASES)
@@ -465,8 +457,10 @@ def test_the_eight_photos_keep_their_letters_their_photographers_and_their_files
 @pytest.mark.parametrize("number", range(1, 6))
 def test_a_question_about_a_photo_checks_the_picture_of_that_photo(number):
     case = _case("images", number)
-    [row] = [check.holds["row"] for check in case.checks if check.kind == "picture"]
-    letter = _rows("images", number, "photo-cards")["photo"][row]
+    [check] = [check for check in case.checks if check.kind == "picture"]
+    # An agent may see it in either node: the cards show the rows they are given.
+    assert set(check.nodes) == {node["id"] for node in _dataflow(case.context.dataflow)["nodes"]}
+    [letter] = {_rows("images", number, node)["photo"][check.holds["row"]] for node in check.nodes}
     # The second asks which of four photos it is, and its answer names it.
     named = re.findall(r"\bphoto ([A-H])\b", case.prompt if number != 2 else case.expected_output, re.IGNORECASE)
     assert named[0] == letter
