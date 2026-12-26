@@ -291,7 +291,7 @@ def assert_autark_map_drawn(
         url = page.evaluate(_AUTK_MAP_PIXELS_JS, element)
         if url:
             png = base64.b64decode(url.split(",", 1)[1])
-            pixels = list(Image.open(BytesIO(png)).convert("RGBA").getdata())
+            pixels = list(Image.open(BytesIO(png)).convert("RGBA").get_flattened_data())
             solid = [p[:3] for p in pixels if p[3] >= 250]
             opaque = len(solid) / max(1, len(pixels))
             colours = len(set(solid))

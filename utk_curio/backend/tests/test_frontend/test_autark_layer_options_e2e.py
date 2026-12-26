@@ -531,7 +531,7 @@ def test_lines_drawn_with_a_width_are_wider_than_the_default_line(
         deadline = time.monotonic() + 30
         while True:
             image = _canvas(page, map_id)
-            count = sum(1 for pixel in image.getdata() if _distance(pixel, LINE_RGB) < 60)
+            count = sum(1 for pixel in image.get_flattened_data() if _distance(pixel, LINE_RGB) < 60)
             if count > 0 or time.monotonic() >= deadline:
                 return count
             page.wait_for_timeout(500)
@@ -610,7 +610,7 @@ def test_a_layers_own_category_colors_draw_its_lines_and_its_legend(
             image = _canvas(page, colored)
             width = image.size[0]
             rows = {kind: [] for kind in KIND_DOMAIN}
-            for index, pixel in enumerate(image.getdata()):
+            for index, pixel in enumerate(image.get_flattened_data()):
                 for kind, rgb in zip(KIND_DOMAIN, KIND_RGB):
                     if _distance(pixel, rgb) < 60:
                         rows[kind].append(index // width)
