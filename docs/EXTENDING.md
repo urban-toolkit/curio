@@ -915,4 +915,4 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
 
     Each skill's floor in [`skill_eval_floors.json`](../scripts/skill_eval_floors.json), 15 points under its baseline, shows on the report beside its pass rate and fails nothing.
 
-  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, and `test_visual_skill_evals_e2e.py` runs it in Chrome.
+  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, `test_visual_answers.py` works out the numbers and the names in its answers again from the data Curio ships, and `test_visual_skill_evals_e2e.py` runs it in Chrome.
