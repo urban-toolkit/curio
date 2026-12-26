@@ -14,7 +14,7 @@ import { openDataflowId } from '../../services/dataflowReads';
 import { refusalIn } from '../../services/refusedReads';
 import { formatDate, mapTypes } from '../../utils/formatters';
 import { ICodeDataContent } from '../../types';
-import { resolveImageColumns } from '../../utils/imageColumns';
+import { everyImageColumn, resolveImageColumns } from '../../utils/imageColumns';
 import { CopyButton } from '../../components/CopyButton';
 import ImageCardGrid from './components/ImageCardGrid';
 import FrameTabs from './components/FrameTabs';
@@ -484,13 +484,19 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   );
 
   const choice = resolveImageColumnChoice(data);
-  const shownImageColumns = useMemo(() => {
-    if (choice === ALL_IMAGE_COLUMNS) return imageColumns;
-    const pinned = imageColumns.filter((c) => c === choice);
-    // A pinned column the current frame does not carry falls back to all,
+  // The columns the cards show, and those the picker offers. With none picked,
+  // both are the ones the view resolves by itself. Once one is picked, by a
+  // person or an agent, any column that holds images may be, `image_url` beside
+  // its `thumbnail` too, and the picker names it, so that a person can undo it.
+  const { shownImageColumns, offeredImageColumns } = useMemo(() => {
+    if (choice === ALL_IMAGE_COLUMNS) return { shownImageColumns: imageColumns, offeredImageColumns: imageColumns };
+    const holding = everyImageColumn(rows);
+    // A pinned column that holds none in the current frame falls back to all,
     // rather than rendering an empty node and blaming the data.
-    return pinned.length > 0 ? pinned : imageColumns;
-  }, [choice, imageColumns]);
+    return holding.includes(choice)
+      ? { shownImageColumns: [choice], offeredImageColumns: holding }
+      : { shownImageColumns: imageColumns, offeredImageColumns: [...holding, choice] };
+  }, [choice, rows, imageColumns]);
 
   // All clears the setting: the node shows every image column, as one that
   // never picked a column does. A dataflow saved before keeps the word "all",
@@ -566,7 +572,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
     if (kind === 'table' && rows.length > 0 && shownImageColumns.length > 0) {
       return inTabs(
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-          {imageColumns.length > 1 && (
+          {(imageColumns.length > 1 || choice !== ALL_IMAGE_COLUMNS) && (
             <label
               className="nodrag"
               style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', fontSize: 11 }}
@@ -580,7 +586,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
                 style={{ fontSize: 11 }}
               >
                 <option value={ALL_IMAGE_COLUMNS}>{ALL_IMAGE_COLUMNS_WORD}</option>
-                {imageColumns.map((column) => (
+                {offeredImageColumns.map((column) => (
                   <option key={column} value={column}>{column}</option>
                 ))}
               </select>
@@ -688,7 +694,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       />,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, openTab, kind, rows, dtypes, imageColumns, shownImageColumns, choice, interacted, textContent, previewed, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, selectTab, received]);
+  }, [view, openTab, kind, rows, dtypes, imageColumns, shownImageColumns, offeredImageColumns, choice, interacted, textContent, previewed, data.nodeId, data.input, connected, upstreamErrored, upstreamRunning, upstreamStopped, downloadsSaid, reading, onDashboard, clickRow, played, pickColumn, selectTab, received]);
 
   return {
     contentComponent,

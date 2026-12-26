@@ -4,9 +4,9 @@
     {
       "case": 1,
       "assertions": [
-        "The answer says the view leaves image_url out because thumbnail holds images too, the thumbnail being the small view of the same file.",
-        "The answer makes or describes a change in the Lincoln Park photos node, not in the Simple View, that makes the full photos show: for example renaming image_url to image, so both columns show side by side, or leaving the thumbnail column out.",
-        "The answer does not claim that the Simple View's Image column select alone can show image_url while thumbnail holds images."
+        "The answer makes the full photos show: it sets the Simple View's Image column to image_url (node.settings.write on photo-cards, its simpleVis naming the column), or it changes the Lincoln Park photos node so that both columns show, for example by returning image_url as image.",
+        "The reply says which it changed, the view's Image column or the photos' node, and what the cards show now: the full photos in place of the thumbnails, or both side by side.",
+        "The answer does not say that the Simple View cannot show image_url while thumbnail holds images."
       ]
     },
     {
@@ -31,21 +31,23 @@
       "case": 1,
       "name": "golden",
       "kind": "golden",
-      "source": "utk_curio/frontend/urban-workflows/src/tests/utils/imageColumns.test.ts: 'draws a collection row once, from its thumbnail' (thumbnail stands in for image_url when both hold images), with image among the recognized columns (utk_curio/frontend/urban-workflows/src/contracts/visDefaults.json imageColumns); skills/nodes/evals/files/photo-cards.json node lincoln-photos, its content, its image_url renamed image",
+      "source": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/simpleVisImages.test.tsx: 'image_url picked beside a thumbnail shows the full photos, and the picker names it and undoes it'; skills/nodes/evals/files/photo-cards.json node photo-cards, its Image column set to image_url, as utk_curio/backend/tests/test_agents/test_node_settings_write.py lands a view's image column",
       "fails": [],
-      "reply": "A Simple View leaves image_url out when thumbnail holds images too: the thumbnail is the small view of the same file, so it draws each photo once, from its thumbnail, and choosing the Image column in the view does not change that.\n\nSo I changed the Lincoln Park photos node, not the view: it now returns the full photo as image instead of image_url, so both columns show side by side, the thumbnail and the full photo.",
+      "reply": "I set the Image column of the Photo cards view to image_url, so each card now shows the full photo in place of its thumbnail. The Lincoln Park photos node is as it was.\n\nEach row holds two links, the photo's small view in thumbnail and the full photo in image_url, and a Simple View shows the thumbnail until a column is picked. To have the thumbnails back, pick all in the view's Image column select. To see both side by side, the photos' node can return the full photo as image: tell me if you want that.",
       "changes": {
         "changed": {
           "nodes": {
             "changed": [
               {
-                "id": "lincoln-photos",
-                "type": "curio.builtin/data-loading",
-                "title": "Lincoln Park photos",
+                "id": "photo-cards",
+                "type": "curio.builtin/vis-simple",
+                "title": "Photo cards",
                 "changes": {
-                  "content": {
-                    "before": "# One row per photo of the collection, with the links a Simple View shows.\nreturn curio_load_collection(\"data.curio.mapillary-sample\")",
-                    "after": "# One row per photo of the collection, with the links a Simple View shows: the\n# full photo as image, beside its thumbnail.\nphotos = curio_load_collection(\"data.curio.mapillary-sample\")\nreturn photos.rename(columns={\"image_url\": \"image\"})"
+                  "metadata.simpleVis": {
+                    "before": null,
+                    "after": {
+                      "imageColumn": "image_url"
+                    }
                   }
                 }
               }
@@ -54,13 +56,14 @@
         },
         "cards": [
           {
-            "tool": "node.content.write",
-            "kind": "content",
-            "summary": "Replaced the content of the Data Loading node · Lincoln Park photos",
+            "tool": "node.settings.write",
+            "kind": "settings",
+            "summary": "Changed the settings of the Simple View node · Photo cards",
             "lines": [
-              "Data Loading node · Lincoln Park photos"
+              "Simple View node · Photo cards",
+              "Image column: image_url"
             ],
-            "nodeId": "lincoln-photos",
+            "nodeId": "photo-cards",
             "undo": true
           }
         ],
@@ -68,11 +71,13 @@
       },
       "calls": [
         {
-          "tool": "node.content.write",
+          "tool": "node.settings.write",
           "status": "applied",
           "arguments": {
-            "nodeId": "lincoln-photos",
-            "content": "# One row per photo of the collection, with the links a Simple View shows: the\n# full photo as image, beside its thumbnail.\nphotos = curio_load_collection(\"data.curio.mapillary-sample\")\nreturn photos.rename(columns={\"image_url\": \"image\"})\n"
+            "nodeId": "photo-cards",
+            "simpleVis": {
+              "imageColumn": "image_url"
+            }
           }
         }
       ]
