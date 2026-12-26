@@ -243,10 +243,14 @@ class RunRecord:
             for node in (spec.get("dataflow") or {}).get("nodes") or []:
                 if isinstance(node, Mapping) and node.get("id") is not None:
                     types[str(node["id"])] = str(node.get("type") or "")
-        # A visual run keeps every call's arguments, in a file no grader is shown.
+        # A visual run keeps every call's arguments, in a file no grader is
+        # shown: there null is a call that gave none, as an empty object is.
         calls = _json(folder / "outputs" / "all-calls.json")
         if calls is None:
             calls = _json(folder / "outputs" / "calls.json")
+        elif isinstance(calls, list):
+            calls = [{**call, "arguments": call.get("arguments") or {}} if isinstance(call, Mapping) else call
+                     for call in calls]
         state = _json(folder / "outputs" / "state.json")
         return cls(calls=calls if isinstance(calls, list) else [],
                    changed=changes.get("changed") if isinstance(changes.get("changed"), dict) else {},

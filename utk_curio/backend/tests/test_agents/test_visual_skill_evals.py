@@ -428,6 +428,25 @@ def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
     assert checks.passes(asked, checks.RunRecord.of(tmp_path))
 
 
+def test_a_call_with_no_arguments_is_on_the_agents_own_node_whether_it_gave_none_or_null(tmp_path):
+    """A text run's calls hold the arguments of no read, so there null says
+    nothing of the node a call was on."""
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    on = {node: _check("tool", tool="node.output.read", node=node) for node in ("rows", "chart")}
+    judged = {}
+    for file in ("calls.json", "all-calls.json"):
+        for gave in ({}, None):
+            (outputs / file).write_text(json.dumps([{"tool": "node.output.read", "status": "ok", "arguments": gave}]),
+                                        encoding="utf-8")
+            run = checks.RunRecord.of(tmp_path, attached="rows")
+            judged[file, gave is None] = [checks.passes(on[node], run) for node in ("rows", "chart")]
+    assert judged == {("calls.json", False): [True, False], ("calls.json", True): [False, False],
+                      ("all-calls.json", False): [True, False], ("all-calls.json", True): [True, False]}
+
+
 # --- What starts, and with what environment -------------------------------------------
 
 
