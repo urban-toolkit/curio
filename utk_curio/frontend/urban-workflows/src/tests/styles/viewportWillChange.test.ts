@@ -11,8 +11,8 @@ import { VIEWPORT_MOVING_CLASS } from "../../hook/useViewportMotionHint";
  * repainted them. The hint now comes with the class `useViewportMotionHint`
  * puts on a flow while the user pans or zooms it.
  *
- * Read from the source, so a new stylesheet has to say the same, and every flow
- * that imports MainCanvas.css has to set the class through the hook.
+ * Read from the source, so a new stylesheet has to say the same. MainCanvas.css
+ * is on every page, so every flow has to set the class through the hook.
  */
 const SRC = path.resolve(__dirname, "../..");
 
@@ -51,12 +51,12 @@ test.each(viewportHints.map(({ file, selector }) => [file, selector] as const))(
   },
 );
 
-const canvasStyleUsers = sources(SRC, /\.tsx$/)
-  .filter((file) => /import\s+["'][./]*(?:components\/)?MainCanvas\.css["']/.test(fs.readFileSync(file, "utf8")))
+const flows = sources(SRC, /\.tsx$/)
+  .filter((file) => /<ReactFlow\b/.test(fs.readFileSync(file, "utf8")))
   .map((file) => path.relative(SRC, file));
 
-test("finds the flows that use the canvas's stylesheet", () => {
-  expect(canvasStyleUsers).toEqual(
+test("finds the canvas's and the dashboard's flow", () => {
+  expect(flows).toEqual(
     expect.arrayContaining([
       path.join("components", "MainCanvas.tsx"),
       path.join("pages", "dashboard", "DashboardPage.tsx"),
@@ -64,7 +64,7 @@ test("finds the flows that use the canvas's stylesheet", () => {
   );
 });
 
-test.each(canvasStyleUsers)("%s sets the moving class through useViewportMotionHint", (file) => {
+test.each(flows)("%s sets the moving class through useViewportMotionHint", (file) => {
   const text = fs.readFileSync(path.join(SRC, file), "utf8");
   expect(text).toMatch(/useViewportMotionHint\(\)/);
   for (const prop of ["onMoveStart", "onMove", "onMoveEnd"]) {

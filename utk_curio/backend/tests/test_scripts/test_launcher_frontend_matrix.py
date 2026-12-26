@@ -43,7 +43,7 @@ def _make(root, dist, tree, *, source=True):
     if dist != "missing":
         (root / "dist").mkdir(exist_ok=True)
         (root / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
-        (root / "dist" / "bundle.js").write_text("the bundle", encoding="utf-8")
+        (root / "dist" / "main.js").write_text("the bundle", encoding="utf-8")
         (root / "dist" / COMPILER_NAME).write_text("the Autark data compiler", encoding="utf-8")
         mode = "production" if dist == "current" else "development"
         (root / "dist" / frontend_build.BUILD_STAMP).write_text(f"{mode}\n", encoding="utf-8")
@@ -200,7 +200,7 @@ def test_build_matrix(frontend, monkeypatch, dist, tree):
     # The bundle is rebuilt only when its own stamp says so.
     assert (["npm", "run", "build"] in ran) is (dist != "current")
     if dist == "current":
-        assert (frontend / "dist" / "bundle.js").read_text() == "the bundle"
+        assert (frontend / "dist" / "main.js").read_text() == "the bundle"
 
 
 @pytest.mark.parametrize("dist", DIST_STATES)
@@ -214,7 +214,7 @@ def test_force_rebuild_drops_everything(frontend, monkeypatch, dist, tree):
     # Both directories are emptied. They come back holding their stamps only,
     # because the build is stubbed here and writes nothing else.
     assert not (frontend / "node_modules" / "marker").exists()
-    assert not (frontend / "dist" / "bundle.js").exists()
+    assert not (frontend / "dist" / "main.js").exists()
     assert ran == [["npm", "install"], ["npm", "run", "build"]]
 
 

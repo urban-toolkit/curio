@@ -25,12 +25,15 @@ describe("the route", () => {
   });
 
   it("mounts the page in presentation mode", () => {
-    expect(index).toContain("<DataflowProviders presentation>");
-    expect(index).toContain("<DashboardPage />");
+    expect(index).toMatch(/DashboardRoute = pagePart\(\(\) => import\([^)]*"\.\/pages\/dashboard\/DashboardRoute"\)\)/);
+    const route = read("pages/dashboard/DashboardRoute.tsx");
+    expect(route).toContain("<DataflowProviders presentation>");
+    expect(route).toContain("<DashboardPage />");
   });
 
   it("and the canvas without it", () => {
-    expect(index).toMatch(/<DataflowProviders>\s*<MainCanvas \/>\s*<\/DataflowProviders>/);
+    expect(index).toMatch(/MainCanvasRoute = pagePart\(\(\) => import\([^)]*"\.\/pages\/dataflow\/CanvasRoute"\)\)/);
+    expect(read("pages/dataflow/CanvasRoute.tsx")).toMatch(/<DataflowProviders>\s*<MainCanvas \/>\s*<\/DataflowProviders>/);
   });
 
   it("is in the one router that knows a page served with a dashboard's data", () => {

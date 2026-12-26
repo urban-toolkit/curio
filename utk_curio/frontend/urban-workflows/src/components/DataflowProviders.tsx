@@ -1,6 +1,8 @@
 import React from "react";
+import { ReactFlowProvider } from "reactflow";
 
 import FlowProvider from "../providers/FlowProvider";
+import ProvenanceProvider from "../providers/ProvenanceProvider";
 import { CollaborationProvider } from "../providers/CollaborationProvider";
 import StarterProvider from "../providers/StarterProvider";
 import DialogProvider from "../providers/DialogProvider";
@@ -97,9 +99,13 @@ export const DataflowProviders: React.FC<{
   );
 
   return (
-    <DialogProvider>
-      {presentation ? body : <CollaborationProvider>{body}</CollaborationProvider>}
-    </DialogProvider>
+    <ReactFlowProvider>
+      <ProvenanceProvider>
+        <DialogProvider>
+          {presentation ? body : <CollaborationProvider>{body}</CollaborationProvider>}
+        </DialogProvider>
+      </ProvenanceProvider>
+    </ReactFlowProvider>
   );
 };
 

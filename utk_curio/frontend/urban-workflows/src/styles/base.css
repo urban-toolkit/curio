@@ -3,15 +3,15 @@
  * no font of its own (a node's card, a widget, a table, the agent chat, a
  * dashboard's page), and Source Code Pro, the code token, for code tags.
  *
- * Bootstrap's stylesheet, which components import, gives `body` its own
- * system font and its code tags a monospace stack of its own, through its
- * variables. Here those variables are the two tokens, under `html:root`,
- * which outranks Bootstrap's `:root` whichever of the two stylesheets the page
- * loads last. The body and the code tags take the tokens themselves too,
- * under `html`, which outranks Bootstrap's `body` and `code` the same way, so
- * the page keeps its fonts with or without Bootstrap's sheet. Form controls
- * take their parent's font, as Bootstrap's do, where the browser's own style
- * gives them the system's. A component's own class still outranks all four.
+ * Bootstrap's stylesheet gives `body` its own system font and its code tags a
+ * monospace stack of its own, through its variables. Here those variables are
+ * the two tokens, under `html:root`, which outranks Bootstrap's `:root`
+ * whichever of the two stylesheets the page loads last. The body and the code
+ * tags take the tokens themselves too, under `html`, which outranks
+ * Bootstrap's `body` and `code` the same way, so the page keeps its fonts with
+ * or without Bootstrap's sheet. Form controls take their parent's font, as
+ * Bootstrap's do, where the browser's own style gives them the system's. A
+ * component's own class still outranks all four.
  *
  * Monaco's stylesheet gives a code editor's root its own system font, for its
  * text around the code (the find box, a hover's words), and its own monospace

@@ -142,7 +142,7 @@ A package whose backend needs to know *who* is calling must send the bearer
 token: send `window.curio.requestHeaders()` as its call's headers. It holds
 the token as an `Authorization` header and the dataflow the page shows, which
 a Curio started with several backend processes routes the call by. It is a
-function, because a package bundle evaluates once at boot, before sign-in.
+function, because a package bundle evaluates once, whoever signs in after.
 Never check secrets into git.
 
 ### 3.3 Public APIs without auth
@@ -461,15 +461,15 @@ When you install a package that ships its own custom node UIs, Curio needs to fi
 
 1. **The package directory contains both the manifest *and* a pre-built `scripts/behaviors.js`.** For first-party packages (in-repo), `npm run build` produces that JS via [`webpack.packages.config.js`](../utk_curio/frontend/urban-workflows/webpack.packages.config.js). Third-party authors compile their own. The bundle lives under `scripts/` because that subdirectory is one of the archive validator's allowed top-level dirs (see [`archive.py::_ALLOWED_TOP_DIRS`](../utk_curio/backend/app/packages/repositories/archive.py)), so the bundle survives the catalog install round-trip.
 2. **The manifest declares the bundle via `behaviorScript: "scripts/behaviors.js"`** (a top-level field, not per-template). The path is relative to the package directory; any allowed-subdirectory location works.
-3. **At app boot, the frontend's `loadInstalledPackages` fetches `/api/packages/<dirName>/file/scripts/behaviors.js` with the user's Bearer token and injects the response body as an inline `<script>` BEFORE building descriptors**. (A plain `<script src>` can't carry an `Authorization` header, so Firefox's OpaqueResponseBlocking would reject the `require_auth` 401 response, and the inline-injection path bypasses that.) The bundle's top-level side-effect calls `window.curio.registerBehavior(...)` for each behavior hook it ships. By the time `buildDescriptor` looks up `getBehavior('my-node')`, the key is registered.
+3. **As the canvas or a dashboard opens, the frontend's `loadInstalledPackages` fetches `/api/packages/<dirName>/file/scripts/behaviors.js` with the user's Bearer token and injects the response body as an inline `<script>` BEFORE building descriptors**. (A plain `<script src>` can't carry an `Authorization` header, so Firefox's OpaqueResponseBlocking would reject the `require_auth` 401 response, and the inline-injection path bypasses that.) The bundle's top-level side-effect calls `window.curio.registerBehavior(...)` for each behavior hook it ships. By the time `buildDescriptor` looks up `getBehavior('my-node')`, the key is registered.
 
-   The bundle reads an upstream output with `window.curio.fetchData`, the function the canvas reads outputs with, which reads on the open dataflow's route. It reads its backend URL at runtime from `window.curio.backendUrl`, never from a build-time `process.env.BACKEND_URL`. Curio's main bundle exposes both in [`src/registry/index.ts`](../utk_curio/frontend/urban-workflows/src/registry/index.ts).
-4. **The behavior bundle externalises React, ReactDOM, ReactFlow, and `registerBehavior`** so it shares Curio's instances at runtime. Curio's main bundle exposes them as `window.React`, `window.ReactDOM`, `window.ReactFlow`, `window.curio.registerBehavior` ([`src/registry/index.ts`](../utk_curio/frontend/urban-workflows/src/registry/index.ts)). Without this, distinct React copies would break rules-of-hooks.
+   The bundle reads an upstream output with `window.curio.fetchData`, the function the canvas reads outputs with, which reads on the open dataflow's route. It reads its backend URL at runtime from `window.curio.backendUrl`, never from a build-time `process.env.BACKEND_URL`. Curio exposes the first in [`src/registry/index.ts`](../utk_curio/frontend/urban-workflows/src/registry/index.ts) and the second in [`src/registry/pageGlobals.ts`](../utk_curio/frontend/urban-workflows/src/registry/pageGlobals.ts).
+4. **The behavior bundle externalises React, ReactDOM, ReactFlow, and `registerBehavior`** so it shares Curio's instances at runtime. Curio exposes them as `window.React`, `window.ReactDOM`, `window.ReactFlow`, `window.curio.registerBehavior` ([`src/registry/index.ts`](../utk_curio/frontend/urban-workflows/src/registry/index.ts)). Without this, distinct React copies would break rules-of-hooks.
 5. **If the bundle fails to load** (network error, hash mismatch, parse error), the package's templates fall back to `usePackageNodeBehavior` (a generic code-editor). The palette still renders; the user just gets the default UI instead of the package's custom UI.
 
 This means *adding a new package to a running Curio instance does not require rebuilding Curio*, because the package's `scripts/behaviors.js` is loaded dynamically. Authors bundle once; deployments stay decoupled.
 
-The behaviors in `curio.builtin@1` (`code`, `vega`, `data-export`, `data-pool`, …) are an exception: they live in Curio's main bundle because they must be registered before *any* package registry exists.
+The behaviors in `curio.builtin@1` (`code`, `vega`, `data-export`, `data-pool`, …) are an exception: they are part of Curio's own code, because they must be registered before *any* package registry exists.
 
 ## 5. Recipe: add a Flask blueprint
 

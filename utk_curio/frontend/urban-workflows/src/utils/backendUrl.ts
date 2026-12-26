@@ -3,7 +3,7 @@
  *
  * Every other module must read the backend address through this function and
  * never through `process.env.BACKEND_URL` directly. dotenv-webpack inlines that
- * variable into bundle.js at BUILD time, so a bundle only ever knows the one
+ * variable into the page's script at BUILD time, so a bundle only ever knows the one
  * backend it was compiled against -- which is why changing `--backend-port`
  * used to force a frontend rebuild, and why a bundle built for the wrong port
  * fails silently (the canvas loads, no node ever renders).

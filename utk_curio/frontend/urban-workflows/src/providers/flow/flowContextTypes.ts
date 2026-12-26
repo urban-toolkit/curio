@@ -1,5 +1,5 @@
-// The shapes of FlowContext and NodeActionsContext. FlowProvider.tsx creates
-// both contexts and provides their values.
+// The shapes of FlowContext and NodeActionsContext. flowContext.ts makes both
+// contexts, and FlowProvider.tsx provides their values.
 import type React from "react";
 import type { Connection, Edge, EdgeChange, Node, NodeChange, NodeRemoveChange } from "reactflow";
 import type { LoadOptions } from "../../api/projectsApi";

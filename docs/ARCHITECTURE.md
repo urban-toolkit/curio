@@ -118,38 +118,41 @@ on `/projects` or `/catalog/*` can call `useUserContext` but not
 
 App-wide, in `src/index.tsx`:
 
-1. `PageRouter` (`src/standalone/PageRouter.tsx`): `BrowserRouter`, except on a
+1. `PageRouter` (`src/standalone/PageRouter.tsx`): the browser's own router, where a
+   move to another page waits for that page's part of the app
+   ([What a page loads](#what-a-page-loads)), except on a
    dashboard's page served with its data. That page holds one dashboard's data for
    as long as it is open, so a link, a button or Sign out there loads the address
    it goes to instead of moving in place, and Back loads the dashboard again
 2. `BackendHealthBanner`: offline / unreachable-backend notice
 3. `ToastProvider`: app-wide toasts
-4. `ReactFlowProvider`
-5. `ProvenanceProvider`: provenance tracking
-6. `UserProvider`: auth / user profile
-7. `Routes`: every route lives below this point
+4. `UserProvider`: auth / user profile
+5. The routes: every page lives below this point
 
 Per dataflow route, in `DataflowProviders` (`src/components/DataflowProviders.tsx`),
-which `MainCanvasRoute` and `DashboardRoute` in `src/index.tsx` both render:
+which `src/pages/dataflow/CanvasRoute.tsx` and
+`src/pages/dashboard/DashboardRoute.tsx` both render:
 
-1. `DialogProvider`: modal dialogs
-2. `CollaborationProvider`: the room's socket, presence, locks, and the dataflow's doc (`DataflowDocContext`); left out on the dashboard
-3. `FlowProvider`: nodes, edges, outputs, interactions. The primary state
-4. `CanvasDatasetDetailsProvider`: a dataset's details, opened from any drawer or palette
-5. `ApiSettingsDrawerProvider`: API Settings as a drawer (see [API Settings and the Monitor](#api-settings-and-the-monitor))
-6. `MonitorDrawerProvider`: the monitor as a drawer
-7. `ProvenanceDrawerProvider`: the provenance drawer (see [The provenance drawer](#the-provenance-drawer))
-8. `NodeCatalogDrawerProvider`
-9. `DatasetCatalogDrawerProvider`
-10. `AgentCatalogDrawerProvider`
-11. `ModelCatalogDrawerProvider`
-12. `DiscoveryCatalogDrawerProvider`
-13. `StarterProvider`: per-template starter source snippets
-14. `ProjectLoader`
-15. `PackagePaletteProvider`
-16. `DatasetPaletteProvider`
-17. `MainCanvas`, or `DashboardPage` on the dashboard
-18. `AgentAttachmentsProvider` (`src/providers/agents/`), on the canvas only: the attached agents, mounted in `MainCanvas.tsx`
+1. `ReactFlowProvider`
+2. `ProvenanceProvider`: provenance tracking
+3. `DialogProvider`: modal dialogs
+4. `CollaborationProvider`: the room's socket, presence, locks, and the dataflow's doc (`DataflowDocContext`); left out on the dashboard
+5. `FlowProvider`: nodes, edges, outputs, interactions. The primary state
+6. `CanvasDatasetDetailsProvider`: a dataset's details, opened from any drawer or palette
+7. `ApiSettingsDrawerProvider`: API Settings as a drawer (see [API Settings and the Monitor](#api-settings-and-the-monitor))
+8. `MonitorDrawerProvider`: the monitor as a drawer
+9. `ProvenanceDrawerProvider`: the provenance drawer (see [The provenance drawer](#the-provenance-drawer))
+10. `NodeCatalogDrawerProvider`
+11. `DatasetCatalogDrawerProvider`
+12. `AgentCatalogDrawerProvider`
+13. `ModelCatalogDrawerProvider`
+14. `DiscoveryCatalogDrawerProvider`
+15. `StarterProvider`: per-template starter source snippets
+16. `ProjectLoader`
+17. `PackagePaletteProvider`
+18. `DatasetPaletteProvider`
+19. `MainCanvas`, or `DashboardPage` on the dashboard
+20. `AgentAttachmentsProvider` (`src/providers/agents/`), on the canvas only: the attached agents, mounted in `MainCanvas.tsx`
     rather than `index.tsx` because it needs React Flow's instance and only
     applies where there is a dataflow to attach agents to
 
@@ -163,6 +166,38 @@ Two of these orderings are load-bearing rather than incidental:
   returns no-op defaults and Install appears to succeed while doing nothing.
 
 Each provider exposes its context via a custom hook (e.g., `useFlow()`, `useProvenance()`). Components call these hooks rather than reaching into global variables.
+
+### What a page loads
+
+Every page loads the main script, which is what `src/index.tsx` imports: React,
+the providers above, the sign-in page and the global stylesheets. Each page is a
+part of its own beside it: `pagePart(() => import(...))`
+(`src/pages/pageParts.tsx`) makes the component its route shows. A dataset's
+details window and the code editor are parts too.
+
+- **What the parts hold.** Only the canvas's and the dashboard's import
+  `src/registry/nodeSystem.ts`, which brings every kind of node, React Flow and
+  the charts. Any other page asks `src/registry/templateLabels.ts` what a kind
+  of node is called, and `src/providers/flow/flowContext.ts` whether a dataflow
+  is open. `src/tests/bundling/pageScripts.test.ts` fails when one of them
+  imports more.
+- **When a part loads.** As the app opens, the part of its address loads beside
+  the sign-in check. From then on, a move waits for the part of the page it goes
+  to, and then the page and its address change together. The gallery loads the
+  canvas's part ahead once it is idle, with the code editor after it, and the
+  canvas loads the gallery's.
+- **A part that is gone.** A tab left open across a deploy can ask for a file the
+  deploy took away. The browser then opens the address whole, once for each
+  build. When the part does not load after that either, the page says so.
+- **Stylesheets.** A global stylesheet is imported in `src/index.tsx` and nowhere
+  else. A CSS module comes with the part that imports it, after the sheets of
+  every page seen before, so no look may depend on which of two sheets came last:
+  a component imports its own module after the components it gives classes to.
+- **Names and limits.** The build names each file after its content
+  (`canvas.<hash>.js`), and the page server has browsers keep such a file for a
+  year. `dist/page-files.json` lists the files of each part.
+  `scripts/check-script-sizes.cjs` fails the Docker image's build when the main
+  script or the canvas's part is over its limit.
 
 ### API Settings and the Monitor
 
@@ -1105,7 +1140,7 @@ packages/
   me.my-node@1/           # a package with its own node interface (scripts/new_package.py --with-ui)
     manifest.json
     sources/*.tsx         # custom behavior hook and its bundle entry
-    scripts/behaviors.js  # pre-built bundle that registers that hook at boot
+    scripts/behaviors.js  # pre-built bundle that registers that hook
     integrity.json
   model.curio.ddrnet23-slim@1/  # model package: its weights and one Python code template
     manifest.json               # kind "model", with the model block
@@ -1128,7 +1163,7 @@ A manifest's `templates[*]` entry maps cleanly to a `NodeDescriptor`:
 }
 ```
 
-[`packagesClient.ts::buildDescriptor`](../utk_curio/frontend/urban-workflows/src/registry/packagesClient.ts) reads each installed manifest and constructs the corresponding `NodeDescriptor` at boot. The frontend `nodeRegistry` is populated entirely from these manifests.
+[`packagesClient.ts::buildDescriptor`](../utk_curio/frontend/urban-workflows/src/registry/packagesClient.ts) reads each installed manifest and constructs the corresponding `NodeDescriptor` as the canvas or a dashboard opens. The frontend `nodeRegistry` is populated entirely from these manifests.
 
 Built-in templates (in `curio.builtin@1/manifest.json`) currently cover:
 
@@ -1250,9 +1285,9 @@ The hook can return:
 
 Behaviors register against a single global registry, [`behaviorRegistry.ts::registerBehavior(name, hook)`](../utk_curio/frontend/urban-workflows/src/registry/behaviorRegistry.ts), and the manifest's `behavior` key looks them up by name. Two distribution channels:
 
-**1. Built-in (ships with Curio's main bundle).** [`builtinBehaviors.ts`](../utk_curio/frontend/urban-workflows/src/registry/builtinBehaviors.ts) calls `registerBehavior(...)` at import time for the hooks every install needs: `useCodeNodeBehavior`, `useVegaBehavior`, `useAutkGrammarBehavior`, `useDataPoolBehavior`, `useDataExportBehavior`, and so on. Its keys are the ones `curio.builtin@1`'s templates name, no more ([`builtinBehaviors.test.ts`](../utk_curio/frontend/urban-workflows/src/tests/registry/builtinBehaviors.test.ts) scans for it). The module ends with `sealCuriosBehaviors()`: the hooks registered by then are Curio's own, which `isCuriosBehavior(name)` tells from one a package's script registers, under the same name too. A package's template may name any of them, most often `code` beside a `source` starter ([Starter Routes](#starter-routes)); a package whose node needs a hook of its own ships it, as below.
+**1. Built-in (ships with Curio).** [`builtinBehaviors.ts`](../utk_curio/frontend/urban-workflows/src/registry/builtinBehaviors.ts) calls `registerBehavior(...)` at import time for the hooks every install needs: `useCodeNodeBehavior`, `useVegaBehavior`, `useAutkGrammarBehavior`, `useDataPoolBehavior`, `useDataExportBehavior`, and so on. Its keys are the ones `curio.builtin@1`'s templates name, no more ([`builtinBehaviors.test.ts`](../utk_curio/frontend/urban-workflows/src/tests/registry/builtinBehaviors.test.ts) scans for it). The module ends with `sealCuriosBehaviors()`: the hooks registered by then are Curio's own, which `isCuriosBehavior(name)` tells from one a package's script registers, under the same name too. A package's template may name any of them, most often `code` beside a `source` starter ([Starter Routes](#starter-routes)); a package whose node needs a hook of its own ships it, as below.
 
-**2. Per-package (dynamic, loaded at boot).** A package whose templates need custom UI can declare `"behaviorScript": "scripts/behaviors.js"` in its manifest and ship a pre-built JS bundle alongside the manifest. At boot, [`packagesClient.ts::loadPackageBehaviorScripts`](../utk_curio/frontend/urban-workflows/src/registry/packagesClient.ts) fetches each installed package's bundle with the user's Bearer token and injects the response body as an inline `<script>` *before* descriptors are built. The bundle's top-level side-effect calls `window.curio.registerBehavior(...)` for each hook it ships.
+**2. Per-package (dynamic).** A package whose templates need custom UI can declare `"behaviorScript": "scripts/behaviors.js"` in its manifest and ship a pre-built JS bundle alongside the manifest. As the canvas or a dashboard opens, [`packagesClient.ts::loadPackageBehaviorScripts`](../utk_curio/frontend/urban-workflows/src/registry/packagesClient.ts) fetches each installed package's bundle with the user's Bearer token and injects the response body as an inline `<script>` *before* descriptors are built. The bundle's top-level side-effect calls `window.curio.registerBehavior(...)` for each hook it ships.
 
 **Worked example: `python scripts/new_package.py me.my-node --with-ui`** writes a package with one custom behavior:
 
@@ -4776,7 +4811,9 @@ what to change, where the node is on the canvas.
 
 | File | Purpose |
 |---|---|
-| `src/index.tsx` | App entry point and provider nesting order |
+| `src/index.tsx` | App entry point: the routes, the provider nesting order and the global stylesheets |
+| `src/pages/pageParts.tsx` | Each page as a part of its own: when it loads, and what happens when it does not (see [What a page loads](#what-a-page-loads)) |
+| `src/providers/flow/flowContext.ts` | The flow context, for a component that only asks whether a dataflow is open |
 | `src/providers/FlowProvider.tsx` | Canonical workflow state (nodes, edges, outputs, interactions) |
 | `src/providers/flow/` | FlowProvider's sections as hooks (Run All, connections, graph edits, outputs, interactions, collaboration sync, dashboard pins, auto-install, the notebook view) and its types |
 | `src/utils/notebookLayout.ts`, `src/utils/dataflowOrder.ts` | The notebook view's geometry (cells, dots, lanes, edge paths), what each view lets a viewer change in the graph, and the cell order Export as notebook shares |
@@ -4788,10 +4825,13 @@ what to change, where the node is on the canvas.
 | `src/registry/builtinBehaviors.ts` | `registerBehavior()` calls for the built-in behavior hooks |
 | `src/registry/behaviorRegistry.ts` | `behavior` key → hook lookup (built-in + package-shipped) |
 | `src/registry/nodeRegistry.ts` | Singleton store of all `NodeDescriptor`s; subscribed by the palette + canvas |
-| `src/registry/packageRegistryBootstrap.ts` | Boot-time orchestration: load installed packages, inject behavior bundles, build descriptors |
+| `src/registry/nodeSystem.ts` | What the canvas's and the dashboard's parts start with: every kind of node, and the first load of the registry |
+| `src/registry/packageRegistryBootstrap.ts` | `refreshPackageRegistry`: load installed packages, inject behavior bundles, build descriptors. On a page that draws no node, read what their templates are called |
+| `src/registry/templateLabels.ts` | What a kind of node is called, on any page |
 | `src/registry/installingPackages.ts` | The packages Curio is installing by itself as a dataflow opens: a node of one says so, and the catalog drawer offers no install of it |
 | `src/registry/registryReadiness.ts` | Whether the registry has finished a load: a placeholder node waits on it, and the canvas's load fit waits on it while a node has no descriptor |
-| `src/registry/index.ts` | Exposes `window.curio.registerBehavior`, `window.curio.backendUrl`, `window.curio.getAuthToken`, `window.curio.requestHeaders` (the headers every request of the page sends: the sign-in, and the dataflow the page shows), `window.curio.fetchData` (the canvas's reader of an output) and `window.curio.storeOutput` (keeps rows a node made as an output, `/storeOutput`, and answers the reference to hand on) for package bundles |
+| `src/registry/pageGlobals.ts` | Exposes, on every page, `window.curio.backendUrl`, `window.curio.getAuthToken` and `window.curio.requestHeaders` (the headers every request of the page sends: the sign-in, and the dataflow the page shows) |
+| `src/registry/index.ts` | Exposes, where nodes are drawn, `window.curio.registerBehavior`, `window.curio.fetchData` (the canvas's reader of an output) and `window.curio.storeOutput` (keeps rows a node made as an output, `/storeOutput`, and answers the reference to hand on) for package bundles |
 | `src/registry/types.ts` | TypeScript interfaces for descriptors, adapters, behavior hooks |
 | `src/constants.ts` | `SupportedType` and `EdgeType` enums, and `NodeType`, the built-in template ids (node types live in package manifests) |
 | `src/adapters/node/` | Built-in behavior hook implementations (code, vega, autk family, …) |
@@ -4911,7 +4951,7 @@ what to change, where the node is on the canvas.
 | `cli/arguments.py` | Argument types (`base_path_arg`, `backend_url_arg`) and `get_command_prefix` |
 | `cli/environment.py` | `set_environment_variables` (arguments to environment variables) and the isolation decision |
 | `cli/frontend_build.py` | `NODE_MAJOR`, Node and node_modules checks, the frontend build and its stamp |
-| `cli/static_server.py` | `run_spa_static_server`, the static server for the built frontend, which serves a dashboard's page with its data, asked of the backend with the visitor's sign-in |
+| `cli/static_server.py` | `run_spa_static_server`, the static server for the built frontend, which serves a dashboard's page with its data, asked of the backend with the visitor's sign-in, and has browsers keep the files named after their content for a year |
 | `cli/dependencies.py` | pip and manifest dependency installs, the sandbox's Node.js packages, DuckDB extension seeding |
 | `cli/services.py` | `start_frontend`, `start_backend` (with the backend's number and a new boot id for each start), `spawn_backend`, `start_sandbox`, the database migration (whose app does none of the startup work), `_kill_port` |
 | `cli/backend_group.py` | `--backend-processes N`: the home process, then the others, then nginx with the config it writes at each start; any one's exit stops them all |
