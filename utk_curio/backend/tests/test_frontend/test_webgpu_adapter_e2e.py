@@ -29,7 +29,8 @@ for the switch, which comes a set time after that request, answers it null and
 lets frames come. A request made after the switch gets an adapter. Each test
 opens an empty dataflow, as the shipped scenario drops do, and asks with
 ``webgpu_adapter``. The last test checks that a browser with no adapter is
-still told it has none.
+still told it has none. The warning ``webgpu_adapter`` gives of a retry is
+read here, so each one in a run's warnings summary is a runner's slow start.
 
 Run::
 
@@ -39,11 +40,13 @@ Run::
 from __future__ import annotations
 
 import time
+import warnings
 from typing import TYPE_CHECKING
 
 import pytest
 
 from .utils import (
+    WebGpuAdapterRetried,
     require_owner_view,
     stub_login_and_enter_workflow,
     webgpu_adapter,
@@ -167,15 +170,19 @@ def _open_empty_dataflow(page, frontend_url: str, backend_url: str, *, username:
 
 def _ask_while_the_gpu_starts(page, *, switch_after_ms: int, has_adapter: bool):
     """Hold frames back, ask as a test does, and return the answer, the
-    requests the page saw and how long the check took."""
+    requests the page saw, how long the check took and the retries it warned
+    of."""
     page.evaluate(
         "(options) => window.__curioTestSlowGpuStart(options)",
         {"switchAfterMs": switch_after_ms, "hasAdapter": has_adapter},
     )
     started = time.monotonic()
-    answer = webgpu_adapter(page)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        answer = webgpu_adapter(page)
     took = time.monotonic() - started
-    return answer, page.evaluate("() => window.__curioTestGpu.log"), took
+    warned = [str(warning.message) for warning in caught if warning.category is WebGpuAdapterRetried]
+    return answer, page.evaluate("() => window.__curioTestGpu.log"), took, warned
 
 
 def _said(log: list[dict]) -> str:
@@ -206,7 +213,7 @@ def test_the_adapter_is_found_when_the_page_draws_its_first_frame_after_the_prob
         page, app_frontend.base_url, current_server, username=f"webgpu_adapter_{switch_after_ms}",
     )
 
-    answer, log, _took = _ask_while_the_gpu_starts(page, switch_after_ms=switch_after_ms, has_adapter=True)
+    answer, log, _took, warned = _ask_while_the_gpu_starts(page, switch_after_ms=switch_after_ms, has_adapter=True)
 
     _assert_asked_before_the_page_drew(log)
     assert answer, (
@@ -216,6 +223,7 @@ def test_the_adapter_is_found_when_the_page_draws_its_first_frame_after_the_prob
     assert "drew no frame" in str(answer), (
         f"the answer's record leaves out the probe that asked before the page drew: {answer}"
     )
+    assert warned == [str(answer)], f"the check warned of {warned or 'no retry'}, not once with its answer's record: {answer}"
 
 
 def test_a_browser_with_no_adapter_still_has_none_once_its_page_draws(
@@ -223,7 +231,7 @@ def test_a_browser_with_no_adapter_still_has_none_once_its_page_draws(
 ):
     _open_empty_dataflow(page, app_frontend.base_url, current_server, username="webgpu_adapter_none")
 
-    answer, log, took = _ask_while_the_gpu_starts(
+    answer, log, took, warned = _ask_while_the_gpu_starts(
         page, switch_after_ms=NULL_AFTER_THE_RETRIES_MS, has_adapter=False,
     )
 
@@ -233,3 +241,4 @@ def test_a_browser_with_no_adapter_still_has_none_once_its_page_draws(
         f"the check took {took:.1f} s to call a browser with no adapter missing, not under "
         f"{NO_ADAPTER_WITHIN_S} s: {answer} (requests: {_said(log)})"
     )
+    assert not warned, f"the check found no adapter, yet warned of a retry that found one: {warned}"

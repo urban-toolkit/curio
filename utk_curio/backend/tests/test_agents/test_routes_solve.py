@@ -1088,6 +1088,8 @@ class TestALandedPlan:
             json={}, headers=_auth(token),
         ).status_code == 422
 
+    @pytest.mark.filterwarnings(
+        "ignore:(?s)Exception in thread.*a socket the test refuses:pytest.PytestUnhandledThreadExceptionWarning")
     def test_run_node_raises_what_its_runs_thread_raised_past_every_except(
         self, client, user_and_token, tmp_curio, alice_project, monkeypatch,
     ):

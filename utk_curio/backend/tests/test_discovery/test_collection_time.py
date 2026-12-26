@@ -160,7 +160,7 @@ class TestTheSchema:
     """``docs/schemas/discovery-source.v1.json`` declares ``time`` as the
     validator reads it."""
 
-    @pytest.fixture(scope="class")
+    @pytest.fixture
     def forms(self):
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         return schema, schema["properties"]["resources"]["items"]["properties"]["time"]["oneOf"]
