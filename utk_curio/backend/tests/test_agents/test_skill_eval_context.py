@@ -14,7 +14,10 @@ tells a browser's is ``test_graph_context.py``'s.
 The composer is the canvas's, repeated in Python, so its cases here are the
 canvas's own (``src/tests/attach/agentRunContext.test.ts``), on the saved
 dataflow an evaluation's run holds in place of the live canvas, and every
-label it writes must be one the TypeScript writes.
+label it writes must be one the TypeScript writes. What it says a node received
+and made is held to the cases of ``nodeRuntimeSummary.cases.json``, which the
+canvas's own test runs too. A run of the visual set hands it each node's state
+as its tab holds it, and what the person selected.
 
 New names are read inside each test, so this module imports on a checkout
 without them and each test fails on its own.
@@ -53,10 +56,10 @@ ON_N2 = {"kind": "node", "targetId": "n2-unsaved"}
 CANVAS = {"kind": "canvas"}
 
 
-def _compose(reads, target, spec=SPEC):
+def _compose(reads, target, spec=SPEC, **more):
     from utk_curio.backend.app.agents.evaluation import run_context
 
-    return run_context.compose(reads, target, spec, name=NAME, goal=GOAL)
+    return run_context.compose(reads, target, spec, name=NAME, goal=GOAL, **more)
 
 
 # --- The canvas's cases -------------------------------------------------------------
@@ -195,6 +198,39 @@ def test_a_node_joined_to_another_only_by_an_interaction_edge_still_has_no_upstr
         {"type": "Interaction", "id": "i1", "source": "n1", "target": "n2-unsaved", "sourceHandle": "in/out",
          "targetHandle": "in/out"}]}}
     assert _input_of(joined, "targetContext") == "no upstream input"
+
+
+def test_a_node_that_ran_says_what_it_received_and_what_it_made_through_both_node_reads():
+    made = {"dataType": "dataframe", "path": "art-1"}
+    live = {"n1": {"output": {"code": "success"}, "stored": made},
+            "n2-unsaved": {"input": made, "output": {"code": "success"}, "stored": made}}
+    for read in ("targetContext", "nodeContext"):
+        snapshot = json.loads(_compose([read], ON_N2, WIRED, live=live).removeprefix("Target node: "))
+        assert snapshot["current_input"] == "dataframe from artifact art-1", read
+        assert snapshot["current_output"] == "success: dataframe artifact art-1", read
+
+
+def test_an_agent_that_reads_the_person_s_selections_is_told_them_on_one_line():
+    selected = [{"node": "n1", "field": "hour", "rows": 2, "keys": [8, "nine"]}]
+    assert _compose(["externalSelection"], CANVAS, selected=selected) == (
+        'Selections in the user\'s views: [{"node":"n1","field":"hour","rows":2,"keys":[8,"nine"]}]')
+    assert _compose(["externalSelection"], CANVAS) is None
+
+
+def test_a_node_s_run_is_said_in_the_canvas_s_words():
+    """Every case ``nodeRuntimeSummary.test.ts`` runs, through the twin."""
+    from utk_curio.backend.app.agents.evaluation import run_context
+
+    cases = json.loads((CANVAS_COMPOSER.parents[2] / "utils" / "nodeRuntimeSummary.cases.json").read_text(
+        encoding="utf-8"))
+    said = {
+        "input": lambda case: run_context.summarize_input(case["data"], case.get("feeders") or []),
+        "output": lambda case: run_context.summarize_output(case["data"], case.get("storeOutput")),
+    }
+    assert min(len(cases[kind]) for kind in said) >= 10, "the shared cases are not read"
+    wrong = {case["about"]: (say(case), case["says"]) for kind, say in said.items() for case in cases[kind]
+             if say(case) != case["says"]}
+    assert not wrong, wrong
 
 
 def test_the_dataset_finder_gets_at_least_the_mission_on_a_canvas():

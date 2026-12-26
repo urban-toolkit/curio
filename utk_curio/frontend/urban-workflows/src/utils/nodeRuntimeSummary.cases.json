@@ -1,0 +1,281 @@
+{
+  "input": [
+    {
+      "about": "an artifact, by its type and id",
+      "data": {
+        "input": {
+          "dataType": "geodataframe",
+          "path": "art-77"
+        }
+      },
+      "says": "geodataframe from artifact art-77"
+    },
+    {
+      "about": "a dataset's id before its path",
+      "data": {
+        "input": {
+          "dataType": "dataframe",
+          "dataset": "ds-1",
+          "path": "art-1"
+        }
+      },
+      "says": "dataframe from artifact ds-1"
+    },
+    {
+      "about": "several inputs, slot by slot",
+      "data": {
+        "input": [
+          {
+            "dataType": "dataframe",
+            "path": "art-1"
+          },
+          null,
+          {
+            "path": "art-2"
+          }
+        ]
+      },
+      "says": "MULTIPLE (3 slots): [0] dataframe from artifact art-1; [1] empty; [2] unknown type from artifact art-2"
+    },
+    {
+      "about": "a bundle of outputs",
+      "data": {
+        "input": {
+          "dataType": "outputs"
+        },
+        "in": "DEFAULT"
+      },
+      "says": "outputs (declared: DEFAULT)"
+    },
+    {
+      "about": "a text",
+      "data": {
+        "input": "three words here"
+      },
+      "says": "string (16 chars)"
+    },
+    {
+      "about": "a number",
+      "data": {
+        "input": 0
+      },
+      "says": "number"
+    },
+    {
+      "about": "a truth value",
+      "data": {
+        "input": false
+      },
+      "says": "boolean"
+    },
+    {
+      "about": "a long id, cut",
+      "data": {
+        "input": {
+          "dataType": "dataframe",
+          "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "says": "dataframe from artifact aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"
+    },
+    {
+      "about": "nothing wired in",
+      "data": {
+        "in": "DATAFRAME"
+      },
+      "says": "no upstream input (declared: DATAFRAME)"
+    },
+    {
+      "about": "each node wired in, by whether it ran",
+      "data": {
+        "in": "DEFAULT"
+      },
+      "feeders": [
+        {
+          "id": "a",
+          "type": "CODE",
+          "data": {
+            "output": {
+              "code": "success",
+              "dataType": "dataframe"
+            }
+          }
+        },
+        {
+          "id": "b",
+          "type": "CODE",
+          "data": {
+            "output": {
+              "code": "error",
+              "content": "KeyError: 'tract_id'"
+            }
+          }
+        },
+        {
+          "id": "c",
+          "type": "CODE",
+          "data": {
+            "output": {
+              "code": "exec"
+            }
+          }
+        },
+        {
+          "id": "d",
+          "type": "CODE",
+          "data": {},
+          "storeOutput": {
+            "dataType": "dataframe",
+            "path": "art-d"
+          }
+        },
+        {
+          "id": "e",
+          "type": "",
+          "data": {}
+        }
+      ],
+      "says": "waiting for input (declared: DEFAULT): wired from node a (CODE), which ran; node b (CODE), which failed; node c (CODE), which is running; node d (CODE), which ran; node e, which has not run"
+    },
+    {
+      "about": "beside what arrived, the nodes whose widgets set it",
+      "data": {
+        "input": {
+          "dataType": "dict",
+          "path": "art-2"
+        }
+      },
+      "feeders": [
+        {
+          "id": "loader",
+          "type": "CODE",
+          "data": {
+            "output": {
+              "code": "success"
+            }
+          }
+        },
+        {
+          "id": "mult",
+          "type": "CODE",
+          "widgets": [
+            "factor",
+            "unit"
+          ],
+          "data": {
+            "output": {
+              "code": "success"
+            }
+          }
+        }
+      ],
+      "says": "dict from artifact art-2: wired from node mult (CODE; widgets factor, unit), which ran"
+    }
+  ],
+  "output": [
+    {
+      "about": "a run here, by its type and artifact",
+      "data": {
+        "output": {
+          "code": "success",
+          "dataType": "dataframe"
+        },
+        "out": "DEFAULT"
+      },
+      "storeOutput": {
+        "dataType": "dataframe",
+        "path": "art-9"
+      },
+      "says": "success: dataframe artifact art-9 (declared: DEFAULT)"
+    },
+    {
+      "about": "a chart's, by what it was given",
+      "data": {
+        "output": {
+          "code": "success",
+          "content": "",
+          "outputType": ""
+        }
+      },
+      "storeOutput": {
+        "dataType": "geodataframe",
+        "path": "art-9"
+      },
+      "says": "success: geodataframe artifact art-9"
+    },
+    {
+      "about": "a run that names an output type",
+      "data": {
+        "output": {
+          "code": "success",
+          "outputType": "raster"
+        }
+      },
+      "says": "success: raster"
+    },
+    {
+      "about": "a run of no known type",
+      "data": {
+        "output": {
+          "code": "success"
+        }
+      },
+      "says": "success: unknown type"
+    },
+    {
+      "about": "a restored result",
+      "data": {},
+      "storeOutput": {
+        "dataType": "geodataframe",
+        "dataset": "ds-1"
+      },
+      "says": "success (restored): geodataframe artifact ds-1"
+    },
+    {
+      "about": "an error, in its own words",
+      "data": {
+        "output": {
+          "code": "error",
+          "content": "KeyError: 'tract_id'"
+        }
+      },
+      "says": "error: KeyError: 'tract_id'"
+    },
+    {
+      "about": "a long error, cut",
+      "data": {
+        "output": {
+          "code": "error",
+          "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "says": "error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    {
+      "about": "an error that says nothing",
+      "data": {
+        "output": {
+          "code": "error"
+        },
+        "out": "DATAFRAME"
+      },
+      "says": "error: unknown error (declared: DATAFRAME)"
+    },
+    {
+      "about": "a node that runs",
+      "data": {
+        "output": {
+          "code": "exec"
+        }
+      },
+      "says": "running"
+    },
+    {
+      "about": "a node that never ran",
+      "data": {
+        "out": "GEODATAFRAME"
+      },
+      "says": "never-executed (declared: GEODATAFRAME)"
+    }
+  ]
+}
