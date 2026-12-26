@@ -104,7 +104,7 @@ def test_a_run_without_the_secrets_says_how_to_measure_a_fork_s_change(tmp_path,
     monkeypatch.delenv(node.ENV_API_KEY, raising=False)
     code, _ = _run(tmp_path, _scope(tmp_path, {"measure": "smoke", "measures": {"nodes": {}}}))
     assert code == 1
-    assert "dispatch the Full stack build on it with skill_evals" in capsys.readouterr().err
+    assert "start the Skill evaluations workflow by hand on it" in capsys.readouterr().err
 
 
 def test_a_scope_that_could_not_be_read_fails_the_node(tmp_path, monkeypatch, capsys):

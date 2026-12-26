@@ -294,9 +294,8 @@ def cmd_run(args) -> int:
         return _ended(out, runs, problems, ", with no model asked")
     base_url, api_key = os.environ.get(ENV_BASE_URL, "").strip(), os.environ.get(ENV_API_KEY, "").strip()
     if not base_url or not api_key:
-        print(f"FAILED: {ENV_BASE_URL} and {ENV_API_KEY} are not set. A pull request from a fork, or one "
-              "Dependabot opens, gets no secrets: push the branch to this repository and dispatch the Full stack "
-              "build on it with skill_evals.", file=sys.stderr)
+        print(f"FAILED: {ENV_BASE_URL} and {ENV_API_KEY} are not set. A fork's branch gets no secrets: push it to "
+              "this repository and start the Skill evaluations workflow by hand on it.", file=sys.stderr)
         return 1
     try:
         models = models_from(os.environ.get(ENV_MODELS, ""))
