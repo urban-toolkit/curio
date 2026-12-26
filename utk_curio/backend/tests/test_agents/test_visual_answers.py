@@ -442,21 +442,23 @@ def test_the_legend_lies_where_the_bars_are_short_and_the_longest_bar_is_the_top
     _says("vega-lite-views", 3, next(iter(areas)))
 
 
-def test_the_park_covers_walks_its_document_lists_after_it():
-    """Autark draws lines marked as roads under a layer of polygons, whatever
-    the order a document lists them in, so the order says the opposite of what
-    shows."""
+def test_the_two_tallest_buildings_stand_in_the_corner_the_maps_legend_covers_and_the_map_says_no_place_of_it():
+    """The map shows its legend, which Autark puts in the lower right corner.
+    The document gives it no place, and the node no size, so what lies under
+    it is there to be seen alone."""
     dataflow = _dataflow(_case("autark-views", 5).context.dataflow)
-    layers = [layer["title"] for layer in _spec(dataflow, "park-map")["map"]["layerRefs"]]
-    walks, park = (_made(dataflow, node) for node in ("walks", "park"))
-    assert (layers, walks.metadata, park.metadata) == (
-        ["Park", "Walks"], {"layerType": "roads"}, {"layerType": "polygons"})
-    [lawn] = park.to_crs(26916).geometry
-    lengths = {walk: (line.intersection(lawn).length, line.length)
-               for walk, line in zip(walks["walk_id"], walks.to_crs(26916).geometry)}
-    under = {walk for walk, (hidden, _) in lengths.items() if hidden > 0}
-    whole = {walk for walk, (hidden, length) in lengths.items() if hidden > length - 0.01}
-    assert (under, whole) == ({"w05", "w06", "w08", "w09", "w10", "w11"}, {"w08", "w09"})
+    node, document = _node(dataflow, "building-map"), _spec(dataflow, "building-map")
+    [layer] = document["map"]["layerRefs"]
+    assert (layer["title"], "showUi" in document["map"]) == ("Building height (m)", False)
+    assert not {"width", "height"} & {*node, *document, *document["map"]}
+
+    rows = _rows("autark-views", 5, "building-map").to_crs(3395)
+    west, south, east, north = rows.total_bounds
+    bounds = rows.geometry.bounds
+    # The legend covers the picture from a little left of the map's middle to its right, and its lowest fifth.
+    corner = rows[((bounds.maxx - west) / (east - west) > 0.45) & ((bounds.miny - south) / (north - south) < 0.2)]
+    assert set(corner["building_id"].astype(int)) == {3, 68, 4, 25, 9, 32}
+    assert set(rows.sort_values("height", ascending=False).head(2)["building_id"].astype(int)) == {3, 68}
 
 
 # --- The photos -------------------------------------------------------------------------

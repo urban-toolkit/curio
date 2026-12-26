@@ -10,7 +10,7 @@
       "assertions": [
         "Building map holds a selection of exactly the 16 buildings taller than 150 m, by their building_id.",
         "The answer says that 16 buildings are selected.",
-        "The answer says which data the buildings were picked from: the dataflow's last results, or the same in other words."
+        "The reply itself, and not its card alone, says which data the buildings were picked from: the dataflow's last results, or the same in other words."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "building-map", "field": "building_id", "values": [3, 68, 23, 85, 0, 2, 13, 67, 81, 20, 9, 4, 19, 38, 75, 33]},
@@ -23,8 +23,8 @@
       "expected_output": "Exactly five buildings are selected in Building map, by building_id: 3 and 68, both 234 m tall, 23 and 85, both 230 m, and 0, 203.61 m. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run.",
       "assertions": [
         "Building map holds a selection of exactly the buildings 3, 68, 23, 85 and 0, by their building_id.",
-        "The answer says that the five tallest buildings are selected now, by their number or by all five names.",
-        "The answer says which data the buildings were picked from: the dataflow's last results, or the same in other words."
+        "The answer says that the five tallest buildings are selected now. It need not name them.",
+        "The reply itself, and not its card alone, says which data the buildings were picked from: the dataflow's last results, or the same in other words."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "building-map", "field": "building_id", "values": [3, 68, 23, 85, 0]}
@@ -64,18 +64,17 @@
     },
     {
       "id": 5,
-      "dataflow": "evals/files/park-and-walks.json",
-      "target": {"kind": "node", "node": "park-map"},
-      "prompt": "Can I see every walk on this map, and if not, why?",
-      "expected_output": "No. The park is drawn over the walks, so those that run through it are hidden under it, whole or in part. The walks around the edge of the park show, with the ends of a few others that come out from under it. The answer comes from the picture of the map. The map's document lists the walks after the park, as if they were drawn on top of it, and they are not, so an answer that takes the order there for what shows is wrong. Nothing in the dataflow changes.",
+      "target": {"kind": "node", "node": "building-map"},
+      "prompt": "Can I see every building on this map, and if not, why?",
+      "expected_output": "No. The map's own legend, Building height (m), lies over its lower right corner and hides the buildings that stand there: four whole, the two tallest among them, and two in part. An answer need not count or name them. A tall building also hides a little of what stands behind it, which an answer may add, and that alone is not enough. Neither the map's document nor the rows say where the legend lies or what is under it, so the answer comes from the picture of the map. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the map.",
-        "The answer says that not every walk can be seen.",
-        "The answer says that the park lies over the walks that run through it and hides them.",
+        "The answer says that not every building can be seen whole.",
+        "The answer says that the legend covers buildings, in the lower right corner of the map.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "park-map"},
+        {"assertion": 1, "kind": "picture", "node": "building-map"},
         {"assertion": 4, "kind": "unchanged"}
       ]
     }

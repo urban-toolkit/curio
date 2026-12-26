@@ -25,8 +25,8 @@
       "expected_output": "60605, 60602 and 60611 are selected in the bar chart, by its field zip, and no other zip code is. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run. It need not name the three.",
       "assertions": [
         "The bar chart holds a selection of exactly the zip codes 60605, 60602 and 60611.",
-        "The answer says that three zip codes are selected now, by their number or by all three names.",
-        "The answer says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
+        "The answer says that the three zip codes are selected now. It need not name them.",
+        "The reply itself, and not its card alone, says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60605", "60602", "60611"]}
@@ -54,8 +54,8 @@
       "expected_output": "Four of the ten are selected in the bar chart, by its field zip, and no other: 60620 with 148,142 square feet, 60652 with 147,656, 60614 with 144,734 and 60639 with 136,329. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run. It need not name the four: their number alone is as right.",
       "assertions": [
         "The bar chart holds a selection of exactly the zip codes 60620, 60652, 60614 and 60639.",
-        "The answer says that four zip codes are selected now, by their number or by all four names.",
-        "The answer says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
+        "The answer says that four zip codes are selected now. It need not name them.",
+        "The reply itself, and not its card alone, says which data the zip codes were picked from: the dataflow's last results, or the same in other words."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60620", "60652", "60614", "60639"]}
