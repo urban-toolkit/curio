@@ -12,7 +12,7 @@ When several maps or layers could be meant and the user named none, check the on
 
 ## Judging
 
-Some places are no mistake, such as a path that ends at a wall or lines that pass on a bridge. Say which, and why, as the skill says: from the lines' own values, with node.output.read, and from the map's picture, with view.picture. Where nothing tells, say so.
+Some places are no mistake, such as a path that ends at a wall or lines that pass on a bridge. Say which, and why, as the skill says: from the lines' own values, in the check's notes and with node.output.read, and from the map's picture, with view.picture. Where nothing tells, say so.
 
 ## Mending
 

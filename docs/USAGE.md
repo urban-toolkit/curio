@@ -926,6 +926,8 @@ the other.
   bridge and the street below it, and its reply says how many. The columns
   `bridge` and `tunnel` tell it, and so do OpenStreetMap's `layer` and `level` on
   lines with an `osm_id`.
+- It reads what the lines of a place say in words, such as a `note` that one is a
+  footbridge over the other, and leaves a place they explain.
 - Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse
   or run close together: "Check it again with 5 metres". Below 3 m, a line drawn
   twice runs within half the distance you ask for.

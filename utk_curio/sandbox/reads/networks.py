@@ -8,7 +8,8 @@ Editor feeds. The four asks:
 
 - ``check`` (:func:`check`): the places where the lines of one layer do not
   join (``util/network_check.py``), each line named by its id in the layer's
-  key column. The tool ``network.check`` asks it.
+  key column, with what the line's own values say in words, such as a note.
+  The tool ``network.check`` asks it.
 - ``problems`` (:func:`in_problems`): the lines in the problems of some kinds,
   or of all, as such a check finds them, by the values the map selects them by.
   ``view.select`` asks it.
@@ -49,6 +50,14 @@ MOST_PROBLEMS = 100
 MOST_CHARS = 28_000
 #: The most characters the lines of one problem take, beside their count.
 MOST_LINES_CHARS = 4_000
+#: The columns whose every value is a note, in any case; the most values a note
+#: of one line holds, each of so many characters at most; and of how many of a
+#: problem's ``lines`` a check gives the notes.
+NOTE_COLUMNS = frozenset({
+    "note", "notes", "comment", "comments", "description", "remark", "remarks", "fixme"})
+MOST_NOTES = 3
+MOST_NOTE_CHARS = 120
+LINES_NOTED = 5
 #: The most characters an id holds, as an agent's selection keeps one
 #: (``shared_selections.MAX_VALUE_CHARS``).
 MAX_ID_CHARS = 256
@@ -574,6 +583,38 @@ class _Lines(NamedTuple):
         return {"lines": lines, "linesInProblems": found["lines"],
                 "counts": {each: counts[each] for each in network_check.KINDS}, "openEnds": found["openEnds"]}
 
+    def notes(self, line) -> dict:
+        """What the line at the place *line* of the network says of itself in
+        words, by column: each text of :data:`NOTE_COLUMNS`, then each other
+        one that holds white space, the first :data:`MOST_NOTES` of them all
+        (:func:`_noted`), its key and blank ones left out."""
+        import numpy as np
+
+        row = self.table.iloc[int(np.flatnonzero(self.kept)[line])].tolist()
+        texts = [(name, value.strip()) for name, value in zip(map(str, self.table.columns), row)
+                 if isinstance(value, str) and name != self.key]
+        told: dict = {}
+        for name, text in sorted(texts, key=lambda each: each[0].casefold() not in NOTE_COLUMNS):
+            if len(told) < MOST_NOTES and (name.casefold() in NOTE_COLUMNS or re.search(r"\s", text)):
+                note = _noted(text)
+                if note:
+                    told.setdefault(name, note)
+        return told
+
+
+def _noted(text) -> str:
+    """*text* as a note holds it, at most :data:`MOST_NOTE_CHARS` characters.
+    The backend takes the asker's saved keys out of it only after this, so a
+    longer one is cut where white space stands, which cuts no key in two, and a
+    space ends its last word, which the mark of the cut would not. Empty for
+    one with no white space so far in."""
+    from utk_curio.common import redaction
+
+    if len(text) <= MOST_NOTE_CHARS:
+        return text
+    cut = redaction.cut_at_space(text, MOST_NOTE_CHARS - 2)
+    return cut and f"{cut} …"
+
 
 def _lines_in(table) -> tuple:
     """``(kept, shapes)``: which rows of *table* are lines with a length, and
@@ -655,9 +696,11 @@ def check(layers: MapLayers, ask) -> dict:
     ``kind`` and ``from`` ask; ``endsOnLines`` is how many ends lie on the lines
     ``counts`` has under ``touch``, where several may end on one, and
     ``partsAtEdge`` how many of those it has under ``part`` reach the edge of
-    the data. ``card`` holds what the chat's card says beside them: how near
-    two lines run that are one drawn twice (``beside``, in metres) and how many
-    lines each of the first :data:`PARTS_TOLD` parts cut off from the rest has
+    the data. A problem has ``notes`` when its lines say something in words
+    (:func:`_notes_of`), which the size of the answer counts (:func:`_page`).
+    ``card`` holds what the chat's card says beside them: how near two lines
+    run that are one drawn twice (``beside``, in metres) and how many lines
+    each of the first :data:`PARTS_TOLD` parts cut off from the rest has
     (``parts``); ``workspace``, the layer's when it is of one, finds it in the
     map's document. ``aside``, only where the levels of the lines leave
     something out, is how much (``network_check.problems``), with the ``tags``
@@ -672,7 +715,7 @@ def check(layers: MapLayers, ask) -> dict:
     lines, network = _network(layers, ask)
     found = lines.found(network)
     problems = found["problems"]
-    listed, further = _page(problems, lines.ids, kind, first)
+    listed, further = _page(problems, lines, kind, first)
     return {
         **lines.named(), "key": lines.key, "selects": lines.selects,
         "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
@@ -687,7 +730,7 @@ def check(layers: MapLayers, ask) -> dict:
     }
 
 
-def _page(problems, ids, kind, first):
+def _page(problems, lines: _Lines, kind, first):
     """``(listed, next)``: the problems an answer lists, those of *kind*, or of
     every kind, from the number *first*, and the number the next answer goes
     on from, None after the last."""
@@ -695,7 +738,7 @@ def _page(problems, ids, kind, first):
     for number, problem in enumerate(problems, start=1):
         if number < first or (kind is not None and problem["kind"] != kind):
             continue
-        told = _told(number, problem, ids)
+        told = _told(number, problem, lines)
         size = len(json.dumps(told, ensure_ascii=False)) + 2
         if listed and (len(listed) == MOST_PROBLEMS or chars + size > MOST_CHARS):
             return listed, number
@@ -733,9 +776,11 @@ def _metres(value) -> float:
     return max(0.1, round(value, 1))
 
 
-def _told(number, problem, ids) -> dict:
-    """*problem* as an answer lists it, its lines by their *ids*."""
-    kind = problem["kind"]
+def _told(number, problem, lines: _Lines) -> dict:
+    """*problem* as an answer lists it, those of the network's *lines* it names
+    by their ids, with their ``notes`` (:func:`_notes_of`) when they have
+    any."""
+    kind, ids = problem["kind"], lines.ids
     told = {"n": number, "kind": kind, "line": ids[problem["line"]]}
     if "lines" in problem:
         named, chars = [], 0
@@ -755,7 +800,22 @@ def _told(number, problem, ids) -> dict:
         elif kind == "duplicate":
             told["metres"] = round(problem["metres"], 1)
     told["at"] = problem["at"]
-    return told
+    notes = _notes_of(problem, lines)
+    return {**told, "notes": notes} if notes else told
+
+
+def _notes_of(problem, lines: _Lines) -> dict:
+    """What the network's *lines* that *problem* names say in words
+    (:meth:`_Lines.notes`), by line id, as JSON writes one as a key: its
+    ``line``, its ``to`` and the first :data:`LINES_NOTED` of its ``lines``. Of
+    two that share an id, the first one's in each column."""
+    named = problem["line"], problem.get("to", problem["line"]), *problem.get("lines", [])[:LINES_NOTED]
+    notes: dict = {}
+    for line in dict.fromkeys(named):
+        said = lines.notes(line)
+        if said:
+            notes[str(lines.ids[line])] = {**said, **notes.get(str(lines.ids[line]), {})}
+    return notes
 
 
 # ── mending the network ──────────────────────────────────────────────────────

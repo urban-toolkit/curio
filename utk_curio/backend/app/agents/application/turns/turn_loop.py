@@ -525,11 +525,14 @@ class AttachmentTurn:
                 req = outcome  # a RECOVERED request (#245) takes the shared path below
             if result["visible"].strip():
                 self.folded.append(result["visible"])
-            # The turn runs it: a copy of it the words keep is no call that
-            # did not run (:meth:`settle_ok`).
+            # The turn runs it: a copy of it the words keep, as the model wrote
+            # both, is no call that did not run (:meth:`settle_ok`).
             self.ran_calls.append(req)
-            # The call as the model wrote it, as _made_again keys it, before a
-            # check or a mint reads, and may change, what it gives.
+            # What runs, and what is kept, shown and counted of it, names a
+            # node its model wrote marks around by its id alone.
+            req = agents_tool_rounds._with_plain_ids(self.user_key, self.project_id, req)
+            # The call as it runs, as _made_again keys it, before a check or a
+            # mint reads, and may change, what it gives.
             key = agents_tool_rounds._request_key(req)
             landed, minted = len(self.landed), len(self.minted)
             if req["type"] == "delegateRequest":
@@ -605,10 +608,9 @@ class AttachmentTurn:
         to the turn any part but its own ``delegation`` entry (a package
         draft's proposal, an install's, a card of dataset candidates). One
         that succeeded with neither is a check, whose result is its text
-        alone (:attr:`checks`). *key* is its key as the model wrote it, taken
-        before the round ran (``tool_rounds._request_key``); *landed* and
-        *minted* are the counts of the turn's changes and of its parts before
-        the round."""
+        alone (:attr:`checks`). *key* is its key, taken before the round ran
+        (``tool_rounds._request_key``); *landed* and *minted* are the counts
+        of the turn's changes and of its parts before the round."""
         if req.get("type") == "delegateRequest":
             work = len(self.landed) > landed or any(
                 isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])

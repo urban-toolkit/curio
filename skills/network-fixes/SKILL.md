@@ -51,7 +51,7 @@ A later message no longer holds the answer, and the lines may have changed: chec
 
 A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel and never meet: the check sets aside what OpenStreetMap's columns layer, level, bridge and tunnel tell, and you judge lines with other columns, or none. A part that reaches the edge of the data may go on outside it. Two sidewalks can run a narrow alley apart. Tell these by:
 
-- the lines' own values, such as a note: node.output.read finds the rows by their ids. It reads the last run, so nothing drawn or changed since;
+- the lines' own values: a problem's notes in the check's answer hold those written in words, such as a note, and node.output.read finds the others, in the rows of the lines' ids. It reads the last run, so nothing drawn or changed since;
 - the map, with view.picture, when it draws a photo or the buildings under the lines. The picture is of the user's open tab, so judge no place outside it, or too small in it;
 - what the user says of the place.
 

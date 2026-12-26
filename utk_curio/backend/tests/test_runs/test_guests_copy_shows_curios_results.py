@@ -388,8 +388,8 @@ def test_an_agents_try_on_a_guests_copy_reads_curios_results_and_the_guests(
 ):
     """It tries mix with Period set to Month: draw runs again on what load
     made, Curio's result, or its saved output once that result is gone, then
-    on what the guest's load made. The answer holds mix's first three rows:
-    the two that came through draw, then the first of load's own."""
+    on what the guest's load made. The answer holds mix's four rows: the two
+    that came through draw, then load's own."""
     from utk_curio.backend.app.agents.application import dataflow_tries
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.runs import kept
@@ -418,10 +418,10 @@ def test_an_agents_try_on_a_guests_copy_reads_curios_results_and_the_guests(
         assert (draw["nodeId"], mix["nodeId"]) == ("draw", "mix"), text
         return [row["n"] for row in mix["output"]["sampleRows"]]
 
-    assert tried() == [*ORIGINALS, ORIGINALS[0]]
+    assert tried() == [*ORIGINALS, *ORIGINALS]
     guest_writes(VISITOR_A, project_id, load=theirs)
     _play(client, VISITOR_A, project_id, "load", content=theirs)
-    assert tried() == [7, 8, 7]
+    assert tried() == [7, 8, 7, 8]
 
 
 def test_a_guest_adds_a_result_of_curios_to_their_dataflow_as_a_dataset(client, curios, every_kind):  # noqa: F811

@@ -12,11 +12,13 @@ before any run. The map and its Map Editor name the same lines.
 The answer opens with what the check has to tell alice, its numbers among it,
 in words she reads (:func:`test_the_summary_says_in_words_what_there_is_to_tell`):
 a model adds up nothing and quotes no key. It names lines, their column and
-their places for the calls that follow, and the card everyone in the dataflow
-sees holds the counts alone: no other value of the data is in either, nor a
-saved key of the asker's. The turns after read the card as one
-line. A call the model can fix is refused saying what to give, and anything
-else that leaves no lines to check says why; neither leaves a card.
+their places for the calls that follow, and tells what the lines of a place
+say in words, such as a note that one passes over the other on a footbridge.
+The card everyone in the dataflow sees holds the counts alone. No other value
+of the data is in either, nor a saved key of the asker's. The turns after read
+the card as one line. A call the model can fix is refused saying what to give,
+and anything else that leaves no lines to check says why; neither leaves a
+card.
 
 The sandbox is a fake, as in ``test_view_select.py``, but for its answer to a
 check, which the sandbox's own read makes (``_map_networks.answered``) on a
@@ -53,8 +55,10 @@ WALKS = {"map": {"layerRefs": [{"dataRef": CHIP, "title": "Sidewalks", "selectFi
 PARKS = {"data": [{"name": "parks"}], "map": {"layerRefs": [{"dataRef": "parks"}]}}
 #: Four sidewalks, each by its corners in metres: ``s1`` ends 1.8 m short of ``s2``.
 STREETS = [[(0, 0), (100, 0), (200, 0)], [(100, 0), (100, 98.2)], [(0, 100), (200, 100)], [(200, 0), (200, 100)]]
-#: What no answer and no card may hold: a value of a column that names no line.
+#: What each sidewalk's note says, which no card may hold.
 NOTE = "seen by alice alone"
+#: A value of a column that says nothing in words, which no answer may hold either.
+OWNER = "streets-and-sanitation"
 #: One problem, of the end of ``s1``.
 ONE_END = {"end": 1, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0}
 
@@ -229,6 +233,21 @@ def _played(client, flow, table=None, who="alice", node="walks") -> str:
     return name
 
 
+def _park_walks(client, flow):
+    """alice's dataflow is the one of the skill's evaluations from now on, its
+    node Walks one the fake plays. The table that node's own code makes."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    [evals] = [found for found in skill_evals.shipped_evals() if found.name == "network-fixes"]
+    spec = json.loads(evals.context.dataflow.read_text(encoding="utf-8"))["dataflow"]
+    [walks] = [node for node in spec["nodes"] if node["id"] == "walks"]
+    space: dict = {}
+    exec("def made():\n" + textwrap.indent(walks["content"], "    "), space)
+    walks.update(type=CODE, content=_content("walks"))
+    flow.pid = _dataflow(client, flow.tokens["alice"], spec["nodes"], spec["edges"])
+    return space["made"]()
+
+
 # ── the answer ───────────────────────────────────────────────────────────────
 
 def test_the_owners_map_is_checked_on_the_last_result_with_its_map_editors_edits(app, client, flow):
@@ -360,7 +379,8 @@ def test_an_edit_counts_before_any_run(app, client, flow):
     assert card["counts"] == {**ONE_END, "end": 0, "touch": 1}
     [place] = answer["problems"]
     assert {name: value for name, value in place.items() if name != "at"} == {
-        "n": 1, "kind": "touch", "to": "s2", "lines": ["s1"], "count": 1}
+        "n": 1, "kind": "touch", "to": "s2", "lines": ["s1"], "count": 1,
+        "notes": {"s2": {"note": NOTE}, "s1": {"note": NOTE}}}
     assert answer["summary"] == (
         "At a tolerance of 3 m, the check found 1 problem in 2 of the 4 lines (ends on a line with no corner there: 1). "
         "Checked on the dataflow's last results, with the edits switched on in Mend the walks (2). A run skips 1 of those "
@@ -384,19 +404,60 @@ def test_a_layer_is_checked_beside_a_new_one_that_no_run_made_yet(app, client, f
         assert (card["lines"], card["counts"]) == (4, ONE_END)
 
 
-def test_the_answer_and_the_card_hold_no_value_of_the_data_but_the_lines_ids(app, client, flow):
+def test_the_answer_and_the_card_hold_no_value_of_the_data_but_the_lines_ids_and_notes(app, client, flow):
     """Everyone in the dataflow reads the card, and the agent's words after
-    the answer: what the sidewalks' other columns hold is in neither."""
-    _played(client, flow, _walks([*STREETS, [(500, 500), (560, 500)]]))
+    the answer: what the sidewalks' other columns hold is in neither, and
+    their notes, which the agent judges a place by, are in the answer alone."""
+    lines = [*STREETS, [(500, 50), (560, 50)]]
+    _played(client, flow, _walks(lines, owner=[OWNER] * len(lines)))
 
     status, text, cards = _check(app, flow, {"nodeId": "map"})
 
     assert status == "ok", text
-    assert [problem["kind"] for problem in json.loads(text)["problems"]] == ["end", "part"]
+    assert [(problem["kind"], problem.get("notes")) for problem in json.loads(text)["problems"]] == [
+        (kind, {line: {"note": NOTE} for line in named}) for kind, named in (("end", ("s1", "s2")), ("part", ("s4", "s3")))]
     [card] = cards
     assert card["parts"] == [1]
-    assert NOTE not in text and "note" not in text
+    assert not any(word in text + json.dumps(cards) for word in (OWNER, "owner"))
     assert NOTE not in json.dumps(cards) and not any(f"s{n}" in json.dumps(cards) for n in range(5))
+
+
+def test_a_place_the_lines_own_notes_explain_is_told_with_those_notes(app, client, flow):
+    """In the walks of the skill's evaluations one passes over another on a
+    footbridge and one ends at the school's wall, and only their notes say so."""
+    _played(client, flow, _park_walks(client, flow))
+
+    problems = _answer(app, flow, {"nodeId": "walks-map"})["problems"]
+
+    assert len(problems) == 7
+    assert [(problem["kind"], problem["line"], problem["to"], problem["notes"]) for problem in problems if "notes" in problem] == [
+        ("end", "w11", "w06", {"w11": {"note": "ends at the school's wall"}}),
+        ("crossing", "w01", "w10", {"w10": {"note": "footbridge over w01"}}),
+    ]
+
+
+def test_a_saved_key_in_a_note_never_shows_nor_does_a_part_of_it(app, client, flow):
+    """The sandbox cuts a long note before the key is taken out of it here, so
+    it cuts where white space stands: the first of the two long ones ends in
+    the key, whole, and the second before it."""
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    name, host, value = ALICE_KEY
+    default_store().put(storage_key_for(flow.alice), name, host, value, "query:key")
+    walks = _park_walks(client, flow)
+    said = {"w10": f"footbridge over w01, see https://{host}/plan?key={value}",
+            "w01": "filler " * 13 + f"{value} and more", "w11": "filler " * 15 + f"{value} and more"}
+    _played(client, flow, walks.assign(note=[said.get(walk) for walk in walks["walk_id"]]))
+
+    status, text, cards = _check(app, flow, {"nodeId": "walks-map"})
+
+    assert status == "ok" and value[:8] not in text + json.dumps(cards)
+    told: dict = {}
+    for problem in json.loads(text)["problems"]:
+        told |= problem.get("notes") or {}
+    assert told == {
+        "w10": {"note": f"footbridge over w01, see https://{host}/plan?key=«redacted:{name}»"},
+        "w01": {"note": "filler " * 13 + f"«redacted:{name}» …"}, "w11": {"note": "filler " * 15 + "…"}}
 
 
 def test_a_saved_key_in_an_id_or_in_a_columns_name_comes_back_redacted(app, client, flow):
@@ -970,16 +1031,11 @@ def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, cl
 
     [evals] = [found for found in skill_evals.shipped_evals() if found.name == "network-fixes"]
     golden = grader_truth.read(evals).golden(1)
-    spec = json.loads(evals.context.dataflow.read_text(encoding="utf-8"))["dataflow"]
-    [walks] = [node for node in spec["nodes"] if node["id"] == "walks"]
-    space: dict = {}
-    exec("def made():\n" + textwrap.indent(walks["content"], "    "), space)
-    walks.update(type=CODE, content=_content("walks"))
-    flow.pid = _dataflow(client, flow.tokens["alice"], spec["nodes"], spec["edges"])
+    walks = _park_walks(client, flow)
     assert _check(app, flow, {"nodeId": "walks-map"}) == (
         "error", _message("network.no-input", node="Walks, mended", above="Walks"), [])
 
-    _played(client, flow, space["made"]())
+    _played(client, flow, walks)
     answer, card = _checked(app, flow, {"nodeId": "walks-map"})
     lines: set = set()
     for problem in answer["problems"]:

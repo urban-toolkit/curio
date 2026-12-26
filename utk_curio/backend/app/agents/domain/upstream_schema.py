@@ -34,6 +34,11 @@ log = logging.getLogger(__name__)
 MAX_COLUMNS = 60
 MAX_SAMPLE_ROWS = 3
 MAX_VALUE_CHARS = 80
+#: The rows a try shows of each output (``dataflow.try``, ``dashboard.try``):
+#: the first so many, as far as they fit in so many characters of JSON, and
+#: MAX_SAMPLE_ROWS of them however long those are.
+TRIED_ROWS = 20
+TRIED_ROWS_CHARS = 4_000
 #: The parts of a list described: as many inputs as an input contract lists.
 MAX_PARTS = MAX_SLOTS
 
@@ -102,10 +107,12 @@ def _from_column_dict(data: dict, *, row_count: object = None, keys: Mapping[str
     return out
 
 
-def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None) -> dict:
+def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, str] | None = None,
+                  most: int = MAX_SAMPLE_ROWS) -> dict:
     """A ``geodataframe`` preview: a GeoJSON FeatureCollection, holding none
-    of *keys* (:func:`_kept`). Its row count is *row_count*, the rows the
-    table has, when the preview gives it, else its features."""
+    of *keys* (:func:`_kept`), its first *most* rows sampled. Its row count is
+    *row_count*, the rows the table has, when the preview gives it, else its
+    features."""
     features = data.get("features")
     features = features if isinstance(features, list) else []
     props = {}
@@ -117,7 +124,7 @@ def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, st
     columns = [{"name": shown[name], "dtype": _dtype_of([props.get(name)])} for name in names]
     columns.append({"name": "geometry", "dtype": "geometry"})
     sample = []
-    for feature in features[:MAX_SAMPLE_ROWS]:
+    for feature in features[:most]:
         if not isinstance(feature, dict):
             continue
         row = {shown[str(k)]: _kept(v, keys) for k, v in (feature.get("properties") or {}).items()
@@ -144,8 +151,20 @@ def _from_geojson(data: dict, *, row_count: object = None, keys: Mapping[str, st
     return out
 
 
-def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | None:
-    """The smallest honest description of a ``/get`` preview payload, or None.
+def _fitted(summary: dict) -> dict:
+    """*summary* with as many of its first rows as :data:`TRIED_ROWS_CHARS`
+    characters of JSON hold, and at least the first :data:`MAX_SAMPLE_ROWS`."""
+    rows, used = summary["sampleRows"], 0
+    for at, row in enumerate(rows):
+        used += len(json.dumps(row, ensure_ascii=False)) + 2
+        if at >= MAX_SAMPLE_ROWS and used > TRIED_ROWS_CHARS:
+            return {**summary, "sampleRows": rows[:at]}
+    return summary
+
+
+def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: int = MAX_SAMPLE_ROWS) -> dict | None:
+    """The smallest honest description of a ``/get`` preview payload, or None,
+    with the first *most* rows of each table in it that fit (:func:`_fitted`).
 
     Handles the three shapes the sandbox's ``parseOutput`` produces for node
     output: a dataframe (columns → lists), a geodataframe (GeoJSON), and
@@ -162,11 +181,11 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | 
     total_rows = preview.get("totalRows")
     try:
         if data_type == "dataframe" and isinstance(data, dict):
-            return _from_column_dict(data, row_count=total_rows, keys=keys)
+            return _fitted(_from_column_dict(data, row_count=total_rows, keys=keys, most=most))
         if data_type == "geodataframe" and isinstance(data, dict):
-            return _from_geojson(data, row_count=total_rows, keys=keys)
+            return _fitted(_from_geojson(data, row_count=total_rows, keys=keys, most=most))
         if data_type in ("outputs", "list", "tuple") and isinstance(data, list):
-            parts = [summarize(part, keys) for part in data[:MAX_PARTS]]
+            parts = [summarize(part, keys, most=most) for part in data[:MAX_PARTS]]
             parts = [p for p in parts if p]
             if not parts:
                 return {"kind": data_type or "list", "parts": []}
@@ -177,6 +196,18 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None) -> dict | 
         log.warning("Could not summarize an artifact preview (%s)", data_type, exc_info=True)
         return None
     return None
+
+
+def with_fewer_rows(answer: object) -> object:
+    """*answer*, which holds summaries (:func:`summarize`), with the first
+    :data:`MAX_SAMPLE_ROWS` rows of each table alone."""
+    if isinstance(answer, list):
+        return [with_fewer_rows(one) for one in answer]
+    if not isinstance(answer, dict):
+        return answer
+    if "columns" in answer and isinstance(answer.get("sampleRows"), list):
+        return {**answer, "sampleRows": answer["sampleRows"][:MAX_SAMPLE_ROWS]}
+    return {name: with_fewer_rows(one) for name, one in answer.items()}
 
 
 def table_of_rows(rows: object, keys: Mapping[str, str] | None = None, *, most: int = MAX_SAMPLE_ROWS) -> dict | None:

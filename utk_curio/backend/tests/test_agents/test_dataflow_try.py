@@ -8,12 +8,13 @@ feeds After. bob's try of other values runs the nodes it names and those above
 them that the values reach, as bob: his account, his saved keys and the
 datasets his runs may read. A node the values do not reach hands on what
 alice's canvas shows him. The answer gives how each step ended and the output
-of each named node as an input is described; then the try's session and the
-folders its steps derived in are forgotten, and nothing else is left: no run,
-no runtime record, no kept output, no Data Catalog entry, the dataflow and its
-saved outputs as they were. A try runs at most the validation's node limit,
-each node within its time limit, in a place among bob's background Solves, and
-a step only a browser runs is named, not run.
+of each named node as an input is described, with up to 20 of its rows; then
+the try's session and the folders its steps derived in are forgotten, and
+nothing else is left: no run, no runtime record, no kept output, no Data
+Catalog entry, the dataflow and its saved outputs as they were. A try runs at
+most the validation's node limit, each node within its time limit, in a place
+among bob's background Solves, and a step only a browser runs is named, not
+run.
 
 The sandbox is a fake behind ``sandbox_request``: it runs a node as an
 artifact named after it, reads an output's first rows as a table, and records
@@ -214,10 +215,17 @@ class FakeSandbox:
         return data
 
     def _read(self, kwargs):
+        """As many first rows as are asked for, and how many there are. A
+        table given as features is a geo table."""
         params = dict(kwargs["params"])
         with self.lock:
             self.reads.append((params, kwargs.get("account")))
-        return Reply({"dataType": "dataframe", "data": self._table(params["fileName"]), "totalRows": 2})
+        table, most = self._table(params["fileName"]), params["maxRows"]
+        if "features" in table:
+            rows = table["features"]
+            return Reply({"dataType": "geodataframe", "data": {**table, "features": rows[:most]}, "totalRows": len(rows)})
+        return Reply({"dataType": "dataframe", "data": {name: values[:most] for name, values in table.items()},
+                      "totalRows": max(map(len, table.values()))})
 
     def _check(self, kwargs):
         import pandas as pd
@@ -227,9 +235,11 @@ class FakeSandbox:
         params = dict(kwargs["params"])
         with self.lock:
             self.checked.append((params, kwargs["json"], kwargs.get("account")))
+        table = self._table(params["fileName"])
+        if "features" in table:
+            table = [{**row["properties"], "geometry": row["geometry"]["type"]} for row in table["features"]]
         try:
-            return Reply(checks.checked(pd.DataFrame(self._table(params["fileName"])), dict(kwargs["json"]),
-                                        self.folder))
+            return Reply(checks.checked(pd.DataFrame(table), dict(kwargs["json"]), self.folder))
         except ReadRefused as refused:
             return Reply({"error": refused.code, "message": str(refused), "meta": refused.meta}, refused.status)
 
@@ -696,6 +706,112 @@ def test_checks_a_try_cannot_run_are_refused_and_nothing_runs(client, people, sa
 
 
 # ---------------------------------------------------------------------------
+# How many rows of an output a try shows
+# ---------------------------------------------------------------------------
+
+def _zips(count):
+    """A ranked list of *count* zip codes: the most tall buildings first."""
+    return {"zip": [60601 + n for n in range(count)], "buildings": [count - n for n in range(count)]}
+
+
+def _areas(count):
+    """The same list as a geo table, each zip code with its area."""
+    zips, area = _zips(count), {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {name: values[n] for name, values in zips.items()}, "geometry": area}
+        for n in range(count)]}
+
+
+def _sampled(entry):
+    return [row["zip"] for row in entry["output"]["sampleRows"]]
+
+
+@pytest.mark.parametrize("made, kind", [(_zips, "table"), (_areas, "geotable")], ids=["a-table", "a-geo-table"])
+@pytest.mark.parametrize("count, shows", [(5, 5), (21, 20)], ids=["5-rows", "21-rows"])
+def test_a_try_shows_the_first_20_rows_of_an_output_and_a_builders_check_the_first_3(
+        client, people, sandbox, shown, monkeypatch, made, kind, count, shows):
+    """The visual evaluation of 12-26 asked for five zip codes, and a try
+    showed three. The run a builders' check is handed of the same node
+    describes its output as any input is."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    monkeypatch.setattr(sandbox, "_table", lambda name: made(count))
+
+    [grid] = _answer(_try(people, pid, {"nodeIds": ["grid"]}))["nodes"]
+    [handed] = _check(people, pid, "grid")["run"]["nodes"]
+
+    zips = _zips(count)["zip"]
+    assert _sampled(grid) == zips[:shows]
+    assert [(entry["output"]["kind"], entry["output"]["rowCount"]) for entry in (grid, handed)] == [(kind, count)] * 2
+    assert _sampled(handed) == zips[:3]
+
+
+def test_a_try_shows_as_many_rows_of_what_a_chart_hands_on_as_the_canvas_shows_it(
+        client, people, sandbox, shown, monkeypatch):
+    """Nothing of the try reaches Chart: it reads what alice saved of Grid."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes + [{"id": "chart", "type": CHART, "content": "{}"}],
+                    edges + [_edge("grid", "chart")])
+    shown.update({"load": "saved-load", "grid": "saved-grid"})
+    _record_as_saved(people.alice_key, pid, {"grid": "saved-grid"})
+    monkeypatch.setattr(sandbox, "_table", lambda name: _zips(21))
+
+    [chart] = _answer(_try(people, pid, {"nodeIds": ["chart"]}))["nodes"]
+
+    assert sandbox.ran() == []
+    assert _sampled(chart) == _zips(20)["zip"]
+
+
+def test_a_trys_rows_stop_at_4000_characters_and_never_before_the_third(client, people, sandbox, monkeypatch):
+    """Five rows of Grid's eight long columns fit, and Load's three rows of
+    forty show though they do not."""
+    def table(name):
+        return {f"column-{n}": ["x" * 75] * 21 for n in range(8 if "grid" in name else 40)}
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    monkeypatch.setattr(sandbox, "_table", table)
+
+    entries = _by_node(_answer(_try(people, pid, {"nodeIds": ["load", "grid"]})))
+
+    rows = {node_id: entry["output"]["sampleRows"] for node_id, entry in entries.items()}
+    assert {node_id: len(sampled) for node_id, sampled in rows.items()} == {"load": 3, "grid": 5}
+    assert len(json.dumps(rows["grid"])) <= 4_000 < len(json.dumps(rows["load"]))
+
+
+def test_a_try_shows_three_rows_of_an_output_whose_first_20_are_too_large_to_read(client, people, sandbox, monkeypatch):
+    """As those of a few large areas may be: a read takes 512,000 bytes at
+    most, and twenty of these rows are past it."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    monkeypatch.setattr(sandbox, "_table", lambda name: {**_zips(21), "area": ["x" * 30_000] * 21})
+
+    [load] = _answer(_try(people, pid, {"nodeIds": ["load"]}))["nodes"]
+
+    assert [params["maxRows"] for params, _account in sandbox.reads] == [20, 3]
+    assert (_sampled(load), load["output"]["rowCount"]) == (_zips(3)["zip"], 21)
+
+
+def test_a_try_too_long_for_one_answer_shows_three_rows_of_each_output_and_every_node(
+        client, people, sandbox, monkeypatch):
+    """Rather than the first nodes' twenty rows and nothing of the last."""
+    from utk_curio.backend.app.agents.application import tools
+
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    monkeypatch.setattr(sandbox, "_table", lambda name: _zips(21))
+    every = {"nodeIds": ["load", "grid", "after"]}
+
+    whole = _answer(_try(people, pid, every))
+    assert [len(_sampled(entry)) for entry in whole["nodes"]] == [20] * 3
+
+    monkeypatch.setattr(tools, "TOOL_RESULT_MAX_CHARS", len(json.dumps(whole, ensure_ascii=False)) - 1)
+    shorter = _answer(_try(people, pid, every))
+    assert [len(_sampled(entry)) for entry in shorter["nodes"]] == [3] * 3
+
+
+# ---------------------------------------------------------------------------
 # Whose keys and datasets a try reads
 # ---------------------------------------------------------------------------
 
@@ -980,6 +1096,58 @@ def test_the_evaluators_call_runs_through_its_tool_round_on_the_node_it_is_attac
     assert len(sandbox.runs) == ran
 
 
+def _turn(client, people, project_id, coord, node_id, message, replies, monkeypatch):
+    """A turn of *coord*, attached to *node_id* of alice's dataflow, that she
+    asks with *message*, on a provider stood in for, whose model answers
+    *replies*: the messages of each of its requests but the title's, and the
+    turn's answer."""
+    from utk_curio.backend.app.agents.application.turns import titles
+
+    token = people.tokens["alice"]
+    base = f"/api/agents/projects/{project_id}"
+    client.post(f"{base}/install", json={"coord": coord}, headers=_auth(token))
+    attached = client.post(f"{base}/attachments", json={
+        "coord": coord, "target": {"kind": "node", "targetId": node_id}}, headers=_auth(token))
+    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
+    calls = []
+
+    def _model(config, messages, **kwargs):
+        if messages and messages[0].get("content") == titles.title_prompt():
+            return "Title"
+        calls.append(messages)
+        return replies[min(len(calls), len(replies)) - 1]
+
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _model)
+    ran = client.post(f"{base}/attachments/{attached.get_json()['attachmentId']}/run",
+                      json={"message": message}, headers=_auth(token))
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    return calls, ran.get_json()
+
+
+def test_a_trial_whose_model_writes_marks_around_the_nodes_ids_runs(client, people, sandbox, shown, monkeypatch):
+    """As a model wrote them in the visual evaluation of 12-26, where each
+    such trial was refused. The report keeps the trial by the plain ids, so
+    Run the checks again makes the same call (``test_marked_node_ids.py`` has
+    the rule)."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+    rows = [{"check": "rows", "min": 1}]
+    trial = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "dataflow.try", "params": {
+        "nodeIds": ["`after`"], "values": {"「grid」": {"period": "Month"}}, "checks": {"«after»": rows}}}}) + "\n```"
+
+    calls, body = _turn(client, people, pid, "agent.curio.generated-content-evaluator@1", "after",
+                        "Does After hold at Month?", [trial, "Yes: it keeps both trees."], monkeypatch)
+
+    assert sandbox.ran() == ["grid", "after"], calls[-1][-1]["content"]
+    assert '"Month"' in sandbox.body("grid")["code"]
+    [report] = [part for part in body["content"] if part["type"] == "report"]
+    [tried] = report["tries"]
+    assert [(control["nodeId"], control["value"]) for control in tried["controls"]] == [("grid", "Month")]
+    assert [(node["nodeId"], node["checks"], node["failed"]) for node in tried["nodes"]] == [("after", 1, 0)]
+    assert tried["checks"] == {"after": rows}
+
+
 # ---------------------------------------------------------------------------
 # The builders' check
 # ---------------------------------------------------------------------------
@@ -994,38 +1162,18 @@ CHECK_ASKED = {"intent": "Check that Grid's code keeps every tree, by its period
 def _builders_check(client, people, project_id, node_id, monkeypatch):
     """alice's Node Builder, attached to *node_id*, hands the code it wrote
     to the builders' check (``content.quality.evaluate``), as a builder's
-    model does, on a provider stood in for: the builder's request, the
-    check's, then the builder's last. The task the check was handed, as its
-    request holds it, and the turn's answer."""
-    from utk_curio.backend.app.agents.application.turns import titles
-
-    token = people.tokens["alice"]
-    base = f"/api/agents/projects/{project_id}"
-    client.post(f"{base}/install", json={"coord": NODE_BUILDER}, headers=_auth(token))
-    attached = client.post(f"{base}/attachments", json={
-        "coord": NODE_BUILDER, "target": {"kind": "node", "targetId": node_id}}, headers=_auth(token))
-    assert attached.status_code in (200, 201), attached.get_data(as_text=True)
-    replies = [
+    model does (:func:`_turn`): the builder's request, the check's, then the
+    builder's last. The task the check was handed, as its request holds it,
+    and the turn's answer."""
+    calls, body = _turn(client, people, project_id, NODE_BUILDER, node_id, "Check the code you wrote for Grid", [
         "```curio.v1\n" + json.dumps({"delegateRequest": {
             "capability": "content.quality.evaluate", "inputs": CHECK_ASKED}}) + "\n```",
         "[note] The code keeps every tree. Evidence: `return input_0`.\nVerdict: fits",
         "The check found nothing that contradicts the goal.",
-    ]
-    calls = []
-
-    def _model(config, messages, **kwargs):
-        if messages and messages[0].get("content") == titles.title_prompt():
-            return "Title"
-        calls.append(messages)
-        return replies[min(len(calls), len(replies)) - 1]
-
-    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", _model)
-    ran = client.post(f"{base}/attachments/{attached.get_json()['attachmentId']}/run",
-                      json={"message": "Check the code you wrote for Grid"}, headers=_auth(token))
-    assert ran.status_code == 200, ran.get_data(as_text=True)
+    ], monkeypatch)
     assert len(calls) == 3, [message.get("content", "")[:80] for messages in calls for message in messages]
     task = calls[1][-1]["content"]
-    return json.loads(task[task.index("\n{") + 1:]), ran.get_json()
+    return json.loads(task[task.index("\n{") + 1:]), body
 
 
 def test_a_builders_check_runs_the_node_once_as_a_try_that_keeps_nothing(client, db, people, sandbox, shown,

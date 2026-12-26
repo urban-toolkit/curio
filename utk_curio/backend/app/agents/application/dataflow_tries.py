@@ -32,30 +32,31 @@ place is held until those steps have ended, which a Python step already
 running in a sandbox started without isolation does by itself. A step only
 a browser runs is named, not run.
 The outputs of the named nodes are read and described as
-``upstream_schema.summarize`` describes an input, holding none of the
-asker's saved keys, and the checks the call gives a named node run on the
-whole of its output, as ``node.check`` runs them (``node_checks``), or its
-entry says why they did not; then the session and the folders the steps
-derived in are forgotten: the dataflow, its saved outputs and its widgets
-are as they were. Each try is kept on the turn for its report, numbered in
-the order the turn ran them, with the checks its call gave (:data:`KEPT`).
+``upstream_schema.summarize`` describes an input, with more of the first
+rows of each (``upstream_schema.TRIED_ROWS``), holding none of the asker's
+saved keys, and the checks the call gives a named node run on the whole of
+its output, as ``node.check`` runs them (``node_checks``), or its entry says
+why they did not; then the session and the folders the steps derived in are
+forgotten: the dataflow, its saved outputs and its widgets are as they were.
+Each try is kept on the turn for its report, numbered in the order the turn
+ran them, with the checks its call gave (:data:`KEPT`).
 
 The builders' check runs a code node's own step as such a try before it
 judges the node's code (:func:`for_a_check`, ``builders_check.py``): once,
 with no values, as the person who asked, on what its inputs show on that
 person's canvas, so no node above it runs, kept on no turn, the node's
-output read with each column's empty values counted as ``node.check``
-counts them. Its output's first rows and what a failed step printed, which
-the asker's saved keys may have made, come to the check whole only when the
-asker owns the dataflow; else the rows are left out, and of what the step
-printed the check holds only the line that names its error, which can quote
-a value the step read (:func:`_for_everyone`). A chart's or a map's spec is
-not run: the check is told what its inputs hand it.
+output read with no more first rows than an input's and with each column's
+empty values counted as ``node.check`` counts them. Its output's first rows
+and what a failed step printed, which the asker's saved keys may have made,
+come to the check whole only when the asker owns the dataflow; else the rows
+are left out, and of what the step printed the check holds only the line
+that names its error, which can quote a value the step read
+(:func:`_for_everyone`). A chart's or a map's spec is not run: the check is
+told what its inputs hand it.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import threading
@@ -82,9 +83,6 @@ PARAMS = ("nodeIds", "values", "checks")
 _ONE_NODE = "nodeId"
 #: Where a turn keeps its tries, for its report.
 KEPT = "dataflowTries"
-#: The most bytes of a named node's first rows a try reads, as an agent's
-#: read of an output reads them.
-MAX_BYTES = 512_000
 #: What each engine status of a step reads as in the answer.
 _STATUS = {
     "ok": "ran", "forwarded": "ran", "error": "failed", "skipped": "skipped", "waiting": "skipped",
@@ -196,15 +194,17 @@ def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
 class _Trial:
     """One try's run (``run_engine.run_events``'s callbacks): the session its
     steps run in, the folders they derive in, the keys taken out of what it
-    answers, the person they run as, by id, and whether it was stopped."""
+    answers, the person they run as, by id, how many first rows of each output
+    it shows (*rows*), and whether it was stopped."""
 
-    def __init__(self, asker_id, project_id: str, plan, keys: dict):
+    def __init__(self, asker_id, project_id: str, plan, keys: dict, rows: int = upstream_schema.MAX_SAMPLE_ROWS):
         from utk_curio.backend.app.execution.run_stop import RunStop
         from utk_curio.common.kept_sessions import new_session_id
 
         self.asker_id = asker_id
         self.project_id = project_id
         self.plan = plan
+        self.rows = rows
         self.session = new_session_id()
         # Set, no step starts and the sandbox ends the ones it runs.
         self.cancelled = RunStop()
@@ -454,51 +454,24 @@ class TryRun:
         return int(max(ended - started, 0.0) * 1000)
 
 
-def _first_rows(name: str, session: str, *, account, owners) -> Optional[dict]:
-    """The envelope of the first rows of the output *name* a try's step made,
-    read under the try's *session* for *account*, as the canvas's preview
-    reads one; None when the sandbox does not read it, or its answer holds
-    more than :data:`MAX_BYTES`."""
-    from utk_curio.backend.app.api.routes import SANDBOX_PREVIEW_TIMEOUT
-    from utk_curio.backend.app.execution.sandbox_client import sandbox_request
-
-    params = {"fileName": name, "sessionId": session, "maxRows": upstream_schema.MAX_SAMPLE_ROWS}
-    response = sandbox_request(
-        "get", "/get", label="/get tried output rows", timeout=SANDBOX_PREVIEW_TIMEOUT, params=params,
-        stream=True, account=account, owners=owners,
-    )
-    try:
-        chunks, total = [], 0
-        for chunk in response.iter_content(chunk_size=32_768):
-            total += len(chunk or b"")
-            if total > MAX_BYTES:
-                return None
-            chunks.append(chunk or b"")
-    finally:
-        response.close()
-    if not response.ok:
-        return None
-    try:
-        body = json.loads(b"".join(chunks).decode("utf-8", "replace"))
-    except ValueError:
-        return None
-    return body if isinstance(body, dict) else None
-
-
 def _output(trial: _Trial, ref: dict, *, account, owners) -> Optional[dict]:
-    """The output *ref* a try's step made, described as an input is
-    (``upstream_schema.summarize``), holding none of the try's keys (the
-    asker's saved keys); None when none of it could be read."""
+    """The output *ref* a try's step made, read under the try's session for
+    *account* (``node_outputs.first_rows``) and described as an input is
+    (``upstream_schema.summarize``), with as many first rows as the try
+    shows, holding none of the try's keys (the asker's saved keys); None when
+    none of it could be read."""
     from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.projects import output_reads
 
     parts = []
     for name in input_names(parse_input_ref(ref)):
+        read = output_reads.OutputRead(file_name=name, session=trial.session, saved_path=None, owners=list(owners))
         try:
-            preview = _first_rows(name, trial.session, account=account, owners=owners)
+            preview = node_outputs.first_rows(read, account=account, most=trial.rows)
         except Exception:  # noqa: BLE001 - an output not read is said so
             log.warning("A try could not read the output %s", name, exc_info=True)
             preview = None
-        summary = upstream_schema.summarize(preview, trial.keys) if preview else None
+        summary = upstream_schema.summarize(preview, trial.keys, most=trial.rows) if isinstance(preview, dict) else None
         if isinstance(summary, dict) and isinstance(preview.get("totalRows"), int) and "rowCount" in summary:
             summary["rowCount"] = preview["totalRows"]
         if summary:
@@ -604,7 +577,7 @@ def _as_shown(trial: _Trial, node_id: str, checks: list, *, user_key: str, spec:
         found = None
     if found is None or found.status or not found.reads:
         return {"unread": unread}, ({"checksNotRun": unread} if checks else None)
-    output, first = node_outputs.output_to_read(found), found.reads[0]
+    output, first = node_outputs.output_to_read(found, most=trial.rows), found.reads[0]
     account = output_reads.reader_account(found.reader, found.dataflow, first)
     if empties and len(found.reads) == 1:
         _empties(first, output, account=account)
@@ -818,7 +791,7 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     status, record, spec = _tried(user_key, project_id, loop_ctx, named, values, checks)
     if status != "ok":
         return status, record
-    return "ok", tools._truncate(json.dumps(_kept(loop_ctx, spec, record, named, checks), ensure_ascii=False))
+    return "ok", tools.tried_text(_kept(loop_ctx, spec, record, named, checks))
 
 
 def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, spec: dict, *,
@@ -1055,7 +1028,7 @@ def _tried(user_key: str, project_id: str, loop_ctx: dict, named: list, values: 
     # node.check's and dashboard.try's answers hold none. Raises when the
     # store cannot be listed: nothing runs then.
     saved = agents_askers.saved_key_values(person)
-    trial = _Trial(asker.id, project_id, plan, saved)
+    trial = _Trial(asker.id, project_id, plan, saved, rows=upstream_schema.TRIED_ROWS)
     exec_key = _exec_key(asker)
     running = TryRun(trial, person, str(loop_ctx.get("attachment_id") or ""),
                      lambda ran: _answer(trial, named, values, checks, ran, user_key=user_key, spec=spec),
