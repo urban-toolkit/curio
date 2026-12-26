@@ -21,6 +21,8 @@
         "type": "curio.builtin/autk-grammar",
         "x": 645,
         "y": 0,
+        "width": 1000,
+        "height": 500,
         "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\"building_id\"],\n        \"getFnv\": \"height\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateViridis\",\n        \"colorMapRange\": [0, 24],\n        \"title\": \"Building height (m)\"\n      }\n    ]\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
