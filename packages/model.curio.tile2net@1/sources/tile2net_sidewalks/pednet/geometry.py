@@ -31,7 +31,7 @@ def replace_convexhull(gdf, convex=0.8):
         geopandas geodataframe
     """
     gdf['convexity'] = Convexity(gdf).series
-    gdf.reset_index(drop=True, inplace=True)
+    gdf = gdf.reset_index(drop=True)
 
     # find the convex polygons
     straights = gdf[gdf.convexity > convex].copy()
@@ -389,9 +389,7 @@ def clean_deadend_dangles(gdf, dang_trh=25, dead_trh=18):
     drop2 = dea[dea.length < dead_trh][0]
     drop_list = set(list(drop1) + list(drop2))
 
-    gdf.drop(drop_list, inplace=True)
-
-    return gdf
+    return gdf.drop(drop_list)
 
 
 class UnpairedNetworkNodes(ValueError):

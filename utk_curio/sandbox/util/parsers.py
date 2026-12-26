@@ -110,8 +110,7 @@ def parse_list(data_type, data_value, *, raster_from=None):
     return values
 
 def parse_dataframe(data_value):
-    # return pd.DataFrame.from_dict(data_value)
-    df = pd.DataFrame.from_dict(data_value)
+    df = pd.DataFrame(data_value)
     return df.astype(object).where(pd.notnull(df), np.nan)
 
 def parse_geodataframe(data_value):
