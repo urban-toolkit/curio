@@ -1120,6 +1120,27 @@ class TestWebTools:
         status, text = self._fetch({})
         assert status == "refused" and "params.url" in text
 
+    @pytest.mark.parametrize("tool, params", [
+        ("web.fetch", {"url": "https://data.example.org/green-roofs"}), ("web.search", {"q": "green roofs"}),
+    ])
+    def test_every_read_of_the_web_says_it_is_curios_agents(self, monkeypatch, tool, params):
+        """A page such as Wikipedia's answers 403 to a client that does not
+        say who it is. The user agent names Curio and its site, and nobody else."""
+        from utk_curio.backend.app.agents.infrastructure import egress
+
+        monkeypatch.delenv("CURIO_SEARCH_URL", raising=False)
+        fetch, sent = egress.fetch, []
+
+        def _server(method, url, headers=None):
+            sent.append(headers)
+            return 200, {"Content-Type": "application/json"}, b'{"RelatedTopics": []}', None
+
+        monkeypatch.setattr(egress, "fetch", lambda url, **kwargs: fetch(
+            url, request_fn=_server, resolver=lambda host: ["93.184.216.34"], **kwargs))
+        status, text = tools.execute_read_tool(tool, user_key="42", project_id="none", target=None, params=params)
+        assert status == "ok", text
+        assert sent == [{"User-Agent": "Curio (https://curio.urbantk.org) agents"}]
+
     @pytest.mark.parametrize("tool, params, missing", [
         ("web.fetch", {}, "params.url"), ("web.fetch", {"url": "  "}, "params.url"),
         ("web.search", {}, "params.q"), ("web.search", {"q": ""}, "params.q"),
