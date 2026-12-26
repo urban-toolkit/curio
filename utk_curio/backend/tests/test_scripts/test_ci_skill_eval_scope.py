@@ -250,6 +250,57 @@ def test_a_dispatch_of_the_graders_grades_the_grader_truth_of_each_skill_that_ho
     assert found["measures"]["trees"] == scope.GRADERS and scope.GRADERS["kinds"] == [scope.GRADE]
 
 
+ONCE = (["task"], 1, ("with_skill",), None)
+
+
+def test_a_dispatch_of_the_visual_set_measures_the_skills_that_hold_it(tree):
+    """Each of its four values measures the skills that hold an
+    ``evals/visual.json`` and says so (``set``); every other value measures
+    what it did, a skill that holds one among them."""
+    before = {value: _event(tree, "workflow_dispatch", value=value)[0] for value in ("smoke", "core", "full")}
+    assert _event(tree, "workflow_dispatch", value="visual")[0]["measures"] == {}
+    for folder in ("skills/trees", "packages/curio.parks@1/skills/parks"):
+        (tree / folder / "evals" / scope.VISUAL_FILE).write_text('{"evals": []}', encoding="utf-8")
+    said = {"visual": (CASES, {}), "visual-smoke": (ONCE, {}), "visual-blind": (ONCE, {"blind": True}),
+            "visual-capture": (ONCE, {"capture": True})}
+    for value, (measure, more) in said.items():
+        found, read = _event(tree, "workflow_dispatch", value=value)
+        assert _measures(found) == {"trees": measure, "parks": measure} and not read, value
+        assert {key: found[key] for key in ("set", "blind", "capture") if key in found} == {"set": "visual", **more}
+        assert found["measure"] == value and found["why"][1] == "2 skill(s) hold evals/visual.json"
+    assert {value: _event(tree, "workflow_dispatch", value=value)[0] for value in before} == before
+    assert not any("set" in found for found in before.values())
+
+
+def test_a_change_to_the_visual_set_alone_measures_nothing_under_auto(tree):
+    evals = tree / "skills" / "trees" / "evals"
+    (evals / "visual.json").write_text(json.dumps(
+        {"dataflow": "evals/seen.json", "evals": [{"id": 1, "dataflow": "evals/both.json"}]}), encoding="utf-8")
+    text = json.loads((evals / "evals.json").read_text(encoding="utf-8"))
+    (evals / "evals.json").write_text(json.dumps({**text, "dataflow": "evals/both.json"}), encoding="utf-8")
+    alone = [Change("A", "skills/trees/evals/visual.json"), Change("M", "skills/trees/evals/seen.json")]
+    found = scope.from_changes(alone, root=tree, old_text=_old(tree, {"skills/trees/evals/visual.json": None}))
+    assert found["measures"] == {} and found["measure"] == "none", found
+    assert all(any(change.path in line for line in found["why"]) for change in alone), found["why"]
+    # One the text set reads too, a core skill's, and the skill's own text beside them, measure as they did.
+    for change, measured in (("skills/trees/evals/both.json", {"trees": CASES}),
+                             ("skills/trees/evals/other.json", {"trees": CASES}),
+                             ("skills/trees/SKILL.md", {"trees": CASES}), ("skills/nodes/evals/visual.json", {})):
+        found = scope.from_changes([*alone, Change("M", change)], root=tree, old_text=_old(tree))
+        assert _measures(found) == measured, change
+    # A dataflow it named on main and no longer does was the visual set's too.
+    gone = scope.from_changes([Change("D", "skills/trees/evals/old.json")], root=tree, old_text=_old(tree, {
+        "skills/trees/evals/visual.json": json.dumps({"dataflow": "evals/old.json"})}))
+    assert gone["measures"] == {}, gone
+
+
+def test_the_scope_names_each_set_s_file_as_its_reader_does():
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    assert {"text": scope.EVALS_FILE, "visual": scope.VISUAL_FILE} == skill_evals.FILES
+    assert {scope.from_input(value, root=REPO_ROOT)["set"] for value in scope.VISUAL} == {skill_evals.VISUAL}
+
+
 def test_each_measure_is_one_the_evaluations_read(tree):
     from utk_curio.backend.app.agents.evaluation import skill_evals
 

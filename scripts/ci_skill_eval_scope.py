@@ -31,9 +31,19 @@ model grades the prepared answers of every skill's ``evals/truth.json``, the
 grader truth, once) or skill names, comma-separated. A ``tmp/`` branch's
 ``auto`` measures nothing, and so does any event but a dispatch.
 
+Four values ask for the **visual set**, the ``evals/visual.json`` of each skill
+that holds one, whose dataflows have run and are open in a browser tab when
+their question is asked: ``visual`` (every test case, 3 runs both ways),
+``visual-smoke`` (every test case once, with the skill), ``visual-blind``
+(every test case that asks for a picture, once, of a model that is sent none)
+and ``visual-capture`` (a picture of every view of each dataflow, with no model
+asked). No other value measures it: under ``auto``, a change to a skill's
+``visual.json``, or to a dataflow that only it names, measures nothing.
+
 The scope is JSON: ``measure`` (the widest of the above it holds), ``why``
 (one line per reason) and ``measures``, each skill's measure as
-``skill_evals.Measure`` reads it. With ``--github`` it goes to the step's
+``skill_evals.Measure`` reads it. One of the visual set also says ``"set":
+"visual"``, and ``blind`` or ``capture``. With ``--github`` it goes to the step's
 ``skill_evals`` output, compact, or empty when it measures nothing, and its
 reasons to the job summary. A scope that cannot be read holds ``error``, and
 the run fails saying it.
@@ -75,8 +85,15 @@ CASES = {"kinds": [TASK], "runs": RUNS, "conditions": [WITH_SKILL, WITHOUT_SKILL
 SMOKE = {"kinds": [TASK], "runs": 1, "conditions": [WITH_SKILL], "cases": 1}
 #: Each prepared answer of its grader truth, graded once by the model measured.
 GRADERS = {"kinds": [GRADE], "runs": 1, "conditions": [WITH_SKILL], "cases": None}
+#: Each of its test cases, once, with the skill.
+ONCE = {"kinds": [TASK], "runs": 1, "conditions": [WITH_SKILL], "cases": None}
 #: The file of a skill's ``evals/`` folder that holds its grader truth (``grader_truth.TRUTH_FILE``).
 TRUTH_FILE = "truth.json"
+#: The files that hold its part of each set of evaluations (``skill_evals.FILES``).
+EVALS_FILE, VISUAL_FILE = "evals.json", "visual.json"
+#: The scopes of the visual set: what each measures of a skill that holds it, and what else it says of its runs.
+VISUAL = {"visual": (CASES, {}), "visual-smoke": (ONCE, {}), "visual-blind": (ONCE, {"blind": True}),
+          "visual-capture": (ONCE, {"capture": True})}
 
 #: The measures from the narrowest, so the widest a scope holds names it.
 ORDER = ("none", "smoke", "changed", "core", "full")
@@ -102,10 +119,11 @@ class Change:
     path: str
 
 
-def skills_with_evals(root: Path) -> dict[str, str]:
-    """Every skill in *root* that holds ``evals/evals.json``, by name: its folder, relative to *root*."""
+def skills_with_evals(root: Path, file: str = EVALS_FILE) -> dict[str, str]:
+    """Every skill in *root* that holds ``evals/evals.json``, or another
+    *file* of its ``evals/``, by name: its folder, relative to *root*."""
     found: dict[str, str] = {}
-    for pattern in ("skills/*/evals/evals.json", "packages/*/skills/*/evals/evals.json"):
+    for pattern in (f"skills/*/evals/{file}", f"packages/*/skills/*/evals/{file}"):
         for path in sorted(root.glob(pattern)):
             folder = path.parent.parent
             found.setdefault(folder.name, folder.relative_to(root).as_posix())
@@ -185,6 +203,19 @@ def trigger_queries(text: str | None):
     return data.get("trigger_queries") if isinstance(data, dict) else None
 
 
+def dataflows(text: str | None) -> set[str]:
+    """The dataflows an evaluations file names, at its top level and on its test cases."""
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    cases = data["evals"] if isinstance(data.get("evals"), list) else []
+    named = [one.get("dataflow") for one in (data, *cases) if isinstance(one, dict)]
+    return {name for name in named if isinstance(name, str)}
+
+
 def _in_evals(path: str) -> bool:
     """Whether *path* is in its skill's ``evals/`` folder, which no run is offered."""
     found = SKILL_PATH.match(path)
@@ -225,12 +256,29 @@ def from_changes(changes: Iterable[Change], *, root: Path, old_text: Callable[[s
         nonlocal widest
         widest = max(widest, word, key=ORDER.index)
 
+    def visual_alone(path: str) -> bool:
+        """Whether *path* is a skill's ``evals/visual.json``, or a dataflow
+        beside it that no ``evals.json`` names, now or on main."""
+        if not _in_evals(path):
+            return False
+        folder, file = path[:SKILL_PATH.match(path).end()], path[SKILL_PATH.match(path).end():]
+        if file == f"evals/{VISUAL_FILE}":
+            return True
+
+        def named(by: str) -> set[str]:
+            return dataflows(old_text(f"{folder}evals/{by}")) | dataflows(new_text(f"{folder}evals/{by}"))
+
+        return file != f"evals/{EVALS_FILE}" and file in named(VISUAL_FILE) - named(EVALS_FILE)
+
     entry = base_entry(root)
     pages_at = f"{entry.relative_to(root).as_posix()}/" if entry is not None else None
     changed_skills: dict[str, list[Change]] = {}
     rendering: dict[str, list[str]] = {}
     for change in changes:
         found = SKILL_PATH.match(change.path)
+        if found and visual_alone(change.path):
+            why.append(f"{change.path} is the visual set's, which scope visual measures")
+            continue
         if found:
             changed_skills.setdefault(found.group(1), []).append(change)
             continue
@@ -308,6 +356,12 @@ def from_input(value: str, *, root: Path) -> dict | None:
                 "why": ["the dispatch asked for the graders: each model grades the grader truth's answers",
                         f"{len(truth)} skill(s) hold a grader truth"],
                 "measures": _all(truth, GRADERS)}
+    if value in VISUAL:
+        measure, more = VISUAL[value]
+        holding = skills_with_evals(root, VISUAL_FILE)
+        return {"version": 1, "measure": value, "set": "visual", **more,
+                "why": [f"the dispatch asked for {value}", f"{len(holding)} skill(s) hold evals/{VISUAL_FILE}"],
+                "measures": _all(holding, measure)}
     asked = {"smoke": SMOKE, "core": CASES, "full": WHOLE}
     if value in asked:
         return {"version": 1, "measure": value, "why": [f"the dispatch asked for {value}"],
