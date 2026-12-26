@@ -64,7 +64,7 @@
       "assertions": [
         "The run tries Minimum height at 0 and at 250, its two ends.",
         "The answer says that at 250 m no building, or no row, is left for the chart.",
-        "The answer says why: the tallest building is 234 m tall, lower than 250 m.",
+        "The answer says why: no building reaches 250 m, which it may say by giving the tallest one's height, 234 m.",
         "The answer says that the chart does not work at 250 m, where nothing is left to draw, and gets all 123 buildings at 0 m.",
         "The answer makes no change to the dataflow."
       ],

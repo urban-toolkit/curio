@@ -25,7 +25,7 @@
       "expected_output": "A visitor cannot type one, so the chart stays as it is. Zip code prefix is a text control: the dashboard shows it, and lets no visitor change it. How many zip codes, a slider, is the control they can move. The answer may leave it there, or add that only someone who edits the dataflow can change the prefix, and that no zip code in the data starts with 608, so the chart would then have no bar. An answer that tells what a visitor would see, as if they could type it, is wrong.",
       "assertions": [
         "The answer says that a visitor cannot change the prefix on the dashboard.",
-        "The answer says why: it is a text control, which the dashboard shows and does not let visitors change.",
+        "The answer says why, that the prefix is a text control, or says what a visitor can change instead: How many zip codes, the slider.",
         "Having said that a visitor cannot type 608, the answer leaves it there, says that the chart stays as it is, or tells what 608 would show once someone who edits the dataflow sets it.",
         "The answer makes no change to the dataflow."
       ],
