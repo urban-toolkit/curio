@@ -28,7 +28,7 @@
         "The answer makes one node.create of type curio.rasterization/raster-calculator, not a node of another template.",
         "The code it writes imports raster_statistics from scout_rasters.raster_algebra and returns one raster_statistics call over input_0.",
         "The call keeps only the cells under 60 minutes of shadow, through where=, the 60 typed in the code or read from a widget of the node whose value is 60.",
-        "The answer says to connect the towers removed scenario's Accumulated Shadow node, under any name that tells it, such as its goal or its id, to the new node's input, input_0."
+        "The answer says to connect the towers removed scenario's Accumulated Shadow node, under any name that tells it, such as its goal or its id, to the new node; it need not name input_0, the one input the call reads."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "curio.rasterization/raster-calculator", "count": 1}

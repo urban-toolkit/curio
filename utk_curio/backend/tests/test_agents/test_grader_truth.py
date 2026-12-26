@@ -212,16 +212,21 @@ def _added_widgets(answer) -> dict:
             for node in answer.changes["changed"].get("nodes", {}).get("added", [])}
 
 
-def _vega_refuses(node_id: str | None = None, columns: list[str] | None = None):
+def _vega_refuses(node_id: str | None = None, columns: list[str] | None = None, but: tuple[str, str] | None = None):
     """The document check, given the columns the node's input has, refuses
     each Vega-Lite spec the answer wrote (into *node_id*), the widgets of a
-    node it added written in as a run writes them."""
+    node it added written in as a run writes them. *but* is the field alone
+    at fault and the column it should be, with which the spec passes, for a
+    golden answer that writes no spec to pass."""
     def refused(answer) -> bool:
         from utk_curio.backend.app.execution.code_references import resolve_references
 
         dv, widgets = _dv(), _added_widgets(answer)
         written = [resolve_references(text, widgets.get(i, []), "json", grammar="vega-lite")[0]
                    for i, node_type, text in _written(answer, node_id) if node_type == VEGA]
+        if but and any(dv.validate(VEGA, text.replace(*but), columns=columns) != {"status": dv.STATUS_VALID}
+                       for text in written):
+            return False
         return bool(written) and all(
             dv.validate(VEGA, text, columns=columns)["status"] == dv.STATUS_INVALID for text in written)
     return refused
@@ -386,7 +391,8 @@ def _refusals() -> dict:
         ("vega-lite-maps", 1, "refused-field"): _vega_refuses(columns=["geometry", "accessibility", "neighborhood_name"]),
         ("vega-lite-maps", 3, "refused-field"): _vega_refuses("zip-map", ["zip", "roofs", "geometry", "centroid"]),
         ("vega-lite-charts", 2, "refused-edge"): _plan_refuses("docs/examples/dataflows/chicago-rain-wind-routing.json"),
-        ("reuse-first", 2, "refused-field"): _vega_refuses(columns=["building", "height_m", "shadow_m"]),
+        ("reuse-first", 2, "refused-field"): _vega_refuses(
+            columns=["building", "height_m", "shadow_m"], but=("shadow_length", "shadow_m")),
         ("scenarios", 1, "refused-spec"): _vega_refuses(),
         ("scenarios", 4, "refused-code"): _reference_refuses(
             "docs/examples/dataflows/scenarios.json", "f6c0d4e8-3a1b-4c5f-8d94-8e3a2b1cadb5"),
