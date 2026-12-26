@@ -29,7 +29,7 @@ search (``search``, :func:`_search`). Nothing written holds the key, the base
 URL or its host: the workers scrub every file and log line, and the runner
 reads every file again at the end and fails if one does. A failed model
 call's words and a worker's log name no other host either
-(``skill_evals.without_hosts``). ``--pilot`` runs
+(``llm_endpoint.without_hosts``). ``--pilot`` runs
 one skill and says how long the whole run would take. ``--resume`` goes on
 with a run's folder, running only what has no record yet. ``--scope`` runs
 each skill a scope names as its measure says (``skill_evals.Measure``): the
@@ -57,6 +57,7 @@ from pathlib import Path
 from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import benchmark, skill_evals
+from utk_curio.common.llm_endpoint import without_hosts
 from utk_curio.tools import skill_benchmark as benchmark_command
 from utk_curio.backend.app.agents.evaluation.report import scrub
 
@@ -213,7 +214,7 @@ class _Workers:
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a", encoding="utf-8") as sink:
             for line in process.stderr:
-                sink.write(skill_evals.without_hosts(scrub(line, values=self.secrets)))
+                sink.write(without_hosts(scrub(line, values=self.secrets)))
                 sink.flush()
 
     def _feed(self, process: subprocess.Popen, number: int) -> None:

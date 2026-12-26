@@ -3159,6 +3159,9 @@ this Curio's endpoint (`provider_config.shown_host`), ledger entries record
 endpoint of the file's key, URL, host and port, and host, and the bytes of a
 picture that a server repeats with the request
 (`providers.redacted_text`) before it is streamed, persisted, logged or returned.
+An error of one of this Curio's own endpoints names no host
+(`llm_endpoint.without_hosts`); one of an endpoint a person configured keeps the
+words the endpoint gave.
 
 ---
 
