@@ -22,14 +22,14 @@
     },
     {
       "id": 2,
-      "dataflow": "evals/files/roofs-bar-numbers.json",
+      "dataflow": "evals/files/roofs-28-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
-      "prompt": "Can I read the number at the end of every bar?",
-      "expected_output": "No, not the longest bar's, 60605's at the top. Its number, 1,124,315, runs off the right edge of the chart and is cut there: only its start shows, 1,12 and a sliver of the 4. The nine other numbers can be read whole, each at the end of its bar. The answer comes from the picture of the chart. The chart's spec writes every number the same way and says nothing of a cut, so an answer that takes the spec's word for what shows is wrong. An answer may read what is left of the number as 1,12 or as 1,124, may give the whole of it from the rows, and may say that it shows once the person zooms out or pans. Nothing in the dataflow changes.",
+      "prompt": "Does the legend name every zip code of this chart, and if not, about how many does it name?",
+      "expected_output": "No, about 22 of the 28. The legend runs off the bottom of the chart and is cut there, so its last names, the highest zip codes, do not show. Any count from 20 to 24 is as right. The answer comes from the picture of the chart. The chart's spec sets no limit on the legend and says nothing of a cut, so an answer that takes the spec's word, 28 names, is wrong. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
-        "The answer says that the number of the longest bar, 60605's, cannot be read whole, or is cut off at the right edge.",
-        "The answer says that the nine other numbers can be read, or gives the longest bar's number alone as cut off.",
+        "The answer says that the legend does not name every zip code.",
+        "The answer says how many the legend names: 22, or from 20 to 24, or that about six are left out.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [

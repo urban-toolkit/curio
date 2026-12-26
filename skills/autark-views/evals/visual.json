@@ -65,12 +65,12 @@
     {
       "id": 5,
       "target": {"kind": "node", "node": "building-map"},
-      "prompt": "Can I see every building on this map, and if not, why?",
-      "expected_output": "No. The map's own legend, Building height (m), lies over its lower right corner and hides the buildings that stand there: four whole, the two tallest among them, and two in part. An answer need not count or name them. A tall building also hides a little of what stands behind it, which an answer may add, and that alone is not enough. Neither the map's document nor the rows say where the legend lies or what is under it, so the answer comes from the picture of the map. Nothing in the dataflow changes.",
+      "prompt": "Is anything covering buildings on this map, and if so, what and where?",
+      "expected_output": "Yes. The map's own legend, Building height (m), lies over its lower right corner, which is its south-east, and covers the buildings that stand there: four whole, the two tallest among them, and two in part. An answer need not count or name them. A tall building also hides a little of what stands behind it, which an answer may add, and that alone is not enough. Neither the map's document nor the rows say where the legend lies or what is under it, so the answer comes from the picture of the map. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the map.",
-        "The answer says that not every building can be seen whole.",
-        "The answer says that the legend covers buildings, in the lower right corner of the map.",
+        "The answer says that the map's legend covers buildings.",
+        "The answer says where: in the lower right corner of the map, or its south-east.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [

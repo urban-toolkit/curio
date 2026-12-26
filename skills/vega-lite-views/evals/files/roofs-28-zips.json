@@ -21,10 +21,10 @@
         "type": "curio.builtin/python-computation",
         "x": 645,
         "y": 0,
-        "content": "roofs = [!! input_0 !!]\n\n# The ten zip codes with the most vegetated square feet\ntotals = roofs.groupby('zip')['VEGETATED_SQFT'].sum().reset_index()\nreturn totals.sort_values(by='VEGETATED_SQFT', ascending=False, ignore_index=True).head(10)\n",
+        "content": "roofs = [!! input_0 !!]\n\n# The 28 zip codes with the most vegetated square feet\ntotals = roofs.groupby('zip')['VEGETATED_SQFT'].sum().reset_index()\nreturn totals.sort_values(by='VEGETATED_SQFT', ascending=False, ignore_index=True).head(28)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Keep the ten zip codes with the most vegetated square feet.",
+        "goal": "Keep the 28 zip codes with the most vegetated square feet.",
         "title": "Top zip codes",
         "metadata": {
           "keywords": []
@@ -35,10 +35,10 @@
         "type": "curio.builtin/vis-vega",
         "x": 1290,
         "y": 0,
-        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The ten zip codes with the most green roof area\",\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"VEGETATED_SQFT\",\n      \"type\": \"quantitative\",\n      \"axis\": {\"title\": \"Total vegetated roof size (sqft)\", \"format\": \",d\"}\n    },\n    \"y\": {\n      \"field\": \"zip\",\n      \"type\": \"nominal\",\n      \"sort\": {\"field\": \"VEGETATED_SQFT\", \"op\": \"sum\", \"order\": \"descending\"},\n      \"axis\": {\"title\": \"Zip code\"}\n    }\n  },\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"zoom\",\n          \"select\": {\"type\": \"interval\", \"encodings\": [\"x\"]},\n          \"bind\": \"scales\"\n        }\n      ],\n      \"mark\": {\"type\": \"bar\", \"color\": \"seagreen\"}\n    },\n    {\n      \"mark\": {\"type\": \"text\", \"align\": \"left\", \"dx\": 4},\n      \"encoding\": {\n        \"text\": {\"field\": \"VEGETATED_SQFT\", \"type\": \"quantitative\", \"format\": \",d\"}\n      }\n    }\n  ]\n}\n",
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The 28 zip codes with the most green roof area\",\n  \"mark\": {\n    \"type\": \"bar\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"VEGETATED_SQFT\",\n      \"type\": \"quantitative\",\n      \"axis\": {\n        \"title\": \"Total vegetated roof size (sqft)\",\n        \"format\": \",d\"\n      }\n    },\n    \"y\": {\n      \"field\": \"zip\",\n      \"type\": \"nominal\",\n      \"sort\": \"-x\",\n      \"axis\": null\n    },\n    \"color\": {\n      \"field\": \"zip\",\n      \"type\": \"nominal\",\n      \"scale\": {\n        \"scheme\": \"category20\"\n      },\n      \"legend\": {\n        \"title\": \"Zip code\"\n      }\n    }\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Chart the ten zip codes by total vegetated square feet, one bar each with its number.",
+        "goal": "Chart the 28 zip codes by total vegetated square feet, one bar each, told apart by color.",
         "title": "Green roof area by zip code",
         "metadata": {
           "keywords": []
@@ -64,7 +64,7 @@
     "name": "Green roofs by zip code",
     "task": "",
     "timestamp": 1798243200000,
-    "provenance_id": "roofs-bar-numbers",
+    "provenance_id": "roofs-28-zips",
     "packages": []
   }
 }
