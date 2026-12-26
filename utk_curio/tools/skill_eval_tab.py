@@ -51,7 +51,7 @@ STARTS_S, OPENS_S = 180, 180
 #: How often the tab is looked at while its dataflow opens, in milliseconds,
 #: and how many looks in a row must find it open: a view can draw again as an
 #: input comes in.
-LOOK_MS, LOOKS = 250, 4
+LOOK_MS, STILL = 250, 4
 
 
 class Fault(Exception):
@@ -283,7 +283,7 @@ class Tab:
                 canvas = self._page.evaluate(_CANVAS_JS)
             left = _waits_for(canvas, nodes, views)
             open_for = 0 if left else open_for + 1
-            if open_for == LOOKS:
+            if open_for == STILL:
                 return canvas["nodes"]
             if not self._browser.is_connected():
                 raise Fault("the browser went away as its tab opened")
