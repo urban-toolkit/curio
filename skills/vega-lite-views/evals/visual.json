@@ -12,7 +12,7 @@
       "assertions": [
         "The model was sent the picture of the chart.",
         "The answer says that not every zip code can be read, because most of the bars have no zip code written beside them.",
-        "The answer says which part of the zip codes the axis does write: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough, or two or more of those 14 by name and none of the other 40.",
+        "The answer says which part of the zip codes the axis does write: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough, or two or more of those 14 by name. It gives none of the other 40 as written.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [

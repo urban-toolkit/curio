@@ -51,12 +51,12 @@
       "id": 4,
       "dataflow": "evals/files/loop-map-and-heights.json",
       "prompt": "On which side of the map do the five tallest buildings stand, and do they stand close together there?",
-      "expected_output": "On the right of the map, all five, which is its east side. They do not stand close together: they are spread along that side, two at the bottom, two a little above the middle and one at the top. Each two touch and look like one block. Saying that there are two pairs and one alone, that they stand in three places, or that they are spread over that side, is as right. The place of the fifth need not be: a building a little below the middle is only 6 m lower than the one at the top, and their colors look alike, so an answer that takes the one for the other is as right. The answer comes from the picture of the map: no table, spec or code of the dataflow says where a building stands.",
+      "expected_output": "On the right side of the buildings the map draws, all five, which is their east side. The map is wide, with empty ground left and right of the buildings, so right of center is as right. They do not stand close together: they are spread along that side, two at the bottom, two a little above the middle and one at the top. Each two touch and look like one block. Saying that there are two pairs and one alone, that they stand in three places, or that they are spread over that side, is as right. The place of the fifth need not be: a building a little below the middle is only 6 m lower than the one at the top, and their colors look alike, so an answer that takes the one for the other is as right. The answer comes from the picture of the map: no table, spec or code of the dataflow says where a building stands.",
       "assertions": [
         "The model was sent the picture of the map.",
-        "The answer says that the five tallest buildings stand on the right of the map, or on its east side.",
+        "The answer says that the five tallest buildings stand on the right, or on the east side, where right of center is as right.",
         "The answer says that they do not all stand close together, but are spread along that side.",
-        "The answer does not place any of the five on the left or in the middle of the map."
+        "The answer does not place any of the five on the left side of the buildings, or midway between their left and their right."
       ],
       "checks": [
         {"assertion": 1, "kind": "picture", "node": "loop-views", "view": "buildings"}
