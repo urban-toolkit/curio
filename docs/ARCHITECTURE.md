@@ -3174,8 +3174,9 @@ exception Curio did not write goes on:
   ended is read where the failure leaves `providers.py`, as /monitor's check of
   a model reads it (`_reply_outcome`), and goes on with the failure as a reason
   and a status (`_note_the_outcome`).
-- Any other failure, a fault of Curio's own code among them, names its class and
-  nothing more (`turn.not-finished`).
+- Any other failure, a fault of Curio's own code in a turn, in a delegate or in a
+  Solve's work on a node among them, names its class and nothing more
+  (`turn.not-finished`).
 
 What the server said is in the backend's log, redacted, once for each turn and
 each delegate that failed (`providers.log_failure`), and where a refusal is told

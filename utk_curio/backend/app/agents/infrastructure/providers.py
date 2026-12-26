@@ -599,13 +599,13 @@ def _as_logged(failure: BaseException, config: ProviderConfig | None) -> str:
 
 
 def log_failure(what: str, failure: BaseException, config: ProviderConfig | None) -> None:
-    """Write *failure*, which ended *what*, a turn or a delegate's run on
-    *config*, to the backend's log, for whoever runs this Curio, who finds
-    there what :func:`redacted_text` leaves unsaid: its class and its words
-    (:func:`_as_logged`), or, for a fault no request to the model's server
-    made and no class of Curio's tells, its traceback. /monitor shows no line
-    of that log. A call Stop or the clock ended (:class:`CallEnded`) is no
-    failure, and is not written."""
+    """Write *failure*, which ended *what*, a turn, a delegate's run or a
+    Solve's work on a node, on *config*, to the backend's log, for whoever
+    runs this Curio, who finds there what :func:`redacted_text` leaves
+    unsaid: its class and its words (:func:`_as_logged`), or, for a fault no
+    request to the model's server made and no class of Curio's tells, its
+    traceback. /monitor shows no line of that log. A call Stop or the clock
+    ended (:class:`CallEnded`) is no failure, and is not written."""
     if isinstance(failure, CallEnded):
         return
     if _is_curios(failure) or getattr(failure, _OUTCOME, None) is not None:

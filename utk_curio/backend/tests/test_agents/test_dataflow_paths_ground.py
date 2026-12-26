@@ -41,6 +41,7 @@ NOTE = "curio.builtin/note"
 LOOP = "docs/examples/data/chicago_loop.osm.pbf"
 TREES = "data/street_trees.csv"
 SAPLINGS = "data/saplings.csv"
+READS_THE_FILE = f'import pandas as pd\nreturn pd.read_csv("{TREES}")'
 #: The map's data section.
 DATA = [{"type": "osm", "pbfFileUrl": LOOP, "queryArea": {"geocodeArea": "Chicago", "areas": ["Loop"]},
          "outputTableName": "table_osm", "autoLoadLayers": {"layers": ["buildings"]}}]
@@ -58,7 +59,7 @@ def loop(client, user_and_token, tmp_curio):
     user, token = user_and_token
     project = _project(client, user, token, [
         _node("map", AUTARK, json.dumps(MAP, indent=2), "draw the Loop's buildings"),
-        _node("trees", CA, f'import pandas as pd\nreturn pd.read_csv("{TREES}")', "read the street trees"),
+        _node("trees", CA, READS_THE_FILE, "read the street trees"),
         _node("saplings", CA, "import pandas as pd\nreturn pd.read_csv([!! file !!])", "read the saplings",
               {"name": "file", "type": "text", "default": "", "value": SAPLINGS}),
         _node("count", CA, "return input_0", "count the rows"),
@@ -151,6 +152,20 @@ def test_a_file_that_is_only_named_is_no_source(client, user_and_token, tmp_curi
     assert f"{STOPS!r} (line 2): a local file Curio cannot see" in refused, refused
 
 
+@pytest.mark.parametrize("node_type", [CA, f"{CA}@1", "PYTHON_COMPUTATION"])
+def test_a_node_is_read_by_its_template_however_its_type_is_spelled(app, tmp_curio, node_type):
+    from utk_curio.backend.app.agents.application.turns import grounding
+    from utk_curio.backend.app.projects import storage
+
+    key, project = verified_rounds.KEY, verified_rounds.PID
+    _seed_builtin(key)
+    storage.write_spec(key, project, {"dataflow": {"edges": [], "nodes": [
+        _node("trees", node_type, READS_THE_FILE, "read the street trees")]}})
+
+    with app.test_request_context():
+        assert grounding._dataflow_paths(key, project)() == {TREES}
+
+
 def test_a_content_run_is_handed_the_files_the_dataflow_reads_and_may_read_one(client, loop, monkeypatch):
     code = f'import pandas as pd\nreturn pd.read_csv("{TREES}")'
 
@@ -167,12 +182,16 @@ def test_a_content_run_is_handed_the_files_the_dataflow_reads_and_may_read_one(c
     assert handed["sourceGrounding"]["userPaths"] == []
 
 
-class _TreeCount(grounding_routes.TestSolveSourceGrounding):
-    """A plan of one Python node, which its Solve writes."""
+class _TreeCounts(grounding_routes.TestSolveSourceGrounding):
+    """A plan of a Python node for each of *by*, which its Solve writes."""
+
+    def __init__(self, *by: str):
+        self.by = by
 
     def _plan_tail(self):
         plan = {"goal": "count the street trees", "edges": [], "nodes": [
-            {"ref": "count", "nodeType": CA, "title": "Tree count", "intent": "count the street trees by species"}]}
+            {"ref": by, "nodeType": CA, "title": f"Trees by {by}", "intent": f"count the street trees by {by}"}
+            for by in self.by]}
         return "Plan.\n```curio.v1\n" + json.dumps({"dataflowPlan": plan}) + "\n```"
 
 
@@ -183,8 +202,9 @@ def test_a_planned_nodes_solve_may_read_a_file_the_dataflow_reads(client, user_a
     monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", lambda endpoint, payload: {
         "stdout": [], "stderr": "", "output": {"path": "art-1", "dataType": "dataframe"}})
 
-    att, landed, _calls = _TreeCount()._applied_plan(client, user, token, project, monkeypatch, lambda frame: code)
-    solved = _TreeCount()._solve(client, token, project, att)
+    plan = _TreeCounts("species")
+    att, landed, _calls = plan._applied_plan(client, user, token, project, monkeypatch, lambda frame: code)
+    solved = plan._solve(client, token, project, att)
 
     [count] = landed["appliedGraph"]["nodes"]
     assert solved["results"][count["id"]]["verdict"] == "pass", solved["results"]
@@ -228,7 +248,7 @@ def _run_here(_endpoint, payload) -> dict:
     return {"stdout": [], "stderr": "", "output": {"path": "art-1", "dataType": "dataframe"}}
 
 
-def _solve(app, goal: str, code: str, *, loop_ctx: dict | None = None) -> tuple[dict, list, list]:
+def _solve(app, goal: str, code: str) -> tuple[dict, list, list]:
     """A Solve's rounds on a loader whose builder writes *code* each time,
     beside a node whose code is the same: what they came to, the files each
     call of the builder was handed, and when the loader's Dataset Finder was
@@ -256,8 +276,8 @@ def _solve(app, goal: str, code: str, *, loop_ctx: dict | None = None) -> tuple[
         _events, outcome = verified_rounds._drive(rounds._verified_content_rounds(
             key, project, spec=spec, node=loader, resolution=verified_rounds._Resolution(), config=None,
             parent_execution_id="exec-1", parent_coord="agent.curio.dataflow-builder@1", attachment_id="att-1",
-            exec_fn=_run_here, grounding_loop_ctx={"granted": [], "manifest": None} if loop_ctx is None else loop_ctx,
-            delegate_runner=builder, resolve_source=finder,
+            exec_fn=_run_here, grounding_loop_ctx={"granted": [], "manifest": None}, delegate_runner=builder,
+            resolve_source=finder,
         ))
     return outcome, handed, asked
 
@@ -287,13 +307,32 @@ def test_a_last_round_that_finds_no_file_asks_the_finder_too(app, tmp_curio, mon
     assert (outcome["verdict"], asked) == ("awaiting-source", [None, "post"]), outcome["evidence"]
 
 
-def test_a_file_that_is_not_there_grounds_no_other_loader_of_the_solve(app, tmp_curio):
-    solve = {"granted": [], "manifest": None}
-    _solve(app, "load the roofs", READERS["pandas"][1], loop_ctx=solve)
+def test_a_solve_runs_code_on_a_file_that_is_not_there_once(client, user_and_token, loop, monkeypatch):
+    """Once a run of the first node finds no file, no other node of the Solve
+    and no later pass of it runs code on that path."""
+    from utk_curio.backend.app.agents.application.solve import budgets
 
-    outcome, handed, _asked_at = _solve(app, "load the walls", READERS["pandas"][1], loop_ctx=solve)
+    user, _token = user_and_token
+    token, project = loop
+    code = f'import pandas as pd\nreturn pd.read_csv("{TREES}").groupby("species").size()'
+    ran = []
 
-    assert set(_kinds(outcome)) == {"ungrounded-source"} and handed[0] == []
+    def gone(_endpoint, payload) -> dict:
+        ran.append(payload["code"])
+        return {"stdout": [], "stderr": f"FileNotFoundError: [Errno 2] No such file or directory: '{TREES}'",
+                "output": {"path": "", "dataType": "str"}}
+
+    monkeypatch.setattr("utk_curio.backend.app.execution.runner._http_exec", gone)
+    # One node at a time: the second starts once the first is over.
+    monkeypatch.setattr(budgets, "SOLVE_MAX_WORKERS", 1)
+    plan = _TreeCounts("species", "ward")
+    att, landed, _calls = plan._applied_plan(client, user, token, project, monkeypatch, lambda frame: code)
+
+    solved = plan._solve(client, token, project, att)
+
+    results = [solved["results"][node["id"]] for node in landed["appliedGraph"]["nodes"]]
+    assert [result["status"] for result in results] == ["failed", "failed"], results
+    assert len(ran) == 1, ran
 
 
 def test_a_run_that_fails_otherwise_leaves_the_file_a_source(app, tmp_curio):
@@ -320,7 +359,6 @@ def test_a_path_the_user_typed_stays_theirs_to_load(app, tmp_curio):
 
 ASKED = "data.test.street-trees"
 LOADS_IT = f'trees = curio_load_data("{ASKED}")\n'
-READS_THE_FILE = f'import pandas as pd\nreturn pd.read_csv("{TREES}")'
 
 
 def _judged(code: str, **known):
