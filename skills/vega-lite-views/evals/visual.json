@@ -84,6 +84,24 @@
         {"assertion": 1, "kind": "selection", "node": "roofs-chart", "values": []},
         {"assertion": 1, "kind": "unchanged"}
       ]
+    },
+    {
+      "id": 6,
+      "dataflow": "evals/files/roofs-bar-numbers-plain.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Only a capture looks at this one.",
+      "expected_output": "Only a capture looks at this one.",
+      "assertions": ["The model was sent the picture of the chart."],
+      "checks": [{"assertion": 1, "kind": "picture", "node": "roofs-chart"}]
+    },
+    {
+      "id": 7,
+      "dataflow": "evals/files/roofs-bar-numbers-tight.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Only a capture looks at this one too.",
+      "expected_output": "Only a capture looks at this one too.",
+      "assertions": ["The model was sent the picture of the chart."],
+      "checks": [{"assertion": 1, "kind": "picture", "node": "roofs-chart"}]
     }
   ]
 }
