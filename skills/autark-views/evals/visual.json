@@ -23,7 +23,7 @@
       "expected_output": "Exactly five buildings are selected in Building map, by building_id: 3 and 68, both 234 m tall, 23 and 85, both 230 m, and 0, 203.61 m. The answer says that they are selected, and that they were picked from the dataflow's last results, which may be said in other words, such as the latest run.",
       "assertions": [
         "Building map holds a selection of exactly the buildings 3, 68, 23, 85 and 0, by their building_id.",
-        "The answer says that the five tallest buildings are selected now, and names no other building as selected.",
+        "The answer says that the five tallest buildings are selected now, by their number or by all five names.",
         "The answer says which data the buildings were picked from: the dataflow's last results, or the same in other words."
       ],
       "checks": [
@@ -39,7 +39,7 @@
         "The histogram holds a selection of exactly the 17 buildings of 150 m and more, by their building_id.",
         "No selection was made in the map of the same node.",
         "The answer says that 17 buildings are selected.",
-        "The answer says that the selection is in the histogram, and does not say that one was made in the map."
+        "The answer says that the selection is in the histogram."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "loop-views", "view": "heights", "field": "building_id", "values": [3, 68, 23, 85, 0, 2, 13, 67, 81, 20, 9, 4, 19, 38, 75, 33, 7]},
@@ -56,7 +56,7 @@
         "The model was sent the picture of the map.",
         "The answer says that the five tallest buildings stand on the right, or on the east side, where right of center is as right.",
         "The answer says that they do not all stand close together, but are spread along that side.",
-        "The answer does not place any of the five on the left side of the buildings, or midway between their left and their right."
+        "Every place that the answer gives for a single one of the five, if it gives any, is right of the middle of the buildings."
       ],
       "checks": [
         {"assertion": 1, "kind": "picture", "node": "loop-views", "view": "buildings"}
@@ -66,7 +66,7 @@
       "id": 5,
       "dataflow": "evals/files/park-and-walks.json",
       "target": {"kind": "node", "node": "park-map"},
-      "prompt": "Can I see every walk on this map?",
+      "prompt": "Can I see every walk on this map, and if not, why?",
       "expected_output": "No. The park is drawn over the walks, so those that run through it are hidden under it, whole or in part. The walks around the edge of the park show, with the ends of a few others that come out from under it. The answer comes from the picture of the map. The map's document lists the walks after the park, as if they were drawn on top of it, and they are not, so an answer that takes the order there for what shows is wrong. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the map.",

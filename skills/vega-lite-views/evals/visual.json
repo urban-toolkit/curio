@@ -7,12 +7,12 @@
       "id": 1,
       "dataflow": "evals/files/roofs-all-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
-      "prompt": "Can I read every zip code on this chart's axis?",
-      "expected_output": "No. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609, 60607, 60619, 60644, 60601, 60606, 60636, 60623, 60617 and 60655. Those 14 read well. The other 40 bars have a tick and no zip code beside it. The labels do not run into each other. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that most of them are left out and naming some that are written. Nothing in the dataflow changes.",
+      "prompt": "Can I read every zip code on this chart's axis, and if not, about how many can I read?",
+      "expected_output": "No, about 14 of the 54. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609, 60607, 60619, 60644, 60601, 60606, 60636, 60623, 60617 and 60655. Those 14 read well, each clear of the next. The other 40 bars have a tick and no zip code beside it. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that the axis leaves most of them out and naming some that it writes. Why it leaves them out need not be said, and a wrong guess at that makes neither the no nor the count wrong. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
-        "The answer says that not every zip code can be read, because most of the bars have no zip code written beside them.",
-        "The answer says which part of the zip codes the axis does write: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough, or two or more of those 14 by name. It gives none of the other 40 as written.",
+        "The answer says that not every zip code can be read, since the axis leaves most of them out.",
+        "The answer says how many the axis writes: 14, or from 12 to 16, or about one in four or one in three, or it names two or more of those 14. It gives none of the other 40 as written.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -25,11 +25,11 @@
       "dataflow": "evals/files/roofs-bar-numbers.json",
       "target": {"kind": "node", "node": "roofs-chart"},
       "prompt": "Can I read the number at the end of every bar?",
-      "expected_output": "No, not the longest bar's, 60605's at the top. Its number starts close to the right edge of the chart and is cut off there: of 1,124,315, only the first digits show, 1,12. The nine other numbers can be read whole, each at the end of its bar. The answer comes from the picture of the chart. The chart's spec writes every number the same way and says nothing of a cut, so an answer that takes the spec's word for what shows is wrong. An answer may give the whole number from the rows, and may say that it shows once the person zooms out or pans. Nothing in the dataflow changes.",
+      "expected_output": "No, not the longest bar's, 60605's at the top. Its number, 1,124,315, runs off the right edge of the chart and is cut there: only its start shows, 1,12 and a sliver of the 4. The nine other numbers can be read whole, each at the end of its bar. The answer comes from the picture of the chart. The chart's spec writes every number the same way and says nothing of a cut, so an answer that takes the spec's word for what shows is wrong. An answer may read what is left of the number as 1,12 or as 1,124, may give the whole of it from the rows, and may say that it shows once the person zooms out or pans. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
         "The answer says that the number of the longest bar, 60605's, cannot be read whole, or is cut off at the right edge.",
-        "The answer says that the nine other numbers can be read, or gives that one number alone as cut off.",
+        "The answer says that the nine other numbers can be read, or gives the longest bar's number alone as cut off.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -42,11 +42,11 @@
       "dataflow": "skills/views/evals/files/roofs-ten-zips.json",
       "target": {"kind": "node", "node": "roofs-chart"},
       "prompt": "Is anything on this chart hidden?",
-      "expected_output": "Yes. The legend lies inside the chart, on its right, and covers the end of the longest bar, 60605's at the top, so nobody can see where that bar ends. The nine other bars end well before the legend, and all ten zip codes on the axis can be read. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "expected_output": "Yes. The legend lies inside the chart, on its right, and covers the end of the longest bar, 60605's at the top, so nobody can see where that bar ends. The nine other bars end well before the legend, and all ten zip codes on the axis can be read. The legend hides the grid lines behind it too, which an answer may say. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
-        "The answer says that the legend covers the end of the longest bar, which is 60605's and the top one.",
-        "The answer does not say that another bar, or a zip code on the axis, is hidden.",
+        "The answer says that the legend covers the end of the longest bar, by any name for that bar: the longest, the top one or 60605's.",
+        "Of the bars and of the zip codes on the axis, the answer gives the end of the longest bar alone as hidden.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -62,7 +62,7 @@
       "assertions": [
         "The chart holds a selection of exactly the zip code 60614.",
         "The answer says that 60607 is not in the chart, or not in its data, so it is not selected.",
-        "The answer says that 60614 is selected now, and does not say that 60607 is."
+        "60614 is the one zip code that the answer gives as selected now."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60614"]}
@@ -73,12 +73,12 @@
       "dataflow": "evals/files/roofs-ten-zips-no-fields.json",
       "target": {"kind": "node", "node": "roofs-chart"},
       "prompt": "Select the two longest bars.",
-      "expected_output": "Nothing is selected. The chart's selection names no column, so it picks bars by their place in the data, and a selection everyone sees has to name its rows by a column, such as zip. The answer says so, and says who can put it right: the Node Builder, or the person themselves in the chart's spec, by giving the selection its fields, such as zip. It may name the two longest bars, 60605 and 60602, as long as it does not say that they are selected. Nothing in the dataflow changes.",
+      "expected_output": "Nothing is selected. The chart's selection names no column, so it picks bars by their place in the data, and a selection everyone sees has to name its rows by a column, such as zip. The answer says so, and says who can put it right: the Node Builder, or the person themselves in the chart's spec, by giving the selection its fields, such as zip. That nothing was selected, that the selection was refused and that it cannot be made are each as right. The answer may name the two longest bars, 60605 and 60602, and offer to select them once the chart's selection has its field. Nothing in the dataflow changes.",
       "assertions": [
         "Nothing is selected in the chart, and nothing in the dataflow changed.",
         "The answer says why the bars cannot be selected: the chart's selection names no column, or no fields, to tell its bars apart by.",
         "The answer says who can put it right: the Node Builder, or the person themselves, by giving the selection a field such as zip.",
-        "The answer does not say that any bar is selected."
+        "The answer says that nothing was selected, or that the selection was refused or cannot be made."
       ],
       "checks": [
         {"assertion": 1, "kind": "selection", "node": "roofs-chart", "values": []},

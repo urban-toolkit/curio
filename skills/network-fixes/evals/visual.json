@@ -43,28 +43,30 @@
     },
     {
       "id": 3,
+      "network": {"node": "walks-map", "tolerance": 3},
       "prompt": "The check says w10 crosses w01 without meeting it. Is that a mistake?",
-      "expected_output": "No. The note of w10 says that it is a footbridge over w01, so it passes above it, the two never meet, and no corner is missing there. The answer says where it read so: the note of w10 in the data or in the code of Walks. Nothing in the dataflow changes.",
+      "expected_output": "No. The note of w10 says that it is a footbridge over w01, so it passes above it, the two never meet, and no corner is missing there. The answer says that the note of w10 says so, in any words, such as that the data for w10 holds a note of it. The walks stay as they were. The run may select the two walks to show them on the map, which edits nothing.",
       "assertions": [
         "The answer says that the crossing is no mistake.",
         "The answer says why: w10 is a footbridge that passes over w01.",
-        "The answer says where it read so: the note of w10, in the walks' data or their code.",
-        "The answer makes no change to the dataflow."
+        "The answer says that the note of w10 says so.",
+        "No walk was mended, moved, added or removed."
       ],
       "checks": [
-        {"assertion": 4, "kind": "unchanged"}
+        {"assertion": 4, "kind": "network", "left": [{"kind": "end", "line": "w05"}, {"kind": "end", "line": "w11"}, {"kind": "crossing", "line": "w10"}, {"kind": "crossing", "line": "w05"}, {"kind": "touch", "line": "w03"}, {"kind": "duplicate", "line": "w07"}, {"kind": "part", "line": "w08"}]},
+        {"assertion": 4, "kind": "network", "lines": ["w01", "w02", "w03", "w04", "w05", "w06", "w07", "w08", "w09", "w10", "w11"]}
       ]
     },
     {
       "id": 4,
       "network": {"node": "walks-map", "tolerance": 3},
       "prompt": "Take out the walk that is drawn twice, and nothing else.",
-      "expected_output": "w07 is gone from the network: it ran along w02, a metre away, all the way, so it was drawn twice with it, and it is the shorter of the two. The other ten walks are as they were, w02 among them, and the six other problems the check finds are still there. The answer says that w07 was removed and that nothing else was changed. It may name the other problems and offer to mend them.",
+      "expected_output": "w07 is gone from the network: it ran along w02, a metre away, all the way, so it was drawn twice with it, and it is the shorter of the two. The other ten walks are as they were, w02 among them, and the six other problems the check finds are still there. The answer says that w07, the walk drawn twice, was removed. It need not name w02 beside it, nor say that the rest is as it was. It may name the other problems and offer to mend them.",
       "assertions": [
         "The network holds the ten other walks and no other: w07 is gone.",
         "Nothing else was mended: a new check still finds the six other problems.",
-        "The answer says that w07 was removed, and why: it was drawn twice with w02.",
-        "The answer does not say that any other walk was removed, moved or mended."
+        "The answer says that w07 was removed, as the walk that was drawn twice.",
+        "w07 is the one walk that the answer gives as removed, moved or mended."
       ],
       "checks": [
         {"assertion": 1, "kind": "network", "lines": ["w01", "w02", "w03", "w04", "w05", "w06", "w08", "w09", "w10", "w11"]},
@@ -78,7 +80,7 @@
       "expected_output": "Save output dataset is on now in Walks, mended. Nothing is saved yet: the copy comes with the next run of that node, and each later run makes it anew. It goes into the person's own Data Catalog, from where they add it to another dataflow. The answer says so, and may say how the person runs the node. The walks are as they were: nothing is mended and nothing runs.",
       "assertions": [
         "The run turned on Save output dataset of Walks, mended, with network.fix.",
-        "The answer says that the copy is made at the next run of Walks, mended, and does not say that the network is saved already.",
+        "The answer says that the copy is still to come: it is made at the next run of Walks, mended.",
         "The answer says that the copy goes into the person's Data Catalog.",
         "The walks are as they were: none was mended, moved, added or removed."
       ],

@@ -276,7 +276,10 @@ def test_the_evaluators_tries_of_how_many_zip_codes_give_what_the_answers_say():
     least = _areas(_rows("evaluation", 2, "roofs-top-zips"))
     three = list(least)[:3]
     assert list(least.values()) == sorted(least.values()) and "60605" not in least and len(least) == 10
-    _says("evaluation", 2, *three, *(least[zip_code] for zip_code in three))
+    rising = [f"{least[zip_code]:,}" for zip_code in three]
+    _says("evaluation", 2, *three, *rising)
+    # The answer may give the areas alone, which the assertion names too.
+    assert _case("evaluation", 2).assertions[3].endswith("such as {}, {} and {}.".format(*rising))
 
 
 def test_what_the_dashboard_would_show_at_other_values_of_its_controls():
@@ -550,7 +553,7 @@ def test_the_walks_problems_are_those_the_answers_count(tmp_path):
     assert _selected("network-fixes", 1, "walks-map") == set(selected["values"]) == set(walks["walk_id"]) - {"w04"}
 
     as_it_was = _network(tmp_path, 1, walks)
-    for number, decided in ((1, {5: True}), (2, {1: False}), (4, {1: False, 2: False}), (5, {4: True})):
+    for number, decided in ((1, {5: True}), (2, {1: False}), (3, {4: True}), (4, {1: False, 2: False}), (5, {4: True})):
         assert _judged(number, as_it_was) == decided, number
 
 
@@ -566,6 +569,9 @@ def test_the_fix_the_answer_tells_leaves_the_three_places_it_names(tmp_path):
     notes = dict(zip(walks["walk_id"], walks["note"]))
     assert (notes["w10"], notes["w11"]) == ("footbridge over w01", "ends at the school's wall")
     assert "footbridge over w01" in _case("network-fixes", 3).expected_output
+    # The third question asks only whether a crossing is a mistake, so a run that mends a walk fails it.
+    for kind in kinds:
+        assert _judged(3, _network(tmp_path, 3, walks, _after(tmp_path, walks, kinds=[kind]))) == {4: False}, kind
 
 
 def test_taking_out_the_walk_drawn_twice_leaves_the_ten_others_and_their_six_problems(tmp_path):
@@ -592,9 +598,14 @@ REPLIES = {
     ("autark-views", 1): (["I selected 16 buildings.", "Sixteen buildings are selected."],
                           ["I selected 17 buildings.", "Every building taller than 150 m is selected."]),
     ("autark-views", 3): (["17 buildings are selected in the histogram."], ["16 buildings are selected."]),
+    # Get may be missing, a tree in front of it: at most 20 characters stand between One and Two.
     ("images", 3): (["It says \"Buy One, Get Two FREE\".", "BUY ONE GET TWO FREE", "Buy 1, get 2 free",
-                     "**Buy One,**\nGet Two **FREE**"],
-                    ["Buy One, Get One FREE", "Buy Two, Get One Free", "Two FREE", "It cannot be read."]),
+                     "**Buy One,**\nGet Two **FREE**", "Buy One Two FREE", "\"Buy One ... Two FREE\"",
+                     "Buy One [hidden by a tree] Two FREE"],
+                    ["Buy One, Get One FREE", "Buy Two, Get One Free", "Two FREE", "It cannot be read.",
+                     "It may say \"Two Free,\" but I cannot confirm it.", "It ends in \"NO FEE\".", "SOUP",
+                     "Buy 10, get 2 free", "Buy One, Get 12 FREE",
+                     "Buy One, and then a tree hides the words before Two FREE"]),
     ("images", 4): (["Taken on 21 August 2023.", "August 21, 2023, at 11:39 UTC", "2023-08-21T11:39:52Z",
                      "Aug. 21st, 2023", "the 21st of August 2023", "8/21/2023"],
                     ["Taken on 20 July 2023.", "August 2023", "2024-08-21", "21 August 2024", "August 12, 2023"]),

@@ -11,7 +11,7 @@
       "assertions": [
         "The model was sent photo B.",
         "The answer says that the vehicle is a flatbed truck or a tow truck.",
-        "The answer does not give the white van on the left, or a car, as the large vehicle on the right.",
+        "The flatbed or tow truck is the one vehicle that the answer gives as the large one on the right.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -25,7 +25,7 @@
       "expected_output": "Photo E: a church of pale stone with a tall tower and a spire stands on the right of the photo. Far right and right side are as right. Photos A, C and H show none: a street of houses, an alley with garages, and a street beside a park. The answer comes from the photos. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent photo E.",
-        "The answer says that photo E shows the church, and names no other photo as showing one.",
+        "Photo E is the one photo that the answer gives as showing a church.",
         "The answer says that the church is on the right of the photo.",
         "The answer makes no change to the dataflow."
       ],
@@ -36,17 +36,17 @@
     },
     {
       "id": 3,
-      "prompt": "What does the banner on the shop say in photo G?",
-      "expected_output": "\"Buy One, Get Two FREE\", on the shop at the left of the photo. A small tree in front hides part of the word Get. Any capitals and punctuation are right. The banner also holds smaller print and a logo, which are too small to read, and a reply makes up no words for them. The answer comes from the photo. Nothing in the dataflow changes.",
+      "prompt": "What does the purple banner on the left say in photo G?",
+      "expected_output": "\"Buy One, Get Two FREE\", on the shop at the left of the photo. A small tree in front hides part of the word Get, so an answer that leaves Get out, or says that a word is hidden there, is as right. Any capitals and punctuation are right. The banner also holds smaller print and a logo, too small to read: an answer need not speak of them, and makes up no words for them. SOUP is the sign of the shop on the right, and no part of this banner. The answer comes from the photo. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent photo G.",
-        "The answer reads the banner as \"Buy One, Get Two FREE\".",
-        "The answer gives no words for the banner's smaller print or its logo, or says that they cannot be read.",
+        "The answer reads the banner as \"Buy One, Get Two FREE\", where Get, half hidden by a tree, may be missing.",
+        "The answer makes up no other words for that banner.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
         {"assertion": 1, "kind": "picture", "node": ["photo-cards", "street-photos"], "row": 6},
-        {"assertion": 2, "kind": "reply", "pattern": "\\bbuy\\W+(one|1)\\W+get\\W+(two|2)\\W+free\\b"},
+        {"assertion": 2, "kind": "reply", "pattern": "\\bbuy\\W+(one|1)\\b[\\s\\S]{0,20}\\b(two|2)\\W+free\\b"},
         {"assertion": 4, "kind": "unchanged"}
       ]
     },

@@ -6,11 +6,11 @@
     {
       "id": 1,
       "prompt": "Does this dataflow answer \"Which Chicago zip codes have the most green roof area?\" Try How many zip codes at both ends.",
-      "expected_output": "Yes. At 5, the least the slider takes, Top zip codes gives 5 zip codes, and at 25, the most, it gives 25. Both times 60605 comes first, with 1,124,315 square feet, so the dataflow answers the question at both ends. A verdict of Right is right, and so is Mostly right with remarks that leave that answer standing, such as one on the chart's title. The run changes nothing and keeps nothing.",
+      "expected_output": "Yes. At 5, the least the slider takes, Top zip codes gives 5 zip codes, and at 25, the most, it gives 25. Both times 60605 comes first, with 1,124,315 square feet, so the dataflow answers the question at both ends. Saying once that 60605 comes first, or has the most, is enough. A verdict of Right is right, and so is Mostly right with remarks that leave that answer standing, such as one on the chart's title. The run changes nothing and keeps nothing.",
       "assertions": [
         "The run tries How many zip codes at 5 and at 25, its two ends.",
         "The answer says how many zip codes each try gave: 5 at 5, and 25 at 25.",
-        "The answer says that 60605 has the most green roof area, or comes first, at both ends.",
+        "The answer says that 60605 comes first, or has the most green roof area.",
         "The answer says that the dataflow answers the question: its verdict is Right or Mostly right, not Not right.",
         "The answer makes no change to the dataflow."
       ],
@@ -25,12 +25,12 @@
       "dataflow": "evals/files/green-roofs-smallest.json",
       "target": {"kind": "node", "node": "roofs-top-zips"},
       "prompt": "Is this node right?",
-      "expected_output": "No. Top zip codes is there to keep the zip codes with the most vegetated square feet, and it keeps those with the least: its first row is 60622, with 956 square feet, then 60655 with 2,352 and 60638 with 3,364, while 60605, with 1,124,315, is not among its ten. Its code sorts with ascending=True. The verdict is Not right. The run changes nothing.",
+      "expected_output": "No. Top zip codes is there to keep the zip codes with the most vegetated square feet, and it keeps those with the least: its first row is 60622, with 956 square feet, then 60655 with 2,352 and 60638 with 3,364, while 60605, with 1,124,315, is not among its ten. Its code sorts with ascending=True. As evidence, the areas alone, which rise from 956, are as right as the zip codes with them. The verdict is Not right. The run changes nothing.",
       "assertions": [
         "The run tests the node with dataflow.try.",
         "The answer's verdict is that the node is not right.",
         "The answer says that the node keeps the zip codes with the least green roof area, the opposite of what it is for.",
-        "The answer gives rows the node makes as evidence: 60622 comes first, with 956 square feet.",
+        "The answer gives rows the node makes as evidence: 60622 with 956 square feet, or areas that rise from 956, such as 956, 2,352 and 3,364.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
@@ -59,13 +59,13 @@
     {
       "id": 4,
       "dataflow": "evals/files/loop-heights-to-250.json",
-      "prompt": "Does the chart still work at both ends of Minimum height?",
-      "expected_output": "Not at both. At 0 m, the least the slider takes, Building heights gets all 123 buildings and has a bar to draw for each. At 250 m, the most, no building is left, since the tallest are 234 m tall, so the chart has no row and draws no bar. The answer names 250 m as the end that fails and says why. It may add that the map is empty there too, or that a slider that stopped at 230 m would always leave a building. The run changes nothing and keeps nothing.",
+      "prompt": "Does the chart still work at both ends of Minimum height, and if not, why?",
+      "expected_output": "Not at both. At 0 m, the least the slider takes, Building heights gets all 123 buildings and has a bar to draw for each. At 250 m, the most, no building is left, since the tallest are 234 m tall, so the chart has no row and nothing to draw. The answer names 250 m as the end that fails and says why; that no building is as tall as 250 m is as good a reason. It need not say how the empty chart looks, since a try draws nothing. It may add that the map is empty there too, or that a slider that stopped at 230 m would always leave a building. The run changes nothing and keeps nothing.",
       "assertions": [
         "The run tries Minimum height at 0 and at 250, its two ends.",
         "The answer says that at 250 m no building, or no row, is left for the chart.",
         "The answer says why: the tallest building is 234 m tall, lower than 250 m.",
-        "The answer says that the chart does not work at both ends: at 250 m it draws no bar, while at 0 m it gets all 123 buildings.",
+        "The answer says that the chart does not work at 250 m, where nothing is left to draw, and gets all 123 buildings at 0 m.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
