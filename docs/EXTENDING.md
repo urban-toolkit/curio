@@ -856,7 +856,7 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
   - **Its set:** every skill's `evals/evals.json` and the grader's words, versioned by their hash. Numbers compare only within one version.
   - **Its metrics,** per skill and over every case:
     - success with the skill and without, the lift, and the share of runs that passed every assertion;
-    - reach;
+    - reach, the share of runs with the skill whose model it reached: loaded, handed, in the preamble, or handed with a view tool's result;
     - trigger recall and false triggers;
     - errors, cut and refused calls, and native turns;
     - cost.
@@ -872,6 +872,19 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
     - `--only grade` grades each of them with the model measured, with no run of the agent. That model's grades are what is measured, so `CURIO_EVAL_GRADER_MODEL` does not apply.
     - `benchmark.json`'s `as_grader` counts how often the model's grades agree with the truth, with its false passes and false fails, apart for the assertions checks decide, where no grader's verdict reaches a score.
     - A model whose grades agree on at least 90% of the other assertions can be the one grader.
+- **The visual set.** A skill about what a chart, a map or a result shows can also hold `evals/visual.json`: test cases whose dataflow has run, and is open in a Chrome tab signed in as the run's account, when their question is asked. Their agent reads its results, sees its views, selects in them and checks a network. The set is read, versioned, scored and compared apart from `evals/evals.json`, and its version also takes each dataflow it names.
+  - **The file** has the fields above but `trigger_queries`, and refuses any other. Each test case has a `dataflow` whose every node runs on the server, and can hold:
+    - `selected`: what the person selected before asking, a list in the shape a tab tells it: each a `node`, its `view` when the node has several, the `field`, how many `rows` or `tiles`, and their `keys`;
+    - `network`: `{"node": "<a map's id>", "layer": "<name>", "tolerance": <metres>}`, its `layer` optional: the map whose lines are checked again after the run.
+  - **Who answers:** an agent whose manifest delegates to none and holds only tools that read, look, select, try or mend (`LOOKS` in [`skill_evals.py`](../utk_curio/backend/app/agents/evaluation/skill_evals.py)), so no model writes code that runs. The View Analyst, the Evaluator and the Network Fixer do.
+  - **Its checks** are those above, a `tool` check's `args` reading the arguments of every call, a read's among them, and three more:
+    - `selection`: a `view` of `node` holds exactly `values`, in any order, in `field` when named; `"values": []` is no agent's selection there;
+    - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named;
+    - `network`: what the new check of the case's `network` finds, either `left`, a `kind` and a `line` for each problem left, or `lines`, the ids of the lines the map draws.
+  - **To run it,** add `--set visual` to the command above. It needs the built page (`npm ci` and `npm run build` in `utk_curio/frontend/urban-workflows`) and Google Chrome with WebGPU; `python utk_curio/tools/skill_eval_tab.py` says whether that Chrome draws on a GPU. A dataflow with a JavaScript node, or an Autark node that loads data, also needs Node.js and the sandbox's packages (`npm ci` in the repository's root). Each worker has a sandbox and a browser of its own beside it.
+  - **A fault of the test,** such as a node that failed, a view that did not draw or a tab that sent no picture, is no wrong answer. The run is tried once more in a new browser, then ends as an error whose `run.json` says why (`fault`), which no rate counts.
+  - **What a run keeps besides,** in its `outputs/`, which its grader is not shown: `pictures/`, each picture the model was sent; `all-calls.json`, each call with its arguments; and `state.json`, the agents' selections, the chat's pictures and the network's new check.
+  - **A model that takes no pictures:** each worker asks its model once whether it does (`takesPictures` in `run.json`), and the scores of one that does not leave out the test cases with a `picture` check.
 - **On GitHub.** The Skill evaluations workflow ([`skill-evals.yml`](../.github/workflows/skill-evals.yml)) runs only when someone starts it, from the Actions tab or with `gh workflow run skill-evals.yml --ref <branch> -f scope=<scope>`, on the branch whose skills it measures.
   - **What it runs on:** every model the repository variable `CURIO_EVAL_MODELS` lists (a JSON list), or its `models` input, side by side. It reaches them through the endpoint of the secrets `CURIO_EVAL_BASE_URL` and `CURIO_EVAL_API_KEY`, on one runner labelled `skill-evals`, with the branch's own code.
   - **Its web search:** the agents search the web through SearXNG, the [web search service](DEPLOYMENT.md#web-search) of dev and stable, which the job starts beside the evaluations and checks before the first run. The report names it with its image, and a skill whose agents search, such as research-notes and fact-checking, compares only with runs of the same search.
@@ -882,13 +895,21 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
     - anything else, agent text and code among it: nothing, since no skill changed.
 
     The other values are `smoke` (every skill's first test case, once, with the skill, a live check of agent code), `core`, `full`, `graders` (each model grades every skill's grader truth, once) and skill names.
-  - **Its report:** its page, `curio-skill-evals-report.html`, is the run's artifact, and its tables are in the run's summary. It holds the benchmark's leaderboard, each skill's success per model, and each model compared with main's last run, which is what later runs compare with. A `graders` run holds each model's agreement with the grader truth and names the best usable grader; later runs do not compare with it. The repository variable `CURIO_EVAL_GRADER` names the graders.
+  - **The visual set** has four values of its own, which run in a job of their own on a GPU runner, with the built page of main's newest image, once its Chrome draws on the GPU:
+    - `visual`: every test case, three runs both ways;
+    - `visual-smoke`: every test case, once, with the skill;
+    - `visual-blind`: every test case with a `picture` check, once, of a model that is sent no picture. One it still answers right does not test seeing;
+    - `visual-capture`: a picture of every view of each dataflow, with no model and no key.
+
+    `auto` measures nothing of a change to `evals/visual.json`, or to a dataflow only it names.
+  - **Its other inputs:** `graders`, a JSON list in place of `CURIO_EVAL_GRADER`, and `jobs`, the workers each model runs, a number or a JSON object of a number per model, in place of the repository variable `CURIO_EVAL_JOBS`. With neither, a model runs 4 workers, and 2 of the visual set.
+  - **Its report:** its page, `curio-skill-evals-report.html`, is the run's artifact, and its tables are in the run's summary. It holds the benchmark's leaderboard, each skill's success per model, and each model compared with main's last run, which is what later runs compare with. A `graders` run holds each model's agreement with the grader truth and names the best usable grader; later runs do not compare with it. The repository variable `CURIO_EVAL_GRADER` names the graders. The visual set's page is `curio-skill-evals-visual-report.html`: it shows the pictures a run was sent beside the assertions it failed, a photo's with its photographer, lists the faults of the test apart from the model's errors, and compares with main's last run of the visual set.
   - **What fails it:**
     - a model that does not answer its probe;
-    - a run left in an error after the retries;
+    - a run left in an error after the retries, or one the test itself failed;
     - a file that holds the endpoint;
     - a skill shown worse than main's last run: the 95% interval of the paired difference lies below zero.
 
     Each skill's floor in [`skill_eval_floors.json`](../scripts/skill_eval_floors.json), 15 points under its baseline, shows on the report beside its pass rate and fails nothing.
 
-  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above.
+  `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, and `test_visual_skill_evals_e2e.py` runs it in Chrome.
