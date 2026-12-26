@@ -13,6 +13,7 @@ import {
   UserData,
 } from "../utils/authApi";
 import { askAgain } from "../utils/askAgain";
+import { loadPagesBehindSignIn } from "../pages/pageParts";
 import { refreshPackageRegistry } from "../registry/packageRegistryBootstrap";
 import { UserContext } from "./userContext";
 import { Loading } from "../components/login/Loading";
@@ -201,41 +202,44 @@ const UserProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, []);
 
+  // The page a form leads to loads while the server answers, and the form stays
+  // until both are here: that page then takes its place at once.
+  const enter = useCallback(
+    async (answer: Promise<{ user: UserData; token: string }>) => {
+      const [res] = await Promise.all([answer, loadPagesBehindSignIn(skipProjectPage ? "/dataflow" : "/projects")]);
+      return handleAuth(res);
+    },
+    [handleAuth, skipProjectPage]
+  );
+
   // `loading` belongs to the mount-time bootstrap alone. It gates `children`
   // below, so setting it here would unmount whatever form is awaiting this
   // call: on a rejection a *fresh* form remounts with empty fields and no
   // error, because the catch that set the error ran on the old instance. The
   // forms track their own submitting state and disable their buttons.
   const signup = useCallback(
-    async (data: {
+    (data: {
       name: string;
       username: string;
       password: string;
       email?: string;
-    }) => {
-      const res = await authApi.signup(data);
-      return handleAuth(res);
-    },
-    [handleAuth]
+    }) => enter(authApi.signup(data)),
+    [enter]
   );
 
   const signin = useCallback(
-    async (identifier: string, password: string) => {
-      const res = await authApi.signin({ identifier, password });
-      return handleAuth(res);
-    },
-    [handleAuth]
+    (identifier: string, password: string) => enter(authApi.signin({ identifier, password })),
+    [enter]
   );
 
   const signinGuest = useCallback(async () => {
     try {
-      const res = await authApi.signinGuest();
-      return handleAuth(res);
+      return await enter(authApi.signinGuest());
     } catch (e) {
       console.error(e);
       return null;
     }
-  }, [handleAuth]);
+  }, [enter]);
 
   const signout = useCallback(async () => {
     if (!enableUserAuth) {

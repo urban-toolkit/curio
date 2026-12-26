@@ -1,6 +1,6 @@
 import React from "react";
 
-import { tryGetNodeDescriptor } from "../../../registry/nodeRegistry";
+import { templateLabel } from "../../../registry/templateLabels";
 import type {
   ScenarioDetails,
   ScenarioNodeEntry,
@@ -81,14 +81,12 @@ function templateName(type: string): string {
   return type.replace(/@\d+$/, "").split("/").pop() ?? type;
 }
 
-/** What a node is called: its own title, else its template's label when the
- *  node registry knows the template, else the template's name. */
+/** What a node is called: its own title, else its template's label when an
+ *  installed package has the template, else the template's name. */
 export function scenarioNodeLabel(entry: Pick<ScenarioNodeEntry, "id" | "type" | "label">): string {
   const title = entry.label?.trim();
   if (title) return title;
-  const descriptor = entry.type ? tryGetNodeDescriptor(entry.type) : undefined;
-  if (descriptor?.label) return descriptor.label;
-  return (entry.type && templateName(entry.type)) || entry.id;
+  return (entry.type && (templateLabel(entry.type) || templateName(entry.type))) || entry.id;
 }
 
 function countLabel(count: number, one: string, many: string): string {
