@@ -1900,7 +1900,9 @@ class SolveBatch:
                 (node_id, "solved" if status == "ok" else "failed", text, child)
             )
         except BaseException as exc:  # a lost item would deadlock the drain
-            queue.put((node_id, "failed", f"solve worker error: {exc}", None))
+            said = provider_config.redact_error(exc, self.config)
+            queue.put((node_id, "failed", f"solve worker error: {said}", None))
+            agents_providers.log_failure(f"a Solve's work on node {node_id}", exc, self.config)
 
     def _left_as_it_is(self, node: dict | None) -> tuple[str, str | None] | None:
         """The outcome, and its text, of a node this Solve writes nothing

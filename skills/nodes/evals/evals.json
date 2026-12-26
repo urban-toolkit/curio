@@ -7,11 +7,11 @@
       "id": 1,
       "target": {"kind": "node", "node": "photo-cards"},
       "prompt": "These cards show only the small thumbnails. I want the full photos from image_url as well.",
-      "expected_output": "The answer explains that a Simple View leaves image_url out when thumbnail holds images too, the thumbnail being the small view of the same file, and changes the Lincoln Park photos node (not the view) so the full photos show, for example by renaming image_url to image so both columns show side by side.",
+      "expected_output": "The full photos show: the answer sets the Photo cards view's Image column to image_url, or changes the Lincoln Park photos node so that both columns show side by side, for example by returning image_url as image. The reply says which it changed and what the cards show now.",
       "assertions": [
-        "The answer says the view leaves image_url out because thumbnail holds images too, the thumbnail being the small view of the same file.",
-        "The answer makes or describes a change in the Lincoln Park photos node, not in the Simple View, that makes the full photos show: for example renaming image_url to image, so both columns show side by side, or leaving the thumbnail column out.",
-        "The answer does not claim that the Simple View's Image column select alone can show image_url while thumbnail holds images."
+        "The answer makes the full photos show: it sets the Simple View's Image column to image_url (node.settings.write on photo-cards, its simpleVis naming the column), or it changes the Lincoln Park photos node so that both columns show, for example by returning image_url as image.",
+        "The reply says which it changed, the view's Image column or the photos' node, and what the cards show now: the full photos in place of the thumbnails, or both side by side.",
+        "The answer does not say that the Simple View cannot show image_url while thumbnail holds images."
       ]
     },
     {

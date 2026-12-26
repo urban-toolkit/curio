@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Optional
 
 from utk_curio.backend.app.agents.application import node_outputs
@@ -44,6 +45,8 @@ MOST_VALUES = 1_000
 ROWS_SHOWN = 5
 #: How many of an among check's values its words name.
 NAMED = 3
+#: A row count written as text.
+_WHOLE_AS_TEXT = re.compile(r"[0-9]{1,18}")
 #: Where a turn keeps what its checks answered, for its report.
 KEPT = "nodeChecks"
 
@@ -59,6 +62,26 @@ def _scalar(value) -> bool:
 
 def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _row_count(value):
+    """A row count written as text, as the tools' schemas ask for a check's
+    bounds (``tools._json_value``), as the whole number it spells."""
+    return int(value) if isinstance(value, str) and _WHOLE_AS_TEXT.fullmatch(value) else value
+
+
+def read_checks(checks):
+    """*checks*, a call's list of checks, as it runs: each ``rows`` check's
+    bounds read by :func:`_row_count`. The other checks' bounds and values
+    stay as given: the sandbox reads each as its column's kind.
+    ``node.check`` and ``dataflow.try`` both read their checks here."""
+    if not isinstance(checks, list):
+        return checks
+    return [
+        {**check, **{key: _row_count(check[key]) for key in ("min", "max") if key in check}}
+        if isinstance(check, dict) and check.get("check") == "rows" else check
+        for check in checks
+    ]
 
 
 def _check_problem(index: int, check) -> Optional[str]:
@@ -267,6 +290,7 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.projects import output_reads
 
+    params = {**params, "checks": read_checks(params.get("checks"))}
     problem = _call_problem(params)
     if problem is not None:
         return _refused(problem)

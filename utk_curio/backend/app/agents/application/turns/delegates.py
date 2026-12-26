@@ -1730,8 +1730,8 @@ def _enriched_delegate_inputs(
     # dev/114 — the SEVENTH application: a data-loading node's content child
     # is HANDED its grounded sources (catalog paths, the user's paths, the
     # URLs already verified) instead of guessing a filename. The paths are the
-    # ones the user typed, which the write's gate holds the content to: the
-    # intent is the delegating agent's words.
+    # ones the user typed and those the dataflow's nodes read, which the
+    # write's gate holds the content to: the intent is the delegating agent's words.
     if "sourceGrounding" not in enriched and source_grounding.loads_dataset(
         node_type, agents_roster._roster_templates(user_key, project_id)
     ):

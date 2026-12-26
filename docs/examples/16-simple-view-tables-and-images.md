@@ -131,7 +131,8 @@ It checks the column names it knows first, in this order:
 | `overlay_url` | a URL or a `data:` URI |
 
 When a frame carries both `image_url` and `thumbnail`, as a collection's rows
-do, the cards show the `thumbnail`.
+do, the cards show the `thumbnail`. Ask an agent for the full photos, and it picks
+`image_url` for the view.
 
 If a frame carries none of those, it falls back to reading the values: a column
 whose cells are `data:` URIs, URLs ending in an image extension, or paths of
@@ -148,7 +149,8 @@ This frame has two image columns, so each card shows both side by side and the
 node grows an **Image column** selector. Leave it on `all` to compare the tile
 against its mask, or pin the node to one column. The choice is saved with the
 dataflow, so a second `Simple View` wired to the same node can sit beside this
-one showing only the masks.
+one showing only the masks. While a column is picked, by you or an agent, the
+selector lists every column that holds images, and `all` undoes the pick.
 
 A card is one row, so clicking a card selects that row in the views linked to
 the node by an interaction edge.

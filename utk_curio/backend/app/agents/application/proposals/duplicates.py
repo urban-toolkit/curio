@@ -21,6 +21,7 @@ still holds the code it was given and the scenario holds no other node.
 
 from __future__ import annotations
 
+import functools
 import json
 import uuid
 
@@ -74,7 +75,7 @@ def find(scenarios: list, wanted: object) -> tuple[dict | None, str | None]:
 
 
 def _values(user_key: str, project_id: str, raw: object, scenario: dict, members: list,
-            nodes: dict) -> tuple[dict, dict, list[str], list[str]]:
+            nodes: dict, spec: dict) -> tuple[dict, dict, list[str], list[str]]:
     """The copies' widget values, by original node id, each judged by its
     widget's rule as ``node.settings.write`` judges it; the widgets their
     templates declare that a node holds none of yet, which its copy takes
@@ -97,8 +98,10 @@ def _values(user_key: str, project_id: str, raw: object, scenario: dict, members
                 name=repr(scenario["name"]), members=", ".join(members),
             ))
             continue
-        _entry, label, held, widgets = agents_mint._settable_widgets(user_key, project_id, nodes[node_id])
-        parsed, found = widget_grammar.parse_values(chosen, widgets, where, label)
+        node = nodes[node_id]
+        _entry, label, held, widgets = agents_mint._settable_widgets(user_key, project_id, node)
+        parsed, found = widget_grammar.parse_values(
+            chosen, widgets, where, label, functools.partial(agents_mint._feeds, user_key, project_id, spec, node))
         problems += found
         if found or not parsed:
             continue
@@ -147,7 +150,7 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
             return agents_tool_rounds._refuse_params(agent_text.message(
                 "scenario-duplicate.name-taken", name=repr(name), held=repr(held),
             ))
-    values, adds, lines, problems = _values(user_key, project_id, params.get("values"), scenario, members, nodes)
+    values, adds, lines, problems = _values(user_key, project_id, params.get("values"), scenario, members, nodes, spec)
     if problems:
         return agents_tool_rounds._refuse_params("; ".join(problems))
     summary = f"Duplicated the scenario {scenario['name']}"

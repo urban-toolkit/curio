@@ -61,7 +61,7 @@ Change the settings of ONE node already on the canvas, as picking them in the no
 ### Parameters
 
 - dataPool: The Data Pool's conflict modes to change: each mode given is picked, one left out stays, and {} puts both back to OVERWRITE.
-- simpleVis: The Simple View's image column: {"imageColumn": "<column>"} shows that column alone, and {} shows every image column.
+- simpleVis: The Simple View's image column: {"imageColumn": "<column>"} shows that column alone, any one that holds images, image_url beside a thumbnail too, and {} shows again what the view shows by itself.
 - widgets: A new value for each widget named, {"<widget name>": <value>}: a widget the node has, and a value its type and options take, as JSON.
 
 ## catalog.search
@@ -411,4 +411,4 @@ Delegate one specialized capability to the agent that handles it, and receive it
 - dataPool.insideChart: How the selects of one chart combine.
 - dataPool.betweenCharts: How the latest selections of the charts linked to the pool combine.
 - simpleVis: A Simple View node's image column; it holds no content.
-- simpleVis.imageColumn: The one image column it shows, by name; every image column when absent.
+- simpleVis.imageColumn: The one image column it shows, by name, any that holds images; when absent, every image column but an image_url beside a thumbnail.

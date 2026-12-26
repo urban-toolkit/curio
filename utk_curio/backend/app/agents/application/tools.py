@@ -2226,7 +2226,7 @@ def _execute_web_fetch(params: dict) -> tuple[str, str]:
     try:
         # Every key of the run's scope is out of the page before any cut of
         # it, fetch's or the preview's, so no cut keeps a part of one.
-        result = egress.fetch(url.strip(), scope_keys=True)
+        result = egress.fetch(url.strip(), scope_keys=True, headers={"User-Agent": egress.USER_AGENT})
     except egress.EgressDeadlinePassed:
         return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
@@ -2279,6 +2279,7 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
         result = egress.fetch(
             template.replace("{q}", quote(query.strip())),
             trusted_host=egress.trusted_host_of(template),
+            headers={"User-Agent": egress.USER_AGENT},
         )
     except egress.EgressDeadlinePassed:
         return "error", agent_text.message("tools.request-past-deadline")

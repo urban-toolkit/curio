@@ -430,7 +430,12 @@ def run_delegate(
             _record("error", {}, pins),
         )
     except Exception as exc:  # resolution/policy failure - data, not an error
-        return ("error", agent_text.message("delegate.could-not-start", coord=coord, exc=exc), _record("error", {}, pins))
+        providers.log_failure(f"delegate {coord} (run {child_id})", exc, config)
+        return (
+            "error",
+            agent_text.message("delegate.could-not-start", coord=coord, exc=provider_config.redact_error(exc, config)),
+            _record("error", {}, pins),
+        )
     pins = child.pins
     if uses_skills is not None:
         held = pins.get("skills") or {}
@@ -442,6 +447,7 @@ def run_delegate(
     try:
         turn = _ask_child(child, turns, usage_sink)
     except Exception as exc:
+        providers.log_failure(f"delegate {coord} (run {child_id})", exc, config)
         ledger.settle(user_key, child.reservation, usage=usage_sink or None, status="error")
         return (
             "error",
