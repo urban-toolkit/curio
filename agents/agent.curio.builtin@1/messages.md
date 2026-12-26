@@ -1165,6 +1165,22 @@ values must map a node of the scenario, by its id, to its widget values: {"<node
 
 {where}.pickedBy must be a text naming an input circle, such as input_0, or a key of the dict on it, such as input_0.camera
 
+## widget.picked
+
+{where}: {widget} is picked by {by}, and a run reads no other value: leave this one out, and set what the node on that input returns
+
+## widget.picked-by-widgets
+
+{where}: {widget} of {node} is picked by {by}, from {source}: change {widgets} there instead (node {source_id})
+
+## widget.picked-by-a-node
+
+{where}: {widget} of {node} is picked by {by}, from {source}: change what that node returns instead (node {source_id})
+
+## widget.picked-by-no-node
+
+{where}: {widget} of {node} is picked by {by}, and no node is connected to that input: connect one that returns one of its choices there: {choices}
+
 ## widget.display-choice
 
 {where}.display must be one of {choice_displays}

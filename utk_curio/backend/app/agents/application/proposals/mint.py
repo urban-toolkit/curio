@@ -799,6 +799,23 @@ def _settable_widgets(user_key: str, project_id: str, node: dict) -> tuple[dict 
     return entry, label, held, widgets
 
 
+def _feeds(user_key: str, project_id: str, spec: dict, node: dict) -> dict:
+    """The saved *node*'s name, and the node of *spec* on each of its input
+    circles, with its name, its id and its widgets: what the refusal of a
+    value an input picks names (``widget_grammar.picked_problem``)."""
+    from utk_curio.backend.app.execution.node_names import template_labels
+
+    templates = template_labels(user_key, project_id)
+    nodes = {n.get("id"): n for n in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(n, dict)}
+    flow = workflow_spec.parse_workflow_dict(spec)
+    inputs = {}
+    for slot, source_id in zip(flow.input_slots(node["id"]), flow.upstream_nodes(node["id"])):
+        source = nodes.get(source_id) or {}
+        inputs.setdefault(slot, {"id": source_id, "name": labels.node_label(source, templates=templates) or source_id,
+                                 "widgets": normalize_widgets((source.get("metadata") or {}).get("widgets"))})
+    return {"name": labels.node_label(node, templates=templates), "inputs": inputs}
+
+
 def _mint_node_settings_write(
     user_key: str, project_id: str, loop_ctx: dict, req: dict
 ) -> tuple[str, str, dict | None]:
@@ -839,7 +856,8 @@ def _mint_node_settings_write(
         behavior = packages_services.template_behavior(user_key, project_id, node.get("type"))
         problems += node_settings.template_problems(change, behavior, label, lambda key: f"params.{key}")
     # Each value by its widget's rule, as the Widgets tab takes it.
-    values, widget_problems = widget_grammar.parse_values(params.get("widgets"), widgets, "params.widgets", label)
+    values, widget_problems = widget_grammar.parse_values(
+        params.get("widgets"), widgets, "params.widgets", label, lambda: _feeds(user_key, project_id, spec, node))
     problems += widget_problems
     if problems:
         return agents_tool_rounds._refuse_params("; ".join(problems))
