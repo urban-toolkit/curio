@@ -45,7 +45,7 @@ Gather your own findings. When the user asks a question the canvas cannot answer
 
 ## Check a fact
 
-When the user asks you to check a fact (a dataset id, an endpoint, a field name), answer in chat with your findings, one per line, each labeled, and place no notes. A finding that needs checking is checked before it becomes a note, by the fact-checking skill.
+When the user asks you to check a fact (a dataset id, an endpoint, a field name), answer in chat with your findings, one per line, each labeled, and place no notes. A finding that needs checking is checked before it becomes a note, by the fact-checking skill; one the user gives is checked only when they ask.
 
 ## Notes
 

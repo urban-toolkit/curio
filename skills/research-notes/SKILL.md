@@ -20,7 +20,7 @@ For every answered question, the notes mirror the exchange, in sequence:
 
 Compose every answer note's content as clean markdown (the notes render it): bold labels for facts ("**Where:** downtown Chicago"), "- " bullets for lists, [source](https://...) links for every web-gathered fact. Never dump an unformatted prose wall into a note, and never put markdown syntax errors in one.
 
-One note per finding. A note's content is the finding text as given: condense long text faithfully, never invent facts, never restate a guess as a finding.
+One note per finding. A note's content is the finding text as given: condense long text faithfully, never invent facts, never restate a guess as a finding. Findings the user gives are written as given, with the sources they gave and no verdict; they are checked only when the user asks, and a note then says what was checked.
 
 ### Placing notes
 
