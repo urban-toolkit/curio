@@ -131,6 +131,10 @@ CODE = {
      '<VRTRasterBand dataType="" band=""><Colo'): "the XML of a band of map tiles' first level, which GDAL reads",
     ("utk_curio/tools/preview_runner.py", "<module>",
      "\nwindow.__curioDrive = function (stateNa"): "the JavaScript the preview runner runs",
+    ("utk_curio/tools/skill_eval_tab.py", "<module>",
+     "() => {\n    const brief = (value) => Arr"): "the JavaScript that reads what an evaluation's tab shows",
+    ("utk_curio/tools/skill_eval_tab.py", "<module>",
+     "async () => {\n    await window.__curio_p"): "the JavaScript that reads Chrome's WebGPU adapter",
 }
 
 
