@@ -3,9 +3,9 @@
 A chat, a delegate's card, their transcripts and the model that asked a
 delegate read one of Curio's own sentences (``messages.md``), by how the request
 to the model's server ended. What the server said is in the backend's log, once
-for each turn and each delegate that failed. A fault of Curio's own code names
-its class alone, and is in that log with its traceback. An endpoint a person
-configured keeps the words its server gave.
+for each turn and each delegate that failed. A fault of Curio's own code, in a
+turn or in a Solve, names its class alone, and is in that log with its
+traceback. An endpoint a person configured keeps the words its server gave.
 
 The failures are the SDKs' own: a server on 127.0.0.1 fails every request, and
 what it says holds a word nothing else here says (:data:`SENTINEL`).
@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import queue
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -43,16 +44,16 @@ READ = {
     "429": "the model's server is busy (HTTP 429); try again in a moment, or pick another model",
     "500": "the model's server failed (HTTP 500); try again in a moment, or pick another model",
     "400": "the model's server refused the request (HTTP 400); pick another model, or tell whoever runs this Curio",
-    "in its stream": "the model's server failed (HTTP 529); try again in a moment, or pick another model",
+    "in-its-stream": "the model's server failed (HTTP 529); try again in a moment, or pick another model",
     "unreadable": "the model's server sent an answer Curio could not read; try again, or pick another model",
-    "too long": "this is longer than the model can read at once; start a new chat, or pick another model",
+    "too-long": "this is longer than the model can read at once; start a new chat, or pick another model",
 }
 #: Each API with the ways its model is failed here. An OpenAI-compatible request its server holds says that the
 #: server stopped sending (``test_model_server_stalls.py``).
 WAYS = [
     *(("openai_compatible", how) for how in READ if how != "held"),
     *(("anthropic", how) for how in READ if how != "held"),
-    *(("gemini", how) for how in READ if how != "in its stream"),
+    *(("gemini", how) for how in READ if how != "in-its-stream"),
 ]
 
 
@@ -104,8 +105,8 @@ def _unreadable(handler) -> None:
 _FAILS = {
     "held": lambda handler: handler.server.released.wait(30),
     "429": _status(429), "500": _status(500), "400": _status(400),
-    "in its stream": _in_its_stream, "unreadable": _unreadable,
-    "too long": _status(400, f"{SAID}: this model's maximum context length is 8192 tokens"),
+    "in-its-stream": _in_its_stream, "unreadable": _unreadable,
+    "too-long": _status(400, f"{SAID}: this model's maximum context length is 8192 tokens"),
 }
 
 
@@ -169,7 +170,8 @@ def _failure(config: ProviderConfig, asked: str) -> Exception:
 
 
 def _failures_logged(caplog) -> list[str]:
-    """What the backend's log says of each turn and each delegate that failed."""
+    """What the backend's log says of each turn, each delegate and each work
+    of a Solve that failed."""
     return [record.getMessage() for record in caplog.records
             if record.name == providers.__name__ and record.levelno == logging.ERROR]
 
@@ -190,7 +192,7 @@ def test_a_failed_request_is_told_by_how_it_ended(failing, api_type, how, asked)
     assert provider_config.redact_error(_failure(config, asked), config) == READ[how]
 
 
-@pytest.mark.parametrize("how", ["refused", "429", "500", "400", "in its stream", "unreadable"])
+@pytest.mark.parametrize("how", ["refused", "429", "500", "400", "in-its-stream", "unreadable"])
 def test_the_chat_says_it_and_the_log_holds_what_the_server_said(client, tmp_curio, chat, failing, caplog, how):
     failing("openai_compatible", how)
 
@@ -205,7 +207,7 @@ def test_the_chat_says_it_and_the_log_holds_what_the_server_said(client, tmp_cur
     assert KEY not in caplog.text
 
 
-@pytest.mark.parametrize("how", ["500", "too long"])
+@pytest.mark.parametrize("how", ["500", "too-long"])
 def test_a_failed_delegate_says_it_on_its_card_and_to_the_model_that_asked(
         client, tmp_curio, chat, failing, monkeypatch, caplog, how):
     config, ask = failing("openai_compatible", how), providers.run_chat_turn
@@ -224,17 +226,56 @@ def test_a_failed_delegate_says_it_on_its_card_and_to_the_model_that_asked(
     assert len(_failures_logged(caplog)) == 1 and SENTINEL in caplog.text
 
 
+@pytest.mark.parametrize("delegate_on, words", [("deployment", READ["500"]), ("a-persons", SAID)],
+                         ids=["delegate-on-curios-model", "delegate-on-a-persons"])
+def test_a_delegates_failure_is_told_by_the_model_it_ran_on(
+        client, user_and_token, tmp_curio, failing, monkeypatch, delegate_on, words):
+    """The agent that asks runs on a person's endpoint and its delegate on one
+    of Curio's models, or the other way round."""
+    from utk_curio.backend.app.agents.application.turns import titles
+    from utk_curio.backend.tests.test_agents import test_delegation as delegates
+
+    _, token = user_and_token
+    server, ask = failing("openai_compatible", "500").base_url, providers.run_chat_turn
+    project_id = delegates._project(client, token)
+    att, _calls = delegates._setup(client, token, project_id, monkeypatch, delegate=delegates.RS)
+    made = client.post("/api/agents/llm/configs", headers=_auth(token), json={
+        "label": "Own", "apiType": "openai_compatible", "baseUrl": server, "apiKey": "a-key-of-a-persons-own", "model": "own"})
+    assert made.status_code == 201, made.get_json()
+    persons = made.get_json()["config"]["id"]
+    choose = delegates.TestTheChildRunsOnItsOwnConfiguration()._choose
+    choose(client, token, "agent.curio.researcher", persons if delegate_on == "a-persons" else "deployment")
+    choose(client, token, "agent.curio.node-builder", "deployment" if delegate_on == "a-persons" else persons)
+    asked = []
+
+    def run(config, messages, **kwargs):
+        if messages[0].get("content") == titles.title_prompt():
+            return "Title"
+        asked.append(messages)
+        if len(asked) == 2:
+            return ask(config, MESSAGES)
+        return delegates._verify_tail() if len(asked) == 1 else "It could not be checked."
+
+    monkeypatch.setattr(providers, "run_chat_turn", run)
+
+    answered = delegates._run(client, token, project_id, att)
+
+    assert answered.status_code == 200, answered.get_data(as_text=True)
+    told = asked[2][-1]["content"]
+    assert words in told and (SENTINEL in told) == (delegate_on == "a-persons"), told
+
+
 #: A fault of Curio's own code, as each raises it anew.
 FAULTS = {"KeyError": lambda: KeyError(SENTINEL), "OSError": lambda: OSError(28, f"No space left on {SENTINEL}")}
 
 
-@pytest.mark.parametrize("where", ["in the call", "beside the call"])
+@pytest.mark.parametrize("where", ["in-the-call", "beside-the-call"])
 @pytest.mark.parametrize("fault", list(FAULTS))
 def test_a_fault_of_curios_own_code_names_its_class_alone(client, tmp_curio, chat, monkeypatch, caplog, fault, where):
     def broken(*_args, **_kwargs):
         raise FAULTS[fault]()
 
-    if where == "in the call":
+    if where == "in-the-call":
         # What makes a request's messages, before anything is sent.
         monkeypatch.setattr(providers, "_openai_messages", broken)
     else:
@@ -248,6 +289,40 @@ def test_a_fault_of_curios_own_code_names_its_class_alone(client, tmp_curio, cha
     _nowhere_but_the_log(client, tmp_curio, answered.get_json(), chat.turns())
     [logged] = _failures_logged(caplog)
     assert "Traceback (most recent call last)" in logged and SENTINEL in logged
+
+
+@pytest.mark.parametrize("curios, said", [
+    (True, "Curio could not finish this (KeyError); ask again, or tell whoever runs this Curio"), (False, repr(SENTINEL)),
+], ids=["on-curios-own-model", "on-a-persons"])
+def test_a_fault_in_a_solve_is_told_the_same_way(app, tmp_curio, monkeypatch, caplog, curios, said):
+    """What a node's card says of a round whose run broke, and of a worker
+    that did."""
+    from utk_curio.backend.app.agents.application.solve import verified_loop
+    from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.tests.test_agents import test_cuts_keep_no_key as batches
+    from utk_curio.backend.tests.test_agents import test_verified_rounds as rounds
+
+    config = ProviderConfig(api_key=KEY, api_type="openai_compatible", base_url="", model="m", on_deployment=curios)
+
+    def broken(*_args, **_kwargs):
+        raise KeyError(SENTINEL)
+
+    monkeypatch.setattr(verified_loop.agents_validation, "validate_candidate", broken)
+    node = {"id": "n1", "type": rounds.CA, "goal": "stats", "content": ""}
+    storage.write_spec(rounds.KEY, rounds.PID, rounds._spec(node))
+    with app.test_request_context():
+        loop = verified_loop.VerifiedRounds(
+            rounds.KEY, rounds.PID, spec=rounds._spec(node), node=node, resolution=rounds._Resolution(), config=config,
+            parent_execution_id="exec-1", parent_coord="agent.curio.dataflow-builder@1", attachment_id="att-1",
+            exec_fn=rounds._Exec(), grounding_loop_ctx={"granted": [], "manifest": None})
+        _events, result = rounds._drive(loop._validate_with(None, "x = 1", {}, None, None))
+    assert result == {"verdict": "infrastructure", "evidence": {"kind": "infrastructure", "detail": said}}
+
+    batch = batches._batch()
+    batch.config, batch.outcome_queue, batch.should_stop = config, queue.Queue(), broken
+    batch.solve_one("n1")
+    assert batch.outcome_queue.get_nowait() == ("n1", "failed", f"solve worker error: {said}", None)
+    assert [SENTINEL in logged for logged in _failures_logged(caplog)] == [True, True]
 
 
 #: What each refusal Curio raises as a class of its own is a refusal of: what
@@ -280,12 +355,12 @@ def test_a_trial_and_a_listing_say_it_too(failing):
     assert str(raised.value) == f"Could not list models: {READ['400']}"
 
 
-@pytest.mark.parametrize("reason, read", [("SAFETY", "SAFETY"), ("", ""), (SAID, "OTHER")])
+@pytest.mark.parametrize("reason, read", [("SAFETY", "SAFETY"), ("", ""), (SAID, "OTHER")], ids=["its-own", "none", "a-text"])
 def test_a_reason_that_is_none_of_geminis_reads_other(reason, read):
     assert providers._reason_name(reason) == read
 
 
-@pytest.mark.parametrize("how", ["429", "500", "400", "in its stream", "too long"])
+@pytest.mark.parametrize("how", ["429", "500", "400", "in-its-stream", "too-long"])
 def test_a_persons_own_endpoint_keeps_the_words_its_server_gave(failing, how):
     config = dataclasses.replace(failing("openai_compatible", how), on_deployment=False)
 

@@ -166,7 +166,8 @@ def test_a_widget_an_input_picks_is_declared_with_no_value(declared, key):
     assert problems == [] and widgets[0]["options"]["pickedBy"] == "input_0"
 
 
-@pytest.mark.parametrize("value, problem", [("", None), (LATER, f"v: {LEFT_OUT}"), (None, f"v: {LEFT_OUT}")])
+@pytest.mark.parametrize("value, problem", [("", None), (LATER, f"v: {LEFT_OUT}"), (None, f"v: {LEFT_OUT}")],
+                         ids=["empty", "a-dataset", "null"])
 def test_the_empty_value_alone_is_none_at_all(value, problem):
     assert _grammar().value_problem(_picked("input_0"), value, "v") == problem
 

@@ -1633,6 +1633,7 @@ def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[st
     node's content by its template (``source_grounding.paths_read``), its
     chips written as the gate writes a node's (:func:`_chip_context`); read
     once, when asked."""
+    from utk_curio.backend.app.packages import service as packages_services
 
     @functools.lru_cache(maxsize=1)
     def _read() -> frozenset[str]:
@@ -1647,9 +1648,9 @@ def _dataflow_paths(user_key: str, project_id: str) -> Callable[[], frozenset[st
         for node in nodes:
             if isinstance(node, dict):
                 content = node.get("content")
+                template = templates.get(packages_services.canonical_template_id(node.get("type")))
                 chips = _chip_context(spec, node.get("id")) if "[!!" in str(content or "") else None
-                paths |= source_grounding.paths_read(
-                    content, templates.get(str(node.get("type") or "").split("@", 1)[0]), chips)
+                paths |= source_grounding.paths_read(content, template, chips)
         return frozenset(paths)
 
     return _read
