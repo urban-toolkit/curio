@@ -407,9 +407,13 @@ jobs:
           echo "the page is main's $PAGE_COMMIT's, and so are the sandbox's Node packages"
 
       # Before the first question: a Chrome that draws on the CPU draws other
-      # maps, slowly, so the job ends here.
+      # maps, slowly, so the job ends here. This step and the next keep their
+      # temporary files, the workers' folders among them, in the folder the
+      # runner empties as each job starts and ends, so a killed job leaves none.
       - name: 🎮 Chrome draws on this runner's GPU
         if: steps.scope.outputs.skill_evals != ''
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: python utk_curio/tools/skill_eval_tab.py
 
       # Each worker is a backend, a sandbox and a Chrome of its own, so a model
@@ -420,6 +424,7 @@ jobs:
         if: steps.scope.outputs.skill_evals != ''
         timeout-minutes: 390
         env:
+          TMPDIR: ${{ runner.temp }}
           CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
           CURIO_EVAL_API_KEY: ${{ secrets.CURIO_EVAL_API_KEY }}
           CURIO_EVAL_MODELS: ${{ inputs.models || vars.CURIO_EVAL_MODELS }}
