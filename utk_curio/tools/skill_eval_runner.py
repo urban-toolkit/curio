@@ -497,6 +497,9 @@ def run(args) -> int:
             print(f"refused: {folder} is no run's folder", file=sys.stderr)
             return 2
         meta = json.loads((folder / RECORD).read_text(encoding="utf-8"))
+        if meta.get("set", skill_evals.TEXT) != which:
+            print(f"refused: {folder} is a run of the other set", file=sys.stderr)
+            return 2
     else:
         from utk_curio.backend.app.common.user_storage import curio_root
 
