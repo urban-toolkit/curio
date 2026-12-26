@@ -11,8 +11,10 @@ the same rule to the code that consumes them.
 The rules (all runtime-enforced; prompt wording only teaches them):
 
 - a **local path** is grounded only when the user typed it in this
-  conversation or the Data Catalog resolved it (an installed dataset's real
-  path — the same truth ``catalog.search`` serves); the portable
+  conversation, a node of the dataflow already reads it
+  (:func:`paths_read`: an agent's own writes pass this same gate, so none of
+  them is a path an agent made up) or the Data Catalog resolved it (an installed
+  dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
   when the id is a dataset of this project's catalog;
 - when the user asked for catalog datasets by id (or confirmed some for the
@@ -267,6 +269,10 @@ class GroundingContext:
     #: leaving out a pick (:func:`_picks_left_out`). None reads nothing.
     read_catalog: Callable[[], tuple[dict, dict] | None] | None = None
     user_paths: set[str] = field(default_factory=set)
+    #: Reads the local paths the dataflow's nodes read now
+    #: (``grounding._dataflow_paths``), asked only for a path nothing else
+    #: grounds: one of them is grounded too. None reads none.
+    dataflow_paths: Callable[[], frozenset[str]] | None = None
     verified_urls: dict[str, dict] = field(default_factory=dict)
     synthetic_requested: bool = False
     is_data_loading: bool = False
@@ -389,6 +395,9 @@ class GroundingVerdict:
     #: a module the node does not get. The rest are its sources'.
     code_violations: list[str] = field(default_factory=list)
 
+
+#: The kind of a source that is a path the dataflow's nodes already read.
+DATAFLOW_PATH = "dataflow-path"
 
 #: The kinds a Solve round the gate refused fails with (:func:`failure_kind`):
 #: a source the node's Dataset Finder can help find, or the code's own
@@ -718,6 +727,12 @@ def scan_sources(code: object, engine: str | None = "python") -> list[SourceRef]
         if len(unique) >= MAX_REFS:
             break
     return unique
+
+
+def paths_read(content: object, engine: str | None) -> set[str]:
+    """The local paths *content*, a node's code or its document, reads, as the
+    gate finds them in new content (:func:`scan_sources`), each written whole."""
+    return {ref.literal for ref in scan_sources(content, engine) if ref.kind == "path" and not ref.partial}
 
 
 #: A call of a function Curio gives node code, for the scan of a text.
@@ -1863,6 +1878,12 @@ def _user_match(literal: str, ctx: GroundingContext) -> bool:
     return any(_norm_path(p) == wanted for p in ctx.user_paths)
 
 
+def _dataflow_match(literal: str, ctx: GroundingContext) -> bool:
+    """Whether a node of the dataflow already reads the path *literal*."""
+    wanted = _norm_path(literal)
+    return ctx.dataflow_paths is not None and any(_norm_path(p) == wanted for p in ctx.dataflow_paths())
+
+
 def _verified_match(literal: str, ctx: GroundingContext) -> dict | None:
     wanted = _norm_url(literal)
     for url, evidence in ctx.verified_urls.items():
@@ -1974,7 +1995,7 @@ def _judge_refs(
 ) -> tuple[list[str], list[dict], list[tuple[str, str]]]:
     """``(violations, source refs, catalog reads)`` for the scan's literals:
     a Data Catalog id must be one of this project's, of the kind the call's
-    argument names on the functions page; a path must be user- or
+    argument names on the functions page; a path must be user-, dataflow- or
     catalog-known; a URL must be verified (session evidence or a probe now)."""
     violations: list[str] = []
     source_refs: list[dict] = []
@@ -2023,6 +2044,8 @@ def _judge_refs(
                 })
             elif _user_match(ref.literal, ctx):
                 source_refs.append({"kind": "user-path", "value": ref.literal[:_VALUE_MAX_CHARS]})
+            elif _dataflow_match(ref.literal, ctx):
+                source_refs.append({"kind": DATAFLOW_PATH, "value": ref.literal[:_VALUE_MAX_CHARS]})
             else:
                 violations.append(
                     agent_text.message("grounding.local-file-unseen", where=where)
@@ -2261,7 +2284,7 @@ def _read_again(ctx: GroundingContext) -> tuple[dict, dict] | None:
 
 
 def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> GroundingVerdict:
-    """The gate. Every path ref must be user- or catalog-known; every URL ref
+    """The gate. Every path ref must be user-, dataflow- or catalog-known; every URL ref
     must be verified (session evidence or a probe now); every catalog item a
     call of the functions page names must be the account's, every such call
     in an engine that has it, and every module a package ships one the node
@@ -2385,6 +2408,8 @@ def _ref_label(ref: dict) -> str:
         return f"External · {ref.get('value')} · {status}{gate}"
     if kind == "user-path":
         return f"User-provided path · {ref.get('value')}"
+    if kind == DATAFLOW_PATH:
+        return f"Path in the dataflow · {ref.get('value')}"
     if kind == "user-values":
         return f"User-provided values · {ref.get('value')}"
     if kind == "secret":
