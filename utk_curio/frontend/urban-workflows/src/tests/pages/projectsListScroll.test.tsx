@@ -1,12 +1,11 @@
 /**
  * Regression test for #161 — the projects page had no scrollbar.
  *
- * MainCanvas.css sets `html, body { overflow: hidden }` and, being a plain
- * (non-module) import in a statically-imported component, style-loader injects
- * it for every route. ProjectsList used `minHeight: 100vh` and relied on
- * document scroll, so once the grid passed the viewport the rest was
- * unreachable. The catalog pages already solve this by owning their scroll
- * within the viewport; this pins ProjectsList to the same shape.
+ * MainCanvas.css sets `html, body { overflow: hidden }` and is on every page
+ * (src/index.tsx imports the global sheets). ProjectsList used `minHeight:
+ * 100vh` and relied on document scroll, so once the grid passed the viewport
+ * the rest was unreachable. The catalog pages already solve this by owning
+ * their scroll within the viewport; this pins ProjectsList to the same shape.
  *
  * The page is now laid out like the catalog browse pages (rail | cards |
  * drawer), so the scrolling region is the card area rather than the whole main

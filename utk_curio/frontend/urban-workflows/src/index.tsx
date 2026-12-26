@@ -1,6 +1,17 @@
 import "./styles/fonts.css";
 import "./styles/curioTokens.css";
 import "./styles/base.css";
+// Every page's global sheets, here so that they come first and in one order: a
+// page loads its own sheets with its own part, and of two rules as heavy as
+// each other the one loaded last wins.
+import "reactflow/dist/style.css";
+import "./components/editing/widgets/widgetReferences.css";
+import "./components/styles.css";
+import "bootstrap/dist/css/bootstrap.min.css";
+import "./components/editing/WidgetsEditor.css";
+import "./components/editing/NodeEditor.css";
+import "./components/Node.css";
+import "./components/MainCanvas.css";
 import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { ThemeProvider } from "@mui/material/styles";

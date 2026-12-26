@@ -11,7 +11,6 @@
  * them to a mounted editor and does nothing until there is one.
  */
 import { useEffect } from "react";
-import "./widgetReferences.css";
 import {
   chipDecorations,
   chipSpans,
