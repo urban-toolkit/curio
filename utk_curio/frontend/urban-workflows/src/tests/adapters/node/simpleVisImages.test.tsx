@@ -240,6 +240,62 @@ describe('the image column, picked in the node or by an agent', () => {
     expect(saved.simpleVis?.imageColumn).toBeUndefined();
   });
 
+  /** A collection's photo: its small view, and the photo at full size. */
+  const collectionPhoto = (more: Record<string, unknown> = {}) =>
+    geoFrame([{
+      thumbnail: 'https://example.test/a-small.jpg', image_url: 'https://example.test/a.jpg', name: 'a', ...more,
+    }]);
+  const shown = () => screen.getAllByRole('img').map((img) => img.getAttribute('src'));
+  const offered = () =>
+    Array.from((screen.getByLabelText('Image column') as HTMLSelectElement).options).map((option) => option.value);
+
+  it('a gallery with nothing picked shows each photo once, from its thumbnail, with no picker', async () => {
+    await act(async () => {
+      render(<Harness data={nodeData(collectionPhoto())} />);
+    });
+    expect(shown()).toEqual(['https://example.test/a-small.jpg']);
+    expect(screen.queryByLabelText('Image column')).not.toBeInTheDocument();
+  });
+
+  it('with nothing picked, the picker offers the columns the cards show', async () => {
+    await act(async () => {
+      render(<Harness data={nodeData(collectionPhoto({ overlay_url: 'https://example.test/a-overlay.png' }))} />);
+    });
+    expect(shown()).toEqual(['https://example.test/a-small.jpg', 'https://example.test/a-overlay.png']);
+    expect(offered()).toEqual([ALL_IMAGE_COLUMNS, 'thumbnail', 'overlay_url']);
+  });
+
+  it('image_url picked beside a thumbnail shows the full photos, and the picker names it and undoes it', async () => {
+    await act(async () => {
+      render(<Harness data={nodeData(collectionPhoto(), { simpleVis: { imageColumn: 'image_url' } })} />);
+    });
+    expect(shown()).toEqual(['https://example.test/a.jpg']);
+    const picker = screen.getByLabelText('Image column') as HTMLSelectElement;
+    expect(picker.value).toBe('image_url');
+    expect(offered()).toEqual([ALL_IMAGE_COLUMNS, 'image_url', 'thumbnail']);
+    fireEvent.change(picker, { target: { value: ALL_IMAGE_COLUMNS } });
+    expect(mockUpdateDataNode.mock.calls[0][1].simpleVis?.imageColumn).toBeUndefined();
+  });
+
+  it('a picked column of another name shows when it holds images, and the picker offers each that does', async () => {
+    const input = collectionPhoto({ street_view: 'https://example.test/a-street.png', page: 'https://example.test/a' });
+    await act(async () => {
+      render(<Harness data={nodeData(input, { simpleVis: { imageColumn: 'street_view' } })} />);
+    });
+    expect(shown()).toEqual(['https://example.test/a-street.png']);
+    expect(offered()).toEqual([ALL_IMAGE_COLUMNS, 'image_url', 'thumbnail', 'street_view']);
+  });
+
+  it('a picked column that holds no image falls back to the default, and the picker still names it to undo', async () => {
+    await act(async () => {
+      render(<Harness data={nodeData(collectionPhoto(), { simpleVis: { imageColumn: 'name' } })} />);
+    });
+    expect(shown()).toEqual(['https://example.test/a-small.jpg']);
+    const picker = screen.getByLabelText('Image column') as HTMLSelectElement;
+    expect(picker.value).toBe('name');
+    expect(offered()).toEqual([ALL_IMAGE_COLUMNS, 'image_url', 'thumbnail', 'name']);
+  });
+
   it('a saved all from an older dataflow still shows every image column', async () => {
     await act(async () => {
       render(<Harness data={nodeData(photoAndOverlay(), { simpleVis: { imageColumn: 'all' } })} />);
