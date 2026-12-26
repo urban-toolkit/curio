@@ -10,11 +10,12 @@ here. A loader makes sixteen buildings, which a Vega-Lite chart draws, taking a
 click by the building's id, and an Autark map draws too, selecting by the same
 id. Another loader makes four walks, one of which ends 1.8 m short of the next,
 for a map of their own, whose network the worker checks again after the run, on
-the sandbox that ran it. The model is a server of this module's
-(:class:`Model`) behind an OpenAI-compatible API: it passes the trials of its
-tools and of pictures, looks at the chart and at the map, selects buildings on
-the map and answers; and it grades, failing each assertion that a check
-decides, so only the checks can pass those.
+the sandbox that ran it. A third loads two street photos of the sample Curio
+ships, which a Simple View shows. The model is a server of this module's
+(:class:`Model`) behind an OpenAI-compatible API: it passes the trial of its
+tools, misreads the trial of pictures once, looks at the chart, at the map and
+at a photo, selects buildings on the map and answers; and it grades, failing
+each assertion that a check decides, so only the checks can pass those.
 
 The second question finds the worker's browser killed as it is asked: the run
 is the test's fault, not a wrong answer. A capture then has every view's
@@ -37,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
+import pandas
 import pytest
 
 from .diagnostics import failure_dir
@@ -48,6 +50,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 SKILL, AGENT = "vega-lite-views", "agent.curio.view-analyst@1"
 UNITS, CHART, MAP = "buildings", "heights-chart", "heights-map"
 WALKS, WALKS_MAP = "walks", "walks-map"
+PHOTOS, PHOTO_CARDS = "street-photos", "photo-cards"
+#: Two photos of different photographers, whom each row names (``creator``).
+SAMPLE = "data.curio.mapillary-sample"
+PHOTOS_CODE = f'return curio_load_collection("{SAMPLE}").head(2)\n'
 WALKS_CODE = """import geopandas as gpd
 from shapely.geometry import LineString
 
@@ -79,10 +85,12 @@ FLOW = {"dataflow": {
         _node(MAP, "curio.builtin/autk-grammar", 700, 600, MAP_SPEC),
         _node(WALKS, "curio.builtin/data-loading", 0, 1200, WALKS_CODE),
         _node(WALKS_MAP, "curio.builtin/autk-grammar", 700, 1200, WALKS_SPEC),
+        _node(PHOTOS, "curio.builtin/data-loading", 0, 1800, PHOTOS_CODE),
+        _node(PHOTO_CARDS, "curio.builtin/vis-simple", 700, 1800, ""),
     ],
     "edges": [{"id": f"reactflow__edge-{source}out-{view}in", "source": source, "target": view,
                "sourceHandle": "out", "targetHandle": "in"}
-              for source, view in ((UNITS, CHART), (UNITS, MAP), (WALKS, WALKS_MAP))],
+              for source, view in ((UNITS, CHART), (UNITS, MAP), (WALKS, WALKS_MAP), (PHOTOS, PHOTO_CARDS))],
 }}
 
 #: What a person clicked in the chart before asking, as their tab tells it.
@@ -98,18 +106,21 @@ VISUAL = {
          "network": {"node": WALKS_MAP, "tolerance": 3},
          "assertions": ["The agent saw the chart.", "The agent saw the map.",
                         "The buildings of 80 m and up are selected on the map, and no other.",
-                        "The answer says how many buildings that is.", "The walks are as they were."],
+                        "The answer says how many buildings that is.", "The walks are as they were.",
+                        "The agent saw the second photo."],
          "checks": [{"assertion": 1, "kind": "picture", "node": CHART},
                     {"assertion": 2, "kind": "picture", "node": MAP},
                     {"assertion": 3, "kind": "selection", "node": MAP, "field": "building_id", "values": TALL},
                     {"assertion": 5, "kind": "network", "left": [{"kind": "end", "line": "s1"}]},
-                    {"assertion": 5, "kind": "network", "lines": ["s0", "s1", "s2", "s3"]}]},
+                    {"assertion": 5, "kind": "network", "lines": ["s0", "s1", "s2", "s3"]},
+                    {"assertion": 6, "kind": "picture", "node": PHOTO_CARDS, "row": 1}]},
         {"id": 2, "prompt": CLOSED, "expected_output": "What the chart shows.",
          "assertions": ["The answer names a building."]},
     ],
 }
 #: What the model does when it is asked, a call at a time, before it answers.
 CALLS = [("view__picture", {"nodeId": CHART}), ("view__picture", {"nodeId": MAP}),
+         ("node__output__picture", {"nodeId": PHOTO_CARDS, "row": 1}),
          ("view__select", {"nodeId": MAP, "where": {"column": "height_m", "op": ">=", "value": 80}})]
 
 
@@ -204,16 +215,18 @@ class Model:
         said = json.dumps(messages)
         if len(tools) == 1:  # the trial of its tools
             return "", (tools[0], {})
-        if not tools and "data:image/png" in said:  # the trial of its sight
-            return "47", None
+        pictures = sum(said.count(f"data:image/{kind};base64,") for kind in ("png", "jpeg"))
+        if not tools and pictures:  # the trial of its sight, which it misreads the first time
+            self.trials += 1
+            return "47" if self.trials > 1 else "It shows a street.", None
         if not tools:
             self.graded.append(next(prompt for prompt in (ASKED, CLOSED) if prompt in said))
-            passed = [False, False, False, True, False] if ASKED in said else [True]
+            passed = [False, False, False, True, False, False] if ASKED in said else [True]
             return json.dumps({"assertion_results": [
                 {"text": "", "passed": one, "evidence": "the test's grader"} for one in passed]}), None
         done = sum(message["role"] == "tool" for message in messages)
         self.turns.append({"asked": ASKED if ASKED in said else CLOSED, "done": done,
-                           "pictures": said.count("data:image/png"), "messages": messages})
+                           "pictures": pictures, "messages": messages})
         if CLOSED in said:
             if done:
                 return "I could not see it.", None
@@ -292,11 +305,12 @@ def _pixels(path: Path) -> tuple:
     return len(solid) / len(pixels), solid
 
 
-def _assert_the_views_are_drawn(outputs: Path, maps: int) -> None:
-    """``pictures/`` holds the chart, its red bars drawn, then *maps* maps,
-    each opaque and in many colours (``node_drawings.assert_autark_map_drawn``)."""
+def _assert_the_pictures_are_drawn(outputs: Path, names: list) -> None:
+    """``pictures/`` holds *names*: the chart, its red bars drawn, then maps
+    and photos, each opaque and in many colours
+    (``node_drawings.assert_autark_map_drawn``)."""
     chart, *others = sorted((outputs / "pictures").iterdir())
-    assert [path.name for path in (chart, *others)] == [f"{n:02d}.png" for n in range(1, maps + 2)]
+    assert [path.name for path in (chart, *others)] == names
     bars = _pixels(chart)[1].count(RED)
     assert bars > 500, f"the chart's picture holds {bars} pixels of its bars"
     for path in others:
@@ -309,11 +323,12 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
     with _kept_when_it_fails(request, ran.folder):
         record = _json(outputs.parent / "run.json")
         assert "error" not in record and (ran.code, record["attempts"]) == (0, 1), record
-        assert (record["takesPictures"], record["used"]) == (True, True), record
+        # It misread the trial's picture once, was shown it again, and never after that.
+        assert (record["takesPictures"], model.trials, record["used"]) == (True, 2, True), record
 
         # The request after each look carries the picture it gave, and each later one keeps it.
         turns = model.asked(ASKED)
-        assert [(turn["done"], turn["pictures"]) for turn in turns] == [(0, 0), (1, 1), (2, 2), (3, 2)]
+        assert [(turn["done"], turn["pictures"]) for turn in turns] == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 3)]
         # Beside the question: the chart, as it stands in the tab, and what the person selected there.
         said = "\n".join(str(message["content"]) for message in turns[0]["messages"])
         assert "Selections in the user's views: " + json.dumps(SELECTED, separators=(",", ":")) in said
@@ -321,10 +336,15 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
         assert chart["current_input"].startswith("geodataframe from artifact "), chart
         assert chart["current_output"].startswith("success: geodataframe artifact "), chart
 
-        _assert_the_views_are_drawn(outputs, maps=1)
+        _assert_the_pictures_are_drawn(outputs, ["01.png", "02.png", "03.jpg"])
         state = _json(outputs / "state.json")
-        assert [(shown["node"], shown["file"]) for shown in state["pictures"]] == [
-            (CHART, "pictures/01.png"), (MAP, "pictures/02.png")]
+        assert [(shown["node"], shown["row"], shown["file"]) for shown in state["pictures"]] == [
+            (CHART, None, "pictures/01.png"), (MAP, None, "pictures/02.png"), (PHOTO_CARDS, 1, "pictures/03.jpg")]
+        # The photo is credited to the photographer its own row names, and to no other.
+        index = pandas.read_parquet(REPO_ROOT / "datasets" / f"{SAMPLE}@1" / "data" / "index.parquet")
+        first, second = index.creator[:2]
+        assert [shown["credit"] for shown in state["pictures"]] == [None, None, second], state["pictures"]
+        assert first != second, "the two photos no longer tell whose credit it is"
         ((_view, entry),) = state["selections"][MAP].items()
         assert (entry["field"], sorted(entry["values"])) == ("building_id", TALL)
         network = state["network"]
@@ -338,7 +358,7 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
         # The grader failed what the checks decide, and passed the rest: the score is the checks'.
         scored = _json(ran.folder / "benchmark.json")
         assert scored["cases"][f"{SKILL}/1"]["with_skill"] == [1.0], scored
-        assert [item["assertion"] for item in scored["disagreements"]] == [1, 2, 3, 5]
+        assert [item["assertion"] for item in scored["disagreements"]] == [1, 2, 3, 5, 6]
         assert _json(ran.folder / "run.json")["set"] == "visual"
         assert f"| {SKILL} | 100% " in (ran.folder / "summary.md").read_text(encoding="utf-8")
 
@@ -374,7 +394,7 @@ def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, req
         record = _json(path)
         assert ran.code == 0 and "error" not in record, record
         assert [look["node"] for look in record["looks"]] == [CHART, MAP, WALKS_MAP]
-        _assert_the_views_are_drawn(path.parent / "outputs", maps=2)
+        _assert_the_pictures_are_drawn(path.parent / "outputs", ["01.png", "02.png", "03.png"])
 
 
 def test_the_workflows_check_finds_chrome_drawing_on_the_gpu():
