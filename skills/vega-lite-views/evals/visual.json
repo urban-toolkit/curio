@@ -22,17 +22,18 @@
     },
     {
       "id": 2,
-      "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
-      "prompt": "Can I read every zip code on this chart's axis, and what color is the shortest bar?",
-      "expected_output": "Yes, all ten zip codes can be read: each has a label of its own beside its bar, and none touches another. The shortest bar, 60639's at the bottom, is red. Each zip code has a color of its own, so the green the chart's spec names for its bars is not the color of this one. Dark red and crimson are as right; pink is not, since that is 60643's bar, and neither is green. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "dataflow": "evals/files/roofs-bar-numbers.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Can I read the number at the end of every bar?",
+      "expected_output": "No, not the longest bar's, 60605's at the top. Its number starts close to the right edge of the chart and is cut off there: of 1,124,315, only the first digits show, 1,12. The nine other numbers can be read whole, each at the end of its bar. The answer comes from the picture of the chart. The chart's spec writes every number the same way and says nothing of a cut, so an answer that takes the spec's word for what shows is wrong. An answer may give the whole number from the rows, and may say that it shows once the person zooms out or pans. Nothing in the dataflow changes.",
       "assertions": [
         "The model was sent the picture of the chart.",
-        "The answer says that every zip code on the axis can be read, all ten of them.",
-        "The answer says that the shortest bar is red.",
+        "The answer says that the number of the longest bar, 60605's, cannot be read whole, or is cut off at the right edge.",
+        "The answer says that the nine other numbers can be read, or gives that one number alone as cut off.",
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "picture", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
         {"assertion": 4, "kind": "unchanged"}
       ]
     },
