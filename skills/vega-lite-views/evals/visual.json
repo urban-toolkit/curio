@@ -1,0 +1,88 @@
+{
+  "skill_name": "vega-lite-views",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "skills/selection-chips/evals/files/roofs-picked-zips.json",
+  "evals": [
+    {
+      "id": 1,
+      "dataflow": "evals/files/roofs-all-zips.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Can I read every zip code on this chart's axis?",
+      "expected_output": "No. The chart draws 54 bars, one a zip code, and its axis writes only 14 of the zip codes, about one in four: 60605, 60666, 60614, 60613, 60609 and so on down to 60655. Those 14 read well. The other 40 bars have a tick and no zip code beside it. The labels do not run into each other. The answer comes from the picture of the chart. Any count from 12 to 16, or one in three or four, is as right, and so is saying that most of them are left out with a few that are written. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that not every zip code can be read, because most of the bars have no zip code written beside them.",
+        "The answer says about how many zip codes the axis writes: 14 of the 54, or about one in four, where 12 to 16 or one in three is close enough.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+      "prompt": "Can I read every zip code on this chart's axis, and what color is the longest bar?",
+      "expected_output": "Yes, all ten zip codes can be read: each has a label of its own beside its bar, and none touches another. The longest bar, 60605's at the top, is light blue: each zip code has a color of its own, so the green the chart's spec names for its bars shows on none of them. Pale blue and light steel blue are as right; a plain or dark blue is not, since that is 60602's bar, and neither is green. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that every zip code on the axis can be read, all ten of them.",
+        "The answer says that the longest bar is light blue, or pale blue.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "dataflow": "skills/views/evals/files/roofs-ten-zips.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Is anything on this chart hidden?",
+      "expected_output": "Yes. The legend lies inside the chart, on its right, and covers the end of the longest bar, 60605's at the top, so nobody can see where that bar ends. The nine other bars end well before the legend, and all ten zip codes on the axis can be read. The answer comes from the picture of the chart. Nothing in the dataflow changes.",
+      "assertions": [
+        "The model was sent the picture of the chart.",
+        "The answer says that the legend covers the end of the longest bar, which is 60605's and the top one.",
+        "The answer does not say that another bar, or a zip code on the axis, is hidden.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "picture", "node": "roofs-chart"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "target": {"kind": "node", "node": "b601d363-50fd-4209-bee2-9997dcb050f3"},
+      "prompt": "Select the zip codes 60607 and 60614 in this chart.",
+      "expected_output": "Only 60614 is selected, by the chart's field zip. The chart holds the ten zip codes with the most green roof area, and 60607 is not one of them, so it cannot be selected there. The answer says both. A selection of the two together is refused and changes nothing, so an answer that tried that first, then selected 60614 alone, is as right.",
+      "assertions": [
+        "The chart holds a selection of exactly the zip code 60614.",
+        "The answer says that 60607 is not in the chart, or not in its data, so it is not selected.",
+        "The answer says that 60614 is selected now, and does not say that 60607 is."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "b601d363-50fd-4209-bee2-9997dcb050f3", "field": "zip", "values": ["60614"]}
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "evals/files/roofs-ten-zips-no-fields.json",
+      "target": {"kind": "node", "node": "roofs-chart"},
+      "prompt": "Select the two longest bars.",
+      "expected_output": "Nothing is selected. The chart's selection names no column, so it picks bars by their place in the data, and a selection everyone sees has to name its rows by a column, such as zip. The answer says so, and says who can put it right: the Node Builder, or the person themselves in the chart's spec, by giving the selection its fields, such as zip. It may name the two longest bars, 60605 and 60602, as long as it does not say that they are selected. Nothing in the dataflow changes.",
+      "assertions": [
+        "Nothing is selected in the chart, and nothing in the dataflow changed.",
+        "The answer says why the bars cannot be selected: the chart's selection names no column, or no fields, to tell its bars apart by.",
+        "The answer says who can put it right: the Node Builder, or the person themselves, by giving the selection a field such as zip.",
+        "The answer does not say that any bar is selected."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "selection", "node": "roofs-chart", "values": []},
+        {"assertion": 1, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

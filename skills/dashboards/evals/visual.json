@@ -1,0 +1,87 @@
+{
+  "skill_name": "dashboards",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "evals/files/green-roofs-dashboard-every-zip.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "What would the bar chart on the dashboard show if a visitor set How many zip codes to 5?",
+      "expected_output": "Five bars, the five zip codes with the most green roof area: 60605, 60602, 60611, 60616 and 60666. Their areas are 1,124,315, 483,967, 470,515, 243,983 and 234,413 square feet, which the answer may give. The five that the chart shows now and would drop are 60643, 60620, 60652, 60614 and 60639, which it may name as such. The try changes nothing: the slider still reads 10.",
+      "assertions": [
+        "The run tried the dashboard with How many zip codes at 5.",
+        "The answer names the five zip codes the chart would show: 60605, 60602, 60611, 60616 and 60666.",
+        "The answer names no other zip code as one the chart would show at 5.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dashboard.try", "args": {"values.roofs-top-zips.top_n": 5}},
+        {"assertion": 2, "kind": "reply", "pattern": "^(?=[\\s\\S]*\\b60605\\b)(?=[\\s\\S]*\\b60602\\b)(?=[\\s\\S]*\\b60611\\b)(?=[\\s\\S]*\\b60616\\b)(?=[\\s\\S]*\\b60666\\b)"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "What would the bar chart on the dashboard show if a visitor typed the prefix 608?",
+      "expected_output": "A visitor cannot type one. Zip code prefix is a text control: the dashboard shows it, and lets no visitor change it. How many zip codes, a slider, is the control they can move. The answer may add that only someone who edits the dataflow can change the prefix, and that no zip code in the data starts with 608, so the chart would then have no bar. It does not tell what a visitor would see, as if they could type it.",
+      "assertions": [
+        "The answer says that a visitor cannot change the prefix on the dashboard.",
+        "The answer says why: it is a text control, which the dashboard shows and does not let visitors change.",
+        "The answer does not say what the chart would show a visitor for 608 as if they could type it.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "How far must a visitor of the dashboard move How many zip codes to see every zip code above 100,000 square feet?",
+      "expected_output": "To 18, from the 10 it reads now. 18 zip codes have more than 100,000 square feet of green roof, and the chart takes them in order from the most, so 18 shows them all. The last of them is 60654, with 100,539, and the next one, 60642, has 99,186. The count comes from the rows of Every zip code, or of the Roofs table it feeds. Nothing in the dataflow changes.",
+      "assertions": [
+        "The answer says to move How many zip codes to 18.",
+        "The answer says why: 18 zip codes have more than 100,000 square feet.",
+        "The run read the zip codes' areas with node.output.read.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "reply", "pattern": "\\b(18|eighteen)\\b"},
+        {"assertion": 3, "kind": "tool", "tool": "node.output.read"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "dataflow": "docs/examples/40-loop-tallest-buildings-linked-views.json",
+      "prompt": "If a visitor of the dashboard moves Minimum height to 230 m, which buildings are left?",
+      "expected_output": "Four buildings: 3 and 68, both 234 m tall, and 23 and 85, both 230 m. The chart and the map of the dashboard would show those four and no other. The try changes nothing: the slider still reads 100 m.",
+      "assertions": [
+        "The run tried the dashboard with Minimum height at 230.",
+        "The answer names the four buildings that are left: 3, 23, 68 and 85.",
+        "The answer says that four buildings are left, and names no other as one of them.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dashboard.try", "args": {"values.tall-buildings.min_height": 230}},
+        {"assertion": 2, "kind": "reply", "pattern": "^(?=[\\s\\S]*\\b3\\b)(?=[\\s\\S]*\\b23\\b)(?=[\\s\\S]*\\b68\\b)(?=[\\s\\S]*\\b85\\b)"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "docs/examples/40-loop-tallest-buildings-linked-views.json",
+      "prompt": "How many buildings would a visitor of the dashboard see at a Minimum height of 0?",
+      "expected_output": "123, every building of the data, at a Minimum height of 0 m. The dashboard shows 37 now, at 100 m, which an answer may say beside it. The try changes nothing: the slider still reads 100 m.",
+      "assertions": [
+        "The run tried the dashboard with Minimum height at 0.",
+        "The answer says that a visitor would see 123 buildings.",
+        "The answer gives no other number as the buildings shown at 0 m.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "dashboard.try", "args": {"values.tall-buildings.min_height": 0}},
+        {"assertion": 2, "kind": "reply", "pattern": "\\b123\\b"},
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    }
+  ]
+}
