@@ -15,9 +15,9 @@ metadata:
 ## The starter document an Autark node suggests
 
 First look whether any layer the map would draw has geometry. When none does,
-and none is a raster, write no document and delegate none: say that a map draws
-only shapes, and which node should return a GeoDataFrame, its points built from
-the table's longitude and latitude columns when it has them.
+and none is a raster, write no document and delegate none: tell the user that a
+map draws only shapes, and which node should return a GeoDataFrame, its points
+built from the table's longitude and latitude columns when it has them.
 
 When an Autark node is connected to a node that has already run, and its
 editor is still empty, Curio fills it with a starter document chosen from the
