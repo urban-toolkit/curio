@@ -37,6 +37,10 @@ on:
         description: 'A JSON list of the models to measure; empty for the repository variable CURIO_EVAL_MODELS'
         type: string
         default: ''
+      graders:
+        description: 'The graders, a JSON list, the best first; empty for the repository variable CURIO_EVAL_GRADER'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -233,7 +237,7 @@ jobs:
           CURIO_EVAL_JOBS: ${{ vars.CURIO_EVAL_JOBS }}
           # The benchmark's graders, one model or a JSON list, the best first: each model is graded by
           # the first that is not itself. Unset, each model grades its own answers.
-          CURIO_EVAL_GRADER_MODEL: ${{ vars.CURIO_EVAL_GRADER }}
+          CURIO_EVAL_GRADER_MODEL: ${{ inputs.graders || vars.CURIO_EVAL_GRADER }}
           CURIO_EVAL_COMMIT: ${{ github.sha }}
           CURIO_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CURIO_EVAL_SEARCH: ${{ steps.search.outputs.search }}
