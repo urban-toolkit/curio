@@ -26,8 +26,13 @@ import ast
 import dataclasses
 import hashlib
 import json
+import os
+import sys
+import threading
 import types
+import urllib.request
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -407,10 +412,42 @@ def test_a_visual_runs_sandbox_holds_no_endpoint_and_shares_its_workers_state(mo
     assert not {"CURIO_EVAL_BASE_URL", "CURIO_EVAL_API_KEY", *llm_endpoint.BACKEND_ONLY_VARIABLES} & set(held)
     assert (held["CURIO_ISOLATION"], held["FLASK_USE_RELOADER"], held["CURIO_SKIP_DEP_INSTALL"]) == ("off", "0", "1")
     shared = ("CURIO_STATE_DIR", "CURIO_SHARED_DATA", "CURIO_LAUNCH_CWD", "CURIO_PACKAGES_ROOT",
-              "FLASK_SANDBOX_HOST", "FLASK_SANDBOX_PORT", "CURIO_SANDBOX_TOKEN")
+              "FLASK_SANDBOX_HOST", "FLASK_SANDBOX_PORT", "FLASK_BACKEND_HOST", "FLASK_BACKEND_PORT",
+              "CURIO_SANDBOX_TOKEN")
     assert {name: held[name] for name in shared} == {name: worker[name] for name in shared}
     again = skill_eval_tab.beside_a_sandbox()
     assert again["CURIO_SANDBOX_TOKEN"] != beside["CURIO_SANDBOX_TOKEN"], "every start has the same token"
+
+
+def test_a_visual_runs_sandbox_asks_the_backend_its_worker_serves(monkeypatch):
+    """The Node of a JavaScript node, or of an Autark node that loads data,
+    asks the backend at ``backend_base_url()``: in the sandbox's environment,
+    where the worker's own is served."""
+    from flask import Flask
+    from werkzeug.serving import make_server
+
+    from utk_curio.common.backend_address import backend_base_url
+    from utk_curio.tools import skill_eval_tab
+
+    served, app = [], Flask(__name__)
+    app.add_url_rule("/live", view_func=lambda: "the worker's own")
+
+    def run(app, *, host, port, request_handler, **_more):
+        served.append(make_server(host, port, app, threaded=True, request_handler=request_handler))
+        served[0].serve_forever()
+
+    app.extensions["socketio"] = types.SimpleNamespace(run=run)
+    for name in ("FLASK_BACKEND_HOST", "FLASK_BACKEND_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    worker = {**os.environ, **skill_eval_tab.beside_a_sandbox()}
+    with mock.patch.dict(os.environ, worker):
+        skill_eval_tab.serve(app)
+    try:
+        with mock.patch.dict(os.environ, skill_eval_tab.sandbox_environment(worker)):
+            with urllib.request.urlopen(f"{backend_base_url()}/live", timeout=10) as answer:
+                assert answer.read() == b"the worker's own"
+    finally:
+        served[0].shutdown()
 
 
 def test_a_text_run_is_as_it_was(worker, tmp_path, monkeypatch):

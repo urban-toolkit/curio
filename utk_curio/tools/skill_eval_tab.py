@@ -103,15 +103,18 @@ class Server:
 
 def beside_a_sandbox() -> dict:
     """What a worker's environment holds so that it and its sandbox are one
-    Curio: the sandbox's address and the token its routes ask for. The
-    worker's ``sandbox_client`` reads them as it is imported."""
+    Curio: the sandbox's address and the token its routes ask for, which the
+    worker's ``sandbox_client`` reads as it is imported, and the address of
+    the worker's own backend, which :func:`serve` listens at and the sandbox's
+    Node asks (``backend_address.backend_base_url``)."""
     return {"FLASK_SANDBOX_HOST": "127.0.0.1", "FLASK_SANDBOX_PORT": str(_free_port()),
+            "FLASK_BACKEND_HOST": HOST, "FLASK_BACKEND_PORT": str(_free_port()),
             "CURIO_SANDBOX_TOKEN": secrets.token_urlsafe(32), "CURIO_SKIP_DEP_INSTALL": "1", "CURIO_ISOLATION": "off"}
 
 
 def sandbox_environment(worker: Mapping) -> dict:
     """The environment of the sandbox of the worker whose own is *worker*: the
-    same state folder, shared data, packages, address and token, and neither
+    same state folder, shared data, packages, addresses and token, and neither
     the endpoint the evaluations ask nor what only a backend may hold. Node
     code runs in the sandbox's process, with isolation off: every node of a
     visual run is code this repository holds, since no agent that answers in
@@ -149,18 +152,19 @@ def page_server(cwd: Path) -> Server:
 def serve(app) -> str:
     """Serve *app*, a worker's own backend with its Socket.IO, on a thread of
     this process, as ``backend/server.py`` serves one, which makes an app of
-    its own when it is imported; its address."""
+    its own when it is imported; its address, which its sandbox was told
+    (:func:`beside_a_sandbox`)."""
     from werkzeug.serving import WSGIRequestHandler
 
     from utk_curio.common.request_deadline import RequestHeadDeadline
 
-    port = _free_port()
+    host, port = os.environ["FLASK_BACKEND_HOST"], int(os.environ["FLASK_BACKEND_PORT"])
     handler = type("RequestHandler", (RequestHeadDeadline, WSGIRequestHandler), {})
     serving = threading.Thread(target=app.extensions["socketio"].run, args=(app,), name="skill-eval-backend",
-                               daemon=True, kwargs={"host": HOST, "port": port, "debug": False, "use_reloader": False,
+                               daemon=True, kwargs={"host": host, "port": port, "debug": False, "use_reloader": False,
                                                     "allow_unsafe_werkzeug": True, "request_handler": handler})
     serving.start()
-    address = f"http://{HOST}:{port}"
+    address = f"http://{host}:{port}"
     if not _answers(f"{address}/live", serving.is_alive):
         raise RuntimeError("the worker's backend did not answer on its port")
     return address
