@@ -268,6 +268,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
             tally[key] += value
             mine[key] += value
     skills = sorted({entry["skill"] for entry in cases.values()} | {entry["skill"] for entry in queries.values()})
+    looks = {f"{skill.name}/{case.id}": sorted({check.assertion for check in case.checks
+                                                if check.kind == case_checks.PICTURE})
+             for skill in evals.values() for case in skill.cases if case.looks}
     return {
         "benchmark": FORMAT,
         "version": meta.get("benchmarkVersion") or version(evals.values()),
@@ -279,8 +282,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
                                   per_skill_tally.get(name, {}), price, seed=seed) for name in skills},
         "cases": cases, "queries": queries, "disagreements": disagreements,
         "as_grader": agreement(folder, evals),
-        # The cases that ask for a picture, of a model that takes none: in no rate above.
-        **({"unseen": sorted(unseen)} if unseen else {}),
+        # The visual set's cases that ask for a picture, by the assertions that do, and
+        # those in no rate above, since the model takes none.
+        **({"looks": looks} if looks else {}), **({"unseen": sorted(unseen)} if unseen else {}),
     }
 
 

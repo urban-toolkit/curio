@@ -242,8 +242,10 @@ describe("No CI image outlives its job on a self-hosted runner", () => {
         expect(keeping).toEqual([]);
     });
 
-    test("skill-evals, which pulls main's image on its arcade runner, removes it at its end", () => {
-        expect(read(".github/workflows/skill-evals.yml")).toMatch(STOP_STACK_ALWAYS);
+    test("each job of skill-evals, which pulls main's image on an arcade runner, removes it at its end", () => {
+        const jobs = read(".github/workflows/skill-evals.yml").split(/^ {2}(?=[a-z-]+:$)/m).slice(-2);
+        expect(jobs.map((job) => job.split(":", 1)[0])).toEqual(["evaluate", "visual"]);
+        for (const job of jobs) expect(job).toMatch(STOP_STACK_ALWAYS);
     });
 
     test("each such job's first step removes the CI images a job ended before its cleanup left", () => {
