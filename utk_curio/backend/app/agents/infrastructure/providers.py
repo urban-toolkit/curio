@@ -206,9 +206,10 @@ sentences (``messages.md``), by how the request ended, its reason and its
 HTTP status, which the failure keeps as codes from where it leaves this
 module (:func:`_note_the_outcome`), and a failure no request made, a fault of
 Curio's own code among them, names its class alone
-(:func:`redacted_text`). The words the server gave go to the backend's log:
-with the turn or the delegate they failed (:func:`log_failure`), or where
-another failure takes their place (:func:`_in_its_place`).
+(:func:`redacted_text`). The words a server of Curio's own endpoints gave go to
+the backend's log, with the turn or the delegate they failed
+(:func:`log_failure`), or where another failure takes their place
+(:func:`_in_its_place`). Neither writes what a person's endpoint said.
 
 **The native-tools trial.** :func:`probe_native_tools` asks an
 OpenAI-compatible endpoint whether its model calls tools natively, as a turn
@@ -600,13 +601,16 @@ def _as_logged(failure: BaseException, config: ProviderConfig | None) -> str:
 
 def log_failure(what: str, failure: BaseException, config: ProviderConfig | None) -> None:
     """Write *failure*, which ended *what*, a turn, a delegate's run or a
-    Solve's work on a node, on *config*, to the backend's log, for whoever
+    Solve's work on a node, on *config*, one of this Curio's own endpoints
+    (``ProviderConfig.on_deployment``), to the backend's log, for whoever
     runs this Curio, who finds there what :func:`redacted_text` leaves
     unsaid: its class and its words (:func:`_as_logged`), or, for a fault no
     request to the model's server made and no class of Curio's tells, its
-    traceback. /monitor shows no line of that log. A call Stop or the clock
-    ended (:class:`CallEnded`) is no failure, and is not written."""
-    if isinstance(failure, CallEnded):
+    traceback. /monitor shows no line of that log. Of an endpoint a person
+    configured nothing is written: its server's words may name its host, and
+    the person reads them where the failure is told. A call Stop or the clock
+    ended (:class:`CallEnded`) is no failure, and is not written either."""
+    if not getattr(config, "on_deployment", False) or isinstance(failure, CallEnded):
         return
     if _is_curios(failure) or getattr(failure, _OUTCOME, None) is not None:
         told = _as_logged(failure, config)

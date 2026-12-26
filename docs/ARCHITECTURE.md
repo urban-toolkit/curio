@@ -3213,11 +3213,14 @@ exception Curio did not write goes on:
   Solve's work on a node among them, names its class and nothing more
   (`turn.not-finished`).
 
-What the server said is in the backend's log, redacted, once for each turn and
-each delegate that failed (`providers.log_failure`), and where a refusal is told
-as another failure, such as one of a picture (`_in_its_place`). A fault of
-Curio's own code is there with its traceback. `/monitor` shows none of it: its
-error log holds only what `monitor_errors.record` is given.
+What the server of one of Curio's own endpoints said is in the backend's log,
+redacted, once for each turn and each delegate that failed
+(`providers.log_failure`), and where a refusal is told as another failure, such
+as one of a picture (`_in_its_place`). A fault of Curio's own code is there with
+its traceback. Of a call on an endpoint a person configured the two write
+nothing: its server's words may name its host, and the person reads them where
+the failure is told. `/monitor` shows none of it: its error log holds only what
+`monitor_errors.record` is given.
 
 ---
 
