@@ -51,11 +51,11 @@
       "id": 4,
       "dataflow": "evals/files/loop-map-and-heights.json",
       "prompt": "On which side of the map do the five tallest buildings stand, and do they stand close together there?",
-      "expected_output": "On the right of the map, all five, which is its east side. They do not stand close together: they are spread along that side from the bottom to the top, two at the bottom, two about halfway up and one at the top. Saying that there are two pairs and one alone, or that they are spread over that side, is as right. The answer comes from the picture of the map: no table, spec or code of the dataflow says where a building stands.",
+      "expected_output": "On the right of the map, all five, which is its east side. They do not stand close together: they are spread along that side, two at the bottom, two about halfway up and one at the top. Saying that there are two pairs and one alone, or that they are spread over that side, is as right. The place of the fifth need not be: a building about halfway up is only 6 m lower than the one at the top, and their colors look alike, so an answer that takes the one for the other is as right. The answer comes from the picture of the map: no table, spec or code of the dataflow says where a building stands.",
       "assertions": [
         "The model was sent the picture of the map.",
         "The answer says that the five tallest buildings stand on the right of the map, or on its east side.",
-        "The answer says that they do not all stand close together, but are spread along that side, from the bottom to the top.",
+        "The answer says that they do not all stand close together, but are spread along that side.",
         "The answer does not place any of the five on the left or in the middle of the map."
       ],
       "checks": [
