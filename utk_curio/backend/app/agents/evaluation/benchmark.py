@@ -2,7 +2,10 @@
 
 The set is every skill's ``evals/evals.json`` (its test cases and trigger
 queries) with the grader's words (``skill-evals.md``). Its **version** is a hash
-of those files (:func:`version`): numbers compare only within one version.
+of those files (:func:`version`): numbers compare only within one version. The
+visual set (``evals/visual.json``) is scored apart, by the same rules, and its
+version also takes each dataflow its test cases name, on whose data their
+answers hang.
 
 :func:`score` reads one model's run folder (``agent_eval.py skills``) and
 gives, per skill and over every case:
@@ -70,8 +73,9 @@ GRADER_FLOOR = 0.9
 
 
 def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
-    """The set's version: a hash of every skill's ``evals/evals.json`` and of
-    the grader's words, the same for the same files wherever they are."""
+    """The set's version: a hash of every skill's file of it and of the
+    grader's words, and for the visual set of each dataflow its test cases
+    name; the same for the same files wherever they are."""
     digest = hashlib.sha256()
     try:
         digest.update(agent_text.page_file(GRADER_PAGE).read_bytes())
@@ -79,6 +83,9 @@ def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
         digest.update(b"")
     for skill in sorted(evals, key=lambda found: found.name):
         digest.update(b"\0" + skill.name.encode("utf-8") + b"\0" + skill.file.read_bytes())
+        if skill.which == skill_evals.VISUAL:
+            for flow in dict.fromkeys(case.context.dataflow for case in skill.cases):
+                digest.update(b"\0" + flow.read_bytes())
     return digest.hexdigest()[:VERSION_CHARS]
 
 
@@ -198,8 +205,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
     folder = Path(folder)
     meta = _json(folder / RECORD) or {}
     if evals is None:
-        evals = {found.name: found for found in skill_evals.shipped_evals()}
+        evals = {found.name: found for found in skill_evals.shipped_evals(meta.get("set") or skill_evals.TEXT)}
     cases: dict[str, dict] = {}
+    unseen: set[str] = set()
     queries: dict[str, dict] = {}
     disagreements: list[dict] = []
     tally = {"runs": 0, "errors": 0, "calls": 0, "cut": 0, "tools": 0, "refused": 0, "turns": 0, "native": 0,
@@ -209,8 +217,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
         record = _json(path)
         if not isinstance(record, Mapping) or not record.get("kind") or not record.get("skill"):
             continue
-        if record.get("kind") == skill_evals.GRADE:
-            # Not a run of the model as an agent: :func:`agreement` reads it.
+        if record.get("kind") in (skill_evals.GRADE, skill_evals.CAPTURE):
+            # Not a run of the model as an agent: :func:`agreement` reads a
+            # grade run, and a capture asks no model.
             continue
         skill = str(record["skill"])
         mine = per_skill_tally.setdefault(skill, {key: 0 for key in tally})
@@ -243,7 +252,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
             skill_cases = {case.id: case for case in (evals.get(skill).cases if evals.get(skill) else ())}
             case = skill_cases.get(record.get("case"))
             final, differ = _final(case, record, run_folder)
-            if final is not None:
+            if skill_evals.unseen(case, record):
+                unseen.add(f"{skill}/{record.get('case')}")
+            elif final is not None:
                 condition = str(record.get("condition"))
                 entry = cases.setdefault(f"{skill}/{record.get('case')}", {"skill": skill, "case": record.get("case")})
                 entry.setdefault(condition, []).append(round(sum(final) / len(final), 4))
@@ -257,6 +268,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
             tally[key] += value
             mine[key] += value
     skills = sorted({entry["skill"] for entry in cases.values()} | {entry["skill"] for entry in queries.values()})
+    looks = {f"{skill.name}/{case.id}": sorted({check.assertion for check in case.checks
+                                                if check.kind == case_checks.PICTURE})
+             for skill in evals.values() for case in skill.cases if case.looks}
     return {
         "benchmark": FORMAT,
         "version": meta.get("benchmarkVersion") or version(evals.values()),
@@ -268,6 +282,9 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
                                   per_skill_tally.get(name, {}), price, seed=seed) for name in skills},
         "cases": cases, "queries": queries, "disagreements": disagreements,
         "as_grader": agreement(folder, evals),
+        # The visual set's cases that ask for a picture, by the assertions that do, and
+        # those in no rate above, since the model takes none.
+        **({"looks": looks} if looks else {}), **({"unseen": sorted(unseen)} if unseen else {}),
     }
 
 

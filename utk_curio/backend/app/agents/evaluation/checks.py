@@ -48,6 +48,24 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
   was written and none of what it wrote holds it.
 - ``unchanged``: the run added, changed and removed nothing.
 - ``reply``: the reply matches the regular expression ``pattern``, in any case.
+
+A test case of the visual set, whose dataflow has run and is open in a tab,
+may hold three more, read from the run's ``outputs/state.json``, which holds
+what the dataflow and the chat held at its end:
+
+- ``selection``: the view ``view`` of ``node`` (its only one with a selection
+  when none is named) holds exactly the values ``values``, in any order, a
+  number and its text alike, and goes by ``field`` when named.
+  ``"values": []`` is no agent's selection there.
+- ``picture``: a call of the model carried a picture of ``node``, of its view
+  ``view`` or of its row ``row`` when named.
+- ``network``: what a check of the test case's ``network``, made again after
+  the run, finds. Either ``left``, a list of ``{"kind", "line"}``: exactly as
+  many problems, one of each entry's kind naming that line; or ``lines``:
+  exactly the ids of the lines the map draws.
+
+There a ``tool`` check reads ``outputs/all-calls.json``, which holds the
+arguments of every call, so ``args`` can name what a read or a try asked for.
 """
 
 from __future__ import annotations
@@ -58,6 +76,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from utk_curio.backend.app.agents.domain.networks import KINDS as PROBLEM_KINDS
+from utk_curio.backend.app.collaboration.shared_selections import is_value
 from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.run_plan import interaction_handle_view
 
@@ -73,6 +93,14 @@ KINDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "spec": (frozenset({"path"}), frozenset({"node", "type", "equals"})),
     "unchanged": (frozenset(), frozenset()),
     "reply": (frozenset({"pattern"}), frozenset()),
+}
+#: The kinds that read what a visual run left, and those a visual test case may hold.
+SELECTION, PICTURE, NETWORK = "selection", "picture", "network"
+VISUAL_KINDS = {
+    **KINDS,
+    SELECTION: (frozenset({"node", "values"}), frozenset({"view", "field"})),
+    PICTURE: (frozenset({"node"}), frozenset({"view", "row"})),
+    NETWORK: (frozenset(), frozenset({"left", "lines"})),
 }
 #: The keys every check may hold.
 COMMON = frozenset({"assertion", "kind", "absent"})
@@ -97,9 +125,35 @@ class Check:
         return {"assertion": self.assertion, "kind": self.kind, **dict(self.holds)}
 
 
-def read(raw, assertions: int, where: str, problems: list[str]) -> tuple[Check, ...]:
+def _values(value) -> bool:
+    return isinstance(value, list) and all(map(is_value, value))
+
+
+def _wrong(kind: str, item: Mapping) -> str | None:
+    """What is wrong with what *item*, a check of one of the kinds that read
+    a visual run's state, holds; None when nothing is."""
+    if kind == SELECTION and not _values(item["values"]):
+        return "values must be a list of numbers and texts"
+    if kind == PICTURE and "row" in item and (
+            isinstance(item["row"], bool) or not isinstance(item["row"], int) or item["row"] < 0):
+        return "row must be the place of a row, from 0"
+    if kind != NETWORK:
+        return None
+    if ("left" in item) == ("lines" in item):
+        return "a network check needs left or lines, one of the two"
+    if "lines" in item:
+        return None if _values(item["lines"]) else "lines must be a list of the lines' ids"
+    if isinstance(item["left"], list) and all(
+            isinstance(one, Mapping) and set(one) == {"kind", "line"} and one["kind"] in PROBLEM_KINDS
+            and is_value(one["line"]) for one in item["left"]):
+        return None
+    return f"left must be a list of problems, each its kind, one of {', '.join(PROBLEM_KINDS)}, and a line it names"
+
+
+def read(raw, assertions: int, where: str, problems: list[str], kinds: Mapping = KINDS) -> tuple[Check, ...]:
     """The checks of a test case whose ``checks`` is *raw*, which has
-    *assertions* assertions; each problem goes to *problems*, named from *where*."""
+    *assertions* assertions, each of one of *kinds*; each problem goes to
+    *problems*, named from *where*."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
@@ -112,14 +166,14 @@ def read(raw, assertions: int, where: str, problems: list[str]) -> tuple[Check, 
             problems.append(f"{here} is no object")
             continue
         kind, number = item.get("kind"), item.get("assertion")
-        if kind not in KINDS:
-            problems.append(f"{here}: kind must be one of {', '.join(sorted(KINDS))}, not {kind!r}")
+        if kind not in kinds:
+            problems.append(f"{here}: kind must be one of {', '.join(sorted(kinds))}, not {kind!r}")
             continue
         if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= assertions:
             problems.append(f"{here}: assertion must be the place of one of its {assertions} assertions, "
                             f"from 1, not {number!r}")
             continue
-        needed, allowed = KINDS[kind]
+        needed, allowed = kinds[kind]
         missing = sorted(needed - set(item))
         unknown = sorted(set(item) - needed - allowed - COMMON)
         if missing:
@@ -137,6 +191,9 @@ def read(raw, assertions: int, where: str, problems: list[str]) -> tuple[Check, 
         if "count" in item and (not isinstance(item["count"], int) or isinstance(item["count"], bool)
                                 or item["count"] < 1):
             problems.append(f"{here}: count must be a whole number above 0")
+        wrong = None if missing or unknown else _wrong(kind, item)
+        if wrong:
+            problems.append(f"{here}: {wrong}")
         if not missing and not unknown:
             found.append(Check(assertion=number, kind=kind,
                                holds={key: value for key, value in item.items() if key not in ("assertion", "kind")}))
@@ -164,6 +221,10 @@ class RunRecord:
     types: dict = field(default_factory=dict)
     #: The node the run's agent was attached to, or None on the canvas.
     attached: str | None = None
+    #: What a visual run left (``outputs/state.json``): the agents' selections,
+    #: by node and view, the pictures its chat holds, and what a new check of
+    #: its network finds. Empty for a run of the text set.
+    state: dict = field(default_factory=dict)
 
     @classmethod
     def of(cls, folder: Path, dataflow: Path | None = None, attached: str | None = None) -> "RunRecord":
@@ -181,10 +242,14 @@ class RunRecord:
             for node in (spec.get("dataflow") or {}).get("nodes") or []:
                 if isinstance(node, Mapping) and node.get("id") is not None:
                     types[str(node["id"])] = str(node.get("type") or "")
-        calls = _json(folder / "outputs" / "calls.json")
+        # A visual run keeps every call's arguments, in a file no grader is shown.
+        calls = _json(folder / "outputs" / "all-calls.json")
+        if calls is None:
+            calls = _json(folder / "outputs" / "calls.json")
+        state = _json(folder / "outputs" / "state.json")
         return cls(calls=calls if isinstance(calls, list) else [],
                    changed=changes.get("changed") if isinstance(changes.get("changed"), dict) else {},
-                   reply=reply, types=types, attached=attached)
+                   reply=reply, types=types, attached=attached, state=state if isinstance(state, dict) else {})
 
     def _of(self, kind: str, how: str) -> list:
         found = (self.changed.get(kind) or {}).get(how)
@@ -238,6 +303,44 @@ def _node_of(arguments, attached: str | None = None) -> str | None:
         if arguments.get(key) is not None:
             return str(arguments[key])
     return attached
+
+
+def _alike(values) -> frozenset:
+    """*values* as texts, so that a number and its text are one."""
+    return frozenset(str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+                     for value in values)
+
+
+def _selects(holds: Mapping, views: Mapping) -> bool:
+    """Whether the selections of a node, *views*, hold what a ``selection`` check *holds*."""
+    held = [views.get(holds["view"])] if "view" in holds else list(views.values())
+    held = [entry for entry in held if isinstance(entry, Mapping) and entry.get("values")]
+    if not holds["values"]:
+        return not held
+    return (len(held) == 1 and _alike(held[0]["values"]) == _alike(holds["values"])
+            and ("field" not in holds or held[0].get("field") == holds["field"]))
+
+
+def _lines_named(problem: Mapping) -> frozenset:
+    """The lines *problem*, one a check of a network lists, names: all but the
+    line a part that is cut off lies nearest to, which is not in it."""
+    ends = ("line",) if problem.get("kind") == "part" else ("line", "to")
+    return _alike([*(problem[key] for key in ends if key in problem), *(problem.get("lines") or ())])
+
+
+def _each_left(left: list, problems: list) -> bool:
+    """Whether each entry of *left* names a problem of its own among
+    *problems*, and none is over."""
+    if len(left) != len(problems):
+        return False
+    if not left:
+        return True
+    first, rest = left[0], left[1:]
+    return any(
+        problem.get("kind") == first["kind"] and _alike([first["line"]]) <= _lines_named(problem)
+        and _each_left(rest, problems[:at] + problems[at + 1:])
+        for at, problem in enumerate(problems)
+    )
 
 
 def _holds(check: Check, run: RunRecord) -> bool:
@@ -302,12 +405,28 @@ def _holds(check: Check, run: RunRecord) -> bool:
         return not any(run.changed.get(key) for key in ("nodes", "edges", "scenarios"))
     if kind == "reply":
         return bool(re.search(str(holds["pattern"]), run.reply, re.IGNORECASE | re.MULTILINE))
+    if kind == SELECTION:
+        return _selects(holds, (run.state.get("selections") or {}).get(str(holds["node"])) or {})
+    if kind == PICTURE:
+        # A picture with no file was drawn, and reached no call of the model.
+        return any(
+            shown.get("file") and str(shown.get("node")) == str(holds["node"])
+            and all(shown.get(key) == holds[key] for key in ("view", "row") if key in holds)
+            for shown in run.state.get("pictures") or [])
+    if kind == NETWORK:
+        found = run.state.get("network") or {}
+        if "lines" in holds:
+            return _alike(found.get("lines") or ()) == _alike(holds["lines"])
+        return _each_left(list(holds["left"]), list(found.get("problems") or ()))
     raise ValueError(f"no check kind {kind!r}")
 
 
 def passes(check: Check, run: RunRecord) -> bool:
     """Whether *run* meets *check*. A ``code`` or ``spec`` check that says a
-    written node lacks something needs a node written at all."""
+    written node lacks something needs a node written at all, and a
+    ``network`` check needs the network to have been checked again."""
+    if check.kind == NETWORK and "problems" not in (run.state.get("network") or {}):
+        return False
     found = _holds(check, run)
     if not check.absent:
         return found
