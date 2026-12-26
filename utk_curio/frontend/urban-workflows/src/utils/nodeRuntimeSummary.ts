@@ -15,9 +15,8 @@
  *   (`node_context.py`'s `runtimeStatus`), so the client and the runtime cannot
  *   describe the same node differently.
  *
- * The eval runner's twin, `evaluation/run_context.py`, writes these words for
- * the nodes of a dataflow none of which ran, and `test_skill_eval_context.py`
- * checks its words against this module's.
+ * The eval runner's twin, `evaluation/run_context.py`, writes these words too,
+ * and `nodeRuntimeSummary.cases.json` holds the cases both sides' tests run.
  */
 
 export const NEVER_EXECUTED = "never-executed";
