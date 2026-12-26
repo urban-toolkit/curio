@@ -135,12 +135,13 @@ return 3"""))
         return ask(method, path, data=data, **more)
 
     def tell_while_it_runs(row, *how):
-        if row["name"] != "Roofs":
-            return tell(row, *how)
-        ended.set()
-        _comes(runs)
+        roofs = row["name"] == "Roofs"
+        if roofs:
+            ended.set()
+            _comes(runs)
         tell(row, *how)
-        told.touch()
+        if roofs:
+            told.touch()
 
     monkeypatch.setattr(node_exec, "sandbox_request", trees_after_roofs)
     monkeypatch.setattr(examples, "tell", tell_while_it_runs)
