@@ -154,14 +154,14 @@ def _visual(**case) -> dict:
          "assertions": ["The answer names a side."], **case}]}
 
 
-def _skill(tmp_path, visual: dict) -> Path:
-    """A skill's folder that holds *visual* and the dataflow it names."""
+def _skill(tmp_path, visual: dict, flow: dict = FLOW) -> Path:
+    """A skill's folder that holds *visual* and the dataflow it names, *flow*."""
     folder = tmp_path / "street-trees"
     (folder / "evals").mkdir(parents=True, exist_ok=True)
     (folder / "SKILL.md").write_text(
         "---\nname: street-trees\ndescription: Use this skill when counting street trees.\n---\n## Trees\n",
         encoding="utf-8")
-    (folder / "evals" / "flow.json").write_text(json.dumps(FLOW), encoding="utf-8")
+    (folder / "evals" / "flow.json").write_text(json.dumps(flow), encoding="utf-8")
     (folder / "evals" / "visual.json").write_text(json.dumps(visual), encoding="utf-8")
     return folder
 
@@ -207,6 +207,8 @@ REFUSED = {
     "a selection with no keys": (lambda file: file["evals"][0].update(selected=[{"node": CHART, "rows": 1}]),
                                  "keys must be a list"),
     "a network with no tolerance": (lambda file: file["evals"][0].update(network={"node": CHART}), "a tolerance"),
+    "a network at a tolerance network.check refuses": (
+        lambda file: file["evals"][0].update(network={"node": CHART, "tolerance": 12}), "from 0.5 to 10"),
     "a network on a node that is not there": (
         lambda file: file["evals"][0].update(network={"node": "gone", "tolerance": 3}), "no node 'gone'"),
     "a network check with no network": (
@@ -221,6 +223,10 @@ REFUSED = {
     "a selection check with no list": (
         lambda file: file["evals"][0].update(checks=[
             {"assertion": 1, "kind": "selection", "node": CHART, "values": 3}]), "values must be a list"),
+    "a check of a node that is not there": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "tool", "tool": "node.output.read", "node": "gone"}]),
+        "the tool check of assertion 1: the dataflow holds no node 'gone'"),
 }
 
 
@@ -233,6 +239,35 @@ def test_a_visual_file_is_refused_by_name(tmp_path, what):
     change(file)
     with pytest.raises(skill_evals.EvalsError) as refused:
         skill_evals.read(_skill(tmp_path, file), skill_evals.VISUAL)
+    assert words in str(refused.value), refused.value
+
+
+@pytest.mark.parametrize("check", [{"kind": "selection", "values": [1]}, {"kind": "picture"}],
+                         ids=lambda check: check["kind"])
+@pytest.mark.parametrize("node, view, words", [
+    ("one", "walks", "'one' has one view at most: leave view out"),
+    (CHART, "bars", f"{CHART!r} has one view at most: leave view out"),
+    ("two", "parks", "'two' has no view 'parks': its views' ids are walks, roads"),
+    ("two", "roads", None),
+])
+def test_a_check_names_a_view_of_a_node_of_several_alone(tmp_path, check, node, view, words):
+    """A selection in a node's only view is kept under no id of the view's
+    (``shared_selections.NODE_VIEW``), so a check that named that id would
+    fail the right answer: the reader refuses it."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    def maps(node_id: str, *views: str) -> dict:
+        return {"id": node_id, "type": "curio.builtin/autk-grammar", "in": "DEFAULT", "out": "DEFAULT", "goal": "",
+                "content": json.dumps({"map": [{"id": one, "layerRefs": [{"dataRef": "input_0"}]} for one in views]})}
+
+    flow = {"dataflow": {**FLOW["dataflow"], "nodes": [
+        *FLOW["dataflow"]["nodes"], maps("one", "walks"), maps("two", "walks", "roads")]}}
+    folder = _skill(tmp_path, _visual(checks=[{"assertion": 1, "node": node, "view": view, **check}]), flow)
+    if words is None:
+        assert skill_evals.read(folder, skill_evals.VISUAL).cases[0].checks[0].holds["view"] == view
+        return
+    with pytest.raises(skill_evals.EvalsError) as refused:
+        skill_evals.read(folder, skill_evals.VISUAL)
     assert words in str(refused.value), refused.value
 
 
