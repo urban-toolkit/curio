@@ -304,8 +304,9 @@ class _Seams:
             if card.get("type") == "picture":
                 self.drawn.append((card, loop_ctx[view_pictures._SEEN][1], arguments or {}))
         if tool == view_pictures.TOOL and self.no_picture is None:
-            starts = (agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
-            self.no_picture = next((start.strip() for start in starts if str(text).startswith(start)), None)
+            starts = tuple(agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
+            if str(text).startswith(starts):
+                self.no_picture = str(text).partition("\n")[0]
 
     def delegated(self, capability, inputs) -> dict:
         """Note one delegation of the run as it starts, among its tool calls,
@@ -1456,7 +1457,7 @@ class VisualWorker(Worker):
         try:
             ended = super()._attempt(task, message, folder, record)
             if self.seams.no_picture and "fault" not in record:
-                record["fault"] = f"a view the agent looked at had no picture: {self.seams.no_picture}"
+                record["fault"] = f"the agent looked at a view, and the tab sent {self.seams.no_picture}"
             if "fault" in record:
                 record["error"] = FAULT + record["fault"]
                 record["tabSaid"] = self.tab.picture(folder / "outputs" / "tab.png")

@@ -276,12 +276,16 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
         ((_view, entry),) = state["selections"][MAP].items()
         assert (entry["field"], sorted(entry["values"])) == ("building_id", TALL)
         assert [call["arguments"] for call in _json(outputs / "all-calls.json")] == [asked for _, asked in CALLS]
+        # What it changed is the agent's alone, and nothing the tab wrote as it opened.
+        ((changed,),) = _json(outputs / "changes.json")["changed"]["nodes"].values()
+        assert (changed["id"], list(changed["changes"])) == (MAP, ["metadata.sharedSelections"]), changed
 
         # The grader failed what the checks decide, and passed the rest: the score is the checks'.
         scored = _json(ran.folder / "benchmark.json")
         assert scored["cases"][f"{SKILL}/1"]["with_skill"] == [1.0], scored
         assert [item["assertion"] for item in scored["disagreements"]] == [1, 2, 3]
         assert _json(ran.folder / "run.json")["set"] == "visual"
+        assert f"| {SKILL} | 100% " in (ran.folder / "summary.md").read_text(encoding="utf-8")
 
         assert model.keys == {model.key}
         leaked = [path for path in ran.folder.rglob("*") if path.is_file() and model.key.encode() in path.read_bytes()]
@@ -294,7 +298,7 @@ def test_a_run_whose_tab_closed_is_the_tests_fault_and_is_not_graded(ran, reques
         record = _json(folder / "run.json")
         assert len(ran.model.killed) == 2 and all(ran.model.killed), ran.model.killed
         # Tried once more, in a new browser, which was killed too.
-        assert record["attempts"] == 2 and "no picture" in record["fault"], record
+        assert record["attempts"] == 2 and "the tab sent no picture: " in record["fault"], record
         assert record["error"].startswith("a fault of the test, not of the model: "), record
         assert "grading" not in record and not (folder / "grading.json").exists()
         assert ran.model.graded == [ASKED]
