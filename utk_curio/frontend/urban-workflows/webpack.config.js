@@ -100,6 +100,10 @@ module.exports = {
         exclude: /node_modules/,
         use: "babel-loader",
       },
+      // `sourceMap: false` in both CSS rules: css-loader takes it from `devtool`
+      // when it is not given, and style-loader then puts each stylesheet's map
+      // in the page's script, for every visitor to download.
+      //
       // CSS Modules (e.g., Button.module.css)
       // css-loader v7 flipped `modules.namedExport` to true by default, which
       // breaks `import styles from "./X.module.css"` (no default export).
@@ -111,6 +115,7 @@ module.exports = {
           {
             loader: "css-loader",
             options: {
+              sourceMap: false,
               modules: {
                 namedExport: false,
                 exportLocalsConvention: "as-is",
@@ -124,7 +129,7 @@ module.exports = {
       {
         test: /\.css$/,
         exclude: /\.module\.css$/,
-        use: ["style-loader", "css-loader"],
+        use: ["style-loader", { loader: "css-loader", options: { sourceMap: false } }],
       },
       {
         test: /\.js$/,
