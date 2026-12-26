@@ -304,6 +304,29 @@ def test_a_ties_key_values_are_counted_to_one_past_ten_thousand_and_its_rows_all
     assert (status, body["tie"]["count"]) == (200, 10_030)
 
 
+def test_a_ties_key_values_are_read_no_further_than_they_are_counted():
+    """The read of a tie's key values stops once it has counted 10,001. Six
+    million rows tie here, and the last of them raises when it is read, so an
+    answer shows the read never came to it. DuckDB reads a table in groups of
+    about 123,000 rows, one thread each: the rows are many times those a
+    stopped read has begun, and the connection has one thread."""
+    import duckdb
+    import numpy as np
+    import pyarrow as pa
+
+    from utk_curio.sandbox.reads import matches
+
+    rows = np.arange(6_000_000)
+    tied = f"CASE WHEN p = {rows[-1]} THEN error('the last row was read') ELSE true END"
+    con = duckdb.connect(config={"threads": 1})
+    try:
+        con.register("t", pa.table({"k": rows, "p": rows}))
+        count, values, all_held = matches._tied_keys(con, tied, "h", [])
+    finally:
+        con.close()
+    assert (count, values, all_held) == (matches.MOST + 1, list(range(matches.TIED_NAMED)), True)
+
+
 def test_values_gives_those_the_key_column_holds_and_those_it_does_not(here):
     """A list of key values gives those the column holds, each as the column
     holds it (a number given as a text as the number), those it does not, and
