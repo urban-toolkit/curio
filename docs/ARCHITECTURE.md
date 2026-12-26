@@ -4698,7 +4698,10 @@ it writes the code; without it the reference waits for its data
 (`picked_waits_message`, `waits_for_data`). A text no choice names is refused
 naming it and the choices, and so are a value that is no text, a table, a
 missing key and a reference in code that is not Python: only Python code reads
-such a widget.
+such a widget. No run reads a value of the widget's own, so one an agent gives
+is refused wherever it gives one (`widget_grammar.picked_problem`), naming the
+node on that input and its widgets as what to change, where the node is on the
+canvas.
 
 - **Runs on the server.** The engine reads the circles a step's picked widgets
   name before `sent_code` (`run_engine.picked_values`, through
