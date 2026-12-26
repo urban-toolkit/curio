@@ -30,7 +30,7 @@
 The key and the base URL go to the runners in their environment only. No
 output names either, and every line a runner prints is scrubbed of both
 before it reaches the log. That line, and a failed probe's error, lose every
-other host they name too (``skill_evals.without_hosts``), such as the model's
+other host they name too (``llm_endpoint.without_hosts``), such as the model's
 own server, which a gateway's error names. Each runner gets this process's
 environment but the models and the jobs, so ``CURIO_SEARCH_URL``, the URL its
 workers' web.search asks, and ``CURIO_EVAL_SEARCH``, the words its
@@ -228,6 +228,7 @@ def cmd_run(args) -> int:
     sys.path.insert(0, str(REPO_ROOT))
     from utk_curio.backend.app.agents.evaluation import skill_evals
     from utk_curio.backend.app.agents.evaluation.report import scrub as scrub_text
+    from utk_curio.common.llm_endpoint import without_hosts
 
     sys.path.insert(0, str(HERE))
     import skill_evals_report as report
@@ -258,7 +259,7 @@ def cmd_run(args) -> int:
     secrets = skill_evals.Endpoint(base_url=base_url, api_key=api_key, model=models[0]).secrets()
 
     def scrub(text: str) -> str:
-        return skill_evals.without_hosts(scrub_text(text, values=secrets))
+        return without_hosts(scrub_text(text, values=secrets))
 
     grader_of = {model: grader_for(model, graders) for model in models}
     asked = list(dict.fromkeys([*models, *(grader for grader in grader_of.values() if grader)]))

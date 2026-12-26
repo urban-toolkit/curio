@@ -462,9 +462,12 @@ def redacted_text(text: object, config: ProviderConfig | None) -> str:
     """Provider error text without the call's own key, without any of this
     Curio's own endpoints (their keys, their URLs, their hosts and ports, or
     their hosts), and without the bytes of a picture (:data:`_PICTURE_AS_TEXT`).
-    For any message that is persisted, streamed, logged or returned."""
+    An error of one of this Curio's own endpoints names no host at all
+    (``llm_endpoint.without_hosts``); one of an endpoint a person configured
+    keeps its other hosts, which are theirs to read. For any message that is
+    persisted, streamed, logged or returned."""
     from utk_curio.backend import config as settings
-    from utk_curio.common.llm_endpoint import redact_endpoints
+    from utk_curio.common.llm_endpoint import redact_endpoints, without_hosts
     from utk_curio.common.redaction import REDACTED_TEMPLATE, redact
 
     endpoints = tuple(settings.DEFAULT_LLM_ENDPOINTS or ())
@@ -474,7 +477,8 @@ def redacted_text(text: object, config: ProviderConfig | None) -> str:
         keys[f"llm-deployment-key-{number}"] = endpoint.api_key
     message = redact(message, {name: value for name, value in keys.items() if value}) or message
     message = _PICTURE_AS_TEXT.sub(REDACTED_TEMPLATE.format(name="picture"), message)
-    return redact_endpoints(message, (endpoint.base_url for endpoint in endpoints))
+    message = redact_endpoints(message, (endpoint.base_url for endpoint in endpoints))
+    return without_hosts(message) if getattr(config, "on_deployment", False) else message
 
 
 def _redacted(exc: BaseException, config: ProviderConfig) -> str:

@@ -52,15 +52,14 @@ The endpoint is read from three variables, :data:`ENV_BASE_URL`,
 :data:`ENV_API_KEY` and :data:`ENV_MODEL`. Nothing is written with the key
 or the base URL: every output is scrubbed of them (:meth:`Endpoint.secrets`),
 and :func:`leaks` reads each output file again for them. An error's words lose
-every other host they name too (:func:`without_hosts`): a gateway's error names
-the model's own server behind it.
+every other host they name too (``common/llm_endpoint.without_hosts``): a
+gateway's error names the model's own server behind it.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import statistics
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -71,7 +70,6 @@ from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
 from utk_curio.backend.app.packages.service import PACKAGE_DIR_RE as _PACKAGE
-from utk_curio.common.redaction import REDACTED_TEMPLATE
 
 #: The file of a skill's ``evals/`` folder that holds its evaluations.
 EVALS_FILE = "evals.json"
@@ -764,43 +762,6 @@ class Endpoint:
         """What :func:`leaks` looks for in each output: every value
         :meth:`secrets` names, however short."""
         return sorted({value.encode("utf-8") for value in self.secrets().values() if value}, key=len, reverse=True)
-
-
-#: What stands in place of a host an error names.
-_HOST = REDACTED_TEMPLATE.format(name="host")
-#: The last label that makes a bare name a host's: one of these, which servers'
-#: names end with, or a country's two letters, but for those that end a file's.
-_HOST_ENDS = "|".join((
-    "com", "org", "net", "edu", "gov", "mil", "io", "ai", "dev", "app", "cloud", "run", "space", "site", "online",
-    "tech", "xyz", "network", "local", "localdomain", "localhost", "internal", "intranet", "lan", "home", "corp",
-    "svc", "cluster", "test", "example", "invalid",
-))
-_FILE_ENDS = "|".join(("py", "md", "js", "ts", "sh", "so", "db", "gz", "id"))
-#: The ways an error names a host. A dotted name of Curio's own, such as a
-#: module, a tool, an agent or a file, is in none of them.
-_HOST_FORMS = tuple(re.compile(form, re.IGNORECASE) for form in (
-    # In a URL, with its user and its port.
-    r"(?<=://)[^\s/?#'\"<>\\]+",
-    # In quotes, after a word that says it is one.
-    r"(?<=\bhost=['\"])[^'\"]+|(?<=\bhost['\"]: ['\"])[^'\"]+|(?<=\bhostname ['\"])[^'\"]+|(?<=\bresolve ['\"])[^'\"]+",
-    # As an IP address, of either kind.
-    r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\w)",
-    r"(?<![\w:.])(?=[0-9a-f:.]*::|(?:[0-9a-f]+:){7})[0-9a-f:.]*:[0-9a-f:.]*[0-9a-f](?!\w)",
-    # Before its port, a container's one word among them.
-    r"(?<![\w.-])(?=[\w.-]*[a-z])\w[\w.-]*(?<!\.py)(?<!\.c)(?=:\d{2,5}(?![\w:]|\.\d))",
-    # Alone, as several labels, those a certificate's wildcard stands before among them.
-    rf"(?<![\w.-])(?:\*?\.)?(?!utk_curio\.)(?:[\w-]+\.)+"
-    rf"(?:{_HOST_ENDS}|(?!(?:{_FILE_ENDS})\b)[a-z]{{2}})(?![\w@-]|\.\w)",
-))
-
-
-def without_hosts(text: str) -> str:
-    """*text*, an error's words or a line of a log, with every host it names
-    taken out and its other words kept. A gateway's error names the model's
-    own server behind it, which no value of :meth:`Endpoint.secrets` is."""
-    for form in _HOST_FORMS:
-        text = form.sub(_HOST, text)
-    return text
 
 
 def leaks(folder: Path, endpoint: Endpoint) -> list[str]:
