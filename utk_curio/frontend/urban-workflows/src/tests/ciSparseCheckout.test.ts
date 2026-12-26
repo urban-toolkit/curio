@@ -82,6 +82,7 @@ describe("a sparse checkout never outlives its job on a self-hosted runner", () 
                 "docker-compose.yml ci-report",
                 "weekly-flake-hunt.yml report",
                 "skill-evals.yml evaluate",
+                "skill-evals.yml visual",
             ]),
         );
         // pick-runners checks out sparse, on a GitHub-hosted runner it never shares.

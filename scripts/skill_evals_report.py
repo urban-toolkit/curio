@@ -29,6 +29,15 @@ model and the models it fails on. Where main's last run of a model
 measured the same set, it also shows that run against this one, case by case,
 and each skill shown better or worse.
 
+A run of the **visual set** (its scope's ``set``) has a page of its own,
+``curio-skill-evals-visual-report.html``, which names the set. Its rates and
+its failed assertions are the benchmark's, whose checks read what no grader is
+shown. The pictures a run was sent stand beside its failed assertions, small,
+a photo's with the photographer its row names. Runs the test itself failed
+(``fault``) are counted and listed apart from the model's errors. The page also
+says which models take no pictures, which cases a blind run answered without
+one, and, for a capture, shows each view of each dataflow.
+
 The same tables, shorter, go to ``summary.md`` for the job summary, and each
 model's numbers, its benchmark among them, to ``summaries/<model>.json``, which
 the next runs compare with. :func:`gate` says what fails the run: a probe that
@@ -43,7 +52,9 @@ holds it.
 from __future__ import annotations
 
 import argparse
+import base64
 import html
+import io
 import json
 import re
 import statistics
@@ -57,8 +68,11 @@ HERE = Path(__file__).resolve().parent
 FLOORS = HERE / "skill_eval_floors.json"
 #: List prices per million tokens of the models that have one.
 PRICES = HERE / "skill_eval_prices.json"
-#: The page, the job summary and the summaries' folder, under the out folder.
+#: The set a scope names when it measures the visual one (``skill_evals.VISUAL``).
+VISUAL = "visual"
+#: The page, the visual set's, the job summary and the summaries' folder, under the out folder.
 PAGE = "curio-skill-evals-report.html"
+VISUAL_PAGE = "curio-skill-evals-visual-report.html"
 SUMMARY = "summary.md"
 SUMMARIES = "summaries"
 #: The record each run writes last (``skill_eval_runner.RECORD``).
@@ -69,6 +83,8 @@ GRADE = "grade"
 GRADERS_SCOPE = "graders"
 #: How many failed assertions the job summary lists; the page lists all.
 SUMMARY_FAILURES = 15
+#: The longest side of a picture beside a failed assertion, and of a captured view, in pixels.
+SMALL, LARGE = 260, 640
 
 
 def slug(model: str) -> str:
@@ -110,6 +126,8 @@ class SkillRow:
     seconds: float = 0.0
     failures: list = field(default_factory=list)
     error_paths: list = field(default_factory=list)
+    #: The runs of the visual set the test itself failed, not the model.
+    faults: list = field(default_factory=list)
     previous: dict | None = None
     floor: float | None = None
 
@@ -155,6 +173,14 @@ class ModelRun:
         return found if isinstance(found, dict) else {}
 
     @property
+    def visual(self) -> bool:
+        return self.meta.get("set") == VISUAL
+
+    @property
+    def faults(self) -> list[str]:
+        return [fault for row in self.rows for fault in row.faults]
+
+    @property
     def runs(self) -> int:
         return sum(row.runs for row in self.rows) + int(self.as_grader.get("answers") or 0)
 
@@ -197,9 +223,14 @@ def _protocols(transcript) -> tuple[list[str], bool]:
     return found, fell_back
 
 
-def _add_record(row: SkillRow, record: dict, path: str, transcript) -> None:
+def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dict | None = None) -> None:
+    """Count one run on *row*. *checked* holds what the run's checks say of an
+    assertion where its grader said otherwise, by its place."""
+    checked = checked or {}
     row.runs += 1
-    if record.get("error"):
+    if record.get("fault"):
+        row.faults.append(f"{path}: {str(record['fault'])[:300]}")
+    elif record.get("error"):
         row.errors += 1
         row.error_paths.append(f"{path}: {str(record['error'])[:200]}")
     protocols, fell_back = _protocols(transcript)
@@ -214,12 +245,12 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript) -> None:
     row.input_tokens += int(timing.get("input_tokens") or 0) + int(grader.get("inputTokens") or 0)
     row.output_tokens += int(timing.get("output_tokens") or 0) + int(grader.get("outputTokens") or 0)
     row.seconds += float(record.get("seconds") or 0)
-    for result in grading.get("assertion_results") or []:
-        if isinstance(result, dict) and result.get("passed") is not True:
+    for place, result in enumerate(grading.get("assertion_results") or [], start=1):
+        if isinstance(result, dict) and not checked.get(place, result.get("passed") is True):
+            evidence = "Its check decides it." if place in checked else str(result.get("evidence") or "")[:400]
             row.failures.append({
                 "case": record.get("case"), "condition": record.get("condition"), "run": record.get("run"),
-                "assertion": str(result.get("text") or ""), "evidence": str(result.get("evidence") or "")[:400],
-                "path": path,
+                "assertion": str(result.get("text") or ""), "evidence": evidence, "path": path, "place": place,
             })
 
 
@@ -231,6 +262,11 @@ def read_model(model: str, folder: Path | None, *, floors: dict, previous: dict 
         return found
     summary = _json(folder / "summary.json") or {}
     found.meta = {**(_json(folder / RECORD) or {}), "finished": summary.get("finished")}
+    checked: dict[str, dict] = {}
+    if found.visual:
+        found.scored = scored_of(found)
+        for item in found.scored.get("disagreements") or []:
+            checked.setdefault(item["run"], {})[item["assertion"]] = item["check"]
     measures = found.meta.get("measures") or {}
     rows: dict[str, SkillRow] = {}
     for entry in summary.get("skills") or []:
@@ -253,7 +289,11 @@ def read_model(model: str, folder: Path | None, *, floors: dict, previous: dict 
         row.used = int((with_skill.get("used") or {}).get("runs") or 0)
         triggers = entry.get("triggers")
         row.triggers = triggers if triggers and triggers.get("runs") else None
-        row.floor = (floors.get(model) or {}).get(name)
+        if found.visual:
+            rates = found.scored["skills"].get(name) or {}
+            row.with_rate = (rates.get("success") or {}).get("value")
+            row.without_rate = (rates.get("without") or {}).get("value")
+        row.floor = None if found.visual else (floors.get(model) or {}).get(name)
         row.previous = ((previous or {}).get("skills") or {}).get(name)
         rows[name] = row
     for path in sorted(folder.glob(f"*/**/{RECORD}")):
@@ -264,7 +304,8 @@ def read_model(model: str, folder: Path | None, *, floors: dict, previous: dict 
             # A grade of a prepared answer, no run of the skill: the graders' table counts it.
             continue
         relative = path.parent.relative_to(folder.parent.parent).as_posix()
-        _add_record(rows[record["skill"]], record, relative, _json(path.with_name("transcript.json")))
+        _add_record(rows[record["skill"]], record, relative, _json(path.with_name("transcript.json")),
+                    checked.get(path.parent.relative_to(folder).as_posix()))
     found.rows = [rows[name] for name in sorted(rows)]
     return found
 
@@ -295,6 +336,9 @@ def gate(models: list[ModelRun]) -> list[str]:
             paths = [path for row in run.rows for path in row.error_paths]
             problems.append(f"{run.model}: {run.errors} run(s) left in an error after the runner's retries, "
                             f"such as {'; '.join(paths[:3])}")
+        if run.faults:
+            problems.append(f"{run.model}: the test itself failed {len(run.faults)} run(s), tried twice, which count "
+                            f"nowhere, such as {'; '.join(run.faults[:3])}")
         compared = run.compared or {}
         for name, items in sorted((compared.get("skills") or {}).items()):
             worse = [f"{label} {_signed(items[key])}" for key, label in COMPARED
@@ -535,6 +579,37 @@ COLUMNS = (
 )
 
 
+#: What a run of the visual set counts besides: the runs the test itself failed.
+VISUAL_COLUMNS = (*COLUMNS, ("Faults", lambda row: str(len(row.faults))))
+
+
+def _columns(run: ModelRun) -> tuple:
+    return VISUAL_COLUMNS if run.visual else COLUMNS
+
+
+def answered_blind(run: ModelRun) -> list[str]:
+    """The cases of a blind run that met every assertion but those that ask
+    for the picture itself: they do not test seeing."""
+    looks = (run.scored or {}).get("looks") or {}
+    failed = {f"{row.skill}/{failure['case']}" for row in run.rows for failure in row.failures
+              if failure["place"] not in looks.get(f"{row.skill}/{failure['case']}", ())}
+    return sorted(set(looks) & set((run.scored or {}).get("cases") or {}) - failed)
+
+
+def _seeing(run: ModelRun) -> list[str]:
+    """What *run* says of the model's sight, a line each."""
+    lines = []
+    unseen = (run.scored or {}).get("unseen") or []
+    if unseen:
+        lines.append(f"{run.model} takes no pictures, so no score counts the {len(unseen)} case(s) that ask for one: "
+                     f"{', '.join(unseen)}.")
+    if run.meta.get("blind"):
+        answered = answered_blind(run)
+        lines.append(f"{run.model} was sent no picture. It answered {len(answered)} case(s) right all the same, "
+                     f"which do not test seeing{': ' + ', '.join(answered) if answered else ''}.")
+    return lines
+
+
 def _probe(run: ModelRun) -> str:
     if run.probe is None:
         return ""
@@ -553,7 +628,8 @@ def searched(models: list[ModelRun]) -> str | None:
 
 def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_url: str | None) -> str:
     """The job summary: the verdict, then per model its totals and its skills."""
-    lines = ["## Skill evaluations", ""]
+    visual = scope.get("set") == VISUAL
+    lines = ["## Skill evaluations" + (", the visual set" if visual else ""), ""]
     lines.append(f"What this run measured: **{scope.get('measure', '?')}**. " + " ".join(
         f"{line}." for line in (scope.get("why") or [])[:6]))
     lines.append("")
@@ -561,7 +637,8 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
     if search:
         lines += [f"Web search: **{search}**.", ""]
     if page_url:
-        lines += [f"[Open {PAGE}]({page_url}): every model, skill and failed assertion.", ""]
+        name = VISUAL_PAGE if visual else PAGE
+        lines += [f"[Open {name}]({page_url}): every model, skill and failed assertion.", ""]
     if problems:
         lines += ["**Failed:**", ""] + [f"- {problem}" for problem in problems] + [""]
     else:
@@ -583,12 +660,12 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
                 lines += ["", f"`{run.model}`: " + " ".join(said)]
     lines += _graders_lines(models)
     for run in models:
-        if not run.rows:
+        if not run.rows or scope.get("capture"):
             continue
-        lines += ["", f"### `{run.model}`", "", "| " + " | ".join(name for name, _ in COLUMNS) + " |",
-                  "|" + "---|" * len(COLUMNS)]
+        lines += ["", f"### `{run.model}`", "", *(f"{line}\n" for line in _seeing(run)),
+                  "| " + " | ".join(name for name, _ in _columns(run)) + " |", "|" + "---|" * len(_columns(run))]
         for row in run.rows:
-            lines.append("| " + " | ".join(value(row) for _, value in COLUMNS) + " |")
+            lines.append("| " + " | ".join(value(row) for _, value in _columns(run)) + " |")
     failures = [(run.model, row.skill, failure) for run in models for row in run.rows for failure in row.failures]
     if failures:
         lines += ["", f"### Failed assertions ({len(failures)})", ""]
@@ -619,11 +696,61 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 details { margin: 4px 0; } summary { cursor: pointer; }
 code { font-size: 13px; }
 li { margin: 3px 0; }
+figure { display: inline-block; vertical-align: top; margin: 6px 12px 6px 0; }
+figure img { display: block; max-width: 100%; border: 1px solid var(--line); }
+figcaption { color: var(--muted); font-size: 12px; max-width: 260px; }
 """
 
 
 def _cell(text: str, numeric: bool) -> str:
     return f'<td class="num">{html.escape(text)}</td>' if numeric else f"<td>{html.escape(text)}</td>"
+
+
+def _data_url(path: Path, side: int) -> str:
+    """The picture at *path* as a page holds it: at most *side* pixels on a side, on white."""
+    from PIL import Image
+
+    with Image.open(path) as opened:
+        picture = opened.convert("RGBA")
+    picture.thumbnail((side, side))
+    on_white = Image.alpha_composite(Image.new("RGBA", picture.size, "white"), picture)
+    sink = io.BytesIO()
+    on_white.convert("RGB").save(sink, "JPEG", quality=80)
+    return "data:image/jpeg;base64," + base64.b64encode(sink.getvalue()).decode("ascii")
+
+
+def _pictures_html(run_folder: Path, side: int) -> str:
+    """The pictures the run in *run_folder* was sent, once each, as its
+    ``outputs/state.json`` names them, or nothing for a run that was sent none."""
+    shown = {}
+    for picture in (_json(run_folder / "outputs" / "state.json") or {}).get("pictures") or []:
+        if picture.get("file") and (run_folder / "outputs" / picture["file"]).is_file():
+            shown.setdefault(picture["file"], picture)
+    figures = []
+    for file, picture in shown.items():
+        of = [picture.get("title") or picture["node"], picture.get("view"),
+              None if picture.get("row") is None else f"row {picture['row']}",
+              f"photo by {picture['credit']}" if picture.get("credit") else None]
+        caption = html.escape(", ".join(str(part) for part in of if part))
+        figures.append(f'<figure><img src="{_data_url(run_folder / "outputs" / file, side)}" alt="{caption}">'
+                       f"<figcaption>{caption}</figcaption></figure>")
+    return "".join(figures)
+
+
+def _captures_html(run: ModelRun) -> list[str]:
+    """Each dataflow a capture opened, with a picture of each of its views, and the views that gave none."""
+    parts = []
+    for path in sorted(run.folder.glob(f"*/capture/*/run-1/{RECORD}")) if run.folder else ():
+        record = _json(path) or {}
+        seen = {(picture.get("node"), picture.get("view"))
+                for picture in (_json(path.parent / "outputs" / "state.json") or {}).get("pictures") or []}
+        parts.append(f"<h3>{html.escape(path.parent.parent.name)}, of {html.escape(str(record.get('skill')))}</h3>")
+        parts.append(_pictures_html(path.parent, LARGE))
+        none = [" ".join(filter(None, (look["name"], look["view"]))) for look in record.get("looks") or []
+                if (look["node"], look["view"]) not in seen]
+        if none:
+            parts.append(f'<p class="bad">No picture of {html.escape(", ".join(none))}.</p>')
+    return parts
 
 
 def _benchmark_html(models: list[ModelRun]) -> list[str]:
@@ -670,10 +797,11 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
     """The report page, self-contained."""
     escape = html.escape
     commit = next((run.meta.get("commit") for run in models if run.meta.get("commit")), None)
+    title = "Skill evaluations" + (", the visual set" if scope.get("set") == VISUAL else "")
     parts = ["<!doctype html>", '<html lang="en"><head><meta charset="utf-8">',
              '<meta name="viewport" content="width=device-width, initial-scale=1">',
-             "<title>Skill evaluations</title>", f"<style>{_STYLE}</style></head><body>",
-             "<h1>Skill evaluations</h1>",
+             f"<title>{title}</title>", f"<style>{_STYLE}</style></head><body>",
+             f"<h1>{title}</h1>",
              f'<p class="muted">Commit {escape(commit or "unknown")}. '
              + (f'<a href="{escape(run_url)}">The CI run</a>. ' if run_url else "")
              + f"Each run's transcript and grade are in the run's <code>{escape(results_name)}</code> artifact, "
@@ -715,36 +843,53 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
         parts += ["<tr>" + "".join(_cell(value(run), name != "Grader") for name, value in GRADERS) + "</tr>"
                   for run in board]
         parts.append("</table></div>")
-    numeric = {name for name, _ in COLUMNS} - {"Skill", "Measured", "Floor", "Reached", "Native turns", "Cut calls"}
+    numeric = {name for name, _ in VISUAL_COLUMNS} - {"Skill", "Measured", "Floor", "Reached", "Native turns",
+                                                       "Cut calls"}
     for run in models:
+        if scope.get("capture"):
+            parts += _captures_html(run)
+            continue
         parts.append(f"<h2><code>{escape(run.model)}</code></h2>")
+        parts += [f"<p>{escape(line)}</p>" for line in _seeing(run)]
         if not run.rows:
             said = ("It graded the grader truth's answers, in Graders above" if run.as_grader.get("answers")
                     else f"Nothing measured: {_probe(run) or 'no run folder'}")
             parts.append(f'<p class="muted">{escape(said)}.</p>')
             continue
-        parts.append('<div class="wrap"><table><tr>' + "".join(f"<th>{escape(name)}</th>" for name, _ in COLUMNS)
-                     + "</tr>")
+        parts.append('<div class="wrap"><table><tr>'
+                     + "".join(f"<th>{escape(name)}</th>" for name, _ in _columns(run)) + "</tr>")
         for row in run.rows:
-            parts.append("<tr>" + "".join(_cell(value(row), name in numeric) for name, value in COLUMNS) + "</tr>")
+            parts.append("<tr>" + "".join(_cell(value(row), name in numeric) for name, value in _columns(run))
+                         + "</tr>")
         parts.append("</table></div>")
         for row in run.rows:
-            if not row.failures and not row.error_paths:
+            if not row.failures and not row.error_paths and not row.faults:
                 continue
+            faults = f", {len(row.faults)} fault(s) of the test" if row.faults else ""
             parts.append(f"<details><summary>{escape(row.skill)}: {len(row.failures)} failed assertion(s), "
-                         f"{len(row.error_paths)} error(s)</summary><ul>")
-            for failure in row.failures:
+                         f"{len(row.error_paths)} error(s){faults}</summary><ul>")
+            for at, failure in enumerate(row.failures, start=1):
                 parts.append(f"<li>Case {escape(str(failure['case']))}, {escape(str(failure['condition']))} run "
                              f"{escape(str(failure['run']))}: {escape(failure['assertion'])}"
                              f'<br><span class="muted">{escape(failure["evidence"])}</span>'
                              f"<br><code>{escape(failure['path'])}/transcript.json</code></li>")
+                if run.visual and failure["path"] not in [later["path"] for later in row.failures[at:]]:
+                    # Once a run, after the last of its failed assertions.
+                    sent = _pictures_html(run.folder.parent.parent / failure["path"], SMALL)
+                    parts += [f"<li>What that run was sent:<br>{sent}</li>"] if sent else []
             for error in row.error_paths:
                 parts.append(f'<li class="bad"><code>{escape(error)}</code></li>')
+            for fault in row.faults:
+                parts.append(f"<li>The test failed, not the model: <code>{escape(fault)}</code></li>")
             parts.append("</ul></details>")
     parts.append('<p class="muted">Pass rates are the share of a test case\'s assertions its grader passed, '
                  "averaged over the runs. Native turns: agent turns that called tools natively, of all turns. "
                  "Cut calls: model calls the output cap cut, of all calls. Cost: tokens at the list prices of "
-                 "scripts/skill_eval_prices.json, the grader's among them.</p></body></html>")
+                 "scripts/skill_eval_prices.json, the grader's among them.</p>")
+    if any("<figcaption>" in part and "photo by " in part for part in parts):
+        parts.append('<p class="muted">Curio\'s sample photos are from Mapillary, each by the photographer named under '
+                     'it, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>')
+    parts.append("</body></html>")
     return "\n".join(parts) + "\n"
 
 
@@ -756,11 +901,11 @@ def load_config(path: Path, key: str) -> dict:
 
 def build(out: Path, models: list[str], *, scope: dict, probes: dict | None = None, exits: dict | None = None,
           previous: Path | None = None, floors: Path = FLOORS, prices: Path = PRICES,
-          run_url: str | None = None, page_url: str | None = None, results_name: str = "skill-evals-results",
-          ) -> tuple[list[ModelRun], list[str]]:
+          run_url: str | None = None, page_url: str | None = None) -> tuple[list[ModelRun], list[str]]:
     """Read every model's folder under ``out/results/``, write the page, the
     summary and the summaries under *out*, and return the models read and
     what fails the run."""
+    visual = scope.get("set") == VISUAL
     floor_table, price_table = load_config(floors, "floors"), load_config(prices, "prices")
     runs = []
     for model in models:
@@ -769,17 +914,20 @@ def build(out: Path, models: list[str], *, scope: dict, probes: dict | None = No
                          previous=before if isinstance(before, dict) else None, price=price_table.get(model))
         run.probe = (probes or {}).get(model)
         run.exit_code = (exits or {}).get(model)
-        run.scored = scored_of(run)
+        run.scored = run.scored or scored_of(run)
         run.compared = compared_of(run, before if isinstance(before, dict) else None)
         runs.append(run)
     problems = gate(runs)
-    (out / PAGE).write_text(page(runs, problems, scope=scope, run_url=run_url, results_name=results_name),
-                            encoding="utf-8")
+    results_name = "skill-evals-visual-results" if visual else "skill-evals-results"
+    (out / (VISUAL_PAGE if visual else PAGE)).write_text(
+        page(runs, problems, scope=scope, run_url=run_url, results_name=results_name), encoding="utf-8")
     (out / SUMMARY).write_text(markdown(runs, problems, scope=scope, page_url=page_url), encoding="utf-8")
     (out / SUMMARIES).mkdir(parents=True, exist_ok=True)
     for run in runs:
-        # A run of the graders measured no skill, so later runs do not compare with it.
-        if run.folder is not None and scope.get("measure") != GRADERS_SCOPE:
+        # A run of the graders measured no skill, nor did a capture, and a blind run measured
+        # another model than the one it names, so later runs compare with none of them.
+        measured = not (scope.get("measure") == GRADERS_SCOPE or scope.get("blind") or scope.get("capture"))
+        if run.folder is not None and measured:
             (out / SUMMARIES / f"{slug(run.model)}.json").write_text(
                 json.dumps(summary_of(run), indent=2) + "\n", encoding="utf-8")
     return runs, problems

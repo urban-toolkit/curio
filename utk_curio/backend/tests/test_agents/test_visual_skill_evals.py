@@ -353,9 +353,10 @@ def test_a_picture_check_asks_that_a_model_call_carried_it():
 def test_a_network_check_asks_for_the_problems_left_or_the_lines_drawn():
     from utk_curio.backend.app.agents.evaluation import checks
 
-    problems = [{"kind": "end", "line": 7, "to": 8}, {"kind": "duplicate", "lines": [3, 4]},
-                {"kind": "part", "lines": [5], "line": 6}]
-    left = [{"kind": "duplicate", "line": "4"}, {"kind": "end", "line": 8}, {"kind": "part", "line": 5}]
+    # As a check lists them: a part's ``to`` is the line it lies nearest to, which is not in it.
+    problems = [{"kind": "end", "line": 7, "to": 8}, {"kind": "touch", "lines": [3, 9], "to": 4},
+                {"kind": "part", "line": 5, "lines": [5, 10], "to": 6}]
+    left = [{"kind": "touch", "line": "4"}, {"kind": "end", "line": 8}, {"kind": "part", "line": 10}]
     run = checks.RunRecord(state={"network": {"problems": problems, "lines": [1, 2, 3]}})
     wanted = {
         "each problem left, by a line it names": (_check("network", left=left), True),
@@ -643,7 +644,8 @@ def test_each_worker_asks_a_model_once_whether_it_takes_pictures(app, monkeypatc
     counts = {}
     for made in (skill_eval_worker.VisualWorker, skill_eval_worker.Worker):
         worker = made.__new__(made)
-        worker.app = app
+        # Each names its accounts after how many it made, and the two share this test's database.
+        worker.app, worker.accounts = app, 10 * len(counts)
         asked.clear()
         for _ in range(3):
             worker._sign_in()

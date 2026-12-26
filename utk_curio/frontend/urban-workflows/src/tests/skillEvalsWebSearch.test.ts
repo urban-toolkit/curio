@@ -14,6 +14,10 @@
  * happened, and the next job's first step removes what a cancelled job left of
  * it, its network among it, as the Full stack build's first step does. The
  * files are read as text, as deployWebSearch.test.ts reads them.
+ *
+ * The workflow's second job runs the visual set, no agent of which searches the
+ * web, so it starts no search. It repeats the first job's own steps by their
+ * YAML anchors, and the scope a run is started with picks one of the two.
  */
 import { services } from "./_support/composeFile";
 import { read } from "./_support/workflowPaths";
@@ -47,6 +51,15 @@ const MAKE = [
 
 const text = read(WORKFLOW);
 
+/** The lines of the workflow's job *name*, to the next job's or the file's end. */
+function jobLines(name: string): string[] {
+    const lines = text.split("\n");
+    const start = lines.indexOf(`  ${name}:`);
+    expect([name, start > -1]).toEqual([name, true]);
+    const next = lines.findIndex((line, i) => i > start && /^ {2}[a-z-]+:$/.test(line));
+    return lines.slice(start, next < 0 ? undefined : next);
+}
+
 /** The URL dev and stable give Curio's --agent-search-url: deploy.yml's search_url, the same in every job. */
 function deployedSearchUrl(): string {
     const urls = [...read(DEPLOY).matchAll(/^ +search_url='([^']+)'$/gm)].map((match) => match[1]);
@@ -57,7 +70,7 @@ function deployedSearchUrl(): string {
 
 /** The job's own `env:` value of *name*, unquoted. */
 function jobEnv(name: string): string | undefined {
-    const lines = text.split("\n");
+    const lines = jobLines("evaluate");
     const start = lines.indexOf("    env:");
     const end = lines.indexOf("    steps:");
     expect([start > -1, end > start]).toEqual([true, true]);
@@ -68,9 +81,9 @@ function jobEnv(name: string): string | undefined {
     return undefined;
 }
 
-/** The job's steps in order, each its lines from its `- ` line to the next step's, whole-line comments left out. */
-function steps(): string[] {
-    const lines = text.split("\n");
+/** A job's steps in order, each its lines from its `- ` line to the next step's, whole-line comments left out. */
+function steps(job = "evaluate"): string[] {
+    const lines = jobLines(job);
     const start = lines.indexOf("    steps:");
     expect(start).toBeGreaterThan(-1);
     const found: string[][] = [];
@@ -205,6 +218,31 @@ describe("The skill evaluations' web search", () => {
         expect(search).toContain(`image="$(sed -n 's/^    image: //p' ${OVERLAY})"`);
         expect(search).toContain('echo "search=SearXNG ${image%%@*}" >> "$GITHUB_OUTPUT"');
         expect(read(OVERLAY).split("\n").filter((line) => /^ {4}image: searxng\/searxng:[^@\s]+@sha256:/.test(line))).toHaveLength(1);
+    });
+
+    test("the visual set's job starts no search, and takes the first job's own steps before it runs", () => {
+        const visual = jobLines("visual").filter((line) => !/^\s*#/.test(line)).join("\n");
+        expect(visual).not.toMatch(/searxng|CURIO_SEARCH_URL|CURIO_EVAL_SEARCH/);
+        const all = steps("visual").map((step) => step.trim());
+        expect(all[0]).toBe("- *reclaim");
+        const own = all.findIndex((step) => step.includes("uses: ./.github/actions/image-env"));
+        expect(all.slice(2, own)).toEqual(["mask", "scope", "written", "previous", "login", "image"].map((name) => `- *${name}`));
+        // Chrome's GPU is asked before the first question, and the stack goes whatever happened.
+        const gpu = all.findIndex((step) => step.includes("run: python utk_curio/tools/skill_eval_tab.py"));
+        const run = all.findIndex((step) => step.includes("python scripts/ci_skill_evals.py run"));
+        expect([own < gpu, gpu < run]).toEqual([true, true]);
+        expect(all[all.length - 1]).toMatch(/^- uses: \.\/\.github\/actions\/stop-stack\n {8}if: always\(\)/);
+        // Every step it repeats is one the first job names.
+        for (const [, name] of visual.matchAll(/^ {6}- \*(\w+)$/gm)) expect(jobLines("evaluate")).toContain(`      - &${name}`);
+    });
+
+    test("a run's scope picks one of the two jobs, whose artifacts and pages have names of their own", () => {
+        const gates = ["evaluate", "visual"].map((name) => jobLines(name).find((line) => /^ {4}if: /.test(line))?.trim());
+        const scopes = `contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope)`;
+        expect(gates).toEqual([`if: \${{ !${scopes} }}`, `if: \${{ ${scopes} }}`]);
+        const names = (job: string) => jobLines(job).filter((line) => /^ {6}(ARTIFACTS|PAGE): /.test(line)).map((line) => line.trim());
+        expect(names("evaluate")).toEqual(["ARTIFACTS: skill-evals", "PAGE: curio-skill-evals-report.html"]);
+        expect(names("visual")).toEqual(["ARTIFACTS: skill-evals-visual", "PAGE: curio-skill-evals-visual-report.html"]);
     });
 
     test("the service stops at the job's end whatever happened, before the stack's teardown", () => {

@@ -25,6 +25,8 @@ import argparse
 import contextlib
 import json
 import shutil
+import subprocess
+import sys
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -255,7 +257,7 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
     with _kept_when_it_fails(request, ran.folder):
         record = _json(outputs.parent / "run.json")
         assert "error" not in record and (ran.code, record["attempts"]) == (0, 1), record
-        assert record["takesPictures"] is True and record["handedWithAView"], record
+        assert (record["takesPictures"], record["used"]) == (True, True), record
 
         # The request after each look carries the picture it gave, and each later one keeps it.
         turns = model.asked(ASKED)
@@ -308,6 +310,14 @@ def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, req
         assert ran.code == 0 and "error" not in record, record
         assert [look["node"] for look in record["looks"]] == [CHART, MAP]
         _assert_the_views_are_drawn(path.parent / "outputs")
+
+
+def test_the_workflows_check_finds_chrome_drawing_on_the_gpu():
+    """``skill_eval_tab.py`` alone, which the Skill evaluations workflow runs
+    before the first question: this job's runner has WebGPU on its GPU."""
+    ran = subprocess.run([sys.executable, str(REPO_ROOT / "utk_curio" / "tools" / "skill_eval_tab.py")],
+                         capture_output=True, text=True, timeout=300, check=False)
+    assert ran.returncode == 0 and ran.stdout.startswith("OK: Chrome draws on "), (ran.stdout, ran.stderr[-2000:])
 
 
 def test_nothing_a_run_started_outlives_it(ran):

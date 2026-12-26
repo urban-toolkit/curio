@@ -26,15 +26,30 @@ name: Skill evaluations
 # (docker-compose.searxng.yml), which the job starts beside the evaluations in
 # its own compose project and checks before the first run. The report names
 # that search and its image.
+#
+# Four scopes measure the visual set instead, each skill's evals/visual.json,
+# whose dataflows have run and are open in a Chrome tab when their question is
+# asked. The job `visual` runs them, on one of arcade's GPU runners, on the
+# runner itself, with the packages and the built page of main's newest image.
+# Its report, curio-skill-evals-visual-report.html, and its numbers stay apart:
+# neither set is ever compared with the other's run.
 on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'auto (what the branch changes against main), smoke (every skill''s first test case once), core (every skill''s test cases), full (every skill''s trigger queries and test cases), graders (each model grades the grader truth''s prepared answers), or skill names, comma-separated'
+        description: 'auto (what the branch changes against main), smoke (every skill''s first test case once), core (every skill''s test cases), full (every skill''s trigger queries and test cases), graders (each model grades the grader truth''s prepared answers), or skill names, comma-separated. Of the visual set: visual (every test case, 3 runs both ways), visual-smoke (every test case once), visual-blind (every test case that asks for a picture, of a model sent none), visual-capture (a picture of every view, no model asked)'
         type: string
         default: auto
       models:
         description: 'A JSON list of the models to measure; empty for the repository variable CURIO_EVAL_MODELS'
+        type: string
+        default: ''
+      graders:
+        description: 'The graders, a JSON list, the best first; empty for the repository variable CURIO_EVAL_GRADER'
+        type: string
+        default: ''
+      jobs:
+        description: 'How many workers each model runs, a number or a JSON object of a number per model; empty for the repository variable CURIO_EVAL_JOBS, or 2 for the visual set when that is not set'
         type: string
         default: ''
 
@@ -43,6 +58,7 @@ permissions:
 
 jobs:
   evaluate:
+    if: ${{ !contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope) }}
     runs-on: [self-hosted, arcade, skill-evals]
     # A full run of five models took 571 minutes on 11-17, the slowest
     # model's (Qwen's), most of the 700 the evaluation step had then. A step
@@ -55,6 +71,9 @@ jobs:
       actions: read
     env:
       PROJECT: curio-ci-evals
+      # What this job's artifacts and its page are named.
+      ARTIFACTS: skill-evals
+      PAGE: curio-skill-evals-report.html
       # The URL every run's web.search asks, as Curio's --agent-search-url
       # sets it on dev and stable: the job's web search service, by its name
       # on the service's network.
@@ -71,7 +90,8 @@ jobs:
       # and a warning naming a file none handed back. It also forgets a
       # sparse checkout an earlier job left in the workspace's .git/config,
       # which the checkout would apply again.
-      - name: 🧹 Remove stacks an earlier job left, reclaim root-owned files
+      - &reclaim
+        name: 🧹 Remove stacks an earlier job left, reclaim root-owned files
         working-directory: ${{ github.workspace }}
         shell: bash
         run: |
@@ -110,14 +130,16 @@ jobs:
 
       # Before anything prints: GitHub masks the two secrets, and this has it
       # mask the base URL's host too.
-      - name: 🙈 Mask the endpoint's host in this job's log
+      - &mask
+        name: 🙈 Mask the endpoint's host in this job's log
         env:
           CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
         run: python3 scripts/ci_skill_evals.py mask
 
       # What this run measures: what its scope input says, or for auto, what
       # the branch changes against main (scripts/ci_skill_eval_scope.py).
-      - name: 🧪 Say what this run measures
+      - &scope
+        name: 🧪 Say what this run measures
         id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,7 +148,8 @@ jobs:
         run: python3 scripts/ci_skill_eval_scope.py --github
 
       # Through the environment, never inline: the scope names files a branch chose.
-      - name: 📝 Write down what this run measures
+      - &written
+        name: 📝 Write down what this run measures
         if: steps.scope.outputs.skill_evals != ''
         env:
           SCOPE: ${{ steps.scope.outputs.skill_evals }}
@@ -135,13 +158,15 @@ jobs:
           mkdir -p skill-evals
           printf '%s' "$SCOPE" > skill-evals/scope.json
 
-      - name: 📈 Fetch main's last numbers to compare with
+      - &previous
+        name: 📈 Fetch main's last numbers to compare with
         if: steps.scope.outputs.skill_evals != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci_skill_evals.py previous --out skill-evals/previous
+        run: python3 scripts/ci_skill_evals.py previous --scope skill-evals/scope.json --out skill-evals/previous
 
-      - uses: docker/login-action@v4
+      - &login
+        uses: docker/login-action@v4
         if: steps.scope.outputs.skill_evals != ''
         with:
           registry: ghcr.io
@@ -152,7 +177,9 @@ jobs:
       # the newest one there is has the Python every run here uses. Tagged as
       # start-stack tags a stack's image; stop-stack's cleanup removes it at
       # the job's end, as it removes every CI image.
-      - name: 📥 Pull the image of main's newest commit that has one
+      - &image
+        name: 📥 Pull the image of main's newest commit that has one
+        id: image
         if: steps.scope.outputs.skill_evals != ''
         shell: bash
         run: |
@@ -165,6 +192,7 @@ jobs:
               echo "the Python of main's $sha, pulled in $(( $(date +%s) - started )) s;"
               echo "the code of $GITHUB_REF_NAME ($GITHUB_SHA)"
               docker tag "$image" "$PROJECT-curio"
+              echo "sha=$sha" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           done
@@ -230,10 +258,10 @@ jobs:
           CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
           CURIO_EVAL_API_KEY: ${{ secrets.CURIO_EVAL_API_KEY }}
           CURIO_EVAL_MODELS: ${{ inputs.models || vars.CURIO_EVAL_MODELS }}
-          CURIO_EVAL_JOBS: ${{ vars.CURIO_EVAL_JOBS }}
+          CURIO_EVAL_JOBS: ${{ inputs.jobs || vars.CURIO_EVAL_JOBS }}
           # The benchmark's graders, one model or a JSON list, the best first: each model is graded by
           # the first that is not itself. Unset, each model grades its own answers.
-          CURIO_EVAL_GRADER_MODEL: ${{ vars.CURIO_EVAL_GRADER }}
+          CURIO_EVAL_GRADER_MODEL: ${{ inputs.graders || vars.CURIO_EVAL_GRADER }}
           CURIO_EVAL_COMMIT: ${{ github.sha }}
           CURIO_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CURIO_EVAL_SEARCH: ${{ steps.search.outputs.search }}
@@ -248,42 +276,46 @@ jobs:
             python scripts/ci_skill_evals.py run --scope skill-evals/scope.json --out skill-evals \
               --previous skill-evals/previous
 
-      - name: 📤 Upload the report page
+      - &page
+        name: 📤 Upload the report page
         id: page
         if: always() && steps.scope.outputs.skill_evals != ''
         uses: actions/upload-artifact@v7
         with:
-          path: skill-evals/curio-skill-evals-report.html
+          path: skill-evals/${{ env.PAGE }}
           archive: false
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: 📤 Upload each run's record, transcript and grade
+      - &results
+        name: 📤 Upload each run's record, transcript and grade
         if: always() && steps.scope.outputs.skill_evals != ''
         uses: actions/upload-artifact@v6
         with:
-          name: skill-evals-results
+          name: ${{ env.ARTIFACTS }}-results
           path: skill-evals/results/
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: 📤 Upload each model's numbers, which later runs compare with
+      - &numbers
+        name: 📤 Upload each model's numbers, which later runs compare with
         if: always() && steps.scope.outputs.skill_evals != ''
         uses: actions/upload-artifact@v6
         with:
-          name: skill-evals-summary
+          name: ${{ env.ARTIFACTS }}-summary
           path: skill-evals/summaries/
           if-no-files-found: ignore
           retention-days: 90
 
-      - name: 🔗 The report's tables in the run summary
+      - &tables
+        name: 🔗 The report's tables in the run summary
         if: always() && steps.scope.outputs.skill_evals != ''
         env:
           PAGE_URL: ${{ steps.page.outputs.artifact-url }}
         shell: bash
         run: |
           {
-            [ -z "$PAGE_URL" ] || printf '[Open curio-skill-evals-report.html](%s): every model, skill and failed assertion.\n\n' "$PAGE_URL"
+            [ -z "$PAGE_URL" ] || printf '[Open %s](%s): every model, skill and failed assertion.\n\n' "$PAGE" "$PAGE_URL"
             cat skill-evals/summary.md 2>/dev/null || echo "The skill evaluations wrote no summary: see this job's log."
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -297,6 +329,102 @@ jobs:
           if [ -f .secrets/searxng.env ]; then
             docker compose -p "$PROJECT" -f docker/docker-compose.searxng.yml down -v --remove-orphans || true
           fi
+
+      - uses: ./.github/actions/stop-stack
+        if: always()
+        with:
+          project: ${{ env.PROJECT }}
+
+  # The visual set. Its agents look at charts and maps, so each question finds
+  # its dataflow run and open in a Chrome tab, whose maps draw with WebGPU, on
+  # the GPU. So it runs on a GPU runner, on the runner itself, whose Chrome
+  # reaches its GPU, as the Full stack build's test-gpu does. No agent of the
+  # set searches the web, so the job starts no search. It takes the first job's
+  # own steps where the two do the same.
+  visual:
+    if: ${{ contains(fromJSON('["visual", "visual-smoke", "visual-blind", "visual-capture"]'), inputs.scope) }}
+    runs-on: [self-hosted, arcade, gpu]
+    timeout-minutes: 420
+    concurrency:
+      group: skill-evals-visual
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+      actions: read
+    env:
+      PROJECT: curio-ci-evals-visual
+      ARTIFACTS: skill-evals-visual
+      PAGE: curio-skill-evals-visual-report.html
+      CURIO_WEBGPU_BACKEND: hardware
+    steps:
+      - *reclaim
+
+      - name: 📥 Checkout repository
+        uses: actions/checkout@v6
+
+      - *mask
+      - *scope
+      - *written
+      - *previous
+      - *login
+      - *image
+
+      # The image's packages on the runner, as the Full stack build's jobs
+      # there have them; stop-stack lets them go.
+      - name: 🐍 The image's Python
+        if: steps.scope.outputs.skill_evals != ''
+        uses: ./.github/actions/image-env
+        with:
+          image: ${{ env.PROJECT }}-curio
+
+      # The page the tabs open is main's, out of the same image, from a
+      # container that never starts: a branch that changes the page is measured
+      # with main's.
+      - name: 📦 Take the built page out of the image
+        if: steps.scope.outputs.skill_evals != ''
+        env:
+          PAGE_COMMIT: ${{ steps.image.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(docker create --label "com.docker.compose.project=$PROJECT" "$PROJECT-curio")"
+          # Removed first: copying into an existing directory nests it one deeper.
+          rm -rf utk_curio/frontend/urban-workflows/dist
+          docker cp "$cid:/app/utk_curio/frontend/urban-workflows/dist" utk_curio/frontend/urban-workflows/dist
+          docker rm "$cid" > /dev/null
+          test -f utk_curio/frontend/urban-workflows/dist/index.html
+          echo "the page is main's $PAGE_COMMIT's"
+
+      # Before the first question: a Chrome that draws on the CPU draws other
+      # maps, slowly, so the job ends here.
+      - name: 🎮 Chrome draws on this runner's GPU
+        if: steps.scope.outputs.skill_evals != ''
+        run: python utk_curio/tools/skill_eval_tab.py
+
+      # Each worker is a backend, a sandbox and a Chrome of its own, so a model
+      # runs 2 when neither the input nor the repository variable says. The
+      # secrets reach the evaluations by this step's environment, and no
+      # sandbox gets them (skill_eval_tab.sandbox_environment).
+      - name: 🧪 Run the visual set on every model
+        if: steps.scope.outputs.skill_evals != ''
+        timeout-minutes: 390
+        env:
+          CURIO_EVAL_BASE_URL: ${{ secrets.CURIO_EVAL_BASE_URL }}
+          CURIO_EVAL_API_KEY: ${{ secrets.CURIO_EVAL_API_KEY }}
+          CURIO_EVAL_MODELS: ${{ inputs.models || vars.CURIO_EVAL_MODELS }}
+          CURIO_EVAL_JOBS: ${{ inputs.jobs || vars.CURIO_EVAL_JOBS || '2' }}
+          CURIO_EVAL_GRADER_MODEL: ${{ inputs.graders || vars.CURIO_EVAL_GRADER }}
+          CURIO_EVAL_COMMIT: ${{ github.sha }}
+          CURIO_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python scripts/ci_skill_evals.py run --scope skill-evals/scope.json --out skill-evals
+          --previous skill-evals/previous
+
+      - *page
+      - *results
+      - *numbers
+      - *tables
 
       - uses: ./.github/actions/stop-stack
         if: always()

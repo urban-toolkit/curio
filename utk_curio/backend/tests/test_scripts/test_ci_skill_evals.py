@@ -312,6 +312,60 @@ def test_every_runner_gets_the_search_url_its_agents_web_search_asks(tmp_path, m
     assert started == {"gemma4": (SEARCH_URL, NAMED), "deepseek-ai/DeepSeek-V4.1-Flash-1017": (SEARCH_URL, NAMED)}
 
 
+def test_each_set_is_compared_with_main_s_last_run_of_its_own(tmp_path, monkeypatch, capsys):
+    """Neither set's numbers become the other's reference: ``previous`` asks
+    for the artifact of the set the run's scope measures."""
+    asked = []
+
+    def _api(url, token, *, raw=False):
+        asked.append(url)
+        return {"workflow_runs": [{"id": 7}]} if "/runs?" in url else {"artifacts": []}
+
+    monkeypatch.setattr(node, "_api", _api)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "urban-toolkit/curio")
+    found = {}
+    for name, scope in (("smoke", {"measures": {}}), ("visual", {"set": "visual", "measures": {}})):
+        asked.clear()
+        code = node.main(["previous", "--scope", str(_scope(tmp_path, scope)), "--out", str(tmp_path / name)])
+        found[name] = (code, asked[-1].split("?name=")[1])
+    assert found == {"smoke": (0, "skill-evals-summary"), "visual": (0, "skill-evals-visual-summary")}
+    assert node.main(["previous", "--out", str(tmp_path / "out")]) == 0
+    assert asked[-1].endswith("?name=skill-evals-summary")
+
+
+def test_a_capture_runs_once_with_no_model_and_no_key(tmp_path, monkeypatch, capsys):
+    for name in (node.ENV_BASE_URL, node.ENV_API_KEY, node.ENV_MODELS, node.ENV_GRADER):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(node.ENV_JOBS, '{"gemma4": 6, "default": 2}')
+
+    def no_probe(*args):
+        raise AssertionError("a capture probed a model")
+
+    started = []
+
+    class Runner:
+        def __init__(self, command, **kwargs):
+            started.append((command[command.index("--jobs") + 1], sorted(
+                name for name in kwargs["env"] if name.startswith("CURIO_EVAL_"))))
+            folder = Path(command[command.index("--out") + 1]) / "skills-20261226-120000"
+            folder.mkdir(parents=True)
+            (folder / "run.json").write_text(json.dumps({"run": folder.name, "set": "visual", "capture": True}),
+                                             encoding="utf-8")
+            self.stdout = io.StringIO("")
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(node, "probe", no_probe)
+    monkeypatch.setattr(node.subprocess, "Popen", Runner)
+    code, out = _run(tmp_path, _scope(tmp_path, {"measure": "visual-capture", "set": "visual", "capture": True,
+                                                 "measures": {"trees": {}}}))
+    assert code == 0, capsys.readouterr().err
+    assert started == [("2", [])]
+    assert (out / "curio-skill-evals-visual-report.html").is_file()
+    assert not list((out / "summaries").iterdir()), "a capture left numbers for later runs to compare with"
+
+
 def test_a_runner_s_lines_reach_the_log_scrubbed(capsys):
     from utk_curio.backend.app.agents.evaluation import skill_evals
     from utk_curio.backend.app.agents.evaluation.report import scrub
