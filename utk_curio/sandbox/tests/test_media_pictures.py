@@ -83,7 +83,7 @@ def _a_clip(path):
         stream = out.add_stream(
             "mpeg4", rate=RATE, options={"g": str(FRAMES * 10), "sc_threshold": "1000000000"},
         )
-        stream.width, stream.height, stream.pix_fmt = 64, 48, "yuv420p"
+        stream.codec_context.width, stream.codec_context.height, stream.codec_context.pix_fmt = 64, 48, "yuv420p"
         for index in [*range(FRAMES), None]:
             frame = None if index is None else av.VideoFrame.from_ndarray(
                 np.full((48, 64, 3), STEP * index, dtype=np.uint8), format="rgb24",

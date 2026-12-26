@@ -174,7 +174,7 @@ def read_video_frames(path, *, every_seconds=None, from_seconds=0, to_seconds=No
         stream = container.streams.video[0]
         # Frame threading decodes several frames at once, about five times
         # faster than slice threading at 1080p.
-        stream.thread_type = "AUTO"
+        stream.codec_context.thread_type = "AUTO"
         wide, high = _drawn_size(stream.codec_context, width)
         rate = float(stream.average_rate) if stream.average_rate else None
         length = None
@@ -624,13 +624,15 @@ class _Block:
         self.gap = max(1, round(1000 / float(rate)))
         self.out = av.open(derived["path"], "w", options={"movflags": "+faststart"})
         self.stream = self.out.add_stream("h264", rate=rate, options=dict(BLOCK_OPTIONS))
-        self.stream.width, self.stream.height, self.stream.pix_fmt = width, height, "yuv420p"
-        self.stream.codec_context.time_base = MILLISECOND
+        context = self.stream.codec_context
+        context.width, context.height, context.pix_fmt = width, height, "yuv420p"
+        context.time_base = MILLISECOND
         # No B-frames: each frame is written in the order it plays.
-        self.stream.codec_context.max_b_frames = 0
+        context.max_b_frames = 0
 
     def add(self, frame, at):
-        picture = frame.reformat(width=self.stream.width, height=self.stream.height, format="yuv420p")
+        context = self.stream.codec_context
+        picture = frame.reformat(width=context.width, height=context.height, format="yuv420p")
         picture.pts, picture.time_base = round(1000 * (at - self.first)), MILLISECOND
         self._mux(self.stream.encode(picture))
         self.last, self.frames = at, self.frames + 1
@@ -718,7 +720,7 @@ def _finished(block, video, planned, number):
         "video_file_id": video["file_id"],
         "duration_s": duration_s,
         "fps": round(block.frames / duration_s, 3),
-        "width": block.stream.width,
-        "height": block.stream.height,
+        "width": block.stream.codec_context.width,
+        "height": block.stream.codec_context.height,
     })
     return row
