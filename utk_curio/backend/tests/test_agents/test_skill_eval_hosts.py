@@ -47,7 +47,11 @@ NAMING = {
     "certificate": (
         f"[SSLCertVerificationError: (1, \"Hostname mismatch, certificate is not valid for '{SERVER}'. "
         "(_ssl.c:1007)\")]", (SERVER,)),
-    "container": ("Cannot connect to host vllm-qwen:8000 ssl:default [Name or service not known]", ("vllm-qwen",)),
+    "wildcard": (f"hostname 'vllm' doesn't match '*.{SERVER.split('.', 1)[1]}'", ("'vllm'", "models.example.org")),
+    "container": (
+        "Cannot connect to host 3090-qwen:8000 ssl:default [Name or service not known], then dns:///vllm-qwen:8000",
+        ("3090-qwen", "vllm-qwen")),
+    "java": (f"Connection refused: {SERVER}/{ADDRESS}:443", (SERVER, ADDRESS)),
     "urllib3": (
         "HTTPConnectionPool(host='vllm', port=8000): Max retries exceeded (Caused by NameResolutionError(\"Failed to "
         f"resolve '{SERVER}'\"))", ("'vllm'", SERVER)),
@@ -56,7 +60,8 @@ NAMING = {
         (SERVER, "someone", "word@", "8443")),
     "page": (f"<address>Apache/2.4.58 (Ubuntu) Server at {SERVER} Port 443</address>", (SERVER,)),
     "nginx": (f"connect() failed, server: {SERVER}, upstream: \"http://{ADDRESS}:8000/v1\"", (SERVER, ADDRESS)),
-    "json": ('{"error": {"host": "vllm", "code": 502}}', ('"vllm"',)),
+    "json": (
+        r'{"error": {"host": "vllm", "url": "https:\/\/' + SERVER + r'\/v1", "code": 502}}', ('"vllm"', SERVER)),
     "ipv6": ("[Errno 111] Connect call failed ('2001:db8::7', 8000, 0, 0)", ("2001:db8",)),
 }
 
@@ -69,7 +74,7 @@ NAMING_NONE = (
     '  File "/app/utk_curio/tools/skill_eval_worker.py", line 938, in run',
     "WARNING utk_curio.backend.app: tool node.content.write of attachment 3f2a failed",
     "RuntimeError: agent.curio.node-builder@1 could not be installed (404): None",
-    "SKILL.md and turn_loop.py:120 at 2026-12-26T01:26:58Z, 20:26:30, version 5.0.0",
+    "SKILL.md, turn_loop.py:120 and (_ssl.c:1007) at 2026-12-26T01:26:58Z, 20:26:30, version 5.0.0",
 )
 
 

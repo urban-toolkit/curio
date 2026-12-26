@@ -784,9 +784,9 @@ _HOST_FORMS = tuple(re.compile(form, re.IGNORECASE) for form in (
     r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\w)",
     r"(?<![\w:.])(?=[0-9a-f:.]*::|(?:[0-9a-f]+:){7})[0-9a-f:.]*:[0-9a-f:.]*[0-9a-f](?!\w)",
     # Before its port, a container's one word among them.
-    r"(?<![\w./\\-])[a-z][\w.-]*(?<!\.py)(?=:\d{2,5}(?![\w:]|\.\d))",
-    # Alone, as several labels.
-    rf"(?<![\w./\\-])(?!utk_curio\.)(?:[\w-]+\.)+{_HOST_ENDS}(?![\w@-]|\.\w)",
+    r"(?<![\w.-])(?=[\w.-]*[a-z])\w[\w.-]*(?<!\.py)(?<!\.c)(?=:\d{2,5}(?![\w:]|\.\d))",
+    # Alone, as several labels, those a certificate's wildcard stands before among them.
+    rf"(?<![\w.-])(?:\*?\.)?(?!utk_curio\.)(?:[\w-]+\.)+{_HOST_ENDS}(?![\w@-]|\.\w)",
 ))
 
 
