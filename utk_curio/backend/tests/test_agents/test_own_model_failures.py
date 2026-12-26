@@ -5,7 +5,8 @@ delegate read one of Curio's own sentences (``messages.md``), by how the request
 to the model's server ended. What the server said is in the backend's log, once
 for each turn and each delegate that failed. A fault of Curio's own code, in a
 turn or in a Solve, names its class alone, and is in that log with its
-traceback. An endpoint a person configured keeps the words its server gave.
+traceback. An endpoint a person configured keeps the words its server gave, and
+the log holds none of them.
 
 The failures are the SDKs' own: a server on 127.0.0.1 fails every request, and
 what it says holds a word nothing else here says (:data:`SENTINEL`).
@@ -37,9 +38,13 @@ MESSAGES = [{"role": "user", "content": "Where are the parks?"}]
 #: The trial of an endpoint's native tools, which this suite's fixture puts aside.
 TOOLS_TRIAL = providers.probe_native_tools
 
+#: What is said when a model's server gave no whole answer, and no status that says why.
+NO_ANSWER = "the model's server could not be reached, or dropped the request; try again in a moment, or pick another model"
 #: How a model's server fails its requests, and what is said of each.
 READ = {
-    "refused": "the model's server could not be reached; try again in a moment, or pick another model",
+    "refused": NO_ANSWER,
+    "dropped": NO_ANSWER,
+    "no-status": NO_ANSWER,
     "held": "the model's server took too long to answer; try again in a moment, or pick another model",
     "429": "the model's server is busy (HTTP 429); try again in a moment, or pick another model",
     "500": "the model's server failed (HTTP 500); try again in a moment, or pick another model",
@@ -53,7 +58,7 @@ READ = {
 WAYS = [
     *(("openai_compatible", how) for how in READ if how != "held"),
     *(("anthropic", how) for how in READ if how != "held"),
-    *(("gemini", how) for how in READ if how != "in-its-stream"),
+    *(("gemini", how) for how in READ if how not in ("in-its-stream", "no-status")),
 ]
 
 
@@ -91,11 +96,19 @@ def _status(status: int, said: str = SAID):
     return answer
 
 
-def _in_its_stream(handler) -> None:
-    """An error event in a stream opened with a 200, as a gateway sends one."""
-    error = {"type": "overloaded_error", "code": "529", "message": SAID}
-    event = json.dumps({"type": "error", "error": error})
-    handler.reply(200, "text/event-stream", f"event: error\ndata: {event}\n\n")
+def _in_its_stream(**named):
+    """An error event in a stream opened with a 200, as a gateway sends one, and what it names of the error."""
+    event = json.dumps({"type": "error", "error": {**named, "message": SAID}})
+    return lambda handler: handler.reply(200, "text/event-stream", f"event: error\ndata: {event}\n\n")
+
+
+def _dropped(handler) -> None:
+    """The start of an answer whose connection ends half way, before the length it promised."""
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.send_header("Content-Length", "1000")
+    handler.end_headers()
+    handler.wfile.write(b'data: {"')
 
 
 def _unreadable(handler) -> None:
@@ -104,8 +117,8 @@ def _unreadable(handler) -> None:
 
 _FAILS = {
     "held": lambda handler: handler.server.released.wait(30),
-    "429": _status(429), "500": _status(500), "400": _status(400),
-    "in-its-stream": _in_its_stream, "unreadable": _unreadable,
+    "429": _status(429), "500": _status(500), "400": _status(400), "dropped": _dropped, "no-status": _in_its_stream(),
+    "in-its-stream": _in_its_stream(type="overloaded_error", code="529"), "unreadable": _unreadable,
     "too-long": _status(400, f"{SAID}: this model's maximum context length is 8192 tokens"),
 }
 
@@ -229,9 +242,10 @@ def test_a_failed_delegate_says_it_on_its_card_and_to_the_model_that_asked(
 @pytest.mark.parametrize("delegate_on, words", [("deployment", READ["500"]), ("a-persons", SAID)],
                          ids=["delegate-on-curios-model", "delegate-on-a-persons"])
 def test_a_delegates_failure_is_told_by_the_model_it_ran_on(
-        client, user_and_token, tmp_curio, failing, monkeypatch, delegate_on, words):
+        client, user_and_token, tmp_curio, failing, monkeypatch, caplog, delegate_on, words):
     """The agent that asks runs on a person's endpoint and its delegate on one
-    of Curio's models, or the other way round."""
+    of Curio's models, or the other way round. The log holds what a server of
+    Curio's said, and nothing of a person's."""
     from utk_curio.backend.app.agents.application.turns import titles
     from utk_curio.backend.tests.test_agents import test_delegation as delegates
 
@@ -263,6 +277,7 @@ def test_a_delegates_failure_is_told_by_the_model_it_ran_on(
     assert answered.status_code == 200, answered.get_data(as_text=True)
     told = asked[2][-1]["content"]
     assert words in told and (SENTINEL in told) == (delegate_on == "a-persons"), told
+    assert [SENTINEL in logged for logged in _failures_logged(caplog)] == ([True] if delegate_on == "deployment" else [])
 
 
 #: A fault of Curio's own code, as each raises it anew.
@@ -296,7 +311,7 @@ def test_a_fault_of_curios_own_code_names_its_class_alone(client, tmp_curio, cha
 ], ids=["on-curios-own-model", "on-a-persons"])
 def test_a_fault_in_a_solve_is_told_the_same_way(app, tmp_curio, monkeypatch, caplog, curios, said):
     """What a node's card says of a round whose run broke, and of a worker
-    that did."""
+    that did, and what the log holds of each."""
     from utk_curio.backend.app.agents.application.solve import verified_loop
     from utk_curio.backend.app.projects import storage
     from utk_curio.backend.tests.test_agents import test_cuts_keep_no_key as batches
@@ -322,7 +337,7 @@ def test_a_fault_in_a_solve_is_told_the_same_way(app, tmp_curio, monkeypatch, ca
     batch.config, batch.outcome_queue, batch.should_stop = config, queue.Queue(), broken
     batch.solve_one("n1")
     assert batch.outcome_queue.get_nowait() == ("n1", "failed", f"solve worker error: {said}", None)
-    assert [SENTINEL in logged for logged in _failures_logged(caplog)] == [True, True]
+    assert [SENTINEL in logged for logged in _failures_logged(caplog)] == ([True, True] if curios else [])
 
 
 #: What each refusal Curio raises as a class of its own is a refusal of: what
@@ -361,7 +376,11 @@ def test_a_reason_that_is_none_of_geminis_reads_other(reason, read):
 
 
 @pytest.mark.parametrize("how", ["429", "500", "400", "in-its-stream", "too-long"])
-def test_a_persons_own_endpoint_keeps_the_words_its_server_gave(failing, how):
+def test_a_persons_own_endpoint_keeps_the_words_its_server_gave(failing, caplog, how):
     config = dataclasses.replace(failing("openai_compatible", how), on_deployment=False)
 
-    assert SAID in provider_config.redact_error(_failure(config, "whole"), config)
+    failure = _failure(config, "whole")
+    providers.log_failure("a turn", failure, config)
+
+    assert SAID in provider_config.redact_error(failure, config)
+    assert SENTINEL not in caplog.text and _failures_logged(caplog) == []

@@ -4,11 +4,12 @@ The source check (``source_grounding.py``) refused a local path the user had
 not typed, so an agent asked to move a map's data section into a node of its
 own, as the dashboards skill says to, was refused the very file the map reads
 (the skill evaluation of 12-26). What a node reads is taken from what Curio
-parses of it: Python code, its chips written first, and the addresses of a
-chart's or a map's document. A file a note, JavaScript, a comment, a
-description or code that does not parse names is none of them. An agent's own
-writes pass the same check, so no path enters that way, and a path that only
-looks like one the dataflow reads is refused as before.
+parses of it: Python code, and the addresses of a chart's or a map's document,
+each path as its text writes it, a chip inside it left a chip. A file a note,
+JavaScript, a comment, a description, a chart's rows or code that does not parse
+names is none of them, and neither is one a widget holds. An agent's own writes
+pass the same check, which judges no widget's value, so no path enters that way,
+and a path that only looks like one the dataflow reads is refused as before.
 
 Such a file is no source where a run of the same Solve found none: the next
 round that keeps its path is refused for its source, and the loader's Dataset
@@ -23,6 +24,7 @@ import traceback
 
 import pytest
 
+from utk_curio.backend.tests.test_agents import test_routes_proposals as routes_proposals
 from utk_curio.backend.tests.test_agents import test_source_grounding_routes as grounding_routes
 from utk_curio.backend.tests.test_agents import test_verified_rounds as verified_rounds
 from utk_curio.backend.tests.test_agents.test_agent_changes import _by_id, _saved
@@ -78,9 +80,9 @@ def _asked(client, loop, monkeypatch, replies, target=None) -> tuple[dict, list]
     return grounding_routes._run(client, token, project, att, "do it"), calls
 
 
-def _write_tail(content: str) -> str:
+def _write_tail(content: str, node: str = "count") -> str:
     return "```curio.v1\n" + json.dumps({"toolRequest": {
-        "tool": "node.content.write", "params": {"nodeId": "count", "content": content}}}) + "\n```"
+        "tool": "node.content.write", "params": {"nodeId": node, "content": content}}}) + "\n```"
 
 
 def test_a_maps_data_section_moves_into_a_node_of_its_own(client, loop, monkeypatch):
@@ -97,7 +99,7 @@ def test_a_maps_data_section_moves_into_a_node_of_its_own(client, loop, monkeypa
     assert json.loads(added["content"]) == {"data": DATA}
 
 
-@pytest.mark.parametrize("path", [LOOP, TREES, SAPLINGS, f"./{TREES}"], ids=["a-maps", "python-s", "a-widgets", "dotted"])
+@pytest.mark.parametrize("path", [LOOP, TREES, f"./{TREES}"], ids=["a-maps", "python-s", "dotted"])
 def test_a_nodes_code_may_read_a_file_another_node_reads(client, loop, monkeypatch, path):
     code = f'with open("{path}", "rb") as file:\n    return len(file.read())'
 
@@ -125,7 +127,21 @@ def test_a_path_that_only_looks_like_one_of_them_is_refused(client, loop, monkey
 
 #: A file a node names and Curio does not see it read, and the nodes that name it so.
 STOPS = "data/transit/stops.json"
+#: The widget that holds it, as an agent leaves one for a person to set.
+FILE = {"name": "file", "type": "text", "default": STOPS}
+#: Code and a chart that read the file that widget holds.
+READS_A_WIDGETS = "import pandas as pd\nreturn pd.read_json([!! file !!])"
+DRAWS_A_WIDGETS = json.dumps({"$schema": "https://vega.github.io/schema/vega-lite/v6.json", "mark": "bar",
+                              "data": {"url": "[!! file !!]"}, "encoding": {"x": {"field": "line", "type": "nominal"}}})
 NAME_IT = {
+    "a-widgets-default": _node("names", CA, READS_A_WIDGETS, "read the stops", FILE),
+    "a-widgets-value": _node("names", CA, READS_A_WIDGETS, "read the stops", {**FILE, "default": "", "value": STOPS}),
+    "a-widget-in-a-text": _node("names", CA, READS_A_WIDGETS.replace("[!! file !!]", '"[!! file !!]"'), "read the stops", FILE),
+    "a-charts-widget": _node("names", VEGA, DRAWS_A_WIDGETS, "draw the stops", FILE),
+    "a-charts-widget-as-its-url": _node("names", VEGA, DRAWS_A_WIDGETS.replace('"[!! file !!]"', "[!! file !!]"),
+                                        "draw the stops", FILE),
+    "a-maps-widget": _node("names", AUTARK, json.dumps({"data": [
+        {"type": "json", "jsonFileUrl": "[!! file !!]", "outputTableName": "stops"}]}), "load the stops", FILE),
     "a-note": _node("names", NOTE, f'The stops were once read from "{STOPS}".', "remember the stops"),
     "javascript": _node("names", JS, f'return JSON.parse(require("fs").readFileSync("{STOPS}", "utf8"));',
                         "read the stops"),
@@ -135,6 +151,12 @@ NAME_IT = {
     "code-that-does-not-parse": _node("names", CA, f'import pandas as pd\nreturn pd.read_json("{STOPS}"',
                                       "read the stops"),
     "a-charts-description": _node("names", VEGA, json.dumps({"description": STOPS, "mark": "bar"}), "draw the stops"),
+    "a-charts-rows": _node("names", VEGA, json.dumps({
+        "data": {"values": [{"line": "Red", "url": STOPS}]}, "mark": "bar"}), "draw the stops"),
+    "a-charts-named-rows": _node("names", VEGA, json.dumps({
+        "datasets": {"lines": [{"line": "Red", "stopsUrl": STOPS}]}, "data": {"name": "lines"}, "mark": "bar",
+    }), "draw the stops"),
+    "a-charts-notes": _node("names", VEGA, json.dumps({"usermeta": {"sourceUrl": STOPS}, "mark": "bar"}), "draw the stops"),
 }
 
 
@@ -150,6 +172,68 @@ def test_a_file_that_is_only_named_is_no_source(client, user_and_token, tmp_curi
     assert grounding_routes._changes(body) == []
     [refused] = grounding_routes._tool_results(calls[-1], "node.content.write")
     assert f"{STOPS!r} (line 2): a local file Curio cannot see" in refused, refused
+
+
+@pytest.mark.parametrize("node_type, content", [(CA, READS_A_WIDGETS), (VEGA, DRAWS_A_WIDGETS)], ids=["in-code", "in-a-chart"])
+def test_an_agent_makes_no_source_of_a_file_it_puts_in_a_widget(client, loop, monkeypatch, node_type, content):
+    """One turn adds a node whose widget holds the file, which the check does
+    not judge, then writes a loader that reads it."""
+    body, calls = _asked(client, loop, monkeypatch, [
+        grounding_routes._create_tail(content, node_type=node_type, title="Stops", widgets=[FILE]),
+        _write_tail(f'import pandas as pd\nreturn pd.read_json("{STOPS}")', "roofs"), "I could not."])
+
+    assert [change["tool"] for change in grounding_routes._changes(body)] == ["node.create"], calls[-1][-1]["content"]
+    [refused] = grounding_routes._tool_results(calls[-1], "node.content.write")
+    assert f"{STOPS!r} (line 2): a local file Curio cannot see" in refused, refused
+
+
+#: A file's name that holds a chip, in code, where chips stand as a value and in an f-string's braces too, and in a chart.
+BY_YEAR = "data/trees_[!! year !!].csv"
+READS_BY_YEAR = (f'import pandas as pd\ntrees = pd.read_csv("{BY_YEAR}").head([!! rows !!])\n'
+                 'print(f"at most {[!! rows !!]} trees")\nreturn trees')
+BY_CITY = "data/[!! city !!]/trees.json"
+DRAWS_BY_CITY = DRAWS_A_WIDGETS.replace("[!! file !!]", BY_CITY)
+#: The node that holds each: its type, that name, its content, and its content as an agent's edit leaves it.
+HOLD_A_CHIP = {
+    "code": (CA, BY_YEAR, READS_BY_YEAR, READS_BY_YEAR + '[trees["height"] > 3]'),
+    "a-chart": (VEGA, BY_CITY, DRAWS_BY_CITY, DRAWS_BY_CITY.replace('"bar"', '"point"')),
+}
+
+
+@pytest.fixture()
+def chips(client, user_and_token, tmp_curio):
+    """A dataflow of the nodes of :data:`HOLD_A_CHIP`, each by its name there, and one that reads no file."""
+    user, token = user_and_token
+    widgets = [{"name": "year", "type": "number", "default": 2020}, {"name": "rows", "type": "number", "default": 100},
+               {"name": "city", "type": "text", "default": "chicago"}]
+    project = _project(client, user, token, [
+        *(_node(name, kind, content, "show the trees", *widgets) for name, (kind, _path, content, _edit) in HOLD_A_CHIP.items()),
+        _node("count", CA, "return input_0", "count the rows")])
+    grounding_routes._install(client, token, project, NB)
+    return token, project
+
+
+@pytest.mark.parametrize("holds", list(HOLD_A_CHIP))
+def test_an_agent_edits_a_node_whose_file_name_holds_a_chip(client, chips, monkeypatch, holds):
+    _kind, path, _content, edit = HOLD_A_CHIP[holds]
+
+    body, calls = _asked(client, chips, monkeypatch, [_write_tail(edit, holds), "Changed it."])
+
+    [card] = grounding_routes._changes(body) or [calls[-1][-1]["content"]]
+    assert isinstance(card, dict), card
+    assert card["source"]["refs"] == [{"kind": "dataflow-path", "value": path}], card["source"]
+    token, project = chips
+    assert _by_id(_saved(client, token, project))[holds]["content"] == edit
+
+
+@pytest.mark.parametrize("path", ["data/trees_2020.csv", "data/chicago/trees.json"], ids=list(HOLD_A_CHIP))
+def test_the_name_a_widgets_value_makes_of_it_is_no_source(client, chips, monkeypatch, path):
+    body, calls = _asked(client, chips, monkeypatch, [
+        _write_tail(f'import pandas as pd\nreturn pd.read_csv("{path}")'), "I could not."])
+
+    assert grounding_routes._changes(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], "node.content.write")
+    assert f"{path!r} (line 2): a local file Curio cannot see" in refused, refused
 
 
 @pytest.mark.parametrize("node_type", [CA, f"{CA}@1", "PYTHON_COMPUTATION"])
@@ -178,8 +262,39 @@ def test_a_content_run_is_handed_the_files_the_dataflow_reads_and_may_read_one(c
     assert _by_id(_saved(client, token, project))["roofs"]["content"] == code, calls[-1][-1]["content"]
     frame = calls[1][-1]["content"]
     handed, _end = json.JSONDecoder().raw_decode(frame[frame.index("\n{") + 1:])
-    assert handed["sourceGrounding"]["dataflowPaths"] == sorted([LOOP, TREES, SAPLINGS])
+    assert handed["sourceGrounding"]["dataflowPaths"] == sorted([LOOP, TREES])
     assert handed["sourceGrounding"]["userPaths"] == []
+
+
+def test_a_content_run_may_not_read_a_file_a_widget_holds(client, loop, monkeypatch):
+    _body, calls = _asked(client, loop, monkeypatch, [
+        grounding_routes._delegate_tail("node.content.generate", {"nodeId": "roofs", "intent": "load the saplings"}),
+        f'import pandas as pd\nreturn pd.read_csv("{SAPLINGS}")', "I could not."])
+
+    token, project = loop
+    assert _by_id(_saved(client, token, project))["roofs"]["content"] == ""
+    assert f"{SAPLINGS!r} (line 2): a local file Curio cannot see" in calls[-1][-1]["content"], calls[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("where", ["its source file sources/note_kind.py", "nodes[0].content"], ids=["its-source", "its-node"])
+def test_a_template_drafted_for_a_package_reads_no_file_of_this_dataflow(client, loop, monkeypatch, where):
+    """Other dataflows use the package too, so what a node of this one reads
+    grounds none of its code."""
+    drafts = routes_proposals.TestPackageBuilderTools()
+    draft = drafts._draft_params()
+    if where.startswith("its source file"):
+        draft["manifest"]["templates"][0]["source"] = "sources/note_kind.py"
+        draft["files"]["sources/note_kind.py"] = {"text": READS_THE_FILE}
+    else:
+        draft["nodes"][0]["content"] = READS_THE_FILE
+
+    body, calls = _asked(client, loop, monkeypatch, [drafts._draft_tail(draft), "I could not."])
+
+    assert grounding_routes._proposals(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], "package.draft.apply")
+    assert f"'note-kind', {where}" in refused, refused
+    assert (f"{TREES!r} (line 2): a local file Curio cannot see; the user gave no such path and no Data Catalog dataset "
+            "resolves to it") in refused, refused
 
 
 class _TreeCounts(grounding_routes.TestSolveSourceGrounding):
