@@ -187,8 +187,8 @@ details window and the code editor are parts too.
   canvas's part ahead once it is idle, with the code editor after it, and the
   canvas loads the gallery's.
 - **A part that is gone.** A tab left open across a deploy can ask for a file the
-  deploy took away. The browser then opens the address whole, once. When the
-  part does not load after that either, the page says so.
+  deploy took away. The browser then opens the address whole, once for each
+  build. When the part does not load after that either, the page says so.
 - **Stylesheets.** A global stylesheet is imported in `src/index.tsx` and nowhere
   else. A CSS module comes with the part that imports it, after the sheets of
   every page seen before, so no look may depend on which of two sheets came last:

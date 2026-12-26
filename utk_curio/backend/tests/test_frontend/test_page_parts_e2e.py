@@ -9,7 +9,8 @@ old file away.
   kinds of node came to it too while the app was one script of 6.7 MB.
 * A tab left open across a deploy can ask for a part that is gone. The browser
   opens the address whole, once. If that did not help, the page says so, rather
-  than open it again and again.
+  than open it again and again. The same holds for a window's part, such as a
+  dataset's details, whose page loads each time.
 * From the gallery to a dataflow and back, and from the sign-in form to the
   gallery, some page is always on the screen, however long the next one's part
   takes.
@@ -39,6 +40,10 @@ SIGN_IN_LIMIT_BYTES = 1_500_000
 
 #: The settings page's own part, a page nothing loads ahead of its turn.
 SETTINGS_PART = re.compile(r"/settings\.[0-9a-f]{20}\.js$")
+
+#: The part of a dataset's details, a window that a dataset's own link opens.
+DETAILS_PART = re.compile(r"/dataset-details\.[0-9a-f]{20}\.js$")
+DATASET = "data.utk.acs-neighborhood-profile"
 
 #: How long every answer takes on the slow line. A page that waited for its
 #: part with nothing on it would be empty for at least this long. Drawing the
@@ -111,6 +116,25 @@ def _on_a_slow_line(page) -> None:
     })
 
 
+def _whole_loads(page) -> list[str]:
+    """Each address the tab loads whole from now on."""
+    opened: list[str] = []
+
+    def note(request):
+        if request.is_navigation_request() and request.frame == page.main_frame:
+            opened.append(request.url)
+
+    page.on("request", note)
+    return opened
+
+
+def _says_it_did_not_load(page) -> None:
+    alert = page.get_by_role("alert").filter(has_text="This page did not load.")
+    expect(alert).to_be_visible(timeout=45000)
+    # Long enough for a page that opened itself again and again to show.
+    page.wait_for_timeout(2000)
+
+
 def _never_empty(page, when: str) -> dict:
     seen = page.evaluate("() => window.__curioTestPage")
     assert seen["frames"] > 0, "the page drew no frame while it was watched"
@@ -139,7 +163,7 @@ def test_a_part_that_is_gone_opens_the_address_whole_once(
     page.goto(f"{app_frontend.base_url}/projects")
     wait_for_projects_page(page, timeout=45000)
     asked: list[str] = []
-    opened: list[str] = []
+    opened = _whole_loads(page)
 
     def answer(route):
         asked.append(route.request.url)
@@ -149,23 +173,28 @@ def test_a_part_that_is_gone_opens_the_address_whole_once(
         else:
             route.fulfill(status=404, body="")
 
-    def note(request):
-        if request.is_navigation_request() and request.frame == page.main_frame:
-            opened.append(request.url)
-
     page.route(SETTINGS_PART, answer)
-    page.on("request", note)
     page.get_by_role("link", name="API Settings", exact=True).click()
 
     if comes_back:
         page.get_by_role("heading", name="API Settings", exact=True).wait_for(timeout=30000)
     else:
-        expect(page.get_by_role("alert")).to_contain_text("This page did not load.", timeout=30000)
-        # Long enough for a page that opened itself again and again to show.
-        page.wait_for_timeout(2000)
+        _says_it_did_not_load(page)
     assert asked, "the settings page asked for no part of its own"
     assert len(opened) == 1, f"the address was opened whole {len(opened)} times: {opened}"
     assert "/settings" in page.url
+
+
+def test_a_window_whose_part_is_gone_opens_its_page_whole_once(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _sign_in(page, app_frontend, current_server)
+    page.route(DETAILS_PART, lambda route: route.fulfill(status=404, body=""))
+    opened = _whole_loads(page)
+    page.goto(f"{app_frontend.base_url}/catalog/data/{DATASET}")
+
+    _says_it_did_not_load(page)
+    assert len(opened) == 2, f"after the link itself, the page was opened whole {len(opened) - 1} times"
 
 
 def test_the_gallery_a_dataflow_and_back_never_show_an_empty_page(

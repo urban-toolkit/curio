@@ -19,8 +19,12 @@ import { letPageClose } from "../providers/flow/useSaveState";
 import { basePath } from "../utils/basePath";
 import { loadPage, reloadPage } from "../utils/pageLoad";
 
-/** Session storage: the tab opened an address whole, and no page has been all here since. */
+/** Session storage: the build a part was lost in when the tab last opened an address whole. */
 const OPENED_WHOLE = "curio.openedWhole";
+
+/** The build this page is of: its first script, which lists every part's files
+ *  and so has another name in a build that changes any. */
+const thisBuild = (): string => document.querySelector<HTMLScriptElement>("script[src]")?.src ?? "";
 
 interface Part {
   /** Whether its files are here. */
@@ -33,13 +37,16 @@ const parts = new Map<unknown, Part>();
 
 /**
  * Opens *href* whole, as a plain link does, or with none the tab's own address,
- * in place of a page whose part did not load. Once: a page opened so whose part
- * does not load either stays, and says so. Returns whether it opens.
+ * in place of a page or a window whose part did not load. Once for each build:
+ * when the page that comes is of the same one, its part is gone for good, and
+ * it says so. That other parts of it load tells nothing of this one, so no part
+ * that loads clears the note. Returns whether it opens.
  */
 export function openWhole(href?: string, replace = false): boolean {
   try {
-    if (window.sessionStorage.getItem(OPENED_WHOLE)) return false;
-    window.sessionStorage.setItem(OPENED_WHOLE, "1");
+    const build = thisBuild();
+    if (window.sessionStorage.getItem(OPENED_WHOLE) === build) return false;
+    window.sessionStorage.setItem(OPENED_WHOLE, build);
   } catch {
     // A browser that keeps nothing cannot say it was done once.
     return false;
@@ -49,15 +56,6 @@ export function openWhole(href?: string, replace = false): boolean {
   if (href === undefined) reloadPage();
   else loadPage(href, replace);
   return true;
-}
-
-/** A page is all here: the next part that is gone opens its address whole again. */
-function pageIsHere(): void {
-  try {
-    window.sessionStorage.removeItem(OPENED_WHOLE);
-  } catch {
-    // A browser that keeps nothing has nothing to remove.
-  }
 }
 
 /** In place of what did not load, when opening the address whole did not help. */
@@ -146,7 +144,7 @@ function missingAt(pathname: string): Part[] {
  *  does not load. Null when the page is all here. */
 export function loadPageAt(pathname: string): Promise<void> | null {
   const missing = missingAt(pathname);
-  return missing.length > 0 ? Promise.all(missing.map((part) => part.load())).then(pageIsHere) : null;
+  return missing.length > 0 ? Promise.all(missing.map((part) => part.load())).then(() => undefined) : null;
 }
 
 /** A page that does not load ahead of its turn is asked for again when it comes. */

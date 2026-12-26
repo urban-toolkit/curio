@@ -28,7 +28,7 @@ jest.mock("../../utils/pageLoad", () => ({
 }));
 
 import { useLeavePageGuard } from "../../providers/flow/useSaveState";
-import { Redirect, loadAhead, loadPageAt, loadPagesBehindSignIn, pagePart, setPageRoutes } from "../../pages/pageParts";
+import { Redirect, loadAhead, loadPageAt, loadPagesBehindSignIn, openWhole, pagePart, setPageRoutes } from "../../pages/pageParts";
 
 /**
  * A page's part, which *arrives* or *fails*. As with `import()`, all who ask
@@ -64,6 +64,12 @@ const shown = () => document.body.textContent;
 /** *page* as the app shows it, with *beside* it what is on the page already. */
 const show = (page: React.ReactElement, beside?: React.ReactElement) =>
   render(<>{beside}<Suspense fallback={<p>waiting</p>}>{page}</Suspense></>, { wrapper: MemoryRouter });
+
+/** The tab opened an address whole, and the page that came is of the same build. */
+function openedWhole(): void {
+  openWhole();
+  mockOpened.length = 0;
+}
 
 let logged: jest.SpyInstance;
 beforeEach(() => {
@@ -131,7 +137,7 @@ describe("a part that is gone", () => {
   });
 
   it("opens it once: a page opened whole whose part is gone too says so, and asks no more", async () => {
-    window.sessionStorage.setItem("curio.openedWhole", "1");
+    openedWhole();
     const monitor = part("Monitor");
     show(<monitor.Page />);
     await monitor.fails();
@@ -157,7 +163,7 @@ describe("a part that is gone", () => {
   });
 
   it("is asked for again by the next page that shows it", async () => {
-    window.sessionStorage.setItem("curio.openedWhole", "1");
+    openedWhole();
     const monitor = part("Monitor");
     const first = show(<monitor.Page />);
     await monitor.fails();
@@ -230,21 +236,33 @@ describe("the page at an address", () => {
     expect(shown()).toBe("Catalogs: Nodes/catalog/nodes");
   });
 
-  it("lets the next part that is gone open its address whole again once it is all here, not once its frame is", async () => {
-    window.sessionStorage.setItem("curio.openedWhole", "1");
-    const { frame, nodes } = app();
-    const lost = loadPageAt("/catalog/nodes");
-    const failed = expect(lost).rejects.toThrow("Loading chunk 42 failed");
-    await frame.arrives();
-    await nodes.fails();
-    await failed;
-    // Forgotten here, the page would open whole, fail and open whole forever.
-    expect(window.sessionStorage.getItem("curio.openedWhole")).toBe("1");
-
-    const found = loadPageAt("/catalog/nodes");
-    await nodes.arrives();
-    await found;
-    expect(window.sessionStorage.getItem("curio.openedWhole")).toBeNull();
+  it("opens whole once for each build, though all of it but a window over it loads each time", async () => {
+    // The page's first script, which lists the files of its build.
+    const list = document.head.appendChild(document.createElement("script"));
+    const timesOpened = async (build: string) => {
+      list.src = `runtime.${build}.js`;
+      mockOpened.length = 0;
+      const { frame, nodes } = app();
+      const page = loadPageAt("/catalog/nodes");
+      await frame.arrives();
+      await nodes.arrives();
+      await page;
+      // As a dataset's details are: no route names the window's part.
+      const details = part("Details");
+      const over = show(<details.Page />);
+      await details.fails();
+      expect(screen.queryAllByRole("alert")).toHaveLength(mockOpened.length ? 0 : 1);
+      over.unmount();
+      return mockOpened.length;
+    };
+    try {
+      expect(await timesOpened("before")).toBe(1);
+      // Opened again here, it would open whole forever.
+      expect(await timesOpened("before")).toBe(0);
+      expect(await timesOpened("after-a-deploy")).toBe(1);
+    } finally {
+      list.remove();
+    }
   });
 
   it("loads ahead of its turn, and behind a sign-in, without ever failing whoever asked", async () => {
