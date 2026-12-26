@@ -3158,10 +3158,31 @@ this Curio's endpoint (`provider_config.shown_host`), ledger entries record
 `llmConfigId`, and provider error text loses the call's own key, every
 endpoint of the file's key, URL, host and port, and host, and the bytes of a
 picture that a server repeats with the request
-(`providers.redacted_text`) before it is streamed, persisted, logged or returned.
-An error of one of this Curio's own endpoints names no host
-(`llm_endpoint.without_hosts`); one of an endpoint a person configured keeps the
-words the endpoint gave.
+(`providers.without_secrets`) before it is streamed, persisted, logged or returned.
+
+**What a failed reply says.** `providers.redacted_text` is the one path of a
+failure's words to a chat, a card, a transcript and another model. A failure on
+an endpoint a person configured keeps the words its server gave, redacted as
+above. On one of this Curio's own endpoints (`on_deployment`), no text of an
+exception Curio did not write goes on:
+
+- An exception of a class Curio defines keeps its words, which are Curio's.
+- A failure a request to the model's server raised is told by how the request
+  ended alone, in one sentence of `messages.md` for each: no answer, no answer
+  in time, busy (HTTP 429), failed (a 5xx, with its status), refused (any other
+  status), too long for the model, or an answer Curio could not read. How it
+  ended is read where the failure leaves `providers.py`, as /monitor's check of
+  a model reads it (`_reply_outcome`), and goes on with the failure as a reason
+  and a status (`_note_the_outcome`).
+- Any other failure, a fault of Curio's own code in a turn, in a delegate or in a
+  Solve's work on a node among them, names its class and nothing more
+  (`turn.not-finished`).
+
+What the server said is in the backend's log, redacted, once for each turn and
+each delegate that failed (`providers.log_failure`), and where a refusal is told
+as another failure, such as one of a picture (`_in_its_place`). A fault of
+Curio's own code is there with its traceback. `/monitor` shows none of it: its
+error log holds only what `monitor_errors.record` is given.
 
 ---
 

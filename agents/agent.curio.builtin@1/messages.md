@@ -1973,6 +1973,38 @@ the model's server stopped sending: nothing came for {seconds} s after the last 
 
 the model's server stopped sending: nothing came for {seconds} s after it was asked, so Curio stopped waiting for its reply
 
+## turn.server-unreachable
+
+the model's server could not be reached; try again in a moment, or pick another model
+
+## turn.server-too-slow
+
+the model's server took too long to answer; try again in a moment, or pick another model
+
+## turn.server-busy
+
+the model's server is busy (HTTP 429); try again in a moment, or pick another model
+
+## turn.server-failed
+
+the model's server failed (HTTP {status}); try again in a moment, or pick another model
+
+## turn.server-refused
+
+the model's server refused the request (HTTP {status}); pick another model, or tell whoever runs this Curio
+
+## turn.too-long-for-the-model
+
+this is longer than the model can read at once; start a new chat, or pick another model
+
+## turn.answer-unreadable
+
+the model's server sent an answer Curio could not read; try again, or pick another model
+
+## turn.not-finished
+
+Curio could not finish this ({kind}); ask again, or tell whoever runs this Curio
+
 ## call.ended
 
 the call to the model was ended before it answered: Stop was pressed, or the time this work had ran out

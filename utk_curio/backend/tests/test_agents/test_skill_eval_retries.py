@@ -462,12 +462,13 @@ def test_pythons_own_lost_connection_from_a_keyed_call_is_tried_again(monkeypatc
 
 
 def test_a_run_curios_own_error_failed_is_not_tried_again(
-        client, user_and_token, tmp_path, tmp_curio, monkeypatch, scripted):
+        client, user_and_token, tmp_path, tmp_curio, monkeypatch, scripted, caplog):
     """A seam that no longer takes what its function takes raises a
     TypeError inside the turn, after the model's call answered, and the run
-    route answers 502. The run fails at once, on its first try, saying so,
-    and its model is asked once; it was tried twice more, after 15 s and
-    45 s, as if the model's server had failed it."""
+    route answers 502. The run fails at once, on its first try, naming the
+    error's class, its words in the log, and its model is asked once; it was
+    tried twice more, after 15 s and 45 s, as if the model's server had
+    failed it."""
     from utk_curio.backend.app.agents.application import tool_rounds
     from utk_curio.tools import skill_eval_worker
 
@@ -484,7 +485,9 @@ def test_a_run_curios_own_error_failed_is_not_tried_again(
         {"toolRequest": {"tool": PLAN_TOOL, "params": scenario_routes._plan()}}) + "\n```"
     testing_provider.push_replies(request, request, request, _grade(task))
     record = worker.run(task)
-    assert BROKEN_SEAM in str(record.get("error")), record
+    said = "Curio could not finish this (TypeError); ask again, or tell whoever runs this Curio"
+    assert record.get("error") == f"the run answered 502: agent run failed: {said}", record
+    assert f"TypeError: {BROKEN_SEAM}" in caplog.text
     assert (record.get("attempts"), record.get("failedAttempts")) == (1, None), record
     asked = [messages for messages in testing_provider.captured() if messages]
     assert len(asked) == 1, f"the model was asked {len(asked)} times"

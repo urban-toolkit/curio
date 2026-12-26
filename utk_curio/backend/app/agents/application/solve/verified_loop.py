@@ -51,6 +51,7 @@ from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.domain import result_shape
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.backend.app.agents.infrastructure import egress
+from utk_curio.backend.app.agents.infrastructure import provider_config
 from utk_curio.backend.app.agents.infrastructure import providers as agents_providers
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
@@ -161,6 +162,9 @@ class VerifiedRounds:
         self.stopped = stopped
         self.spec = spec
         self.node = node
+        # The configuration the Solve runs on, which says how much a failure
+        # of Curio's own tells (``provider_config.redact_error``).
+        self.config = config
         self.exec_fn = exec_fn
         self.start_from_current = start_from_current
         # What round 0's attempt says it ran with *start_from_current*: the
@@ -1092,9 +1096,11 @@ class VerifiedRounds:
                     photos=photos,
                 )
             except Exception as exc:  # the validator must never kill the stream
+                agents_providers.log_failure(f"a round's run of node {self.node_id}", exc, self.config)
+                said = provider_config.redact_error(exc, self.config)
                 result = {
                     "verdict": "infrastructure",
-                    "evidence": {"kind": "infrastructure", "detail": kept_text.kept(exc, secret_values, 300)},
+                    "evidence": {"kind": "infrastructure", "detail": kept_text.kept(said, secret_values, 300)},
                 }
             except BaseException as exc:
                 # What no Exception handler takes, such as the refusal of a
