@@ -167,10 +167,10 @@ RUN steps=$(node -e "const all=require('./package.json').scripts.build.split('&&
     && PATH="$PWD/node_modules/.bin:$PATH" sh -c "$steps" \
     && rm -rf node_modules/.cache
 
-# Every page loads the main script whole, so the build stops when that script
-# passes its limit. A step of its own, not one of `npm run build`: a clone runs
-# that when Curio starts, and does not start when it fails.
-RUN node scripts/check-main-script-size.cjs
+# The build stops when the main script, which every page loads whole, or the
+# canvas's part passes its limit. A step of its own, not one of `npm run
+# build`: a clone runs that when Curio starts, and does not start when it fails.
+RUN node scripts/check-script-sizes.cjs
 
 # Record the webpack mode the bundle was built in, in the file curio.py's
 # launcher reads (utk_curio/cli/frontend_build.py::_build_stamp_reason). The launcher writes

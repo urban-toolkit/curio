@@ -1,5 +1,5 @@
 import { useContext, useMemo } from "react";
-import { FlowContext } from "../../providers/FlowProvider";
+import { FlowContext } from "../../providers/flow/flowContext";
 import { tryGetNodeDescriptor } from "../../registry/nodeRegistry";
 import type { DatasetCatalogItem } from "../datasetCatalog";
 import {

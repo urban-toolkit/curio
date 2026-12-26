@@ -70,7 +70,9 @@ jest.mock("../../services/datasetCatalog", () => {
 });
 
 import { DataCatalogBrowse } from "../../pages/dataCatalog/DataCatalogBrowse";
-import { DatasetDetailsProvider } from "../../components/datasets/catalog/DatasetDetailsProvider";
+import { DatasetDetailsProvider, loadDatasetDetails } from "../../components/datasets/catalog/DatasetDetailsProvider";
+
+beforeAll(loadDatasetDetails);
 
 let location = "";
 const LocationProbe: React.FC = () => {

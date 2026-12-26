@@ -9,6 +9,7 @@ import {
   type CatalogCardActionId,
 } from "../../components/catalog/catalogCardActions";
 import { useDatasetDetails } from "../../components/datasets/catalog/datasetDetailsContext";
+import { useDatasetDetailsAhead } from "../../components/datasets/catalog/DatasetDetailsProvider";
 import {
   browseSourceLabel,
   isStorageSource,
@@ -81,6 +82,7 @@ export const DiscoveryCatalogBrowse: React.FC = () => {
   // A downloaded resource opens in the Data Catalog's details modal, over this
   // page, rather than sending you to the dataset's own route.
   const { openDatasetDetails } = useDatasetDetails();
+  useDatasetDetailsAhead();
 
   // The roster is always loaded: the rail counts and the source names shown
   // beside federated rows both come from it, and it is disk-backed and cheap.

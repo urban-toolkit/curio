@@ -7,26 +7,29 @@
  * browser logs "Failed to load resource: 401" itself. Because `index.tsx` called
  * this at import time, that error greeted every visitor on the sign-up page,
  * which is the first screen a new user sees.
+ *
+ * The page here holds the node registry, as the canvas and the dashboard do.
+ * What a refresh reads on any other page is in templateLabels.test.ts.
  */
 const mockLoadInstalledPackages = jest.fn().mockResolvedValue([]);
 const mockGetToken = jest.fn<string | undefined, []>();
 
 // The factories delegate rather than capture: jest hoists them above the consts
 // above, so a direct reference is still undefined when the module is evaluated.
-jest.mock('../../registry/packagesClient', () => ({
-  loadInstalledPackages: (...args: unknown[]) => mockLoadInstalledPackages(...args),
-}));
 jest.mock('../../registry/projectPackagesStore', () => ({
   getCurrentProjectPackages: () => [],
+  subscribe: () => () => undefined,
 }));
 jest.mock('../../utils/authApi', () => ({
   getToken: () => mockGetToken(),
 }));
 
 import { refreshPackageRegistry } from '../../registry/packageRegistryBootstrap';
+import { registryFiller } from '../../registry/registryFiller';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  registryFiller.fill = mockLoadInstalledPackages;
 });
 
 describe('refreshPackageRegistry', () => {

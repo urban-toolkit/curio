@@ -1,7 +1,5 @@
 import React, {
-    createContext,
     useState,
-    useContext,
     ReactNode,
     useCallback,
     useMemo,
@@ -18,6 +16,9 @@ import {
     type NodeRemoveChange,
 } from "reactflow";
 import { useInRouterContext } from "react-router-dom";
+// Before the hooks: they bring modules that import this one again while it
+// loads, and what it passes on of the context has to be there by then.
+import { FlowContext, NodeActionsContext } from "./flow/flowContext";
 import { useConnect } from "./flow/useConnect";
 import { useGraphEdits, type AppliedCodeDoc } from "./flow/useGraphEdits";
 import { useDashboardPins, useDashboardPinSave } from "./flow/useDashboardPins";
@@ -39,7 +40,7 @@ import { autoRunTargets, useAutoRun } from "./flow/useAutoRun";
 import { CanvasViewAddress, useNotebookView } from "./flow/useNotebookView";
 import { NotebookViewContext } from "./flow/notebookViewContext";
 import type { IOutput, IInteraction } from "./flow/flowTypes";
-import type { FlowContextProps, NodeActionsContextProps } from "./flow/flowContextTypes";
+import type { NodeActionsContextProps } from "./flow/flowContextTypes";
 import type { LoadOptions } from "../api/projectsApi";
 import type { Scenario } from "../utils/scenarios/scenarioModel";
 import { DEFAULT_WORKFLOW_NAME } from "../constants";
@@ -69,147 +70,7 @@ const LEAVE_WAIT_MS = 3000;
 
 export type { IOutput, IInteraction, IPropagation, NodeExecOutcome } from "./flow/flowTypes";
 export type { NodeActionsContextProps } from "./flow/flowContextTypes";
-
-export const NodeActionsContext = createContext<NodeActionsContextProps>({
-    workflowNameRef: { current: "" },
-    workflowName: "DefaultWorkflow",
-    applyRemoveChanges: () => {},
-    setPinForDashboard: () => {},
-    allMinimized: 0,
-    setAllMinimized: () => {},
-    expandStatus: 'expanded',
-    setExpandStatus: () => {},
-    updateDataNode: () => {},
-    updateDefaultCode: () => {},
-    workflowGoal: "",
-    acceptSuggestion: () => {},
-    setWorkflowName: () => {},
-});
-
-export const useNodeActionsContext = () => useContext(NodeActionsContext);
-
-export const FlowContext = createContext<FlowContextProps>({
-    nodes: [],
-    edges: [],
-    outputs: [],
-    setOutputs: () => { },
-    setInteractions: () => { },
-    interactionsCallback: () => { },
-    applyNewPropagation: () => { },
-    addNode: () => { },
-    onNodesChange: () => { },
-    onEdgesChange: () => { },
-    onConnect: () => { },
-    handOverAlongEdges: () => { },
-    isValidConnection: () => true,
-    onEdgesDelete: () => { },
-    onNodesDelete: () => { },
-    setPinForDashboard: () => { },
-    dashboardOn: false,
-    dashboardLocked: true,
-    isDashboardSource: () => false,
-    setDashboardLocked: () => { },
-    applyNewOutput: () => { },
-    hydrateRestoredOutputs: () => { },
-
-    // NEW CODE
-    dashboardPins: {},
-    workflowNameRef: { current: "" },
-    workflowDescriptionRef: { current: "" },
-    workflowDescription: "",
-    setWorkflowDescription: () => {},
-    loading: false,
-    suggestionsLeft: 0,
-    workflowGoal: "",
-    workflowGoalRef: { current: "" },
-    allMinimized: 0,
-    expandStatus: 'expanded',
-    setWorkflowGoal: () => {},
-
-    applyRemoveChanges: () => { },
-    applyReviewedRemovals: () => { },
-    setWorkflowName: () => { },
-    setAllMinimized: () => { },
-    setExpandStatus: () => { },
-    eraseWorkflowSuggestions: () => {},
-    updateDataNode: () => {},
-    flagBasedOnKeyword: () => {},
-    updateSubtasks: () => {},
-    updateKeywords: () => {},
-    updateDefaultCode: () => {},
-    applyNodeContent: () => {},
-    applyNodeSettings: () => {},
-    updateWarnings: () => {},
-    cleanCanvas: () => {},
-    acceptSuggestion: () => {},
-    loadParsedTrill: async () => { },
-    packages: [],
-    setPackages: () => {},
-    addPackage: () => {},
-    removePackage: () => {},
-    dataflowDatasets: [],
-    setDataflowDatasets: () => {},
-    pendingInstalls: [],
-    beginPendingInstall: () => {},
-    endPendingInstall: () => {},
-    failPendingInstall: () => {},
-
-    // Project defaults
-    projectId: null,
-    projectName: "",
-    projectDirty: false,
-    projectSavedAt: null,
-    boundDoc: null,
-    whenChangesKept: async () => true,
-    nodeExecStatus: {},
-    viewerMode: "owner",
-    ownedByCurio: false,
-    loadFitPending: false,
-    workflowCategories: {},
-    serverCategories: {},
-    scenarios: [],
-    scenarioSets: [],
-    autoRun: false,
-    renameDataflow: () => false,
-    updateDataflowCategories: () => {},
-    setScenarios: () => {},
-    setAutoRun: () => {},
-    saveDataflow: async () => ({ id: "", created: false }),
-    saveDashboardLayout: async () => {},
-    saveCopy: async () => {},
-    saveAsNewProject: async () => {},
-    ensureProjectId: async () => null,
-    recordOutputs: async () => ({ saved: false, failedNodeIds: [] }),
-    loadProject: async () => {},
-    loadSharedProject: async () => {},
-    discardProject: () => {},
-    markDirty: () => {},
-    markNodeExecuted: () => {},
-    markNodeStale: () => {},
-    markNodeErrored: () => {},
-    runAllNodes: () => {},
-    playNodesUpTo: () => {},
-    signalNodeExecDone: () => {},
-    isRunActive: false,
-    serverRunActive: false,
-    dashboardStopped: null,
-    dashboardDownloads: {},
-    cancelRun: () => {},
-    attachLatestRun: async () => {},
-    autoRunAvailable: false,
-    requestAutoRun: () => {},
-    runDownstream: () => {},
-    defaultSaveOutputDataset: false,
-    setDefaultSaveOutputDataset: () => {},
-
-    canvasView: "canvas",
-    setCanvasView: () => {},
-    notebookOn: false,
-    notebookContentHeight: 0,
-    setNotebookPane: () => {},
-    registerNotebookScroller: () => {},
-    revealNodes: () => false,
-});
+export { FlowContext, NodeActionsContext, useFlowContext, useNodeActionsContext } from "./flow/flowContext";
 
 /**
  * ``dashboardOn`` is a PROP, not state: it says which route mounted this tree.
@@ -804,16 +665,6 @@ const FlowProvider = ({
         </FlowContext.Provider>
         </NodeActionsContext.Provider>
     );
-};
-
-export const useFlowContext = () => {
-    const context = useContext(FlowContext);
-
-    if (!context) {
-        throw new Error("useFlowContext must be used within a FlowProvider");
-    }
-
-    return context;
 };
 
 export default FlowProvider;

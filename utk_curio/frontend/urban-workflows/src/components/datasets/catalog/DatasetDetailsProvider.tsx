@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 
-import { DatasetDetailModal } from "./DatasetDetailModal";
+import { pagePart } from "../../../pages/pageParts";
+import type { DatasetDetailModalProps } from "./DatasetDetailModal";
 import {
   DatasetDetailsContext,
   type DatasetDetailsRequest,
@@ -9,6 +10,20 @@ import {
 } from "./datasetDetailsContext";
 
 export type { DatasetDetailsRequest, OpenDatasetDetailsOptions } from "./datasetDetailsContext";
+
+/** The modal, in a part of its own: this provider wraps every page, and few open it. */
+const DetailsWindow = pagePart<DatasetDetailModalProps>(async () => {
+  const { DatasetDetailModal } = await import(/* webpackChunkName: "dataset-details" */ "./DatasetDetailModal");
+  return { default: DatasetDetailModal };
+});
+
+/** Loads the modal before anything opens it. Never rejects. */
+export const loadDatasetDetails = DetailsWindow.ahead;
+
+/** For a page that opens it: loads it ahead, so it shows at once. */
+export function useDatasetDetailsAhead(): void {
+  useEffect(() => void loadDatasetDetails(), []);
+}
 
 /**
  * The one place a dataset's details open from, whatever asked.
@@ -68,13 +83,15 @@ export const DatasetDetailsProvider: React.FC<{
         ? renderModal
           ? renderModal(request, close)
           : (
-            <DatasetDetailModal
-              key={request.datasetId}
-              datasetId={request.datasetId}
-              fallbackDataset={request.fallbackDataset ?? null}
-              inAllProjects={request.inAllProjects}
-              onClose={close}
-            />
+            <Suspense fallback={null}>
+              <DetailsWindow
+                key={request.datasetId}
+                datasetId={request.datasetId}
+                fallbackDataset={request.fallbackDataset ?? null}
+                inAllProjects={request.inAllProjects}
+                onClose={close}
+              />
+            </Suspense>
           )
         : null}
     </DatasetDetailsContext.Provider>

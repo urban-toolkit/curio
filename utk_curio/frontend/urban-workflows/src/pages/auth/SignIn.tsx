@@ -1,9 +1,9 @@
 import React from "react";
-import { Navigate } from "react-router-dom";
 import { AuthFormWrapper } from "../../components/AuthForm/AuthFormWrapper";
 import { SignInForm } from "../../components/AuthForm/SignInForm";
 import { useGuestCopy } from "../../hook/useGuestCopy";
 import { useUserContext } from "../../providers/UserProvider";
+import { Redirect } from "../pageParts";
 
 const SignIn: React.FC = () => {
   const { user, loading, enableUserAuth, skipProjectPage } = useUserContext();
@@ -12,7 +12,7 @@ const SignIn: React.FC = () => {
   const { copy } = useGuestCopy();
 
   if (!loading && ((user && !copy) || !enableUserAuth)) {
-    return <Navigate to={entryRoute} replace />;
+    return <Redirect to={entryRoute} />;
   }
 
   return (

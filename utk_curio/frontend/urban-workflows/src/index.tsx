@@ -1,50 +1,44 @@
 import "./styles/fonts.css";
 import "./styles/curioTokens.css";
 import "./styles/base.css";
-import React, { useEffect } from "react";
+// Every page's global sheets, here so that they come first and in one order: a
+// page loads its own sheets with its own part, and of two rules as heavy as
+// each other the one loaded last wins.
+import "reactflow/dist/style.css";
+import "./components/editing/widgets/widgetReferences.css";
+import "./components/styles.css";
+import "bootstrap/dist/css/bootstrap.min.css";
+import "./components/editing/WidgetsEditor.css";
+import "./components/editing/NodeEditor.css";
+import "./components/Node.css";
+import "./components/MainCanvas.css";
+import React, { Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import { ThemeProvider } from "@mui/material/styles";
 import { curioMuiTheme } from "./styles/muiTheme";
 import { loadTheCodeFont } from "./styles/fontTokens";
 import {
-  Routes,
   Route,
-  Navigate,
+  createRoutesFromElements,
+  matchRoutes,
   useParams,
+  useRoutes,
 } from "react-router-dom";
 
 // As the page opens, before any text on it asks for the font.
 loadTheCodeFont();
 
-import "./registry";
+import "./registry/pageGlobals";
 import { refreshPackageRegistry } from "./registry/packageRegistryBootstrap";
 
 /** Re-export for embedders / tooling that imports the app entry-point. */
 export { refreshPackageRegistry };
 
-(window as unknown as { curio?: Record<string, unknown> }).curio = {
-  ...((window as unknown as { curio?: Record<string, unknown> }).curio ?? {}),
-  refreshPackageRegistry,
-};
-
-// Boot sequence:
-//   Fetch installed packages first — `refreshPackageRegistry()` registers every
-//   package-derived descriptor (including the auto-installed `curio.builtin@1`)
-//   so the palette is populated before anything reads it.
-//
-//   An anonymous boot is a genuine no-op: `refreshPackageRegistry` returns
-//   early without a session token, because `/api/packages` requires auth and
-//   would only 401 on the sign-up page. Sign-in refreshes the registry itself.
-void refreshPackageRegistry();
-
 import UserProvider, { useUserContext } from "./providers/UserProvider";
 import { ToastProvider } from "./providers/ToastProvider";
-import { listenForPeerDatasetCatalogRefresh } from "./services/datasetCatalog";
+import { listenForPeerDatasetCatalogRefresh } from "./services/datasetCatalog/datasetCatalogApi";
 import { BackendHealthBanner } from "./providers/BackendHealthBanner";
-import { MainCanvas } from "./components/MainCanvas";
-import { loadEditor } from "./components/editing/Editor";
-import { ReactFlowProvider } from "reactflow";
-import ProvenanceProvider from "./providers/ProvenanceProvider";
+import { Loading } from "./components/login/Loading";
 import { RequireAuth } from "./components/RequireAuth";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { DatasetDetailsProvider } from "./components/datasets/catalog/DatasetDetailsProvider";
@@ -52,199 +46,175 @@ import { TooltipLayer } from "./components/tooltip/TooltipLayer";
 
 import SignIn from "./pages/auth/SignIn";
 import SignUp from "./pages/auth/SignUp";
-import ProjectsList from "./pages/projects/ProjectsList";
-import CatalogMasterPage from "./pages/catalog/CatalogMasterPage";
-import NodeCatalogBrowse from "./pages/catalog/NodeCatalogBrowse";
-import DataCatalogBrowse from "./pages/dataCatalog/DataCatalogBrowse";
-import AgentCatalogBrowse from "./pages/agents/AgentCatalogBrowse";
-import SkillCatalogBrowse from "./pages/skills/SkillCatalogBrowse";
-import DiscoveryCatalogBrowse from "./pages/discovery/DiscoveryCatalogBrowse";
-import DiscoverySourceDetail from "./pages/discovery/DiscoverySourceDetail";
-import ModelCatalogBrowse from "./pages/models/ModelCatalogBrowse";
-import ScenarioCatalogBrowse from "./pages/scenarios/ScenarioCatalogBrowse";
-import { DataflowProviders } from "./components/DataflowProviders";
-import DashboardPage from "./pages/dashboard/DashboardPage";
+import { Redirect, loadOpeningPage, pagePart, setPageRoutes } from "./pages/pageParts";
 import { PageRouter } from "./standalone/PageRouter";
-import { SHARE_UUID_RE } from "./utils/shareLinks";
+import { isStandaloneDashboard } from "./standalone/dashboardPayload";
+import { getToken } from "./utils/authApi";
 import { backendUrl } from "./utils/backendUrl";
-import MonitorPage from "./pages/monitor/MonitorPage";
-import SettingsPage from "./pages/settings/SettingsPage";
+import { basePath } from "./utils/basePath";
+import { isShareLinkPath } from "./utils/shareLinks";
 import { installClientErrorReporter } from "./utils/clientErrorReporter";
 
-const MainCanvasRoute: React.FC = () => {
-  // The code editor loads beside the dataflow, so it is there once the nodes are.
-  useEffect(() => {
-    void loadEditor();
-  }, []);
-
-  return (
-    <DataflowProviders>
-      <MainCanvas />
-    </DataflowProviders>
-  );
-};
-
-/**
- * A dataflow's dashboard: the same project, the same id, rendered as a page.
- *
- * Only a real project id reaches the page. ``/dashboard/new`` would otherwise
- * take ProjectLoader's unsaved-dataflow branch and render a blank canvas with a
- * dashboard's chrome, which is a state nothing can act on.
- */
-const DashboardRoute: React.FC = () => {
-  const { id } = useParams<{ id?: string }>();
-
-  if (!id || !SHARE_UUID_RE.test(id)) return <Navigate to="/projects" replace />;
-
-  return (
-    <DataflowProviders presentation>
-      <DashboardPage />
-    </DataflowProviders>
-  );
-};
+// The pages, each in a part of its own (pages/pageParts.tsx). What this file
+// imports directly is the main script, which every page loads, sign-in
+// included: no canvas, no kind of node, no chart (tests/bundling).
+const ProjectsRoute = pagePart(() => import(/* webpackChunkName: "projects" */ "./pages/projects/ProjectsRoute"));
+const MainCanvasRoute = pagePart(() => import(/* webpackChunkName: "canvas" */ "./pages/dataflow/CanvasRoute"));
+const DashboardRoute = pagePart(() => import(/* webpackChunkName: "dashboard" */ "./pages/dashboard/DashboardRoute"));
+const CatalogMasterPage = pagePart(() => import(/* webpackChunkName: "catalog" */ "./pages/catalog/CatalogMasterPage"));
+const NodeCatalogBrowse = pagePart(() => import(/* webpackChunkName: "node-catalog" */ "./pages/catalog/NodeCatalogBrowse"));
+const DataCatalogBrowse = pagePart(() => import(/* webpackChunkName: "data-catalog" */ "./pages/dataCatalog/DataCatalogBrowse"));
+const AgentCatalogBrowse = pagePart(() => import(/* webpackChunkName: "agent-catalog" */ "./pages/agents/AgentCatalogBrowse"));
+const SkillCatalogBrowse = pagePart(() => import(/* webpackChunkName: "skill-catalog" */ "./pages/skills/SkillCatalogBrowse"));
+const DiscoveryCatalogBrowse = pagePart(() => import(/* webpackChunkName: "discovery-catalog" */ "./pages/discovery/DiscoveryCatalogBrowse"));
+const DiscoverySourceDetail = pagePart(() => import(/* webpackChunkName: "discovery-source" */ "./pages/discovery/DiscoverySourceDetail"));
+const ModelCatalogBrowse = pagePart(() => import(/* webpackChunkName: "model-catalog" */ "./pages/models/ModelCatalogBrowse"));
+const ScenarioCatalogBrowse = pagePart(() => import(/* webpackChunkName: "scenario-catalog" */ "./pages/scenarios/ScenarioCatalogBrowse"));
+const MonitorPage = pagePart(() => import(/* webpackChunkName: "monitor" */ "./pages/monitor/MonitorPage"));
+const SettingsPage = pagePart(() => import(/* webpackChunkName: "settings" */ "./pages/settings/SettingsPage"));
 
 const LegacyWorkflowRedirect: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
 
-  return <Navigate to={id ? `/dataflow/${id}` : "/dataflow"} replace />;
+  return <Redirect to={id ? `/dataflow/${id}` : "/dataflow"} />;
 };
 
 const HomeRedirect: React.FC = () => {
   const { skipProjectPage } = useUserContext();
 
-  return <Navigate to={skipProjectPage ? "/dataflow" : "/projects"} replace />;
+  return <Redirect to={skipProjectPage ? "/dataflow" : "/projects"} />;
 };
 
-const ProjectsRoute: React.FC = () => {
-  const { skipProjectPage } = useUserContext();
+const ROUTES = createRoutesFromElements(
+  <>
+    <Route path="/auth/signin" element={<SignIn />} />
+    <Route path="/auth/signup" element={<SignUp />} />
+    <Route
+      path="/projects"
+      element={
+        <RequireAuth>
+          <ProjectsRoute />
+        </RequireAuth>
+      }
+    />
+    <Route
+      path="/dataflow/:id?"
+      element={
+        <RequireAuth>
+          <MainCanvasRoute />
+        </RequireAuth>
+      }
+    />
+    <Route
+      path="/dashboard/:id"
+      element={
+        <RequireAuth>
+          <DashboardRoute />
+        </RequireAuth>
+      }
+    />
+    <Route
+      path="/catalog"
+      element={
+        <RequireAuth>
+          <CatalogMasterPage />
+        </RequireAuth>
+      }
+    >
+      <Route index handle={{ leadsTo: "/catalog/nodes" }} element={<Redirect to="/catalog/nodes" />} />
+      <Route path="nodes" element={<NodeCatalogBrowse />} />
+      {/* One page for both: a dataset's link opens that
+          dataset's details over the Data Catalog. */}
+      <Route path="data/:datasetId?" element={<DataCatalogBrowse />} />
+      <Route path="agents" element={<AgentCatalogBrowse />} />
+      {/* A skill's details are a modal over the page, so the
+          route takes no name. */}
+      <Route path="skills" element={<SkillCatalogBrowse />} />
+      <Route path="discovery" element={<DiscoveryCatalogBrowse />} />
+      <Route
+        path="discovery/:sourceDir"
+        element={<DiscoverySourceDetail />}
+      />
+      {/* One page for both, as for datasets: a model's link
+          opens that model's details over the Model Catalog. */}
+      <Route path="models/:modelId?" element={<ModelCatalogBrowse />} />
+      {/* A scenario's id is unique in its project only, so
+          its link names both; it opens that scenario's
+          details over the Scenario Catalog. */}
+      <Route
+        path="scenarios/:projectId?/:scenarioId?"
+        element={<ScenarioCatalogBrowse />}
+      />
+    </Route>
+    {/* Deliberately outside RequireAuth: the monitor is
+        public, so whoever is hitting a problem can read it and
+        share it without an account. /monitor is its Status
+        tab, /monitor/usage its Usage tab. */}
+    <Route path="/monitor/:tab?" element={<MonitorPage />} />
+    {/* API Settings: /settings/keys and /settings/agents. */}
+    <Route
+      path="/settings/:tab?"
+      element={
+        <RequireAuth>
+          <SettingsPage />
+        </RequireAuth>
+      }
+    />
+    <Route
+      path="/workflow/:id?"
+      element={<LegacyWorkflowRedirect />}
+    />
+    <Route
+      path="/"
+      handle={{ leadsTo: "/projects" }}
+      element={
+        <RequireAuth>
+          <HomeRedirect />
+        </RequireAuth>
+      }
+    />
+  </>,
+);
+setPageRoutes(ROUTES);
 
-  // A dataflow opens from here, so the code editor loads ahead of it, once the
-  // page is idle, or after two seconds in Safari, which does not say when.
-  useEffect(() => {
-    const ahead = () => void loadEditor();
-    if ("requestIdleCallback" in window) window.requestIdleCallback(ahead);
-    else setTimeout(ahead, 2_000);
-  }, []);
-
-  if (skipProjectPage) return <Navigate to="/dataflow" replace />;
-
-  return <ProjectsList />;
-};
+const Pages: React.FC = () => useRoutes(ROUTES);
 
 const App: React.FC = () => {
   return (
     <PageRouter>
       <BackendHealthBanner>
         <ToastProvider>
-            <ReactFlowProvider>
-                <ProvenanceProvider>
-                  <UserProvider>
-                    {/* Backstop under the per-node boundaries (#201): a throw
-                        from page chrome rather than from a node still has to
-                        land somewhere other than a blank document. */}
-                    <ErrorBoundary label="route">
-                    {/* The one tooltip every hover shows, on every page. */}
-                    <TooltipLayer />
-                    {/* The catalog pages' one dataset details modal; the canvas
-                        mounts its own, with the dataflow behind it. */}
-                    <DatasetDetailsProvider closeOnNavigate>
-                    <Routes>
-                    <Route path="/auth/signin" element={<SignIn />} />
-                    <Route path="/auth/signup" element={<SignUp />} />
-                    <Route
-                      path="/projects"
-                      element={
-                        <RequireAuth>
-                          <ProjectsRoute />
-                        </RequireAuth>
-                      }
-                    />
-                    <Route
-                      path="/dataflow/:id?"
-                      element={
-                        <RequireAuth>
-                          <MainCanvasRoute />
-                        </RequireAuth>
-                      }
-                    />
-                    <Route
-                      path="/dashboard/:id"
-                      element={
-                        <RequireAuth>
-                          <DashboardRoute />
-                        </RequireAuth>
-                      }
-                    />
-                    <Route
-                      path="/catalog"
-                      element={
-                        <RequireAuth>
-                          <CatalogMasterPage />
-                        </RequireAuth>
-                      }
-                    >
-                      <Route index element={<Navigate to="nodes" replace />} />
-                      <Route path="nodes" element={<NodeCatalogBrowse />} />
-                      {/* One page for both: a dataset's link opens that
-                          dataset's details over the Data Catalog. */}
-                      <Route path="data/:datasetId?" element={<DataCatalogBrowse />} />
-                      <Route path="agents" element={<AgentCatalogBrowse />} />
-                      {/* A skill's details are a modal over the page, so the
-                          route takes no name. */}
-                      <Route path="skills" element={<SkillCatalogBrowse />} />
-                      <Route path="discovery" element={<DiscoveryCatalogBrowse />} />
-                      <Route
-                        path="discovery/:sourceDir"
-                        element={<DiscoverySourceDetail />}
-                      />
-                      {/* One page for both, as for datasets: a model's link
-                          opens that model's details over the Model Catalog. */}
-                      <Route path="models/:modelId?" element={<ModelCatalogBrowse />} />
-                      {/* A scenario's id is unique in its project only, so
-                          its link names both; it opens that scenario's
-                          details over the Scenario Catalog. */}
-                      <Route
-                        path="scenarios/:projectId?/:scenarioId?"
-                        element={<ScenarioCatalogBrowse />}
-                      />
-                    </Route>
-                    {/* Deliberately outside RequireAuth: the monitor is
-                        public, so whoever is hitting a problem can read it and
-                        share it without an account. /monitor is its Status
-                        tab, /monitor/usage its Usage tab. */}
-                    <Route path="/monitor/:tab?" element={<MonitorPage />} />
-                    {/* API Settings: /settings/keys and /settings/agents. */}
-                    <Route
-                      path="/settings/:tab?"
-                      element={
-                        <RequireAuth>
-                          <SettingsPage />
-                        </RequireAuth>
-                      }
-                    />
-                    <Route
-                      path="/workflow/:id?"
-                      element={<LegacyWorkflowRedirect />}
-                    />
-                    <Route
-                      path="/"
-                      element={
-                        <RequireAuth>
-                          <HomeRedirect />
-                        </RequireAuth>
-                      }
-                    />
-                    </Routes>
-                    </DatasetDetailsProvider>
-                    </ErrorBoundary>
-                  </UserProvider>
-                </ProvenanceProvider>
-            </ReactFlowProvider>
+          <UserProvider>
+            {/* Backstop under the per-node boundaries (#201): a throw
+                from page chrome rather than from a node still has to
+                land somewhere other than a blank document. */}
+            <ErrorBoundary label="route">
+              {/* The one tooltip every hover shows, on every page. */}
+              <TooltipLayer />
+              {/* The catalog pages' one dataset details modal; the canvas
+                  mounts its own, with the dataflow behind it. */}
+              <DatasetDetailsProvider closeOnNavigate>
+                {/* The spinner the sign-in check shows, until the page the
+                    app opened at is here. */}
+                <Suspense fallback={<Loading />}>
+                  <Pages />
+                </Suspense>
+              </DatasetDetailsProvider>
+            </ErrorBoundary>
+          </UserProvider>
         </ToastProvider>
       </BackendHealthBanner>
     </PageRouter>
   );
 };
+
+// The page the app opens at loads beside the sign-in check, not after it, but
+// for one whose visitor that check may leave at the sign-in form.
+const { pathname } = window.location;
+const behindSignIn = (matchRoutes(ROUTES, pathname, basePath() || "/") ?? []).some(
+  ({ route }) => React.isValidElement(route.element) && route.element.type === RequireAuth,
+);
+if (!behindSignIn || getToken() || isShareLinkPath(pathname) || isStandaloneDashboard()) void loadOpeningPage();
 
 // A rejected promise nobody caught reaches `window` as an `unhandledrejection`,
 // and webpack-dev-server's `client.overlay.runtimeErrors` listens for exactly

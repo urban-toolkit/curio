@@ -386,17 +386,24 @@ class _Chrome:
     def adapter(self) -> Mapping | None:
         page = self._new_page()
         page.goto(self.page_address, timeout=OPENS_S * 1000)
-        page.wait_for_function("() => typeof window.__curio_probeWebGpu === 'function'", timeout=60_000, polling=100)
         return page.evaluate(_ADAPTER_JS)
 
 
 # --- The GPU --------------------------------------------------------------------------
 
-#: What Chrome gives of its WebGPU adapter, once the app's own probe is done
-#: (``webgpuSupport.ts``), which waits for the page to draw.
+#: What Chrome gives of its WebGPU adapter, asked as the app's own probe asks
+#: (``webgpuSupport.ts``), which only a page that draws nodes loads: once the
+#: page has drawn a frame, or for 10 s has not, then again after a null for up
+#: to 30 s, while a GPU that several jobs share may still be starting.
 _ADAPTER_JS = """async () => {
-    await window.__curio_probeWebGpu?.();
-    const adapter = await navigator.gpu?.requestAdapter();
+    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+    const until = Date.now() + 30_000;
+    await Promise.race([wait(10_000), new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)))]);
+    let adapter = await navigator.gpu?.requestAdapter();
+    while (!adapter && navigator.gpu && Date.now() < until) {
+        await wait(500);
+        adapter = await navigator.gpu.requestAdapter();
+    }
     if (!adapter) return null;
     const { vendor, architecture, device, description } = adapter.info ?? {};
     return { info: [vendor, architecture, device, description].filter(Boolean).join(' '),

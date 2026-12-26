@@ -23,6 +23,11 @@
   user-select: none;
 }
 
+/* One that a click inserts too. */
+.tag[role="button"] {
+  cursor: pointer;
+}
+
 .tag:active {
   cursor: grabbing;
 }

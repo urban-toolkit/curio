@@ -795,8 +795,6 @@ docker compose build --no-cache
 docker compose up -d --force-recreate
 ```
 
-After the deploy completes, hard-refresh the browser (Ctrl+Shift+R) to drop any cached JavaScript.
-
 `--force-recreate` matters: without it Compose reuses a container whose image
 digest has not changed in its view, and the deploy silently keeps serving the old
 build.
@@ -1106,7 +1104,7 @@ flooding it cannot push real errors out of the log.
 | Symptom | Likely cause |
 |---|---|
 | Caddy: `permission denied` on key | `caddy` user can't read the private key. Fix perms (see Path B above). |
-| `Loading failed for the <script> .../bundle.js` | `--base-path` in `docker-compose.site.yml` does not match the Caddy path. Fix it and run `docker compose up -d --force-recreate`. |
+| `Loading failed for the <script> .../main.<hash>.js` | `--base-path` in `docker-compose.site.yml` does not match the Caddy path. Fix it and run `docker compose up -d --force-recreate`. |
 | `SSL_ERROR_INTERNAL_ERROR_ALERT` | Caddy has no cert for that hostname. Check the Caddyfile block exists, DNS resolves, and (Path A) port 80 is reachable from the public internet. |
 | `systemctl reload caddy` hangs | Caddy stuck in cert-fetch retry. Use `restart` instead, then check `journalctl -u caddy`. |
 | Mixed-content errors in browser console | `--backend-url` in `docker-compose.site.yml` is an `http://` address. Use the `https://` one and run `docker compose up -d --force-recreate`. |

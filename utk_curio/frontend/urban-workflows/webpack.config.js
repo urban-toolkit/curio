@@ -4,6 +4,7 @@ const webpack = require("webpack");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
 const Dotenv = require("dotenv-webpack");
 const IconChunksAsWritten = require("./webpack/iconChunks");
+const PageFiles = require("./webpack/pageFiles");
 
 // The `utk` file dependency bundles `require("vega-lite")`; without aliases, webpack can
 // resolve that package from `utk-ts/node_modules`, which may be incomplete. Pin the Vega/D3
@@ -24,12 +25,22 @@ const realPath = (file) => {
 module.exports = {
   entry: "./src/index.tsx",
   output: {
-    filename: "bundle.js",
+    // Named after its content, so a browser keeps a file until a build changes
+    // it (cli/static_server.py), and a deploy sends only what changed. The
+    // icons keep plain names (webpack/iconChunks.js).
+    filename: "[name].[contenthash].js",
     path: path.resolve(__dirname, "dist"),
+    // With them, the files of the build before are never overwritten.
+    clean: true,
     // Assets load relative to the page's <base>, which the frontend server
     // points at the app's path (curio.py start --base-path), so one build
     // serves any prefix.
     publicPath: "auto",
+  },
+  optimization: {
+    // The list of every file's name in a small script of its own: in the main
+    // one, each change anywhere would give that a new name too.
+    runtimeChunk: "single",
   },
   cache: {
     type: 'filesystem',
@@ -190,8 +201,11 @@ module.exports = {
       path: ".env",
       systemvars: true,
     }),
-    // One chunk per Font Awesome icon, shipped unminified and without a source
-    // map; see webpack/iconChunks.js.
+    // One chunk per Font Awesome icon, shipped unminified, without a source map
+    // and under a plain name; see webpack/iconChunks.js.
     new IconChunksAsWritten(),
+    // Which files each page loads, in dist/page-files.json; see
+    // webpack/pageFiles.js.
+    new PageFiles(),
   ],
 };
