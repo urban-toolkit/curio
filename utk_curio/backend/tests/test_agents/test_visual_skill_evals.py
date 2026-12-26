@@ -672,6 +672,45 @@ def _step(node: str, status: str, said: str = "") -> dict:
     return {"nodeId": node, "label": node.title(), "status": status, "stderrTail": said}
 
 
+def _look_at_the_photo(**asked) -> dict:
+    """A call that looks at the photo the loader's one row names (:func:`_a_photo_in_its_row`)."""
+    return calls._call("node.output.picture", {"nodeId": "sides", "row": 0, **asked})
+
+
+def _a_photo_in_its_row(monkeypatch) -> None:
+    """The loader's output holds one row, which names a photo: what the
+    sandbox and the photo's collection answer the tool that sees it, which
+    does the rest itself."""
+    from utk_curio.backend.app.agents.application import cell_files
+    from utk_curio.backend.app.projects import output_reads
+
+    def rows(read, match, max_bytes, *, account):
+        if match["at"]:
+            raise output_reads.MatchRefused(400, "no-row", "", {"count": 1})
+        return {"count": 1, "row": 0, "cells": {"photo": "/api/datasets/data.you.photos/media/a100000000000000"}}
+
+    monkeypatch.setattr(output_reads, "node_output", lambda user, user_key, project_id, spec, node_id: (
+        output_reads.NodeOutput(node_id, {"path": "photos", "dataType": "dataframe"}, "run", project_id)))
+    monkeypatch.setattr(output_reads, "output_read", lambda user, project_id, file_name, *, sign_in: (
+        output_reads.OutputRead(file_name, "a-session", None, last=True)))
+    monkeypatch.setattr(output_reads, "output_rows", rows)
+    photo = types.SimpleNamespace(row=types.SimpleNamespace(kind="image", relpath="a.jpg"))
+    monkeypatch.setattr(cell_files, "file_of_cell", lambda asker, dataflow_id, cell: (
+        cell_files.CellFile(found=photo, service=None)))
+
+
+def _the_server_draws_no_photo(monkeypatch) -> dict:
+    """The server finds the photo and does not draw it; the look at it."""
+    from utk_curio.backend.app.discovery.application import media
+
+    def picture(service, found, **_asked):
+        raise media.DrawingUnavailable("a.jpg cannot be drawn now: the sandbox did not answer")
+
+    _a_photo_in_its_row(monkeypatch)
+    monkeypatch.setattr(media, "picture", picture)
+    return _look_at_the_photo()
+
+
 #: What the test itself can fail at: how, and what the run's record says of it.
 FAULTS = {
     "a node that failed": ({"status": "failed", "error": None, "steps": [
@@ -681,6 +720,9 @@ FAULTS = {
     "a run that was stopped": ({"status": "cancelled", "error": "", "steps": []}, "The run was cancelled."),
     "a view that did not draw": ("Sides chart did not draw in the tab: no rows", "no rows"),
     "a look no tab answered": (None, "the tab sent no picture: the person who asked has no tab open on this dataflow"),
+    "a photo the server did not draw": (
+        _the_server_draws_no_photo,
+        "the server sent no picture: a.jpg cannot be drawn now: the sandbox did not answer"),
 }
 
 
@@ -688,17 +730,41 @@ FAULTS = {
 def test_a_fault_of_the_test_is_tried_once_more_in_a_new_browser_and_is_never_graded(
         visual, tmp_path, monkeypatch, what):
     how, words = FAULTS[what]
+    look = how(monkeypatch) if callable(how) else LOOK
     if isinstance(how, dict):
         _ends(visual, monkeypatch, how)
-    elif how:
+    elif isinstance(how, str):
         visual.tab = Opened(how, how)
-    testing_provider.push_replies(LOOK, "I could not see it.", LOOK, "I could not see it.", "never asked")
+    testing_provider.push_replies(look, "I could not see it.", look, "I could not see it.", "never asked")
     record = visual.run(_task(tmp_path))
     assert words in record["fault"], record
     assert record["error"] == f"a fault of the test, not of the model: {record['fault']}"
     assert (record["attempts"], len(record["failedAttempts"])) == (2, 1), record
     assert "grading" not in record and record["tabSaid"] == ["WebGPU: the device was lost"], record
     assert visual.tab.closed == [True, True], "a tab after a fault opened in the browser it failed in"
+
+
+#: Looks at the same photo that their agent asks for wrong: how, and what the tool answers.
+MISTAKEN = {
+    "a row that is not there": ({"row": 3}, "no picture: the output has 1 rows, counted from 0, so it has no row 3"),
+    "a time, which only a video has": ({"at": 2}, "no picture: a.jpg has no frame at 2: "),
+}
+
+
+@pytest.mark.parametrize("what", MISTAKEN)
+def test_a_photo_its_agent_asked_for_wrong_is_no_fault_though_its_answer_starts_the_same(
+        visual, tmp_path, monkeypatch, what):
+    """What the server failed to draw starts with "no picture: " too, so the
+    words cannot tell the test's fault from the agent's miss."""
+    asked, words = MISTAKEN[what]
+    _a_photo_in_its_row(monkeypatch)
+    task = _task(tmp_path)
+    testing_provider.push_replies(_look_at_the_photo(**asked), "I could not see it.", calls._grade(task))
+    record = visual.run(task)
+    said = [str(message.get("content")) for messages in testing_provider.captured() for message in messages]
+    assert any(words in text for text in said), said
+    assert not {"error", "fault"} & set(record) and record["attempts"] == 1, record
+    assert record["grading"]["summary"]["pass_rate"] == 1.0, record
 
 
 def test_a_run_whose_second_try_has_no_fault_is_graded(visual, drawn, tmp_path):

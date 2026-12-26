@@ -100,10 +100,11 @@ file, its backend served on a port and a browser (``skill_eval_tab.py``). The
 question goes through the same route, seams and grader, whom the base entry's
 ``visual-evals.md`` tells how to judge an answer about results it is not shown.
 What went wrong with the test itself, a node that failed, a view that did not
-draw, a tab that sent no picture or did not answer, or a network that could not
-be checked again, is a fault: the run is tried once more in a new browser,
-then ends as an error that says so (``fault``), and is never graded. None of
-this is started or imported for the text set.
+draw, a tab that sent no picture or did not answer, a photo the server did not
+draw, or a network that could not be checked again, is a fault: the run is
+tried once more in a new browser, then ends as an error that says so
+(``fault``), and is never graded. None of this is started or imported for the
+text set.
 
 Every file is scrubbed of the key, the base URL and its host before it is
 written (``report.scrub``), and so is every log line. A failed model call's
@@ -132,7 +133,7 @@ if str(REPO_ROOT) not in sys.path:
 from utk_curio.backend import config as backend_config  # noqa: E402
 from utk_curio.backend.app import create_app  # noqa: E402
 from utk_curio.backend.app.agents.application import askers, attachments, skill_runs, tool_rounds  # noqa: E402
-from utk_curio.backend.app.agents.application import view_pictures  # noqa: E402
+from utk_curio.backend.app.agents.application import output_pictures, view_pictures  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates  # noqa: E402
@@ -288,7 +289,8 @@ class _Seams:
         #: The pictures the chat holds: each one's card, the picture, and
         #: what the call that added it asked for.
         self.drawn: list[tuple] = []
-        #: What ``view.picture`` answered when the tab drew it nothing, or None.
+        #: The first look the test itself left without a picture: what the
+        #: agent looked at, and what the tab or the server said of it; or None.
         self.no_picture: str | None = None
         #: The turns a model that is none answers with (:class:`VisualWorker`'s
         #: captures), or None for a run the endpoint answers.
@@ -305,15 +307,23 @@ class _Seams:
 
     def looked(self, tool, text, arguments, cards, loop_ctx) -> None:
         """Note what a call of a tool saw: the picture of each of *cards*, the
-        parts it added to the chat, and, for a look a tab should have
-        answered, what it said when the tab drew it nothing."""
+        parts it added to the chat, and, for a look the tab or the server
+        should have answered with one and did not, what it said. A tab's words
+        tell (:data:`_NO_PICTURE`); the server's start as those of a look that
+        asks for an image there is not, so what the tool noted on the turn
+        tells (``output_pictures.NOT_DRAWN``)."""
         for card in cards:
             if card.get("type") == "picture":
                 self.drawn.append((card, loop_ctx[view_pictures._SEEN][1], arguments or {}))
-        if tool == view_pictures.TOOL and self.no_picture is None:
+        said = None
+        if output_pictures.NOT_DRAWN in loop_ctx:
+            said = f"an image a node made, and the server sent {loop_ctx.pop(output_pictures.NOT_DRAWN)}"
+        elif tool == view_pictures.TOOL:
             starts = tuple(agent_text.section(agent_text.MESSAGES_PAGE, name).split("{", 1)[0] for name in _NO_PICTURE)
             if str(text).startswith(starts):
-                self.no_picture = str(text).partition("\n")[0]
+                said = f"a view, and the tab sent {text}"
+        if said and self.no_picture is None:
+            self.no_picture = said.partition("\n")[0]
 
     def delegated(self, capability, inputs) -> dict:
         """Note one delegation of the run as it starts, among its tool calls,
@@ -1506,7 +1516,7 @@ class VisualWorker(Worker):
         try:
             ended = super()._attempt(task, message, folder, record)
             if self.seams.no_picture and "fault" not in record:
-                record["fault"] = f"the agent looked at a view, and the tab sent {self.seams.no_picture}"
+                record["fault"] = f"the agent looked at {self.seams.no_picture}"
             self.left = self._read_what_it_left(task, ended[2], record)
             if "fault" in record:
                 record["error"] = FAULT + record["fault"]

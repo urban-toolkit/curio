@@ -55,6 +55,11 @@ TOOL = pictures.OUTPUT_TOOL
 READS_INSTEAD = ("node.output.read",)
 #: Where a turn's loop context keeps what a call does, decided before it runs.
 _PLAN = "outputPicturePlan"
+#: Where it keeps what the last call answered when the server did not draw what
+#: the call named (:class:`_NotDrawn`), since the words of that answer start as
+#: the tool's others do. The skill evaluations read it: a photo that was not
+#: drawn is their test's fault, not their agent's (``skill_eval_worker``).
+NOT_DRAWN = "outputPictureNotDrawn"
 
 
 @dataclass(frozen=True)
@@ -92,6 +97,14 @@ class _Answer(Exception):
         super().__init__(text)
         self.status = status
         self.text = text
+
+
+class _NotDrawn(_Answer):
+    """What a call answers when the server did not read or draw what it
+    named, for *why*, which no other call of the model's would mend."""
+
+    def __init__(self, why):
+        super().__init__("error", agent_text.message("output-picture.not-drawn", why=str(why)))
 
 
 def _refused(text: str) -> _Answer:
@@ -183,8 +196,10 @@ def see(user_key: str, project_id: str, loop_ctx: dict, minted: list) -> tuple[s
     it names in the node's output as the asker reads it, then draw it, keep
     the picture for the asker, add its card's part to *minted* and leave it
     on *loop_ctx* for the model (``view_pictures.seen``); a model that takes
-    no pictures gets what the file says of itself."""
+    no pictures gets what the file says of itself. What the server did not
+    draw is answered so, and noted on *loop_ctx* (:data:`NOT_DRAWN`)."""
     plan = loop_ctx.pop(_PLAN, None)
+    loop_ctx.pop(NOT_DRAWN, None)
     if plan is None:
         raise RuntimeError("node.output.picture runs only once view_pictures.ask readied its call")
     if plan.asked is None:
@@ -192,6 +207,8 @@ def see(user_key: str, project_id: str, loop_ctx: dict, minted: list) -> tuple[s
     try:
         return _look(user_key, project_id, loop_ctx, plan, minted)
     except _Answer as answer:
+        if isinstance(answer, _NotDrawn):
+            loop_ctx[NOT_DRAWN] = answer.text
         return answer.status, answer.text
 
 
@@ -256,7 +273,7 @@ def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source,
             picture_side=pictures.MAX_SIDE, picture_bytes=pictures.MAX_BYTES,
         )
     except api_routes.PictureNotDrawn as refused:
-        return "error", agent_text.message("output-picture.not-drawn", why=str(refused))
+        raise _NotDrawn(refused) from None
     key = pictures.output_key(node_id, source.part, None, None, None)
     return _keep(user_key, project_id, loop_ctx, plan, jpeg, key, (what, whose), minted)
 
@@ -288,7 +305,10 @@ def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, sourc
         jpeg = media.picture(named.service, named.found, at=asked.at, max_side=pictures.MAX_SIDE,
                              max_bytes=pictures.MAX_BYTES)
     except (DiscoveryError, EgressRefused) as refused:
-        return "error", agent_text.message("output-picture.not-drawn", why=str(refused))
+        if asked.at is not None and named.kind != "video":
+            # Only a video takes a time: the call's own mistake, refused before any draw.
+            raise _Answer("error", agent_text.message("output-picture.not-drawn", why=str(refused))) from None
+        raise _NotDrawn(refused) from None
     key = pictures.output_key(node_id, source.part, asked.row, column, asked.index)
     return _keep(user_key, project_id, loop_ctx, plan, jpeg, key, (what, whose), minted, row=asked.row, at=asked.at)
 
@@ -307,7 +327,7 @@ def _row_cells(source, row: int) -> dict:
                 from None
         if refused.code == "not-a-table":
             raise _Answer("error", agent_text.message("output-picture.not-a-table")) from None
-        raise _Answer("error", agent_text.message("output-picture.not-drawn", why=str(refused))) from None
+        raise _NotDrawn(refused) from None
     except output_reads.OutputTooLarge:
         raise _Answer("error", agent_text.message("output-picture.too-large", row=row,
                                                   bytes=f"{node_outputs.MAX_BYTES:,}")) from None

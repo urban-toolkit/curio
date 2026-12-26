@@ -316,6 +316,55 @@ def test_a_row_past_the_end_a_row_of_minus_one_and_a_list_with_no_index_are_refu
     assert seen["draws"] == [] and _parts(body) == []
 
 
+def test_a_call_notes_what_the_server_did_not_draw_and_never_its_own_mistake(client, flow, script, seen, monkeypatch):
+    """A photo or a raster the server fails to draw, and a row it cannot
+    read, are answered in words that start as those of a row past the end do.
+    The skill evaluations, whose test failed then and not its agent, tell them
+    apart by what the call notes on its turn (``NOT_DRAWN``), which the tool's
+    next call clears."""
+    from utk_curio.backend.app.agents.application import node_outputs, output_pictures, tool_rounds
+    from utk_curio.backend.app.api import routes as api_routes
+    from utk_curio.backend.app.discovery.application import media
+
+    down, noted = "the sandbox did not answer", []
+    execute, draw, parts = tool_rounds._execute_tool_request, media.picture, node_outputs.output_parts
+
+    def _execute(user_key, project_id, loop_ctx, *given, **more):
+        answer = execute(user_key, project_id, loop_ctx, *given, **more)
+        noted.append(loop_ctx.get(output_pictures.NOT_DRAWN))
+        return answer
+
+    def picture(service, found, **asked):
+        if found == _link(_file("alice", 1)):
+            raise media.DrawingUnavailable(down)
+        return draw(service, found, **asked)
+
+    def raster_picture(*_given, **_asked):
+        raise api_routes.PictureNotDrawn(503, down)
+
+    monkeypatch.setattr(tool_rounds, "_execute_tool_request", _execute)
+    monkeypatch.setattr(media, "picture", picture)
+    name = _photos_of(client, flow, "alice")
+    undrawn = _message("output-picture.not-drawn", why=down)
+
+    body = _turn(client, flow, flow.token, script,
+                 *((TOOL, {"nodeId": "heights", "row": row, "column": "photo"}) for row in (1, 3, 2)))
+    failed, past_the_end, drawn = (_said(result) for result in _results(script))
+    assert failed == ("error", undrawn)
+    assert past_the_end == ("refused", _message("output-picture.no-row", count=3, row=3))
+    assert drawn[0] == "ok" and [part["row"] for part in _parts(body)] == [2]
+    assert noted == [undrawn, None, None]
+
+    # A row the sandbox no longer reads, then a raster it does not draw.
+    del flow.sandbox["frames"][name]
+    _turn(client, flow, flow.token, script, (TOOL, {"nodeId": "heights", "row": 0}))
+    monkeypatch.setattr(node_outputs, "output_parts",
+                        lambda ref: [(name, {**part, "dataType": "raster"}) for name, part in parts(ref)])
+    monkeypatch.setattr(api_routes, "raster_picture", raster_picture)
+    _turn(client, flow, flow.token, script, (TOOL, {"nodeId": "heights"}))
+    assert noted[3:] == [_message("output-picture.not-drawn", why=""), undrawn]
+
+
 def test_a_node_of_another_dataflow_is_not_in_this_one(client, flow, script, seen):
     _dataflow(client, flow.token, "Elsewhere", [{"id": "elsewhere", "type": CODE, "content": "return 1"}])
 
