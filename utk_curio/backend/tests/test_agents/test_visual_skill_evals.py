@@ -228,6 +228,13 @@ REFUSED = {
         lambda file: file["evals"][0].update(checks=[
             {"assertion": 1, "kind": "tool", "tool": "node.output.read", "node": "gone"}]),
         "the tool check of assertion 1: the dataflow holds no node 'gone'"),
+    "a call of any of no tools": (
+        lambda file: file["evals"][0].update(checks=[{"assertion": 1, "kind": "tool", "tool": []}]),
+        "checks[1]: tool must name a tool, or list several, not []"),
+    "a call of any of several tools, one of them no text": (
+        lambda file: file["evals"][0].update(checks=[
+            {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", 3]}]),
+        "checks[1]: tool must name a tool, or list several, not ['dataflow.try', 3]"),
     "a picture of any of several nodes, one of them not there": (
         lambda file: file["evals"][0].update(checks=[{"assertion": 1, "kind": "picture", "node": [CHART, "gone"]}]),
         "the picture check of assertion 1: the dataflow holds no node 'gone'"),
@@ -447,6 +454,26 @@ def test_a_tool_check_of_a_visual_run_reads_what_a_read_was_asked_for(tmp_path):
         {"tool": "node.output.read", "status": "ok",
          "arguments": {"nodeId": "rows", "where": {"column": "height_m", "op": ">=", "value": 80}}}]), encoding="utf-8")
     assert checks.passes(asked, checks.RunRecord.of(tmp_path))
+
+
+def test_a_tool_check_that_lists_tools_takes_a_call_of_any_of_them():
+    """``dataflow.try`` and ``dashboard.try`` both try a widget, and an agent
+    is told to test a dashboard's controls with the second."""
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    either, others = ["dataflow.try", "dashboard.try"], ["node.read", "dataflow.read"]
+    asked = {"values": {"rows": {"top_n": 5}}}
+    run = checks.RunRecord(calls=[{"tool": "dataflow.try", "status": "refused", "arguments": asked},
+                                  {"tool": "dashboard.try", "status": "ok", "arguments": asked}])
+    wanted = {
+        "a call of one it lists": (_check("tool", tool=either, args={"values.rows.top_n": 5}), True),
+        "a call of one, with other values": (_check("tool", tool=either, args={"values.rows.top_n": 25}), False),
+        "a call of none it lists": (_check("tool", tool=others), False),
+        "a call of one, which did not land": (_check("tool", tool=["dataflow.try"]), False),
+        "no call of any, where one was made": (_check("tool", tool=either, absent=True), False),
+        "no call of any, where none was": (_check("tool", tool=others, absent=True), True),
+    }
+    assert _judged(run, wanted) == _expected(wanted)
 
 
 def test_a_call_with_no_arguments_is_on_the_agents_own_node_whether_it_gave_none_or_null(tmp_path):

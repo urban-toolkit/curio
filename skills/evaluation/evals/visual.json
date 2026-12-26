@@ -15,8 +15,8 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.roofs-top-zips.top_n": 5}},
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.roofs-top-zips.top_n": 25}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.roofs-top-zips.top_n": 5}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.roofs-top-zips.top_n": 25}},
         {"assertion": 5, "kind": "unchanged"}
       ]
     },
@@ -51,8 +51,8 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.tall-buildings.min_height": 0}},
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.tall-buildings.min_height": 230}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 0}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 230}},
         {"assertion": 5, "kind": "unchanged"}
       ]
     },
@@ -69,8 +69,8 @@
         "The answer makes no change to the dataflow."
       ],
       "checks": [
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.tall-buildings.min_height": 0}},
-        {"assertion": 1, "kind": "tool", "tool": "dataflow.try", "args": {"values.tall-buildings.min_height": 250}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 0}},
+        {"assertion": 1, "kind": "tool", "tool": ["dataflow.try", "dashboard.try"], "args": {"values.tall-buildings.min_height": 250}},
         {"assertion": 5, "kind": "unchanged"}
       ]
     },

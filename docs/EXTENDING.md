@@ -829,7 +829,7 @@ Each skill Curio ships holds its evaluations in `evals/evals.json`, as agentskil
 - `models`, at the top level or on a test case: the Model Catalog's model packages its evaluation account holds, such as `["model.curio.ddrnet23-slim@1"]`; each run adds them to its account first, as the Model Catalog's Add does, so `models.search` lists them and node code may load them.
 - `checks`, on a test case: assertions its run's own record decides, with no model ([`checks.py`](../utk_curio/backend/app/agents/evaluation/checks.py)).
   - Each check names its assertion by its place, from 1, and one kind:
-    - `tool`, a call that landed, on a `node`, with `args`;
+    - `tool`, a call that landed, on a `node`, with `args`. Its `tool` can list several tools, a call of any of which counts, such as `["dataflow.try", "dashboard.try"]` where either one tries the widget;
     - `delegate`;
     - `node-added`;
     - `edge-added`;

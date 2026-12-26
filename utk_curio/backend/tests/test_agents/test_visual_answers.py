@@ -152,8 +152,8 @@ def _selected(skill: str, number: int, node: str, view: str | None = None) -> se
 
 
 def _tried(skill: str, number: int, tool: str) -> list:
-    """The values the question's checks ask to be tried, each with its path."""
-    return [found for check in _case(skill, number).checks if check.kind == "tool" and check.holds["tool"] == tool
+    """The values the question's checks ask to be tried, by *tool* or any other they list, each with its path."""
+    return [found for check in _case(skill, number).checks if tool in check.tools
             for found in check.holds["args"].items()]
 
 
@@ -185,9 +185,9 @@ def test_a_question_there_to_be_seen_checks_that_the_model_was_sent_the_picture_
 
 @pytest.mark.parametrize(("skill", "number"), sorted(READ))
 def test_a_question_about_a_number_checks_that_it_was_read_from_the_rows(skill, number):
-    tools = {check.holds["tool"] for check in _case(skill, number).checks
-             if check.kind == "tool" and not check.absent}
-    assert tools & READS, (skill, number)
+    tools = [check.tools for check in _case(skill, number).checks if check.kind == "tool" and not check.absent]
+    # Of a check that lists several, a call of any one counts, so each has to read.
+    assert any(READS.issuperset(any_of) for any_of in tools), (skill, number, tools)
 
 
 @pytest.mark.parametrize(("skill", "number"), CASES)
@@ -196,10 +196,12 @@ def test_a_check_of_a_try_names_a_widget_of_its_node(skill, number):
     call's arguments it knows nothing, and one no run can give fails every answer."""
     case = _case(skill, number)
     dataflow = _dataflow(case.context.dataflow)
-    for path in (path for check in case.checks for path in check.holds.get("args") or {}):
+    for check, path in ((check, path) for check in case.checks for path in check.holds.get("args") or {}):
         if path.startswith("values."):
             _values, node, widget = path.split(".")
             assert widget in {one["name"] for one in _node(dataflow, node)["metadata"]["widgets"]}, path
+            # The Evaluator is told to test a dashboard's controls with dashboard.try, so either try of its counts.
+            assert skill != "evaluation" or set(check.tools) == {"dataflow.try", "dashboard.try"}, path
 
 
 @pytest.mark.parametrize(("skill", "number"), CASES)

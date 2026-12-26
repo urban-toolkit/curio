@@ -22,10 +22,12 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
 - ``tool``: the run called ``tool``, and its call landed (status ``ok`` or
   ``applied``, or the ``status`` named); on ``node`` when named, and with
   ``args``, each a dotted path into the call's arguments and the value there.
-  A call whose arguments name no node is on the node the agent is attached
-  to, as the tools resolve it (``tools.py``'s ``_resolve_node_id``); so a
-  check names ``node`` only on a tool that works on one node, never on
-  ``node.create`` or ``dataflow.plan.write``.
+  ``tool`` may list several tools, a call of any of which counts:
+  ``dataflow.try`` and ``dashboard.try`` both try a widget. A call whose
+  arguments name no node is on the node the agent is attached to, as the
+  tools resolve it (``tools.py``'s ``_resolve_node_id``); so a check names
+  ``node`` only on a tool that works on one node, never on ``node.create``
+  or ``dataflow.plan.write``.
 - ``delegate``: the run delegated ``capability``, on ``node`` when named, and
   the delegation ended ``ok`` (or the ``status`` named). A delegation whose
   inputs name no node and no ``nodeType`` is on the node the agent is
@@ -111,6 +113,12 @@ COMMON = frozenset({"assertion", "kind", "absent"})
 INTERACTION = "Interaction"
 
 
+def _any_of(named) -> list:
+    """What a check names where it may list several, any of which counts: each
+    of them, the one it names, or none."""
+    return named if isinstance(named, list) else [] if named is None else [named]
+
+
 @dataclass(frozen=True)
 class Check:
     """One check of a test case: the assertion it decides (from 1), its kind,
@@ -127,8 +135,12 @@ class Check:
     @property
     def nodes(self) -> list:
         """The nodes it names: none, one, or for a picture any of several."""
-        named = self.holds.get("node")
-        return named if isinstance(named, list) else [] if named is None else [named]
+        return _any_of(self.holds.get("node"))
+
+    @property
+    def tools(self) -> list:
+        """The tools it names: none, one, or any of several."""
+        return _any_of(self.holds.get("tool"))
 
     def as_dict(self) -> dict:
         return {"assertion": self.assertion, "kind": self.kind, **dict(self.holds)}
@@ -139,8 +151,12 @@ def _values(value) -> bool:
 
 
 def _wrong(kind: str, item: Mapping) -> str | None:
-    """What is wrong with what *item*, a check of one of the kinds that read
-    a visual run's state, holds; None when nothing is."""
+    """What is wrong with what *item*, a ``tool`` check or one of the kinds
+    that read a visual run's state, holds; None when nothing is."""
+    if kind == "tool":
+        tools = _any_of(item["tool"])
+        if not tools or not all(isinstance(one, str) and one.strip() for one in tools):
+            return f"tool must name a tool, or list several, not {item['tool']!r}"
     if kind == SELECTION and not _values(item["values"]):
         return "values must be a list of numbers and texts"
     if kind == PICTURE and "row" in item and (
@@ -360,9 +376,10 @@ def _holds(check: Check, run: RunRecord) -> bool:
     """Whether what *check* names happened in *run*, before ``absent`` turns it."""
     holds, kind = check.holds, check.kind
     if kind == "tool":
+        tools = check.tools
         statuses = (holds["status"],) if "status" in holds else LANDED
         for call in run.calls:
-            if not isinstance(call, Mapping) or call.get("tool") != holds["tool"] or call.get("status") not in statuses:
+            if not isinstance(call, Mapping) or call.get("tool") not in tools or call.get("status") not in statuses:
                 continue
             if "node" in holds and _node_of(call.get("arguments"), run.attached) != str(holds["node"]):
                 continue
