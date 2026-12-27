@@ -479,11 +479,14 @@ def test_a_turn_ended_after_its_report_keeps_it(client, user_and_token, tmp_curi
     from utk_curio.backend.app.agents.application.turns import policy
     from utk_curio.backend.app.agents.infrastructure import providers
 
+    clock = {"now": 0.0}
+
     def writes_on(config, messages, **kwargs):
         yield from ("It does not.\n\n", _block("Not right"), "\n\nTo fix it, ")
-        monkeypatch.setattr(policy, "TURN_DEADLINE_S", 0)
+        clock["now"] = float(policy.TURN_DEADLINE_S)
         yield "ask the Node Builder."
 
+    monkeypatch.setattr(policy, "_turn_clock", lambda: clock["now"])
     monkeypatch.setattr(providers, "stream_chat_turn", writes_on)
     monkeypatch.setattr(providers, "run_chat_turn", lambda config, messages, **kwargs: "Title")
     _, token = user_and_token

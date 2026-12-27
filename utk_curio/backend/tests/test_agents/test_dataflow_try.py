@@ -806,7 +806,7 @@ def test_a_try_reads_a_list_too_large_to_read_once(client, people, sandbox, monk
     [load] = _answer(_try(people, pid, {"nodeIds": ["load"]}))["nodes"]
 
     assert [params["maxRows"] for params, _account in sandbox.reads] == [20]
-    assert load["status"] == "ran" and "output" not in load
+    assert (load["status"], list(load["output"])) == ("ran", ["unread"])
 
 
 def test_a_try_too_long_for_one_answer_shows_three_rows_of_each_output_and_every_node(
