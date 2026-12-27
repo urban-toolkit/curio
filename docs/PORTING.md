@@ -179,6 +179,8 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 
+*Urban Chronicles:* in [52](examples/52-downtown-brooklyn-lots.md), the two Data Loading nodes alone name New York. Its years are counted back from the last one, and a block is a click or a rank. [`test_downtown_brooklyn_lots.py`](../utk_curio/backend/tests/test_downtown_brooklyn_lots.py) makes the check: it puts a made-up city in the south of Brazil in those two nodes, with other years and another money, and runs every other node as it is.
+
 ### Give each step its package
 
 **Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node can call those of the built-in package alone, such as `spatial_join`.
@@ -233,11 +235,14 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 | `ui.ts`, `app.ts` | Widgets, selection tags, scenarios and edges |
 
 - Map the whole page, step by step and view by view, and open the dataflow on one question.
+- **Look for the paper's first code too,** by the system's name and in its authors' repositories, even when neither the paper nor Autark's page links it. A use case is a second version, and one step can differ in all three. Map the steps of both codes.
 - Say what you compare with. Autark's pages say where they differ from their papers, so choose one: the paper, its first code, or Autark's version.
-- An analysis in a use case's own files is in no package of Autark. If others could use it, it goes into the grammar first.
+- An analysis in a use case's own files is in no package of Autark. If others could use it, drawing and GPU work go into the grammar first, and an operation on tables becomes a node type of a package.
 - Curio runs a release of Autark. Check that what you need is in that release, not only on Autark's main branch.
 
 [Example 08](examples/08-autark-spatial-join-regression.md) is Autark's Niterói page as a dataflow. Its data section loads the roads, its regression is a compute pass, and its map and its scatter plot are two nodes linked by an interaction edge. The one step the grammar cannot express, averaging a raster around each road, is a JavaScript node. It needed no new node type.
+
+[Example 52](examples/52-downtown-brooklyn-lots.md) is Autark's Urban Chronicles as a dataflow, on two of its neighborhoods. The rule that links lots from one year to the next is Autark's own. It became one node type, Link Lots Across Years, in a package named for the job. A test compares it with Autark's run, link by link, and the walkthrough credits Autark. What a filter counts is the paper's: Autark hides a block with no lot that passes, while the paper and its first code add up the lots that pass.
 
 ## 9. Choose the data and the size together
 
@@ -262,7 +267,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 ## 11. Write it up
 
-- The dataflow is `docs/examples/<number>-<name>.json`, with the next free number. Its walkthrough is the `.md` beside it.
+- The dataflow is `docs/examples/<number>-<name>.json`, with the next free number, or the one kept for your port. Its walkthrough is the `.md` beside it.
 - The walkthrough opens with the question and cites the paper. It says what the port does differently, how long a run takes, what it downloads first, and whether it needs a GPU or WebGPU.
 - **It says what the method gets wrong, and whose finding that is.**
 - The citation is one line, the same in the walkthrough and in the package's README:
@@ -312,7 +317,7 @@ CI does not run the test suites on a pull request from a fork. Run the ones you 
 - [ ] Each node's run stays under three quarters of a hosted Curio's time limit.
 - [ ] The dataflow opens with its data in place.
 - [ ] The walkthrough says what the method gets wrong. It and the package's README cite the paper.
-- [ ] The dataflow is in every list the newest example is in. `git grep -l <key of the newest example>` shows them. Five tests count or list examples without naming that one: `test_example_fixtures.py`, `test_reconstruction_export.py`, `test_categories.py`, `test_use_cases.py` and `test_dataflow_categories_e2e.py`.
+- [ ] The dataflow is in every list the newest example is in. `git grep -l <key of the newest example>` shows them. Five tests count or list examples without naming that one: `test_example_fixtures.py`, `test_reconstruction_export.py`, `test_categories.py`, `test_use_cases.py` and `test_dataflow_categories_e2e.py`. A number kept for a port is in `KEPT_FOR_PORTS` of `test_examples.py`: take yours out.
 - [ ] It ran in a new account, as a guest, and for a visitor of its dashboard.
 
 ## 15. Tile2Net and Sidewalk Stewards, step by step
