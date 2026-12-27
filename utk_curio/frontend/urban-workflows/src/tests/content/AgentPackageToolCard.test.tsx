@@ -85,10 +85,10 @@ describe("the card of a call of a package's tool", () => {
   ])("for an agent of the category %s the values take %s", (category, chip) => {
     const { container } = render(<AgentPackageToolCard part={shade()} category={category} tintClassName="tint_of_it" />);
 
-    expect(container.querySelector(".header")).toHaveClass("header", "tint_of_it", { exact: true });
+    expect(container.querySelector(".header")).toHaveClass("header tint_of_it", { exact: true });
     const values = Array.from(container.querySelectorAll(".value"));
     expect(values).toHaveLength(3);
-    values.forEach((value) => expect(value).toHaveClass("value", chip, { exact: true }));
+    values.forEach((value) => expect(value).toHaveClass(`value ${chip}`, { exact: true }));
   });
 
   test("its look is board 4's, in the palette's tokens", () => {
