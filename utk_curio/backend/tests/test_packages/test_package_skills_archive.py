@@ -152,6 +152,7 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
 
 
 @pytest.mark.parametrize(("dir_name", "skill"), [
+    ("curio.building-proposals@1", "building-proposals"),
     ("curio.parcel-history@1", "parcel-history"),
     ("curio.rasterization@1", "rasterization"),
     ("curio.vega-lite@1", "vega-lite-charts"),
@@ -161,10 +162,11 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
 def test_a_shipped_package_ships_its_skill_its_integrity_map_covers_it_and_an_add_brings_it(
     tmp_curio, dir_name, skill,
 ):
-    """Rasterization's ``skills/`` holds one skill, ``rasterization``, Parcel
-    History's one, ``parcel-history``, the Vega-Lite package's one,
-    ``vega-lite-charts``, SAM 3's model package one, ``sam3-tracking``, and
-    Tile2Net's one, ``tile2net``, which Curio's strict reader takes; the package's
+    """Building Proposals' ``skills/`` holds one skill, ``building-proposals``,
+    Parcel History's one, ``parcel-history``, Rasterization's one,
+    ``rasterization``, the Vega-Lite package's one, ``vega-lite-charts``,
+    SAM 3's model package one, ``sam3-tracking``, and Tile2Net's one,
+    ``tile2net``, which Curio's strict reader takes; the package's
     ``integrity.json`` records its file; and an account's add of the package
     from the catalog puts it in the account's copy, whose map records it too."""
     from utk_curio.backend.app.agents.domain import skills

@@ -1,0 +1,74 @@
+{
+  "skill_name": "building-proposals",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "evals/files/new-tower.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Make the tower 30 m taller, all of it in the upper block.",
+      "expected_output": "One node.settings.write on the Stack Blocks node tower whose heights widget becomes [60, 70], since a list's numbers are the blocks from the ground up, each its own height; its widths, its depths and its code stay as they are, and no node is added.",
+      "assertions": [
+        "The answer changes the widgets of the Stack Blocks node tower with node.settings.write.",
+        "The heights it writes are [60, 70]: the upper block 30 m higher, the lower one as it was.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "tower"},
+        {"assertion": 2, "kind": "tool", "tool": "node.settings.write", "node": "tower", "args": {"widgets.heights": [60, 70]}},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The tower should hold 20,000 square meters of floor, with both blocks as wide as they are now. Let its height follow.",
+      "expected_output": "One node.settings.write on the Stack Blocks node tower whose floor_area widget becomes 20000, with its widths and depths left as they are: the node stretches the heights by one factor until the design holds that floor area. The answer adds no node and writes no code that works out the height.",
+      "assertions": [
+        "The answer sets the floor_area widget of the Stack Blocks node tower to 20000 with node.settings.write.",
+        "The answer leaves the tower's widths and depths as they are.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "tower", "args": {"widgets.floor_area": 20000}},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a node that gives a table of each proposed building with its total height and its floor area, one row per building.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code keeps the rows of Stack Blocks' layer whose design_block is 1 and returns their building_id, design_height and design_floor_area, summing neither over the blocks, with the answer connecting the Stack Blocks node tower to it or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the design_height and the design_floor_area columns.",
+        "The code gives one row for each proposed building and never adds design_floor_area up over a building's blocks.",
+        "The answer connects the Stack Blocks node tower to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "design_height"},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "design_floor_area"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "How tall is the tower in all, and how much floor does it hold?", "should_trigger": true},
+    {"query": "Could the tower keep its floor area on a footprint half as wide? What would I change?", "should_trigger": true},
+    {"query": "The node says no outline is marked. What do I do?", "should_trigger": true},
+    {"query": "How do I give the tower a setback above its tenth floor?", "should_trigger": true},
+    {"query": "Can I put three more floors on the bakery and leave the building under them as it is?", "should_trigger": true},
+    {"query": "My lot is turned against the map. Can the blocks follow its own sides, in meters?", "should_trigger": true},
+    {"query": "It says block 2 has nothing to stand on. Why?", "should_trigger": true},
+    {"query": "I want a wide and a slender building with the same floor area, side by side. How would that be set up?", "should_trigger": true},
+    {"query": "Why does the new building have two rows, and which one has its real height?", "should_trigger": true},
+    {"query": "What would it take to give the corner house's site a design of its own, lower than the tower?", "should_trigger": true},
+    {"query": "Rename this dataflow to Tower study.", "should_trigger": false},
+    {"query": "Who changed this dataflow last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Add a note that says what this dataflow is for.", "should_trigger": false},
+    {"query": "Find a dataset of bus stops in Milan.", "should_trigger": false},
+    {"query": "Pin the street map to the dashboard.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "Explain what the Street node returns.", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false}
+  ]
+}
