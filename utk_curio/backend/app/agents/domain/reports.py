@@ -107,11 +107,14 @@ def _finding(raw):
 def _tried(raw):
     """The notes on the tries *raw* holds: a note per try, by its number,
     the first :data:`MAX_NOTES` of them, and the title of their column;
-    None when it breaks the contract."""
+    nothing when it holds no note, as a model that tried nothing writes it,
+    and None when it breaks the contract."""
     if not isinstance(raw, dict):
         return None
     notes = raw.get("notes")
-    if not isinstance(notes, dict) or not notes:
+    if not notes:
+        return {}
+    if not isinstance(notes, dict):
         return None
     kept = {}
     for number, note in notes.items():
@@ -149,7 +152,8 @@ def parse(raw) -> dict | None:
         tried = _tried(raw["tried"])
         if tried is None:
             return None
-        part["tried"] = tried
+        if tried:
+            part["tried"] = tried
     return part
 
 

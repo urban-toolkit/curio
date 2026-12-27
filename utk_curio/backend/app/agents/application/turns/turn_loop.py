@@ -125,6 +125,7 @@ from utk_curio.backend.app.agents.application.tool_rounds import _RunConversatio
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain import content
+from utk_curio.backend.app.agents.domain import reports
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain.counts import count_label
 from utk_curio.backend.app.agents.infrastructure import provider_config
@@ -359,6 +360,9 @@ class AttachmentTurn:
         # words drop (content.without_copies_of).
         self.ran_calls: list = []
         self.final_parts: list = []
+        # The parts of the last block that holds a report, of any round's
+        # reply, for the turn's card (_keep_report).
+        self.reported: list = []
         self.conversation = _RunConversation(messages, self.loop_ctx)
         # The tools the turn's latest call offered (_RunConversation.offer).
         self.offered: dict = {}
@@ -490,6 +494,7 @@ class AttachmentTurn:
                 continue
             self.context_refused = False
             self.replies += 1
+            self._keep_report(result["reply"])
             # Only a correction of a plan in this round makes the next its try.
             self.plan_try, self.plan_corrected = self.plan_corrected, False
             if self.usage_sink:
@@ -549,6 +554,15 @@ class AttachmentTurn:
             if self._unchanged(changed or len(self.landed) > landed):
                 self._end_unchanged()
                 break
+
+    def _keep_report(self, reply: str) -> None:
+        """Keep the last report of a round's *reply* for the turn's card,
+        whatever the round went on with: more words, a call, Stop, or its
+        server's cut. An earlier round's stays until a later one replaces it,
+        without the follow-up prompts beside it, which the rounds since may
+        have answered."""
+        blocks = content.report_blocks(reply)
+        self.reported = blocks[-1][1] if blocks else [one for one in self.reported if one["type"] == reports.TYPE]
 
     def _unchanged(self, changed: bool) -> bool:
         """Count the round just added: one that changed nothing adds to the
@@ -1006,10 +1020,11 @@ class AttachmentTurn:
         IS the bug (see ``_handle_tool_reply``). A stop asked meanwhile, or
         the clock, ends the round at the model's next piece, or within
         seconds while none comes (``providers.CallEnded``): it returns
-        ``{stopped, shown}``, *shown* the text its deltas showed, and nothing
-        more is read. The turn carries the stop reason the stream ended with;
-        a tail held in a round its server cut is half written, so it is
-        neither held for a correction nor released (:meth:`_cut`). A call the model writes as
+        ``{stopped, shown, reply}``, *shown* the text its deltas showed and
+        *reply* all the model wrote, and nothing more is read. The turn
+        carries the stop reason the stream ended with; a tail held in a round
+        its server cut is half written, so it is neither held for a
+        correction nor released (:meth:`_cut`). A call the model writes as
         text in its own call syntax reaches none of this: the deltas come
         through :func:`_stream_without_call_markup`, which keeps it as
         ``callMarkup`` and never releases it, and the round's reply is what
@@ -1035,7 +1050,7 @@ class AttachmentTurn:
         try:
             for delta in _stream_without_call_markup(deltas, markup):
                 if self._stopping():
-                    return {"stopped": True, "shown": "".join(shown)}
+                    return {"stopped": True, "shown": "".join(shown), "reply": "".join(chunks)}
                 if isinstance(delta, ToolCall):
                     calls.append(delta)  # a native call is an event, never text
                     continue
@@ -1047,9 +1062,12 @@ class AttachmentTurn:
                     close = withheld.find("\n```", len(marker))
                     if close != -1 and withheld[close + 4 :].strip():
                         # Closed fence followed by more content: not terminal,
-                        # so flush the closed block verbatim and rescan the rest.
-                        shown.append(withheld[: close + 4])
-                        yield ("delta", withheld[: close + 4])
+                        # so flush the closed block verbatim and rescan the
+                        # rest. A report's never shows: it is the turn's card.
+                        block = withheld[: close + 4]
+                        if not content.report_blocks(withheld[: close + 5]):
+                            shown.append(block)
+                            yield ("delta", block)
                         buf = withheld[close + 4 :]
                         withheld = None
                     else:
@@ -1071,7 +1089,7 @@ class AttachmentTurn:
         except agents_providers.CallEnded:
             # Stop, or the clock, ended the call while the model wrote, or
             # before it sent anything: what the round showed stays.
-            return {"stopped": True, "shown": "".join(shown)}
+            return {"stopped": True, "shown": "".join(shown), "reply": "".join(chunks)}
         finally:
             close_stream = getattr(deltas, "close", None)
             if close_stream is not None:
@@ -1100,9 +1118,10 @@ class AttachmentTurn:
                 # into the transcript as it arrived.
                 result["heldToolTail"] = withheld
             else:
-                # Invalid or non-terminal tail: fail-open (dev/39 §4.2) — the
-                # withheld text is the model's, so it streams after all.
-                yield ("delta", withheld)
+                # Invalid or non-terminal tail: fail-open (dev/39 §4.2), the
+                # withheld text is the model's, so it streams after all, but
+                # for a report in it.
+                yield ("delta", content.without_reports(withheld))
         elif withheld is None and buf:
             yield ("delta", buf)  # stream ended on a partial fence prefix
         return result
@@ -1449,10 +1468,13 @@ class AttachmentTurn:
         replies (``rounds``) and names what ended the turn (``endedBy``, the
         module docstring's "What ends a turn")."""
         # A copy of a call the turn ran, which a model may write mid-reply
-        # beside the block that runs, leaves the words.
-        reply_text = content.without_copies_of("\n\n".join(self.folded), self.ran_calls)
+        # beside the block that runs, leaves the words, and so does a report,
+        # which is the turn's card wherever the model wrote it.
+        reply_text = content.without_reports(content.without_copies_of("\n\n".join(self.folded), self.ran_calls))
+        ended_with = {part.get("type") for part in self.final_parts}
+        final_parts = [*(part for part in self.reported if part["type"] not in ended_with), *self.final_parts]
         # proposals ride the turn (dev/41); a report holds what the turn checked and tried
-        run_parts = self.minted + agents_reports.completed(self.final_parts, self.minted, self.loop_ctx)
+        run_parts = self.minted + agents_reports.completed(final_parts, self.minted, self.loop_ctx)
         # A call the model wrote as text in Curio's own fence that the turn
         # did not run stays in its words, for the agents; the mark tells the
         # chat to leave it out and say it did not run (board F4).
