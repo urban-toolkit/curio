@@ -269,6 +269,18 @@ def test_a_map_over_openstreetmaps_tiles_is_told_from_the_others(basemap, over_s
     views = [json.loads(node["content"])["map"] for node in _maps(None, basemap)["dataflow"]["nodes"]]
     several = {"id": "maps", "type": "curio.builtin/autk-grammar", "content": json.dumps({"map": views})}
     assert draws_streets({"dataflow": {"nodes": [several], "edges": []}}) is over_streets
+    # A chip for a value, which is no JSON before a run, changes nothing.
+    chipped = _maps(basemap)
+    chipped["dataflow"]["nodes"][0]["content"] = chipped["dataflow"]["nodes"][0]["content"].replace(
+        '"layerRefs": [{', '"layerRefs": [{"opacity": [!! see_through !!], ')
+    assert "[!! see_through !!]" in chipped["dataflow"]["nodes"][0]["content"]
+    assert draws_streets(chipped) is over_streets
+
+
+def test_the_maps_of_every_shipped_dataflow_are_read():
+    shipped = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "docs" / "examples").rglob("*.json")}
+    over_streets = {name for name, held in shipped.items() if isinstance(held, dict) and "dataflow" in held and draws_streets(held)}
+    assert "52-downtown-brooklyn-lots" in over_streets and "06-back-bay-road-sunlight" in set(shipped) - over_streets
 
 
 def test_a_page_gets_the_drawn_tile_for_every_place_and_its_asks_are_kept():
