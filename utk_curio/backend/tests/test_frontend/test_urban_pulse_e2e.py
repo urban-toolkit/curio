@@ -12,13 +12,16 @@ what its walkthrough says:
 - points at a row of Beats: the map lights that pulse, and Beats keeps its rows;
 - clicks Alcatraz in Similarity: its map lights it, and Beats shows it;
 - draws a region on San Francisco's map and commits it: the pulses inside are
-  references too;
+  references too, and share one row of Similarity; undone and committed, the
+  views are as they were;
 - opens the dashboard as a visitor, with no sign-in, and asks about another place
-  there, and another time.
+  there, and another time;
+- runs it as a hosted guest, in a copy of their own.
 
 The scenes share one dataflow of one account, run once. The numbers are held by
-``test_packages/test_urban_pulse_example.py``. The maps are Autark's and need
-WebGPU, so these run on a GPU runner (``runner_split.py``).
+``test_packages/test_urban_pulse_example.py``. The street map under the maps is
+answered in the page (``street_tiles``), so no request leaves the stack. The maps
+are Autark's and need WebGPU, so these run on a GPU runner (``runner_split.py``).
 """
 from __future__ import annotations
 
@@ -30,16 +33,21 @@ import pytest
 
 from .test_brush_stays_on_a_resize_e2e import _marks
 from .test_dashboard_page_e2e import _enter, _runs_started, _serve_hosted, _Visitor
+from .test_hosted_guest_spatial_joins_e2e import _Sent
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
 from .test_map_edits_e2e import _commit, _lit
 from .test_map_edits_e2e import _open as _open_layer
+from .test_photo_tiles_map_e2e import _open as _open_canvas
 from .utils import (
     INTERACTION_VIEWPORT,
+    KEEP_VEGA_VIEWS_INIT,
     REPO_ROOT,
+    api_json,
     assert_autark_map_drawn,
     assert_in_view,
     assert_vega_canvas_rendered,
     at_fraction,
+    close_after_routes,
     dismiss_toasts,
     frame_nodes,
     node_locator,
@@ -49,6 +57,8 @@ from .utils import (
     save_dataflow,
     save_node_closeup,
     save_workflow_test_screenshot,
+    street_tiles,
+    wait_for_node_done,
 )
 
 pytestmark = pytest.mark.accounts
@@ -107,20 +117,27 @@ def _ids(page, names: list[str], area: str) -> list[str]:
     return sorted(pulse["id"] for pulse in page.evaluate(_PULSES_JS, RANKS) if pulse["name"] in names and pulse["area"] == area)
 
 
+def _drew(page) -> None:
+    """Both maps and the three charts drew."""
+    for each in MAPS:
+        assert_autark_map_drawn(page, each, timeout=SHOWN_MS, attach_as=each)
+    for each in CHARTS:
+        assert_vega_canvas_rendered(page, each, timeout=SHOWN_MS)
+
+
 @pytest.fixture(scope="class")
 def opened(workflow_page, workflow_frontend, current_server):
     """The example on the canvas of one account, run once."""
     page = workflow_page
     page.set_viewport_size(INTERACTION_VIEWPORT)
-    session = _enter(page, workflow_frontend, current_server, prefix="urban_pulse", spec=SPEC)
-    require_webgpu(page)
-    run_all_and_wait(page, timeout_ms=RUN_MS)
-    dismiss_toasts(page)
-    for each in MAPS:
-        assert_autark_map_drawn(page, each, timeout=SHOWN_MS, attach_as=each)
-    for each in CHARTS:
-        assert_vega_canvas_rendered(page, each, timeout=SHOWN_MS)
-    return session
+    with street_tiles(page) as asked:
+        session = _enter(page, workflow_frontend, current_server, prefix="urban_pulse", spec=SPEC)
+        require_webgpu(page)
+        run_all_and_wait(page, timeout_ms=RUN_MS)
+        dismiss_toasts(page)
+        _drew(page)
+        assert asked, "the maps asked for no street"
+        yield session
 
 
 class TestUrbanPulse:
@@ -202,6 +219,16 @@ class TestUrbanPulse:
         _commit(page, editor, [editor, "similar-rhythms", "beat-rows"], [SAN_FRANCISCO], below=6)
         references = lambda: sorted({mark["datum"]["area"] for mark in _marks(page, SIMILARITY) if mark["datum"].get("is_reference")})  # noqa: E731
         _until(page, references, ["New York", "San Francisco"], "the pulses inside the region are references too")
+        points = [mark for mark in _marks(page, SIMILARITY) if "pulse_id" in mark["datum"]]
+        asked = [mark for mark in points if mark["datum"]["is_reference"]]
+        assert len(points) == 190 and len(asked) > 4 and len({round(mark["y"]) for mark in points}) == 1, f"{len(asked)} references do not share one row"
+
+        # Taken back, the views are as they were.
+        frame_nodes(page, [editor])
+        edit.get_by_test_id("interaction-undo").click()
+        _commit(page, editor, [editor, "similar-rhythms", "beat-rows"], [SAN_FRANCISCO], below=6)
+        _until(page, references, ["New York"], "Rockefeller Center is the one reference again")
+        _until(page, lambda: _rows(page), OPENS_ON, "Beats is as it opened")
 
     def test_a_visitor_asks_about_another_place_and_another_time(self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch):
         page, project = workflow_page, opened["project"]["id"]
@@ -210,23 +237,45 @@ class TestUrbanPulse:
         page.goto("about:blank")
         visitor = _Visitor(browser, current_server)
         visitor.page.set_viewport_size({"width": 1840, "height": 1360})
-        from .utils import KEEP_VEGA_VIEWS_INIT
-
         visitor.page.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
-            visitor.opens(_serve_hosted(workflow_frontend, current_server, monkeypatch), project)
-            visitor.waits_for("the owner's run", lambda: _until(visitor.page, lambda: len(_rows(visitor.page)) > 1, True, "Beats shows the owner's run"))
-            for each in MAPS:
-                visitor.waits_for(each, lambda each=each: assert_autark_map_drawn(visitor.page, each, timeout=SHOWN_MS, attach_as=f"a visitor's {each}"))
-            assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
-            save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard", sweep_toasts=True)
+            with street_tiles(visitor.page) as asked:
+                visitor.opens(_serve_hosted(workflow_frontend, current_server, monkeypatch), project)
+                visitor.waits_for("the owner's run", lambda: _until(visitor.page, lambda: _rows(visitor.page), OPENS_ON, "Beats shows the owner's run"))
+                visitor.waits_for("every view", lambda: _drew(visitor.page))
+                assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
+                assert asked, "the visitor's maps asked for no street" + visitor.story()
+                save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard", sweep_toasts=True)
 
-            node_locator(visitor.page, "new-york-places").get_by_role("combobox").first.select_option("Times Square")
-            visitor.waits_for_runs(1, timeout_ms=RUN_MS)
-            visitor.waits_for("Times Square's rhythm", lambda: _until(visitor.page, lambda: "Times Square" in _rows(visitor.page), True, "Beats shows Times Square"))
-            node_locator(visitor.page, "chosen-time").get_by_role("combobox").first.select_option("weekday Sat")
-            visitor.waits_for_runs(2, timeout_ms=RUN_MS)
-            steps = lambda: len({mark["datum"].get("label") for mark in _marks(visitor.page, BEATS) if "pulse_id" in mark["datum"]})  # noqa: E731
-            visitor.waits_for("the weekdays", lambda: _until(visitor.page, steps, 7, "Beats turns to the weekdays"))
+                node_locator(visitor.page, "new-york-places").get_by_role("combobox").first.select_option("Times Square")
+                visitor.waits_for_runs(1, timeout_ms=RUN_MS)
+                visitor.waits_for("Times Square's rhythm", lambda: _until(visitor.page, lambda: _rows(visitor.page)[:2], ["Times Square", "Alcatraz"], "Beats shows Times Square"))
+                node_locator(visitor.page, "chosen-time").get_by_role("combobox").first.select_option("weekday Sat")
+                visitor.waits_for_runs(2, timeout_ms=RUN_MS)
+                steps = lambda: len({mark["datum"].get("label") for mark in _marks(visitor.page, BEATS) if "pulse_id" in mark["datum"]})  # noqa: E731
+                visitor.waits_for("the weekdays", lambda: _until(visitor.page, steps, 7, "Beats turns to the weekdays"))
         finally:
             visitor.close()
+
+
+def test_a_hosted_guest_runs_every_node_in_a_copy_of_their_own(app_frontend, current_server, browser):
+    """The guest's page sends each node to be run, the package's among them: the guests' account has the packages of the dataflows Curio ships."""
+    flow = SPEC["dataflow"]
+    guest = api_json(f"{current_server}/api/auth/signin/guest", "", method="POST", payload={})["user"]["username"]
+    example = api_json(f"{current_server}/api/testing/stub-project", "", method="POST", payload={"username": guest, "name": flow["name"], "spec": SPEC})["id"]
+    context = browser.new_context(viewport=INTERACTION_VIEWPORT)
+    try:
+        sent, page = _Sent(context), context.new_page()
+        page.add_init_script(KEEP_VEGA_VIEWS_INIT)
+        with street_tiles(page):
+            _open_canvas(page, app_frontend.base_url, example, "owner")
+            run_all_and_wait(page, timeout_ms=RUN_MS)
+            computed = [node["id"] for node in flow["nodes"] if not node["type"].endswith(("/note", "/vis-vega", "/autk-grammar"))]
+            for each in (*computed, *MAPS, *CHARTS):
+                wait_for_node_done(page, each, timeout_ms=RUN_MS)
+            _drew(page)
+            _until(page, lambda: _rows(page), OPENS_ON, "Beats opens on the reference and its five nearest")
+        assert set(computed) <= set(sent.played), f"the guest's page sent no run of {sorted(set(computed) - set(sent.played))}"
+        assert not sent.followed, f"the guest's Run All followed a run on the server: {sent.followed[:5]}"
+    finally:
+        close_after_routes(context)

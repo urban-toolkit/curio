@@ -98,7 +98,8 @@ to another, never data.
 
 To ask about a place that has no name, draw a region around it. On the canvas, pick the layer `drawn` in
 **Regions**, choose **Add**, draw a polygon around a pulse on the map, and click **Commit edits**. The
-pulses inside every region are the references.
+pulses inside every region are the references. Up to four have a row each in Similarity. More of them share
+one, which names the five nearest pairs.
 
 ## Step 1: Load a city (`new-york-photos`, `new-york-places`)
 
@@ -161,15 +162,16 @@ A distance compares only with others made the same way: the more kinds of time c
 ## Step 4: Draw the maps and the charts
 
 `new-york-now` takes one of the 44 grids, at the time chosen, as a share of the greatest value at any time of
-its kind. So the same green is the same share at every hour, and in both cities. `new-york-map` draws it
-under the pulses.
+its kind. So the same green is the same share at every hour, and in both cities. Few places come near the
+greatest: at 14:00, half of those that show at all lie under 0.03. So the green is at its darkest from 0.2 up.
+`new-york-map` draws it under the pulses.
 
 ```json
 {
   "map": {
     "basemap": { "source": "osmLight" },
     "layerRefs": [
-      { "dataRef": "[!! input_1 !!]", "getFnv": "band_1", "colorMapInterpolator": "interpolateGreens", "colorMapRange": [0, 1], "legend": true },
+      { "dataRef": "[!! input_1 !!]", "getFnv": "band_1", "colorMapInterpolator": "interpolateGreens", "colorMapRange": [0, 0.2], "legend": true },
       { "dataRef": "pulses", "color": "[!! scenario input_0 !!]", "pointSize": 100, "isPick": true, "selectFields": ["pulse_id"] }
     ]
   }

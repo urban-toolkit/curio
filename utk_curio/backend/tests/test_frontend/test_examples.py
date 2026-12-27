@@ -291,6 +291,29 @@ def test_examples_present():
     )
 
 
+def test_no_dashboard_tile_covers_another():
+    """The tiles a shipped dataflow pins lie beside each other, and none is under
+    the least size, since the page opens such a tile at its own default, over
+    its neighbors."""
+    with open(os.path.join(REPO_ROOT, "utk_curio", "frontend", "urban-workflows", "src", "constants.ts"), encoding="utf-8") as fh:
+        constants = fh.read()
+    least = [int(re.search(rf"export const {name} = (\d+);", constants).group(1)) for name in ("MIN_NODE_WIDTH", "MIN_NODE_HEIGHT")]
+    dashboards = 0
+    for path in sorted(glob.glob(os.path.join(EXAMPLES_DIR, "*.json")) + glob.glob(os.path.join(EXAMPLES_DIR, "dataflows", "*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            nodes = (json.load(fh).get("dataflow") or {}).get("nodes") or []
+        place = ("dashboardX", "dashboardY", "dashboardWidth", "dashboardHeight")
+        tiles = {node["id"]: [node[key] for key in place] for node in nodes if node.get("dashboardPinned") and all(key in node for key in place)}
+        dashboards += bool(tiles)
+        name = os.path.basename(path)
+        small = [tile for tile, (_, _, width, height) in tiles.items() if width < least[0] or height < least[1]]
+        assert not small, f"{name}: tiles under {least[0]} by {least[1]}: {small}"
+        covered = [(one, other) for one, (x, y, width, height) in tiles.items() for other, (left, top, wide, high) in tiles.items()
+                   if one < other and x < left + wide and left < x + width and y < top + high and top < y + height]
+        assert not covered, f"{name}: tiles that cover each other: {covered}"
+    assert dashboards >= 6, f"only {dashboards} shipped dataflows place their tiles"
+
+
 def test_each_example_has_markdown_walkthrough():
     """Every XX-slug.json has a sibling XX-slug.md."""
     for json_path in _example_json_paths():

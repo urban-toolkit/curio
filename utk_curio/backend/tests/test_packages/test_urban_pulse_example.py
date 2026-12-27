@@ -18,6 +18,7 @@ import re
 import textwrap
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[4]
@@ -229,8 +230,14 @@ def test_the_papers_rule_for_a_peak_finds_fewer_pulses(run, walkthrough):
     assert (found[0], found[1].rpartition(" ")[0]) == ("Union Square 3.73", "Alcatraz") and "Union Square comes first, at 3.73, and Alcatraz second" in walkthrough
 
 
-def test_the_map_gets_one_grid_as_a_share_of_the_greatest_at_any_time_of_its_kind(run):
+def test_the_map_gets_one_grid_as_a_share_of_the_greatest_at_any_time_of_its_kind(run, walkthrough):
+    """Half of the places that show at all lie under 0.03 of it, so the map's scale is at its darkest from 0.2 up."""
+    assert "at 14:00, half of those that show at all lie under 0.03. So the green is at its darkest from 0.2 up." in walkthrough
     for city in CITIES:
+        activity_layer = json.loads(re.sub(r'"\[!! scenario input_0 !!\]"', '"#000000"', _nodes()[f"{city}-map"]["content"]))["map"]["layerRefs"][0]
+        assert activity_layer["colorMapRange"] == [0, 0.2]
+        share = run.of(f"{city}-now").read(1)
+        assert np.median(share[share > 0]) < 0.03
         activity = run.of(f"{city}-activity")
         shares = {}
         for hour in ("hour 14", "hour 03"):
@@ -260,4 +267,4 @@ def test_the_rows_of_the_beats_are_the_steps_of_the_time_chosen(run):
     for time, steps in (("hour 14", 24), ("weekday Sat", 7), ("month Jul", 12)):
         rows = run.of("beat-rows", settings={("chosen-time", "time"): time})
         assert len(rows) == 190 * steps and set(rows.loc[rows["chosen"], "time"]) == {time} and rows["chosen"].sum() == 190
-        assert {"name", "area", "nearness", "distance", "share", "activity", "events"} <= set(rows.columns)
+        assert {"name", "area", "reference_id", "nearness", "distance", "share", "activity", "events"} <= set(rows.columns)

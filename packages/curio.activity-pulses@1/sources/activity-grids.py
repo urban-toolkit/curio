@@ -7,7 +7,7 @@ Output: a raster with a band for each time step, such as "hour 14", which Find
 Pulses reads and an Autark map draws a band of.
 The Widgets tab sets the size of a cell, how far an event reaches, and which
 part of the week, the year or the day counts.
-The first step of Urban Pulse, https://doi.org/10.1109/TVCG.2016.2598585.
+The first step of Urban Pulse (IEEE TVCG, 2017).
 """
 from activity_pulses.grids import activity_grids
 

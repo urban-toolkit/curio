@@ -181,6 +181,8 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 
+*Urban Pulse:* in [48](examples/48-urban-pulse-city-rhythms.md), each of two cities is a scenario of eight nodes, and their two Data Loading nodes alone differ. A third city is a copy with those two changed.
+
 *Urban Chronicles:* in [52](examples/52-downtown-brooklyn-lots.md), the two Data Loading nodes alone name New York. Its years are counted back from the last one, and a block is a click or a rank. [`test_downtown_brooklyn_lots.py`](../utk_curio/backend/tests/test_downtown_brooklyn_lots.py) makes the check: it puts a made-up city in the south of Brazil in those two nodes, with other years and another money, and runs every other node as it is.
 
 ### Give each step its package
@@ -207,6 +209,12 @@ For how the code is laid out, see [A node's logic is in its package's functions]
 | Charts or glyphs placed on a map | A chart beside the map that follows what is picked, or shapes the map draws as a layer |
 
 A port's views are new nodes of these types. It brings no page or screen of its own, and it lays nothing over an Autark map. A [node type with its own interface](AUTHORING-NODES.md#tier-2-a-node-with-its-own-interface) is for what none of these views can do: agree on it on the page first.
+
+**Before you call a view done:**
+
+- **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
+- **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row.
+- **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. A tile under 200 by 150 opens at 525 by 350, over its neighbors.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 

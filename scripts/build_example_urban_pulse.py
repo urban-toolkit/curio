@@ -17,7 +17,8 @@ San Francisco keeps the rhythm of Rockefeller Center?
     python scripts/build_example_urban_pulse.py
 
 AUTHORING-ONLY tooling. The output is deterministic, so a rerun rewrites the
-same file. It keeps the layout saved on the canvas (``keep_canvas``).
+same file. It keeps the layout of the shipped file (``keep_canvas``), which
+``scripts/tidy_example_layout.py --write`` made.
 """
 from __future__ import annotations
 
@@ -123,7 +124,7 @@ ROWS_CODE = """\
 (pulses, beats), time = input_0, input_1
 kind = time.split()[0]
 ranks = [column for column in pulses if column.startswith("rank")]
-about = pulses[["pulse_id", "name", "area", "number", *ranks, "is_reference", "reference", "distance", "nearness"]]
+about = pulses[["pulse_id", "name", "area", "number", *ranks, "is_reference", "reference_id", "reference", "distance", "nearness"]]
 rows = beats[beats["resolution"] == kind].merge(about, on="pulse_id")
 rows["time"] = rows["resolution"] + " " + rows["label"]
 rows["chosen"] = rows["time"] == time
@@ -157,11 +158,12 @@ MAP_SPEC = {
         "basemap": {"source": "osmLight"},
         "highlightColor": LIT,
         "layerRefs": [
-            {"dataRef": "[!! input_1 !!]", "title": "Photos at this time, share of the greatest", "getFnv": "band_1", "colorMapInterpolator": "interpolateGreens",
-             "colorMapRange": [0, 1], "transferFunction": {"mode": "linear", "opacityMin": 0.25, "opacityMax": 0.9}, "legend": True},
+            {"dataRef": "[!! input_1 !!]", "title": "Photos at this time, share of the greatest: darkest from 0.2 up", "getFnv": "band_1",
+             "colorMapInterpolator": "interpolateGreens", "colorMapRange": [0, 0.2],
+             "transferFunction": {"mode": "far-zero", "opacityMin": 0.5, "opacityMax": 0.95, "gamma": 0.5}, "legend": True},
             {"dataRef": "regions", "title": "Place asked about", "color": "#333333", "opacity": 0.15, "stroke": "#111111"},
             {"dataRef": "drawn", "title": "Regions drawn", "color": "#333333", "opacity": 0.15, "stroke": "#111111"},
-            {"dataRef": "pulses", "title": "Pulses, the 100 m around their cells", "color": "[!! scenario input_0 !!]", "opacity": 0.75, "pointSize": 100,
+            {"dataRef": "pulses", "title": "Pulses, the 100 m around their cells", "color": "[!! scenario input_0 !!]", "opacity": 0.9, "pointSize": 100,
              "isPick": True, "selectFields": ["pulse_id"]},
         ],
     },
@@ -206,15 +208,22 @@ RANKS_SPEC = {
     "hconcat": [pane("hour", first=True), pane("weekday"), pane("month")],
 }
 
+#: The nearest pulses named over a row: five over one reference, or over the one row that more than four share, as those of a region drawn over half a city do.
+NAMED = "datum.references === 2 ? 3 : datum.references === 3 || datum.references === 4 ? 1 : 5"
 SIMILARITY_SPEC = {
     "$schema": SCHEMA,
-    "description": "A row for each reference, with every pulse it is the nearest reference of at the distance between their beats.",
+    "description": "A row for each reference, with every pulse it is the nearest reference of at the distance between their beats. More than four references share one row.",
     "view": {"stroke": None},
-    "transform": [{"calculate": "datum.is_reference ? 1 : 0", "as": "asked"}, {"joinaggregate": [{"op": "sum", "field": "asked", "as": "references"}]}],
+    "transform": [
+        {"calculate": "datum.is_reference ? 1 : 0", "as": "asked"},
+        {"joinaggregate": [{"op": "sum", "field": "asked", "as": "references"}]},
+        {"calculate": "datum.references > 4 ? 'every reference' : datum.reference_id", "as": "row"},
+        {"calculate": NAMED, "as": "named"},
+    ],
     "encoding": {
         "x": {"field": "distance", "type": "quantitative", "title": "Distance between the beats (0: the same rhythm)", "scale": {"domainMin": 0},
               "axis": {"grid": False, "tickMinStep": 1, "format": "d"}},
-        "y": {"field": "reference_id", "type": "nominal", "axis": None, "scale": {"type": "band"}, "bandPosition": 0.85},
+        "y": {"field": "row", "type": "nominal", "axis": None, "scale": {"type": "band"}, "bandPosition": 0.85},
     },
     "layer": [
         {
@@ -230,14 +239,16 @@ SIMILARITY_SPEC = {
             },
         },
         {
-            "transform": [{"filter": "datum.is_reference"}],
+            "transform": [{"filter": "datum.is_reference"}, {"window": [{"op": "row_number", "as": "place"}], "groupby": ["row"]}, {"filter": "datum.place === 1"},
+                          {"calculate": "datum.references > 4 ? datum.references + ' references' : datum.name", "as": "says"}],
             "mark": {"type": "text", "align": "left", "dx": -5, "dy": -16, "fontSize": 12, "fontWeight": 600},
-            "encoding": {"text": {"field": "name"}},
+            "encoding": {"text": {"field": "says"}},
         },
         {
-            "transform": [{"filter": "datum.nearness && datum.nearness <= (datum.references > 2 ? 1 : datum.references > 1 ? 3 : 5)"},
-                          {"calculate": "datum.name + ', ' + format(datum.distance, '.2f')", "as": "says"}],
-            "mark": {"type": "text", "align": "left", "dx": -5, "dy": {"expr": "-15 * ((datum.references > 2 ? 1 : datum.references > 1 ? 3 : 5) - datum.nearness) - 16"}, "fontSize": 12},
+            "transform": [{"filter": "datum.nearness"}, {"window": [{"op": "row_number", "as": "place"}], "sort": [{"field": "distance"}], "groupby": ["row"]},
+                          {"filter": "datum.place <= datum.named"},
+                          {"calculate": "datum.name + ', ' + format(datum.distance, '.2f') + (datum.references > 4 ? ' from ' + datum.reference : '')", "as": "says"}],
+            "mark": {"type": "text", "align": "left", "dx": -5, "dy": {"expr": "-15 * (datum.named - datum.place) - 16"}, "fontSize": 12},
             "encoding": {"text": {"field": "says"}},
         },
         {
@@ -266,7 +277,7 @@ SHOWN = ("(datum.any_picked ? datum.picked : !datum.any_asked || show === 'The s
 AREA_COLOR = {"field": "area_order", "type": "nominal", "legend": None, "scale": {"domain": list(range(1, 11))}}
 SAME_KIND = {"field": "label", "type": "ordinal", "sort": {"field": "step", "op": "min"}, "scale": {"type": "band"}}
 BEAT = {
-    "field": "beat", "type": "nominal", "title": None, "legend": {"orient": "bottom", "symbolStrokeColor": "#8a938a", "symbolSize": 110},
+    "field": "beat", "type": "nominal", "title": None, "legend": {"orient": "top", "symbolStrokeColor": "#8a938a", "symbolSize": 110},
     "scale": {"domain": ["Significant maximum", "Maximum", "No maximum"], "range": ["#1b6e36", "#c7e9c0", "#ffffff"]},
 }
 BEATS_WIDTH, ROW, STRIP = 640, 62, 52
@@ -285,12 +296,15 @@ BEATS_SPEC = {
         {"joinaggregate": [{"op": "max", "field": "picked", "as": "any_picked"}, {"op": "min", "field": "near", "as": "nearest"}, {"op": "distinct", "field": "pulse_id", "as": "pulses"}]},
         {"calculate": "datum.nearest === 0", "as": "any_asked"},
         {"joinaggregate": [{"op": "sum", "field": "filtered", "as": "of"}, {"op": "sum", "field": "meets", "as": "met"}], "groupby": ["pulse_id"]},
+        {"calculate": "datum.is_reference ? datum.rank : 0", "as": "own_rank"},
+        {"joinaggregate": [{"op": "max", "field": "own_rank", "as": "asker_rank"}], "groupby": ["reference_id"]},
         {"window": [{"op": "dense_rank", "as": "area_order"}], "sort": [{"field": "area"}]},
         {"filter": SHOWN},
         {"calculate": "order === 'By similarity' && datum.any_asked", "as": "by_reference"},
-        {"calculate": "datum.by_reference ? datum.reference || '~' : ''", "as": "group"},
+        {"calculate": "datum.by_reference ? -datum.asker_rank : 0", "as": "group"},
+        {"calculate": "datum.by_reference && datum.reference_id || ''", "as": "asker"},
         {"calculate": "datum.by_reference ? datum.near : datum.number", "as": "first"},
-        {"window": [{"op": "dense_rank", "as": "place"}], "sort": [{"field": "group"}, {"field": "first"}, {"field": "area"}, {"field": "pulse_id"}]},
+        {"window": [{"op": "dense_rank", "as": "place"}], "sort": [{"field": "group"}, {"field": "asker"}, {"field": "first"}, {"field": "area"}, {"field": "pulse_id"}]},
         {"joinaggregate": [{"op": "max", "field": "activity", "as": "greatest"}]},
         {"calculate": "values === 'Photos' ? datum.activity / datum.greatest : datum.share", "as": "high"},
         {"calculate": "datum.significant ? 'Significant maximum' : datum.maximum ? 'Maximum' : 'No maximum'", "as": "beat"},
@@ -324,7 +338,7 @@ BEATS_SPEC = {
             "spacing": 26,
             "spec": {
                 "width": BEATS_WIDTH, "height": ROW, "view": {"stroke": None},
-                "encoding": {"x": {**SAME_KIND, "title": "Local time", "axis": {"labelAngle": 0, "ticks": False, "domain": False}}},
+                "encoding": {"x": {**SAME_KIND, "title": "Local time", "axis": {"orient": "top", "offset": 16, "labelAngle": 0, "ticks": False, "domain": False}}},
                 "layer": [
                     {"transform": [{"filter": "datum.chosen"}], "mark": {"type": "rect", "color": "#000000", "opacity": 0.07}, "encoding": {"y": {"value": 0}, "y2": {"value": ROW}}},
                     {"mark": {"type": "area", "opacity": 0.18},
@@ -404,8 +418,8 @@ SHARED = [
      {"widgets": [{"name": "time", "type": "choice", "label": "Time", "default": "hour 14", "options": {"choices": TIMES, "display": "dropdown"}}]}),
     ("similar-rhythms", OF_PACKAGE + "similar-pulses", "Similar", "Find the pulses whose beats are nearest to those of the references.", SIMILAR, 4560, 870, 570, 330, SIMILAR_HELD),
     ("beat-rows", PYTHON, "Beat rows", "Take the beats of every pulse at the steps of the chosen kind of time.", ROWS_CODE, 5250, 870, 570, 330, {}),
-    ("rank-panes", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 420, {}),
-    ("distance-chart", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 340, {}),
+    ("rank-panes", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 340, {}),
+    ("distance-chart", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 330, {}),
     ("beat-chart", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 830, {"widgets": BEATS_WIDGETS}),
 ]
 #: source, target, in the order of the target's inputs: the first is input_0.
@@ -421,12 +435,13 @@ MAPS = [f"{city}-map" for city in CITIES]
 #: Each Map Editor with its map, and the views that show one selection.
 LINKED = [(f"{city}-regions", f"{city}-map") for city in CITIES] + [
     (chart, other) for chart, others in (("rank-panes", ["beat-chart", *MAPS]), ("distance-chart", ["beat-chart", *MAPS]), ("beat-chart", MAPS)) for other in others]
-#: The dashboard: x, y, width and height of each tile.
+#: The dashboard: x, y, width and height of each tile. What both cities share comes first, then each city's own tiles, with room for the frame
+#: and the name the page puts around a scenario's. A tile under 200 by 150 would open at the page's own size, over its neighbors.
 TILES = {
-    "pulse-guide": (0, 0, 420, 250), "chosen-time": (430, 0, 200, 120), "similar-rhythms": (640, 0, 220, 250),
-    "new-york-places": (430, 130, 200, 120), "san-francisco-places": (870, 0, 200, 120),
-    "new-york-map": (0, 260, 530, 560), "san-francisco-map": (540, 260, 530, 560),
-    "rank-panes": (1080, 0, 740, 330), "distance-chart": (1080, 340, 740, 240), "beat-chart": (1080, 590, 740, 720),
+    "pulse-guide": (0, 0, 570, 240), "chosen-time": (580, 0, 230, 240), "similar-rhythms": (820, 0, 270, 240),
+    "new-york-places": (0, 304, 520, 150), "san-francisco-places": (570, 304, 520, 150),
+    "new-york-map": (0, 464, 520, 480), "san-francisco-map": (570, 464, 520, 480),
+    "distance-chart": (0, 980, 1090, 270), "rank-panes": (1130, 0, 740, 330), "beat-chart": (1130, 340, 740, 910),
 }
 
 

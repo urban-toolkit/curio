@@ -7,7 +7,7 @@ Output: two tables, (pulses, beats): the pulses of every area, each with the
 reference nearest to it and how far apart their beats are, which a chart
 reads, and the beats of them all. The pulses in a region are the references.
 The Widgets tab sets where to look for matches and which beats to compare.
-The search of Urban Pulse, https://doi.org/10.1109/TVCG.2016.2598585.
+The search of Urban Pulse (IEEE TVCG, 2017).
 """
 from activity_pulses.similar import similar_pulses
 
