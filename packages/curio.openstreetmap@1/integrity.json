@@ -7,6 +7,6 @@
     "skills/openstreetmap/evals/files/wall-street.json": "737198e979d8c10692ab9a817b0e5c572086c4388a39c3aa4fcf86805bbfe71d",
     "skills/openstreetmap/evals/truth.json": "7bfcb511389d44dbd714c6757e5b287fd2c09919c342d8d794c0f3fa4a3fdc72",
     "sources/openstreetmap-buildings.py": "df5ff053d2e441eae472f241cb8c8e017fc6022c1da994dbbcfaefe63dfce8e9",
-    "sources/openstreetmap_buildings.py": "d3444de2f7fa1b932c99178320caf938240b41b926723de6810c41780a5e8f44"
+    "sources/openstreetmap_buildings.py": "79bb44ddb365c85811b28d7ab586d01cd1d241325ed6f12a72d9a6ae572c1993"
   }
 }

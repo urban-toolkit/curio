@@ -253,17 +253,18 @@ def _owners(drawn, listed):
     """For each row of *drawn*, the row of the outline it is a part of, -1 for none."""
     shapes, outline = drawn.geometry.to_numpy(), drawn["outline"].to_numpy()
     listings = [listed.get(key, []) for key in zip(drawn["osm_type"], drawn["osm_id"])]
-    # The outlines each relation lists, and those of them it does not call a part.
+    # The outlines each relation lists, and those of them no relation calls a part.
     lists, heads = {}, {}
     for row in np.flatnonzero(outline):
-        for relation, role in listings[row]:
+        a_part = any(role == "part" for _relation, role in listings[row])
+        for relation, _role in listings[row]:
             lists.setdefault(relation, []).append(row)
-            if role != "part":
+            if not a_part:
                 heads.setdefault(relation, []).append(row)
     # A part may be of any outline its relations list. An outline is a part
-    # only where a relation calls it one, of the outlines it does not.
+    # only where a relation calls it one, of an outline that is none itself.
     of_relation = [
-        [o for relation, role in listing if role == "part" for o in heads.get(relation, []) if o != row] if outline[row]
+        [o for relation, role in listing if role == "part" for o in heads.get(relation, [])] if outline[row]
         else [o for relation, _role in listing for o in lists.get(relation, [])]
         for row, listing in enumerate(listings)
     ]

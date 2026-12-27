@@ -427,6 +427,21 @@ def test_buildings_with_no_part_at_all_come_as_they_are(read, script, tmp_path):
     }
 
 
+def test_two_outlines_each_a_part_in_the_others_relation_both_stay(read, script, tmp_path):
+    """Two relations that contradict each other: neither outline describes the
+    other's ground, or both would go."""
+    ground = script.WAYS[101][0]
+    ways = {1: script.outline(ground, height="20"), 2: script.outline(ground, height="30")}
+    relations = {
+        91: ([(1, "outline"), (2, "part")], {"type": "building"}),
+        92: ([(2, "outline"), (1, "part")], {"type": "building"}),
+    }
+    script.write_extract(tmp_path / "both.osm.pbf", script.PLACES[EXTRACTS[0]], ways, relations)
+    assert _pieces(read(tmp_path / "both.osm.pbf")) == {
+        "relation/91": {"way/1": (0, 20, pytest.approx(900, abs=1)), "way/2": (0, 30, pytest.approx(900, abs=1))},
+    }
+
+
 def test_a_shape_the_extract_does_not_hold_whole_is_named(read, script, tmp_path, capsys):
     """An extract cut out of a larger one can lack a way that its relation lists."""
     ways = {101: script.WAYS[101], 104: (script.WAYS[104][0], {})}
