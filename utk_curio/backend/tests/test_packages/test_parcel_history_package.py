@@ -14,6 +14,8 @@ names, has every rule worked out by hand: a merger, a split, new numbers, an
 outline that drifts, a lot that is missing for a release, one with no shape,
 one that comes from nothing, a boundary that moves by a little more and by a
 little less than a quarter of a lot, and ground that goes to another block.
+Beside it are the units of a condominium drawn on one another, which Autark's
+files do not have.
 
 The node is run as a run runs it: its template's source with its widgets
 written in, its package's module staged. The libraries are imported inside the
@@ -142,7 +144,7 @@ def test_what_became_of_the_lots_agrees_with_their_links(linked):
     last = lots[lots["year"] == lots["year"].max()]
     assert last["became"].value_counts().to_dict() == {"as it was": 3_785, "new number": 104, "split": 93, "merged": 88}
     # In these files every lot after the first year has one before it.
-    assert lots["became"].notna().all()
+    assert set(lots["became"]) == {"as it was", "new number", "split", "merged"}
 
 
 def _cases():
@@ -157,7 +159,7 @@ def test_a_lot_keeps_its_shape_as_autark_keeps_it(link_lots_node, case):
     table = gpd.GeoDataFrame(
         {"lot": "1", "year": case["years"], "block": "1"}, geometry=gpd.GeoSeries.from_wkt(case["shapes"]), crs=crs)
     ids = link_lots_node(table)["lots"]["shape_id"]
-    assert [None if name != name or name is None else int(name.split("-")[1]) for name in ids] == case["kept_from"]
+    assert [int(name.split("-")[1]) if isinstance(name, str) else None for name in ids] == case["kept_from"]
 
 
 # ---------------------------------------------------------------------------
@@ -218,12 +220,12 @@ WORKED_OUT = {
     "2003/A6": (2001, "A6", None, "as it was", "as it was"),
     "2008/A6": (2008, "A6", None, "as it was", "as it was"),
     "2001/A7": (2001, None, None, "as it was", "as it was"),
-    "2008/A7": (2008, None, None, None, None),
+    "2008/A7": (2008, None, None, "no lot before", "no lot before"),
     "2001/A8": (2001, None, None, "as it was", "as it was"),
-    "2003/A8": (None, None, None, None, None),
-    "2008/A8": (2008, None, None, None, None),
-    "2003/A9": (2003, None, None, None, None),
-    "2008/A9": (2003, "A9", None, None, None),
+    "2003/A8": (None, None, None, "no lot before", "no lot before"),
+    "2008/A8": (2008, None, None, "no lot before", "no lot before"),
+    "2003/A9": (2003, None, None, "no lot before", "no lot before"),
+    "2008/A9": (2003, "A9", None, "no lot before", "no lot before"),
     "2001/D1": (2001, None, "2001/D1", "as it was", "merged or split"),
     "2003/D1": (2003, "D1", "2001/D1", "merged", "merged or split"),
     "2001/D2": (2001, None, "2001/D1", "as it was", "merged or split"),
@@ -233,7 +235,7 @@ WORKED_OUT = {
     "2001/E2": (2001, None, None, "as it was", "as it was"),
     "2003/E2": (2003, "E2", None, "as it was", "as it was"),
     "2001/F1": (2001, None, None, "as it was", "as it was"),
-    "2003/G1": (2003, None, None, None, None),
+    "2003/G1": (2003, None, None, "no lot before", "no lot before"),
 }
 #: The links between two numbers, with the ground they share in square metres
 #: and its share of the smaller lot. Every other link is of a lot to itself.
@@ -263,6 +265,31 @@ def test_a_city_in_the_southern_hemisphere_is_followed_as_worked_out_by_hand(lin
     assert {(r["from"], r["to"]): (r["block"], round(r["overlap"]), round(r["share"], 3)) for _, r in crossed.iterrows()} == CROSSED
     # On the ground, to a square centimetre: longitude and latitude were turned into metres of the area's own zone.
     assert crossed["overlap"].to_numpy() == pytest.approx([CROSSED[key][1] for key in zip(crossed["from"], crossed["to"])], rel=1e-6)
+
+
+def test_units_drawn_on_one_another_keep_their_own_words(link_lots_node):
+    """Three units of a condominium have one shape, their building's lot. They
+    are linked to one another, by Autark's rule, and nothing happens to them
+    until one takes a new number. Beside them two lots merge as ever."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    whole, west, east = (box(EAST + a, NORTH, EAST + b, NORTH + 30) for a, b in ((0, 20), (30, 40), (40, 50)))
+    drawn = {2001: {"U1": whole, "U2": whole, "U3": whole, "V1": west, "V2": east},
+             2002: {"U1": whole, "U2": whole, "U3": whole, "V1": west.union(east)},
+             2003: {"U1": whole, "U2": whole, "U4": whole, "V1": west.union(east)}}
+    table = gpd.GeoDataFrame([{"lot": lot, "year": year, "block": 9, "geometry": shape} for year, held in drawn.items() for lot, shape in held.items()], crs=CRS)
+    out = link_lots_node(table)
+    lots = out["lots"].set_index("lot_year")
+    assert lots["became"].to_dict() == {
+        **{f"{year}/{lot}": "as it was" for year, lot in (
+            (2001, "U1"), (2001, "U2"), (2001, "U3"), (2001, "V1"), (2001, "V2"), (2002, "U1"), (2002, "U2"), (2002, "U3"), (2003, "U1"), (2003, "U2"))},
+        "2002/V1": "merged", "2003/V1": "merged", "2003/U4": "new number"}
+    assert lots.groupby("lineage")["lineage_became"].unique().map(list).to_dict() == {"2001/U1": ["new number"], "2001/V1": ["merged or split"]}
+    assert lots["came_from"].dropna().to_dict() == {
+        "2002/U1": "U1", "2002/U2": "U2", "2002/U3": "U3", "2002/V1": "V1", "2003/U1": "U1", "2003/U2": "U2", "2003/U4": "U1", "2003/V1": "V1"}
+    # Each unit to each of the next year, and a block keeps the type its column has.
+    assert len(out["links"]) == 9 + 9 + 2 + 1 and out["links"]["block"].tolist() == [9] * 21
 
 
 def test_the_settings_are_the_widgets(link_lots_node):
@@ -315,6 +342,25 @@ def test_a_shape_whose_outline_crosses_itself_is_mended(link_lots_node):
     assert out["links"]["overlap"].tolist() == pytest.approx([150], rel=1e-6)
 
 
+def test_the_areas_of_a_collection_are_the_lot(link_lots_node):
+    """Mending an outline with a spike, or cutting a map, can leave a line
+    beside a lot's area."""
+    import geopandas as gpd
+    from shapely.geometry import GeometryCollection, LineString, box
+
+    whole = box(EAST, NORTH, EAST + 10, NORTH + 30)
+    spiked = GeometryCollection([whole, LineString([(EAST + 10, NORTH), (EAST + 14, NORTH)])])
+    out = link_lots_node(gpd.GeoDataFrame({"lot": "7", "year": [2001, 2002], "block": "3"}, geometry=[whole, spiked], crs=CRS))
+    assert out["lots"]["shape_id"].tolist() == ["7-2001", "7-2001"]
+    assert out["links"]["overlap"].tolist() == pytest.approx([300], rel=1e-6)
+
+
+def _with_dates(area):
+    import pandas as pd
+
+    return area.assign(ano=pd.to_datetime(area["ano"].astype(str) + "-01-01"))
+
+
 def _without_shapes(area):
     import pandas as pd
 
@@ -327,12 +373,13 @@ def _without_shapes(area):
     (lambda area: area.set_crs(None, allow_override=True), {}, "no coordinate system"),
     (lambda area: area.assign(quadra=area["quadra"].where(area["quadra"] != "Q2")), {}, "'quadra' is empty in some rows"),
     (lambda area: area.assign(ano=area["ano"] + 0.5), {}, "must hold whole years"),
+    (_with_dates, {}, "must hold whole years"),
     (lambda area: area.assign(parcela="1"), {}, "have the number 1: a lot has one row for each year"),
     (lambda area: area.assign(geometry=area.geometry.boundary), {}, "Every lot is an area"),
     (lambda area: area, {"least_share": 0}, "least_share is a percentage above 0"),
     (lambda area: area, {"same_area": 101}, "same_area is a percentage above 0 and up to 100"),
     (lambda area: area, {"tolerance": -1}, "tolerance is a distance in centimetres"),
-], ids=["no-shapes", "a-wrong-name", "no-crs", "an-empty-block", "half-years", "a-lot-twice", "lines", "no-share", "too-much-area",
+], ids=["no-shapes", "a-wrong-name", "no-crs", "an-empty-block", "half-years", "dates", "a-lot-twice", "lines", "no-share", "too-much-area",
         "a-negative-distance"])
 def test_a_table_it_cannot_follow_is_refused_with_what_to_mend(link_lots_node, change, settings, words):
     with pytest.raises((TypeError, ValueError)) as refused:

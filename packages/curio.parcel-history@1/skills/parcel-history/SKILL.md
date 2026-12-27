@@ -36,7 +36,7 @@ One input: a GeoDataFrame with a row for each lot and year, its geometry the lot
 | Widget | Default | What it sets |
 |---|---|---|
 | `least_share` | 25 | Two lots are linked when they share at least this percent of the smaller one. Higher finds fewer splits and mergers, and drops boundaries that only moved |
-| `tolerance` | 1 | A lot whose outline moves by no more than this many centimetres keeps its shape. Raise it for a map that was redrawn or shifted between two years |
+| `tolerance` | 1 | A lot whose outline moves by no more than this many centimetres keeps its shape. For a map that was redrawn or shifted between two years, raise it and lower `same_area` too: one of them alone changes little |
 | `same_area` | 99.9 | and only when the two shapes share this percent of the larger one |
 
 Keep the node's call as it is and change it through its widgets, with node.settings.write.
@@ -51,8 +51,8 @@ A dict of two tables. The next node reads one by its key: `[!! input_0:lots !!]`
 - `shape_id`: the same in every year the lot keeps its shape;
 - `came_from`: the number of the lot it came from;
 - `lineage`: the id of the lots that links join to it, empty when they all have one number;
-- `became`: what became of the ground by that year, one of `as it was`, `merged`, `split` and `new number`;
-- `lineage_became`: the same of the lineage over all the years: `as it was`, `merged or split` or `new number`.
+- `became`: what became of the ground by that year, one of `as it was`, `merged`, `split`, `new number` and `no lot before`;
+- `lineage_became`: the same of the lineage over all the years: `as it was`, `merged or split`, `new number` or `no lot before`.
 
 `links` holds a row for each link: `from` and `to`, two values of `lot_year`, their `block` and `lineage`, `overlap`, the ground they share in square metres, and `share`, that ground as a part of the smaller lot, 0 to 1. Most links are of a lot to itself a year later.
 
@@ -61,7 +61,7 @@ Which of the two words to use:
 - to color a year, or to say what a lot is in it, use `became`;
 - to compare one group of lots over the years, such as the homes built on the lots that merged or split, use `lineage_became`. With `became`, a lot changes group in the year it merges, so a total mixes what was built with what moved.
 
-`became` and `lineage_became` are empty for a lot of a later year that has nothing before it: no lot of its block covered that ground the year before, or that year's row has no shape. That is no error. In a city's data it is often a street that became a lot, a block that was given another number, or a year that a file leaves out.
+A lot of a later year reads `no lot before` when no lot of its block covered that ground the year before, or when that year's row has no shape. That is no error. In a city's data it is often a street that became a lot, a block that was given another number, or a year that a file leaves out.
 
 ### Reading it
 
@@ -85,13 +85,14 @@ return merged.groupby(years).size().reset_index(name="mergers")
 
 The history of one lot is its lineage: the rows of `lots` that share its `lineage`, by year.
 
-An Autark map colors the lots of one year by `became` as categories: `"getFnv": "became"` with `"colorMapDomain": ["as it was", "new number", "merged", "split"]` and four `colorMapCategoryColors`. A Vega-Lite chart gives the same words the same colors with a scale's `domain` and `range`. Link the two by an interaction edge, both by `lot`, or by `lineage` so that one click lights every lot of it: `"selectFields": ["lineage"]` on the map and `"fields": ["lineage"]` in the chart's point selection.
+An Autark map colors the lots of one year by `became` as categories: `"getFnv": "became"` with `"colorMapDomain": ["as it was", "new number", "merged", "split"]` and four `colorMapCategoryColors`. A Vega-Lite chart gives the same words the same colors with a scale's `domain` and `range`. Give `no lot before` a color too when the table has such lots. Link the two by an interaction edge, both by `lot`, or by `lineage` so that one click lights every lot of it: `"selectFields": ["lineage"]` on the map and `"fields": ["lineage"]` in the chart's point selection. `lineage` is empty for a lot with no other number, and a click on one would light every such lot, so fill it first, in the node before the view: `lots["lineage"] = lots["lineage"].fillna(lots["lot"])`.
 
 ### What a link does not prove
 
 - It says that two lots cover the same ground. It is no proof of a legal subdivision or merger.
 - `new number` alone means that nothing was joined or cut. It is often a building that became a condominium.
 - A boundary that moved by a quarter of the smaller lot or more counts as a merger and a split.
+- Lots drawn over one another, such as the units of a condominium, are linked to one another and share a lineage. Each keeps its own word.
 - The rule is that of Autark's Urban Chronicles, not of the paper of that name, which finds mergers by counting lots.
 
 ### Its messages

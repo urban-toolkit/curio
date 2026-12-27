@@ -20,7 +20,9 @@ What differs from it:
   zone of their extent, where Autark measures in New York's own feet;
 - the years are those of the table, and a lot is linked to the next one there,
   so releases can be two or five years apart;
-- what became of each lot is said in words, in two columns.
+- what became of each lot is said in words, in two columns;
+- where a lot shares as much ground with two lots of the year before, it came
+  from the one with its own number, where Autark takes the lower number.
 
 A link says that two lots cover the same ground. It is no proof of a legal
 split or merger, and a lot is linked to no lot of another block.
@@ -38,6 +40,8 @@ __all__ = ["link_lots"]
 
 #: What became of a lot, in the column ``became``.
 AS_IT_WAS, NEW_NUMBER, MERGED, SPLIT = "as it was", "new number", "merged", "split"
+#: The same of a lot of a later year with nothing before it.
+NO_LOT_BEFORE = "no lot before"
 #: The same of a whole lineage with a merger or a split, in ``lineage_became``.
 MERGED_OR_SPLIT = "merged or split"
 
@@ -68,18 +72,20 @@ def link_lots(lots, number="lot", year="year", block="block", least_share=25, to
     - ``became``: what became of the ground by that year: ``as it was`` in the
       first year of the table, ``merged`` from several lots, ``split`` off a
       larger one, or the same with a ``new number``. A number that comes after
-      a merger or a split changes nothing;
+      a merger or a split changes nothing. It is ``no lot before`` for a lot
+      of a later year when no lot of its block was on its ground the year
+      before, until it merges, splits or takes a new number;
     - ``lineage_became``: the same of the lineage as a whole: ``merged or
-      split``, ``new number`` or ``as it was``.
+      split``, ``new number``, ``as it was`` or ``no lot before``.
 
     ``links`` holds a row for each link: the ids of its two rows, ``from`` and
     ``to``, their ``block`` and ``lineage``, the ground they share in square
     metres, ``overlap``, and its ``share`` of the smaller lot, 0 to 1.
 
-    A lot of a later year with nothing before it has no ``came_from``, and no
-    ``became`` and ``lineage_became`` from then on, until it splits, merges or
-    takes a new number. A row with no shape is linked to nothing, so its lot
-    has nothing before it in the year after.
+    A lot that keeps its number and its shape takes no part in what happens to
+    the lots drawn over it, such as the other units of a condominium. A row
+    with no shape is linked to nothing, so its lot has no lot before it in the
+    year after.
     """
     for name, value in (("least_share", least_share), ("same_area", same_area)):
         if not 0 < value <= 100:
@@ -100,12 +106,13 @@ def link_lots(lots, number="lot", year="year", block="block", least_share=25, to
     before, after = links["from"].to_numpy(), links["to"].to_numpy()
     first = _first_of_each_group(len(numbers), before, after)
     many = pd.Series(numbers).groupby(first).transform("nunique").to_numpy() > 1
-    became, branches = _became(numbers, before, after, (steps == 0) & (begins >= 0))
-    branched = pd.Series(branches).groupby(first).transform("any").to_numpy()
+    became = _became(numbers, begins, before, after, steps == 0)
+    branched, renumbered = (pd.Series(np.isin(became, words)).groupby(first).transform("any").to_numpy()
+                            for words in ([MERGED, SPLIT], [NEW_NUMBER]))
 
     ids = np.array([f"{a}/{b}" for a, b in zip(years, numbers)], dtype=object)
     lineage = np.where(many, ids[first], None)
-    of_lineage = np.where(many, np.where(branched, MERGED_OR_SPLIT, NEW_NUMBER), became)
+    of_lineage = np.where(branched, MERGED_OR_SPLIT, np.where(renumbered, NEW_NUMBER, became))
     columns = {
         "lot_year": ids,
         "shape_id": np.array([None if row < 0 else f"{numbers[row]}-{years[row]}" for row in begins], dtype=object),
@@ -117,7 +124,7 @@ def link_lots(lots, number="lot", year="year", block="block", least_share=25, to
     # Back in the order the rows came in.
     back = np.argsort(order)
     followed = lots.assign(**{name: values[back] for name, values in columns.items()})
-    links = links.assign(**{"from": ids[before], "to": ids[after], "block": blocks[after], "lineage": lineage[after]})
+    links = links.assign(**{"from": ids[before], "to": ids[after], "block": lots[block].iloc[order[after]].array, "lineage": lineage[after]})
     groups = pd.Series(of_lineage[many]).groupby(first[many]).first()
     print(f"Links between lots, over {len(np.unique(years))} years: {len(links):,}. Lineages of more than one number: {len(groups):,}, "
           f"{(groups == MERGED_OR_SPLIT).sum():,} of them with a merger or a split and {(groups == NEW_NUMBER).sum():,} with new numbers alone.")
@@ -139,7 +146,7 @@ def _columns(lots, number, year, block):
     if empty:
         raise ValueError(f"The column {', '.join(map(repr, empty))} is empty in some rows. Every lot needs a number, a year and a block.")
     years = pd.to_numeric(lots[year], errors="coerce")
-    if years.isna().any() or (years % 1 != 0).any():
+    if pd.api.types.is_datetime64_any_dtype(lots[year]) or years.isna().any() or (years % 1 != 0).any():
         raise ValueError(f"The column {year!r} must hold whole years, such as 2013.")
     numbers, blocks, years = _text(lots[number]), _text(lots[block]), years.to_numpy().astype(int)
     twice = pd.DataFrame({"number": numbers, "year": years}).duplicated().to_numpy()
@@ -167,6 +174,9 @@ def _shapes_in_metres(lots):
     if (shapely.get_dimensions(shapes[there]) != 2).any():
         raise ValueError("Every lot is an area, and some shapes here are points or lines.")
     shapes = np.array(lots.geometry.to_crs(lots.estimate_utm_crs()).array, dtype=object)
+    # Of a collection, which mending or cutting an outline can leave, the areas are the lot.
+    for row in np.flatnonzero(shapely.get_type_id(shapes) == shapely.GeometryType.GEOMETRYCOLLECTION):
+        shapes[row] = shapely.union_all([part for part in shapely.get_parts(shapes[row]) if shapely.get_dimensions(part) == 2])
     broken = there & ~shapely.is_valid(shapes)
     shapes[broken] = shapely.make_valid(shapes[broken], method="structure", keep_collapsed=False)
     shapes[~(shapely.area(shapes) > 0)] = None
@@ -245,11 +255,13 @@ def _first_of_each_group(count, before, after):
 def _parents(numbers, links):
     """Autark's ``parentLots``: the number of the lot each row came from.
 
-    It is the lot it shares the most ground with the year before, the one
-    with the lower number where two share as much. A lot that keeps its number
-    and is the only one to come from last year's keeps the parent that one had.
+    It is the lot it shares the most ground with the year before. Where two
+    share as much, to a hundredth of a square metre, it is the one with its own
+    number, or else with the lower one. A lot that keeps its number and is the
+    only one to come from last year's keeps the parent that one had.
     """
-    strongest = links.sort_values("overlap", ascending=False, kind="stable").drop_duplicates("to").sort_values("to")
+    ranked = links.assign(overlap=links["overlap"].round(2), own=numbers[links["from"]] == numbers[links["to"]])
+    strongest = ranked.sort_values(["overlap", "own"], ascending=False, kind="stable").drop_duplicates("to").sort_values("to")
     children = np.bincount(strongest["from"], minlength=len(numbers))
     parents = np.full(len(numbers), None, dtype=object)
     for origin, row in zip(strongest["from"], strongest["to"]):
@@ -258,16 +270,19 @@ def _parents(numbers, links):
     return parents
 
 
-def _became(numbers, before, after, at_first):
-    """What became of each row's ground by its year, from the rows *at_first*
-    on, and which rows are of a merger or a split: several lots before them or
-    several after."""
+def _became(numbers, begins, before, after, at_first):
+    """What became of each row's ground by its year, by the links from the
+    rows *before* to the rows *after*, and with the rows *at_first* as they
+    were. A row that goes on with its number and its shape is linked, for
+    this, to nothing else."""
+    goes_on = (numbers[before] == numbers[after]) & (begins[before] == begins[after])
+    counts = goes_on | ~(np.isin(before, before[goes_on]) | np.isin(after, after[goes_on]))
+    before, after = before[counts], after[counts]
     several_before = np.bincount(after, minlength=len(numbers)) > 1
     several_after = np.bincount(before, minlength=len(numbers)) > 1
     origin = np.full(len(numbers), -1)
     origin[after] = before
-    became = np.full(len(numbers), None, dtype=object)
-    became[at_first] = AS_IT_WAS
+    became = np.where(at_first, AS_IT_WAS, NO_LOT_BEFORE).astype(object)
     # Every row comes after the rows before it.
     for row in np.flatnonzero(origin >= 0):
         earlier = became[origin[row]]
@@ -279,4 +294,4 @@ def _became(numbers, before, after, at_first):
             became[row] = NEW_NUMBER
         else:
             became[row] = earlier
-    return became, several_before | several_after
+    return became
