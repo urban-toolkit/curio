@@ -2,7 +2,7 @@
   "sha256": {
     "README.md": "4cdab695c12b1b4c8f81fe28231bb2157779c5e21d0c6a61422b4abbefa2542d",
     "manifest.json": "75915dd4a4acc46ce507c117039b563562f1c5a8391fd24c30e94d21d4ceac77",
-    "skills/openstreetmap/SKILL.md": "06daf4a771beea756d96cdda93f903467d2893022e6ed65a85fea478b1e25f8a",
+    "skills/openstreetmap/SKILL.md": "1206545936743dffe5b11e9b8e48b8ded8675c1884d0a64929f0535c43ba2045",
     "skills/openstreetmap/evals/evals.json": "e20d7a05fb87d0022974f50ddacff962b9fb1e2c9a0d7a0387263cd91dfc8af3",
     "skills/openstreetmap/evals/files/wall-street.json": "737198e979d8c10692ab9a817b0e5c572086c4388a39c3aa4fcf86805bbfe71d",
     "skills/openstreetmap/evals/truth.json": "7bfcb511389d44dbd714c6757e5b287fd2c09919c342d8d794c0f3fa4a3fdc72",

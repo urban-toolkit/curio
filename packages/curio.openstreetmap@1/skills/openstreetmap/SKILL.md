@@ -63,7 +63,7 @@ return buildings
 
 ### In a map and a Map Editor
 
-An Autark node draws the rows as buildings, each piece from its base to its top. Fill the heights in first to color by them: the map reads an empty cell as 0.
+An Autark node draws the rows as buildings, each piece from its base to its top. Fill the heights in first to color by them: the map colors a piece with none as the 6 m it draws.
 
 ```json
 {"map": {"layerRefs": [{"dataRef": "[!! input_0 !!]", "layerType": "buildings", "title": "Height (m)", "getFnv": "height", "legend": true, "isPick": true, "selectFields": ["building_id"]}]}}
