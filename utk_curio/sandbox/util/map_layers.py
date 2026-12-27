@@ -3,10 +3,11 @@
 The input is a Map Editor's, with the edits its code holds now, as the map it
 feeds draws them before any run (``drawnInput`` in
 ``utils/editFeatures/mapEditsPreview.ts``), or the map's own, for a map no Map
-Editor feeds: :class:`MapLayers` reads it as a tab does. :func:`_asked_layer`
-picks the layer of lines a call means, :func:`_lines_in` its lines, and
-:func:`_key_of` the column that names each. The read ``map.network``
-(``reads/networks.py``) works on them.
+Editor feeds: :class:`MapLayers` reads it as a tab does. :func:`layer_of_lines`
+picks the layer of lines a call means (:func:`_asked_layer`), its lines
+(:func:`_lines_in`) and the column that names each (:func:`_key_of`). The read
+``map.network`` (``reads/networks.py``) works on them, and so does a package's
+tool that takes ``lines`` (``util/tool_calls.py``).
 
 It runs no node code, and what the edits say as they apply, ids among it, is
 counted and never printed. A refusal's words here are for a log: the backend
@@ -18,6 +19,9 @@ import math
 from collections import Counter
 from typing import NamedTuple, Optional
 
+#: The largest layer of lines a call works on.
+MOST_LINES = 10_000
+MOST_CORNERS = 185_000
 #: The most characters an id holds, as an agent's selection keeps one
 #: (``shared_selections.MAX_VALUE_CHARS``).
 MAX_ID_CHARS = 256
@@ -479,3 +483,68 @@ def _lines_in(table) -> tuple:
     shapes = np.asarray(table.geometry.to_numpy(), dtype=object)
     kept = _with_a_length(shapes)
     return kept, shapes[kept]
+
+
+class LayerOfLines(NamedTuple):
+    """The layer of lines a call is of: the *layer* a tab reads by the name
+    *name* and whose document *selects* by a field, as a *table*; which of its
+    rows are its lines (*kept*), their *shapes* in the coordinate system *crs*,
+    and their *ids* in the column *key*."""
+
+    name: str
+    selects: Optional[str]
+    layer: _Drawn
+    table: object
+    kept: object
+    shapes: object
+    crs: str
+    key: str
+    ids: list
+
+
+def layer_of_lines(layers: MapLayers, wanted, key, most_lines=MOST_LINES, most_corners=MOST_CORNERS) -> LayerOfLines:
+    """The layer of lines a call means by the name *wanted* and tells apart by
+    the column *key*, each None when the call leaves it out, of at most so many
+    lines and corners (:class:`LayerOfLines`)."""
+    import shapely
+
+    name, _title, selects, layer, _names = _asked_layer(layers.shown(), wanted)
+    table, crs = _placed(layer)
+    kept, shapes = _lines_in(table)
+    corners = int(shapely.get_num_coordinates(shapes).sum())
+    if len(shapes) == 0:
+        raise _refused(422, "no-lines", "the layer holds no line with a length")
+    if len(shapes) > most_lines or corners > most_corners:
+        raise _refused(422, "too-large", "the network is larger than a check takes",
+                       lines=len(shapes), corners=corners, mostLines=most_lines, mostCorners=most_corners)
+    key, ids = _key_of(table, kept, key, (layer.key, selects))
+    return LayerOfLines(name, selects, layer, table, kept, shapes, crs, key, ids)
+
+
+def answered_as(name, layer: _Drawn) -> dict:
+    """What an answer names the *layer* a tab reads by *name* by: that name,
+    and its ``workspace`` when it is of one, since a map may draw a layer of
+    that name of each of several."""
+    return {"layer": name, **({"workspace": layer.workspace} if layer.workspace else {})}
+
+
+class PlacesById:
+    """Where the lines of each of *ids* are among them, as an agent's call
+    names a line: by its very id, compared as the edits of a Map Editor compare
+    one (``feature_edits._id_key``), or by the id's text when none has it."""
+
+    def __init__(self, ids):
+        from utk_curio.sandbox.util import js_values
+        from utk_curio.sandbox.util.feature_edits import _id_key
+
+        self._places: dict = {}
+        for place, one in enumerate(ids):
+            for name in (_id_key(one), ("text", js_values.string(one))):
+                self._places.setdefault(name, []).append(place)
+
+    def of(self, wanted) -> list:
+        """The places of the lines the id *wanted* names, none for no line's."""
+        from utk_curio.sandbox.util import js_values
+        from utk_curio.sandbox.util.feature_edits import _id_key
+
+        return self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted))) or []

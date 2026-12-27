@@ -36,20 +36,19 @@ from typing import NamedTuple, Optional
 
 from utk_curio.sandbox.util.map_layers import (
     MAX_ID_CHARS,
+    MOST_CORNERS,  # with MOST_LINES, the largest network a check or a fix takes; a match takes a layer of any size
+    MOST_LINES,
     MapLayers,
-    _asked_layer,
     _column,
     _Drawn,
-    _key_of,
     _lines_in,
-    _placed,
     _refused,
     _sharing,
+    answered_as,
+    layer_of_lines,
 )
+from utk_curio.sandbox.util.tool_answers import cut, page, whole
 
-#: The largest network a check or a fix takes. A match takes a layer of any size.
-MOST_LINES = 10_000
-MOST_CORNERS = 185_000
 #: How far an end may be from a line it is short of, in metres.
 TOLERANCE = 3.0
 LEAST_TOLERANCE = 0.5
@@ -99,11 +98,9 @@ CUT_OFF_NAMED = 8
 # ── the network of lines ─────────────────────────────────────────────────────
 
 class _Lines(NamedTuple):
-    """The network a check or a fix is of: the *layer* a tab reads by the name
-    *name* and whose document *selects* by a field, as a *table*; which of its
-    rows are its lines (*kept*), their *shapes* in the coordinate system *crs*,
-    and their *ids* in the column *key*; how far an end may be from a line it
-    is short of (*tolerance*, in metres); and the tags that say which level each
+    """The network a check or a fix is of: a layer of lines, field for field
+    (``map_layers.LayerOfLines``); how far an end may be from a line it is
+    short of (*tolerance*, in metres); and the tags that say which level each
     line is on (*level_tags*, :func:`_levels`)."""
 
     name: str
@@ -119,10 +116,8 @@ class _Lines(NamedTuple):
     level_tags: list
 
     def named(self) -> dict:
-        """What an answer names the layer by: its *name*, and its ``workspace``
-        when it is of one, since a map may draw a layer of that name of each of
-        several."""
-        return {"layer": self.name, **({"workspace": self.layer.workspace} if self.layer.workspace else {})}
+        """What an answer names the layer by (``map_layers.answered_as``)."""
+        return answered_as(self.name, self.layer)
 
     def found(self, network) -> dict:
         """What a check finds in *network*, these lines or what fixes leave of
@@ -148,42 +143,21 @@ class _Lines(NamedTuple):
     def notes(self, line) -> dict:
         """What the line at the place *line* of the network says of itself in
         words, by column: each text of :data:`NOTE_COLUMNS`, then each other
-        one that holds white space, the first :data:`MOST_NOTES` of them all
-        (:func:`_noted`), its key and blank ones left out."""
+        one that holds white space, the first :data:`MOST_NOTES` of them all,
+        each of :data:`MOST_NOTE_CHARS` characters at most
+        (``tool_answers.cut``), its key and blank ones left out."""
         import numpy as np
 
         row = self.table.iloc[int(np.flatnonzero(self.kept)[line])].tolist()
-        texts = [(name, _whole(value).strip()) for name, value in zip(map(str, self.table.columns), row)
+        texts = [(name, whole(value).strip()) for name, value in zip(map(str, self.table.columns), row)
                  if isinstance(value, str) and name != self.key]
         told: dict = {}
         for name, text in sorted(texts, key=lambda each: each[0].casefold() not in NOTE_COLUMNS):
             if len(told) < MOST_NOTES and (name.casefold() in NOTE_COLUMNS or re.search(r"\s", text)):
-                note = _noted(text)
+                note = cut(text, MOST_NOTE_CHARS)
                 if note:
                     told.setdefault(name, note)
         return told
-
-
-def _whole(text) -> str:
-    """*text* with half a character, which JavaScript leaves where it cuts an
-    emoji in two, as the mark of one that cannot be read: an answer is written
-    as UTF-8, which holds no half."""
-    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-
-
-def _noted(text) -> str:
-    """*text* as a note holds it, at most :data:`MOST_NOTE_CHARS` characters.
-    The backend takes the asker's saved keys out of it only after this, so a
-    longer one is cut where white space stands, which cuts no key in two but
-    one that holds white space itself, and a space ends its last word, which
-    the mark of the cut would not. Empty for one with no white space so far
-    in."""
-    from utk_curio.common import redaction
-
-    if len(text) <= MOST_NOTE_CHARS:
-        return text
-    cut = redaction.cut_at_space(text, MOST_NOTE_CHARS - 2)
-    return cut and f"{cut} …"
 
 
 #: A tag in GDAL's text of those a layer has no column for, ``"bridge"=>"yes"``.
@@ -222,31 +196,20 @@ def _network(layers: MapLayers, ask) -> tuple:
     """``(lines, network)``: the network *ask*'s ``layer``, ``key`` and
     ``tolerance`` name, each optional (:class:`_Lines`), and its geometry
     (``network_check.Network``)."""
-    import shapely
-
     from utk_curio.sandbox.util import network_check
 
     tolerance = ask.get("tolerance", TOLERANCE)
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not (
             LEAST_TOLERANCE <= tolerance <= MOST_TOLERANCE):
         raise _refused(400, "bad-read", f"tolerance is a number from {LEAST_TOLERANCE} to {MOST_TOLERANCE}")
-    name, _title, selects, layer, _names = _asked_layer(layers.shown(), ask.get("layer"))
-    table, crs = _placed(layer)
-    kept, shapes = _lines_in(table)
-    corners = int(shapely.get_num_coordinates(shapes).sum())
-    if len(shapes) == 0:
-        raise _refused(422, "no-lines", "the layer holds no line with a length")
-    if len(shapes) > MOST_LINES or corners > MOST_CORNERS:
-        raise _refused(422, "too-large", "the network is larger than a check takes",
-                       lines=len(shapes), corners=corners, mostLines=MOST_LINES, mostCorners=MOST_CORNERS)
-    key, ids = _key_of(table, kept, ask.get("key"), (layer.key, selects))
-    levels, tags = _levels(table, kept)
+    found = layer_of_lines(layers, ask.get("layer"), ask.get("key"), MOST_LINES, MOST_CORNERS)
+    levels, tags = _levels(found.table, found.kept)
     try:
-        network = network_check.Network(shapes, crs, levels=levels)
+        network = network_check.Network(found.shapes, found.crs, levels=levels)
     except network_check.Misplaced:
         raise _refused(422, "misplaced", "the coordinates are no place in the system the layer names") from None
     tolerance = int(tolerance) if float(tolerance).is_integer() else tolerance
-    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance, tags), network
+    return _Lines(*found, tolerance, tags), network
 
 
 def check(layers: MapLayers, ask) -> dict:
@@ -293,18 +256,8 @@ def check(layers: MapLayers, ask) -> dict:
 def _page(problems, lines: _Lines, kind, first):
     """``(listed, next)``: the problems an answer lists, those of *kind*, or of
     every kind, from the number *first*, and the number the next answer goes
-    on from, None after the last."""
-    listed, chars = [], 0
-    for number, problem in enumerate(problems, start=1):
-        if number < first or (kind is not None and problem["kind"] != kind):
-            continue
-        told = _told(number, problem, lines)
-        size = len(json.dumps(told, ensure_ascii=False)) + 2
-        if listed and (len(listed) == MOST_PROBLEMS or chars + size > MOST_CHARS):
-            return listed, number
-        listed.append(told)
-        chars += size
-    return listed, None
+    on from, None after the last (``tool_answers.page``)."""
+    return page(problems, lambda number, problem: _told(number, problem, lines), kind, first, MOST_PROBLEMS, MOST_CHARS)
 
 
 def in_problems(layers: MapLayers, ask) -> dict:

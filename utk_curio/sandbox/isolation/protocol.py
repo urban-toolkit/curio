@@ -428,7 +428,13 @@ def parse_read_result(raw):
         if len({entry["name"] for entry in checked}) != len(checked):
             raise ProtocolError("a read names one of its files twice")
         return {"ok": True, "json": payload.get("json"), "files": checked}
+    return _refusal(payload)
 
+
+def _refusal(payload):
+    """The refusal *payload*, the manifest of a read's child or of a tool's
+    call, holds, checked: ``{"ok": False, "refused": {"status", "code",
+    "message", "meta"}}``."""
     refused = payload.get("refused")
     if not isinstance(refused, dict):
         raise ProtocolError("a read that failed must say why")
@@ -445,6 +451,59 @@ def parse_read_result(raw):
         "status": status, "code": _read_word(refused.get("code"), "code"),
         "message": message[:MAX_STDERR_CHARS], "meta": meta,
     }}
+
+
+#: What the answer of a tool on lines says it read (``util/tool_calls.py``):
+#: the texts of it, each of so many characters at most, and the counts.
+_READ_TEXTS = ("layer", "workspace", "key")
+_READ_COUNTS = ("edits", "editsUnmatched", "sharedIds")
+MAX_LAYER_WORD_CHARS = 1_000
+
+
+def parse_tool_result(raw, call):
+    """Parse and check what the process of the call *call* of a package's tool
+    wrote (``util/tool_calls.py``), the sandbox's own included, for the
+    package's code ran in it: ``{"ok": true, "answer": <a read's answer>,
+    "read": <the layer it was of>}``, or a refusal as a read's.
+
+    The answer is what ``util/tool_answers.py`` takes of a tool, else the call
+    is refused ``tool-answer`` in words that say what of it is none; one of
+    more than ``tool_answers.MAX_BYTES``, ``tool-too-much``."""
+    from utk_curio.sandbox.util import tool_answers
+
+    if len(raw) > tool_answers.MAX_BYTES:
+        return _tool_refused("tool-too-much", f"it answered more than {tool_answers.MAX_BYTES >> 20} MB",
+                             megabytes=tool_answers.MAX_BYTES >> 20)
+    try:
+        payload = _manifest_object(raw)
+        if payload.get("ok") is not True:
+            return _refusal(payload)
+        return {"ok": True, "answer": tool_answers.checked(payload.get("answer"), call),
+                "read": _what_was_read(payload.get("read"), call)}
+    # A BadAnswer and a ProtocolError among them.
+    except (ValueError, RecursionError) as bad:
+        why = tool_answers.cut(str(bad), tool_answers.MOST_WHY) or type(bad).__name__
+        return _tool_refused("tool-answer", why, why=why)
+
+
+def _tool_refused(code, words, **meta):
+    return {"ok": False, "refused": {"status": 422, "code": code, "message": words, "meta": meta}}
+
+
+def _what_was_read(read, call):
+    """What the answer of the call *call* says it read, a text or a count each,
+    nothing for a tool on an output."""
+    if call.get("takes") != "lines":
+        return {}
+    if not isinstance(read, dict) or set(read) - {*_READ_TEXTS, *_READ_COUNTS}:
+        raise ProtocolError("it does not say which layer it was of")
+    texts = [read.get(name) for name in _READ_TEXTS if name in read or name != "workspace"]
+    if not all(isinstance(text, str) and 0 < len(text) <= MAX_LAYER_WORD_CHARS for text in texts):
+        raise ProtocolError("it does not name the layer it was of")
+    if not all(isinstance(read.get(name), int) and not isinstance(read[name], bool) and read[name] >= 0
+               for name in _READ_COUNTS):
+        raise ProtocolError("it does not count the edits it read")
+    return read
 
 
 def _resolve_files(descriptor, scratch_dir):
@@ -583,6 +642,30 @@ def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, lim
         },
         "scratch_dir": str(scratch_dir),
         "work_dir": str(work_dir) if work_dir else None,
+        "limits": dict(limits or {}),
+        "wall_timeout": wall_timeout,
+    }
+
+
+def build_tool_request(*, call, input_spec, data_type, scratch_dir, input_slots=None, package_modules=None,
+                       accounts=None, work_dir=None, overlay_dir=None, limits=None, wall_timeout=None):
+    """Assemble the request of a call of a package's tool, which the zygote
+    takes as it takes a node run's, and which the sandbox's own process takes
+    with isolation off. ``child.main`` finds ``tool`` and makes the call in
+    place of a node's run (``util/tool_calls.py``): *call*, the function and
+    what the backend says of the call; the node's input it is of, as a run's
+    (*input_spec*, *data_type*, *input_slots*, *accounts*); and the package's
+    modules, as staged in *scratch_dir* (*package_modules*)."""
+    return {
+        "tool": dict(call),
+        "input": input_spec,
+        "data_type": data_type,
+        "input_slots": list(input_slots) if input_slots else None,
+        "package_modules": dict(package_modules) if package_modules else None,
+        "accounts": list(accounts or []),
+        "scratch_dir": str(scratch_dir),
+        "work_dir": str(work_dir) if work_dir else None,
+        "overlay_dir": _overlay_on_the_wire(overlay_dir),
         "limits": dict(limits or {}),
         "wall_timeout": wall_timeout,
     }

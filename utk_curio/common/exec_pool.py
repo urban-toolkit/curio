@@ -8,8 +8,10 @@ keep a dashboard viewer's runs to part of that pool (``runs/viewer.py``). The
 sandbox's Node slots are :func:`js_parallelism` (``app/worker.py``), its read
 slots :func:`read_parallelism` (``sandbox/reads``), the places beside them that
 large rasters are made ready for map tiles in :func:`map_tile_builds`
-(``runner.MapTilePlaces``), and the thread budget an account's processes share
-counts the four (``runner.IsolationConfig.from_environment``).
+(``runner.MapTilePlaces``), those the tools of node packages run in
+:func:`tool_places` (``runner.execute_tool``), and the thread budget an
+account's processes share counts the five
+(``runner.IsolationConfig.from_environment``).
 """
 
 from __future__ import annotations
@@ -112,3 +114,13 @@ def map_tile_builds(read_slots: int) -> tuple:
     slots or more, and one that dashboards' visitors and hosted guests
     share."""
     return (2 if read_slots >= 8 else 1), 1
+
+
+def tool_places(read_slots: int) -> tuple:
+    """``(accounts', hosted guests')``: how many calls of the tools node
+    packages define a sandbox of *read_slots* read slots runs at once, each in
+    a process of its own beside those slots and the node runs': two for
+    accounts, so that one long call holds up no other account's, and one that
+    hosted guests share, and twice as many of each with eight slots or
+    more."""
+    return (4, 2) if read_slots >= 8 else (2, 1)

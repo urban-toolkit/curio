@@ -22,8 +22,9 @@ import contextlib
 import math
 import os
 import threading
+from typing import NamedTuple, Optional
 
-from utk_curio.common.exec_pool import js_parallelism, map_tile_builds, read_parallelism, usable_cpus
+from utk_curio.common.exec_pool import js_parallelism, map_tile_builds, read_parallelism, tool_places, usable_cpus
 from utk_curio.sandbox import metrics, run_place
 from utk_curio.sandbox.isolation import lifecycle, protocol, supervisor
 from utk_curio.sandbox.isolation.map_tile_places import MapTilePlaces
@@ -184,6 +185,87 @@ def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths
     return dict(protocol.INPUT_NONE)
 
 
+class NotReady(RuntimeError):
+    """What a process that runs node code for an account gets there could not
+    be made ready, so it does not start: why, in a sentence."""
+
+
+class _Ready(NamedTuple):
+    """What a process that runs node code for an account gets
+    (:func:`_ready_for`): the *identity* it switches to and the *uid* its files
+    have, both None where it runs as the sandbox does, the *work_dir* it runs
+    in, the *overlay_dir* of the node libraries it reads, a list of them for
+    those of several accounts, and its own *scratch_dir*, which its caller
+    removes."""
+
+    identity: Optional[dict]
+    uid: Optional[int]
+    work_dir: Optional[str]
+    overlay_dir: object
+    scratch_dir: str
+
+
+def _ready_for(config, user_key, library_keys, launch_dir, *, visitor=False, files_of=(), what="This node") -> _Ready:
+    """What *what*, a node run or a call of a package's tool, gets for the
+    account *user_key*, a hosted guest's when *visitor* marks it so: the
+    account's own work folder, *launch_dir* with no account, and node
+    libraries, then those of *library_keys*. Where each account runs as a
+    system account of its own, it runs as this one's, with the groups of
+    *library_keys* and of *files_of*, whose files it opens too. Raises
+    :class:`NotReady`, with nothing left behind."""
+    from utk_curio.sandbox.isolation import accounts
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        identity = run_identity(config, user_key, [*(library_keys or ()), *files_of], visitor=visitor)
+    except accounts.NotAnAccount:
+        raise NotReady(NO_ACCOUNT_WORDS) from None
+    visitors = accounts.hosted_guests_run(visitor, user_key)
+    run_uid = identity["uid"] if identity is not None else config.exec_uid
+
+    work_dir = launch_dir
+    overlay_dir = None
+    account_dir = supervisor.user_work_dir(str(_shared_data_dir()), user_key) if user_key else None
+    if account_dir and identity is not None:
+        try:
+            work_dir = (
+                supervisor.prepare_visitors_work_dir(str(_shared_data_dir()), identity["uid"]) if visitors
+                else supervisor.prepare_account_work_dir(account_dir, identity["uid"])
+            )
+        except OSError as exc:
+            if exc.errno in CANNOT_OPEN_NOW:
+                raise NotReady(f"{what} did not run: its account's folder cannot be prepared now ({exc}).") from exc
+            raise NotReady(f"{what} did not run: its account's folder is not ready for it ({exc}).") from exc
+    elif account_dir:
+        work_dir = supervisor.prepare_user_work_dir(account_dir, exec_uid=config.exec_uid)
+    if user_key:
+        # #332: the libraries this user installed. Prepared rather than merely
+        # located, so a user who has installed nothing still gets an empty
+        # directory instead of the child skipping a path that does not exist.
+        overlay_dir = supervisor.prepare_user_overlay_dir(
+            supervisor.user_overlay_dir(str(_shared_data_dir()), user_key),
+            exec_uid=config.exec_uid,
+        )
+        # An editor's run of the owner's dataflow: her libraries too, after
+        # the editor's own. Located, not prepared: an owner who installed
+        # nothing adds no folder, and none of hers is written here.
+        others = [
+            supervisor.user_overlay_dir(str(_shared_data_dir()), key)
+            for key in supervisor.library_keys(library_keys, user_key)
+        ]
+        if others:
+            overlay_dir = [overlay_dir, *others]
+
+    try:
+        scratch_dir = supervisor.make_scratch_dir(
+            str(_shared_data_dir()), exec_uid=run_uid,
+            exec_gid=identity["gid"] if identity is not None else None,
+        )
+    except OSError as exc:
+        raise NotReady(f"Could not create a scratch directory for {what[0].lower()}{what[1:]}: {exc}") from exc
+    return _Ready(identity, run_uid, work_dir, overlay_dir, scratch_dir)
+
+
 def execute_isolated(
     code,
     file_path,
@@ -274,59 +356,15 @@ def execute_isolated(
     instead (:func:`visitors_identity`), and works in their folder
     (``supervisor.prepare_visitors_work_dir``).
     """
-    from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.util import output_files, own_files, staging
     from utk_curio.sandbox.util.codec import TableNotWritten
-    from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
+    from utk_curio.sandbox.util.parsers import _make_id
 
     try:
-        identity = run_identity(config, user_key, library_keys, visitor=visitor)
-    except accounts.NotAnAccount:
-        return _failure(NO_ACCOUNT_WORDS)
-    visitors = accounts.hosted_guests_run(visitor, user_key)
-    run_uid = identity["uid"] if identity is not None else config.exec_uid
-
-    work_dir = launch_dir
-    overlay_dir = None
-    account_dir = supervisor.user_work_dir(str(_shared_data_dir()), user_key) if user_key else None
-    if account_dir and identity is not None:
-        try:
-            work_dir = (
-                supervisor.prepare_visitors_work_dir(str(_shared_data_dir()), identity["uid"]) if visitors
-                else supervisor.prepare_account_work_dir(account_dir, identity["uid"])
-            )
-        except OSError as exc:
-            if exc.errno in CANNOT_OPEN_NOW:
-                return _failure(f"This node did not run: its account's folder cannot be prepared now ({exc}).")
-            return _failure(f"This node did not run: its account's folder is not ready for it ({exc}).")
-    elif account_dir:
-        work_dir = supervisor.prepare_user_work_dir(account_dir, exec_uid=config.exec_uid)
-    if user_key:
-        # #332: the libraries this user installed. Prepared rather than merely
-        # located, so a user who has installed nothing still gets an empty
-        # directory instead of the child skipping a path that does not exist.
-        overlay_dir = supervisor.prepare_user_overlay_dir(
-            supervisor.user_overlay_dir(str(_shared_data_dir()), user_key),
-            exec_uid=config.exec_uid,
-        )
-        # An editor's run of the owner's dataflow: her libraries too, after
-        # the editor's own. Located, not prepared: an owner who installed
-        # nothing adds no folder, and none of hers is written here.
-        others = [
-            supervisor.user_overlay_dir(str(_shared_data_dir()), key)
-            for key in supervisor.library_keys(library_keys, user_key)
-        ]
-        if others:
-            overlay_dir = [overlay_dir, *others]
-
-    scratch_dir = None
-    try:
-        scratch_dir = supervisor.make_scratch_dir(
-            str(_shared_data_dir()), exec_uid=run_uid,
-            exec_gid=identity["gid"] if identity is not None else None,
-        )
-    except OSError as exc:
-        return _failure(f"Could not create a scratch directory for this node: {exc}")
+        ready = _ready_for(config, user_key, library_keys, launch_dir, visitor=visitor)
+    except NotReady as why:
+        return _failure(str(why))
+    identity, run_uid, work_dir, overlay_dir, scratch_dir = ready
 
     try:
         try:
@@ -611,6 +649,100 @@ def execute_read(request, *, config, descriptors=()):
     return ReadDeath.of(sentence, reason)
 
 
+#: What a call of a package's tool whose child died is recorded as, by the
+#: branch a node run's death takes (``supervisor.NODE_DEATH_WORDS``), and the
+#: code its refusal has, by which the backend says it to the agent.
+TOOL_DEATH_WORDS = {
+    "timeout": "This tool was stopped after {wall_timeout} s.",
+    "budget": "This tool used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
+    "oom": (
+        "This tool was stopped by the operating system. The usual cause is going "
+        "over its memory budget of {memory_mb} MB."
+    ),
+    "cpu": "This tool used up its CPU allowance of {cpu_seconds} s.",
+    "signal": "This tool ended with signal {signal_number}.",
+    "refused": (
+        "The sandbox could not confine this tool, so it did not run it. Check the sandbox "
+        "log for the failing step."
+    ),
+    "exit": "This tool ended with status {exit_code} without a result.",
+    "unknown": "This tool ended without a result.",
+}
+_TOOL_DEATH_CODES = {"timeout": "tool-time", "oom": "tool-memory", "refused": "runner-unavailable"}
+
+
+def tool_request(call, file_path, data_type, folder, *, input_slots=None, session_id=None, saved_paths=None,
+                 package_modules=None, accounts=None, **of_the_child):
+    """The request of the call *call* of a package's tool
+    (``protocol.build_tool_request``), whose input, a node's as ``/exec``
+    names it, and the package's modules are staged in *folder*. A stored
+    output that is not there refuses it 404 ``not-found``."""
+    from utk_curio.sandbox.util import staging
+
+    try:
+        input_spec = _build_input_spec(file_path, data_type, folder, session_id, saved_paths)
+    except (KeyError, NotALiteral) as missing:
+        raise ReadRefused(404, "not-found", f"This tool's input could not be loaded: {missing}") from None
+    return protocol.build_tool_request(
+        call=call, input_spec=input_spec, data_type=data_type, scratch_dir=folder, input_slots=input_slots,
+        package_modules=staging.stage_package_modules(package_modules, folder), accounts=accounts, **of_the_child,
+    )
+
+
+def execute_tool(call, file_path, data_type, launch_dir=None, *, config, user_key=None, library_keys=None,
+                 files_of=(), visitor=False, **staged):
+    """Make the call *call* of a package's tool (``util/tool_calls.py``) in a
+    child of its own, forked by the zygote and confined as a node run of the
+    account *user_key* is (:func:`_ready_for`), with a read's memory budget and
+    a node run's time, once one of the tools' places is free
+    (``IsolationConfig.tool_place``). *files_of* are the accounts whose runs
+    made what it reads, whose files it opens; *staged* is what
+    :func:`tool_request` takes. Returns the answer its process wrote, checked
+    (``protocol.parse_tool_result``), and raises ``reads.ReadRefused`` for a
+    call that has none."""
+    from utk_curio.sandbox.isolation import accounts
+    from utk_curio.sandbox.reads import read_tool_result
+    from utk_curio.sandbox.util import own_files
+
+    try:
+        ready = _ready_for(
+            config, user_key, library_keys, launch_dir, visitor=visitor, files_of=files_of, what="This tool")
+    except NotReady as why:
+        raise ReadRefused(503, "runner-unavailable", str(why)) from None
+    limits = read_limits(config)
+    try:
+        request = tool_request(
+            call, file_path, data_type, ready.scratch_dir,
+            accounts=own_files.accounts_of(user_key, [*(library_keys or ()), *files_of]),
+            work_dir=ready.work_dir, overlay_dir=ready.overlay_dir, limits=limits, wall_timeout=config.wall_timeout,
+            **staged,
+        )
+        if ready.identity is not None:
+            request["identity"] = ready.identity
+        client = supervisor.ZygoteClient(config.socket_path)
+        try:
+            with config.tool_place(accounts.hosted_guests_run(visitor, user_key)):
+                run_place.took_place()
+                exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
+        except IsolatedExecutionError as exc:
+            raise ReadRefused(503, "runner-unavailable", f"This tool could not run in a process of its own: {exc}") from exc
+        if timed_out or exit_code not in (0, None) or signal_number is not None:
+            memory = getattr(client, "memory", None)
+            reason = supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory)
+            sentence = supervisor.describe_death(
+                exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=limits,
+                memory=memory, words=TOOL_DEATH_WORDS,
+            )
+            metrics.record_child_death(reason, detail=sentence, context={"tool": f"{call['module']}:{call['function']}"})
+            raise ReadRefused(
+                503 if reason == "refused" else 422, _TOOL_DEATH_CODES.get(reason, "tool-ended"), sentence,
+                {"seconds": config.wall_timeout, "megabytes": limits["memory_mb"]},
+            )
+        return read_tool_result(ready.scratch_dir, call)
+    finally:
+        supervisor.cleanup_scratch(ready.scratch_dir)
+
+
 def _default_parallelism() -> int:
     """How many isolated nodes may run at once when nobody says otherwise:
     ``common/exec_pool.py``, which the backend reads too."""
@@ -647,6 +779,9 @@ class IsolationConfig:
         # The blocks of map tiles take their slots from that same share, and
         # the rasters made ready for them have places of their own.
         self.map_tiles = MapTilePlaces(self.read_parallelism, slots=(self._add_semaphore, self._read_semaphore))
+        # So do the calls of packages' tools: those for accounts, and those
+        # for hosted guests, who are many and share one account.
+        self._tool_semaphores = [threading.BoundedSemaphore(places) for places in tool_places(self.read_parallelism)]
 
     def slot(self):
         """Context manager bounding how many children run at once."""
@@ -663,6 +798,13 @@ class IsolationConfig:
         before its read slot (:func:`execute_read`), so a read waiting for
         it holds no read slot."""
         return _Slot(self._add_semaphore) if kind in ADD_READS else contextlib.nullcontext()
+
+    def tool_place(self, visitors: bool):
+        """Context manager bounding how many calls of packages' tools run at
+        once: for hosted guests, *visitors*, or for accounts
+        (``exec_pool.tool_places``). A call waits for no node run and no read,
+        and none of them for it."""
+        return _Slot(self._tool_semaphores[1 if visitors else 0])
 
     @classmethod
     def from_environment(cls, env=None):
@@ -694,14 +836,15 @@ class IsolationConfig:
         # A JavaScript node's Node runs as its account's system account under
         # the same limit (worker's _node_command), so its threads count against
         # that account's budget: each Node slot adds the allowance a child has.
-        # So does each read slot, whose child runs as an account too, and each
-        # place a raster is made ready for map tiles in. The
+        # So does each read slot, whose child runs as an account too, each
+        # place a raster is made ready for map tiles in, and each place of a
+        # package's tool. The
         # zygote's runs of every account together are held to the same number
         # by their cgroups, where the server can make them (node_cgroups.Places).
         limits["nproc"] = _int(
             "CURIO_EXEC_NPROC",
             supervisor.DEFAULT_LIMITS["nproc"] * (
-                parallelism + js_parallelism(env) + reads + sum(map_tile_builds(reads))
+                parallelism + js_parallelism(env) + reads + sum(map_tile_builds(reads)) + sum(tool_places(reads))
             ),
         )
         wall_timeout = _int(

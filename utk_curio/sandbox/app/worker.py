@@ -843,6 +843,43 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         }
 
 
+def execute_tool(call, file_path, data_type, launch_dir=None, **staged):
+    """Make the call *call* of a package's tool (``util/tool_calls.py``) in
+    this process, as a node's code runs here: one at a time, in *launch_dir*,
+    its input and its package's modules staged in a folder of its own
+    (``runner.tool_request``, whose arguments *staged* holds), and what its
+    code does to the environment and the warnings put back. Returns what
+    ``runner.execute_tool`` does, checked by the same rules."""
+    import json
+    import warnings
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.isolation import runner, supervisor
+    from utk_curio.sandbox.util import tool_calls
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    with _exec_lock.hold("tool_in_process"):
+        # The call has its place: its reply goes quiet until it ends (#889).
+        run_place.took_place()
+        try:
+            folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
+        except OSError as exc:
+            raise reads.ReadRefused(503, "runner-unavailable", f"Could not make a folder for this tool: {exc}") from exc
+        original_dir, original_environment = os.getcwd(), dict(os.environ)
+        try:
+            if launch_dir:
+                os.chdir(launch_dir)
+            request = runner.tool_request(call, file_path, data_type, folder, **staged)
+            with warnings.catch_warnings(), duckdb_spilling_in(_node_duckdb_base()):
+                written = tool_calls.made(request, folder)
+            raw = json.dumps(written, ensure_ascii=False, allow_nan=False)
+        finally:
+            _put_back_the_environment(original_environment)
+            os.chdir(original_dir)
+            supervisor.cleanup_scratch(folder)
+    return reads.tool_result(raw.encode("utf-8", "replace"), call)
+
+
 # ── Node-internal stream crash ───────────────────────────────────────────────
 
 # Node's bundled HTTP client asserts on its own state rather than raising:

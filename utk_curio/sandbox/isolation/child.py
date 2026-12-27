@@ -648,6 +648,21 @@ def rebuild_input(spec, scratch_dir, accounts=()):
     raise ValueError(f"unknown input spec kind: {kind!r}")
 
 
+def node_inputs(spec, scratch_dir, data_type, slots, accounts=()) -> dict:
+    """A Python node's inputs by their names, ``{"input_k": value}`` for each
+    of its wired circles *slots* (``input_names.split_inputs``), rebuilt from
+    *spec*, the input its parent staged, of *data_type*
+    (:func:`rebuild_input`). A raster an Autark node handed on arrives as a
+    rasterio dataset, written into the scratch directory, where a raster a
+    node returns is collected from too. What the function of a package's tool
+    is handed of a node's output comes the same way (``util/tool_calls.py``)."""
+    from utk_curio.sandbox.util.rasters import rasters_for_python
+
+    value = rebuild_input(spec or {"kind": "none"}, scratch_dir, accounts)
+    value = rasters_for_python(value, scratch_dir, several=data_type == "outputs")
+    return input_names.split_inputs(value, slots, data_type or "")
+
+
 # ---------------------------------------------------------------------------
 # Serializing the node's output
 # ---------------------------------------------------------------------------
@@ -1102,20 +1117,12 @@ def run_node(request, namespace_factory):
             # not hold reads the file Curio ships, as in-process.
             exec(compile_user_code(code, os.getcwd()), namespace)
 
-            argument = rebuild_input(request.get("input") or {"kind": "none"}, scratch_dir, accounts)
-            # A raster an Autark node handed on arrives as a rasterio dataset,
-            # written into the scratch directory, where a raster it returns
-            # is collected from too.
-            from utk_curio.sandbox.util.rasters import rasters_for_python
-
-            argument = rasters_for_python(argument, scratch_dir, several=request.get("data_type") == "outputs")
-
             # Each wired circle k is the code's input_k, as in process, and
             # code that reads an input none arrived on is told which circle,
             # by the same AST walk (#273).
-            inputs = input_names.split_inputs(
-                argument, input_names.parse_slots(request.get("input_slots")),
-                request.get("data_type") or "",
+            inputs = node_inputs(
+                request.get("input"), scratch_dir, request.get("data_type"),
+                input_names.parse_slots(request.get("input_slots")), accounts,
             )
             missing = input_names.missing_input(code, inputs)
             if missing:
@@ -1282,6 +1289,8 @@ def main(request, namespace_factory, *, uid=None, gid=None, require_seccomp=Fals
         read = request.get("read")
         if isinstance(read, dict):
             manifest = run_read(read, scratch_dir)
+        elif isinstance(request.get("tool"), dict):
+            manifest = run_tool(request, scratch_dir)
         else:
             manifest = run_node(request, namespace_factory)
         try:
@@ -1330,3 +1339,15 @@ def run_read(read, scratch_dir):
 
     os.environ["GDAL_CACHEMAX"] = str(reads.GDAL_CACHE_MB)
     return reads.run_in_a_child(read, scratch_dir)
+
+
+def run_tool(request, scratch_dir):
+    """What the child of a call of a package's tool does in place of a node's
+    run, once confined: the call (``util/tool_calls.py``), which runs the
+    package's code, with GDAL's block cache held as a read's is, whose memory
+    budget it has."""
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util import tool_calls
+
+    os.environ["GDAL_CACHEMAX"] = str(reads.GDAL_CACHE_MB)
+    return tool_calls.made(request, scratch_dir)
