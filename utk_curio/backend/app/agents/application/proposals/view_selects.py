@@ -261,12 +261,11 @@ def _problems(raw) -> _Way:
 
 
 def _rows_of_a_tool(raw: dict, loop_ctx: dict) -> _Way:
-    """The rows of a package's tool the ``problems`` *raw* name: a tool that
-    the run holds and that lists rows of the lines a map draws, ``kinds`` of
-    its rows, the ``key`` that names each line and the tool's own parameters,
-    checked as a call of it is."""
-    held = {tool_id: contract for tool_id, contract in agents_run_tools.of_run(loop_ctx).items()
-            if tool_id in loop_ctx["granted"] and agents_run_tools.lists_rows_of_lines(contract)}
+    """The rows of a package's tool the ``problems`` *raw* name: one of the
+    tools the run's ``view.select`` says it takes (``run_tools.for_chat``),
+    ``kinds`` of its rows, the ``key`` that names each line and the tool's own
+    parameters, checked as a call of it is."""
+    held = {contract.id: contract for contract in getattr(agents_run_tools.of_run(loop_ctx)[TOOL], "listing", ())}
     contract = held.get(raw["tool"]) if isinstance(raw["tool"], str) else None
     if contract is None and held:
         raise _Refused(agent_text.message("view-select.which-tool", tools=", ".join(held)), params=True)

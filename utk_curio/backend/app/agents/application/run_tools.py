@@ -102,13 +102,13 @@ def for_chat(user_key: str, project_id: str, manifest, spec, *, asker=None) -> t
     granted += [tool_id for effect in effects for tool_id, contract in used.items()
                 if contract.effect == effect and tool_id not in granted]
     held = {**used, **own}
-    listing = [held[tool_id] for tool_id in granted if lists_rows_of_lines(held[tool_id])]
+    listing = [held[tool_id] for tool_id in granted if _lists_rows_of_lines(held[tool_id])]
     if listing:
         held[SELECT] = tools.selecting_the_rows_of(held[SELECT], listing)
     return held, granted
 
 
-def lists_rows_of_lines(contract: tools.ToolContract) -> bool:
+def _lists_rows_of_lines(contract: tools.ToolContract) -> bool:
     """Whether *contract* is that of a package's tool that lists rows of the
     lines a map draws, which ``view.select`` selects (``problems.tool``)."""
     return isinstance(contract, tools.PackageTool) and contract.tool.takes == "lines" and contract.tool.rows is not None

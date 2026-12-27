@@ -6,7 +6,7 @@ holds it (``run_tools``).
 
 A call goes three ways, one after the other:
 
-1. Its parameters are checked by the package's manifest (:func:`_asked`).
+1. Its parameters are checked by the package's manifest (:func:`asked_of`).
 2. The tool's function runs in the sandbox (``sandbox/util/tool_calls.py``) as
    the account the turn asks for, on what everyone in the dataflow may see
    (``node_outputs.for_everyone``): a layer of lines a map draws, with the
