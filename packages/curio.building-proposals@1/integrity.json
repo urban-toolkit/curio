@@ -6,7 +6,7 @@
     "skills/building-proposals/evals/evals.json": "5c37a394d24b2b1cdaa07cb82232c260f6e322bb2790fd4e0a9033a5f0e905ff",
     "skills/building-proposals/evals/files/new-tower.json": "8734722c08444b518c5870c75d6ff384313cf9b12645efc0e7cbe7caee4514e9",
     "skills/building-proposals/evals/truth.json": "8228fb50d7b7739bd0f87e8f41fc667f25722add2e7a351a4ed0cb42763b245a",
-    "sources/building_proposals.py": "ff3fe63b31021ec3923152fe9fea5b4cb45cf889f06f7911678c651a589ddd3c",
+    "sources/building_proposals.py": "bac89a4ec3cc170b0502beb3300b3f909cbc0ebb8006aa446350ee3a37bc2d5a",
     "sources/stack-blocks.py": "557dddc0a2b29a1469e1bf73c9c43aa7b2c6fbe4c2728c3cec88bea176fbd87d"
   }
 }

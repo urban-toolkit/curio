@@ -308,13 +308,12 @@ def _own_box(outline):
     """The corners of the smallest box around *outline*, turned as it is. The
     side from the first to the second is its width: the one nearest to the x
     axis, and in a box turned by 45 degrees the one that rises to the right."""
-    corners = shapely.get_coordinates(outline.convex_hull)
-    middle = corners.mean(axis=0)
-    corners = corners - middle
-    # A side of the smallest box runs along a side of the hull: the first that gives it.
-    turns = np.arctan2(*np.diff(corners, axis=0).T[::-1])
-    spreads = [np.ptp(corners @ _axes(turn), axis=0).prod() for turn in turns]
-    turn = turns[np.argmax(spreads <= np.min(spreads) * (1 + 1e-9))]
+    # Around its middle: far from the origin, Shapely's box is a little too large.
+    middle = shapely.get_coordinates(outline.centroid)[0]
+    with np.errstate(divide="ignore", invalid="ignore"):  # what Shapely says of a box along the axes
+        box = shapely.oriented_envelope(shapely.transform(outline, lambda corners: corners - middle))
+    corners = shapely.get_coordinates(box)[:4]
+    turn = np.arctan2(*(corners[1] - corners[0])[::-1])
     turn -= np.round(turn / (np.pi / 2)) * np.pi / 2
     axes = _axes(turn + np.pi / 2 if turn < 1e-6 - np.pi / 4 else turn)
     (left, bottom), (right, top) = (edge(corners @ axes, axis=0) for edge in (np.min, np.max))
