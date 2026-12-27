@@ -73,7 +73,7 @@ MAP_SPEC = json.dumps({"map": {"layerRefs": [
     {"dataRef": f"[!! input_0:{LAYER} !!]", "title": "Sidewalks", "isPick": True, "selectFields": [KEY]},
 ]}}, indent=2)
 
-ASKED, SAID = "Which sidewalks are short?", "Three of the seven sidewalks are short, and I selected the two that are whole."
+ASKED, SAID = "Which sidewalks are short?", "Three of the seven sidewalks are short, and I selected the two longer than 4.5 m."
 
 
 def _spec() -> dict:
@@ -104,11 +104,18 @@ def _call(tool: str, params: dict) -> str:
     return "```curio.v1\n" + json.dumps({"toolRequest": {"tool": tool, "params": params}}) + "\n```"
 
 
-def _answers(prompts: list, tool: str) -> list[str]:
-    """What the calls of *tool* answered, each as a request of the model holds it."""
-    frame = f"[tool result] {tool}: ok\n"
-    return [str(message["content"])[len(frame):] for messages in prompts[-1:] for message in messages
-            if str(message.get("content")).startswith(frame)]
+def _last_request(backend: str, dataflow: str) -> list[tuple[str, str]]:
+    """The messages the model read last in the turn, each its role and its
+    text: the most of any request, since the chat's title is asked for alone."""
+    messages = max(captured_agent_prompts(backend, dataflow=dataflow), key=len)
+    return [(message["role"], str(message.get("content"))) for message in messages]
+
+
+def _answer(request: list[tuple[str, str]], tool: str, status: str = "ok") -> str:
+    """What the one call of *tool* that ended *status* answered, as *request* holds it."""
+    frame = f"[tool result] {tool}: {status}\n"
+    [answer] = [text[len(frame):] for _role, text in request if text.startswith(frame)]
+    return answer
 
 
 @pytest.fixture()
@@ -161,24 +168,21 @@ def test_an_agent_calls_a_packages_tools_and_the_chat_shows_what_they_found(data
     expect(change.get_by_text(re.compile(rf"^Selected {len(PICKED)} segments in "))).to_be_visible(timeout=60000)
 
     # What the model read: the loader's rows, and the layer's with the drawn line.
-    prompts = captured_agent_prompts(current_server, dataflow=dataflow)
-    [counted], [listed], [selected] = (
-        _answers(prompts, tool) for tool in (line_tools.COUNT, line_tools.SHORT_LINES, "view.select"))
-    assert json.loads(counted) == {
+    request = _last_request(current_server, dataflow)
+    assert json.loads(_answer(request, line_tools.COUNT)) == {
         "summary": f"{len(CORNERS)} rows. Read from the dataflow's last results.", "nodeId": WALKS, "source": "last"}
-    found = json.loads(listed)
+    found = json.loads(_answer(request, line_tools.SHORT_LINES))
     assert found["summary"] == ("3 of 7 lines are shorter than 45 metres. Read from the dataflow's last results, with the "
                                 "edits switched on in Map Editor (1).")
     assert {key: found[key] for key in ("nodeId", "layer", "key", "selects", "next")} == {
         "nodeId": MAP, "layer": LAYER, "key": KEY, "selects": KEY, "next": None}
     assert [(row["line"], row["kind"]) for row in found["found"]] == SHORT
+    selected = _answer(request, "view.select", "applied")
     assert ", ".join(json.dumps(line) for line in PICKED) in selected, selected
 
-    # The next message's request says what the call found, and names no line of it.
+    # The next message's request says what the call found, and holds none of its rows.
     script_agent_replies(current_server, "Any time.", dataflow=dataflow)
     _ask(page, "Thank you.", "Any time.")
-    said = [str(message["content"]) for message in captured_agent_prompts(current_server, dataflow=dataflow)[-1]
-            if message["role"] == "assistant"]
-    [kept] = [text for text in said if f"[This turn called {line_tools.SHORT_LINES} with " in text]
-    assert "It found 3 lines shorter than 45 metres, of 7." in kept
-    assert not any('"metres"' in text for text in said), said
+    [said] = [text for role, text in _last_request(current_server, dataflow) if role == "assistant"]
+    assert said.startswith(SAID) and f"[This turn called {line_tools.SHORT_LINES} with " in said, said
+    assert "It found 3 lines shorter than 45 metres, of 7." in said and '"metres"' not in said, said
