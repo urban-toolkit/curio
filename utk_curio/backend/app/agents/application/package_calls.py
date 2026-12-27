@@ -81,7 +81,7 @@ def asked_of(contract: tools.PackageTool, params: dict, curios: Optional[tuple] 
                                            unknown=", ".join(unknown)))
     if missing := [name for name in tool.required if name not in given]:
         problems.append(agent_text.message("package-tool.missing-params", tool=contract.id, missing=", ".join(missing)))
-    asked = {name: _whole_numbers(value, takes[name]) for name, value in given.items() if name in takes}
+    asked = {name: _whole_numbers(value) for name, value in given.items() if name in takes}
     for name, value in asked.items():
         if (schema := tool.problem_in(name, value)) is not None:
             problems.append(agent_text.message("package-tool.bad-param", tool=contract.id, name=name,
@@ -91,16 +91,15 @@ def asked_of(contract: tools.PackageTool, params: dict, curios: Optional[tuple] 
     return asked
 
 
-def _whole_numbers(value, schema: dict):
-    """*value* with each number that *schema* says is a whole one as one: a
-    model may write 3 as 3.0."""
-    kind = schema.get("type")
-    if kind == "integer" and isinstance(value, float) and value.is_integer():
+def _whole_numbers(value):
+    """*value* with each whole number in it as Python's: a model may write 3 as
+    3.0, which JSON takes for the same number."""
+    if isinstance(value, float) and value.is_integer() and abs(value) <= 2**53:
         return int(value)
-    if kind == "array" and isinstance(value, list):
-        return [_whole_numbers(one, schema["items"]) for one in value]
-    if kind == "object" and isinstance(value, dict):
-        return {name: _whole_numbers(held, schema["properties"].get(name, {})) for name, held in value.items()}
+    if isinstance(value, list):
+        return [_whole_numbers(one) for one in value]
+    if isinstance(value, dict):
+        return {name: _whole_numbers(held) for name, held in value.items()}
     return value
 
 

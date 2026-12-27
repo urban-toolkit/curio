@@ -225,6 +225,41 @@ def test_curio_adds_the_parameters_that_say_where_a_call_works_and_which_rows_it
     assert added({**CHANGE, "takes": "output", "saves": False}) == ("nodeId", "view")
 
 
+def test_the_parameters_curio_adds_have_schemas_of_their_own():
+    (read, change) = package_tools.parse_tools([READ, CHANGE])
+    text = {"type": "string", "minLength": 1}
+    assert read.curios == {
+        "nodeId": text, "view": text, "layer": text, "key": text,
+        "kind": {"type": "string", "enum": ["end", "crossing"]}, "from": {"type": "integer", "minimum": 1}}
+    assert read.offered_curios == {
+        **{name: {"type": "string"} for name in ("nodeId", "view", "layer", "key")},
+        "kind": {"type": "string", "enum": ["end", "crossing"]}, "from": {"type": "integer"}}
+    assert change.curios["save"] == change.offered_curios["save"] == {"type": "boolean"}
+    assert read.said_by_curio == (*package_tools.ANSWER_FIELDS, "problems")
+    assert change.said_by_curio == package_tools.ANSWER_FIELDS
+
+
+@pytest.mark.parametrize("name, fits, does_not", [
+    ("under", [0.5, 10, 3], [0.4, 10.5, "3", True, float("nan"), float("inf")]),
+    ("fixes", [[{"fix": "snap", "line": "a", "to": "b"}], [{"fix": "remove", "line": "a", "shorterThan": 9.5}]],
+     [[], {"fix": "remove", "line": "a"}, [{"fix": "snap", "line": "a"}], [{"fix": "remove", "line": "a", "to": "b"}],
+      [{"fix": "remove", "line": "a", "why": "short"}], [{"fix": "remove", "line": "a", "shorterThan": 0}]]),
+    ("kind", ["end"], ["part", "", 1]),
+    ("from", [1, 101], [0, 1.5, "1", True]),
+    ("layer", ["input_0"], ["", 0, ["input_0"]]),
+])
+def test_a_calls_parameters_are_checked_by_the_shapes_the_manifest_gives(name, fits, does_not):
+    """Its own and those Curio adds. An object holds what one of its shapes
+    names and nothing else, and what does not fit is answered with the schema
+    as the manifest writes it."""
+    (tool,) = package_tools.parse_tools([{**READ, "parameters": {**READ["parameters"], "fixes": FIXES}}])
+    schema = {**tool.curios, **tool.parameters}[name]
+
+    assert [tool.problem_in(name, value) for value in fits] == [None] * len(fits)
+    assert [tool.problem_in(name, value) for value in does_not] == [schema] * len(does_not)
+    assert tool.parameters == {**READ["parameters"], "fixes": FIXES}, "a check changes no schema"
+
+
 def test_the_shapes_of_a_oneof_are_offered_as_one_object():
     (tool,) = package_tools.parse_tools([{**READ, "parameters": {"fixes": FIXES}}])
     assert tool.offered == {"fixes": {"type": "array", "items": {

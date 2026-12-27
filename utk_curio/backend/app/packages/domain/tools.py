@@ -155,10 +155,14 @@ class ToolManifest:
     def problem_in(self, name: str, value: object) -> dict | None:
         """The JSON Schema of the parameter *name* of a call of it, one it
         takes, when *value* does not fit it, else None. An object holds the
-        properties its schema names alone."""
+        properties its schema names alone, and a number is a finite one."""
         import jsonschema
 
         schema = {**self.curios, **self.parameters}[name]
+        try:
+            json.dumps(value, allow_nan=False)
+        except ValueError:
+            return schema
         return None if jsonschema.Draft202012Validator(_closed(schema)).is_valid(value) else schema
 
 
