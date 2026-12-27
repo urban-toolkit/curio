@@ -54,7 +54,7 @@
             {
               "name": "heights",
               "type": "number-list",
-              "label": "Block heights in m, from the ground up (a first 0 keeps the outline's own)",
+              "label": "Block heights, ground up (m)",
               "default": [
                 40
               ],
@@ -66,7 +66,7 @@
             {
               "name": "widths",
               "type": "number-list",
-              "label": "Block widths, none above the one before it",
+              "label": "Block widths",
               "default": [
                 100
               ],
@@ -78,7 +78,7 @@
             {
               "name": "depths",
               "type": "number-list",
-              "label": "Block depths, none above the one before it",
+              "label": "Block depths",
               "default": [
                 100
               ],
@@ -103,7 +103,7 @@
             {
               "name": "floor_height",
               "type": "number",
-              "label": "Height of a floor",
+              "label": "Floor height",
               "default": 3.4,
               "options": {
                 "min": 1,
@@ -114,7 +114,7 @@
             {
               "name": "floor_area",
               "type": "number",
-              "label": "Floor area wanted (0 leaves the heights as they are)",
+              "label": "Floor area wanted, 0 for any",
               "default": 0,
               "options": {
                 "min": 0,
@@ -124,7 +124,7 @@
             {
               "name": "mark_column",
               "type": "text",
-              "label": "Column that marks the outlines",
+              "label": "Mark column",
               "default": "design"
             },
             {

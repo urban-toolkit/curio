@@ -39,13 +39,13 @@ percent as deep.
 
 | Widget | Default | What it holds |
 |---|---|---|
-| Block heights (`heights`) | `[40]` | A height for each block, from 1 to 500 m, for one to six blocks. A first 0 keeps the outline's own height |
+| Block heights, ground up (`heights`) | `[40]` | A height for each block, from 1 to 500 m, for one to six blocks. A first 0 keeps the outline's own height |
 | Block widths (`widths`) | `[100]` | A width for each block, none above the one before it. A shorter list goes on with its last width, and an empty one leaves the blocks as wide as the outline |
 | Block depths (`depths`) | `[100]` | The same for the depths |
 | Widths and depths in (`sizes`) | `percent` | **percent**, from 10 to 100, of the outline's box along the layer's axes, the width from west to east. **meters**, 1 or more, along the outline's own sides, the width along the side nearest to west to east |
-| Height of a floor (`floor_height`) | 3.4 m | What the floor area is counted by. An Autark map counts a level at 3.4 m too |
-| Floor area wanted (`floor_area`) | 0 | Above 0, the heights you gave are stretched by one factor until each design holds that many square meters. A height kept from the outline stays |
-| Column that marks the outlines (`mark_column`) | `design` | Marks a row when it is true, a number but 0, or a text but 0, false, no or off |
+| Floor height (`floor_height`) | 3.4 m | What the floor area is counted by. An Autark map counts a level at 3.4 m too |
+| Floor area wanted (`floor_area`) | 0 | 0 leaves the heights as you gave them. Above 0, they are stretched by one factor until each design holds that many square meters. A height kept from the outline stays |
+| Mark column (`mark_column`) | `design` | Marks an outline's row when it is true, a number but 0, or a text but 0, false, no or off |
 | Building id column (`id_column`) | `building_id` | Rows that share an id are parts of one building |
 | Height column (`height_column`) | `height` | The top of a part above the ground, in meters |
 | Base column (`base_column`) | `min_height` | The bottom of a part above the ground, in meters. Missing is 0 |
@@ -59,6 +59,9 @@ A visitor of a dashboard can change the lists, the choice and the numbers.
 - A building of several parts is one outline: its marked parts that stand on
   the ground, joined. The blocks replace every marked part, those above the
   ground too.
+- In an OpenStreetMap layer, buildings that touch share one `building_id`, so
+  marking one marks them all. To build on it alone, pick it in the **Parts**
+  menu of the Map Editor's form and set its `design` there.
 - Several marked outlines each get the blocks. For two designs in one city,
   use two Stack Blocks nodes, one after the other, each with a mark column of
   its own.

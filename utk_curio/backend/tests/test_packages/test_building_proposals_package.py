@@ -233,6 +233,8 @@ def test_the_nodes_code_reads_each_widget_once_in_its_one_call(stack):
     assert {name for name, widget in widgets.items() if widget["type"] == "text"} == {
         "mark_column", "id_column", "height_column", "base_column",
     }
+    # A label is one line of small type over its control, cut where the panel ends.
+    assert max(len(widget["label"]) for widget in widgets.values()) <= 30
 
 
 # ---------------------------------------------------------------------------
@@ -827,6 +829,20 @@ def test_the_skills_examples_hold(package_modules):
     designs = _run(table, out)
     assert list(designs.columns) == ["building_id", "design_height", "design_floor_area"]
     assert designs["building_id"].tolist() == [2, 5] and designs["design_height"].tolist() == [75, 75]
+
+
+def test_one_house_of_a_row_that_shares_an_id_is_built_on_alone(stack):
+    """Buildings that touch share one ``building_id`` in an OpenStreetMap layer
+    from an Autark node. The skill's edit marks one of them by its ``osm_id``
+    too, in a layer with no column of marks yet, and its neighbor stays."""
+    from utk_curio.sandbox.util.feature_edits import edit_features
+
+    (edit,) = re.findall(r'`(\{"op": "set", "where": .*?\})`', (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+    row = _layer([_house(0, 0, 10, 12), _house(10, 0, 10, 12)], building_id=7, osm_id=[71, 72]).drop(columns="design")
+    out = stack(edit_features(row, [json.loads(edit)], key="building_id"), [15, 30], [100, 50], [100, 50])
+    assert out["building_id"].tolist() == [7, 7, 7] and out["osm_id"].tolist() == [71, 72, 72]
+    assert out["height"].tolist() == [20, 15, 45]
+    assert out.geometry.iloc[0].equals(row.geometry.iloc[0]) and out.geometry.iloc[1].equals(row.geometry.iloc[1])
 
 
 def test_the_skill_names_each_widget_and_column_as_they_are():

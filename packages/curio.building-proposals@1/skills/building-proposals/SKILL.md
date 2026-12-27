@@ -38,7 +38,7 @@ return curio_edit_features(input_0, [
 ```
 
 - An outline drawn over a building leaves it standing: remove what is in the way, as building 3 is here.
-- `set` by `building_id` marks every part of a building, so all of it is replaced. A part left without the mark stays as it is.
+- `set` by `building_id` marks every row with that id, and the blocks replace them all. In an OpenStreetMap layer from an Autark node, buildings that touch share one `building_id`, so that is a whole row of houses. To build on one of them, mark it by its `osm_id` too: `{"op": "set", "where": "building_id == 7 and osm_id == 72", "column": "design", "value": 1}`. A row left without the mark stays as it is.
 - Every marked outline gets the same blocks. For another design elsewhere in the city, wire a second Stack Blocks after the first, and mark its outlines in a column of their own, named in its `mark_column`.
 
 ### Its widgets
