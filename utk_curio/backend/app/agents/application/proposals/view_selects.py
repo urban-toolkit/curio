@@ -321,7 +321,7 @@ def _autark_view(workflow, node: dict, name: str, params: dict, one_tables: Opti
     a plot's ``selectFields``, or those of the map's layer, the only one
     ``layer`` may mean when several can be selected (``layers_meant``), each
     table as it is written, or with *one_tables* as a tab reads it."""
-    from utk_curio.sandbox.reads.networks import layers_meant
+    from utk_curio.sandbox.util.map_layers import layers_meant
 
     views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node["id"]))
     if views is None:

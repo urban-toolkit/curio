@@ -101,7 +101,7 @@ def _known(params: dict) -> None:
 def _is_id(value) -> bool:
     """Whether *value* can name a line, as a check gives it: a text or a
     number."""
-    from utk_curio.sandbox.reads.networks import MAX_ID_CHARS
+    from utk_curio.sandbox.util.map_layers import MAX_ID_CHARS
 
     if isinstance(value, str):
         return 0 < len(value) <= MAX_ID_CHARS
@@ -126,7 +126,8 @@ def _mending_asked(params: dict) -> tuple[dict, list]:
     problem, with the lines of each place it leaves, or ``fixes``; and the
     places it leaves as they are, each ``{"lines", "why"}``. Checked, a key
     given as nothing taken as left out."""
-    from utk_curio.sandbox.reads.networks import MAX_ID_CHARS, MOST_FIXES
+    from utk_curio.sandbox.reads.networks import MOST_FIXES
+    from utk_curio.sandbox.util.map_layers import MAX_ID_CHARS
     from utk_curio.sandbox.util.network_fix import REMOVE_MOST
 
     fixes, kinds = params.get("fixes"), params.get("kinds")

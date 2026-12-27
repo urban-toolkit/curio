@@ -547,7 +547,7 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
     :class:`Refused`."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
-    from utk_curio.sandbox.reads.networks import layers_meant
+    from utk_curio.sandbox.util.map_layers import layers_meant
 
     node_id = tools._resolve_node_id(loop_ctx.get("target"), params)
     if not node_id:
