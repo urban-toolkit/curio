@@ -3,10 +3,11 @@
 alice's dashboard pins Grid, a Python node whose code reads its own Period,
 and the chart Grid feeds. A try runs it with the values the agent picks as a
 viewer's run that keeps nothing (``runs/viewer.py``, ``Try``) and reads what
-the chart draws, as ``node.output.read`` describes an output. The sandbox is
-a fake: a node's run answers an artifact named after the node and its turn,
-and a read of an output's first rows answers a row naming the output and the
-session it was read under.
+the chart draws, as ``node.output.read`` describes an output, with up to 20 of
+its rows. The sandbox is a fake: a node's run answers an artifact named after
+the node and its turn, and a read of an output's first rows answers a row
+naming the output and the session it was read under, or those of the table a
+test gives.
 
 The app runs on a SQLite file, as on a server: two runs that end together,
 or a run's thread and the test's requests, use the database at once, which
@@ -86,12 +87,16 @@ class _Sandbox:
     """Runs a node as an artifact named after it and its turn, holding the
     nodes in *hold* until released; forgets the sessions it is asked to; and
     answers a read of an output's first rows with a row naming the output
-    and the session it was read under."""
+    and the session it was read under, or with as many as it asks for of
+    *table*, a table's columns, when a test gives one."""
 
     def __init__(self):
         self.lock = threading.Lock()
         self.runs, self.reads, self.forgotten = [], [], []
         self.made = {}
+        self.table = None
+        #: The type of what each node makes, as the sandbox names it.
+        self.kind = "dataframe"
         self.hold = set()
         self.gate = threading.Event()
 
@@ -104,7 +109,7 @@ class _Sandbox:
             self.runs.append((node, body))
             made = f"art-{node}-{len(self.runs)}"
             self.made[body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": self.kind}})
 
     def sessions(self, method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
@@ -118,9 +123,10 @@ class _Sandbox:
         params = dict(kwargs["params"])
         with self.lock:
             self.reads.append({**params, "account": kwargs.get("account")})
+        table = self.table or {"made": [params["fileName"]], "session": [params["sessionId"]]}
         return _Reply({
-            "dataType": "dataframe", "totalRows": 1,
-            "data": {"made": [params["fileName"]], "session": [params["sessionId"]]},
+            "dataType": "dataframe", "totalRows": max(map(len, table.values())),
+            "data": {name: values[:params["maxRows"]] for name, values in table.items()},
         })
 
     def session_of(self, node: str) -> str:
@@ -249,6 +255,45 @@ def test_each_tile_shows_what_the_run_made_of_the_values_it_tried(app, alices, s
     assert drawn["nodeId"] == "grid"
     assert _made(drawn) == ("art-grid-1", sandbox.session_of("grid"))
     assert tiles["chart"]["title"]
+
+
+@pytest.mark.parametrize("count, shows", [(5, 5), (21, 20)], ids=["5-rows", "21-rows"])
+def test_a_tile_shows_the_first_20_rows_it_draws_from(app, alices, sandbox, count, shows):
+    """As ``dataflow.try`` shows a node's: a chart of the top five needs all
+    five to be told."""
+    sandbox.table = {"zip": [60601 + n for n in range(count)], "buildings": [count - n for n in range(count)]}
+
+    [drawn] = _tiles(_tried(app, alices.key, alices.id, alices.alice, alices.token))["chart"]["drawsFrom"]
+
+    assert [row["zip"] for row in drawn["output"]["sampleRows"]] == sandbox.table["zip"][:shows]
+    assert drawn["output"]["rowCount"] == count
+
+
+def test_a_try_reads_a_list_a_tile_draws_that_is_too_large_to_read_once(app, alices, sandbox):
+    """A read takes a list whole however many rows it asks for."""
+    sandbox.kind = "list"
+    sandbox.table = {"area": ["x" * 30_000] * 21}
+
+    [drawn] = _tiles(_tried(app, alices.key, alices.id, alices.alice, alices.token))["chart"]["drawsFrom"]
+
+    assert drawn["output"] == {"status": "too-large"}
+    assert [read["maxRows"] for read in sandbox.reads] == [20]
+
+
+def test_a_try_too_long_for_one_answer_shows_three_rows_of_what_each_tile_draws(app, alices, sandbox, monkeypatch):
+    """Rather than the first tiles' twenty rows and nothing of the last."""
+    from utk_curio.backend.app.agents.application import tools
+
+    def rows(tried) -> int:
+        [drawn] = _tiles(tried)["chart"]["drawsFrom"]
+        return len(drawn["output"]["sampleRows"])
+
+    sandbox.table = {"zip": [60601 + n for n in range(21)]}
+    whole = _tried(app, alices.key, alices.id, alices.alice, alices.token)
+    assert rows(whole) == 20
+
+    monkeypatch.setattr(tools, "TOOL_RESULT_MAX_CHARS", len(json.dumps(whole, ensure_ascii=False)) - 1)
+    assert rows(_tried(app, alices.key, alices.id, alices.alice, alices.token)) == 3
 
 
 def test_an_editors_try_reads_the_same_tiles(app, alices, sandbox):

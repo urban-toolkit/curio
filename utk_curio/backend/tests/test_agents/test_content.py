@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import content
 
 
@@ -14,6 +16,11 @@ def _tail(payload: object) -> str:
 
 
 PROMPTS = {"suggestedPrompts": {"primary": "Do the thing", "alternatives": ["Or this"]}}
+CARDS = {"cards": [{"kind": "result", "title": "Created node"}]}
+REPORT = {"report": {"verdict": "Not right", "findings": [{"kind": "problem", "title": "Every building has one color."}]}}
+REQUEST = {"toolRequest": {"tool": "node.read", "params": {"nodeId": "map"}}}
+CANDIDATES = {"datasetCandidates": {"lanes": {"catalog": [
+    {"name": "Trees", "sourceType": "catalog", "datasetId": "data.test.trees"}]}}}
 
 
 class TestSplitTail:
@@ -145,6 +152,41 @@ class TestParseParts:
             "cards": [{"kind": "result", "title": "ok"}, {"kind": "bad"}],  # second lacks title
         }
         assert content.parse_parts(json.dumps(payload)) is None
+
+    @pytest.mark.parametrize("payload", [PROMPTS, {**CARDS, **PROMPTS}, {**REPORT, **PROMPTS}], ids=["prompts", "cards", "report"])
+    def test_a_block_that_only_shows_something_is_read_without_its_last_bracket(self, payload):
+        """As a model wrote its follow-up prompts in 5 replies of the visual
+        evaluation of 12-26 and the run after it: the chat showed them as
+        code."""
+        body = json.dumps(payload)
+        whole = content.parse_parts(body)
+
+        assert whole and content.parse_parts(body[:-1]) == whole
+        assert content.parse_parts(body[:-2]) is None
+
+    @pytest.mark.parametrize("payload", [
+        REQUEST,
+        {"delegateRequest": {"capability": "node.kind.author", "inputs": {"look": "post-it"}}},
+        {"dataflowPlan": {"goal": "Map the trees", "nodes": [
+            {"ref": "a", "title": "Trees", "nodeType": "curio.builtin/python-computation", "intent": "Load the trees"}]}},
+        CANDIDATES,
+        {**PROMPTS, "futurePartType": {}},
+    ], ids=["tool", "delegation", "plan", "candidates", "unknown-key"])
+    def test_a_block_that_asks_for_something_is_never_mended(self, payload):
+        """It is asked for again, with what is wrong with it."""
+        body = json.dumps(payload)
+
+        assert content.parse_parts(body)
+        assert content.parse_parts(body[:-1]) is None
+
+    @pytest.mark.parametrize("held", [REPORT, CANDIDATES], ids=["a-report", "candidates"])
+    def test_a_block_that_misses_an_earlier_bracket_is_not_mended(self, held):
+        """One more at its end would put the second part inside the first,
+        where nothing reads it: the block stays as the model wrote it."""
+        body = json.dumps(PROMPTS)[:-2] + ", " + json.dumps(held)[1:]
+
+        assert list(json.loads(body + "}")) == ["suggestedPrompts"]
+        assert content.parse_parts(body) is None
 
 
 class TestToolRequestPart:
@@ -746,6 +788,40 @@ class TestDecoratedDisplayParts:
         visible, parts = content.extract_content(reply)
         assert [p["type"] for p in parts] == ["toolRequest"]
         assert visible == "Searching."
+
+
+class TestReportBlocks:
+    """A report is the card of the turn that wrote it, wherever it stands in
+    its replies (``test_reports.py`` has the turns). Any other block counts
+    only at a reply's end."""
+
+    def test_each_report_is_found_wherever_it_stands_and_leaves_the_words(self):
+        first = {"report": {"verdict": "Right", "findings": []}, **PROMPTS}
+        text = f"A.\n{_tail(first)}\nB.\n{_tail(PROMPTS)}\nC.\n{_tail(REPORT)}\n"
+
+        assert [parts for _match, parts in content.report_blocks(text)] == [
+            content.parse_parts(json.dumps(report)) for report in (first, REPORT)]
+        assert content.without_reports(text) == f"A.\n\nB.\n{_tail(PROMPTS)}\nC."
+
+    @pytest.mark.parametrize("before, after", [("A.\n", "\nB."), ("A. ", ". B."), (_tail(PROMPTS), _tail(PROMPTS))],
+                             ids=["lines-of-their-own", "on-its-line", "blocks-around-it"])
+    def test_a_report_may_quote_a_fence_and_stand_beside_anything(self, before, after):
+        quoted = {"verdict": "Not right", "findings": [{"kind": "problem", "title": "It drops rows.", "evidence": "```df.dropna()```"}]}
+
+        [(_match, parts)] = content.report_blocks(f"{before}{_tail({'report': quoted})}{after}")
+
+        assert parts == [{"type": "report", **quoted}]
+
+    @pytest.mark.parametrize("text", [
+        f" A.\n{_tail({**CANDIDATES, **REPORT})}\nB.\n",
+        f" A.\n```curio.v1\n{json.dumps(REPORT)}\n{_tail(PROMPTS)}\nB.\n",
+        f" Syntax:\n{_tail(PROMPTS)}\nUse it like so.\n",
+        f" Syntax:\n{_tail(REQUEST)}\nUse it like so.\n",
+        " It says `report`.\n",
+    ], ids=["a-report-beside-candidates", "a-report-whose-fence-the-next-blocks-ends", "prompts", "a-request", "no-block"])
+    def test_words_with_no_whole_report_stay_byte_for_byte(self, text):
+        assert content.report_blocks(text) == []
+        assert content.without_reports(text) == text
 
 
 class TestDelegateRequestPart:

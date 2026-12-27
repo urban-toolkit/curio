@@ -84,14 +84,14 @@ def _pictured(finding: dict, pictures: list) -> dict:
 def completed(parts: list, minted: list, loop_ctx: dict) -> list:
     """*parts*, a turn's final parts, with its report completed from what the
     turn kept (*loop_ctx*) and the pictures it saw (*minted*): the model's,
-    the first it wrote, or a new one when the turn ran checks or tries and
+    the last it wrote, or a new one when the turn ran checks or tries and
     its model wrote none. With neither, *parts* as they are."""
     written = [part for part in parts if isinstance(part, dict) and part.get("type") == reports.TYPE]
     checks = _checks(loop_ctx.get(node_checks.KEPT) or [])
     tries = loop_ctx.get(dataflow_tries.KEPT) or []
     if not (written or checks or tries):
         return parts
-    model = written[0] if written else {}
+    model = written[-1] if written else {}
     pictures = [part for part in minted if isinstance(part, dict) and part.get("type") == "picture"]
     report = {"type": reports.TYPE}
     if model.get("verdict"):

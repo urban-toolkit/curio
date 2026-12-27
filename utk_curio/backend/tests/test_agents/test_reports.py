@@ -14,9 +14,13 @@ rides no budget of the report's. A run that can check or try is told the
 block's form, each bound as the parser holds it, and a later turn reads the
 report as one line that holds no row.
 
-The turn's case runs on ``test_view_picture_turns.py``'s dataflow: alice's
-chart, an agent that sees pictures, bob invited to edit, on Curio's
-scripted model.
+A model may go on after its report, with more words or a call, or be stopped
+or cut there. The turn keeps its last report all the same, and neither its
+words nor its stream show the block.
+
+A turn that ends with its report runs on ``test_view_picture_turns.py``'s
+dataflow: alice's chart, an agent that sees pictures, bob invited to edit, on
+Curio's scripted model.
 """
 
 from __future__ import annotations
@@ -32,6 +36,10 @@ from utk_curio.backend.app.agents.application import reports as report_turns
 from utk_curio.backend.app.agents.domain import content, reports
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.repositories import sessions
+from utk_curio.backend.tests._support.agent_routes import READER, _write_reader
+from utk_curio.backend.tests.test_agents import test_output_cap as cuts
+from utk_curio.backend.tests.test_agents import test_rounds_that_change_nothing as scripted
+from utk_curio.backend.tests.test_agents.test_rounds_that_change_nothing import headers  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_turn_jobs import _ask, _end, _session
 from utk_curio.backend.tests.test_agents.test_view_picture_turns import (  # noqa: F401 - flow and tabs are fixtures
     BOB,
@@ -116,13 +124,36 @@ def test_a_report_block_is_its_verdict_findings_and_notes_on_the_tries():
     {**REPORT, "findings": [{"kind": "gap", "title": "A gap.", "picture": 7}]},
     {**REPORT, "tried": {"notes": {"first": "Draw"}}},
     {**REPORT, "tried": {"notes": {"²": "Draw"}}},
-    {**REPORT, "tried": {"notes": {}}},
+    {**REPORT, "tried": {"notes": ["Draw"]}},
+    {**REPORT, "tried": "Chart and map"},
 ], ids=["checks", "tries", "asked-by", "no-verdict", "not-a-kind", "blank-title", "picture-not-a-node",
-        "note-not-a-try", "superscript-try", "no-notes"])
+        "note-not-a-try", "superscript-try", "notes-of-no-try", "tried-not-a-form"])
 def test_a_report_that_writes_what_ran_or_is_no_report_is_no_block(report):
     # A report past its bounds is kept, cut at them:
     # test_a_report_past_its_bounds_is_kept_with_each_text_cut_at_its_bound.
     assert content.parse_parts(json.dumps({"report": report})) is None
+
+
+@pytest.mark.parametrize("tried", [{"title": "Not tried", "notes": {}}, {"notes": {}}, {}],
+                         ids=["a-title-alone", "no-notes", "nothing"])
+def test_a_report_with_no_note_on_its_tries_is_kept_without_them(tried):
+    """A model that tried nothing writes the part so, though the form says to
+    leave it out: in the visual evaluation of 12-26 three reports were
+    refused whole for it."""
+    parts = content.parse_parts(json.dumps({"report": {**REPORT, "tried": tried}}))
+
+    assert parts == [{"type": "report", "verdict": VERDICT, "findings": FINDINGS}]
+
+
+def test_of_two_reports_of_one_reply_the_last_is_its_card():
+    """A model that writes its report again replaces the first."""
+    first, last = ({"report": {"verdict": verdict, "findings": []}} for verdict in ("Right", "Not right"))
+    blocks = [f"```curio.v1\n{json.dumps(report)}\n```" for report in (first, last)]
+
+    _words, parts = content.extract_content(f"It works.\n\n{blocks[0]}\n\nIt does not.\n\n{blocks[1]}")
+    [report] = report_turns.completed(parts, [], {"room_asker": in_the_room.Asker(dict(ANA))})
+
+    assert report["verdict"] == "Not right"
 
 
 #: The tries' title and two notes of the Evaluator's dev check (item 3), past
@@ -374,3 +405,127 @@ def test_a_turn_ends_with_its_report_card_and_a_later_turn_reads_it(flow, tabs):
     assert _end(flow, BOB, again)["event"] == "done"
     replies = [message["content"] for message in _run_calls()[-1] if message.get("role") == "assistant"]
     assert any(one.endswith(reports.said(report)) for one in replies), replies
+
+
+# ---------------------------------------------------------------------------
+# A model that goes on after its report
+# ---------------------------------------------------------------------------
+
+PROMPTS = {"primary": "Run the checks again", "alternatives": []}
+
+
+def _block(verdict: str) -> str:
+    """A report of *verdict* as its model writes it, with a follow-up prompt."""
+    return f"```curio.v1\n{json.dumps({'report': {'verdict': verdict, 'findings': []}, 'suggestedPrompts': PROMPTS})}\n```"
+
+
+def _calls(text: str, tool: str = "dataflow.read") -> dict:
+    """A reply that says *text* and calls *tool*."""
+    return {"text": text, "toolCalls": [{"name": tool, "arguments": {}}]}
+
+
+def _card(content_parts: list) -> tuple:
+    """The verdict of each report among a turn's parts, and how many follow-up
+    prompts are among them."""
+    return ([part.get("verdict") for part in content_parts if part["type"] == "report"],
+            sum(part["type"] == "suggestedPrompts" for part in content_parts))
+
+
+@pytest.mark.parametrize("path", ["run", "run/stream"])
+@pytest.mark.parametrize("replies, words, card", [
+    pytest.param([f"It does not.\n\n{_block('Not right')}"], "It does not.", (["Not right"], 1), id="nothing"),
+    pytest.param([f"It does not.\n\n{_block('Not right')}\n\nTo fix it, ask the Node Builder."],
+                 "It does not.\n\n\n\nTo fix it, ask the Node Builder.", (["Not right"], 1), id="words"),
+    pytest.param([_calls(f"It does not.\n\n{_block('Not right')}\n\nI look once more."), "It is as I said."],
+                 "It does not.\n\n\n\nI look once more.\n\nIt is as I said.", (["Not right"], 0), id="words-and-a-call"),
+    pytest.param([_calls(f"It does not.\n\n{_block('Not right')}"), "It is as I said."],
+                 "It does not.\n\nIt is as I said.", (["Not right"], 0), id="a-call"),
+    pytest.param([_calls(f"It does.\n\n{_block('Right')}\n\nI look once more."),
+                  f"It does not: this replaces it.\n\n{_block('Not right')}\n\nAsk the Node Builder."],
+                 "It does.\n\n\n\nI look once more.\n\nIt does not: this replaces it.\n\n\n\nAsk the Node Builder.",
+                 (["Not right"], 1), id="another-report"),
+    pytest.param([f"It does.\n\n{_block('Right')}\n\nNo:\n\n{_block('Not right')}\n\nAsk the Node Builder."],
+                 "It does.\n\n\n\nNo:\n\n\n\nAsk the Node Builder.", (["Not right"], 1), id="another-report-in-the-same-reply"),
+])
+def test_a_report_is_its_turns_card_whatever_its_model_goes_on_with(
+        client, headers, user_and_token, alice_project, path, replies, words, card):  # noqa: F811
+    """In the visual evaluation of 12-26 and the run after it, 10 of the
+    Evaluator's 104 turns went on after their report: the chat showed the
+    block as code, and the card lacked the verdict and the findings."""
+    _write_reader(user_and_token[0])
+    att = scripted._attach(client, headers, alice_project, READER)
+    testing_provider.push_replies(*replies, attachment=att)
+
+    kind, ended, streamed = scripted._ask(client, headers, alice_project, att, path)
+
+    assert kind == "done", ended
+    assert "curio.v1" not in (streamed or "")
+    turn = scripted._last_turn(client, headers, alice_project, att)
+    assert (ended["reply"], _card(ended["content"])) == (words, card)
+    assert (turn["text"], _card(turn["content"])) == (words, card)
+
+
+@pytest.mark.parametrize("path", ["run", "run/stream"])
+@pytest.mark.parametrize("tool, answer", [
+    pytest.param("node.check", "It does not: 12 buildings have no height.", id="a-check"),
+    pytest.param("dataflow.try", "It does not: at 500 m none is left.", id="a-try"),
+    pytest.param("dashboard.try", "It does not: at 500 m the chart is empty.", id="a-dashboards-try"),
+    pytest.param("dataflow.read", f"It does not.\n\n{_block('Not right')[:-4]}}}\n```", id="a-report-that-does-not-read"),
+])
+def test_an_older_verdict_never_stands_over_what_came_after_it(
+        client, headers, user_and_token, alice_project, monkeypatch, path, tool, answer):  # noqa: F811
+    """The model writes that it is right as it goes on to check, and then
+    says that it is not, with no report, or with one of one bracket too many:
+    the first verdict would stand above the check that fails it."""
+    from utk_curio.backend.app.agents.application import tool_rounds
+
+    def ran(user_key, project_id, loop_ctx, req, tool_calls, minted, **_how):
+        tool_calls.append({"tool": req["tool"], "status": "ok", "durationMs": 0})
+        return "ok", "12 rows fail"
+
+    monkeypatch.setattr(tool_rounds, "_execute_tool_request", ran)
+    _write_reader(user_and_token[0])
+    att = scripted._attach(client, headers, alice_project, READER)
+    testing_provider.push_replies(_calls(f"It does so far.\n\n{_block('Right')}", tool), answer, attachment=att)
+
+    kind, ended, _streamed = scripted._ask(client, headers, alice_project, att, path)
+
+    assert kind == "done", ended
+    assert ended["reply"] == f"It does so far.\n\n{answer}"
+    assert _card(ended["content"]) == ([], 0)
+
+
+@pytest.mark.parametrize("path", cuts.PATHS)
+def test_a_turn_cut_after_its_report_keeps_it(client, user_and_token, tmp_curio, alice_project, monkeypatch, path):
+    cuts._CutAtItsLimit(monkeypatch, ["It does not.\n\n", _block("Not right"), "\n\nTo fix it, ask the No"], thinking=False)
+    _, token = user_and_token
+    att = cuts._attach(client, token, alice_project)
+
+    ended = cuts._ended(client, token, alice_project, att, path)
+
+    assert ended["reply"].startswith("It does not.\n\n\n\nTo fix it, ask the No\n\n") and "curio.v1" not in ended["reply"]
+    assert ended["cutAtOutputLimit"] is True and _card(ended["content"]) == (["Not right"], 1)
+
+
+def test_a_turn_ended_after_its_report_keeps_it(client, user_and_token, tmp_curio, alice_project, monkeypatch):
+    """By its clock, as by Stop, while its model writes on."""
+    from utk_curio.backend.app.agents.application.turns import policy
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    clock = {"now": 0.0}
+
+    def writes_on(config, messages, **kwargs):
+        yield from ("It does not.\n\n", _block("Not right"), "\n\nTo fix it, ")
+        clock["now"] = float(policy.TURN_DEADLINE_S)
+        yield "ask the Node Builder."
+
+    monkeypatch.setattr(policy, "_turn_clock", lambda: clock["now"])
+    monkeypatch.setattr(providers, "stream_chat_turn", writes_on)
+    monkeypatch.setattr(providers, "run_chat_turn", lambda config, messages, **kwargs: "Title")
+    _, token = user_and_token
+    att = cuts._attach(client, token, alice_project)
+
+    ended = cuts._ended(client, token, alice_project, att, "run/stream")
+
+    assert ended["reply"].startswith("It does not.\n\n\n\nTo fix it, \n\n") and "Node Builder" not in ended["reply"]
+    assert "curio.v1" not in ended["reply"] and _card(ended["content"]) == (["Not right"], 1)

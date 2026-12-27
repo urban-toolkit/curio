@@ -10,9 +10,9 @@ read ``map.network``, through its route ``/network``, which ``network.check``,
   the names a tab gives them, the Map Editor's edits applied as its node
   applies them, the column that tells the lines apart, those that say which
   lines are on different levels, as a bridge over a street, and so neither meet
-  nor are drawn twice, the pages of an answer and each refusal; the features a
-  selection names, and the lines in problems of some kinds, by the values a
-  selection goes by.
+  nor are drawn twice, what the lines of a problem say in words, the pages of
+  an answer and each refusal; the features a selection names, and the lines in
+  problems of some kinds, by the values a selection goes by.
 - **The fixes** (``util/network_fix.py``): the edits each writes, put into the
   node's code as its caller puts them, run by the node's own function and
   checked again; the reasons one does not fit, one between two levels among
@@ -322,7 +322,7 @@ def _streets():
 
 
 def _table(lines=None, crs="EPSG:4326", ids=None, **columns):
-    """*lines* as a table in *crs*, each with an id and a private note."""
+    """*lines* as a table in *crs*, each with an id, a note and its *columns*."""
     import geopandas as gpd
 
     lines = _streets() if lines is None else lines
@@ -377,10 +377,10 @@ def _refused(folder, value, network, **how):
     return refused.value.status, refused.value.code, refused.value.meta
 
 
-def test_a_check_answers_ids_numbers_kinds_and_places_alone(tmp_path):
-    """Everyone in the dataflow reads the chat, so the answer holds no other
-    column of the data."""
-    answer = _checked(tmp_path, _table())
+def test_a_check_answers_ids_numbers_kinds_places_and_notes_alone(tmp_path):
+    """Of the lines in a problem, beside their ids, it tells what says
+    something in words, their notes here, and no other column of the data."""
+    answer = _checked(tmp_path, _table(owner=["parks"] * 4))
 
     assert answer == {
         "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
@@ -390,31 +390,119 @@ def test_a_check_answers_ids_numbers_kinds_and_places_alone(tmp_path):
         "problems": [{
             "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8,
             "at": pytest.approx(_lonlat(100, 98.2), abs=1e-6),
+            "notes": {"s1": {"note": "private"}, "s2": {"note": "private"}},
         }],
         "card": {"beside": 1.5, "parts": []},
     }
-    assert "private" not in json.dumps(_checked(tmp_path, _table(_unsound()))) and "note" not in json.dumps(answer)
+    each_kind = json.dumps(_checked(tmp_path, _table(_unsound(), owner=["parks"] * 12)))
+    assert "parks" not in each_kind and "owner" not in each_kind and "owner" not in json.dumps(answer)
 
 
 def test_each_kind_names_its_lines_by_their_ids(tmp_path):
-    answer = _checked(tmp_path, _table(_unsound()))
+    """And tells the note of each."""
+    answer = _checked(tmp_path, _table(_unsound(), note=[f"line {k}" for k in range(12)]))
+
+    def notes(*lines):
+        return {"notes": {f"s{k}": {"note": f"line {k}"} for k in lines}}
 
     told = [{k: v for k, v in problem.items() if k not in ("n", "at")} for problem in answer["problems"]]
     assert [problem["n"] for problem in answer["problems"]] == list(range(1, 8))
     assert told == [
-        {"kind": "end", "line": "s1", "to": "s2", "metres": 1.8},
-        {"kind": "end", "line": "s10", "to": "s11", "metres": 2.0},
-        {"kind": "crossing", "line": "s0", "to": "s5"},
-        {"kind": "crossing", "line": "s2", "to": "s5"},
-        {"kind": "touch", "line": "s0", "lines": ["s3", "s4"], "count": 2},
-        {"kind": "duplicate", "line": "s6", "to": "s2", "metres": 0.6},
+        {"kind": "end", "line": "s1", "to": "s2", "metres": 1.8, **notes(1, 2)},
+        {"kind": "end", "line": "s10", "to": "s11", "metres": 2.0, **notes(10, 11)},
+        {"kind": "crossing", "line": "s0", "to": "s5", **notes(0, 5)},
+        {"kind": "crossing", "line": "s2", "to": "s5", **notes(2, 5)},
+        {"kind": "touch", "line": "s0", "lines": ["s3", "s4"], "count": 2, **notes(0, 3, 4)},
+        {"kind": "duplicate", "line": "s6", "to": "s2", "metres": 0.6, **notes(2, 6)},
         {"kind": "part", "line": "s7", "lines": ["s7", "s8"], "count": 2, "length": 70, "to": "s2", "metres": 223.6,
-         "atEdge": True},
+         "atEdge": True, **notes(2, 7, 8)},
     ]
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
     assert (answer["linesInProblems"], answer["openEnds"], answer["endsOnLines"], answer["partsAtEdge"]) == (11, 5, 2, 1)
     assert answer["card"] == {"beside": 1.5, "parts": [2]}
     assert _checked(tmp_path, _table(), ask={"tolerance": 1})["card"]["beside"] == 0.5
+
+
+@pytest.mark.parametrize("said, told", [
+    pytest.param({"note": "wall"}, {"note": "wall"}, id="a-note-of-one-word"),
+    pytest.param({"Notes": "gate", "COMMENT": "kerb", "comments": "steps"}, None, id="notes-and-comments"),
+    pytest.param({"Description": "ramp", "remark": "door", "Remarks": "wall"}, None, id="a-description-and-remarks"),
+    pytest.param({"FIXME": "joined?"}, None, id="a-fixme"),
+    pytest.param({"surface": "packed earth", "owner": "parks", "seen": "from\na train", "side": "left\u00a0bank"},
+                 {"surface": "packed earth", "seen": "from\na train", "side": "left\u00a0bank"}, id="texts-with-white-space"),
+    pytest.param({"note": 7, "comment": True, "remark": "  a wall\n", "fixme": "", "surface": " \t"}, {"remark": "a wall"},
+                 id="no-number-and-no-blank"),
+    pytest.param({"street": "Elm Street", "side": "left side", "use": "on foot", "Comment": "a wall"},
+                 {"Comment": "a wall", "street": "Elm Street", "side": "left side"}, id="three-and-notes-first"),
+    pytest.param({"note": "x" * 120, "remark": "y" * 121, "fixme": "steps down " * 20},
+                 {"note": "x" * 120, "fixme": "steps down " * 10 + "steps …"}, id="120-characters-cut-at-white-space"),
+])
+def test_a_line_says_in_its_notes_what_its_texts_say_in_words(tmp_path, said, told):
+    """Any text of a column named as one of notes, in any case, and a text that
+    holds white space of any other but the lines' key, whose ids hold some
+    here. With *told* None, all that is *said* is told. The line it ends short
+    of says nothing, and has no notes."""
+    columns = {name: [None, value, None, None] for name, value in said.items()}
+    [problem] = _checked(tmp_path, _table(ids=[f"line {k}" for k in range(4)], **{"note": [None] * 4, **columns}))["problems"]
+
+    assert (problem["line"], problem["to"]) == ("line 1", "line 2")
+    assert problem.get("notes") == {"line 1": said if told is None else told}
+
+
+def test_a_note_that_holds_half_an_emoji_does_not_fail_the_check(tmp_path):
+    """JavaScript that shortens a text can cut an emoji in two, and the answer
+    is written as UTF-8, which holds no half. The other lines hold no text in
+    that column, as ``said.length > 0 && said[0].slice(0, 25)`` leaves
+    them."""
+    walks = _features(_table(note=[False] * 4))
+    walks["features"][1]["properties"]["note"] = "a wall \ud83d"
+    records = [{"name": "walks", "type": "polylines", "geojson": walks}]
+
+    answer = _checked(tmp_path, records, one_table=(False,), layers=[{"table": "walks", "selects": "segment_id"}])
+
+    assert json.dumps(answer, ensure_ascii=False).encode("utf-8")
+    [problem] = answer["problems"]
+    assert problem.get("notes") == {"s1": {"note": "a wall \ufffd"}}
+
+
+def test_a_problem_of_many_lines_tells_the_notes_of_the_first_five_of_them(tmp_path):
+    """And those of its own two: here nine lines end on a street, and the last
+    of a part of seven lines is nearest one of the nine. The table's first row
+    has no shape, so it is no line, and its note is told of none."""
+    ends = [_line((130, 0), (130, 100)), *(_line((k * 50, 0), (k * 50, 60)) for k in range(3, 11))]
+    part = [_line((k * 20, 300), ((k + 1) * 20, 300)) for k in range(7)]
+    lines = [_line((0, 0), (600, 0)), *ends, *part]
+    table = _table([None, *lines], ids=["none", *(f"s{k}" for k in range(17))], note=["no line", *(f"line {k}" for k in range(17))])
+
+    touch, cut_off = _checked(tmp_path, table)["problems"]
+
+    assert (touch["kind"], touch["line"], touch["count"]) == ("touch", "s0", 9)
+    assert touch.get("notes") == {f"s{k}": {"note": f"line {k}"} for k in range(6)}
+    assert (cut_off["kind"], cut_off["line"], cut_off["to"], cut_off["count"]) == ("part", "s16", "s1", 7)
+    assert cut_off.get("notes") == {f"s{k}": {"note": f"line {k}"} for k in (1, 10, 11, 12, 13, 14, 16)}
+
+
+def test_the_notes_are_those_of_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path):
+    """A note an edit wrote, and that of a line one drew."""
+    drawn = {"op": "add", "id": "new-1", "geometry": _shape(_line((150, 0), (150, 98))), "crs": "EPSG:4326"}
+    editor = _editor({"op": "set", "ids": ["s1"], "column": "note", "value": "a wall"}, {**drawn, "values": {"note": "by hand"}})
+
+    told = [problem.get("notes") for problem in _checked(tmp_path, _table(), editor=editor, ask={"kind": "end"})["problems"]]
+
+    assert told == [{line: {"note": note}, "s2": {"note": "private"}} for line, note in (("s1", "a wall"), ("new-1", "by hand"))]
+
+
+def test_two_lines_that_share_an_id_tell_what_each_of_them_says(tmp_path):
+    """The first of them its own word where both say something."""
+    street = [_line((-10, 52), (10, 52)), *(_line((k * 10, 52), ((k + 1) * 10, 52)) for k in range(1, 39))]
+    lines, others = [_line((0, 0), (0, 50)), *street], [None] * 38
+    table = _table(lines, ids=["twice", "twice", *(f"s{k}" for k in range(38))],
+                   note=["a wall", "a kerb", *others], remark=[None, "a ramp", *others])
+
+    [problem] = _checked(tmp_path, table)["problems"]
+
+    assert (problem["line"], problem["to"]) == ("twice", "twice")
+    assert problem.get("notes") == {"twice": {"note": "a wall", "remark": "a ramp"}}
 
 
 @pytest.mark.parametrize("lines, touches, ends", [
@@ -695,6 +783,24 @@ def test_an_answer_stops_before_it_is_cut(tmp_path):
     assert len(json.dumps(answer, ensure_ascii=False)) < 30_000
     (part,) = _checked(tmp_path, table, ask={"kind": "part"})["problems"]
     assert part["count"] == 60 and 1 < len(part["lines"]) < 60
+
+
+def test_the_notes_of_an_answer_fill_it_too(tmp_path):
+    """Of 120 lines that end short of a street, each line with three notes of
+    109 characters, an answer lists fewer than 100, and the ones after it list
+    the rest, each once."""
+    from utk_curio.sandbox.reads import networks
+
+    lines = [*(_line((k * 10, 0), (k * 10, 50)) for k in range(120)), _line((0, 52), (1200, 52))]
+    table = _table(lines, **dict.fromkeys(("note", "remark", "surface"), ["steps down " * 10] * 121))
+
+    told, start = [], 1
+    while start is not None:
+        answer = _checked(tmp_path, table, ask={"from": start})
+        assert len(answer["problems"]) < networks.MOST_PROBLEMS and len(json.dumps(answer, ensure_ascii=False)) < 30_000
+        assert {len(note) for problem in answer["problems"] for said in problem["notes"].values() for note in said.values()} == {109}
+        told, start = told + [problem["n"] for problem in answer["problems"]], answer["next"]
+    assert told == list(range(1, 121))
 
 
 def test_the_layer_is_named_when_a_map_draws_several_of_lines(tmp_path):
@@ -1822,6 +1928,7 @@ def test_the_route_reads_an_input_as_its_run_would(here, kept):
 
     assert status == 200, answer
     assert (answer["lines"], answer["counts"]["end"]) == (4, 1)
+    assert answer["problems"][0].get("notes") == {"s1": {"note": "private"}, "s2": {"note": "private"}}
 
 
 def test_the_route_answers_a_refusal_with_its_code_and_what_it_names(here):

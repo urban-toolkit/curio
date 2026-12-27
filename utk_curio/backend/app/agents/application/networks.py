@@ -13,11 +13,14 @@ its own stored input. Which of them bring the layer a call names is
 of each tool. The sandbox's read ``map.network`` makes each read
 (:func:`ask`), the geometry among it: this process opens no node data.
 
-What ``network.check`` answers holds ids, numbers, the kinds of the problems
-and the names of nodes, layers and the key column, and nothing else of the
-data. Its counts are in its ``summary`` alone, which is written to the user who
-asked, and in the card it leaves in the chat (``domain/networks.py``); the rest
-is what the agent's next calls take.
+What ``network.check`` answers holds ids, numbers, the kinds of the problems,
+the names of nodes, layers and the key column, and, of the lines a problem
+names, their values that say something in words, such as a note, which tell a
+mistake from a place that is none (``notes``); nothing else of the data, and no
+saved key of the asker's. Its counts are in its ``summary`` alone, which is
+written to the user who asked, and in the card it leaves in the chat
+(``domain/networks.py``), which holds no value of the data; the rest is for the
+agent, most of it what its next calls take.
 """
 
 from __future__ import annotations

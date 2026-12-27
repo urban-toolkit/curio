@@ -815,6 +815,76 @@ def _call_named(req: dict) -> str:
     return line if len(line) <= _CALL_NAMED_MAX_CHARS else line[: _CALL_NAMED_MAX_CHARS - 1] + "…"
 
 
+#: The marks a model may write around a node's id, as around a word it quotes,
+#: each with the one that closes it: straight and curly quotes, guillemets,
+#: backticks, and square, angle and corner brackets.
+_MARKS = {
+    "'": "'", '"': '"', "‘": "’", "“": "”", "‹": "›", "«": "»", "`": "`",
+    "[": "]", "<": ">", "⟨": "⟩", "〈": "〉", "《": "》", "「": "」", "『": "』",
+}
+#: How many layers of them are taken off a text.
+_MARK_LAYERS = 2
+#: The params of a trial whose keys are nodes' ids.
+_KEYED_BY_NODE = {"dataflow.try": ("values", "checks"), "dashboard.try": ("values",)}
+
+
+def _marked(text: object) -> bool:
+    """Whether *text* has a layer of :data:`_MARKS` around something."""
+    return isinstance(text, str) and len(text) > 2 and _MARKS.get(text[0]) == text[-1]
+
+
+def _plain_id(text: object, ids: set) -> object:
+    """The one of *ids* that *text* is once the marks around it are off, up to
+    :data:`_MARK_LAYERS` layers; *text* as it is when it is one of them itself,
+    or none of them even so: what is inside the marks is never guessed at."""
+    bare = text
+    for _layer in range(_MARK_LAYERS):
+        if not _marked(bare) or bare in ids:
+            break
+        bare = bare[1:-1]
+    return bare if isinstance(bare, str) and bare in ids else text
+
+
+def _plain_keys(held: dict, ids: set) -> dict:
+    """*held*, a param of a trial by node, with each key as :func:`_plain_id`
+    reads it. A node named twice keeps both its keys, so nothing given for it
+    is dropped: the trial refuses the one with marks."""
+    read: dict = {}
+    for key, value in held.items():
+        bare = _plain_id(key, ids)
+        read[key if bare in held or bare in read else bare] = value
+    return read
+
+
+def _with_plain_ids(user_key: str, project_id: str, req: dict) -> dict:
+    """*req*, a call as its model wrote it, naming each node by its id alone:
+    where a text that stands for one, its ``nodeId``, one of its ``nodeIds`` or
+    a key of a trial's :data:`_KEYED_BY_NODE`, is none of the dataflow's ids
+    but is one without the marks around it (:func:`_plain_id`), a copy of the
+    call with that id. The turn reads a call so before anything else does
+    (``turn_loop``'s ``rounds``), so no tool has to, and what is kept, shown
+    and counted of the call is its plain ids. The dataflow is read only for a
+    call that has such a mark; when it cannot be, the call stays as it was
+    written, for its tool's own checks."""
+    params = req.get("params") or {}
+    listed = params["nodeIds"] if isinstance(params.get("nodeIds"), list) else []
+    keyed = [name for name in _KEYED_BY_NODE.get(req.get("tool"), ()) if isinstance(params.get(name), dict)]
+    if not any(map(_marked, [params.get("nodeId"), *listed, *(key for name in keyed for key in params[name])])):
+        return req
+    try:
+        spec = dataflow_docs.read(user_key, project_id) or {}
+        ids = {node.get("id") for node in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(node, dict)}
+    except Exception:  # noqa: BLE001 - the tool reads the dataflow itself, and says what is wrong
+        log.warning("the ids of the nodes of dataflow %s could not be read", project_id, exc_info=True)
+        return req
+    plain = {name: _plain_keys(params[name], ids) for name in keyed}
+    if "nodeId" in params:
+        plain["nodeId"] = _plain_id(params["nodeId"], ids)
+    if listed:
+        plain["nodeIds"] = [_plain_id(one, ids) for one in listed]
+    return {**req, "params": {**params, **plain}}
+
+
 #: The statuses of a result that is not an error: a read, an install
 #: proposed for review, a change that landed (``changes.LANDED``).
 _NATIVE_OK_STATUSES = frozenset({"ok", "proposed", "applied"})

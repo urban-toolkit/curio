@@ -25,6 +25,9 @@ MAX_BYTES = 512_000
 
 #: What :func:`first_rows` answers for an output past :data:`MAX_BYTES`.
 TOO_LARGE = "too-large"
+#: The types of the stored outputs a read takes whole, however many rows are
+#: asked for: a list, a dict and a bundle kept as one output.
+READ_WHOLE = ("list", "dict", "outputs")
 
 
 def output_names(ref: dict) -> list[str]:
@@ -43,25 +46,40 @@ def output_parts(ref: dict) -> list[tuple[str, dict]]:
     return [(name, ref)] if isinstance(name, str) and name else []
 
 
-def first_rows(read, *, account):
-    """The first rows a summary describes of the stored output *read* names,
-    read for *account*: their envelope, :data:`TOO_LARGE` past
-    :data:`MAX_BYTES`, or None when the sandbox does not read them.
-    ``dashboard.try`` reads them so on its run's thread (``dashboard_tries``)."""
+def output_kinds(ref: dict) -> dict:
+    """The type of each stored output *ref* names, by its name."""
+    return {name: part.get("dataType") for name, part in output_parts(ref)}
+
+
+def first_rows(read, *, account, most: int = upstream_schema.MAX_SAMPLE_ROWS, kind: Optional[str] = None):
+    """The first *most* rows of the stored output *read* names, which a
+    summary describes, read for *account*: their envelope, :data:`TOO_LARGE`
+    past :data:`MAX_BYTES`, or None when the sandbox does not read them. Of
+    rows too large to read *most* of, as those of a few large areas may be,
+    the first ``MAX_SAMPLE_ROWS`` are read, but not of an output whose type,
+    *kind*, is one of :data:`READ_WHOLE`: a run's own output's, since a saved
+    one may be a table made of what its label names, as a JavaScript node's
+    list is. The two tries read more rows than a
+    summary's own, ``dashboard.try`` on its run's thread
+    (``dashboard_tries``)."""
     from utk_curio.backend.app.projects import output_reads
 
-    try:
-        return output_reads.first_rows(read, upstream_schema.MAX_SAMPLE_ROWS, MAX_BYTES, account=account)
-    except output_reads.OutputTooLarge:
-        return TOO_LARGE
+    fewer = () if kind in READ_WHOLE else (upstream_schema.MAX_SAMPLE_ROWS,)
+    for rows in dict.fromkeys((most, *fewer)):
+        try:
+            return output_reads.first_rows(read, rows, MAX_BYTES, account=account)
+        except output_reads.OutputTooLarge:
+            continue
+    return TOO_LARGE
 
 
-def described(preview, keys) -> dict:
+def described(preview, keys, *, most: int = upstream_schema.MAX_SAMPLE_ROWS) -> dict:
     """The summary of an output's first rows, *preview* (:func:`first_rows`),
-    holding none of *keys*, or why there is none."""
+    showing *most* of them and holding none of *keys*, or why there is
+    none."""
     if preview == TOO_LARGE:
         return {"status": "too-large"}
-    summary = upstream_schema.summarize(preview, keys) if isinstance(preview, dict) and preview else None
+    summary = upstream_schema.summarize(preview, keys, most=most) if isinstance(preview, dict) and preview else None
     return summary if summary else {"status": "unreadable"}
 
 
@@ -117,13 +135,14 @@ def to_read(spec: dict, node_id: str, *, user_key: str, project_id: str, reader)
     return ToRead(None, reader, shown.dataflow, reads, keys)
 
 
-def output_to_read(found: ToRead) -> dict:
+def output_to_read(found: ToRead, *, most: int = upstream_schema.MAX_SAMPLE_ROWS) -> dict:
     """The output *found* holds the reads of (:func:`output_of`), each read's
-    first rows described."""
+    first *most* rows described."""
     from utk_curio.backend.app.projects import output_reads
 
     return output_of([
-        described(first_rows(one, account=output_reads.reader_account(found.reader, found.dataflow, one)), found.keys)
+        described(first_rows(one, account=output_reads.reader_account(found.reader, found.dataflow, one), most=most),
+                  found.keys, most=most)
         for one in found.reads
     ])
 

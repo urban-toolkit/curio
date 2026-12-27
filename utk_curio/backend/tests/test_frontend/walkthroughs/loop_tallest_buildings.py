@@ -141,7 +141,7 @@ SET_TITLE = "A higher minimum height"
 ENDS = (0, 230)
 #: Scene 5 asks whether the dataflow does its job, its task, not how a view
 #: looks. The reply opens with what the Evaluator ran and what failed, in
-#: the evaluation skill's form, answers in a word, and ends as the skill says.
+#: the evaluation skill's form, answers and says why, and ends as the skill says.
 TEST_PROMPT = "Does this dataflow find where the Loop's tallest buildings stand?"
 TEST_WORDS = (
     "I ran Tall buildings as it is and at 0 m and 230 m with two checks; all passed. Yes. It keeps "

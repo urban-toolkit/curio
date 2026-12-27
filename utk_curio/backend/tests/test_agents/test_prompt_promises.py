@@ -122,6 +122,21 @@ def test_a_dashboard_try_is_told_to_give_rows_and_draw_nothing():
     assert "a try draws nothing" in skill, skill
 
 
+def test_each_try_says_how_many_rows_of_an_output_it_shows():
+    """``upstream_schema.TRIED_ROWS`` of them at most, whichever text the
+    model is handed: ``test_dataflow_try.py`` and ``test_dashboard_try.py``
+    check that each try shows so many. A model that wants the top ten asks
+    for no other read of them."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import upstream_schema
+
+    said = f"up to {getattr(upstream_schema, 'TRIED_ROWS', None)} first rows"
+    for tool_id in ("dataflow.try", "dashboard.try"):
+        text = tools.tool_text(tool_id)
+        for told in filter(None, (text.description, text.native_description)):
+            assert said in told, (tool_id, told)
+
+
 def test_the_node_builder_names_the_new_nodes_type_when_it_delegates_its_content():
     """A ``node.content.generate`` delegation that names a ``nodeType`` and no
     ``nodeId`` writes a new node of that template, wherever the agent is

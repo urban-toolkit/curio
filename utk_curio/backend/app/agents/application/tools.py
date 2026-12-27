@@ -55,6 +55,7 @@ from utk_curio.backend.app.agents.domain import (
     networks,
     node_settings,
     plan_topology,
+    upstream_schema,
     widget_grammar,
 )
 from utk_curio.backend.app.agents.domain.tool_names import (
@@ -1137,6 +1138,18 @@ def _truncate(text: str) -> str:
     return kept_text.kept(text, None, TOOL_RESULT_MAX_CHARS) + ("\n" + agent_text.message("tools.result-truncated"))
 
 
+def tried_text(answer: dict) -> str:
+    """*answer*, what a try answers (``dataflow.try``, ``dashboard.try``), as
+    a tool's result. A try shows more rows of each output than a read does, so
+    an answer past :data:`TOOL_RESULT_MAX_CHARS` goes back to a read's
+    (``upstream_schema.with_fewer_rows``) before it is cut: no row takes the
+    place of a node or a tile."""
+    text = json.dumps(answer, ensure_ascii=False)
+    if len(text) > TOOL_RESULT_MAX_CHARS:
+        text = json.dumps(upstream_schema.with_fewer_rows(answer), ensure_ascii=False)
+    return _truncate(text)
+
+
 # catalog.search bounds (dev/50): plenty for ranking, small enough to never
 # crowd the context; description is display metadata, not a document.
 #: Bounds for the discovery tools, matching the catalog ones above. A portal can
@@ -2057,8 +2070,8 @@ def _execute_dashboard_try(spec: dict, params: dict, user_key: str, project_id: 
     """``dashboard.try``: the dashboard run with the call's control values as
     a viewer's run that keeps nothing, read tile by tile
     (``dashboard_tries.try_``)."""
-    status, text = dashboard_tries.try_(spec, params, user_key=user_key, project_id=project_id, reader=reader)
-    return status, _truncate(text)
+    status, answer = dashboard_tries.try_(spec, params, user_key=user_key, project_id=project_id, reader=reader)
+    return status, tried_text(answer) if isinstance(answer, dict) else _truncate(answer)
 
 
 def _execute_node_output_read(spec: dict, target: dict | None, params: dict, user_key: str,

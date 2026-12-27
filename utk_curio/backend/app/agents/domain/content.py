@@ -11,10 +11,12 @@ the bounded v1 part contracts below, and persists the resulting parts on the
 agent turn (`DEC-043`). Fail-open for model content: a malformed, oversized,
 or unknown block is *not* stripped — it stays visible exactly as the model
 wrote it and no parts attach; nothing the model says is ever silently lost.
-The one exception is a datasetCandidates block that did not become a card:
-its rows stay visible as text, without the tags, the fence or the JSON keys
-(#269, #356). Bounds are enforced here, server-side, never trusted from the
-model.
+Three exceptions: a datasetCandidates block that did not become a card keeps
+its rows visible as text, without the tags, the fence or the JSON keys (#269,
+#356); a report is its turn's card wherever the model wrote it
+(:func:`report_blocks`); and a block that only shows something is read
+although its last bracket is missing (:func:`_mended`). Bounds are enforced
+here, server-side, never trusted from the model.
 
 Part types (v1) and their bounds — the single place limits are named:
 
@@ -1364,12 +1366,34 @@ def _parse_delegate_request(raw: object) -> dict | None:
     return request if not errors else None
 
 
+#: The keys of a block that only shows something, and asks for nothing.
+_SHOWN_KEYS = frozenset({"suggestedPrompts", "cards", reports.TYPE})
+#: Every key of a block.
+_BLOCK_KEYS = _SHOWN_KEYS | {"dataflowPlan", "datasetCandidates", *REQUEST_KEYS}
+
+
+def _mended(body: str) -> dict | None:
+    """What a *body* that is no JSON holds when it misses only its last
+    bracket, as models leave it out of a block that ends in a list; None when
+    it is broken otherwise, when one part would hold another's key, since the
+    bracket it misses is then an earlier one, or when it does more than show
+    something (:data:`_SHOWN_KEYS`): a request, a plan and candidates are
+    asked for again, with what is wrong with them."""
+    try:
+        payload = json.loads(body + "}")
+    except ValueError:
+        return None
+    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
+    return payload if isinstance(payload, dict) and set(payload) == named and named <= _SHOWN_KEYS else None
+
+
 def parse_parts(body: str) -> list[dict] | None:
     """Validate a tail body into typed parts, or ``None`` when the whole block
-    is invalid (bad JSON, over bounds, a malformed known part, or nothing
-    usable). Unknown top-level keys are ignored — forward tolerance — but a
-    *known* key that fails its contract invalidates the block (fail-open to
-    text beats attaching half-validated content).
+    is invalid (bad JSON, but for what :func:`_mended` reads, over bounds, a
+    malformed known part, or nothing usable). Unknown top-level keys are
+    ignored (forward tolerance), but a *known* key that fails its contract
+    invalidates the block (fail-open to text beats attaching half-validated
+    content).
 
     Request rules (dev/41, dev/48): a ``proposal`` key is **runtime-emitted
     only** — a model that writes one invalidates the block (fail-open; the
@@ -1404,7 +1428,7 @@ def parse_parts(body: str) -> list[dict] | None:
     try:
         payload = json.loads(body)
     except (ValueError, TypeError):
-        return None
+        payload = _mended(body)
     if not isinstance(payload, dict):
         return None
     if body_bytes > TAIL_MAX_BYTES and "dataflowPlan" not in payload:
@@ -1711,6 +1735,34 @@ def _without_candidates_markup(visible: object) -> object:
     if cleaned == visible:
         return visible
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+#: A block wherever it stands in a text, to the first fence that begins a line
+#: and carries no tag: one in a text it quotes closes none, nor does the next
+#: block's opening.
+_WHOLE_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n```(?!\w)", re.DOTALL)
+
+
+def report_blocks(text: str) -> list[tuple[re.Match, list[dict]]]:
+    """Each block of *text* that holds a report, wherever it stands, and its
+    parts, unless it holds a plan or candidates too, which are not shown
+    alone: such a block counts only where any other does."""
+    found = []
+    for match in _WHOLE_BLOCK_RE.finditer(text):
+        parts = parse_parts(match.group(1)) or []
+        types = {part["type"] for part in parts}
+        if reports.TYPE in types and types <= {"suggestedPrompts", "card", reports.TYPE}:
+            found.append((match, parts))
+    return found
+
+
+def without_reports(text: str) -> str:
+    """*text* without its blocks that hold a report: the card of the turn that
+    wrote them shows the last one (``AttachmentTurn._keep_report``)."""
+    blocks = report_blocks(text)
+    for match, _parts in reversed(blocks):
+        text = text[: match.start()] + text[match.end():]
+    return text.strip() if blocks else text
 
 
 def extract_content(reply: str) -> tuple[str, list[dict]]:

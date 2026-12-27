@@ -313,7 +313,8 @@ class _Seams:
 
     def called(self, tool, status, arguments) -> None:
         """Note one tool call of the run: its tool, its status and the
-        arguments it gave, as the model gave them."""
+        arguments it gave, as the turn reads them: a node's id the model wrote
+        marks around is the plain id."""
         self.tool_calls.append({"tool": tool, "status": status, "arguments": arguments})
 
     def looked(self, tool, text, arguments, cards, loop_ctx) -> None:

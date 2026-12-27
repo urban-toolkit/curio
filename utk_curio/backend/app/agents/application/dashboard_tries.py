@@ -12,9 +12,11 @@ either. Each output a tile draws is read on the run's own threads as its step
 makes it, under that step's session, for the account the page's reader names
 (``viewer.page_reader``), before the run forgets it; here, on the turn's
 thread, each is described as ``node.output.read`` describes an output
-(``node_outputs``), holding none of the asker's saved keys. A tile's source
-the values do not reach shows its saved output, and one only a browser runs
-gives no result on the server: the try names the tiles that need one.
+(``node_outputs``), with more of its first rows
+(``upstream_schema.TRIED_ROWS``), holding none of the asker's saved keys. A
+tile's source the values do not reach shows its saved output, and one only a
+browser runs gives no result on the server: the try names the tiles that
+need one.
 
 Its runs count for the person who asked, a hosted guest's visitor counting as
 one, and every hosted guest's together, as an agent's jobs count
@@ -27,13 +29,12 @@ request of the person who asked: a run with none is refused.
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 
 from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import node_outputs
-from utk_curio.backend.app.agents.domain import agent_text, labels
+from utk_curio.backend.app.agents.domain import agent_text, labels, upstream_schema
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import providers
 
@@ -59,9 +60,10 @@ class _Rows:
     def __call__(self, node_id: str, output: dict, session: str, account) -> None:
         from utk_curio.backend.app.projects import output_reads
 
+        kinds = node_outputs.output_kinds(output)
         previews = [
             node_outputs.first_rows(output_reads.OutputRead(file_name=name, session=session, saved_path=None),
-                                    account=account)
+                                    account=account, most=upstream_schema.TRIED_ROWS, kind=kinds.get(name))
             for name in node_outputs.output_names(output)
         ]
         with self._lock:
@@ -122,10 +124,11 @@ def _ended(job, trial) -> bool:
 
 def _drawn(source: str, settled: dict | None, previews: list | None, keys: dict) -> dict:
     """What the try says of *source*, a node a tile draws: its output as
-    ``node.output.read`` gives it, or why there is none."""
+    ``node.output.read`` gives it, with as many rows as a try shows
+    (``upstream_schema.TRIED_ROWS``), or why there is none."""
     if previews:
         return {"nodeId": source, "output": node_outputs.output_of(
-            [node_outputs.described(preview, keys) for preview in previews])}
+            [node_outputs.described(preview, keys, most=upstream_schema.TRIED_ROWS) for preview in previews])}
     if settled is None:
         # The values do not reach it: the tile shows its saved output.
         return {"nodeId": source, "status": "unchanged"}
@@ -162,13 +165,14 @@ def _tiles(spec: dict, trial, rows: _Rows, keys: dict, *, templates, packages) -
     return record
 
 
-def try_(spec: dict, params: dict, *, user_key: str, project_id: str, reader) -> tuple[str, str]:
+def try_(spec: dict, params: dict, *, user_key: str, project_id: str, reader) -> tuple[str, str | dict]:
     """``dashboard.try`` of *spec*, the dataflow *project_id* as it is now:
     its dashboard run with the call's control values as an agent's try
     (``viewer.Try``), waited for within the turn's Stop and clock, and read
     tile by tile (:func:`_tiles`), for the person who asked: *reader*, else
-    the request's account. ``("ok", its JSON)``, or a refusal that says what
-    to change; a refused call runs nothing."""
+    the request's account. ``("ok", its tiles)``, which
+    ``tools._execute_dashboard_try`` writes as JSON, or a refusal that says
+    what to change; a refused call runs nothing."""
     from flask import has_request_context
 
     from utk_curio.backend.app.execution import run_starter
@@ -196,6 +200,5 @@ def try_(spec: dict, params: dict, *, user_key: str, project_id: str, reader) ->
         return "ok", agent_text.message("dashboard-try.nothing-ran")
     if not _ended(viewer.REGISTRY.get_job(started["runId"]), trial):
         return "error", agent_text.message("dashboard-try.out-of-time")
-    record = _tiles(spec, trial, rows, keys, templates=template_labels(user_key, project_id),
-                    packages=TemplateGrammars.for_account(user_key))
-    return "ok", json.dumps(record, ensure_ascii=False)
+    return "ok", _tiles(spec, trial, rows, keys, templates=template_labels(user_key, project_id),
+                        packages=TemplateGrammars.for_account(user_key))
