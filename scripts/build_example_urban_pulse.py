@@ -401,7 +401,7 @@ SHARED = [
     ("beat-rows", PYTHON, "Beat rows", "Take the beats of every pulse at the steps of the chosen kind of time.", ROWS_CODE, 5250, 870, 570, 330, {}),
     ("rank-panes", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 420, {}),
     ("distance-chart", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 340, {}),
-    ("beat-chart", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 760, {"widgets": BEATS_WIDGETS}),
+    ("beat-chart", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 830, {"widgets": BEATS_WIDGETS}),
 ]
 #: source, target, in the order of the target's inputs: the first is input_0.
 EDGES = [

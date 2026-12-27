@@ -218,7 +218,9 @@ and the [package's README](../../packages/curio.activity-pulses@1/README.md) eac
 
 ## Another city
 
-Copy a scenario with **Duplicate scenario** on its card. Then change the copy's two loading nodes, and nothing
-else: *Photos* hands on the events, with their local times, and the area, with a name and a short name of its
-own. *Known places* hands on some places, and the region of the one asked about. Connect the copy's *Regions*
-to *Similar*, and add `input_2` to the list in *Similar*'s code.
+1. Copy a scenario with **Duplicate scenario** on its card.
+2. Change the copy's two loading nodes, and none of its others. *Photos* hands on the events, with their local
+   times, and the area, with a name and a short name of its own. *Known places* hands on some places, and the
+   region of the one asked about.
+3. Connect the copy's *Regions* to *Similar*, and add `input_2` to the list in *Similar*'s code.
+4. Link the copy's map to the three charts with interaction edges, so that a brush lights it too.
