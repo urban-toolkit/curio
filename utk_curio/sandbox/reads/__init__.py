@@ -737,20 +737,27 @@ STAGED_FILE = "staged-file"
 # In this process
 # ---------------------------------------------------------------------------
 
+def folder_here(what) -> str:
+    """A folder of its own for *what* this process makes, a read or a call of a
+    package's tool. Refused 503 ``runner-unavailable`` when it cannot be made,
+    as that of one made in a child is (:func:`_read_in_a_child`)."""
+    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        return supervisor.make_scratch_dir(str(_shared_data_dir()))
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for {what}: {exc}") from exc
+
+
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
     on the inputs as this process reads them. An input that cannot be read is
-    the read's refusal, as it is in a child (:func:`run_in_a_child`), and a
-    read whose folder cannot be made is refused 503 ``runner-unavailable``,
-    as one made in a child is (:func:`_read_in_a_child`)."""
+    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
-    from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
 
-    try:
-        folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
-    except OSError as exc:
-        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
+    folder = folder_here("this read")
     files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:

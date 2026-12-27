@@ -856,15 +856,11 @@ def execute_tool(call, file_path, data_type, launch_dir=None, **staged):
     from utk_curio.sandbox import reads
     from utk_curio.sandbox.isolation import runner, supervisor
     from utk_curio.sandbox.util import tool_calls
-    from utk_curio.sandbox.util.parsers import _shared_data_dir
 
     with _exec_lock.hold("tool_in_process"):
         # The call has its place: its reply goes quiet until it ends (#889).
         run_place.took_place()
-        try:
-            folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
-        except OSError as exc:
-            raise reads.ReadRefused(503, "runner-unavailable", f"Could not make a folder for this tool: {exc}") from exc
+        folder = reads.folder_here("this tool")
         original_dir, original_environment = os.getcwd(), dict(os.environ)
         try:
             if launch_dir:

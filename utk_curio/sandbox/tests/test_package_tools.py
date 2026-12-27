@@ -289,7 +289,7 @@ def test_rows_are_numbered_over_all_of_them_and_listed_a_page_at_a_time(folder):
     """A hundred of them, or as many as 28,000 characters hold; the next
     answer goes on from the number this one gives. What a row tells is asked
     for the rows an answer lists alone."""
-    name = _stored(1)
+    name = _stored(_table())
 
     def asked(rows, **tool):
         answer = _answer(folder, name, "counted", rows=ROWS, tool=tool)
