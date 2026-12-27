@@ -1,0 +1,12 @@
+{
+  "sha256": {
+    "README.md": "9dd2f76bbc1509e88f33ec7d2bd9b02d0b903295ce926b4b65de2bca71e5a30c",
+    "manifest.json": "413a1c1e240b8df34b487614c78b8eb0281e36b1b738ec9bf04c12ea38f9acfd",
+    "skills/building-proposals/SKILL.md": "6960f2901e4f8b1656394e288ebe558762d9da3a15ed576d8dbd165257750576",
+    "skills/building-proposals/evals/evals.json": "5c37a394d24b2b1cdaa07cb82232c260f6e322bb2790fd4e0a9033a5f0e905ff",
+    "skills/building-proposals/evals/files/new-tower.json": "789ce8f445d4e9f6354008286dc1c1b1df051bd1faa8d04d766880d15b5fc8e0",
+    "skills/building-proposals/evals/truth.json": "8228fb50d7b7739bd0f87e8f41fc667f25722add2e7a351a4ed0cb42763b245a",
+    "sources/building_proposals.py": "5753d6244c59fa90fc0c02e8971893e4ce42821ae59ca7e1d837292c9cce1cd3",
+    "sources/stack-blocks.py": "557dddc0a2b29a1469e1bf73c9c43aa7b2c6fbe4c2728c3cec88bea176fbd87d"
+  }
+}

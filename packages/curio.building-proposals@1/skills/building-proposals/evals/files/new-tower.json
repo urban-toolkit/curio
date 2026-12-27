@@ -1,0 +1,190 @@
+{
+  "dataflow": {
+    "name": "A tower on the old hall's site",
+    "description": "A made-up street of four houses. A Map Editor clears one site and marks an outline there, Stack Blocks stands a tower of two blocks on it, and a map draws the street with it.",
+    "task": "Design a tower on the old hall's site.",
+    "timestamp": 0,
+    "provenance_id": "new-tower",
+    "packages": [
+      "curio.building-proposals@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "street",
+        "type": "curio.builtin/python-computation",
+        "title": "Street",
+        "x": 0,
+        "y": 0,
+        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# A made-up street of four buildings, in meters in UTM zone 33 north: the west,\n# south, east and north side of each, from the street's corner, and its height.\ncorner = (500000, 5000000)\nhouses = [\n    (1, \"Corner house\", 12, (0, 0, 20, 15)),\n    (2, \"Bakery\", 9, (25, 0, 45, 15)),\n    (3, \"Old hall\", 15, (0, 25, 45, 60)),\n    (4, \"Row house\", 12, (55, 0, 70, 30)),\n]\nx, y = corner\nstreet = gpd.GeoDataFrame(\n    {\n        \"building_id\": [number for number, _, _, _ in houses],\n        \"name\": [name for _, name, _, _ in houses],\n        \"height\": [height for _, _, height, _ in houses],\n        \"design\": 0,\n    },\n    geometry=[box(x + west, y + south, x + east, y + north) for _, _, _, (west, south, east, north) in houses],\n    crs=\"EPSG:32633\",\n)\nstreet.metadata = {\"name\": \"buildings\", \"layerType\": \"buildings\"}\nreturn street\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Make up a street of four buildings.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "site",
+        "type": "curio.builtin/edit-features",
+        "title": "Site",
+        "x": 800,
+        "y": 0,
+        "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"remove\", \"ids\": [3]},\n    {\"op\": \"add\", \"id\": 5, \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[500004, 5000027], [500040, 5000027], [500040, 5000057], [500004, 5000057], [500004, 5000027]]]}, \"values\": {\"name\": \"New tower\", \"design\": 1}},\n], key=\"building_id\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Remove the old hall and draw the new tower's outline in its place.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "tower",
+        "type": "curio.building-proposals/stack-blocks",
+        "title": "Tower",
+        "x": 1600,
+        "y": 0,
+        "content": "\"\"\"Stack Blocks.\n\nInput: a layer of buildings, such as a Map Editor gives, in which a column\nmarks the outlines to build on. Returns the layer with one to six blocks in\nplace of each marked outline, a row for each, and every other building as it\ncame. An Autark map draws it as buildings.\n\nThe Widgets tab gives the blocks from the ground up: their heights in meters,\na first 0 keeping the outline's own, and their widths and depths, in percent\nof the outline's box or in meters along its sides.\n\"\"\"\n\nfrom building_proposals import stack_blocks\n\nreturn stack_blocks(\n    input_0,\n    heights=[!! heights !!],\n    widths=[!! widths !!],\n    depths=[!! depths !!],\n    sizes=[!! sizes !!],\n    floor_height=float([!! floor_height !!]),\n    floor_area=float([!! floor_area !!]),\n    mark_column=[!! mark_column !!],\n    id_column=[!! id_column !!],\n    height_column=[!! height_column !!],\n    base_column=[!! base_column !!],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Stand a tower of two blocks on the new outline.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "heights",
+              "type": "number-list",
+              "label": "Block heights in m, from the ground up (a first 0 keeps the outline's own)",
+              "default": [
+                40
+              ],
+              "value": [
+                60,
+                40
+              ]
+            },
+            {
+              "name": "widths",
+              "type": "number-list",
+              "label": "Block widths, none above the one before it",
+              "default": [
+                100
+              ],
+              "value": [
+                100,
+                60
+              ]
+            },
+            {
+              "name": "depths",
+              "type": "number-list",
+              "label": "Block depths, none above the one before it",
+              "default": [
+                100
+              ],
+              "value": [
+                100,
+                60
+              ]
+            },
+            {
+              "name": "sizes",
+              "type": "choice",
+              "label": "Widths and depths in",
+              "default": "percent",
+              "options": {
+                "choices": [
+                  "percent",
+                  "meters"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "floor_height",
+              "type": "number",
+              "label": "Height of a floor",
+              "default": 3.4,
+              "options": {
+                "min": 1,
+                "step": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "floor_area",
+              "type": "number",
+              "label": "Floor area wanted (0 leaves the heights as they are)",
+              "default": 0,
+              "options": {
+                "min": 0,
+                "units": "m²"
+              }
+            },
+            {
+              "name": "mark_column",
+              "type": "text",
+              "label": "Column that marks the outlines",
+              "default": "design"
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column",
+              "default": "building_id"
+            },
+            {
+              "name": "height_column",
+              "type": "text",
+              "label": "Height column",
+              "default": "height"
+            },
+            {
+              "name": "base_column",
+              "type": "text",
+              "label": "Base column",
+              "default": "min_height"
+            }
+          ]
+        }
+      },
+      {
+        "id": "street-map",
+        "type": "curio.builtin/autk-grammar",
+        "title": "Street map",
+        "x": 2400,
+        "y": 0,
+        "content": "{\n  \"map\": {\n    \"id\": \"street\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"buildings\",\n        \"title\": \"Block\",\n        \"getFnv\": \"design_block\",\n        \"colorMapDomain\": [\n          \"1\",\n          \"2\"\n        ],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the street with the tower in it.",
+        "metadata": {
+          "keywords": []
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-streetout-sitein",
+        "source": "street",
+        "sourceHandle": "out",
+        "target": "site",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-siteout-towerin",
+        "source": "site",
+        "sourceHandle": "out",
+        "target": "tower",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-towerout-street-mapin",
+        "source": "tower",
+        "sourceHandle": "out",
+        "target": "street-map",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}
