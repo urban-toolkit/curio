@@ -1,0 +1,474 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "52-downtown-brooklyn-lots",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/52-downtown-brooklyn-lots.json",
+    "sha256": "c0a93051375cec4f43b9c2b4afd0825f5cbc743263f6ca30a6c4ff47b158ebd5",
+    "walkthrough": "docs/examples/52-downtown-brooklyn-lots.md"
+  },
+  "prompt": "How did the lots of Downtown Brooklyn, and of Brooklyn Heights and Cobble Hill beside it, split, merge and change use from 2011 to 2025, and what was built where they did? Take the yearly lots of those neighborhoods from the Data Catalog, each with its shape, and link the lots of a block that cover the same ground from one year to the next, so that each lot says whether it merged, split, only took a new number or stayed as it was. The step that does that is not part of the standard node set, so whatever provides it needs installing first. Then let me follow one block: a Vega-Lite chart with a row for each of its lots that changed and a dot for each year, with a line from each lot to what it became, and beside it the shapes of those lots, period by period at one scale. Open it on the block with the most mergers and splits. When I click another block in a chart it should follow that one, and when I click a lot there, show the shapes of the lots it is linked to. Take the yearly totals of the city's neighborhoods from the Data Catalog too, and show neighborhoods, blocks and the lots of that block in the same way: a map in Autark over the streets, colored by a measure or by how much it changed, gray where there is no value, linked to a matrix of places by years with a line under it for each place I click. Let me choose for all of them at once the measure, such as the floor area of homes, the change or the value, the year to compare with, the year of the maps and how many rows to show. The map of the lots should also show, beside it, what became of each lot. Give me a chart that counts the lots by one value and one that places them by two, both linked to the map of the lots, and a filter that joins the bars I click, the uses I check and a condition I write. It should change the totals of the blocks, and leave the other lots in gray. Last, add up the floors of homes and of offices in each year by what became of the lots, in each neighborhood, and show it as stacked bars. Put the map of the lots and those bars on the dashboard, and under them the charts of that one block.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.nyc.downtown-brooklyn-lots",
+      "data.nyc.neighborhood-land-use"
+    ],
+    "packages": [
+      "curio.parcel-history@1"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader2",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis7",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis8",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis9",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization7",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization8",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization9",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization10",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization11",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis10",
+        "type": "curio.parcel-history/link-lots",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "visualization4",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization2",
+        "to": "visualization5",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization6",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization7",
+        "kind": "interaction"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "loader2",
+        "to": "analysis10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis7",
+        "to": "analysis6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization11",
+        "kind": "data"
+      },
+      {
+        "from": "analysis8",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis8",
+        "to": "analysis5",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "visualization9",
+        "kind": "data"
+      },
+      {
+        "from": "visualization6",
+        "to": "visualization7",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization10",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization11",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "analysis10",
+        "to": "analysis6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "analysis7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "analysis8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "analysis9",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.nyc.downtown-brooklyn-lots",
+        "data.nyc.neighborhood-land-use"
+      ],
+      "paths": [],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "neighborhood"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "loader2",
+      "mustMention": [
+        "lot"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis10",
+      "mustMention": [
+        "lot"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "measure"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "shape"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis6",
+      "mustMention": [
+        "filter"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis9",
+      "mustMention": [
+        "floor"
+      ],
+      "outputKind": "dataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "external-network",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "external-network",
+        "scope": "execution",
+        "reason": "The maps stream OpenStreetMap's tiles; the plan and apply half of this fixture still runs offline."
+      },
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "The Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-27",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.nyc.downtown-brooklyn-lots",
+        "licence": "NYC Open Data Terms of Use"
+      },
+      {
+        "datasetId": "data.nyc.neighborhood-land-use",
+        "licence": "NYC Open Data Terms of Use"
+      }
+    ]
+  },
+  "notes": "Link Lots Across Years, a package's node that takes a table of lots by year and returns two tables: three levels of a city, each a map linked to a matrix, one node of settings read by four others, and clicks in three charts that selection tags hand to the nodes that follow a block, follow a lineage and filter the lots."
+}
