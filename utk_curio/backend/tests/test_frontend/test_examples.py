@@ -215,6 +215,14 @@ EXAMPLE_INVARIANTS = [
       "curio.activity-pulses/find-pulses": 2, "curio.activity-pulses/similar-pulses": 1,
       "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
       "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
+    # The lots of Downtown Brooklyn, year by year: a package's node links those
+    # that cover the same ground, and nine Python steps work out what eight
+    # charts and three maps draw. Seven interaction edges link the views: each
+    # map and its chart, the lots' views, and the two charts to filter by.
+    ("52-downtown-brooklyn-lots.json", 23, 33,
+     {"curio.builtin/data-loading": 2, "curio.parcel-history/link-lots": 1,
+      "curio.builtin/python-computation": 9, "curio.builtin/vis-vega": 8,
+      "curio.builtin/autk-grammar": 3}, True),
 ]
 
 
@@ -259,24 +267,27 @@ FAN_IN_NODES = {
     # the time chosen, and the map of both; Similar Pulses, and the rows of the
     # beats at the time chosen.
     "48-urban-pulse-city-rhythms.json": 8,
+    # The three nodes in view, of what the settings choose and of the lots of
+    # one block, the filter and the lots to plot.
+    "52-downtown-brooklyn-lots.json": 5,
 }
 
-
-#: The numbers below the highest that ports of papers under way hold
-#: (docs/PORTING.md). A port that lands takes its own off this list.
-HELD_FOR_PORTS = [43, 44, 45, 46, 47]
+#: The numbers kept for ports of papers on their way (docs/PORTING.md), which
+#: land in any order. A port that lands takes its own out of here.
+KEPT_FOR_PORTS = set(range(43, 52)) - {48}
 
 
 def test_examples_present():
-    """Every NN-*.json under docs/examples/ is sequentially numbered, with no gap but the numbers held for ports under way."""
+    """Every NN-*.json under docs/examples/ is sequentially numbered, with no
+    gap but the numbers kept for ports on their way, none of which is there."""
     paths = _example_json_paths()
     basenames = [os.path.basename(p) for p in paths]
     assert len(paths) >= 9, (
         f"Expected at least 9 example JSONs, found {len(paths)}: {basenames}"
     )
     prefixes = sorted(int(b[:2]) for b in basenames)
-    assert prefixes == [n for n in range(1, prefixes[-1] + 1) if n not in HELD_FOR_PORTS], (
-        f"Example prefixes have gaps or duplicates, or one of {HELD_FOR_PORTS} landed and is still held: {prefixes}"
+    assert prefixes == [n for n in range(1, len(prefixes) + len(KEPT_FOR_PORTS) + 1) if n not in KEPT_FOR_PORTS], (
+        f"Example prefixes have gaps or duplicates, or one kept for a port has landed: {prefixes}"
     )
 
 

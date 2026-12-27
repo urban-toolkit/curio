@@ -61,10 +61,12 @@ SKIPPED_DIR_NAMES = {"node_modules", "dist", "__pycache__"}
 #: source, and so name what they build.
 NOT_SCANNED = {
     "scripts/build_bedford_shadow_dataset.py": "builds the Crown Heights dataset around 1550 Bedford Avenue",
+    "scripts/build_brooklyn_lots_datasets.py": "builds the datasets of Brooklyn's lots and of New York's neighborhoods",
     "scripts/build_chicago_loop_layers_dataset.py": "builds the Chicago Loop layers dataset",
     "scripts/build_example_bedford_shadow.py": "builds the Crown Heights shadow example from its dataset",
     "scripts/build_example_chicago_loop_layers.py": "builds the Chicago Loop layers example from its dataset",
     "scripts/build_example_datasets.py": "builds the example datasets and writes their manifests",
+    "scripts/build_example_downtown_brooklyn_lots.py": "builds the Downtown Brooklyn lots example from its datasets and package",
     "scripts/build_example_idot.py": "builds the SAGE-IDOT example's datasets from its source and the team's files",
     "scripts/build_example_loop_tallest_buildings.py": "builds the Loop's tallest buildings example from its dataset",
     "scripts/build_example_mapillary.py": "builds the Mapillary sample dataset",
@@ -73,6 +75,7 @@ NOT_SCANNED = {
     "scripts/build_example_sideseeing_corners.py": "builds the West Loop's street corners dataset from its extract",
     "scripts/build_example_storage.py": "builds the example storage datasets",
     "scripts/build_example_tile2net_south_loop.py": "builds the South Loop's sidewalks example from its datasets and model",
+    "scripts/build_example_urban_pulse.py": "builds the Urban Pulse example from its datasets and package",
     "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",

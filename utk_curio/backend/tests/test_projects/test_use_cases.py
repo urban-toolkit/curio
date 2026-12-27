@@ -29,6 +29,7 @@ USE_CASES = [
     "41-tile2net-south-loop-sidewalks",
     "42-west-loop-sidewalk-review",
     "48-urban-pulse-city-rhythms",
+    "52-downtown-brooklyn-lots",
 ]
 
 

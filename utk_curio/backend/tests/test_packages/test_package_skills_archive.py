@@ -153,6 +153,7 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
 
 @pytest.mark.parametrize(("dir_name", "skill"), [
     ("curio.activity-pulses@1", "activity-pulses"),
+    ("curio.parcel-history@1", "parcel-history"),
     ("curio.rasterization@1", "rasterization"),
     ("curio.vega-lite@1", "vega-lite-charts"),
     ("model.curio.sam3@1", "sam3-tracking"),
@@ -161,8 +162,8 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
 def test_a_shipped_package_ships_its_skill_its_integrity_map_covers_it_and_an_add_brings_it(
     tmp_curio, dir_name, skill,
 ):
-    """Activity Pulses' ``skills/`` holds one skill, ``activity-pulses``,
-    Rasterization's one, ``rasterization``, the
+    """Activity Pulses' ``skills/`` holds one skill, ``activity-pulses``, Parcel
+    History's one, ``parcel-history``, Rasterization's one, ``rasterization``, the
     Vega-Lite package's one, ``vega-lite-charts``, SAM 3's model package one,
     ``sam3-tracking``, and Tile2Net's one, ``tile2net``, which Curio's strict
     reader takes; the package's
