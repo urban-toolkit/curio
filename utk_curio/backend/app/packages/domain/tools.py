@@ -41,6 +41,11 @@ LINES, OUTPUT = TAKES = ("lines", "output")
 #: and the column of ids it works on, the kind and the first of the rows it
 #: lists, and the save of a change.
 CURIO_PARAMETERS = ("nodeId", "view", "layer", "key", "kind", "from", "save")
+#: What Curio says in a read's answer beside what the function gives, so no
+#: tool calls its rows by one of these names: the summary and the note, where
+#: the call worked, what was read there, and the number the next answer starts
+#: from.
+ANSWER_FIELDS = ("summary", "note", "nodeId", "view", "editor", "layer", "key", "selects", "source", "next")
 
 #: How deep a parameter's schema may nest, itself included, and the most
 #: characters a tool's parameters take as JSON: every run that holds the tool
@@ -120,10 +125,11 @@ class ToolManifest:
 
     @property
     def offered(self) -> dict[str, dict]:
-        """Its own parameters as a model is offered them: the shapes of a
-        ``oneOf`` as one object of every property they give, since a server
-        that reads a call by its schema types a value by ``properties`` and
-        ``items`` alone. ``parameters`` keeps the shapes, to check a call by."""
+        """Its own parameters as a model is offered them, in the keywords
+        Curio's own tools use, which every endpoint reads: types, the values
+        of a text, items and properties, the shapes of a ``oneOf`` as one
+        object of every property they give. ``parameters`` keeps the shapes
+        and the bounds, to check a call by, and the tool's page says them."""
         return {name: _offered(schema) for name, schema in self.parameters.items()}
 
 
@@ -214,6 +220,9 @@ def _rows(raw: object, effect: str, where: str) -> ToolRows:
     name = raw.get("name")
     if not isinstance(name, str) or not _ROWS_RE.fullmatch(name):
         raise ToolsError(f"{where}.name must match {_ROWS_RE.pattern}, such as problems, not {name!r}")
+    if name in ANSWER_FIELDS:
+        raise ToolsError(f"{where}.name {name} is what Curio calls another part of an answer, as it does "
+                         f"{', '.join(other for other in ANSWER_FIELDS if other != name)}")
     if "kinds" not in raw:
         return ToolRows(name)
     kinds = raw["kinds"]
@@ -345,27 +354,32 @@ def _is_a(value: object, kind: str) -> bool:
 
 
 def _offered(schema: Mapping) -> dict:
-    """*schema* with the shapes of each ``oneOf`` in it as one object."""
+    """*schema* by its types, with the values a text takes, its items and its
+    properties, and the shapes of each ``oneOf`` in it as one object."""
     if "oneOf" in schema:
         first, *others = [_offered(shape) for shape in schema["oneOf"]]
         for other in others:
             first = _either(first, other, "")
         return first
-    found = dict(schema)
-    if "items" in found:
-        found["items"] = _offered(found["items"])
-    if "properties" in found:
-        found["properties"] = {name: _offered(inner) for name, inner in found["properties"].items()}
+    found = {"type": schema["type"]}
+    if schema["type"] == "string" and "enum" in schema:
+        found["enum"] = list(schema["enum"])
+    if "items" in schema:
+        found["items"] = _offered(schema["items"])
+    if "properties" in schema:
+        found["properties"] = {name: _offered(inner) for name, inner in schema["properties"].items()}
+        if schema.get("required"):
+            found["required"] = list(schema["required"])
     return found
 
 
 def _either(one: Mapping, other: Mapping, path: str) -> dict:
-    """The schema of a value that fits *one* or *other*, two schemas of one
-    type: every property of either, required when both require it, every value
-    either lists, and no bound the two do not share."""
+    """The schema of a value that fits *one* or *other*, two offered ones of
+    one type: every property of either, required when both require it, and
+    every value either lists, when both list some."""
     if one["type"] != other["type"]:
         raise ToolsError(f"gives {path} two types, {one['type']} and {other['type']}")
-    found = {key: value for key, value in one.items() if other.get(key) == value}
+    found: dict = {"type": one["type"]}
     if "enum" in one and "enum" in other:
         found["enum"] = [*one["enum"], *(value for value in other["enum"] if value not in one["enum"])]
     if one["type"] == "array":
@@ -377,7 +391,6 @@ def _either(one: Mapping, other: Mapping, path: str) -> dict:
             if name in mine and name in theirs else mine.get(name) or theirs[name]
             for name in dict.fromkeys([*mine, *theirs])
         }
-        found.pop("required", None)
         if required := [name for name in one.get("required", []) if name in other.get("required", [])]:
             found["required"] = required
     return found

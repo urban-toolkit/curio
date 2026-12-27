@@ -1,16 +1,18 @@
 """``test.line-tools@1``: the test package that defines tools for Curio's agents.
 
-Its tools count the rows a node gave (``count``, a read on an output), find the
-short lines of a layer a map draws (``short-lines``, a read on lines that lists
-rows) and take them out (``drop-short``, a change on lines that saves). Beside
-them it has one node and one skill, ``short-lines``. It declares no library and
-no other package.
+Its reads count the rows a node gave (``count``, on an output) and find the
+short lines of a layer a map draws (``short-lines``, on lines, which lists
+rows). Its changes take those lines out (``drop-short``, edits of their Map
+Editor, which it also saves), set a widget of a node to its count
+(``set-to-count``, settings, on an output) and select the lines
+(``pick-short``). Beside them it has one node and one skill, ``short-lines``.
+It declares no library and no other package.
 
-It is not in the shipped catalog, and no test puts it there: a browser test
-plants it in the catalog its backend reads (``catalog_test_package``,
-``test_frontend/utils/offline_install.py``), and a backend test copies it into
-a store (:func:`in_store`), into a catalog of its own (:func:`copied`), or
-among the packages that ship with a Curio of its own (:func:`shipped_with`).
+A browser test plants it in the catalog its backend reads
+(``catalog_test_package``, ``test_frontend/utils/offline_install.py``), and a
+backend test copies it into a store (:func:`in_store`), into a catalog of its
+own (:func:`copied`), or among the packages that ship with a Curio of its own
+(:func:`shipped_with`).
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ LINE_TOOLS_NAME = "Line Tools"
 COUNT = f"{LINE_TOOLS_ID}/count"
 SHORT_LINES = f"{LINE_TOOLS_ID}/short-lines"
 DROP_SHORT = f"{LINE_TOOLS_ID}/drop-short"
-READS, CHANGES = [COUNT, SHORT_LINES], [DROP_SHORT]
+SET_TO_COUNT = f"{LINE_TOOLS_ID}/set-to-count"
+PICK_SHORT = f"{LINE_TOOLS_ID}/pick-short"
+READS, CHANGES = [COUNT, SHORT_LINES], [DROP_SHORT, SET_TO_COUNT, PICK_SHORT]
 #: Its skill, by its name and as an agent's manifest names it.
 SKILL = "short-lines"
 SKILL_REF = f"{LINE_TOOLS_ID}/{SKILL}"
@@ -68,8 +72,7 @@ def in_store(user_key: str, **kwargs) -> Path:
 
 def shipped_with(root: Path, monkeypatch, names: Iterable[str] = (LINE_TOOLS,)) -> Path:
     """A folder of shipped packages, *root*, for a Curio that ships the
-    packages *names* and no other: its list names them, whatever else a test
-    copies there. Returns the folder."""
+    packages *names*: its list names them. Returns the folder."""
     from utk_curio.backend.app.packages.repositories import shipped_packages
 
     root = Path(root)

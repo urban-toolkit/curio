@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -156,6 +157,14 @@ def test_a_tool_declares_no_parameter_curio_adds(tmp_path, name):
     assert _schema_errors([tool])
 
 
+@pytest.mark.parametrize("name", package_tools.ANSWER_FIELDS)
+def test_a_tool_calls_its_rows_by_no_name_of_another_part_of_the_answer(tmp_path, name):
+    tool = {**READ, "rows": {"name": name}}
+    with pytest.raises(ManifestError, match=f"rows.name {name} is what Curio calls another part of an answer"):
+        load_package_manifest(_with_tools(tmp_path, [tool]))
+    assert _schema_errors([tool])
+
+
 @pytest.mark.parametrize("tools, said", [
     ([{**READ, "id": f"tool-{n}"} for n in range(9)], "tools lists 9 tools: a package defines at most 8"),
     ([READ, {**CHANGE, "id": READ["id"]}], "tools[1].id 'check' is another tool's"),
@@ -218,16 +227,47 @@ def test_curio_adds_the_parameters_that_say_where_a_call_works_and_which_rows_it
 
 def test_the_shapes_of_a_oneof_are_offered_as_one_object():
     (tool,) = package_tools.parse_tools([{**READ, "parameters": {"fixes": FIXES}}])
-    assert tool.offered == {"fixes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {
+    assert tool.offered == {"fixes": {"type": "array", "items": {
         "type": "object", "required": ["fix", "line"], "properties": {
             "fix": {"type": "string", "enum": ["snap", "join", "remove"]},
             "line": {"type": "string"},
             "to": {"type": "string"},
-            "shorterThan": {"type": "number", "exclusiveMinimum": 0, "maximum": 200},
+            "shorterThan": {"type": "number"},
         }}}}
     assert tool.parameters["fixes"] == FIXES, "a call is checked by the shapes the manifest gives"
     assert tool_pages.paths_of(tool.offered) == {
         "fixes", "fixes[]", "fixes.fix", "fixes.line", "fixes.to", "fixes.shorterThan"}
+
+
+def test_a_parameter_is_offered_in_the_keywords_curios_own_tools_use():
+    """Whatever a manifest may say of a parameter, a model is offered the
+    keywords it is offered of Curio's own tools, and the manifest keeps the
+    others, which a call is checked by."""
+    from utk_curio.backend.app.agents.application.tools import REGISTRY
+
+    def keywords(schemas) -> set:
+        """The keywords *schemas* use, of their parts too, and of what they
+        list the values."""
+        found: set = set()
+        for schema in schemas:
+            found |= {(key, schema["type"]) if key == "enum" else key for key in schema}
+            found |= keywords([schema["items"]] if "items" in schema else [])
+            found |= keywords(schema.get("properties", {}).values())
+        return found
+
+    every = {
+        "fixes": FIXES, "name": {"type": "string", "minLength": 1, "maxLength": 9, "enum": ["a", "b"]},
+        "size": {"type": "integer", "enum": [1, 2], "exclusiveMaximum": 9}, "on": {"type": "boolean", "enum": [True]},
+        "far": {"type": "number", "minimum": 0.5, "maximum": 10},
+        "where": {"type": "object", "required": ["at"], "properties": {"at": {
+            "type": "array", "uniqueItems": True, "minItems": 2, "maxItems": 2, "items": {"type": "number"}}}},
+    }
+    (tool,) = package_tools.parse_tools([{**READ, "parameters": every}])
+    assert keywords(tool.offered.values()) <= keywords(contract.parameters for contract in REGISTRY.values())
+    assert tool.offered["name"] == {"type": "string", "enum": ["a", "b"]}
+    assert tool.offered["where"] == {"type": "object", "required": ["at"], "properties": {
+        "at": {"type": "array", "items": {"type": "number"}}}}
+    assert dict(tool.parameters) == every
 
 
 # --- The files behind the tools -----------------------------------------------------------
@@ -308,11 +348,11 @@ FILES = {
     "a-module-of-pythons": ({"change": _tool(0, function="os:getcwd")}, "the package ships no module os"),
     "a-name-its-all-lacks": ({"change": _tool(1, function="line_tools.short:_short")},
                              "line_tools.short:_short, which the module's __all__ does not list"),
-    "a-module-with-no-all": ({"files": _module('__all__ = ["drop_short", "short_lines"]\n', ""),
+    "a-module-with-no-all": ({"files": _module('__all__ = ["drop_short", "pick_short", "short_lines"]\n', ""),
                               "change": _tool(1, function="line_tools.short:short_lines")},
                              "which the module's __all__ does not list"),
     "a-name-that-is-no-function": (
-        {"files": _module('__all__ = ["drop_short", "short_lines"]\n', '__all__ = ["LIMIT"]\n\nLIMIT = 5\n'),
+        {"files": _module('__all__ = ["drop_short", "pick_short", "short_lines"]\n', '__all__ = ["LIMIT"]\n\nLIMIT = 5\n'),
          "change": _tool(1, function="line_tools.short:LIMIT")},
         "line_tools.short defines no public function named 'LIMIT'"),
     "a-module-that-does-not-parse": ({"files": _module("def short_lines(lines, *, under=5.0):", "def short_lines(lines"),
@@ -366,11 +406,11 @@ def test_a_package_whose_files_do_not_hold_its_tools_is_refused_everywhere(tmp_c
     assert not (catalog / line_tools.LINE_TOOLS).exists()
 
 
-def test_the_check_reads_a_module_and_never_runs_it(tmp_path):
+def test_a_module_is_checked_by_its_text(tmp_path):
     mark = tmp_path / "ran"
     root = _package(tmp_path / "package", files=_module(
-        '__all__ = ["drop_short", "short_lines"]\n',
-        f'__all__ = ["drop_short", "short_lines"]\n\nopen({str(mark)!r}, "w").close()\nraise SystemExit("ran")\n'))
+        '__all__ = ["drop_short", "pick_short", "short_lines"]\n',
+        f'__all__ = ["drop_short", "pick_short", "short_lines"]\n\nopen({str(mark)!r}, "w").close()\nraise SystemExit("ran")\n'))
     assert refusal(root, load_package_manifest(root)) is None
     assert not mark.exists()
 
@@ -475,7 +515,9 @@ def test_an_agents_extension_that_drops_a_tool_is_refused(installed):
         }))
 
     assert "tools.md" in plan(raw["tools"]).files_preserved
-    with pytest.raises(ExtensionError, match=r"drops the installed tool\(s\) \['drop-short', 'short-lines'\]"):
+    dropped = sorted(tool["id"] for tool in raw["tools"][1:])
+    assert len(dropped) > 1
+    with pytest.raises(ExtensionError, match=re.escape(f"drops the installed tool(s) {dropped}")):
         plan(raw["tools"][:1])
 
 
@@ -496,13 +538,17 @@ def test_a_listing_shows_a_packages_tools_and_skills_for_agents(installed, caplo
          "description": "Finds the lines of a layer a map draws that are shorter than a length"},
         {"id": "drop-short", "label": "Take out short lines", "effect": "change",
          "description": "Takes out the lines of a layer that are shorter than a length"},
+        {"id": "set-to-count", "label": "Set a widget to the count", "effect": "change",
+         "description": "Sets a widget of a node to how many rows the node gave"},
+        {"id": "pick-short", "label": "Select short lines", "effect": "change",
+         "description": "Selects the lines of a layer a map draws that are shorter than a length"},
     ]
     (skill,) = payload["skills"]
     assert skill["name"] == line_tools.SKILL and skill["description"].startswith("Use this skill when")
     # A skill that no longer reads leaves the package in its listing.
     (installed / "skills" / line_tools.SKILL / "SKILL.md").write_text("no frontmatter", encoding="utf-8")
     payload = listed()
-    assert payload["skills"] == [] and len(payload["tools"]) == 3
+    assert payload["skills"] == [] and len(payload["tools"]) == len(line_tools.manifest()["tools"])
     assert any("its package's listing leaves it out" in record.getMessage() for record in caplog.records)
 
 

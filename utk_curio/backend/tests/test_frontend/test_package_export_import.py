@@ -445,14 +445,14 @@ def test_a_package_says_what_it_gives_agents_before_it_is_added_and_after(
 
         card.get_by_role("button", name=f"View {line_tools.LINE_TOOLS_NAME} details").click()
         details = page.get_by_role("dialog", name="Package details")
-        expect(details.get_by_role("heading", name="For agents (4)")).to_be_visible(timeout=15000)
-        section = details.locator('[data-curio-for-agents="true"]')
         tools = line_tools.manifest()["tools"]
+        expect(details.get_by_role("heading", name=f"For agents ({len(tools) + 1})")).to_be_visible(timeout=15000)
+        section = details.locator('[data-curio-for-agents="true"]')
         chips = {"read": "Reads", "change": "Changes"}
         for row, tool in zip(section.get_by_role("listitem").all(), tools):
             for text in (tool["label"], tool["description"], chips[tool["effect"]]):
                 expect(row.get_by_text(text, exact=True)).to_be_visible()
-        expect(section.get_by_role("listitem")).to_have_count(4)
+        expect(section.get_by_role("listitem")).to_have_count(len(tools) + 1)
         expect(section).to_contain_text(
             "Every agent on a dataflow that uses this package has the tools that read, and the skill."
         )

@@ -457,7 +457,7 @@
             "not": { "enum": ["nodeId", "view", "layer", "key", "kind", "from", "save"] }
           },
           "additionalProperties": { "$ref": "#/$defs/toolParameter" },
-          "description": "The tool's own parameters, each one's schema by its name, a parameter of the function. tools.md gives each its text. Curio adds those that say where a call works and which rows it lists, so a tool declares none of nodeId, view, layer, key, kind, from and save."
+          "description": "The tool's own parameters, each one's schema by its name, a parameter of the function. Curio checks a call by them. A model is offered their types and the values a text takes, and reads the rest, such as a bound, in the text tools.md gives each. Curio adds those that say where a call works and which rows it lists, so a tool declares none of nodeId, view, layer, key, kind, from and save."
         },
         "required": {
           "type": "array",
@@ -472,7 +472,8 @@
             "name": {
               "type": "string",
               "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
-              "description": "What the answer calls the rows, such as 'problems'."
+              "not": { "enum": ["summary", "note", "nodeId", "view", "editor", "layer", "key", "selects", "source", "next"] },
+              "description": "What the answer calls the rows, such as 'problems': none of summary, note, nodeId, view, editor, layer, key, selects, source and next, which Curio calls the answer's other parts."
             },
             "kinds": {
               "type": "array",

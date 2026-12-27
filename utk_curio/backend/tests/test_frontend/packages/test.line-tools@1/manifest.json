@@ -10,7 +10,7 @@
     "packages": {},
     "python": {}
   },
-  "description": "Test package: tools and a skill for Curio's agents, beside one node. Its tools count the rows a node gave, find the short lines of a layer a map draws, and take them out. It declares no library.",
+  "description": "Test package: tools and a skill for Curio's agents, beside one node. Its tools count the rows a node gave, set a widget to that count, find the short lines of a layer a map draws, take them out and select them. It declares no library.",
   "id": "test.line-tools",
   "license": "MIT",
   "name": "Line Tools",
@@ -76,7 +76,7 @@
         "name": "found",
         "kinds": [
           "short",
-          "point"
+          "tiny"
         ]
       }
     },
@@ -106,6 +106,42 @@
         "under"
       ],
       "saves": true
+    },
+    {
+      "id": "set-to-count",
+      "label": "Set a widget to the count",
+      "description": "Sets a widget of a node to how many rows the node gave",
+      "effect": "change",
+      "takes": "output",
+      "function": "line_tools:set_to_count",
+      "parameters": {
+        "widget": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      },
+      "required": [
+        "widget"
+      ]
+    },
+    {
+      "id": "pick-short",
+      "label": "Select short lines",
+      "description": "Selects the lines of a layer a map draws that are shorter than a length",
+      "effect": "change",
+      "takes": "lines",
+      "function": "line_tools:pick_short",
+      "parameters": {
+        "under": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "under"
+      ]
     }
   ],
   "version": "1.0.0"

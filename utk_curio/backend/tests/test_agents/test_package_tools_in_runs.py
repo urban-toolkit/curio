@@ -57,6 +57,8 @@ from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 
 
 FIXER = "agent.curio.network-fixer@1"
 HELPER = "agent.test.line-helper@1"
+#: A hosted guest's sign-in to the shared guest account.
+GUEST_TOKEN = "hosted-guest-of-the-line-tools"
 CANNOT_RUN = agent_text.message("package-tool.cannot-run-yet")
 #: A dataflow's node of the test package.
 NODES = [{"id": "count", "type": line_tools.ROW_COUNT, "content": "return 1", "x": 0, "y": 0}]
@@ -153,7 +155,8 @@ def test_a_tool_is_the_copys_a_run_of_the_packages_nodes_takes(account, lockfile
     (package,) = dataflow_tools(key, spec)
     assert package.manifest.major == major and package.store_key == key
     assert package.root == (second.parent / f"{line_tools.LINE_TOOLS_ID}@{major}").resolve()
-    assert len(package.tools) == (3 if major == 1 else 2)
+    every = [*line_tools.READS, *line_tools.CHANGES]
+    assert len(package.tools) == len(every) - (major == 2)
     if len(lockfile) == 1 and major == 2:
         assert modules_for_node(key, line_tools.ROW_COUNT)["root"] == str(package.root / "sources")
 
@@ -205,6 +208,31 @@ def test_an_editors_agent_holds_the_tools_of_the_packages_the_owner_added_and_no
     assert sorted(everything) == sorted([*hers, *named_by_him]) and skills == [line_tools.SKILL]
 
 
+@pytest.mark.parametrize("in_store", [True, False], ids=["in-the-guests-store", "not-there"])
+def test_a_hosted_guests_agent_holds_the_tools_of_the_packages_the_guests_store_holds(
+    client, db, tmp_curio, script, monkeypatch, in_store,
+):
+    """On the guest's own copy of an example that uses the package, from the
+    store the hosted guests share, where the nodes of their runs find it."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
+
+    hosted_guests(GUEST_TOKEN)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example = curios_dataflow(client, {"name": "Example", "outputs": [], "spec": {"dataflow": {
+        "nodes": NODES, "edges": [], "packages": [line_tools.LINE_TOOLS]}}})
+    if in_store:
+        line_tools.in_store(GUEST_KEY)
+    for coord, package in ((NB, [*line_tools.READS, *line_tools.CHANGES]), (EVALUATOR, line_tools.READS)):
+        chat = f"/api/agents/projects/{example}/attachments/{_attach(client, _auth(GUEST_TOKEN), example, coord)}"
+        resp = client.post(f"{chat}/run", json={"message": "go"}, headers=_auth(GUEST_TOKEN))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        turn = client.get(f"{chat}/session", headers=_auth(GUEST_TOKEN)).get_json()["turns"][-1]
+        assert [tool for tool in turn["execution"]["pins"]["tools"] if tool.startswith("test.")] == (
+            package if in_store else []), coord
+
+
 # --- What an agent is told of them ------------------------------------------------------------
 
 
@@ -230,9 +258,8 @@ def test_a_fenced_run_is_told_each_tools_description_and_a_native_one_is_offered
         "view": {"type": "string", "description": curios["view"]},
         "layer": {"type": "string", "description": curios["layer"]},
         "key": {"type": "string", "description": curios["key"]},
-        "under": {"type": "number", "minimum": 0.5, "maximum": 100,
-                  "description": "The length in metres, from 0.5 to 100. 5 when left out."},
-        "kind": {"type": "string", "enum": ["short", "point"], "description": curios["kind"]},
+        "under": {"type": "number", "description": "The length in metres, from 0.5 to 100. 5 when left out."},
+        "kind": {"type": "string", "enum": ["short", "tiny"], "description": curios["kind"]},
         "from": {"type": "integer", "description": curios["from"]},
     }}
     drop = offered["test__line-tools___drop-short"]["parameters"]
@@ -361,10 +388,10 @@ def test_an_agent_that_names_a_packages_tool_holds_it_in_every_dataflow_from_the
                 assert contracts[tool_id].package.store_key == _user_dir_key(account)
 
 
-def test_a_named_tool_is_never_one_of_a_package_that_does_not_ship(client, account, shipped, scripted, tmp_path):
-    """The shipped folder also takes what people publish: a later major of the
-    package there, and a package not on the list, give no named tool, and
-    neither does the account's own copy."""
+def test_a_named_tool_is_the_one_of_the_package_the_list_names(client, account, shipped, scripted):
+    """At the major the list of the packages that ship names, beside a later
+    one of the folder and a package the list does not name, and with another
+    copy in the account's store."""
     line_tools.copied(shipped, major=2, change=lambda raw: raw["tools"][0].update(label="Count anything"))
     line_tools.copied(shipped, package_id="test.other-tools")
     line_tools.in_store(_user_dir_key(account), package_id="test.third-tools")
