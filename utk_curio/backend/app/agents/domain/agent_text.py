@@ -388,13 +388,18 @@ def section(page: str, name: str) -> str:
     return found[name]
 
 
+def places(text: str) -> frozenset[str]:
+    """The names of the places *text* holds for values, ``{name}`` each."""
+    return frozenset(_VALUE_RE.findall(text))
+
+
 def fill(text: str, values: Mapping[str, str], where: str) -> str:
     """*text*, a section as an agent reads it, with each ``{name}`` it holds
     replaced by ``values[name]``, in one pass, so a value is never read as the
     place of another. Raises :class:`AgentTextError`, naming *where*, when the
     text holds a place no value fills or a value has no place in it: a section
     that lost a place would drop what the code knows."""
-    named = set(_VALUE_RE.findall(text))
+    named = places(text)
     missing = sorted(named - set(values))
     unplaced = sorted(set(values) - named)
     if missing or unplaced:

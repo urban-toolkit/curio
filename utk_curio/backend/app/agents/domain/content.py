@@ -42,6 +42,7 @@ from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import kept_text
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import reports
+from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.domain.contracts import MAX_NOTES
 
 TAIL_FENCE = "```curio.v1"
@@ -103,9 +104,6 @@ NODE_BUILD_CAPABILITY = "node.build"
 #: (``delegation.runs_as_a_helper``). The builders' check of the code they
 #: generate, which ran so while its agent was a helper.
 HELPER_CAPABILITIES = frozenset({"content.quality.evaluate"})
-# Tool ids share the capability grammar (mirrors manifest.CAPABILITY_ID_RE —
-# duplicated here so the content contract stays import-light).
-_TOOL_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
 
 # Proposal display bounds (runtime-emitted part, memo dev/41).
 _PROPOSAL_SUMMARY_MAX_CHARS = 200
@@ -372,7 +370,7 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
     if not isinstance(raw, dict):
         return None, [agent_text.message("request.not-object")]
     tool = raw.get("tool")
-    if not (isinstance(tool, str) and _TOOL_ID_RE.match(tool)):
+    if not (isinstance(tool, str) and tool_names.TOOL_ID_RE.match(tool)):
         return None, [agent_text.message("request.tool-not-an-id")]
     params = raw.get("params", {})
     if not isinstance(params, dict):
@@ -1342,7 +1340,7 @@ def parse_delegate_request_verbose(raw: object) -> tuple[dict | None, list[str]]
     if not isinstance(raw, dict):
         return None, [agent_text.message("request.delegate-not-object")]
     capability = raw.get("capability")
-    if not (isinstance(capability, str) and _TOOL_ID_RE.match(capability)):
+    if not (isinstance(capability, str) and tool_names.CAPABILITY_ID_RE.match(capability)):
         return None, [agent_text.message("request.delegate-capability-not-an-id")]
     inputs = raw.get("inputs", {})
     if not isinstance(inputs, dict):
