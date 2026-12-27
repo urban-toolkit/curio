@@ -1,6 +1,6 @@
 {
   "sha256": {
-    "README.md": "4cdab695c12b1b4c8f81fe28231bb2157779c5e21d0c6a61422b4abbefa2542d",
+    "README.md": "0af58b10796eeb3ee9567e115b66fb5e010f9a7d459c909d23702b2610933011",
     "manifest.json": "75915dd4a4acc46ce507c117039b563562f1c5a8391fd24c30e94d21d4ceac77",
     "skills/openstreetmap/SKILL.md": "1206545936743dffe5b11e9b8e48b8ded8675c1884d0a64929f0535c43ba2045",
     "skills/openstreetmap/evals/evals.json": "e20d7a05fb87d0022974f50ddacff962b9fb1e2c9a0d7a0387263cd91dfc8af3",

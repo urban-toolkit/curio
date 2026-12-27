@@ -110,6 +110,8 @@ base from `min_height`, else 3.4 m a level of `min_level` or
 - The buildings are as good as the extract. Where people have mapped few
   heights, most pieces have none.
 - An extract cut at a box holds the buildings on its edge as they were cut.
+- The node reads the whole extract, for a box too. Cut the extract of a state or
+  a country down to its city first.
 
 ## Skills
 
