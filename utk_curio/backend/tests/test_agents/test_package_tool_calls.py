@@ -604,7 +604,9 @@ def test_a_run_that_holds_such_a_tool_is_told_that_a_selection_takes_it(used):
     inside = its.parameters["properties"]["problems"]["properties"]
     assert inside.pop("tool") == {"type": "string", "enum": [SHORT], "description": text}
     assert inside.pop("under")["type"] == "number"
-    assert inside.pop("kinds")["items"]["enum"] == ["end", "crossing", "touch", "duplicate", "part", "short", "tiny"]
+    kinds = ["end", "crossing", "touch", "duplicate", "part"]
+    assert inside.pop("kinds")["items"]["enum"] == [*kinds, "short", "tiny"]
     plain = curios.parameters["properties"]["problems"]["properties"]
-    assert set(inside) == set(plain) - {"kinds"} and "tool" not in plain
+    assert plain["kinds"]["items"]["enum"] == kinds and "tool" not in plain
+    assert set(inside) == set(plain) - {"kinds"}
     assert run_tools.for_chat(used.key, "p", None, {"dataflow": {"nodes": []}})[0]["view.select"] is curios
