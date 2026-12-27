@@ -173,6 +173,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 - **Loading hands on general tables.** It renames the source's columns, turns codes into names and units into metric ones, puts times on the local clock, and fills or drops what the source lacks. Your page lists what it hands on, and computing reads nothing else.
 - **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
+- **A menu can name a city too.** The options of a Choice or a Checkbox group and the ends of a Slider are fixed, so a menu of one city's districts belongs to a loading node. A computing node takes a click through a selection tag, or a rank, or years counted back from the last one in the data.
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
 - **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes.
 
@@ -180,7 +181,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 ### Give each step its package
 
-**Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node cannot call them.
+**Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node can call those of the built-in package alone, such as `spatial_join`.
 
 **What is useful without your paper gets a package of its own.** [Rasterization](../packages/curio.rasterization@1/) came with SCOUT's shadow model. It is a package beside the model's, and other dataflows use it too.
 
