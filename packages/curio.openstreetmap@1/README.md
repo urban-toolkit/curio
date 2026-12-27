@@ -92,7 +92,7 @@ top.
 - **The outline keeps the ground that no part of its own describes,** at its own
   height. Strips narrower than 2 m go, and so does an outline with nothing left.
 - **An outline with no height** keeps that ground with none. So does one as tall
-  as a part that describes it, within 0.1 m: that height is the part's.
+  as a part that describes it, within 0.5 m: that height is the part's.
 - **A part with no height** goes: its ground stays its outline's.
 
 Pillars (`man_made=pillar`) and what lies under the ground

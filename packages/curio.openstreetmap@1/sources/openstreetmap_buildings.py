@@ -45,8 +45,8 @@ __all__ = ["read_buildings"]
 HOLDS = 0.9
 #: How far below its outline's roof a part may start, in meters, and still stand on it.
 ON_THE_ROOF = 1.0
-#: How far apart two heights may be, in meters, and still be the same height.
-SAME_HEIGHT = 0.1
+#: How far apart two heights may be, in meters, and still be the same height: one may be rounded to a whole meter.
+SAME_HEIGHT = 0.5
 #: The narrowest ground an outline keeps, in meters.
 STRIP = 2.0
 #: Meters to a level, as an Autark map counts a building's levels.

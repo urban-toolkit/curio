@@ -62,9 +62,9 @@ WAYS = {
     402: part(box(0, 0, 20, 40), height="80"),
     403: part(box(20, 0, 30, 40), height="30"),
     411: outline(box(0, 50, 50, 90), height="80"),
-    412: part(box(0, 50, 20, 90), height="80.1"),
+    412: part(box(0, 50, 20, 90), height="80.5"),
     421: outline(box(60, 0, 110, 40), height="80"),
-    422: part(box(60, 0, 80, 40), height="80.2"),
+    422: part(box(60, 0, 80, 40), height="80.6"),
     # 5. The outline has no height, and its part has one.
     501: outline(box(0, 0, 50, 40), building_part="yes"),
     502: part(box(0, 0, 20, 40), height="60"),

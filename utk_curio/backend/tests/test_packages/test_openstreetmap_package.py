@@ -65,9 +65,9 @@ CASES = {
     "an outline as tall as one of its parts": {
         "way/401": {"way/401": (0, None, 800), "way/402": (0, 80, 800), "way/403": (0, 30, 400)},
     },
-    "an outline 0.1 m lower than its part, the same height, and one 0.2 m lower, another": {
-        "way/411": {"way/411": (0, None, 1200), "way/412": (0, 80.1, 800)},
-        "way/421": {"way/421": (0, 80, 1200), "way/422": (0, 80.2, 800)},
+    "an outline 0.5 m lower than its part, the same height, and one 0.6 m lower, another": {
+        "way/411": {"way/411": (0, None, 1200), "way/412": (0, 80.5, 800)},
+        "way/421": {"way/421": (0, 80, 1200), "way/422": (0, 80.6, 800)},
     },
     "an outline with no height whose part has one": {
         "way/501": {"way/501": (0, None, 1200), "way/502": (0, 60, 800)},
