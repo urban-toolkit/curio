@@ -8,7 +8,7 @@ first time Curio needs it: from the commit its package was built from, checked
 against the size and sha256 the release build recorded, through the egress
 policy, into Curio's state directory.
 
-- The packaging: the manifests name exactly the fifteen files ``EXPECTED``
+- The packaging: the manifests name exactly the seventeen files ``EXPECTED``
   lists; ``MANIFEST.in`` and ``setup.py``, applied as setuptools applies
   them, leave out exactly those and the frontend's source maps; the release
   script records each. A new dataset's manifest is all it takes to leave its
@@ -301,10 +301,10 @@ def test_the_record_names_a_commit(tmp_path):
 
 
 def test_the_manifests_name_exactly_the_files_the_pip_package_leaves_out(monkeypatch):
-    """Each of the fifteen files (``EXPECTED``) is named in
+    """Each of the seventeen files (``EXPECTED``) is named in
     ``downloadOnFirstUse`` by the manifest of its dataset, Discovery source or
     model package, by its path in that folder or by that of a folder it is in,
-    and no manifest names another. A running Curio reads the same fifteen from
+    and no manifest names another. A running Curio reads the same seventeen from
     the manifests."""
     named = set()
     for catalog in ("datasets", "discovery", "packages"):
