@@ -202,6 +202,13 @@ def _raw_templates_by_id(manifest_raw: Mapping[str, Any], where: str) -> dict[st
     return out
 
 
+def _tool_ids(manifest_raw: Mapping[str, Any]) -> set[str]:
+    """The ids of the tools a manifest, as written, defines for Curio's agents."""
+    tools = manifest_raw.get("tools")
+    return {tool["id"] for tool in (tools if isinstance(tools, list) else ())
+            if isinstance(tool, dict) and isinstance(tool.get("id"), str)}
+
+
 def _check_behavior_key_collisions(draft_templates: Mapping[str, dict],
                                    manifest_raw: Mapping[str, Any]) -> None:
     """V1 collision rule (dev/89 §3.2): when the package registers its own
@@ -247,9 +254,9 @@ def plan_extension(snapshot: ExtensionSnapshot, request: PackageBuildRequest) ->
     """Compute the extension plan for *request* against *snapshot*.
 
     Refuses: mode/target mismatches, a stale ``baseDigest``, a coordinate
-    change, duplicate draft template ids, implicit template removal, and
-    behavior-key collisions. Every base file the draft does not override is
-    preserved byte-identical (see :func:`merged_files`).
+    change, duplicate draft template ids, implicit removal of a template or of
+    a tool for agents, and behavior-key collisions. Every base file the draft
+    does not override is preserved byte-identical (see :func:`merged_files`).
     """
     if request.mode != "extend":
         raise ExtensionError(f"plan_extension requires an extend request, got {request.mode!r}")
@@ -274,6 +281,12 @@ def plan_extension(snapshot: ExtensionSnapshot, request: PackageBuildRequest) ->
         raise ExtensionError(
             f"draft manifest drops installed template(s) {missing} — implicit "
             "removal is refused; extensions carry every base template forward"
+        )
+    dropped = sorted(_tool_ids(base_raw) - _tool_ids(request.manifest))
+    if dropped:
+        raise ExtensionError(
+            f"draft manifest drops the installed tool(s) {dropped} the package defines for agents: an "
+            "extension carries every entry of the base manifest's tools forward"
         )
     _check_behavior_key_collisions(draft_templates, request.manifest)
 

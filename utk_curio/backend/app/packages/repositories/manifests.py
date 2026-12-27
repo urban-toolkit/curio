@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.execution.code_references import check_widget_def, widget_with_default
 from utk_curio.backend.app.packages.domain.manifest import (
@@ -45,7 +46,22 @@ def load_package_manifest(package_dir_path: Path, *, sources_from: Path | None =
         # import. One that ships no module either is refused.
         raise ManifestError(f"{manifest_path}.templates must be a non-empty list")
     _refuse_widgets_the_widgets_tab_refuses(manifest, manifest_path)
+    _refuse_a_tool_no_provider_names(manifest, manifest_path)
     return manifest
+
+
+def _refuse_a_tool_no_provider_names(manifest: PackageManifest, manifest_path: Path) -> None:
+    """Refuse a tool whose name, as an agent calls it
+    (``agents.domain.tool_names.wire_name``, made of the package's id and the
+    tool's), is longer than a provider takes. It is checked here for the
+    reason the widgets are: the domain imports no other feature."""
+    for i, tool in enumerate(manifest.tools):
+        name = tool_names.wire_name(f"{manifest.package_id}/{tool.tool_id}")
+        if len(name) > tool_names.WIRE_NAME_MAX:
+            raise ManifestError(
+                f"{manifest_path}.tools[{i}].id {tool.tool_id!r} is too long beside the package's id: an agent "
+                f"calls the tool {name}, {len(name)} characters, and a name takes at most {tool_names.WIRE_NAME_MAX}"
+            )
 
 
 def _refuse_widgets_the_widgets_tab_refuses(manifest: PackageManifest, manifest_path: Path) -> None:

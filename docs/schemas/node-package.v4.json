@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
   "title": "Curio Node Package Manifest (v4)",
-  "description": "Schema for a Curio node-package manifest.json. A package ships in a directory named '<packageId>@<major>' containing this manifest, an optional README.md / LICENSE, an optional sources/ directory with one starter file per kind, an optional skills/ directory with one folder per skill for Curio's agents (skills/<name>/SKILL.md, in the Agent Skills format: https://agentskills.io/specification), and (after install) an integrity.json with SHA-256 hashes of every shipped file. The pre-installed 'curio.builtin' package ships with the app and provides the default 14 node kinds; third-party packages install via the catalog drawer or by importing a `.curio.zip` archive. A package of kind 'model' also ships its weights under models/ and says how to run them in 'model'.",
+  "description": "Schema for a Curio node-package manifest.json. A package ships in a directory named '<packageId>@<major>' containing this manifest, an optional README.md / LICENSE, an optional sources/ directory with one starter file per kind, an optional skills/ directory with one folder per skill for Curio's agents (skills/<name>/SKILL.md, in the Agent Skills format: https://agentskills.io/specification), a tools.md when it defines tools for them ('tools'), and (after install) an integrity.json with SHA-256 hashes of every shipped file. The pre-installed 'curio.builtin' package ships with the app and provides the default 14 node kinds; third-party packages install via the catalog drawer or by importing a `.curio.zip` archive. A package of kind 'model' also ships its weights under models/ and says how to run them in 'model'.",
   "type": "object",
   "required": ["id", "version", "name", "publisher", "compatibility", "templates"],
   "additionalProperties": true,
@@ -139,6 +139,12 @@
       "type": "array",
       "description": "Node templates this package defines. Each entry becomes a draggable node in the canvas palette. A package that defines none is a library: it ships at least one Python module in sources/, for the packages that name it in dependencies.packages, and Curio refuses one that ships neither. A model package defines at least one, the node that runs its model.",
       "items": { "$ref": "#/$defs/template" }
+    },
+    "tools": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "Tools this package defines for Curio's agents, 8 at most. Every agent on a dataflow that uses the package holds the tools that read, and an agent that changes dataflows holds those that change too. An agent calls one by the package's id and the tool's, '<packageId>/<toolId>'; a function of the package's modules answers it, and Curio makes any change it gives back. What an agent is told of each tool is its section of the package's tools.md, '## <id>': the tool's description, then, when the tool needs them, '### Native' (the description for a model that calls tools natively, at most 1,024 characters), '### Parameters' (a line '- <parameter>: <text>' for each) and '### Messages' (a line '- <message>: <text>' for each message of Curio's the tool says in its own words). A section '## parameters' holds the texts of the parameters several of its tools take.",
+      "items": { "$ref": "#/$defs/tool" }
     },
     "backend": {
       "type": "object",
@@ -407,6 +413,190 @@
           }
         }
       }
+    },
+    "tool": {
+      "type": "object",
+      "required": ["id", "label", "description", "effect", "takes", "function"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,62}$",
+          "description": "Kebab-case tool id, once in the package and no template's id. The name an agent calls the tool by joins the package's id and this one, 'city__trees___count' for 'city.trees/count', and takes 64 characters at most."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60,
+          "pattern": "\\S",
+          "description": "The tool's name for people, one line of plain text, such as 'Check a network of lines'. The package's details, the review before it is added and the details of an agent that names the tool show it."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "\\S",
+          "description": "What the tool does, for people: one line of plain text beside its label. What an agent is told is in tools.md."
+        },
+        "effect": {
+          "type": "string",
+          "enum": ["read", "change"],
+          "description": "'read' for a tool that answers, 'change' for one that also gives back a change of the dataflow, which Curio makes and a person can undo."
+        },
+        "takes": {
+          "type": "string",
+          "enum": ["lines", "output"],
+          "description": "What the function gets first. 'lines': one layer of lines a map draws, with the edits its Map Editor holds, run or not. 'output': what a node gave, as a node below it gets it in input_0."
+        },
+        "function": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "The function that answers a call, '<module>:<name>': a module this package ships in sources/, and a name its __all__ lists. It gets what the tool takes, then each parameter by its name."
+        },
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
+            "not": { "enum": ["nodeId", "view", "layer", "key", "kind", "from", "save"] }
+          },
+          "additionalProperties": { "$ref": "#/$defs/toolParameter" },
+          "description": "The tool's own parameters, each one's schema by its name, a parameter of the function. tools.md gives each its text. Curio adds those that say where a call works and which rows it lists, so a tool declares none of nodeId, view, layer, key, kind, from and save."
+        },
+        "required": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string" },
+          "description": "The parameters a call must give, by name: each one the function has no default for."
+        },
+        "rows": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+              "description": "What the answer calls the rows, such as 'problems'."
+            },
+            "kinds": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+              "description": "The kinds of row a call may ask for, one at a time, with 'kind'."
+            }
+          },
+          "additionalProperties": false,
+          "description": "For a tool that reads and lists rows: Curio numbers them, answers them a page at a time, and adds 'from', the first row to list, and 'kind' to its parameters."
+        },
+        "saves": {
+          "type": "boolean",
+          "default": false,
+          "description": "For a tool that changes lines: when true, Curio adds 'save' to its parameters, which turns on Save output dataset on the Map Editor the changes go into."
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": { "required": ["rows"] },
+          "then": { "properties": { "effect": { "const": "read" } } }
+        },
+        {
+          "if": { "required": ["saves"], "properties": { "saves": { "const": true } } },
+          "then": { "properties": { "effect": { "const": "change" }, "takes": { "const": "lines" } } }
+        }
+      ]
+    },
+    "toolParameter": {
+      "description": "One parameter of a tool, or a part of one: a JSON Schema of these keywords alone, at most 5 deep. 'oneOf' lists the shapes one object may take, a property two of them give having one type in both.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "string" },
+            "enum": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+            "minLength": { "type": "integer", "minimum": 0 },
+            "maxLength": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "number" },
+            "enum": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "number" } },
+            "minimum": { "type": "number" },
+            "maximum": { "type": "number" },
+            "exclusiveMinimum": { "type": "number" },
+            "exclusiveMaximum": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "integer" },
+            "enum": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer" } },
+            "minimum": { "type": "number" },
+            "maximum": { "type": "number" },
+            "exclusiveMinimum": { "type": "number" },
+            "exclusiveMaximum": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "boolean" },
+            "enum": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "boolean" } }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "items"],
+          "properties": {
+            "type": { "const": "array" },
+            "items": { "$ref": "#/$defs/toolParameter" },
+            "minItems": { "type": "integer", "minimum": 0 },
+            "maxItems": { "type": "integer", "minimum": 0 },
+            "uniqueItems": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "properties"],
+          "properties": {
+            "type": { "const": "object" },
+            "properties": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$" },
+              "additionalProperties": { "$ref": "#/$defs/toolParameter" }
+            },
+            "required": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["oneOf"],
+          "properties": {
+            "oneOf": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "allOf": [
+                  { "$ref": "#/$defs/toolParameter" },
+                  { "required": ["type"], "properties": { "type": { "const": "object" } } }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "template": {
       "type": "object",
