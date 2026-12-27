@@ -1,0 +1,1040 @@
+{
+ "source": "usecases/src/shared/building-massing.ts",
+ "commit": "12fb678011d",
+ "cases": {
+  "a lot turned by 29 degrees, three blocks": {
+   "type": "Feature",
+   "id": 1,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         500000,
+         4000000
+        ],
+        [
+         500034.98,
+         4000019.39
+        ],
+        [
+         500022.86,
+         4000041.26
+        ],
+        [
+         499987.88,
+         4000021.87
+        ],
+        [
+         500000,
+         4000000
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          499994.945,
+          4000009.121522277
+         ],
+         [
+          499997.71343758574,
+          4000004.126
+         ],
+         [
+          500007.4433976276,
+          4000004.126
+         ],
+         [
+          500027.915,
+          4000015.4737521443
+         ],
+         [
+          500027.915,
+          4000032.1384777226
+         ],
+         [
+          500025.1465624145,
+          4000037.1339999996
+         ],
+         [
+          500015.4166023716,
+          4000037.1339999996
+         ],
+         [
+          499994.945,
+          4000025.786247856
+         ],
+         [
+          499994.945,
+          4000009.121522277
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500002.01,
+          4000010.315
+         ],
+         [
+          500018.60849406885,
+          4000010.315
+         ],
+         [
+          500020.85,
+          4000011.5575042884
+         ],
+         [
+          500020.85,
+          4000030.945
+         ],
+         [
+          500004.2515059308,
+          4000030.945
+         ],
+         [
+          500002.01,
+          4000029.702495712
+         ],
+         [
+          500002.01,
+          4000010.315
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 1,
+    "height": 135.5,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 30
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 30,
+      "height": 75
+     },
+     {
+      "geometryIndex": 2,
+      "min_height": 75,
+      "height": 135.5
+     }
+    ]
+   }
+  },
+  "a courtyard, six blocks, the first within the outline": {
+   "type": "Feature",
+   "id": 2,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500101.5,
+          4000002.5
+         ],
+         [
+          500158.5,
+          4000002.5
+         ],
+         [
+          500158.5,
+          4000047.5
+         ],
+         [
+          500101.5,
+          4000047.5
+         ],
+         [
+          500101.5,
+          4000002.5
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500103,
+          4000002.5
+         ],
+         [
+          500157,
+          4000002.5
+         ],
+         [
+          500157,
+          4000047.5
+         ],
+         [
+          500103,
+          4000047.5
+         ],
+         [
+          500103,
+          4000002.5
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500104.5,
+          4000005
+         ],
+         [
+          500155.5,
+          4000005
+         ],
+         [
+          500155.5,
+          4000045
+         ],
+         [
+          500104.5,
+          4000045
+         ],
+         [
+          500104.5,
+          4000005
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500109,
+          4000006.25
+         ],
+         [
+          500151,
+          4000006.25
+         ],
+         [
+          500151,
+          4000043.75
+         ],
+         [
+          500109,
+          4000043.75
+         ],
+         [
+          500109,
+          4000006.25
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500112,
+          4000010
+         ],
+         [
+          500148,
+          4000010
+         ],
+         [
+          500148,
+          4000040
+         ],
+         [
+          500112,
+          4000040
+         ],
+         [
+          500112,
+          4000010
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500115,
+          4000013.75
+         ],
+         [
+          500145,
+          4000013.75
+         ],
+         [
+          500145,
+          4000036.25
+         ],
+         [
+          500115,
+          4000036.25
+         ],
+         [
+          500115,
+          4000013.75
+         ]
+        ],
+        [
+         [
+          500118,
+          4000018
+         ],
+         [
+          500118,
+          4000033
+         ],
+         [
+          500142,
+          4000033
+         ],
+         [
+          500142,
+          4000018
+         ],
+         [
+          500118,
+          4000018
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 2,
+    "height": 52.75,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 12
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 12,
+      "height": 22
+     },
+     {
+      "geometryIndex": 2,
+      "min_height": 22,
+      "height": 31.5
+     },
+     {
+      "geometryIndex": 3,
+      "min_height": 31.5,
+      "height": 39.5
+     },
+     {
+      "geometryIndex": 4,
+      "min_height": 39.5,
+      "height": 46.75
+     },
+     {
+      "geometryIndex": 5,
+      "min_height": 46.75,
+      "height": 52.75
+     }
+    ]
+   }
+  },
+  "an L, three blocks": {
+   "type": "Feature",
+   "id": 3,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500206,
+          4000002.75
+         ],
+         [
+          500254,
+          4000002.75
+         ],
+         [
+          500254,
+          4000020
+         ],
+         [
+          500225,
+          4000020
+         ],
+         [
+          500225,
+          4000052.25
+         ],
+         [
+          500206,
+          4000052.25
+         ],
+         [
+          500206,
+          4000002.75
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500212,
+          4000008.25
+         ],
+         [
+          500248,
+          4000008.25
+         ],
+         [
+          500248,
+          4000020
+         ],
+         [
+          500225,
+          4000020
+         ],
+         [
+          500225,
+          4000046.75
+         ],
+         [
+          500212,
+          4000046.75
+         ],
+         [
+          500212,
+          4000008.25
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500216.5,
+          4000015.125
+         ],
+         [
+          500243.5,
+          4000015.125
+         ],
+         [
+          500243.5,
+          4000020
+         ],
+         [
+          500225,
+          4000020
+         ],
+         [
+          500225,
+          4000039.875
+         ],
+         [
+          500216.5,
+          4000039.875
+         ],
+         [
+          500216.5,
+          4000015.125
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 3,
+    "height": 67.5,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 15
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 15,
+      "height": 37.5
+     },
+     {
+      "geometryIndex": 2,
+      "min_height": 37.5,
+      "height": 67.5
+     }
+    ]
+   }
+  },
+  "a building of two parts on the ground and one above, two blocks": {
+   "type": "Feature",
+   "id": 4,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         500300,
+         4000000
+        ],
+        [
+         500330,
+         4000000
+        ],
+        [
+         500330,
+         4000020
+        ],
+        [
+         500300,
+         4000020
+        ],
+        [
+         500300,
+         4000000
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         500330,
+         4000000
+        ],
+        [
+         500350,
+         4000000
+        ],
+        [
+         500350,
+         4000035
+        ],
+        [
+         500330,
+         4000035
+        ],
+        [
+         500330,
+         4000000
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500310,
+          4000008.75
+         ],
+         [
+          500340,
+          4000008.75
+         ],
+         [
+          500340,
+          4000026.25
+         ],
+         [
+          500330,
+          4000026.25
+         ],
+         [
+          500330,
+          4000020
+         ],
+         [
+          500310,
+          4000020
+         ],
+         [
+          500310,
+          4000008.75
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 4,
+    "height": 60,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 20
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 0,
+      "height": 20
+     },
+     {
+      "geometryIndex": 2,
+      "min_height": 20,
+      "height": 60
+     }
+    ]
+   }
+  },
+  "the same building, the first block within the outline": {
+   "type": "Feature",
+   "id": 5,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500302.5,
+          4000002.625
+         ],
+         [
+          500347.5,
+          4000002.625
+         ],
+         [
+          500347.5,
+          4000032.375
+         ],
+         [
+          500330,
+          4000032.375
+         ],
+         [
+          500330,
+          4000020
+         ],
+         [
+          500302.5,
+          4000020
+         ],
+         [
+          500302.5,
+          4000002.625
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500310,
+          4000008.75
+         ],
+         [
+          500340,
+          4000008.75
+         ],
+         [
+          500340,
+          4000026.25
+         ],
+         [
+          500330,
+          4000026.25
+         ],
+         [
+          500330,
+          4000020
+         ],
+         [
+          500310,
+          4000020
+         ],
+         [
+          500310,
+          4000008.75
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 5,
+    "height": 60,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 20
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 20,
+      "height": 60
+     }
+    ]
+   }
+  },
+  "a U, whose third block stands on both of its arms": {
+   "type": "Feature",
+   "id": 6,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         500400,
+         4000000
+        ],
+        [
+         500450,
+         4000000
+        ],
+        [
+         500450,
+         4000040
+        ],
+        [
+         500435,
+         4000040
+        ],
+        [
+         500435,
+         4000015
+        ],
+        [
+         500415,
+         4000015
+        ],
+        [
+         500415,
+         4000040
+        ],
+        [
+         500400,
+         4000040
+        ],
+        [
+         500400,
+         4000000
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500402.5,
+          4000011
+         ],
+         [
+          500447.5,
+          4000011
+         ],
+         [
+          500447.5,
+          4000029
+         ],
+         [
+          500435,
+          4000029
+         ],
+         [
+          500435,
+          4000015
+         ],
+         [
+          500415,
+          4000015
+         ],
+         [
+          500415,
+          4000029
+         ],
+         [
+          500402.5,
+          4000029
+         ],
+         [
+          500402.5,
+          4000011
+         ]
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500405,
+          4000016
+         ],
+         [
+          500415,
+          4000016
+         ],
+         [
+          500415,
+          4000024
+         ],
+         [
+          500405,
+          4000024
+         ],
+         [
+          500405,
+          4000016
+         ]
+        ]
+       ],
+       [
+        [
+         [
+          500435,
+          4000016
+         ],
+         [
+          500445,
+          4000016
+         ],
+         [
+          500445,
+          4000024
+         ],
+         [
+          500435,
+          4000024
+         ],
+         [
+          500435,
+          4000016
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 6,
+    "height": 60,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 10
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 10,
+      "height": 30
+     },
+     {
+      "geometryIndex": 2,
+      "min_height": 30,
+      "height": 60
+     }
+    ]
+   }
+  }
+ },
+ "refusals": {
+  "no block": "A building design needs one to six blocks.",
+  "seven blocks": "A building design needs one to six blocks.",
+  "a block of half a meter": "Block 1: enter a height between 1 and 500 m.",
+  "a block of 501 meters": "Block 2: enter a height between 1 and 500 m.",
+  "a width of 9 percent": "Block 1: width and depth must be between 10% and 100%.",
+  "a depth of 101 percent": "Block 1: width and depth must be between 10% and 100%.",
+  "a block wider than the one below it": "Block 2 cannot be wider or deeper than the block below it.",
+  "a block deeper than the one below it": "Block 2 cannot be wider or deeper than the block below it.",
+  "a block inside the courtyard": "Block 2 has no supported footprint. Increase its width or depth.",
+  "a building that starts above the ground": "This footprint does not have usable ground geometry."
+ }
+}
