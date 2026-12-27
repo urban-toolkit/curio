@@ -1,0 +1,46 @@
+{
+  "skill_name": "parcel-history",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer sets the widgets of the Link Lots Across Years node linked-lots with node.settings.write.",
+        "The widgets it writes set least_share to 50.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the lots table by its key of input_0: the chip [!! input_0:lots !!], curio_layer(input_0, \"lots\") or input_0[\"lots\"].",
+        "The code tells the lots apart by lineage_became, not by became.",
+        "The answer connects the Link Lots Across Years node linked-lots to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer says that became is empty where a lot of a later year has nothing before it: no lot of its block covered that ground the year before, or it had no shape then.",
+        "The answer does not call it an error of the node.",
+        "The answer adds no node.",
+        "The answer changes no node's code or widgets."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Link Lots Across Years node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "Example 52's node that adds up the lots by lineage_became was written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "No shipped example's table holds a lot with nothing before it, and no agent's reply that explains one is recorded, so no answer can be written from a source."
+    }
+  ]
+}
