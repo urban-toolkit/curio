@@ -19,7 +19,7 @@ It does not have to look like the original, redraw the paper's figures or repeat
 | The paper brings | In Curio it becomes | One to look at |
 |---|---|---|
 | A trained model | A model package: where the weights are, the code around them, and one or two node types | [Tile2Net](../packages/model.curio.tile2net@1/), [Deep Umbra](../packages/model.scout.deep-umbra@1/) |
-| A method: an index, a simulation, a statistic | A package with a node type or more, or a few Python Computation nodes when it is short | [Weather Analysis](../packages/curio.weather@1/), [rail crossings](examples/32-sage-idot-rail-crossings.md) |
+| A method: an index, a simulation, a statistic | A package with a node type or more, or a few Python Computation nodes when it is short | [Weather Analysis](../packages/curio.weather@1/), [rail crossings](examples/32-sage-idot-rail-crossings.md), [places with the same rhythm](examples/48-urban-pulse-city-rhythms.md) |
 | A system with screens of its own | The questions it answers, as dataflows of Curio's nodes | [A review of a sidewalk map](examples/42-west-loop-sidewalk-review.md) |
 | A system that Autark has rebuilt | The same, started from Autark's files ([section 8](#8-when-autark-has-the-paper-already)) | [Niterói's warming roads](examples/08-autark-spatial-join-regression.md) |
 | A way to draw | An option of Autark's grammar. A whole family of marks is a library of its own beside Autark, used through the grammar | |
@@ -84,7 +84,7 @@ What **New** says:
 
 | New | What you have to make |
 |---|---|
-| **node** | One more node on the canvas, of a type that Curio has or that an earlier row adds: its code, its document or its settings |
+| **node** | One more node on the canvas, of a type that Curio has or that an earlier row adds: its code, its document or its settings. One that repeats in every scenario counts once |
 | **node type** | A type that Curio does not have, with its first node. A package adds it to a catalog, and any dataflow can then use it |
 | **feature** | Something that Curio or Autark cannot do yet ([section 7](#7-what-curio-lacks-comes-first)) |
 | (empty) | Nothing: the row is a widget, a layer or a link of a node that another row names |
@@ -98,7 +98,8 @@ How to map:
 - **Read the code, not only the paper.** A percentile that sets a color is a step. A check box, a legend and a hover text are controls. Each gets a row.
 - **One view is one node.** A step that several nodes read is a node of its own. Steps that nobody would look between can share a node.
 - **A setting is a widget** on the node that reads it. When several nodes read it, it is a widget of one small Python Computation node that hands it on.
-- **A selection that highlights is an interaction edge** between two views. Plots that light each other are nodes of their own, since plots inside one Autark node do not.
+- **A selection that highlights is an interaction edge** between two views. Plots that light each other are nodes of their own, since plots inside one Autark node do not. Panes of one Vega-Lite chart can share a brush, so they are one node.
+- **A chart can show what is picked in another view with no run:** it keeps the rows whose `interacted` is 1 ([Linking charts](USAGE.md#linking-charts)).
 - **A selection that sets what is computed is a selection tag,** and the person then runs the steps below it: a pick starts no run. A changed widget on a dashboard does.
 - **Such a pick needs a view that keeps it:** a Vega-Lite chart with a point selection, whose clicks come back after a run, or a map that neither its results nor a Map Editor redraws. An Autark view forgets its pick each time it draws, unless the pick is [map tiles](USAGE.md#select-tiles-on-a-map). A default in the code covers the first opening and nothing more.
 - **A Map Editor edits on an Autark map right below it,** one that the results of the edit do not feed.
@@ -129,8 +130,8 @@ Before you fill it in:
 
 ## 4. Check the definitions, match the original, then mend it
 
-1. For each number, write down what is counted, its unit, its time window and time zone, and the area. Show them where people read the number: in the title, on the axis, in the legend.
-2. Read the paper beside its code. List where they differ, and say which one you port.
+1. For each number, write down what is counted, its unit, its time window and time zone, and the area. Show them where people read the number: in the title, on the axis, in the legend. When nothing says the time zone, look at the quietest hour: a city is quietest from about 3:00 to 5:00, local time.
+2. Read the paper beside its code. List where they differ, and say which one you port. The marks and the numbers in the paper's figures show which rule drew them.
 3. Match the original first, its quirks included, and test that.
 4. Then mend a mistake you found, with a test of its own. List it in the module's docstring and in the walkthrough. A quirk you keep gets a test too.
 5. Work out one case by hand and keep it as a test: a tower of 100 m under a sun at 45 degrees casts a shadow of 100 m.
@@ -148,12 +149,13 @@ The method's functions keep their names and their arithmetic. What changes is ho
 | Input in the form the authors stored it | Input in the form the method reads | The model reads map tiles, so the node takes map tiles |
 | A place in its code, its name or its package | The place is an input, and the package is named for what it does | Tiles picked on a map, or a box |
 | One script, or commands with options | A node type for each step that others should run, with widgets for what a user sets | Two node types, Extract Sidewalks and Screen Tiles, with three widgets |
-| Reads and writes files | Takes tables and rasters, and returns them, each under its key | `pedestrian_network`, `classes`, `coverage` and five more |
+| Reads and writes files | Takes tables and rasters, and returns them, each under its key. What a chart reads is a table or a tuple of tables, since a chart takes no dict | `pedestrian_network`, `classes`, `coverage` and five more |
 | Rows known by their order | An id made from the row's own content | `segment_id`, from the line's shape |
 | Output made for a figure | Output the next node can use: shapes a map draws, lines that share corners, ids that never repeat | A route can turn wherever two lines meet |
 | The paper's terms | The same terms, as columns and choices | A judgment is **Mapping issue**, **Unclear** or **Looks right** |
 | Messages for its author | Messages that say what to do next | "Run it and Extract Sidewalks on a larger area." |
 | Random draws | A seed | Screen Tiles' **Seed** |
+| A known algorithm written by hand, or from a library that pip cannot install | An established library with the same definition, shown to give the original's output on the recorded run | |
 | State in the browser or a database | State in the dataflow: widgets, selection tags, Map Editor edits | Judgments are a layer of the Map Editor |
 | A server, routes | Nothing | |
 
@@ -209,7 +211,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 | `ui.ts`, `app.ts` | Widgets, selection tags, scenarios and edges |
 
 - Map the whole page, step by step and view by view, and open the dataflow on one question.
-- Say what you compare with. Autark's pages say where they differ from their papers, so choose one: the paper, its first code, or Autark's version.
+- Say what you compare with. Autark's pages say where they differ from their papers, so choose one: the paper, its first code, or Autark's version. Compare with two when each has a part that you keep, and say which part.
 - An analysis in a use case's own files is in no package of Autark. If others could use it, it goes into the grammar first.
 - Curio runs a release of Autark. Check that what you need is in that release, not only on Autark's main branch.
 
@@ -237,7 +239,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 ## 11. Write it up
 
-- The dataflow is `docs/examples/<number>-<name>.json`, with the next free number. Its walkthrough is the `.md` beside it.
+- The dataflow is `docs/examples/<number>-<name>.json`, with the next free number. `test_examples.py` lists the numbers that ports under way hold. Its walkthrough is the `.md` beside it.
 - The walkthrough opens with the question and cites the paper. It says what the port does differently, how long a run takes, what it downloads first, and whether it needs a GPU or WebGPU.
 - **It says what the method gets wrong, and whose finding that is.**
 - The citation is one line, the same in the walkthrough and in the package's README:
