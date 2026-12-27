@@ -31,7 +31,7 @@ import pytest
 from .test_brush_stays_on_a_resize_e2e import _marks
 from .test_dashboard_page_e2e import _enter, _runs_started, _serve_hosted, _Visitor
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
-from .test_map_edits_e2e import _lit
+from .test_map_edits_e2e import _commit, _lit
 from .test_map_edits_e2e import _open as _open_layer
 from .utils import (
     INTERACTION_VIEWPORT,
@@ -49,7 +49,6 @@ from .utils import (
     save_dataflow,
     save_node_closeup,
     save_workflow_test_screenshot,
-    wait_for_run_all_to_end,
 )
 
 pytestmark = pytest.mark.accounts
@@ -180,6 +179,9 @@ class TestUrbanPulse:
         park_pointer(page, bare=True)
         _until(page, lambda: _lit_on_the_maps(page), [alcatraz["datum"]["pulse_id"]], "the map lights Alcatraz")
         _until(page, lambda: _rows(page), ["Alcatraz"], "Beats shows Alcatraz alone")
+        # In its area's color, though no pulse of the other area shows.
+        for each in (SIMILARITY, BEATS):
+            save_node_closeup(page, STEM, each, test_name=f"clicked-{each}", still=True, sweep_toasts=True)
 
     def test_a_region_drawn_on_the_map_makes_the_pulses_inside_references(self, opened, workflow_page):
         page, editor = workflow_page, "san-francisco-regions"
@@ -197,8 +199,7 @@ class TestUrbanPulse:
         if form.count():
             form.get_by_test_id("interaction-form-submit").click()
         _wait_for_drawn(page, {SAN_FRANCISCO: {**DRAWN[SAN_FRANCISCO], "drawn": 1}}, "with a region drawn")
-        edit.get_by_test_id("interaction-update").click()
-        wait_for_run_all_to_end(page, timeout_ms=RUN_MS)
+        _commit(page, editor, [editor, "similar-rhythms", "beat-rows"], [SAN_FRANCISCO], below=6)
         references = lambda: sorted({mark["datum"]["area"] for mark in _marks(page, SIMILARITY) if mark["datum"].get("is_reference")})  # noqa: E731
         _until(page, references, ["New York", "San Francisco"], "the pulses inside the region are references too")
 

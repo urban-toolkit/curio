@@ -246,6 +246,15 @@ def test_the_map_gets_one_grid_as_a_share_of_the_greatest_at_any_time_of_its_kin
             run.of(f"{city}-now", settings=weekend)
 
 
+def test_a_brush_in_ranks_finds_its_pulses_in_every_view_it_is_linked_to(run):
+    """A brush picks the rows that hold every column it names, and none of a table that lacks one."""
+    panes = json.loads(_nodes()["rank-panes"]["content"])["hconcat"]
+    named = {pane["encoding"][axis]["field"] for pane in panes for axis in ("x", "y")}
+    assert named == {"rank", "rank_hour", "rank_weekday", "rank_month"} <= set(run.of("beat-rows").columns)
+    for city in CITIES:
+        assert named <= set(run.of(f"{city}-regions")["pulses"].columns)
+
+
 def test_the_rows_of_the_beats_are_the_steps_of_the_time_chosen(run):
     """A row for each of the 190 pulses and each step of its kind, the chosen one marked, with what the chart says of the pulse."""
     for time, steps in (("hour 14", 24), ("weekday Sat", 7), ("month Jul", 12)):

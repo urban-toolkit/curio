@@ -118,10 +118,12 @@ return rasterio.open(path)
 
 ROWS_CODE = """\
 # A row for each pulse and each step of the kind of time chosen, hour, weekday
-# or month, with what the chart says of the pulse.
+# or month, with what the chart says of the pulse, and its ranks, by which a
+# brush in Ranks finds it.
 (pulses, beats), time = input_0, input_1
 kind = time.split()[0]
-about = pulses[["pulse_id", "name", "area", "number", "rank", "is_reference", "reference", "distance", "nearness"]]
+ranks = [column for column in pulses if column.startswith("rank")]
+about = pulses[["pulse_id", "name", "area", "number", *ranks, "is_reference", "reference", "distance", "nearness"]]
 rows = beats[beats["resolution"] == kind].merge(about, on="pulse_id")
 rows["time"] = rows["resolution"] + " " + rows["label"]
 rows["chosen"] = rows["time"] == time
@@ -260,6 +262,8 @@ SIMILARITY_SPEC = {
 #: The pulses that Beats shows: those picked in a linked view, else what its menu says, and of them those whose beats at the chosen times are as asked.
 SHOWN = ("(datum.any_picked ? datum.picked : !datum.any_asked || show === 'The strongest' ? datum.number < 5 : show === 'The references' ? datum.is_reference : datum.near <= 5)"
          " && datum.met === datum.of")
+#: The color of an area in Beats, its place among all of them: the one it has in the other charts, also when the rows shown are of one area alone.
+AREA_COLOR = {"field": "area_order", "type": "nominal", "legend": None, "scale": {"domain": list(range(1, 11))}}
 SAME_KIND = {"field": "label", "type": "ordinal", "sort": {"field": "step", "op": "min"}, "scale": {"type": "band"}}
 BEAT = {
     "field": "beat", "type": "nominal", "title": None, "legend": {"orient": "bottom", "symbolStrokeColor": "#8a938a", "symbolSize": 110},
@@ -281,6 +285,7 @@ BEATS_SPEC = {
         {"joinaggregate": [{"op": "max", "field": "picked", "as": "any_picked"}, {"op": "min", "field": "near", "as": "nearest"}, {"op": "distinct", "field": "pulse_id", "as": "pulses"}]},
         {"calculate": "datum.nearest === 0", "as": "any_asked"},
         {"joinaggregate": [{"op": "sum", "field": "filtered", "as": "of"}, {"op": "sum", "field": "meets", "as": "met"}], "groupby": ["pulse_id"]},
+        {"window": [{"op": "dense_rank", "as": "area_order"}], "sort": [{"field": "area"}]},
         {"filter": SHOWN},
         {"calculate": "order === 'By similarity' && datum.any_asked", "as": "by_reference"},
         {"calculate": "datum.by_reference ? datum.reference || '~' : ''", "as": "group"},
@@ -304,13 +309,13 @@ BEATS_SPEC = {
                 },
                 {
                     "transform": [
-                        {"filter": "datum.chosen"}, {"aggregate": [{"op": "max", "field": "events", "as": "events"}], "groupby": ["area", "time"]},
+                        {"filter": "datum.chosen"}, {"aggregate": [{"op": "max", "field": "events", "as": "events"}], "groupby": ["area", "area_order", "time"]},
                         {"window": [{"op": "row_number", "as": "line"}], "sort": [{"field": "area"}]},
                         {"calculate": "datum.area + ', ' + datum.time + ': ' + format(datum.events, ',') + ' photos'", "as": "says"},
                     ],
                     "mark": {"type": "text", "align": "right", "baseline": "top", "fontSize": 12, "fontWeight": 600},
                     "encoding": {"x": {"value": BEATS_WIDTH}, "y": {"field": "line", "type": "quantitative", "axis": None, "scale": {"domain": [1, 2], "range": [0, 16]}},
-                                 "text": {"field": "says"}, "color": {**AREA, "legend": None}},
+                                 "text": {"field": "says"}, "color": AREA_COLOR},
                 },
             ],
         },
@@ -323,9 +328,9 @@ BEATS_SPEC = {
                 "layer": [
                     {"transform": [{"filter": "datum.chosen"}], "mark": {"type": "rect", "color": "#000000", "opacity": 0.07}, "encoding": {"y": {"value": 0}, "y2": {"value": ROW}}},
                     {"mark": {"type": "area", "opacity": 0.18},
-                     "encoding": {"y": {"field": "high", "type": "quantitative", "axis": None, "scale": {"domain": [0, 1], "range": [40, 2]}}, "color": {**AREA, "legend": None}}},
+                     "encoding": {"y": {"field": "high", "type": "quantitative", "axis": None, "scale": {"domain": [0, 1], "range": [40, 2]}}, "color": AREA_COLOR}},
                     {"mark": {"type": "line", "strokeWidth": 1.6},
-                     "encoding": {"y": {"field": "high", "type": "quantitative"}, "color": {**AREA, "legend": None}}},
+                     "encoding": {"y": {"field": "high", "type": "quantitative"}, "color": AREA_COLOR}},
                     {"mark": {"type": "circle", "size": 105, "opacity": 1, "stroke": "#8a938a", "strokeWidth": 0.8}, "encoding": {"y": {"value": STRIP}, "fill": BEAT}},
                     {"transform": [{"filter": "datum.step === 0"}], "mark": {"type": "text", "align": "left", "baseline": "bottom", "fontSize": 12, "fontWeight": 600},
                      "encoding": {"x": {"value": 0}, "y": {"value": -3}, "text": {"field": "name"}}},

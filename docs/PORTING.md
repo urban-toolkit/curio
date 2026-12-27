@@ -105,7 +105,7 @@ How to map:
 - **One view is one node.** A step that several nodes read is a node of its own. Computing steps that nobody would look between can share a node.
 - **A setting is a widget** on the node that reads it. When several nodes read it, it is a widget of one small Python Computation node that hands it on.
 - **A selection that highlights is an interaction edge** between two views. Plots that light each other are nodes of their own, since plots inside one Autark node do not. Panes of one Vega-Lite chart can share a brush, so they are one node.
-- **A chart can show what is picked in another view with no run:** it keeps the rows whose `interacted` is 1 ([Linking charts](USAGE.md#linking-charts)).
+- **A chart can show what is picked in another view with no run:** it keeps the rows whose `interacted` is 1 ([Linking charts](USAGE.md#linking-charts)). Its table needs every column that a brush names.
 - **A selection that sets what is computed is a selection tag,** and the person then runs the steps below it: a pick starts no run. A changed widget on a dashboard does.
 - **Such a pick needs a view that keeps it:** a Vega-Lite chart with a point selection, whose clicks come back after a run, or a map that neither its results nor a Map Editor redraws. An Autark view forgets its pick each time it draws, unless the pick is [map tiles](USAGE.md#select-tiles-on-a-map). A default in the code covers the first opening and nothing more.
 - **A Map Editor edits on an Autark map right below it,** one that the results of the edit do not feed.
