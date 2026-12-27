@@ -82,10 +82,10 @@ the same ground, each with a height of its own: a tower, its podium, a roof on
 top.
 
 - **A part** belongs to the outline of the building relation that lists it,
-  wherever that outline is, else to the smallest outline that holds it, more
-  than half of it. What a relation lists as a part beside an outline is a part
-  too when it is tagged as a building. A part with no outline is a building of
-  its own.
+  wherever that outline is, else to the smallest outline that holds it, nine
+  tenths of it or more. What a relation lists as a part beside an outline is a
+  part too when it is tagged as a building. A part with no outline, such as a
+  shop across two buildings, is a building of its own.
 - **It describes the ground under it** when it has a height and starts below the
   outline's roof. One that starts at most 1 m below the roof stands on the
   building.
@@ -126,4 +126,4 @@ writes the node is handed it
 
 Curio installs the package's Python libraries with it: `osmium`, which reads the
 extract, `geopandas`, `numpy`, `pandas` and `shapely`. Lower Manhattan's extract,
-5 MB with 20,604 buildings, takes 2 seconds and about 250 MB of memory.
+5 MB with 20,607 buildings, takes 2 seconds and about 250 MB of memory.

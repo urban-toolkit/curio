@@ -9,10 +9,10 @@ Buildings node calls, gives each building as its parts and what they leave of
 its outline:
 
 - **Whose part.** A part belongs to the outline of the relation that lists it,
-  wherever that outline is, else to the smallest outline that holds it, more
-  than half of it. What a relation lists as a part beside an outline is a part
-  too when it is tagged ``building``. A part with no outline is a building of
-  its own.
+  wherever that outline is, else to the smallest outline that holds it,
+  ``HOLDS`` of it or more. What a relation lists as a part beside an outline is
+  a part too when it is tagged ``building``. A part with no outline, such as a
+  shop across two buildings, is a building of its own.
 - **What a part describes.** The ground under it, when it has a height and
   starts below the outline's roof. One that starts at most ``ON_THE_ROOF``
   below the roof stands on the building.
@@ -41,6 +41,8 @@ import shapely
 #: What node code calls.
 __all__ = ["read_buildings"]
 
+#: The share of a part that lies in an outline that holds it: parts are drawn a little over their outline.
+HOLDS = 0.9
 #: How far below its outline's roof a part may start, in meters, and still stand on it.
 ON_THE_ROOF = 1.0
 #: How far apart two heights may be, in meters, and still be the same height.
@@ -274,19 +276,19 @@ def _owners(drawn, listed):
     seeking = np.array([row for row, found in enumerate(of_relation) if found or not outline[row]], dtype=int)
     at, on = shapely.STRtree(shapes[outline]).query(shapes[seeking], predicate="intersects")
     rows, on = seeking[at], np.flatnonzero(outline)[on]
-    most = shapely.area(shapely.intersection(shapes[rows], shapes[on])) > size[rows] / 2
-    holders = {}
-    for row, o in zip(rows[most], on[most]):
-        holders.setdefault(row, []).append(o)
+    # How much of each part lies in each outline, counted up to what holds it.
+    inside = np.minimum(shapely.area(shapely.intersection(shapes[rows], shapes[on])) / size[rows], HOLDS).round(3)
+    shares = {}
+    for row, o, share in zip(rows, on, inside):
+        shares.setdefault(row, {})[o] = share
 
     owner = np.full(len(drawn), -1)
     for row in seeking:
-        holding = holders.get(row, [])
-        among = of_relation[row] or holding
+        share = shares.get(row, {})
+        among = of_relation[row] or [o for o in share if share[o] == HOLDS]
         if among:
-            # The smallest; of two as large, the one that is a part itself.
-            owner[row] = min([o for o in among if o in holding] or among,
-                             key=lambda o: (round(size[o] / size[row], 3), not of_relation[o], o))
+            # Where most of it lies; of several that hold it, the smallest; of two as large, the one that is a part.
+            owner[row] = min(among, key=lambda o: (-share.get(o, 0), round(size[o] / size[row], 3), not of_relation[o], o))
     # A part with no height goes, and what it owns goes to its outline.
     for row in np.flatnonzero(outline & (owner >= 0) & drawn["height"].isna().to_numpy()):
         owner[owner == row] = owner[row]

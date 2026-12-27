@@ -100,9 +100,9 @@ WAYS = {
     1123: part(box(60, 0, 70, 40), height="45"),
     1131: outline(box(0, 60, 40, 90), height="44"),
     1132: part(box(10, 60, 30, 90), min_height="44", height="60"),
-    # 12. A part lies in a large outline, its middle in a small one that holds a fifth of it.
+    # 12. A part lies in a large outline, and its middle and three quarters of it in a small one too.
     1201: outline(box(0, 0, 60, 40), height="30"),
-    1202: outline(box(25, 12, 35, 28), height="8"),
+    1202: outline(box(15, 5, 45, 35), height="8"),
     1203: part(box(10, 10, 50, 30), height="45"),
     # 13. A part lies in a small outline that lies in a large one.
     1301: outline(box(0, 0, 60, 40), height="12"),
@@ -123,6 +123,12 @@ WAYS = {
     # 16. One relation lists two outlines, neither of them as a part.
     1601: outline(box(0, 0, 20, 20), height="25"),
     1602: outline(box(20, 0, 40, 20), height="28"),
+    # 17. A shop of one floor runs across two buildings. A part reaches 2 m out of its outline.
+    1701: outline(box(0, 0, 40, 20), height="26"),
+    1702: outline(box(40, 0, 60, 20), height="33"),
+    1703: part(box(0, 0, 60, 20), building_levels="1"),
+    1711: outline(box(0, 40, 40, 60), height="20"),
+    1712: part(box(10, 40, 42, 60), height="28"),
 }
 #: The relations, by id: the members, each with its role, and the tags.
 RELATIONS = {

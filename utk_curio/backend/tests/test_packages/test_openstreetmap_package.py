@@ -8,10 +8,10 @@ one call of ``read_buildings``, from the package's module
 Three things hold its rows to what they should be:
 
 - **cases worked out by hand.** ``fixtures/openstreetmap/`` holds one drawing of
-  sixteen plots as two small extracts, north and south of the equator, and the
-  script that writes them. ``CASES`` says what each building comes out as.
+  seventeen plots as two small extracts, north and south of the equator, and
+  the script that writes them. ``CASES`` says what each building comes out as.
 - **a real extract.** Lower Manhattan's, which Curio ships, beside a trial of
-  the same rule, written apart, and the five shapes where the two differ.
+  the same rule, written apart, and the few shapes where the two differ.
 - **what comes before and after it.** It takes a file of a Data Catalog
   collection, a map draws each of its shapes, and a Map Editor edits a whole
   building or one piece.
@@ -96,9 +96,9 @@ CASES = {
         "relation/1192": {"way/1121": (0, 20, 1200), "way/1123": (0, 45, 400)},
         "relation/1193": {"way/1131": (0, 44, 1200), "way/1132": (44, 60, 600)},
     },
-    "a part whose middle lies in a small outline that holds a fifth of it": {
+    "a part in a large outline, three quarters of it in a small one too": {
         "way/1201": {"way/1201": (0, 30, 1600), "way/1203": (0, 45, 800)},
-        "way/1202": {"way/1202": (0, 8, 160)},
+        "way/1202": {"way/1202": (0, 8, 900)},
     },
     "a part in a small outline that lies in a large one": {
         "way/1301": {"way/1301": (0, 12, 2400)},
@@ -116,6 +116,12 @@ CASES = {
     "a relation of two outlines": {
         "relation/1691": {"way/1601": (0, 25, 400), "way/1602": (0, 28, 400)},
     },
+    "a shop across two buildings, which lowers neither, and a part that reaches a little out of its outline": {
+        "way/1701": {"way/1701": (0, 26, 800)},
+        "way/1702": {"way/1702": (0, 33, 400)},
+        "way/1703": {"way/1703": (0, 3.4, 1200)},
+        "way/1711": {"way/1711": (0, 20, 200), "way/1712": (0, 28, 640)},
+    },
 }
 #: The names of the plots' buildings, a relation's name, an address and a
 #: relation's address among them. No other building has one.
@@ -124,7 +130,7 @@ NAMES = {
     "way/1503": "Two numbers", "relation/1691": "20 Long Street",
 }
 #: The pieces whose height is counted from levels.
-FROM_LEVELS = {1501, 1504, 1505}
+FROM_LEVELS = {1501, 1504, 1505, 1703}
 
 
 def _manifest() -> dict:
@@ -321,7 +327,7 @@ def test_the_rows_say_what_a_building_is_called_and_where_each_height_came_from(
 #: Each outline that a part describes some of, with the parts that do.
 CUT = {
     301: [302], 401: [402, 403], 411: [412], 421: [422], 501: [502], 1011: [1012], 1102: [1104], 1121: [1123],
-    1201: [1203], 1302: [1303],
+    1201: [1203], 1302: [1303], 1711: [1712],
 }
 
 
@@ -402,7 +408,7 @@ def test_the_first_tag_that_holds_a_height_gives_it(read, tags, expected):
 def test_the_node_gives_what_its_function_gives_and_says_how_much(read, capsys):
     path = str(FIXTURES / EXTRACTS[0])
     out = _run(node_code(extract=path))
-    assert capsys.readouterr().out == "Buildings: 31. Pieces: 49. Pieces with no height: 7.\n"
+    assert capsys.readouterr().out == "Buildings: 35. Pieces: 54. Pieces with no height: 7.\n"
     assert list(out.columns) == COLUMNS and out.crs == "EPSG:4326"
     _same(out, read(path))
 
@@ -504,25 +510,28 @@ def test_lower_manhattan_comes_out_as_in_a_trial_of_the_rule(read):
     of 2026-10-14: 2,704 of them above the ground, and 9,574,644 square meters
     in all.
 
-    The node differs in five shapes, for two reasons. What a relation lists as
-    a part is one here when it is tagged as a building too: three buildings
-    have one id each, and ten in the trial, and two of their outlines go, since
-    those parts lie on all of their ground. And a part belongs to the outline
-    that holds most of it, where the trial asked for one point of it: one
-    outline goes in place of another, and one loses its last 22 square meters."""
+    The node differs for two reasons. What a relation lists as a part is one
+    here when it is tagged as a building too: three buildings have one id each,
+    and ten in the trial, and two of their outlines go, since those parts lie
+    on all of their ground. And an outline holds a part when nine tenths of it
+    lie in it, where the trial asked for one point of it. Five outlines stay
+    that the trial lost to a part that is not theirs, a church's tower among
+    them, and one is a polygon less. Two others lose their last 14 and 22
+    square meters. Three parts, such as a shop across three buildings, are
+    buildings of their own."""
     rows = read(REPO / EXAMPLES / "lower_mnt.osm.pbf")
-    assert (rows["building_id"].nunique(), len(rows)) == (20_604, 29_222)
-    assert (rows["height_from"] == "levels").sum() == 263
+    assert (rows["building_id"].nunique(), len(rows)) == (20_607, 29_226)
+    assert (rows["height_from"] == "levels").sum() == 264
 
     polygons = rows.to_crs("EPSG:32618").explode()
     polygons = polygons[polygons.area >= 1]
-    gone, back = {1193775941, 512131350, 264645868, 628329219}, {264645750}
+    gone, back = {1193775941, 512131350, 261243297, 628329219}, {264645750, 278033615, 278033622, 288306223, 586442726}
     ways = set(polygons.loc[polygons["osm_type"] == "way", "osm_id"])
     assert not gone & ways and back <= ways
-    assert polygons["building_id"].nunique() == 20_606 - 7
-    assert len(polygons) == 29_117 - len(gone) + len(back)
+    assert polygons["building_id"].nunique() == 20_606 - 7 + 3
+    assert len(polygons) == 29_117 - len(gone) + len(back) - 1
     assert (polygons["min_height"] > 0).sum() == 2_704
-    assert polygons.area.sum() == pytest.approx(9_574_644 - 7_723 - 2_530 - 2_021 - 22 + 472, abs=20)
+    assert polygons.area.sum() == pytest.approx(9_565_088, abs=20)
 
 
 # ---------------------------------------------------------------------------
