@@ -1,0 +1,147 @@
+{
+ "about": "Made-up buildings in the coordinates Autark's pages work in, EPSG:3395, and the blocks of each design as [height in meters, width and depth in percent of the footprint's box along the axes]. A building is one feature, as the pages hold it: a building of parts lists them in properties.parts.",
+ "cases": [
+  {
+   "name": "a lot turned by 29 degrees, three blocks",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "Polygon", "coordinates": [[[500000, 4000000], [500034.98, 4000019.39], [500022.86, 4000041.26], [499987.88, 4000021.87], [500000, 4000000]]]},
+    "properties": {"building_id": 1, "height": 24}
+   },
+   "blocks": [[30, 100, 100], [45, 70, 80], [60.5, 40, 50]]
+  },
+  {
+   "name": "a courtyard, six blocks, the first within the outline",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "Polygon", "coordinates": [
+     [[500100, 4000000], [500160, 4000000], [500160, 4000050], [500100, 4000050], [500100, 4000000]],
+     [[500118, 4000018], [500118, 4000033], [500142, 4000033], [500142, 4000018], [500118, 4000018]]
+    ]},
+    "properties": {"building_id": 2, "height": 18}
+   },
+   "blocks": [[12, 95, 90], [10, 90, 90], [9.5, 85, 80], [8, 70, 75], [7.25, 60, 60], [6, 50, 45]]
+  },
+  {
+   "name": "an L, three blocks",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "Polygon", "coordinates": [[[500200, 4000000], [500260, 4000000], [500260, 4000020], [500225, 4000020], [500225, 4000055], [500200, 4000055], [500200, 4000000]]]},
+    "properties": {"building_id": 3, "height": 21}
+   },
+   "blocks": [[15, 80, 90], [22.5, 60, 70], [30, 45, 45]]
+  },
+  {
+   "name": "a building of two parts on the ground and one above, two blocks",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "GeometryCollection", "geometries": [
+     {"type": "Polygon", "coordinates": [[[500300, 4000000], [500330, 4000000], [500330, 4000020], [500300, 4000020], [500300, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500330, 4000000], [500350, 4000000], [500350, 4000035], [500330, 4000035], [500330, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500310, 3999995], [500340, 3999995], [500340, 4000025], [500310, 4000025], [500310, 3999995]]]}
+    ]},
+    "properties": {"building_id": 4, "parts": [
+     {"geometryIndex": 0, "height": 12},
+     {"geometryIndex": 1, "height": 30, "min_height": 0},
+     {"geometryIndex": 2, "height": 48, "min_height": 12}
+    ]}
+   },
+   "blocks": [[20, 100, 100], [40, 60, 50]]
+  },
+  {
+   "name": "the same building, the first block within the outline",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "GeometryCollection", "geometries": [
+     {"type": "Polygon", "coordinates": [[[500300, 4000000], [500330, 4000000], [500330, 4000020], [500300, 4000020], [500300, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500330, 4000000], [500350, 4000000], [500350, 4000035], [500330, 4000035], [500330, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500310, 3999995], [500340, 3999995], [500340, 4000025], [500310, 4000025], [500310, 3999995]]]}
+    ]},
+    "properties": {"building_id": 5, "parts": [
+     {"geometryIndex": 0, "height": 12},
+     {"geometryIndex": 1, "height": 30, "min_height": 0},
+     {"geometryIndex": 2, "height": 48, "min_height": 12}
+    ]}
+   },
+   "blocks": [[20, 90, 85], [40, 60, 50]]
+  },
+  {
+   "name": "a U, whose third block stands on both of its arms",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "Polygon", "coordinates": [[[500400, 4000000], [500450, 4000000], [500450, 4000040], [500435, 4000040], [500435, 4000015], [500415, 4000015], [500415, 4000040], [500400, 4000040], [500400, 4000000]]]},
+    "properties": {"building_id": 6, "height": 9}
+   },
+   "blocks": [[10, 100, 100], [20, 90, 45], [30, 80, 20]]
+  },
+  {
+   "name": "a building whose other parts start some levels up, two blocks",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "GeometryCollection", "geometries": [
+     {"type": "Polygon", "coordinates": [[[500530, 3999990], [500560, 3999990], [500560, 4000030], [500530, 4000030], [500530, 3999990]]]},
+     {"type": "Polygon", "coordinates": [[[500500, 4000000], [500540, 4000000], [500540, 4000024], [500500, 4000024], [500500, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500490, 4000010], [500510, 4000010], [500510, 4000040], [500490, 4000040], [500490, 4000010]]]}
+    ]},
+    "properties": {"building_id": 8, "parts": [
+     {"geometryIndex": 0, "height": 41, "building:min_level": 3},
+     {"geometryIndex": 1, "height": 14},
+     {"geometryIndex": 2, "height": 27, "min_level": 2}
+    ]}
+   },
+   "blocks": [[20, 100, 100], [40, 60, 50]]
+  }
+ ],
+ "refusals": [
+  {
+   "name": "no block",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": []
+  },
+  {
+   "name": "seven blocks",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 100, 100], [10, 100, 100], [10, 100, 100], [10, 100, 100], [10, 100, 100], [10, 100, 100], [10, 100, 100]]
+  },
+  {
+   "name": "a block of half a meter",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[0.5, 100, 100]]
+  },
+  {
+   "name": "a block of 501 meters",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 100, 100], [501, 50, 50]]
+  },
+  {
+   "name": "a width of 9 percent",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 9, 100]]
+  },
+  {
+   "name": "a depth of 101 percent",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 100, 101]]
+  },
+  {
+   "name": "a block wider than the one below it",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 60, 100], [10, 70, 100]]
+  },
+  {
+   "name": "a block deeper than the one below it",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 100, 60], [10, 100, 70]]
+  },
+  {
+   "name": "a block inside the courtyard",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]], [[8, 8], [8, 22], [32, 22], [32, 8], [8, 8]]]}, "properties": {"building_id": 7}},
+   "blocks": [[10, 100, 100], [10, 50, 40]]
+  },
+  {
+   "name": "a building that starts above the ground",
+   "building": {"type": "Feature", "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [40, 0], [40, 30], [0, 30], [0, 0]]]}, "properties": {"building_id": 7, "height": 40, "min_height": 10}},
+   "blocks": [[10, 100, 100]]
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+  "skill_name": "building-proposals",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer changes the widgets of the Stack Blocks node tower with node.settings.write.",
+        "The heights it writes are [60, 70]: the upper block 30 m higher, the lower one as it was.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer sets the floor_area widget of the Stack Blocks node tower to 20000 with node.settings.write.",
+        "The answer leaves the tower's widths and depths as they are.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the design_height and the design_floor_area columns.",
+        "The code gives one row for each proposed building and never adds design_floor_area up over a building's blocks.",
+        "The answer connects the Stack Blocks node tower to the new node, or tells the user to."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Stack Blocks node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example or test dataflow holds a Stack Blocks node with a floor area wanted, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "No shipped example reads the columns Stack Blocks adds, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    }
+  ]
+}
