@@ -1,0 +1,184 @@
+"""Playwright E2E: an agent calls the tools of a package its dataflow uses.
+
+The dataflow uses the test package (``_support/tools_test_package.py``). A
+loader hands six sidewalks, each named by its ``segment_id``, to a Map Editor
+whose one edit draws a seventh, and the Map Editor feeds a map of them. Only the
+loader ran, so the drawn line is one the tool alone puts there.
+
+On Curio's scripted model the View Analyst counts the rows of what the loader
+gave with the package's ``count``, finds the lines shorter than 45 m with its
+``short-lines``, and selects two of the three with ``view.select``. The chat
+shows the card the package's function gave, with the package's name, and the
+change of the selection. The next message's request says what the call found,
+and holds none of its rows.
+
+It runs on the stack without accounts too, for its one local user, whose sandbox
+makes each call in a process of its own.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+
+import pytest
+from playwright.sync_api import expect
+
+from utk_curio.backend.tests._support import tools_test_package as line_tools
+
+from .test_agent_view_select_e2e import AGENT, AGENT_NAME, _edge, _node, open_chat
+from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE
+from .test_map_network_tools_e2e import _at
+from .test_package_export_import import uninstall_packages  # noqa: F401 - a fixture of this test
+from .utils import (
+    api_json,
+    auth_enabled_env,
+    captured_agent_prompts,
+    catalog_test_package,
+    node_locator,
+    run_node_and_wait,
+    script_agent_replies,
+    stub_db_login,
+    use_scripted_llm,
+)
+
+NAME = "The View Analyst finds short sidewalks"
+WALKS, EDIT, MAP = "tools-walks", "tools-edit", "tools-map"
+KEY, LAYER = "segment_id", "input_0"
+#: The sidewalks by their corners on the grid: a step east is about 41 m and a
+#: step north about 44 m.
+CORNERS = {
+    "w1": ((0, 0), (6, 0)), "w2": ((6, 0), (6, 6)), "w3": ((0, 0), (0, 6)), "w4": ((0, 6), (1, 6)),
+    "w5": ((6, 6), (6.1, 6)), "w6": ((1, 6), (6, 6)),
+}
+#: The line the Map Editor draws, about 22 m.
+DRAWN, DRAWN_LINE = "new-1", [_at(3, 0), _at(3, 0.5)]
+#: The lines shorter than 45 m, with their kinds, in the order the tool lists
+#: them; and the two an agent selects by their kind.
+SHORT = [("w4", "short"), ("w5", "tiny"), (DRAWN, "short")]
+PICKED = ["w4", DRAWN]
+
+WALKS_CODE = (
+    "import geopandas as gpd\n"
+    "from shapely.geometry import LineString\n"
+    f"lines = {({name: [_at(*corner) for corner in corners] for name, corners in CORNERS.items()})!r}\n"
+    f'return gpd.GeoDataFrame({{"{KEY}": list(lines)}}, geometry=[LineString(line) for line in lines.values()], crs=4326)\n'
+)
+EDIT_CODE = NOTE + "return curio_edit_features(input_0, [\n    " + json.dumps({
+    "op": "add", "id": DRAWN, "geometry": {"type": "LineString", "coordinates": DRAWN_LINE}, "crs": "EPSG:4326",
+    "values": {},
+}) + f',\n], key="{KEY}", layer="{LAYER}")\n'
+MAP_SPEC = json.dumps({"map": {"layerRefs": [
+    {"dataRef": f"[!! input_0:{LAYER} !!]", "title": "Sidewalks", "isPick": True, "selectFields": [KEY]},
+]}}, indent=2)
+
+ASKED, SAID = "Which sidewalks are short?", "Three of the seven sidewalks are short, and I selected the two that are whole."
+
+
+def _spec() -> dict:
+    return {"dataflow": {
+        "name": NAME, "task": "", "description": "", "packages": [], "datasets": [],
+        "nodes": [
+            {**_node(WALKS, "curio.builtin/data-loading", 0, 0, WALKS_CODE), "title": "Sidewalks"},
+            {**_node(EDIT, EDIT_TYPE, 700, 0, EDIT_CODE), "title": "Map Editor"},
+            {**_node(MAP, MAP_TYPE, 1400, 0, MAP_SPEC), "title": "Sidewalk map"},
+        ],
+        "edges": [_edge(WALKS, EDIT), _edge(EDIT, MAP)],
+    }}
+
+
+def _signed_in(page, base: str, backend: str) -> tuple[str, str]:
+    """The username and the token of whoever opens the dataflow in *page*: an
+    account of the test's own, or the one local user of a stack without."""
+    if auth_enabled_env():
+        username = f"package_tools_{uuid.uuid4().hex[:8]}"
+        login = stub_db_login(page, frontend_url=base, backend_url=backend, username=username, name="Ana")
+        return username, login["token"]
+    signed_in = api_json(f"{backend}/api/auth/signin/auto-guest", "", method="POST", payload={})
+    return signed_in["user"]["username"], signed_in["token"]
+
+
+def _call(tool: str, params: dict) -> str:
+    """The model's reply that calls *tool* with *params*, as the fenced protocol carries it."""
+    return "```curio.v1\n" + json.dumps({"toolRequest": {"tool": tool, "params": params}}) + "\n```"
+
+
+def _answers(prompts: list, tool: str) -> list[str]:
+    """What the calls of *tool* answered, each as a request of the model holds it."""
+    frame = f"[tool result] {tool}: ok\n"
+    return [str(message["content"])[len(frame):] for messages in prompts[-1:] for message in messages
+            if str(message.get("content")).startswith(frame)]
+
+
+@pytest.fixture()
+def dataflow(app_frontend, current_server: str, page, uninstall_packages):  # noqa: F811 - a fixture's name
+    """The dataflow with the package and the agent on it, open in *page*: its id."""
+    base, backend = app_frontend.base_url, current_server
+    page.emulate_media(reduced_motion="reduce")
+    with catalog_test_package(backend, line_tools.LINE_TOOLS):
+        username, token = _signed_in(page, base, backend)
+        project = api_json(f"{backend}/api/testing/stub-project", token, method="POST",
+                           payload={"username": username, "name": NAME, "spec": _spec()})["id"]
+        uninstall_packages(token, line_tools.LINE_TOOLS, project)
+        api_json(f"{backend}/api/packages/projects/{project}/install", token, method="POST",
+                 payload={"dirName": line_tools.LINE_TOOLS})
+        use_scripted_llm(backend, token)
+        agents = f"{backend}/api/agents/projects/{project}"
+        api_json(f"{agents}/install", token, method="POST", payload={"coord": AGENT})
+        api_json(f"{agents}/attachments", token, method="POST", payload={"coord": AGENT, "target": {"kind": "canvas"}})
+        page.goto(f"{base}/dataflow/{project}", timeout=120000)
+        for node_id in (WALKS, EDIT, MAP):
+            node_locator(page, node_id).wait_for(timeout=45000)
+        page.locator('[data-curio-room-role="owner"]').wait_for(state="attached", timeout=30000)
+        yield project
+
+
+def _ask(page, message: str, answer: str):
+    """Ask the agent *message* in its chat, and wait for the words *answer*; return the chat."""
+    panel = open_chat(page, AGENT_NAME)
+    panel.get_by_role("textbox", name=re.compile(r"^Message ")).fill(message)
+    panel.get_by_role("button", name="Send", exact=True).click()
+    expect(panel.get_by_text(answer, exact=True)).to_be_visible(timeout=90000)
+    return panel
+
+
+def test_an_agent_calls_a_packages_tools_and_the_chat_shows_what_they_found(dataflow, current_server, page):
+    run_node_and_wait(page, WALKS)
+    script_agent_replies(
+        current_server, _call(line_tools.COUNT, {"nodeId": WALKS}), _call(line_tools.SHORT_LINES, {"nodeId": MAP, "under": 45}),
+        _call("view.select", {"nodeId": MAP, "problems": {"tool": line_tools.SHORT_LINES, "under": 45, "kinds": ["short"]}}),
+        SAID, dataflow=dataflow)
+    panel = _ask(page, ASKED, SAID)
+
+    # The one call that gave a card has it, and the selection its change.
+    card = panel.locator("[data-curio-package-tool]")
+    expect(card).to_have_count(1)
+    for text in ("3 short lines of 7", f"from {line_tools.LINE_TOOLS_NAME}"):
+        expect(card.get_by_text(text, exact=True)).to_be_visible()
+    expect(card.get_by_role("listitem")).to_have_text(["ShortUnder 45 m.2", "TinyUnder 4.5 m.1"])
+    change = panel.get_by_role("group", name=re.compile(r"^Change: ")).first
+    expect(change.get_by_text(re.compile(rf"^Selected {len(PICKED)} segments in "))).to_be_visible(timeout=60000)
+
+    # What the model read: the loader's rows, and the layer's with the drawn line.
+    prompts = captured_agent_prompts(current_server, dataflow=dataflow)
+    [counted], [listed], [selected] = (
+        _answers(prompts, tool) for tool in (line_tools.COUNT, line_tools.SHORT_LINES, "view.select"))
+    assert json.loads(counted) == {
+        "summary": f"{len(CORNERS)} rows. Read from the dataflow's last results.", "nodeId": WALKS, "source": "last"}
+    found = json.loads(listed)
+    assert found["summary"] == ("3 of 7 lines are shorter than 45 metres. Read from the dataflow's last results, with the "
+                                "edits switched on in Map Editor (1).")
+    assert {key: found[key] for key in ("nodeId", "layer", "key", "selects", "next")} == {
+        "nodeId": MAP, "layer": LAYER, "key": KEY, "selects": KEY, "next": None}
+    assert [(row["line"], row["kind"]) for row in found["found"]] == SHORT
+    assert ", ".join(json.dumps(line) for line in PICKED) in selected, selected
+
+    # The next message's request says what the call found, and names no line of it.
+    script_agent_replies(current_server, "Any time.", dataflow=dataflow)
+    _ask(page, "Thank you.", "Any time.")
+    said = [str(message["content"]) for message in captured_agent_prompts(current_server, dataflow=dataflow)[-1]
+            if message["role"] == "assistant"]
+    [kept] = [text for text in said if f"[This turn called {line_tools.SHORT_LINES} with " in text]
+    assert "It found 3 lines shorter than 45 metres, of 7." in kept
+    assert not any('"metres"' in text for text in said), said
