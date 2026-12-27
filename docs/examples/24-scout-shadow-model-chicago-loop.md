@@ -12,6 +12,8 @@ many minutes of a summer day each spot is in shadow, and a **Raster
 Calculator**, another node of `curio.rasterization@1`, takes their statistics, the
 mean and median over the ground among them, SCOUT's own two numbers.
 
+Paper: Kazi Shahrukh Omar, Gustavo Moreira, Daniel Hodczak, Maryam Hosseini, Nicola Colaninno, Marcos Lage, Fabio Miranda. [Deep Umbra: A Generative Approach for Sunlight Access Computation in Urban Spaces](https://doi.org/10.1109/tbdata.2024.3382964). IEEE Transactions on Big Data, 2025.
+
 ## Pipeline overview
 
 ```mermaid

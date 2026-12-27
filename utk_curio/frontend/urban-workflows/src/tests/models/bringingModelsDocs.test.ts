@@ -6,18 +6,18 @@
  * anchor a heading; every manifest field, widget field, widget kind and widget
  * option it names is in docs/schemas/node-package.v4.json; every helper it
  * names is one node code gets; its worked example shows the Local Relief
- * package's own code, manifest and widget; the widgets it lists for the
- * shipped models are theirs; and the SCOUT results it states are the ones the
- * SCOUT tests pin. The backend suite runs in the CI image, which ships no
+ * package's own code, manifest and widget; the checkpoint it shows is
+ * Tile2Net's; the widgets it lists for the shipped models are theirs; and the
+ * SCOUT results it states are the ones the SCOUT tests pin. The backend suite runs in the CI image, which ships no
  * guides, so this check lives here.
  */
 import * as fs from "fs";
 import * as path from "path";
 
 import { WIDGET_KINDS, checkWidgetDef } from "../../utils/widgets/widgetModel";
+import { DOCS, brokenLinks, links } from "../_support/guides";
+import { REPO_ROOT } from "../_support/workflowPaths";
 
-const REPO_ROOT = path.join(__dirname, "..", "..", "..", "..", "..", "..");
-const DOCS = path.join(REPO_ROOT, "docs");
 const GUIDE = path.join(DOCS, "BRINGING-MODELS.md");
 const SCHEMA = path.join(DOCS, "schemas", "node-package.v4.json");
 const LOCAL_RELIEF = path.join(DOCS, "bring-your-own-model", "model.example.local-relief@1");
@@ -70,18 +70,6 @@ function propertyNames(def: { [key: string]: Json }): string[] {
   return Object.keys(def["properties"] as { [key: string]: Json });
 }
 
-/** The lines of *text*, each with whether it is inside a fenced code block. */
-function linesWithFences(text: string): Array<{ line: string; inCode: boolean }> {
-  let inCode = false;
-  return text.split("\n").map((line) => {
-    if (line.trimStart().startsWith("```")) {
-      inCode = !inCode;
-      return { line, inCode: true };
-    }
-    return { line, inCode };
-  });
-}
-
 /** The fenced code blocks of *text*: their language and their body. */
 function codeBlocks(text: string): Array<{ lang: string; body: string }> {
   const blocks: Array<{ lang: string; body: string }> = [];
@@ -100,31 +88,6 @@ function codeBlocks(text: string): Array<{ lang: string; body: string }> {
     }
   }
   return blocks;
-}
-
-/** The text of *text* outside fenced code blocks. */
-function prose(text: string): string {
-  return linesWithFences(text).filter((entry) => !entry.inCode).map((entry) => entry.line).join("\n");
-}
-
-/** A heading's anchor, as GitHub writes it. */
-function slug(heading: string): string {
-  return heading.trim().toLowerCase().replace(/[^a-z0-9_\s-]/g, "").replace(/\s/g, "-");
-}
-
-/** Every heading anchor of a Markdown file, with GitHub's suffixes for repeats. */
-function anchors(text: string): Set<string> {
-  const seen = new Map<string, number>();
-  const out = new Set<string>();
-  for (const { line, inCode } of linesWithFences(text)) {
-    const match = !inCode && line.match(/^#{1,6}\s+(.*)$/);
-    if (!match) continue;
-    const base = slug(match[1]);
-    const count = seen.get(base) ?? 0;
-    out.add(count === 0 ? base : `${base}-${count}`);
-    seen.set(base, count + 1);
-  }
-  return out;
 }
 
 /** The "## " section whose heading matches *title*, up to the next "## " heading. */
@@ -196,25 +159,8 @@ function pythonConstant(source: string, name: string): string {
 describe("docs/BRINGING-MODELS.md", () => {
   test("every link reaches a file of the repository, and every anchor a heading", () => {
     const text = guide();
-    const own = anchors(text);
-    const links = Array.from(prose(text).matchAll(/\]\(([^)\s]+)\)/g), (match) => match[1]);
-    expect(links.length).toBeGreaterThan(20);
-    const broken: string[] = [];
-    for (const link of links) {
-      if (/^(https?:|mailto:)/.test(link)) continue;
-      const [target, anchor] = link.split("#");
-      if (target === "") {
-        if (!own.has(anchor)) broken.push(link);
-        continue;
-      }
-      const file = path.resolve(DOCS, decodeURIComponent(target));
-      if (!fs.existsSync(file)) {
-        broken.push(link);
-      } else if (anchor !== undefined && !anchors(read(file)).has(anchor)) {
-        broken.push(link);
-      }
-    }
-    expect(broken).toEqual([]);
+    expect(links(text).length).toBeGreaterThan(20);
+    expect(brokenLinks(text)).toEqual([]);
   });
 
   test("the model block fields it names are the schema's, the required ones among them", () => {
@@ -320,6 +266,16 @@ describe("docs/BRINGING-MODELS.md", () => {
     const shownWidget = blocks.find((block) => block.lang === "json" && block.body.trimStart().startsWith('{ "name": "min_height"'));
     expect(shownWidget).toBeDefined();
     expect(JSON.parse((shownWidget as { body: string }).body)).toEqual((template["widgets"] as Json[])[0]);
+  });
+
+  test("the checkpoint it shows is Tile2Net's model block, but for the three fields it says it leaves out", () => {
+    const shown = codeBlocks(guide()).find((block) => block.lang === "json" && block.body.includes('"runtime": "torch"'));
+    expect(shown).toBeDefined();
+    expect(guide()).toMatch(/without its `license`, `publisher` and `homepage`:/);
+    const manifest = readJson(path.join(REPO_ROOT, "packages", "model.curio.tile2net@1", "manifest.json"));
+    const model = manifest["model"] as { [key: string]: Json };
+    const { license, publisher, homepage } = model;
+    expect({ ...JSON.parse((shown as { body: string }).body), license, publisher, homepage }).toEqual(model);
   });
 
   test("the widgets it lists for each model's node are that node's own", () => {

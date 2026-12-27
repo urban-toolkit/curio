@@ -110,8 +110,16 @@ def test_sources():
     by_source = {}
     for entry in SHIPPED.values():
         by_source.setdefault(entry.source, []).append(entry.key)
-    assert sorted(by_source[SOURCE_USE_CASE]) == ["09-heterogeneous-data-linked-views"]
-    assert len(by_source[SOURCE_EXAMPLE]) == 41
+    assert sorted(by_source[SOURCE_USE_CASE]) == [
+        "09-heterogeneous-data-linked-views",
+        "24-scout-shadow-model-chicago-loop",
+        "31-sideseeing-objects-along-a-walk",
+        "32-sage-idot-rail-crossings",
+        "33-sideseeing-frames-segments-blocks",
+        "41-tile2net-south-loop-sidewalks",
+        "42-west-loop-sidewalk-review",
+    ]
+    assert len(by_source[SOURCE_EXAMPLE]) == 35
     assert len(by_source[SOURCE_TEST]) == 31
 
 

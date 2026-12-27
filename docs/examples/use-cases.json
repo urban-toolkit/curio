@@ -1,6 +1,12 @@
 {
   "description": "The numbered dataflows in this folder that the Projects page lists as use cases, by key: the file name without .json. Every other numbered dataflow is an example.",
   "useCases": [
-    "09-heterogeneous-data-linked-views"
+    "09-heterogeneous-data-linked-views",
+    "24-scout-shadow-model-chicago-loop",
+    "31-sideseeing-objects-along-a-walk",
+    "32-sage-idot-rail-crossings",
+    "33-sideseeing-frames-segments-blocks",
+    "41-tile2net-south-loop-sidewalks",
+    "42-west-loop-sidewalk-review"
   ]
 }

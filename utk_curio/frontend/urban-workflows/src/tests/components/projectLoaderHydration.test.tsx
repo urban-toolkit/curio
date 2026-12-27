@@ -91,12 +91,23 @@ const renderLoader = (presentation = false) =>
     </ProjectLoader>,
   );
 
+/** `console.error`, where a load that fails writes why. Taken over in every
+ * case: Jest writes a real one with the place it was called from, read off
+ * source maps, and on a busy runner the first of a file held the page past the
+ * second `waitFor` waits, which then never looked at the state it had reached. */
+let logged: jest.SpyInstance;
+
 beforeEach(() => {
   jest.clearAllMocks();
+  logged = jest.spyOn(console, "error").mockImplementation(() => {});
   mockRouteId = `11111111-2222-3333-4444-${String(Date.now()).slice(-12)}`;
   mockLoadTrill.mockReturnValue({ nodes: SPEC.dataflow.nodes, edges: BUILT_EDGES });
   mockToken = undefined;
   mockApiFetch.mockResolvedValue({ canEdit: false });
+});
+
+afterEach(() => {
+  logged.mockRestore();
 });
 
 describe("restoring saved outputs", () => {
@@ -205,6 +216,7 @@ describe("the load state a page can read", () => {
     const { getByTestId } = renderLoader(true);
 
     await waitFor(() => expect(getByTestId("state").textContent).toBe("failed"));
+    expect(logged).toHaveBeenCalledWith("Failed to load shared project:", expect.objectContaining({ status: 404 }));
   });
 
   it("ends in failed on any other error too", async () => {
@@ -213,6 +225,7 @@ describe("the load state a page can read", () => {
     const { getByTestId } = renderLoader(true);
 
     await waitFor(() => expect(getByTestId("state").textContent).toBe("failed"));
+    expect(logged).toHaveBeenCalledWith("Failed to load project:", expect.objectContaining({ status: 500 }));
   });
 });
 
@@ -306,5 +319,6 @@ describe("a dashboard served with its data", () => {
     await waitFor(() => expect(getByTestId("state").textContent).toBe("loaded"));
     expect(mockLoadSharedProject).not.toHaveBeenCalled();
     expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, { py: OUTPUTS[0].filename }, { outOfDate: new Set() });
+    expect(logged).toHaveBeenCalledWith("Failed to load the dashboard as its owner:", expect.objectContaining({ status: 0 }));
   });
 });

@@ -225,7 +225,7 @@ A template with no `source` opens with the cell Curio writes for a model package
 
 ## See also
 
-- [`docs/BRINGING-MODELS.md`](BRINGING-MODELS.md): a model you trained, exported to ONNX and made into a model package with the node that runs it.
+- [`docs/BRINGING-MODELS.md`](BRINGING-MODELS.md): a model you trained, exported to ONNX or kept as its checkpoint, and made into a model package with the nodes that run it.
 - [`docs/DISCOVERY-CATALOG.md`](DISCOVERY-CATALOG.md#adding-a-model): adding a model from Hugging Face.
 - [`docs/NODE-CATALOG.md`](NODE-CATALOG.md): adding, removing and publishing packages, which the Model Catalog does the same way, and the manifest a model package extends.
 - [`docs/examples/10-street-vision-cv-analysis.md`](examples/10-street-vision-cv-analysis.md): two models over the same street photos.

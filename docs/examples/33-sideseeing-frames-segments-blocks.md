@@ -14,6 +14,8 @@ Segment Images runs SAM 3, whose 3.4 GB of weights download when Curio starts
 with `--with-examples`, or the first time a node needs them. It is practical on
 a GPU: on one, the walk's 433 frames take about 3 minutes.
 
+Paper: R. J. P. Damaceno, L. Ferreira, F. Miranda, M. Hosseini, R. M. Cesar Jr. [SideSeeing: A multimodal dataset and collection of tools for sidewalk assessment](https://doi.org/10.48550/arXiv.2407.06464). arXiv, 2024.
+
 ## Pipeline overview
 
 ```mermaid

@@ -13,6 +13,7 @@ This guide is for students getting their first taste of open-source work and for
 * [Suggested Contribution Paths](#suggested-contribution-paths)
   * [Testing and Debugging](#testing-and-debugging)
   * [Developing Dataflow Nodes](#developing-dataflow-nodes)
+  * [Porting a Paper](#porting-a-paper)
   * [Example Workflows](#example-workflows)
   * [Documentation](#documentation)
   * [Community and Support](#community-and-support)
@@ -128,6 +129,13 @@ Refer to [USAGE.md](USAGE.md) for Docker instructions and frontend build steps.
 * Add new analytic operations as reusable nodes
 * Improve UI and metadata descriptions
 
+### Porting a Paper
+
+* Bring a published method, model or system to Curio, as nodes and a dataflow anyone can run
+* Map its computing steps and views to Curio's nodes in an issue, before any code
+
+[PORTING.md](PORTING.md) takes you from the paper and its code to a use case that ships with Curio.
+
 ### Example Workflows
 
 * Create dataflow examples using public datasets
@@ -141,11 +149,12 @@ A new dataflow in `docs/examples/` or `docs/examples/dataflows/` ships, so list 
 datasets: they are read from the file. `test_prompt_references.py` fails until the
 dataflow is listed, and checks every "Used" dataflow the way it checks the prompts.
 
-The Projects page lists a numbered dataflow in `docs/examples/` under Examples. To
-list it under Use cases, add its key, the file name without `.json`, to `useCases` in
-`docs/examples/use-cases.json`, the index beside the dataflows, and update the list
-`test_use_cases.py` and `test_categories.py` pin. Write no source into the dataflow
-file: a dataflow's source comes from its id, so a copy of it stays the user's own.
+The Projects page lists a numbered dataflow in `docs/examples/` under Examples, and a
+[ported paper](PORTING.md) under Use cases. To list it there, add its key, the file name
+without `.json`, to `useCases` in `docs/examples/use-cases.json`, the index beside the
+dataflows, and update the list `test_use_cases.py` and `test_categories.py` pin and the
+count `test_dataflow_categories_e2e.py` reads on the page. Write no source into the
+dataflow file: a dataflow's source comes from its id, so a copy of it stays the user's own.
 
 ### Documentation
 

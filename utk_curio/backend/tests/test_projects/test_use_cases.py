@@ -13,9 +13,22 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLES = REPO / "docs" / "examples"
 USE_CASE = "09-heterogeneous-data-linked-views"
+#: Every use case, in the index's order: the first, then the ported papers and
+#: projects (docs/PORTING.md).
+USE_CASES = [
+    USE_CASE,
+    "24-scout-shadow-model-chicago-loop",
+    "31-sideseeing-objects-along-a-walk",
+    "32-sage-idot-rail-crossings",
+    "33-sideseeing-frames-segments-blocks",
+    "41-tile2net-south-loop-sidewalks",
+    "42-west-loop-sidewalk-review",
+]
 
 
 def _spec(key: str) -> dict:
@@ -24,7 +37,7 @@ def _spec(key: str) -> dict:
 
 def test_the_index_beside_the_shipped_dataflows_names_the_use_cases():
     raw = json.loads((EXAMPLES / "use-cases.json").read_text(encoding="utf-8"))
-    assert raw["useCases"] == [USE_CASE]
+    assert raw["useCases"] == USE_CASES
     for key in raw["useCases"]:
         assert (EXAMPLES / f"{key}.json").is_file(), f"{key} is not a numbered dataflow that ships"
 
@@ -43,7 +56,7 @@ def test_the_index_is_no_dataflow_and_gives_each_shipped_one_its_source():
     by_source: dict[str, list[str]] = {}
     for entry in shipped.values():
         by_source.setdefault(entry.source, []).append(entry.key)
-    assert by_source[SOURCE_USE_CASE] == [USE_CASE]
+    assert by_source[SOURCE_USE_CASE] == USE_CASES
     assert all(not key.startswith("dataflows/") for key in by_source[SOURCE_EXAMPLE])
     assert all(key.startswith("dataflows/") for key in by_source[SOURCE_TEST])
 
@@ -80,7 +93,8 @@ def test_a_dataflows_source_comes_from_its_key_through_the_index(tmp_path):
     }
 
 
-def test_the_use_case_keeps_its_source_out_of_its_file():
-    spec = _spec(USE_CASE)
+@pytest.mark.parametrize("key", USE_CASES)
+def test_the_use_case_keeps_its_source_out_of_its_file(key):
+    spec = _spec(key)
     assert "source" not in spec["dataflow"].get("categories", {})
     assert "use_case" not in json.dumps(spec)
