@@ -369,6 +369,8 @@ Downloads and files added from the [Discovery Catalog](DISCOVERY-CATALOG.md) are
 
 A `.pbf` extract is not stored as is. On import, Curio reads every non-empty layer (`points`, `lines`, `multilinestrings`, `multipolygons`, `other_relations`), labels a layer with no CRS as EPSG:4326, and stores **each layer as its own GeoParquet dataset**, titled `<name> (<layer>)`. The layers of one import share a group, which the drawer and palette fold into one **OSM PBF** entry that adds or removes all its layers together. Its **Delete** in the drawer deletes each of its layers in turn, and stops at the first it cannot delete, with a message that says why. Importing the same extract twice gives you two independent groups.
 
+The layers do not say which building a building's part belongs to. To load an extract's buildings one by one, each with its parts, read the file itself with the node of the [OpenStreetMap package](../packages/curio.openstreetmap@1/README.md).
+
 This needs the geospatial extras (`geopandas`, `pyogrio`) and a GDAL build with the OSM driver; Curio says so if either is missing.
 
 A `.gpkg` is handled the same way, since a GeoPackage can hold any number of layers: each layer becomes its own parquet dataset, folded into one **GeoPackage** entry in the drawer. Two things differ from the PBF path:
