@@ -10,6 +10,8 @@ written already. The map and the plot are pinned to the dataflow's dashboard.
 [Example 41](41-tile2net-south-loop-sidewalks.md) shows what Tile2Net returns, and what such a network is
 worth.
 
+Paper: Maryam Hosseini, Andres Sevtsuk, Fabio Miranda, Roberto M. Cesar Jr., Claudio T. Silva. [Mapping the walk: A scalable computer vision approach for generating sidewalk network datasets from aerial imagery](https://doi.org/10.1016/j.compenvurbsys.2023.101950). Computers, Environment and Urban Systems, 2023.
+
 > [!NOTE]
 > **WebGPU required**
 > Autark relies on WebGPU. Run this example in a Chromium-based browser (Chrome / Edge) on a machine

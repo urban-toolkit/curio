@@ -6,6 +6,8 @@ SCOUT's accumulated shadow simulation, ported from
 model, predicts how much of a season's day the ground spends in shadow, from the
 height raster of Rasterize Buildings, a node of [Rasterization](../curio.rasterization@1/README.md).
 
+Paper: Kazi Shahrukh Omar, Gustavo Moreira, Daniel Hodczak, Maryam Hosseini, Nicola Colaninno, Marcos Lage, Fabio Miranda. [Deep Umbra: A Generative Approach for Sunlight Access Computation in Urban Spaces](https://doi.org/10.1109/tbdata.2024.3382964). IEEE Transactions on Big Data, 2025.
+
 This is a model package: its weights, its node and the module the node imports.
 The [Model Catalog](../../docs/MODEL-CATALOG.md) lists it.
 

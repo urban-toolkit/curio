@@ -8,6 +8,8 @@ many parts, what OpenStreetMap has that it missed and the reverse, where Project
 labeled its lines, and whether one can walk it. The block picker, the comparison with OpenStreetMap,
 the network and the walk's two places are pinned to the dataflow's dashboard.
 
+Paper: Maryam Hosseini, Andres Sevtsuk, Fabio Miranda, Roberto M. Cesar Jr., Claudio T. Silva. [Mapping the walk: A scalable computer vision approach for generating sidewalk network datasets from aerial imagery](https://doi.org/10.1016/j.compenvurbsys.2023.101950). Computers, Environment and Urban Systems, 2023.
+
 > [!NOTE]
 > **WebGPU required**
 > Autark relies on WebGPU. Run this example in a Chromium-based browser (Chrome / Edge) on a machine

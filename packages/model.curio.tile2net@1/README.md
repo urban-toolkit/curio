@@ -6,6 +6,8 @@ line for each sidewalk and crosswalk, and the short lines that join them.
 Curio runs its network, HRNet-OCR, with PyTorch on the trained weights
 Tile2Net's authors publish.
 
+Paper: Maryam Hosseini, Andres Sevtsuk, Fabio Miranda, Roberto M. Cesar Jr., Claudio T. Silva. [Mapping the walk: A scalable computer vision approach for generating sidewalk network datasets from aerial imagery](https://doi.org/10.1016/j.compenvurbsys.2023.101950). Computers, Environment and Urban Systems, 2023.
+
 This is a model package: the model's two nodes, the module that holds their
 logic, and where the model's weights come from. The
 [Model Catalog](../../docs/MODEL-CATALOG.md) lists it, and its card, dropped on

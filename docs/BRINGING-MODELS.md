@@ -6,7 +6,9 @@ node: export the model to ONNX, check the export against your framework, make a
 model package that holds the weights and the node that runs them, choose what
 the user sets on the node, and add the package to your Model Catalog. A worked
 example you can run follows the steps, and two of SCOUT's models, Deep Umbra and
-the weather graph network, show the same steps on larger models.
+the weather graph network, show the same steps on larger models. A model that
+ships with Curio can also keep its framework, with no export
+([A checkpoint that keeps its framework](#a-checkpoint-that-keeps-its-framework)).
 
 - [1. The path a model takes](#1-the-path-a-model-takes)
 - [2. Export the model to ONNX](#2-export-the-model-to-onnx)
@@ -31,7 +33,7 @@ your training code  --export-->  model.onnx
 (PyTorch or TensorFlow,              |
  an environment of its own)          v
                      model.<publisher>.<name>@1/    a model package
-                       manifest.json                kind "model", the model block, one template
+                       manifest.json                kind "model", the model block, its templates
                        models/model.onnx            the weights
                        sources/                     the node's code and its module
                                      |
@@ -52,6 +54,7 @@ Pick the path that fits your model:
 | Your model | Path |
 |---|---|
 | A PyTorch or TensorFlow model you trained | Export it to ONNX and make a model package (this guide). |
+| A PyTorch or Transformers checkpoint, such as the file a paper's authors publish, in a package that ships with Curio | Keep it as it is: the package names the file, and Curio downloads it ([A checkpoint that keeps its framework](#a-checkpoint-that-keeps-its-framework)). |
 | A Hugging Face segmentation model | Add it from the Discovery Catalog's **Hugging Face models**, with no export; it gets the **Image Segmentation** node ([DISCOVERY-CATALOG.md](DISCOVERY-CATALOG.md#adding-a-model)). |
 | A scikit-learn model, or plain Python | A node package: put the code in its `sources/` and call it from the node's code ([AUTHORING-NODES.md](AUTHORING-NODES.md)). |
 
@@ -245,12 +248,14 @@ The manifest is a node package's ([NODE-CATALOG.md](NODE-CATALOG.md)), with:
 - `dependencies.python`: the libraries the node's code and its module import,
   `onnxruntime` among them. Adding the model installs them. Imports inside a
   module are not detected, so list every library.
-- `templates`: one template, the node that runs the model. Dragging the model's
-  card onto the canvas drops it. Its `source` is the node's code; a template
-  with no `source` opens with an onnxruntime session on the model and a
-  `session.run` skeleton naming its inputs, whatever the model's type, so a
-  `transformers` model's template must have one. Its `widgets` are what the
-  user sets ([section 6](#6-widgets-what-the-user-sets)).
+- `templates`: a template for each node that runs the model, one for most
+  models. Dragging the model's card onto the canvas drops its node, or offers
+  its nodes in a menu when there are several. A template's `source` is the
+  node's code; one with no `source` opens with an onnxruntime session on the
+  model and a `session.run` skeleton naming its inputs, whatever the model's
+  type, so each template of a `transformers` or a `torch` model must have one.
+  Its `widgets` are what the user sets
+  ([section 6](#6-widgets-what-the-user-sets)).
 - `dependencies.packages`: the packages whose modules the node's code
   imports, such as `"curio.segmentation@1": "*"` for a segmentation model's
   node. Adding the model adds them.
@@ -264,7 +269,9 @@ The `model` block describes the weights:
 - `type`: what the model does, a lowercase name of words joined by hyphens,
   such as `image-to-image` or `depth-estimation`.
 - `runtime`: `onnx`, for an exported model.
-- `entry`: the `.onnx` file, under `models/`.
+- `entry`: the `.onnx` file, under `models/`. A model that keeps its framework
+  names a folder and another `runtime`
+  ([below](#a-checkpoint-that-keeps-its-framework)).
 - `input`: for an image model, what the model was made for: `width` and
   `height`, `dtype`, `layout` (`NCHW` or `NHWC`), `scale`, and an optional
   `mean` and `std`. A model that reads no image has none.
@@ -281,6 +288,66 @@ The `model` block describes the weights:
 
 Every field is in [MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)
 and in the [node package schema](schemas/node-package.v4.json).
+
+### A checkpoint that keeps its framework
+
+A node can run a PyTorch or a Transformers model as it is. Its package then
+names the checkpoint's own file, which Curio downloads, and its module loads
+it with the framework. Prefer this for a model whose authors publish its file:
+there is no export to check, and the weights are theirs. Export to ONNX a model
+of another framework, such as TensorFlow.
+
+The package has to ship with Curio, in the repository's
+[`packages/`](../packages/): only such a package may name the address of a
+file, and **Import package** refuses any other that does. Tile2Net's `model`
+block, without its `license`, `publisher` and `homepage`:
+
+```json
+{
+  "type": "sidewalk-extraction",
+  "runtime": "torch",
+  "entry": "models/tile2net",
+  "fetch": {
+    "files": [
+      {
+        "path": "satellite_2021.pth",
+        "url": "https://ndownloader.figshare.com/files/67765602",
+        "size": 578433769,
+        "sha256": "745f8c099e98f112a152aedba493f61fb6d80c1761e5866f936eb5f361c7ab4d"
+      }
+    ]
+  },
+  "labels": ["sidewalk", "road", "crosswalk", "background"],
+  "sizeBytes": 578433769
+}
+```
+
+- **The runtime** is `torch`, for weights the package's own code loads, or
+  `transformers`, for a checkpoint Transformers loads. A `torch` model always
+  has a `fetch`.
+- **The entry** is the folder the files land in, directly under `models/`. The
+  repository, the Docker image and the pip package leave it out.
+- **The files** each have an address, a size and a SHA-256 digest, or are those
+  of a repository on Hugging Face at one commit, as SAM 3's are
+  ([MODEL-CATALOG.md, The manifest](MODEL-CATALOG.md#6-the-manifest)). Curio
+  downloads them the first time a node runs the model, or, when a shipped
+  example uses it, at a start with `--with-examples`, and checks each one.
+- **The node's code** is short, as in [section 5](#5-write-the-node-that-runs-it).
+  `model.path` is that folder. The module loads the file there with
+  `torch.load(..., weights_only=True)`, which builds tensors and runs nothing
+  the file holds, and picks the GPU when the machine has one.
+- **The network's own code** goes beside the module, with a `SOURCE.json` that
+  names its repository, its commit and what you changed, as
+  [Tile2Net's](../packages/model.curio.tile2net@1/sources/tile2net_sidewalks/network/SOURCE.json)
+  does.
+- **`dependencies.python`** names `torch` with no version, so that adding the
+  model leaves the torch that is there in place.
+- **The tests** download nothing. A tiny network with the same layers stands in
+  for the trained one ([`tiny_tile2net.py`](../utk_curio/backend/tests/_support/tiny_tile2net.py)),
+  or its recorded answers do.
+
+[Tile2Net](../packages/model.curio.tile2net@1/) and
+[SAM 3](../packages/model.curio.sam3@1/) are made this way, each with two nodes.
 
 ---
 
@@ -302,8 +369,9 @@ from your Model Catalog. Name the id as a literal: Curio reads the ids from the
 code before the run. A model that is not one of your models stops the node, with a message
 saying to add it with Add in the Model Catalog.
 
-The loaded model's `path` is its ONNX file. Open it with onnxruntime, on the
-CPU, and run it:
+The loaded model's `path` is its ONNX file, or, for a model that
+[keeps its framework](#a-checkpoint-that-keeps-its-framework), the folder of its
+files. Open an ONNX file with onnxruntime, on the CPU, and run it:
 
 ```python
 import onnxruntime as ort
@@ -367,6 +435,10 @@ What the node receives and returns:
   ([section 6](#6-widgets-what-the-user-sets)).
 
 ### Porting a model's code from another project
+
+A model that comes with a paper is a port of that paper: start with
+[Porting a paper to Curio](PORTING.md), which says what to agree on before any
+code and how to prove the port against the original.
 
 When the model comes with code that prepares its inputs and reads its outputs,
 as SCOUT's models did, port that code instead of rewriting it. Keep its
@@ -502,7 +574,9 @@ has refuses the archive.
 `packages/`, write its `integrity.json` with
 [`scripts/regen_integrity.py`](../scripts/regen_integrity.py)
 (`python scripts/regen_integrity.py packages/<id>@1`), and restart Curio
-([MODEL-CATALOG.md, Operator notes](MODEL-CATALOG.md#operator-notes)).
+([MODEL-CATALOG.md, Operator notes](MODEL-CATALOG.md#operator-notes)). A model
+that [keeps its framework](#a-checkpoint-that-keeps-its-framework) is added this
+way alone.
 
 Then the model works as every model of the Model Catalog does
 ([MODEL-CATALOG.md, Surfaces and workflows](MODEL-CATALOG.md#2-surfaces-and-workflows)):
@@ -765,15 +839,28 @@ authors' permission.
 
 ## 13. Checklist
 
+A model you export:
+
 - [ ] An export script, committed, with the environment's versions at its top.
 - [ ] Named inputs and outputs, and the free dimensions declared free.
 - [ ] Exported in the mode the original runs the model in.
 - [ ] The export checked against the framework, on other sizes and edge cases,
       and against results you trust; a failed check exits non-zero.
+- [ ] `runtime` `onnx`, and the `.onnx` file under `models/` as its `entry`.
+
+A checkpoint that keeps its framework:
+
+- [ ] `runtime` `torch` or `transformers`, a folder under `models/` as its
+      `entry`, and a `fetch` that names each file with its digest.
+- [ ] The network's code beside the module, with a `SOURCE.json` that names its
+      repository, its commit and what you changed.
+- [ ] Tests that run a tiny network or recorded answers, and download nothing.
+
+Either:
+
 - [ ] A model package `<id>@<major>/`: `manifest.json` with `kind` `model`, the
-      code's `license`, and a `model` block (`type`, `runtime` `onnx`, `entry`
-      under `models/`, `input` for an image model, the weights' `license`); the
-      `.onnx` file under `models/`; one template.
+      code's `license`, and a `model` block (`type`, `runtime`, `entry`, `input`
+      for an image model, the weights' `license`); a template for each node.
 - [ ] The node's code calls `curio_load_model("<id>")` with a literal id, its
       model code is in a module under `sources/`, and its Python libraries are
       in `dependencies.python`.

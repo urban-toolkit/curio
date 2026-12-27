@@ -6,6 +6,8 @@ This guide walks through adding a new node package end-to-end. Its examples are 
 
 > [!TIP]
 > **Writing your first package?** Start with [`docs/AUTHORING-NODES.md`](AUTHORING-NODES.md), a task-ordered walkthrough from `git clone` to a working node, including the edit → rebuild → reload loop. Scaffold with `python scripts/new_package.py <id> [--with-ui]`; with `--with-ui` it writes a minimal custom-UI node with no API keys or heavy dependencies. Come back here for the reference detail: backend blueprints, external services, dependency declaration, and the manifest's finer points.
+>
+> **Bringing a paper's method?** Start with [`docs/PORTING.md`](PORTING.md): it says which of the paper's steps become node types of a package, and which are nodes of types Curio has.
 
 ## Every catalog is a folder of manifests
 

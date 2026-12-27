@@ -4,6 +4,8 @@ A walk along the sidewalks of Chicago's West Loop on 2026-10-26, recorded with t
 
 Tracking the whole walk takes about 3.5 minutes on dev.urbantk.org's GPU. SAM 3's weights, 3.4 GB, download from Hugging Face when Curio starts with `--with-examples`, or at the first run ([Model Catalog](../MODEL-CATALOG.md)).
 
+Paper: R. J. P. Damaceno, L. Ferreira, F. Miranda, M. Hosseini, R. M. Cesar Jr. [SideSeeing: A multimodal dataset and collection of tools for sidewalk assessment](https://doi.org/10.48550/arXiv.2407.06464). arXiv, 2024.
+
 ## Pipeline overview
 
 ```mermaid

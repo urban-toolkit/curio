@@ -13,7 +13,7 @@
 - [Agent tools](AGENT-TOOLS.md): every action an agent takes during a chat, whether it reads, changes your dataflow or proposes something for your review, and which agents use it
 - [Discovery Catalog](DISCOVERY-CATALOG.md): search open data portals, open folders, buckets and repositories, ask services such as OpenStreetMap and Mapillary for an area, and bring their datasets into your Data Catalog and their models into your Model Catalog
 - [Model catalog](MODEL-CATALOG.md): the trained models your nodes run, and how a node runs one
-- [Bringing your own model](BRINGING-MODELS.md): export a PyTorch or TensorFlow model to ONNX, make a model package with the node that runs it and the widgets its user sets, and add it to your Model Catalog
+- [Bringing your own model](BRINGING-MODELS.md): export a PyTorch or TensorFlow model to ONNX, or keep a PyTorch checkpoint as it is, make a model package with the nodes that run it and the widgets their user sets, and add it to your Model Catalog
 - [Scenario catalog](SCENARIO-CATALOG.md): the scenarios in all your projects, in their scenario sets, with their shared context, scenario-specific nodes, shared outcomes and saved results
 - [Building dataflows from the terminal](CLI.md): write nodes' code in your own editor, or with a coding agent, and run the dataflow with `curio dataflow`
 - [Building dataflows from a program](API.md): make, change and run a dataflow from a script, a notebook or a coding agent
@@ -23,6 +23,7 @@
 ## Making contributions
 
 - [Contributing to Curio](CONTRIBUTING.md)
+- [Porting a paper to Curio](PORTING.md): from a paper and its code to a use case that ships with Curio
 - [Onboarding for undergraduate students](ONBOARDING.md)
 - [System architecture](ARCHITECTURE.md)
 - [Trill dataflow specification](TRILL-SPEC.md): the JSON format a saved dataflow is stored in
@@ -47,7 +48,7 @@ Icons indicate the complexity level of each example: 🟢 Beginner, 🟡 Interme
 | 05 | [Vega-Lite multi-view drilldown](examples/05-vega-lite-multi-view-drilldown.md) | Five parallel dataflows producing a faceted Vega-Lite drill-down across orthogonal axes | Chicago building energy use | Tables | | City of Chicago | Data Catalog | 🟡 |
 | 06 | [Back Bay road sunlight when buildings change](examples/06-back-bay-road-sunlight.md) | Three scenarios over one `autk-grammar` loader and `Data Pool` (Baseline, Twice as tall, and Two towers removed by a `Map Editor` node), each with a WGSL shadow shader per road; the Vega-Lite package's `Bars` compares their mean sunlight, and an Autark map draws the change per road | Boston Back Bay building-height what-if | 3D, OpenStreetMap | WebGPU | OpenStreetMap | `.osm.pbf` in the repository | 🔴 |
 | 07 | [Autark GPU shader](examples/07-autark-gpu-shader.md) | `autk-grammar` with a WGSL shadow-accumulation shader (minutes of shadow per road); thematic map + brushable histogram | Chicago Loop solstice shadows | 3D, OpenStreetMap | WebGPU | OpenStreetMap | `.osm.pbf` in the repository | 🔴 |
-| 08 | [Autark spatial join + regression](examples/08-autark-spatial-join-regression.md) | `autk-grammar` loads roads from PBF, a Python node samples a 24-band LST raster, then GPU per-road OLS regression + linked scatter | Niterói per-road warming trend (2001 to 2024) | OpenStreetMap, Rasters | WebGPU | OpenStreetMap, Autark | `.osm.pbf` and `.tif` in the repository | 🔴 |
+| 08 | [Autark spatial join + regression](examples/08-autark-spatial-join-regression.md) | `autk-grammar` loads roads from PBF, a `JS Computation` node averages a 24-band LST raster around each, then GPU per-road OLS regression + linked scatter | Niterói per-road warming trend (2001 to 2024) | OpenStreetMap, Rasters | WebGPU | OpenStreetMap, Autark | `.osm.pbf` and `.tif` in the repository | 🔴 |
 | 09 | [Heterogeneous data + linked views](examples/09-heterogeneous-data-linked-views.md) | UTCI per census tract from the Weather package's nodes; an `autk-grammar` map and a Vega-Lite scatter linked by an interaction edge, brushed together | Milan urban heat exposure (UTCI) | Tables, Geometries, Rasters | | ISTAT, Copernicus ERA5, Curio | Data Catalog | 🔴 |
 | 10 | [Street-level computer vision](examples/10-street-vision-cv-analysis.md) | Mapillary photos → `Image Segmentation` with DDRNet23-Slim and with a Hugging Face model → `Simple View`, then `Spatial Join` with neighborhood polygons → Vega-Lite map and bars | Chicago Lincoln Park greenery audit | Imagery, Geometries | ONNX | Mapillary, City of Chicago | Discovery Catalog (Example storage), Data Catalog | 🔴 |
 | 11 | [Autark PBF loading](examples/11-autark-pbf-loading.md) | One `autk-grammar` node loads OSM layers from a local `.pbf` file; a brushable building-height histogram and a thematic map, each its own `autk-grammar` node, linked by an interaction edge | Lower Manhattan (Battery Park City + Financial District) | 3D, OpenStreetMap | | OpenStreetMap | `.osm.pbf` in the repository | 🟢 |

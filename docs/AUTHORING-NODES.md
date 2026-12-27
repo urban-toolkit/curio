@@ -364,7 +364,8 @@ A flood-depth node takes ...
 
 A custom-UI node replaces the code editor with controls you write: a React hook
 that renders JSX inside the node body, reads upstream data, and pushes results
-downstream.
+downstream. When you port a paper's interface, look for one of Curio's views
+first ([PORTING.md, Turn the interface into views](PORTING.md#6-turn-the-interface-into-views)).
 
 > [!IMPORTANT]
 > **Save as package node cannot do this.** A new package it builds carries
@@ -633,6 +634,8 @@ archive whose `<packageId>@<major>` you already have is refused.
 
 - [BRINGING-MODELS.md](BRINGING-MODELS.md): a node that runs a model you
   trained, in a model package with its weights.
+- [PORTING.md](PORTING.md): a paper's method and views, brought to Curio as
+  nodes and a dataflow.
 - [NODE-CATALOG.md](NODE-CATALOG.md): how packages are stored, installed,
   versioned, forked, published and shared.
 - [EXTENDING.md](EXTENDING.md): the reference for backend blueprints, calling
