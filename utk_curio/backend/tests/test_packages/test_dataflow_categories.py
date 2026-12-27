@@ -38,6 +38,9 @@ SHIPPED = {
     # their code gave before it became a call into their package's module.
     ("ai.utk.uhvi@1", "uhvi-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     ("curio.builtin@1", "spatial-join"): {"dataTypes": ["Geometries"]},
+    # Ensembles: the runs both nodes read are rasters.
+    ("curio.ensembles@1", "ensemble-map"): {"dataTypes": ["Rasters"]},
+    ("curio.ensembles@1", "ensemble-over-time"): {"dataTypes": ["Rasters"]},
     ("curio.media@1", "video-frames"): {
         "tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries", "Imagery", "Video"],
     },

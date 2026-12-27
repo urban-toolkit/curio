@@ -1,0 +1,170 @@
+{
+  "dataflow": {
+    "name": "Two weather runs",
+    "description": "Two runs of a weather model, each loaded by a node of its own, gathered by a Data Pool for a map of their mean rain.",
+    "task": "Map the mean rain of the two runs.",
+    "timestamp": 0,
+    "provenance_id": "ensembles-two-runs-in-a-pool",
+    "packages": [
+      "curio.ensembles@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "first-run",
+        "type": "curio.builtin/data-loading",
+        "title": "First run",
+        "x": 0,
+        "y": 0,
+        "content": "return {\n    \"rain\": curio_load_data(\"local.data.rain-of-the-first-run\"),\n    \"about\": {\"run\": \"first\", \"Model\": \"A\"},\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the rain of the first run, with a row that names the run and its model.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "second-run",
+        "type": "curio.builtin/data-loading",
+        "title": "Second run",
+        "x": 0,
+        "y": 430,
+        "content": "return {\n    \"rain\": curio_load_data(\"local.data.rain-of-the-second-run\"),\n    \"about\": {\"run\": \"second\", \"Model\": \"B\"},\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the rain of the second run, with a row that names the run and its model.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "both-runs",
+        "type": "curio.builtin/data-pool",
+        "title": "Both runs",
+        "x": 645,
+        "y": 215,
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Gather the two runs for the map.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "mean-rain",
+        "type": "curio.ensembles/ensemble-map",
+        "title": "Mean rain",
+        "x": 1290,
+        "y": 215,
+        "content": "from ensembles import ensemble_map\n\nreturn ensemble_map(\n    runs=input_0,\n    output_file=curio_output_file,\n    group_by=[!! group_by !!], group=[!! group !!], time=[!! time !!],\n    measure=[!! measure !!], quantile=float([!! quantile !!]), limit=[!! limit !!], spread=[!! spread !!],\n    condition_limit=[!! condition_limit !!], variable=[!! variable !!], unit=[!! unit !!],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "In each cell, the mean rain of the two runs at one time.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "group_by",
+              "type": "text",
+              "label": "Group by",
+              "default": ""
+            },
+            {
+              "name": "group",
+              "type": "text",
+              "label": "Group",
+              "default": ""
+            },
+            {
+              "name": "time",
+              "type": "text",
+              "label": "Time",
+              "default": "",
+              "value": "2001-01-01T03:00:00+05:30"
+            },
+            {
+              "name": "measure",
+              "type": "choice",
+              "label": "Measure",
+              "default": "mean",
+              "options": {
+                "choices": [
+                  "mean",
+                  "quantile",
+                  "maximum",
+                  "share"
+                ]
+              }
+            },
+            {
+              "name": "quantile",
+              "type": "number",
+              "label": "Quantile",
+              "default": 50,
+              "options": {
+                "min": 0,
+                "max": 100,
+                "units": "%"
+              }
+            },
+            {
+              "name": "limit",
+              "type": "text",
+              "label": "Limit",
+              "default": ""
+            },
+            {
+              "name": "spread",
+              "type": "checkbox",
+              "label": "Spread around the measure",
+              "default": false
+            },
+            {
+              "name": "condition_limit",
+              "type": "text",
+              "label": "Condition's limit",
+              "default": ""
+            },
+            {
+              "name": "variable",
+              "type": "text",
+              "label": "Variable",
+              "default": ""
+            },
+            {
+              "name": "unit",
+              "type": "text",
+              "label": "Unit",
+              "default": "",
+              "value": "mm"
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-first-runout-both-runsin",
+        "source": "first-run",
+        "sourceHandle": "out",
+        "target": "both-runs",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-second-runout-both-runsin_1",
+        "source": "second-run",
+        "sourceHandle": "out",
+        "target": "both-runs",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-both-runsout-mean-rainin",
+        "source": "both-runs",
+        "sourceHandle": "out",
+        "target": "mean-rain",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "dataflow": {
+    "name": "Rain of 160 weather runs",
+    "description": "The rain of 160 weather runs of the storm of January 2011 in the mountains of Rio de Janeiro, and a map of how many of the runs with one cumulus scheme agree on heavy rain.",
+    "task": "See where and when the runs agree on heavy rain.",
+    "timestamp": 0,
+    "provenance_id": "ensembles-storm-runs",
+    "packages": [
+      "curio.ensembles@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.x-weather.rain-2011",
+        "dirName": "data.x-weather.rain-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-11-17T00:00:00Z"
+      },
+      {
+        "datasetId": "data.x-weather.runs-2011",
+        "dirName": "data.x-weather.runs-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-11-17T00:00:00Z"
+      },
+      {
+        "datasetId": "data.x-weather.variables-2011",
+        "dirName": "data.x-weather.variables-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-11-17T00:00:00Z"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "storm-runs",
+        "type": "curio.builtin/data-loading",
+        "title": "Storm runs",
+        "x": 0,
+        "y": 215,
+        "content": "return {\n    \"rain\": curio_load_data(\"data.x-weather.rain-2011\"),\n    \"runs\": curio_load_data(\"data.x-weather.runs-2011\"),\n    \"variables\": curio_load_data(\"data.x-weather.variables-2011\"),\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the rain of the 160 runs, the total of each 3 hours, under rain; under runs, the table of the runs, with the options each was made with: Cloud Microphysics, Cumulus Convection, Surface Layer, Land Surface and Planetary Boundary Layer; and under variables, the table of the variables.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "heavy-rain",
+        "type": "curio.ensembles/ensemble-map",
+        "title": "Heavy rain",
+        "x": 645,
+        "y": 215,
+        "content": "from ensembles import ensemble_map\n\nreturn ensemble_map(\n    runs=input_0[\"rain\"], table=input_0[\"runs\"], variables=input_0[\"variables\"],\n    output_file=curio_output_file,\n    group_by=[!! group_by !!], group=[!! group !!], time=[!! time !!],\n    measure=[!! measure !!], quantile=float([!! quantile !!]), limit=[!! limit !!], spread=[!! spread !!],\n    condition_limit=[!! condition_limit !!], variable=[!! variable !!], unit=[!! unit !!],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "In each cell, the share of the 32 runs with the BMJ cumulus scheme that have 10 mm of rain or more in the 3 hours to 1 am on January 12, 2011.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "group_by",
+              "type": "text",
+              "label": "Group by",
+              "default": "",
+              "value": "Cumulus Convection"
+            },
+            {
+              "name": "group",
+              "type": "text",
+              "label": "Group",
+              "default": "",
+              "value": "BMJ"
+            },
+            {
+              "name": "time",
+              "type": "text",
+              "label": "Time",
+              "default": "",
+              "value": "2011-01-12T01:00:00-02:00"
+            },
+            {
+              "name": "measure",
+              "type": "choice",
+              "label": "Measure",
+              "default": "mean",
+              "options": {
+                "choices": [
+                  "mean",
+                  "quantile",
+                  "maximum",
+                  "share"
+                ]
+              },
+              "value": "share"
+            },
+            {
+              "name": "quantile",
+              "type": "number",
+              "label": "Quantile",
+              "default": 50,
+              "options": {
+                "min": 0,
+                "max": 100,
+                "units": "%"
+              }
+            },
+            {
+              "name": "limit",
+              "type": "text",
+              "label": "Limit",
+              "default": "",
+              "value": "10"
+            },
+            {
+              "name": "spread",
+              "type": "checkbox",
+              "label": "Spread around the measure",
+              "default": false
+            },
+            {
+              "name": "condition_limit",
+              "type": "text",
+              "label": "Condition's limit",
+              "default": ""
+            },
+            {
+              "name": "variable",
+              "type": "text",
+              "label": "Variable",
+              "default": "",
+              "value": "Rain"
+            },
+            {
+              "name": "unit",
+              "type": "text",
+              "label": "Unit",
+              "default": ""
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-storm-runsout-heavy-rainin",
+        "source": "storm-runs",
+        "target": "heavy-rain"
+      }
+    ]
+  }
+}

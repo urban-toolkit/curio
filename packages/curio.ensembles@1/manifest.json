@@ -1,0 +1,250 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-17T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "numpy": "",
+      "pandas": ">=3.0.2",
+      "rasterio": ">=1.4",
+      "shapely": ">=2.0"
+    }
+  },
+  "description": "Statistics over the runs of a simulation: many runs of one model, each set up another way. Ensemble Map gives each cell of the grid a measure over a group of runs, such as their mean or the share of them that reaches a limit. Ensemble Over Time gives the same for an area at each time, by run, by group and by interval of values. Both work on any grid, place, variable and number of runs and times.",
+  "id": "curio.ensembles",
+  "license": "MIT",
+  "name": "Ensembles",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "category": "computation",
+      "description": "For each cell of the grid at one time, a measure over a group of a simulation's runs: their mean, a quantile, their maximum, or the share of them that reaches a limit. Input circle 0 takes the runs: a raster whose bands are tagged run and time, a dict of such rasters by variable, or a list of runs, as a Simple View gathers them. Circle 1 takes the table of the runs, whose columns say what they differ in, to choose a group by. Circle 2 takes an area, a layer of polygons or points, and circle 3 the runs of another variable, to count only those in which it reaches a limit. Only the first is needed. The output is a raster of two bands on the runs' grid: the measure, or the spread of the runs around it, and how many runs it stands on. A dict of rasters gives a dict of rasters.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:layer-group",
+      "id": "ensemble-map",
+      "inputPorts": [
+        {
+          "cardinality": "[1,n]",
+          "types": [
+            "RASTER",
+            "JSON",
+            "LIST",
+            "DATAFRAME",
+            "GEODATAFRAME",
+            "VALUE"
+          ]
+        }
+      ],
+      "label": "Ensemble Map",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "RASTER",
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 0,
+      "source": "sources/ensemble-map.py",
+      "widgets": [
+        {
+          "name": "group_by",
+          "type": "text",
+          "label": "Group by",
+          "default": ""
+        },
+        {
+          "name": "group",
+          "type": "text",
+          "label": "Group",
+          "default": ""
+        },
+        {
+          "name": "time",
+          "type": "text",
+          "label": "Time",
+          "default": ""
+        },
+        {
+          "name": "measure",
+          "type": "choice",
+          "label": "Measure",
+          "default": "mean",
+          "options": {
+            "choices": [
+              "mean",
+              "quantile",
+              "maximum",
+              "share"
+            ]
+          }
+        },
+        {
+          "name": "quantile",
+          "type": "number",
+          "label": "Quantile",
+          "default": 50,
+          "options": {
+            "min": 0,
+            "max": 100,
+            "units": "%"
+          }
+        },
+        {
+          "name": "limit",
+          "type": "text",
+          "label": "Limit",
+          "default": ""
+        },
+        {
+          "name": "spread",
+          "type": "checkbox",
+          "label": "Spread around the measure",
+          "default": false
+        },
+        {
+          "name": "condition_limit",
+          "type": "text",
+          "label": "Condition's limit",
+          "default": ""
+        },
+        {
+          "name": "variable",
+          "type": "text",
+          "label": "Variable",
+          "default": ""
+        },
+        {
+          "name": "unit",
+          "type": "text",
+          "label": "Unit",
+          "default": ""
+        }
+      ],
+      "dataflowCategories": {
+        "dataTypes": [
+          "Rasters"
+        ]
+      }
+    },
+    {
+      "category": "computation",
+      "description": "For an area at each time, a measure over its cells: the mean, a quantile, the maximum, or the share of them that reaches a limit. Input circle 0 takes the runs of a simulation: a raster whose bands are tagged run and time, a dict of such rasters by variable, or a list of runs, as a Simple View gathers them. Circle 1 takes the table of the runs, whose columns say what they differ in, to group them by, and circle 2 an area, a layer of polygons or points. Only the first is needed. The output is a dict of three tables: runs, a row for each run and time; groups, a row for each group and time, with a band of twice the spread on each side; and intervals, the share of each group's cells in each interval of values.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:chart-line",
+      "id": "ensemble-over-time",
+      "inputPorts": [
+        {
+          "cardinality": "[1,n]",
+          "types": [
+            "RASTER",
+            "JSON",
+            "LIST",
+            "DATAFRAME",
+            "GEODATAFRAME",
+            "VALUE"
+          ]
+        }
+      ],
+      "label": "Ensemble Over Time",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "JSON"
+          ]
+        }
+      ],
+      "paletteOrder": 1,
+      "source": "sources/ensemble-over-time.py",
+      "widgets": [
+        {
+          "name": "group_by",
+          "type": "text",
+          "label": "Group by",
+          "default": ""
+        },
+        {
+          "name": "measure",
+          "type": "choice",
+          "label": "Measure",
+          "default": "mean",
+          "options": {
+            "choices": [
+              "mean",
+              "quantile",
+              "maximum",
+              "share"
+            ]
+          }
+        },
+        {
+          "name": "quantile",
+          "type": "number",
+          "label": "Quantile",
+          "default": 50,
+          "options": {
+            "min": 0,
+            "max": 100,
+            "units": "%"
+          }
+        },
+        {
+          "name": "limit",
+          "type": "text",
+          "label": "Limit",
+          "default": ""
+        },
+        {
+          "name": "intervals",
+          "type": "number-list",
+          "label": "Intervals part at",
+          "default": []
+        },
+        {
+          "name": "lowest",
+          "type": "text",
+          "label": "Lowest value",
+          "default": ""
+        },
+        {
+          "name": "variable",
+          "type": "text",
+          "label": "Variable",
+          "default": ""
+        },
+        {
+          "name": "unit",
+          "type": "text",
+          "label": "Unit",
+          "default": ""
+        }
+      ],
+      "dataflowCategories": {
+        "dataTypes": [
+          "Rasters"
+        ]
+      }
+    }
+  ],
+  "version": "1.0.0"
+}

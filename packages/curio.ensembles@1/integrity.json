@@ -1,0 +1,14 @@
+{
+  "sha256": {
+    "README.md": "e201a801581d3d6bdd563669f72a3ea1c40613b9c17fda404324ca3fdd8a7719",
+    "manifest.json": "4082a15226e9e63de47b5e6481f7a2377c29dcedeb6ab2b8ef5333f7e07adb59",
+    "skills/ensembles/SKILL.md": "e66c2a83adf515160d631fe17fd720aea75f65f5ea88ba08aeefd683bf45aea4",
+    "skills/ensembles/evals/evals.json": "7743de08494aac80f4cf11a26d046ea5276dac107ec4e2151de8c313374a8e3a",
+    "skills/ensembles/evals/files/storm-runs.json": "d54da4f7dd07bbfe14c65d7fca9a5508997f79e4a9e268b7eb22f1a465fd0afe",
+    "skills/ensembles/evals/files/two-runs-in-a-pool.json": "7240b9fb6bc23d83df03dac4b35719f544cb5923f04d082c94e62246cc3197e8",
+    "skills/ensembles/evals/truth.json": "5f9103cffd2f1a63542d694c0632847b34658b9c4784fdd6ab34519d45630f78",
+    "sources/ensemble-map.py": "c62af676b37aa717f740c38162467043768a665d8875c1f4672352908101677e",
+    "sources/ensemble-over-time.py": "2bf25abb4a1807f6f44dcaff0dad135b1e114da2ecf301a79f3efe721349537b",
+    "sources/ensembles.py": "f482da1b5bc2c2fc77ee01ee8e0c29ef2d5bebe81ea18d9d4269544e9f9a2615"
+  }
+}
