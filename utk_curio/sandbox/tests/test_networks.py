@@ -449,6 +449,22 @@ def test_a_line_says_in_its_notes_what_its_texts_say_in_words(tmp_path, said, to
     assert problem.get("notes") == {"line 1": said if told is None else told}
 
 
+def test_a_note_that_holds_half_an_emoji_does_not_fail_the_check(tmp_path):
+    """JavaScript that shortens a text can cut an emoji in two, and the answer
+    is written as UTF-8, which holds no half. The other lines hold no text in
+    that column, as ``said.length > 0 && said[0].slice(0, 25)`` leaves
+    them."""
+    walks = _features(_table(note=[False] * 4))
+    walks["features"][1]["properties"]["note"] = "a wall \ud83d"
+    records = [{"name": "walks", "type": "polylines", "geojson": walks}]
+
+    answer = _checked(tmp_path, records, one_table=(False,), layers=[{"table": "walks", "selects": "segment_id"}])
+
+    assert json.dumps(answer, ensure_ascii=False).encode("utf-8")
+    [problem] = answer["problems"]
+    assert problem.get("notes") == {"s1": {"note": "a wall \ufffd"}}
+
+
 def test_a_problem_of_many_lines_tells_the_notes_of_the_first_five_of_them(tmp_path):
     """And those of its own two: here nine lines end on a street, and the last
     of a part of seven lines is nearest one of the nine. The table's first row

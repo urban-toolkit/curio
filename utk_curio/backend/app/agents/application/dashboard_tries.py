@@ -60,9 +60,10 @@ class _Rows:
     def __call__(self, node_id: str, output: dict, session: str, account) -> None:
         from utk_curio.backend.app.projects import output_reads
 
+        kinds = node_outputs.output_kinds(output)
         previews = [
             node_outputs.first_rows(output_reads.OutputRead(file_name=name, session=session, saved_path=None),
-                                    account=account, most=upstream_schema.TRIED_ROWS)
+                                    account=account, most=upstream_schema.TRIED_ROWS, kind=kinds.get(name))
             for name in node_outputs.output_names(output)
         ]
         with self._lock:

@@ -873,10 +873,10 @@ def _with_plain_ids(user_key: str, project_id: str, req: dict) -> dict:
         return req
     try:
         spec = dataflow_docs.read(user_key, project_id) or {}
+        ids = {node.get("id") for node in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(node, dict)}
     except Exception:  # noqa: BLE001 - the tool reads the dataflow itself, and says what is wrong
         log.warning("the ids of the nodes of dataflow %s could not be read", project_id, exc_info=True)
         return req
-    ids = {node.get("id") for node in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(node, dict)}
     plain = {name: _plain_keys(params[name], ids) for name in keyed}
     if "nodeId" in params:
         plain["nodeId"] = _plain_id(params["nodeId"], ids)

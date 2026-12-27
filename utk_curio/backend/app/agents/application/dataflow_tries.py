@@ -463,11 +463,11 @@ def _output(trial: _Trial, ref: dict, *, account, owners) -> Optional[dict]:
     from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
     from utk_curio.backend.app.projects import output_reads
 
-    parts = []
+    parts, kinds = [], node_outputs.output_kinds(ref)
     for name in input_names(parse_input_ref(ref)):
         read = output_reads.OutputRead(file_name=name, session=trial.session, saved_path=None, owners=list(owners))
         try:
-            preview = node_outputs.first_rows(read, account=account, most=trial.rows)
+            preview = node_outputs.first_rows(read, account=account, most=trial.rows, kind=kinds.get(name))
         except Exception:  # noqa: BLE001 - an output not read is said so
             log.warning("A try could not read the output %s", name, exc_info=True)
             preview = None

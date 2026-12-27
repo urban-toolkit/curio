@@ -51,7 +51,7 @@ A later message no longer holds the answer, and the lines may have changed: chec
 
 A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel and never meet: the check sets aside what OpenStreetMap's columns layer, level, bridge and tunnel tell, and you judge lines with other columns, or none. A part that reaches the edge of the data may go on outside it. Two sidewalks can run a narrow alley apart. Tell these by:
 
-- the lines' own values: a problem's notes in the check's answer hold those written in words, such as a note, and node.output.read finds the others, in the rows of the lines' ids. It reads the last run, so nothing drawn or changed since;
+- the lines' own values: a problem's notes in the check's answer hold the first few of them in words, such as a note, and node.output.read finds the rest, in the rows of the lines' ids. It reads the last run, so nothing drawn or changed since. A street's name, an address or a date explains nothing;
 - the map, with view.picture, when it draws a photo or the buildings under the lines. The picture is of the user's open tab, so judge no place outside it, or too small in it;
 - what the user says of the place.
 
@@ -69,7 +69,7 @@ Make one call with kinds, the keys of the kinds asked for: Curio mends every pla
 
 A part goes with fixes, since a join or a removal is a choice, and so does a single place the user names. When one of them does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is.
 
-In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of kinds.
+In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of kinds. So does one with more than 20 places to leave, the most that left takes: mend its mistakes with fixes.
 
 In the answer to kinds, summary is written for the user: tell them all of it, its numbers as they stand. next, what you do now, and left, the places you left, by the ids their lines have now, are for you alone. A place that cannot be mended stays, and summary says why. Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by hand. A call stops at 250 fixes: when next says to, ask the user whether to go on. Once they say so, make the same call again, its left the places your last change there says are left as they are.
 

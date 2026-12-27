@@ -147,6 +147,8 @@ class FakeSandbox:
         self.slow = set()
         self.fails = set()
         self.during = None
+        #: The type of what each node makes, as the sandbox names it.
+        self.kind = "dataframe"
 
     def body(self, node_id):
         return [body for node, body, _timeout in self.runs if node == node_id][-1]
@@ -202,7 +204,7 @@ class FakeSandbox:
         with self.lock:
             # What the node made holds its input's rows, and any key in them.
             self.handed[made] = handed + self.handed.get(body.get("file_path") or "", [])
-        return Reply({"stdout": [f"ran {node_id}"], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+        return Reply({"stdout": [f"ran {node_id}"], "stderr": "", "output": {"path": made, "dataType": self.kind}})
 
     def _table(self, name):
         """The table the output *name* holds: two trees, and the key its
@@ -791,6 +793,20 @@ def test_a_try_shows_three_rows_of_an_output_whose_first_20_are_too_large_to_rea
 
     assert [params["maxRows"] for params, _account in sandbox.reads] == [20, 3]
     assert (_sampled(load), load["output"]["rowCount"]) == (_zips(3)["zip"], 21)
+
+
+def test_a_try_reads_a_list_too_large_to_read_once(client, people, sandbox, monkeypatch):
+    """However many rows a read asks for, it takes a list whole, so asking
+    for fewer would take as long again for the same answer."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    sandbox.kind = "list"
+    monkeypatch.setattr(sandbox, "_table", lambda name: {"area": ["x" * 30_000] * 21})
+
+    [load] = _answer(_try(people, pid, {"nodeIds": ["load"]}))["nodes"]
+
+    assert [params["maxRows"] for params, _account in sandbox.reads] == [20]
+    assert load["status"] == "ran" and "output" not in load
 
 
 def test_a_try_too_long_for_one_answer_shows_three_rows_of_each_output_and_every_node(

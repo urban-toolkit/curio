@@ -591,7 +591,7 @@ class _Lines(NamedTuple):
         import numpy as np
 
         row = self.table.iloc[int(np.flatnonzero(self.kept)[line])].tolist()
-        texts = [(name, value.strip()) for name, value in zip(map(str, self.table.columns), row)
+        texts = [(name, _whole(value).strip()) for name, value in zip(map(str, self.table.columns), row)
                  if isinstance(value, str) and name != self.key]
         told: dict = {}
         for name, text in sorted(texts, key=lambda each: each[0].casefold() not in NOTE_COLUMNS):
@@ -602,12 +602,20 @@ class _Lines(NamedTuple):
         return told
 
 
+def _whole(text) -> str:
+    """*text* with half a character, which JavaScript leaves where it cuts an
+    emoji in two, as the mark of one that cannot be read: an answer is written
+    as UTF-8, which holds no half."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def _noted(text) -> str:
     """*text* as a note holds it, at most :data:`MOST_NOTE_CHARS` characters.
     The backend takes the asker's saved keys out of it only after this, so a
-    longer one is cut where white space stands, which cuts no key in two, and a
-    space ends its last word, which the mark of the cut would not. Empty for
-    one with no white space so far in."""
+    longer one is cut where white space stands, which cuts no key in two but
+    one that holds white space itself, and a space ends its last word, which
+    the mark of the cut would not. Empty for one with no white space so far
+    in."""
     from utk_curio.common import redaction
 
     if len(text) <= MOST_NOTE_CHARS:

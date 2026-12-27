@@ -25,6 +25,9 @@ MAX_BYTES = 512_000
 
 #: What :func:`first_rows` answers for an output past :data:`MAX_BYTES`.
 TOO_LARGE = "too-large"
+#: The types of the stored outputs a read takes whole, however many rows are
+#: asked for: a list, a dict and a bundle kept as one output.
+READ_WHOLE = ("list", "dict", "outputs")
 
 
 def output_names(ref: dict) -> list[str]:
@@ -43,17 +46,24 @@ def output_parts(ref: dict) -> list[tuple[str, dict]]:
     return [(name, ref)] if isinstance(name, str) and name else []
 
 
-def first_rows(read, *, account, most: int = upstream_schema.MAX_SAMPLE_ROWS):
+def output_kinds(ref: dict) -> dict:
+    """The type of each stored output *ref* names, by its name."""
+    return {name: part.get("dataType") for name, part in output_parts(ref)}
+
+
+def first_rows(read, *, account, most: int = upstream_schema.MAX_SAMPLE_ROWS, kind: Optional[str] = None):
     """The first *most* rows of the stored output *read* names, which a
     summary describes, read for *account*: their envelope, :data:`TOO_LARGE`
     past :data:`MAX_BYTES`, or None when the sandbox does not read them. Of
     rows too large to read *most* of, as those of a few large areas may be,
-    the first ``MAX_SAMPLE_ROWS`` are read. The two tries read more rows than
-    a summary's own, ``dashboard.try`` on its run's thread
+    the first ``MAX_SAMPLE_ROWS`` are read, but not of an output whose type,
+    *kind*, is one of :data:`READ_WHOLE`. The two tries read more rows than a
+    summary's own, ``dashboard.try`` on its run's thread
     (``dashboard_tries``)."""
     from utk_curio.backend.app.projects import output_reads
 
-    for rows in dict.fromkeys((most, upstream_schema.MAX_SAMPLE_ROWS)):
+    fewer = () if kind in READ_WHOLE else (upstream_schema.MAX_SAMPLE_ROWS,)
+    for rows in dict.fromkeys((most, *fewer)):
         try:
             return output_reads.first_rows(read, rows, MAX_BYTES, account=account)
         except output_reads.OutputTooLarge:
@@ -83,14 +93,16 @@ class ToRead:
     ``browser-only`` or ``no-output`` when there is nothing to read; else
     the reads of the stored outputs it names (``output_reads.OutputRead``),
     on the dataflow *dataflow*, for *reader*, and that person's saved key
-    values, *keys*, which nothing read may hold. A read's account is
-    ``output_reads.reader_account`` of *reader*, *dataflow* and the read."""
+    values, *keys*, which nothing read may hold, with each output's type by
+    its name, *kinds*. A read's account is ``output_reads.reader_account`` of
+    *reader*, *dataflow* and the read."""
 
     status: Optional[str]
     reader: object = None
     dataflow: Optional[str] = None
     reads: tuple = ()
     keys: dict = field(default_factory=dict)
+    kinds: dict = field(default_factory=dict)
 
     @property
     def source(self) -> str:
@@ -120,7 +132,7 @@ def to_read(spec: dict, node_id: str, *, user_key: str, project_id: str, reader)
     # Raises when the store cannot be listed: nothing is read then.
     keys = askers.saved_key_values(askers.keys_account(user_key, reader))
     reads = tuple(output_reads.output_read(reader, shown.dataflow, name, sign_in=None) for name in names)
-    return ToRead(None, reader, shown.dataflow, reads, keys)
+    return ToRead(None, reader, shown.dataflow, reads, keys, output_kinds(shown.ref))
 
 
 def output_to_read(found: ToRead, *, most: int = upstream_schema.MAX_SAMPLE_ROWS) -> dict:
@@ -129,8 +141,8 @@ def output_to_read(found: ToRead, *, most: int = upstream_schema.MAX_SAMPLE_ROWS
     from utk_curio.backend.app.projects import output_reads
 
     return output_of([
-        described(first_rows(one, account=output_reads.reader_account(found.reader, found.dataflow, one), most=most),
-                  found.keys, most=most)
+        described(first_rows(one, account=output_reads.reader_account(found.reader, found.dataflow, one), most=most,
+                             kind=found.kinds.get(one.file_name)), found.keys, most=most)
         for one in found.reads
     ])
 
