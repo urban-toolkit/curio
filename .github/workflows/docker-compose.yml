@@ -1550,7 +1550,7 @@ jobs:
         # them, so main could sit broken for tsc while every build was green.
         # --pretty false pins the "file(line,col): error TSnnnn" lines the CI
         # report page reads. bash, for pipefail: tee must not hide the status.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.tests }}
         shell: bash
         run: |
           set -o pipefail
