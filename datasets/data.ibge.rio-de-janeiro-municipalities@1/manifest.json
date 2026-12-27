@@ -1,0 +1,26 @@
+{
+  "id": "data.ibge.rio-de-janeiro-municipalities",
+  "name": "Municipalities of Rio de Janeiro state",
+  "version": "1.0.0",
+  "format": "geojson",
+  "description": "The 92 municipalities of the state of Rio de Janeiro, Brazil: each one's outline, its name and IBGE's code of it. From IBGE, Brazil's statistics office: the shapes of its API of maps, at its intermediate quality (https://servicodados.ibge.gov.br/api/v3/malhas/estados/33?formato=application/vnd.geo%2Bjson&qualidade=intermediaria&intrarregiao=municipio), with the names of its API of places (https://servicodados.ibge.gov.br/api/v1/localidades/estados/33/municipios).",
+  "publisher": "IBGE",
+  "license": "",
+  "tags": [
+    "brazil",
+    "rio de janeiro",
+    "municipalities",
+    "borders",
+    "ibge"
+  ],
+  "dataFile": "data/municipalities.geojson",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "IBGE",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "updatedAt": "2026-11-17T00:00:00Z",
+  "rowCount": null,
+  "featureCount": 92,
+  "schema": null
+}
