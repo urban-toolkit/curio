@@ -11,9 +11,9 @@ along and which streets it runs from and to:
 
     datasets/data.sideseeing.west-loop-corners@1/  the corners, as GeoJSON
 
-The extract is read with pyosmium, as ``build_example_pbfs.py`` reads OSM; it
-is not one of Curio's libraries, so install it once in the environment that
-runs this script. Every date the dataset records is pinned, so a rebuild of the
+The extract is read with pyosmium, as ``build_example_pbfs.py`` reads OSM; only
+Curio's OpenStreetMap package installs it, so install it once in the environment
+that runs this script. Every date the dataset records is pinned, so a rebuild of the
 same extract writes the same files. Run from the repository root:
 
     conda run -n curio pip install osmium     # once
