@@ -377,7 +377,7 @@ def test_an_agent_that_names_a_packages_tool_holds_it_in_every_dataflow_from_the
     without = _project(client, scripted)
     with_it = _project(client, scripted, packages=[line_tools.LINE_TOOLS], nodes=NODES)
     for named, more in ((line_tools.COUNT, [line_tools.SHORT_LINES]),
-                        (line_tools.DROP_SHORT, line_tools.READS)):
+                        (line_tools.DROP_SHORT, [*line_tools.READS, line_tools.SET_TO_COUNT, line_tools.PICK_SHORT])):
         _user_agent(account, HELPER, tools=["node.read", named])
         for pid, others in ((without, []), (with_it, more)):
             held = _prepared(account, pid, _attach(client, scripted, pid, HELPER))
