@@ -173,7 +173,7 @@
               "options": {
                 "min": 0,
                 "step": 1,
-                "units": "peaks at each time"
+                "units": "peaks each time"
               }
             },
             {
@@ -217,7 +217,7 @@
         "content": "return curio_edit_features(input_0, [\n], key=\"name\", layer=\"regions\", new_layers=[{\"name\": \"drawn\", \"geometry\": \"Polygon\", \"properties\": []}], crs=\"EPSG:4326\")\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Keep the regions whose pulses are the references: the one of the place asked about, and any drawn here on the map.",
+        "goal": "Add a layer for regions people draw on the map, beside the region of the place asked about. The pulses inside them are the references.",
         "metadata": {
           "keywords": []
         },
@@ -419,7 +419,7 @@
               "options": {
                 "min": 0,
                 "step": 1,
-                "units": "peaks at each time"
+                "units": "peaks each time"
               }
             },
             {
@@ -463,7 +463,7 @@
         "content": "return curio_edit_features(input_0, [\n], key=\"name\", layer=\"regions\", new_layers=[{\"name\": \"drawn\", \"geometry\": \"Polygon\", \"properties\": []}], crs=\"EPSG:4326\")\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Keep the regions whose pulses are the references: the one of the place asked about, and any drawn here on the map.",
+        "goal": "Add a layer for regions people draw on the map, beside the region of the place asked about. The pulses inside them are the references.",
         "metadata": {
           "keywords": []
         },

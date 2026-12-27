@@ -304,6 +304,20 @@ def test_every_shipped_dataflow_that_holds_one_of_these_nodes_is_known():
     assert found == set(EXAMPLE_VALUES), sorted(found ^ set(EXAMPLE_VALUES))
 
 
+@pytest.mark.parametrize("package", sorted(path.parent.name for path in PACKAGES.glob("*/manifest.json")))
+def test_an_agent_can_write_every_widget_a_shipped_node_declares(package):
+    """A plan and a ``node.create`` name a node's widgets as the template declares
+    them, so each is in the shape the agents' reader takes: Find Pulses had a
+    unit of 18 characters, where a unit has 16 at most, and no agent could plan
+    a node of it."""
+    from utk_curio.backend.app.agents.domain import widget_grammar
+
+    for template in json.loads((PACKAGES / package / "manifest.json").read_text(encoding="utf-8")).get("templates") or []:
+        widgets = template.get("widgets") or []
+        read, problems = widget_grammar.read_widgets(widgets, template["id"])
+        assert (problems, len(read)) == ([], len(widgets)), f"{package}/{template['id']}"
+
+
 @pytest.mark.parametrize(("file", "node_id"), sorted(EXAMPLE_VALUES), ids=lambda part: part.split(".json")[0][:24])
 def test_a_shipped_node_holds_its_templates_widgets_at_the_values_it_used(file, node_id):
     """A shipped node of the ten has its template's widgets, each its

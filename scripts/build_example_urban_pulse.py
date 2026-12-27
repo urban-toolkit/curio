@@ -405,7 +405,7 @@ def city_nodes(city: str, top: int) -> list[tuple]:
         (f"{city}-activity", OF_PACKAGE + "activity-grids", "Activity", "Spread the photos over a grid, once for each hour, weekday and month.", GRIDS, 690, top, 570, 330, GRIDS_HELD),
         (f"{city}-pulses", OF_PACKAGE + "find-pulses", "Pulses", "Find the places that stand out, and when each does.", PULSES, 1380, top, 570, 330, PULSES_HELD),
         (f"{city}-names", PYTHON, "Names", "Name each pulse after the known place nearest to it.", NAMES_CODE, 2070, top, 570, 330, {}),
-        (f"{city}-regions", EDITOR, "Regions", "Keep the regions whose pulses are the references: the one of the place asked about, and any drawn here on the map.",
+        (f"{city}-regions", EDITOR, "Regions", "Add a layer for regions people draw on the map, beside the region of the place asked about. The pulses inside them are the references.",
          REGIONS_CODE, 2760, top, 640, 560, {}),
         (f"{city}-now", PYTHON, "Activity at this time", "Take the grid of the chosen time for the map.", NOW_CODE, 2070, top + 420, 570, 330, {}),
         (f"{city}-map", AUTARK, "Pulse map", "Draw the activity at the chosen time, the pulses and the regions.", document(MAP_SPEC), 3520, top, 900, 750, {}),
