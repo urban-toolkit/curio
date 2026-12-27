@@ -19,6 +19,7 @@ sandbox is a fake, but for its answer to a call, which its own code makes
 from __future__ import annotations
 
 import json
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -52,19 +53,25 @@ SHORT, COUNT = line_tools.SHORT_LINES, line_tools.COUNT
 TEETH = [[(at * 10, 0), (at * 10, 50)] for at in range(150)]
 
 
+def _uses(flow, *packages) -> None:  # noqa: F811
+    """alice's dataflow now uses *packages*."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["packages"] = list(packages)
+    assert dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "save")).wrote
+
+
 @pytest.fixture()
 def used(flow, monkeypatch, tmp_path):  # noqa: F811 - a fixture's name
     """alice's dataflow, which uses the test package of her store. Each call
     the sandbox is sent is noted in ``calls``, and answered by its own code, or
     refused as ``refuses`` says, ``(status, code, meta)``."""
-    from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.tests.test_agents.test_node_output_read import _Reply
 
     line_tools.in_store(flow.key)
-    spec = dataflow_docs.live(flow.key, flow.pid)
-    spec["dataflow"]["packages"] = [line_tools.LINE_TOOLS]
-    assert dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "save")).wrote
+    _uses(flow, line_tools.LINE_TOOLS)
     flow.sandbox.update(calls=[], refuses=None)
     others = output_reads.sandbox_request
 
@@ -287,13 +294,16 @@ def test_a_hosted_guests_call_is_marked_theirs(app, client, db, tmp_curio, monke
     assert node_exec.runs_as(guest, None, (), kept_on=None) == {"user_key": "guest", "files_of": []}
 
 
-def test_a_tool_an_agent_names_runs_from_the_shipped_package_in_any_dataflow(app, client, flow, used, tmp_path, monkeypatch):  # noqa: F811
-    """On a dataflow whose packages do not name it, whoever's store lacks it."""
+def test_a_tool_an_agent_names_runs_from_the_shipped_package_in_any_dataflow(app, client, used, tmp_path, monkeypatch):
+    """On one that uses no package, whose owner's store has none."""
     from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
+    from utk_curio.backend.app.packages.repositories.store import package_dir
 
     root = line_tools.shipped_with(tmp_path / "shipped", monkeypatch)
     line_tools.copied(root)
-    named = run_tools.named_by(SimpleNamespace(tools=[ToolRequirement(id=COUNT, contract_version="1")]))[COUNT]
+    _uses(used)
+    shutil.rmtree(package_dir(used.key, line_tools.LINE_TOOLS))
+    named = run_tools.named_by(SimpleNamespace(tools=[ToolRequirement(id=COUNT, required=True)]))[COUNT]
     _played(client, used)
 
     answer = _answer(app, used, {"nodeId": "walks"}, contract=named)
@@ -456,9 +466,10 @@ def test_the_tool_says_a_refusal_in_words_of_its_own(app, client, used):
     # The package's other tool has none.
     assert _call(app, used, {"nodeId": "walks", "of": 1}, COUNT)[1] == _words(
         "package-tool.unknown-params", tool=COUNT, keys="nodeId", unknown="of")
+    curios = agent_text.message("network.no-input", node="N", above="A")
     with agent_text.in_the_words_of({"network.no-input": "run {what}"}, {"network.no-input": "run {above}"}):
         assert agent_text.message("network.no-input", node="N", above="A") == "run A"
-    assert "run A" not in agent_text.message("network.no-input", node="N", above="A")
+    assert agent_text.message("network.no-input", node="N", above="A") == curios != "run A"
 
 
 def test_a_function_refuses_a_call_in_its_own_words(app, client, used):
