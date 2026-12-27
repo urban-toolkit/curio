@@ -68,10 +68,11 @@ def find_pulses(activity, *, most=10, least=0.01):
     stand out, as a share of its resolution's greatest value. The paper's text
     says 0.2 with no limit; its first code and its figures, 0.01 and ten.
 
-    Returns ``pulses``, a point for each cell of each pulse, with its number in
-    the order of rank, its ranks and its area, and ``beats``, a row for each
-    pulse and time step. The rank is the length of the vector the paper makes
-    of the beats, over all resolutions (``rank``) or one (``rank_hour``).
+    Returns ``pulses``, a row for each pulse with the middles of its cells as
+    its shape, its number in the order of rank, its ranks and its area, and
+    ``beats``, a row for each pulse and time step. The rank is the length of
+    the vector the paper makes of the beats, over all resolutions (``rank``) or
+    one (``rank_hour``).
     """
     import geopandas as gpd
     import numpy as np
@@ -80,6 +81,7 @@ def find_pulses(activity, *, most=10, least=0.01):
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
+    from shapely import MultiPoint
 
     if not 0 <= least < 1 or most < 0:
         raise ValueError("Persistence is a share between 0 and 1, and the number of peaks is 0 or more.")
@@ -124,15 +126,13 @@ def find_pulses(activity, *, most=10, least=0.01):
     if only != "All":
         area, short = f"{area}, {only.lower()}", f"{short}-{only.lower()}"
     counts = [int(activity.tags(band).get("events", 0)) for band in range(1, len(share) + 1)]
-    points, rows = [], []
+    places, rows = [], []
     for number, (rank, group, ranks, beats) in enumerate(pulses):
-        who = {"pulse_id": f"{short}-{group[0]}", "pulse": f"{short}-{number}", "number": number, "area": area}
-        about = {**who, "rank": -rank, **{f"rank_{name}": value for name, value in ranks.items()}}
-        points += [{**about, "cell": cell} for cell in group]
+        who = {"pulse_id": f"{short}-{group[0]}", "pulse": f"{short}-{number}"}
+        middles = np.transpose(xy(activity.transform, [height - 1 - cell // width for cell in group], [cell % width for cell in group]))
+        places.append({**who, "number": number, "area": area, "cells": len(group), "rank": -rank, **{f"rank_{name}": value for name, value in ranks.items()}, "geometry": MultiPoint(middles)})
         for name, (bands, labels) in resolutions.items():
             rows += [{**who, "resolution": name, "step": k, "label": label, "events": counts[band], **{beat: values[band] for beat, values in beats.items()}}
                      for k, (band, label) in enumerate(zip(bands, labels))]
-    points = pd.DataFrame(points)
-    x, y = xy(activity.transform, height - 1 - points["cell"].to_numpy() // width, points.pop("cell").to_numpy() % width)
     print(f"{len(pulses)} pulses, of {len(cells)} peaks that stand out.")
-    return {"pulses": gpd.GeoDataFrame(points, geometry=gpd.points_from_xy(x, y), crs=activity.crs).to_crs(4326), "beats": pd.DataFrame(rows)}
+    return {"pulses": gpd.GeoDataFrame(places, geometry="geometry", crs=activity.crs).to_crs(4326), "beats": pd.DataFrame(rows)}

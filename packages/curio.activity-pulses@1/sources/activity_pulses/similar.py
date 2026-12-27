@@ -17,35 +17,39 @@ BEATS = ["significant", "maximum", "share"]
 
 def _vectors(beats, ids, resolutions):
     """Each pulse's beats of some resolutions as one row, in the order of *ids*."""
-    import numpy as np
-
-    wide = beats[beats["resolution"].isin(resolutions)].pivot(index="pulse_id", columns=["resolution", "step"], values=BEATS)
-    return wide.loc[ids].to_numpy(dtype=float) if len(ids) else np.empty((0, wide.shape[1]))
+    beats = beats[beats["resolution"].isin(resolutions)]
+    return beats.pivot(index="pulse_id", columns=["resolution", "step"], values=BEATS).loc[ids].to_numpy(dtype=float)
 
 
-def _inside(pulses, regions):
-    """The ids of the pulses with a cell in a drawn region."""
+def _in_a_region(area):
+    """Which pulses have a cell in a region: a shape of any layer of areas beside them."""
     import geopandas as gpd
+    import pandas as pd
 
-    if regions is None or not len(regions):
-        return set()
-    drawn = regions[[regions.geometry.name]].to_crs(pulses.crs)
-    return set(gpd.sjoin(pulses, drawn, predicate="intersects")["pulse_id"])
+    pulses, inside = area["pulses"], pd.Series(False, index=area["pulses"].index)
+    for name, layer in area.items():
+        if name != "pulses" and isinstance(layer, gpd.GeoDataFrame):
+            shapes = layer.geometry[layer.geom_type.isin(["Polygon", "MultiPolygon"])]
+            if len(shapes):
+                inside |= pulses.intersects(shapes.to_crs(pulses.crs).union_all())
+    return inside
 
 
 def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "weekday", "month")):
     """Each pulse with the reference nearest to it, and how far apart their beats are.
 
-    *areas* holds one item for each area, or for each condition of one: its
-    ``pulses`` and ``beats``, as Find Pulses gives them, and the ``regions``
-    drawn on its map, if any. *look_in* says where matches come from: the other
-    areas, the same one, or all. *compare_by* names the resolutions whose beats
-    count. Two pulses are compared over those that both have.
+    *areas* holds one dict for each area, or for each condition of one: its
+    ``pulses`` and ``beats``, as Find Pulses gives them, and any layers of
+    areas beside them, which are its regions, such as those drawn in a Map
+    Editor. The pulses with a cell in a region are the references. *look_in*
+    says where their matches come from: the other areas, the same one, or all.
+    *compare_by* names the resolutions whose beats count, and two pulses are
+    compared over those that both have.
 
-    Returns ``pulses``, a row for each pulse of every area, with
-    ``is_reference``, the ``reference`` nearest to it, its ``distance`` and its
-    place in that reference's order (``nearness``, from 1), and ``beats``, the
-    beats of them all.
+    Returns ``pulses``, those of every area, with ``is_reference``, the
+    ``reference`` nearest to each, its ``distance`` and its place in that
+    reference's order (``nearness``, from 1), and ``beats``, the beats of them
+    all.
     """
     import numpy as np
     import pandas as pd
@@ -55,43 +59,36 @@ def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "
         raise ValueError(f"{look_in} is no place to look in. Choose one of {', '.join(LOOK_IN)}.")
     if not compare_by:
         raise ValueError("Choose at least one resolution to compare the beats by.")
-    sets = []
-    for area in areas:
-        points = area["pulses"]
-        inside = _inside(points, area.get("regions"))
-        pulses = pd.DataFrame(points.drop(columns=points.geometry.name)).drop_duplicates("pulse_id", ignore_index=True)
-        pulses["is_reference"] = pulses["pulse_id"].isin(inside)
-        sets.append((pulses, area["beats"], set(area["beats"]["resolution"]) & set(compare_by)))
-    every = pd.concat([pulses for pulses, _, _ in sets], ignore_index=True)
+    areas = [area for area in areas if area is not None]
+    if not areas or not all(isinstance(area, dict) and {"pulses", "beats"} <= area.keys() for area in areas):
+        raise ValueError("Similar Pulses reads the pulses and beats that Find Pulses gives for each area, with any regions beside them.")
+    every = pd.concat([area["pulses"].to_crs(4326).assign(of=of, is_reference=_in_a_region(area)) for of, area in enumerate(areas)], ignore_index=True)
     if every["pulse_id"].duplicated().any():
         raise ValueError("Two inputs hold the same pulses. Give each area a short name of its own in the node that loads it, or each copy its own condition.")
+    every["name"] = every["name"].fillna(every["pulse"]) if "name" in every else every["pulse"]
 
-    label = every["name"].where(every["name"].notna(), every["pulse"]) if "name" in every else every["pulse"]
-    every["name"] = label
-    called = dict(zip(every["pulse_id"], label))
-    every["reference_id"], every["distance"] = pd.Series(None, index=every.index, dtype=object), np.nan
-    row = dict(zip(every["pulse_id"], every.index))
-    for one, (pulses, beats, has) in enumerate(sets):
-        references = pulses.loc[pulses["is_reference"], "pulse_id"].tolist()
-        for two, (others, other_beats, other_has) in enumerate(sets):
-            both = sorted(has & other_has)
-            if not references or not both or (look_in == "Other areas" and one == two) or (look_in == "The same area" and one != two):
+    # The row of the reference nearest to each pulse, its own for a reference, and how far apart they are.
+    nearest = np.where(every["is_reference"], every.index, -1)
+    distance = np.where(every["is_reference"], 0.0, np.nan)
+    for one, asking in enumerate(areas):
+        references = every.index[(every["of"] == one) & every["is_reference"]]
+        for two, asked in enumerate(areas):
+            if (look_in == "Other areas" and one == two) or (look_in == "The same area" and one != two):
                 continue
-            candidates = others.loc[~others["is_reference"], "pulse_id"].tolist()
-            apart = cdist(_vectors(beats, references, both), _vectors(other_beats, candidates, both))
-            for at, candidate in enumerate(candidates):
-                best = int(apart[:, at].argmin())
-                if not every.at[row[candidate], "distance"] <= apart[best, at]:
-                    every.loc[row[candidate], ["reference_id", "distance"]] = references[best], float(apart[best, at])
-    mine = every["is_reference"]
-    every.loc[mine, "reference_id"], every.loc[mine, "distance"] = every.loc[mine, "pulse_id"], 0.0
-    every["reference"] = every["reference_id"].map(called)
-    every["nearness"] = every["distance"].where(~mine).groupby(every["reference_id"]).rank(method="first")
+            others = every.index[(every["of"] == two) & ~every["is_reference"]]
+            both = set(asking["beats"]["resolution"]) & set(asked["beats"]["resolution"]) & set(compare_by)
+            if not (len(references) and len(others) and both):
+                continue
+            apart = cdist(_vectors(asking["beats"], every.loc[references, "pulse_id"], both), _vectors(asked["beats"], every.loc[others, "pulse_id"], both))
+            closer = ~(distance[others] <= apart.min(0))
+            nearest[others[closer]], distance[others[closer]] = references[apart.argmin(0)[closer]], apart.min(0)[closer]
+    every["reference_id"] = every["pulse_id"].reindex(nearest).to_numpy()
+    every["reference"] = every["name"].reindex(nearest).to_numpy()
+    every["distance"] = distance
+    every["nearness"] = every["distance"].where(~every["is_reference"]).groupby(every["reference_id"]).rank(method="first")
 
-    if not mine.any():
-        print("No pulse lies in a drawn region, so none is compared. Draw a region around a pulse, and commit it.")
-    else:
-        found = every[every["nearness"] == 1]
-        for reference, name, apart in zip(found["reference"], found["name"], found["distance"]):
-            print(f"{name} is most like {reference}, at a distance of {apart:.2f}.")
-    return {"pulses": every, "beats": pd.concat([beats for _, beats, _ in sets], ignore_index=True)}
+    if not every["is_reference"].any():
+        print("No pulse lies in a region, so none is compared. Draw a region around a pulse, and commit it.")
+    for match in every[every["nearness"] == 1].itertuples():
+        print(f"{match.name} is most like {match.reference}, at a distance of {match.distance:.2f}.")
+    return {"pulses": every.drop(columns="of"), "beats": pd.concat([area["beats"] for area in areas], ignore_index=True)}

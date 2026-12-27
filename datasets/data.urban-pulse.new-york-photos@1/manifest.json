@@ -1,0 +1,36 @@
+{
+ "id": "data.urban-pulse.new-york-photos",
+ "name": "Photos on Flickr, New York",
+ "version": "1.0.0",
+ "format": "bundle",
+ "description": "The place and time of 496,675 photos on Flickr, taken from January 2010 to April 2014 but for one of December 2014, in the box that Urban Pulse (Miranda and others, IEEE TVCG, 2017) studies in New York: 40.6746 to 40.8941 north and 73.8769 to 74.0492 west, which is Manhattan with parts of Brooklyn, Queens, the Bronx and New Jersey. Loads as a dict: events, a point for each photo with its time on the clock of its camera, which is local; area, the box, with its name and a short name; and places, 25 places people know, each with its name.",
+ "publisher": "Urban Pulse",
+ "license": "No license stated",
+ "tags": [
+  "new-york",
+  "photos",
+  "flickr",
+  "events",
+  "points",
+  "bundle"
+ ],
+ "dataFile": "data/bundle.json",
+ "compatibility": {
+  "major": 1
+ },
+ "sourceLabel": "Urban Pulse (VIDA-NYU), from Flickr",
+ "rowCount": null,
+ "featureCount": null,
+ "schema": null,
+ "createdAt": "2026-12-27T00:00:00Z",
+ "updatedAt": "2026-12-27T00:00:00Z",
+ "sourceUpdatedAt": null,
+ "sourceEncoding": null,
+ "groupId": null,
+ "layerName": null,
+ "producerNodeId": null,
+ "producerNodeType": null,
+ "producerDataflowId": null,
+ "producerDataflowName": null,
+ "upstreamInputs": null
+}
