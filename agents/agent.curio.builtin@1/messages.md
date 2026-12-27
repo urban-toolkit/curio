@@ -88,6 +88,11 @@ not made again: this turn made this same call already, and nothing has changed s
 
 not run again: this turn ran this same check already, and nothing has changed since, so its result above still holds. Answer the user, or make another call
 
+## package-tool.cannot-run-yet
+
+Curio cannot run a package's tool yet.
+Go on without it, and tell the user that it did not run.
+
 ## tools.result-truncated
 
 …[truncated: result exceeded the tool output bound]

@@ -22,6 +22,7 @@ from utk_curio.backend.app.common.safe_paths import is_within
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.domain.spec_packages import project_packages
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
+from utk_curio.backend.app.packages.repositories import shipped_packages
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.skills import skill_folders
 from utk_curio.backend.app.packages.repositories.store import package_dir
@@ -72,6 +73,17 @@ def package_skill_folders(user_key: str | None) -> list[tuple[str, Path]]:
     except Exception as exc:  # noqa: BLE001 - an unreadable catalog holds no package
         log.warning("Could not list the package catalog for its skills: %s", exc)
     return [(dir_name, folder) for dir_name, root in roots for folder in skill_folders(root)]
+
+
+def shipped_skill_folder(package_id: str, name: str) -> tuple[str, Path] | None:
+    """``(<packageId>@<major>, folder)`` of the skill *name* of the package
+    *package_id*, as an agent's manifest names it, from the package as it ships
+    with Curio (``repositories/shipped_packages.py``). None when Curio ships no
+    such package, or the package no such skill."""
+    root = shipped_packages.folder_of(package_id)
+    return None if root is None else next(
+        ((root.name, folder) for folder in skill_folders(root) if folder.name == name), None,
+    )
 
 
 def package_skill_names(user_key: str | None) -> dict[str, str]:

@@ -4,7 +4,9 @@ What a run is told of each tool it is granted, one section per tool by its id. A
 paragraph is the tool's description; `### Native` replaces it for a run that calls tools natively;
 `### Parameters` gives the text of each parameter, by its path in the tool's parameters (`nodes.ref`
 is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). The section
-`parameters` holds the texts of the parameters several tools take.
+`parameters` holds the texts of the parameters several tools take. A tool a node package defines is
+told in the `tools.md` of its package, in this same form, and the section `package-tool` holds the
+texts of the parameters Curio adds to it.
 
 ## dataflow.read
 
@@ -396,6 +398,17 @@ Delegate one specialized capability to the agent that handles it, and receive it
 
 - capability: The capability to delegate.
 - inputs: What the delegate needs for the task, as a JSON object.
+
+## package-tool
+
+### Parameters
+
+- view: The view, by its id, in a node of several.
+- layer: The layer of lines, by its title or its table, when the map draws several.
+- key: The column that names each line, when neither the map nor its {{template.label:curio.builtin/edit-features}} names one.
+- kind: The one kind of row to list. Every kind when left out.
+- from: The number of the first row to list: next, in an earlier answer.
+- save: true turns on the {{template.label:curio.builtin/edit-features}}'s Save output dataset, so that its next run keeps the edited layer in the Data Catalog. Give it alone.
 
 ## parameters
 

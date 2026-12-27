@@ -31,6 +31,8 @@ from utk_curio.backend.app.agents.application import networks as agents_networks
 from utk_curio.backend.app.agents.application import node_checks as agents_node_checks
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
+from utk_curio.backend.app.agents.application import package_calls as agents_package_calls
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import skill_pictures as agents_skill_pictures
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
@@ -513,25 +515,16 @@ class NotRun(str):
     that changed nothing (``turn_loop``, "What ends a turn")."""
 
 
-# The mutate tools _mint_proposal dispatches (dev/73). A streamed round holds
-# back a request block that names one and fails to parse, never showing it
-# (#245: the params of a write are a whole source file), and a turn that ends
-# on a request for one it could not make shows a card, never a silent drop
-# under the reply's confident prose.
-MUTATE_PROPOSAL_TOOLS = frozenset({
-    "dashboard.write",
-    "node.content.write",
-    "node.settings.write",
-    "node.create",
-    "dataset.install",
-    "discovery.acquire",
-    "package.install",  # dev/84
-    "package.draft.apply",  # dev/89
-    "dataflow.plan.write",
-    "scenario.duplicate",
-    "view.select",
-    "network.fix",
-})
+# Curio's own tools whose call changes the dataflow or proposes an install, the
+# ones _mint_proposal dispatches (dev/73). A run asks its own map
+# (run_tools.mutating), which holds packages' changes too. A streamed round
+# holds back a request block that names one and fails to parse, never showing
+# it (#245: the params of a write are a whole source file), and a turn that
+# ends on a request for one it could not make shows a card, never a silent
+# drop under the reply's confident prose.
+MUTATE_PROPOSAL_TOOLS = frozenset(
+    tool_id for tool_id, contract in tools.REGISTRY.items() if contract.effect == "mutate"
+)
 
 
 #: The tools that spend the per-run web budget. ``discovery.sources`` is absent
@@ -599,6 +592,10 @@ def _own_tool_result(
     other tool, which the mint and read paths run."""
     tool_id = req.get("tool", "")
     params = req.get("params") or {}
+    contract = agents_run_tools.of_run(loop_ctx).get(tool_id)
+    if isinstance(contract, tools.PackageTool):
+        # A tool a node package defines, a read or a change.
+        return agents_package_calls.run(user_key, project_id, loop_ctx, contract, params, minted)
     if tool_id == agents_view_pictures.TOOL:
         # A picture of a chart or a map, asked of a tab of the asker's
         # before the call ran (view_pictures.ask), or the text a model
@@ -674,6 +671,7 @@ def _execute_tool_request(
     granted call that failed also records the line the chat may show for it
     (:func:`_failure_fields`, #447)."""
     tool_id = req.get("tool", "")
+    contract = agents_run_tools.of_run(loop_ctx).get(tool_id)
     started = time.monotonic()
     granted = tool_id in loop_ctx["granted"]
     if not granted:
@@ -703,7 +701,6 @@ def _execute_tool_request(
                 loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
                     tool_id, req.get("params") or {}
                 )
-            contract = tools.REGISTRY.get(tool_id)
             if contract is None:
                 status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
             elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
@@ -717,8 +714,8 @@ def _execute_tool_request(
                 else:
                     _show_the_room_its_skills(project_id, loop_ctx)
             elif (own := _own_tool_result(user_key, project_id, loop_ctx, req, minted)) is not None:
-                # A picture, a try, a check or rows by a condition, each run
-                # by its own executor (:func:`_own_tool_result`).
+                # A package's tool, a picture, a try, a check or rows by a
+                # condition, each run by its own executor (:func:`_own_tool_result`).
                 status, text = own
             elif contract.effect == "mutate":
                 # What its mint can change, read before it runs: one that
@@ -762,7 +759,7 @@ def _execute_tool_request(
     }
     if granted:
         # An ungranted request stays the model's alone (dev/41).
-        record.update(_failure_fields(status, text))
+        record.update(_failure_fields(status, text, contract))
         record.update(_failure_record(status, text, req.get("params")))
     tool_calls.append(record)
     if granted and tool_id in agents_skill_runs.VIEW_TOOLS:
@@ -946,24 +943,28 @@ def _failure_record(status: str, text: object, params: object) -> dict:
     return fields
 
 
-def _failure_fields(status: str, text: object) -> dict:
+def _failure_fields(status: str, text: object, contract: tools.ToolContract | None = None) -> dict:
     """The fields a granted call that did not succeed adds to its record and
-    its ``tool_result`` event (#447): ``reason``, and ``egress`` when the
-    egress policy refused it. The chat keeps an egress refusal's line under the
-    reply, and any other one only when no later call of the same tool in the
-    turn succeeded. Empty for a call that succeeded."""
+    its ``tool_result`` event (#447): ``reason``, ``egress`` when the egress
+    policy refused it, and ``label``, what a package's tool is called
+    (*contract*), by which the chat names its call. The chat keeps an egress
+    refusal's line under the reply, and any other one only when no later call
+    of the same tool in the turn succeeded. Empty for a call that succeeded."""
     reason = _failure_reason(status, text)
     if reason is None:
         return {}
     fields: dict = {"reason": reason}
     if str(text).startswith(agent_text.message("tools.egress-refused")):
         fields["egress"] = True
+    if isinstance(contract, tools.PackageTool):
+        fields["label"] = contract.label
     return fields
 
 
-def _native_request(call: ToolCall) -> tuple[dict | None, list[str]]:
+def _native_request(call: ToolCall, held: tools.Contracts | None = None) -> tuple[dict | None, list[str]]:
     """*call* as the request part its fenced block would parse to, or why it
-    is not one."""
+    is not one. *held* is the run's map of contracts (``run_tools.of_run``),
+    Curio's own without it."""
     if call.error:
         return None, [call.error]
     if call.name == tools.DELEGATE_TOOL:
@@ -977,7 +978,7 @@ def _native_request(call: ToolCall) -> tuple[dict | None, list[str]]:
     # The values its schema gives as JSON text, read back first, so the
     # parser sees the params a fenced block would hold.
     return content.parse_tool_request_verbose(
-        {"tool": tool_id, "params": tools.native_arguments(tool_id, call.arguments)}
+        {"tool": tool_id, "params": tools.native_arguments(tool_id, call.arguments, held)}
     )
 
 
@@ -1010,8 +1011,10 @@ def _unreadable_call_reply(text: str, call: ToolCall) -> str:
                                         "params": call.arguments or {}})
 
 
-def _is_mutate_call(call: ToolCall) -> bool:
-    return tools.tool_id_of(call.name) in MUTATE_PROPOSAL_TOOLS
+def _is_mutate_call(call: ToolCall, loop_ctx: dict) -> bool:
+    """Whether the native *call* is of a tool of the run's that changes the
+    dataflow or proposes an install (``run_tools.mutating``)."""
+    return tools.tool_id_of(call.name) in agents_run_tools.mutating(loop_ctx)
 
 
 class _RunConversation:
@@ -1148,7 +1151,8 @@ class _RunConversation:
         change, a proposal or a delegation is never left out (:meth:`shrink`):
         it says what landed or what was done, and made again it would make a
         second copy."""
-        whole = req.get("type") == "delegateRequest" or req.get("tool") in MUTATE_PROPOSAL_TOOLS
+        whole = (req.get("type") == "delegateRequest"
+                 or req.get("tool") in agents_run_tools.mutating(self._loop_ctx))
         skills = self._loop_ctx.get("skills")
         self._results.append({"round": self.rounds, "call": _call_named(req), "key": _request_key(req), "whole": whole,
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False,

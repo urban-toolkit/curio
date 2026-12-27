@@ -94,7 +94,9 @@ from utk_curio.backend.app.packages.application.package_skills import (
     package_name,
     package_skill_folders,
     package_skill_names,
+    shipped_skill_folder,
 )
+from utk_curio.backend.app.packages.application.package_tools import PackageTools, dataflow_tools, shipped_tools
 from utk_curio.backend.app.packages.builder.factory import FactoryError
 
 from utk_curio.backend.app.packages.application.store_install import (
@@ -151,6 +153,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import (
     set_project_packages,
     unversioned_node_type,
 )
+from utk_curio.backend.app.packages.domain.tools import ToolManifest
 from utk_curio.backend.app.packages.domain.versions import merge_python_deps
 from utk_curio.backend.app.packages.repositories.archive import (
     member_refusal,
@@ -259,6 +262,11 @@ __all__ = [
     "package_name",
     "package_skill_folders",
     "package_skill_names",
+    "shipped_skill_folder",
+    "PackageTools",
+    "ToolManifest",
+    "dataflow_tools",
+    "shipped_tools",
     "template_content_kind",
     "template_flags",
     "template_is_executable",
