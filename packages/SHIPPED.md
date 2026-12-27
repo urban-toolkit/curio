@@ -1,0 +1,17 @@
+# Packages that ship with Curio
+
+An agent whose manifest names a tool or a skill of a package holds it from the package listed here.
+`python scripts/shipped_packages.py` writes this list from the packages git holds in this folder.
+
+- ai.utk.uhvi@1
+- curio.builtin@1
+- curio.media@1
+- curio.rasterization@1
+- curio.segmentation@1
+- curio.vega-lite@1
+- curio.weather@1
+- model.curio.ddrnet23-slim@1
+- model.curio.sam3@1
+- model.curio.tile2net@1
+- model.scout.deep-umbra@1
+- model.scout.weather-gnn@1
