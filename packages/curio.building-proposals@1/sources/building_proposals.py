@@ -8,7 +8,9 @@ The design is the one ``buildMassingFeature`` makes in Autark's use cases
 percent, the same shapes. What differs from it:
 
 - It takes the whole layer, a row for each part of a building, and gives it
-  back. The original takes one building and leaves its other columns out.
+  back. The original takes one building and leaves its other columns out. Here
+  a block's row keeps them, but for those of a roof (``roof:shape`` and the
+  like), which a map would draw on top of every block.
 - The parts of a building on the ground are joined to one outline, so its
   first block is one row. The original keeps each part when that block is as
   wide and as deep as the outline.
@@ -39,6 +41,8 @@ WORDS = {"width": ("wide", "wider"), "depth": ("deep", "deeper")}
 #: The columns a block's row gains: its place in its design, from 1 on the ground, and the
 #: design's total height, in meters, and floor area, in square meters.
 BLOCK, TOTAL_HEIGHT, FLOOR_AREA = "design_block", "design_height", "design_floor_area"
+#: What the names of a roof's columns start with. A map draws that roof above a part's height.
+ROOF = "roof:"
 #: The texts that mark no outline, in any case.
 NO_MARK = ("", "0", "false", "no", "off")
 #: The kinds of shape that are areas.
@@ -61,7 +65,7 @@ def stack_blocks(
     of one *id_column* value are one building. Those that stand on the ground,
     their *base_column* 0 or missing, are its outline, and the blocks replace
     them all, in the place of the first on the ground, whose other columns each
-    block's row keeps.
+    block's row keeps, but for those of its roof (``roof:``): a block is flat.
 
     *heights* holds the height of each block in meters, from the ground up,
     each from 1 to 500. A first height of 0 keeps the outline's own, from
@@ -105,7 +109,10 @@ def stack_blocks(
         )
     ids = _column(layer, id_column, "the id of each building", "Add it in the node above")
     if ids[marked].isna().any():
-        raise ValueError(f"A marked outline has no {id_column}, the id its blocks carry. Give it one in the node above.")
+        raise ValueError(
+            f"A marked outline has no {id_column}, the id its blocks carry. Give it one in the node above, or name another "
+            "column in this node's settings."
+        )
 
     to_meters = Transformer.from_crs(layer.crs, layer.estimate_utm_crs(), always_xy=True)
     buildings = {}
@@ -368,7 +375,8 @@ def _stretched(heights, own, floors, floor_area, name):
 
 def _with_blocks(layer, marked, shapes, cells):
     """*layer* without its *marked* rows, and with the blocks of each design,
-    their *shapes* and their *cells* by column, at the place they are keyed by."""
+    their *shapes* and their *cells* by column, at the place they are keyed by.
+    A block has none of the roof of the building it replaces."""
     times = np.where(marked, 0, 1)
     for place, blocks in shapes.items():
         times[place] = len(blocks)
@@ -376,10 +384,13 @@ def _with_blocks(layer, marked, shapes, cells):
     out = layer.iloc[places].copy()
     rows = np.flatnonzero(marked[places])
     in_order = sorted(shapes)
+    given = {column: np.nan for column in out.columns if str(column).startswith(ROOF)}
     for column in cells[in_order[0]]:
+        given[column] = np.concatenate([cells[place][column] for place in in_order])
+    for column, cell in given.items():
         held = out[column] if column in out.columns else pd.Series(np.nan, index=out.index)
         values = held.astype(float if pd.api.types.is_numeric_dtype(held) else object).to_numpy(copy=True)
-        values[rows] = np.concatenate([cells[place][column] for place in in_order])
+        values[rows] = cell
         out[column] = values
     areas = np.array(out.geometry)
     areas[rows] = [block for place in in_order for block in shapes[place]]

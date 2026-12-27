@@ -63,7 +63,7 @@ A block stands in the middle of the outline's box, cut to the outline, so a cour
 
 ### Wire it into a map and into scenarios
 
-An Autark node after it draws the layer as buildings. Color it by `design_block` and name each block's number in `colorMapDomain`, here for a design of two: only the blocks have a color, and every other building is white. Without the numbers, the map reads the other buildings' empty cells as 0 and colors them too.
+An Autark node after it draws the layer as buildings. Color it by `design_block` and name each block's number in `colorMapDomain`, here for a design of two: only the blocks have a color, and every other building is white. A block whose number is not named is white too, so name them up to `"6"` when the number of blocks can change, as on a dashboard. Without the numbers, the map reads the other buildings' empty cells as 0 and colors them too.
 
 ```json
 {"map": {"layerRefs": [{"dataRef": "[!! input_0 !!]", "layerType": "buildings", "title": "Block", "getFnv": "design_block", "colorMapDomain": ["1", "2"], "legend": true, "isPick": true, "selectFields": ["building_id"]}]}}
@@ -79,6 +79,8 @@ The layer in its own coordinate system, every other row as it came, and in each 
 - `design_block`: its place in the design, from 1 on the ground.
 - `design_height`: the design's total height in meters.
 - `design_floor_area`: the design's floor area in square meters, the area of each block times its height over `floor_height`, a part of a floor counted as a part.
+
+A block is flat, so the columns of a roof (`roof:shape` and the like) are empty in its row. Its other columns still tell of the building that stood there, `building:levels` among them: a design's floors come from `design_floor_area` and never from those.
 
 The three `design_` columns are empty in every other row. Each block of a design holds the same totals, so read them from its first block and never add them up:
 

@@ -479,6 +479,26 @@ def test_the_same_block_in_another_zone_and_in_the_south_gives_the_same_blocks(p
         assert in_degrees[column].tolist() == pytest.approx(here[column].tolist(), rel=1e-3, nan_ok=True), column
 
 
+def test_a_layer_in_feet_gets_blocks_of_the_same_meters(package_modules):
+    """A layer in US survey feet, as a state's own system has them: sizes in
+    meters give the same shapes, heights and floor area as in the zone's
+    meters. In percent they follow the axes of the layer, which lie turned
+    against the zone's, each block still on the one below it."""
+    zone, feet, corner = "EPSG:32618", "EPSG:2263", ELSEWHERE["EPSG:32618"]
+    house = _layer([_ring(_house(0, 0, 40, 30, corner), _house(12, 9, 14, 11, corner))], crs=zone)
+    settings = {"heights": [24, 40], "widths": [40, 34], "depths": [27, 24], "sizes": "meters"}
+    ours, theirs = run_node(house, **settings), run_node(house.to_crs(feet), **settings)
+    assert theirs.crs == feet and theirs.crs.axis_info[0].unit_name == "US survey foot"
+    for block, in_feet in zip(ours.geometry, theirs.to_crs(zone).geometry):
+        assert _apart(block, in_feet) < 5e-4
+    assert theirs["height"].tolist() == [24, 64]
+    assert theirs["design_floor_area"].tolist() == pytest.approx(ours["design_floor_area"].tolist(), rel=1e-6)
+
+    low, high = run_node(house.to_crs(feet), heights=[24, 40], widths=[90, 50], depths=[90, 50]).geometry
+    assert low.area > high.area > 0 and high.difference(low).area < 1e-6
+    assert [_map_problem(block, feet) for block in (*theirs.geometry, low, high)] == [None] * 4
+
+
 # ---------------------------------------------------------------------------
 # The layer it gives back
 # ---------------------------------------------------------------------------
@@ -531,6 +551,23 @@ def test_two_marked_outlines_each_get_the_blocks_and_every_other_row_stays(stack
     assert out.__dict__["metadata"] == {"name": "buildings", "layerType": "buildings"}
     # What it was given stays as it was.
     assert_frame_equal(city, before)
+
+
+def test_a_block_has_no_roof_of_the_building_it_replaces(stack):
+    """A map builds the roof its ``roof:`` columns say on top of a part's
+    height, as in an OpenStreetMap layer: a gable on every block. The original's
+    blocks are flat. Every other roof stays, and so do the building's other
+    columns."""
+    city = _city()
+    city["roof:shape"] = ["hipped", "gabled", "flat", None, "gabled", "dome"]
+    city["roof:height"] = [3, 4, math.nan, math.nan, 2.5, 6]
+    city["building:levels"] = [3, 2, 2, 10, 6, 8]
+    out = stack(city, [15, 30], [100, 50], [100, 50])
+    blocks = out["design_block"].notna()
+    assert out.loc[blocks, ["roof:shape", "roof:height"]].isna().all(axis=None)
+    assert out.loc[~blocks, "roof:shape"].tolist() == ["hipped", "gabled"]
+    assert out.loc[~blocks, "roof:height"].tolist() == [3, 2.5]
+    assert out["building:levels"].tolist() == [3, 2, 2, 6, 8, 8]
 
 
 def test_a_part_left_without_the_mark_stays(stack):
@@ -686,7 +723,8 @@ REFUSALS = {
         "Add it in the node above, or name another column in this node's settings. The layer's columns: design, height."),
     "a marked outline with no id": (
         lambda: _city().assign(building_id=[10, None, None, 11, 12, 13]), ([10],), {},
-        "A marked outline has no building_id", "Give it one in the node above"),
+        "A marked outline has no building_id",
+        "Give it one in the node above, or name another column in this node's settings"),
     "a marked line": (
         _a_marked_line, ([10],), {},
         "building_id 1 is marked, and no area of it stands on the ground", "draw its outline as an area"),

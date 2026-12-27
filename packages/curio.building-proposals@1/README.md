@@ -88,9 +88,14 @@ them up. An id a layer gives to each part, such as `osm_id`, repeats on the
 blocks of one building: the building's id and `design_block` tell them apart.
 The node's output says the same totals, a line for each design.
 
+A block is flat, so the columns of a roof, such as `roof:shape`, are empty in
+its row: a map would draw the old roof on every block. Its other columns still
+tell of the building that stood there, `building:levels` among them.
+
 To color the blocks alone on an Autark map, color its layer by `design_block`
 (`"getFnv": "design_block"`) and name each block's number in `colorMapDomain`,
-such as `["1", "2"]`: every other building is white.
+such as `["1", "2"]`, or up to `"6"` where the number of blocks can change:
+every other building is white.
 
 A house of 40 by 30 m with heights of `[35, 17.5]`, widths and depths of
 `[100, 50]` and floors of 3.5 m is 52.5 m tall. Its first block holds ten
