@@ -4,10 +4,9 @@
     python scripts/shipped_packages.py          # write it
     python scripts/shipped_packages.py --check  # exit 1 when it is stale
 
-The list names each package git holds in packages/, which is also where a
-package published on this machine goes. Curio reads it to find a package's
-tool or skill that an agent's manifest names (``shipped_packages.py`` in
-utk_curio/backend/app/packages/repositories/). Run it once a new package is
+The list names each package git holds in packages/. Curio reads it to find a
+package's tool or skill that an agent's manifest names (``shipped_packages.py``
+in utk_curio/backend/app/packages/repositories/). Run it once a new package is
 added to git, or one is taken out.
 """
 

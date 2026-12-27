@@ -1,9 +1,8 @@
 """``packages/SHIPPED.md`` lists the packages that ship with Curio, and a package an agent names is found by it.
 
-The shipped ``packages/`` also takes what people publish on a Curio, so a
-package's tool or skill that an agent's manifest names is read from the package
-the list names (``packages/repositories/shipped_packages.py``), whatever else
-the folder holds. ``scripts/shipped_packages.py`` writes the list.
+A package's tool or skill that an agent's manifest names is read from the
+package the list names (``packages/repositories/shipped_packages.py``).
+``scripts/shipped_packages.py`` writes the list.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ def test_a_package_is_found_at_its_highest_major_that_ships(tmp_path, monkeypatc
     line_tools.copied(root, package_id="test.other-tools")
     assert shipped_packages.listed() == tuple(names)
     assert shipped_packages.folder_of(line_tools.LINE_TOOLS_ID) == root / f"{line_tools.LINE_TOOLS_ID}@2"
-    # In the folder and not on the list, with no publisher's record either.
+    # In the folder and not on the list.
     assert shipped_packages.folder_of("test.other-tools") is None
     # On the list and not in the folder.
     assert shipped_packages.folder_of("test.gone") is None

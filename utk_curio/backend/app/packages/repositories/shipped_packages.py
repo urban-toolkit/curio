@@ -1,11 +1,10 @@
 """The packages that ship with Curio, by the list kept beside them.
 
-Repositories layer of the packages package. The shipped ``packages/``
-(``utk_curio/shipped.py``) also takes the packages people publish on this Curio
-(``catalog_dir.py``). ``packages/SHIPPED.md``, which
-``scripts/shipped_packages.py`` writes, lists those that ship, one
+Repositories layer of the packages package. ``packages/SHIPPED.md``, which
+``scripts/shipped_packages.py`` writes, lists the packages that ship with
+Curio in the shipped ``packages/`` (``utk_curio/shipped.py``), one
 ``- <packageId>@<major>`` line each. A tool or a skill of a package that an
-agent's manifest names is read from one of these (:func:`folder_of`).
+agent's manifest names is read from one of them (:func:`folder_of`).
 """
 
 from __future__ import annotations
