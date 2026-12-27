@@ -9,7 +9,8 @@
  * each spells its name; a step that also holds a table in another system, or
  * another workspace's table of the same name, which no pass reads; the
  * windows a pass wrote, a new table that names no system and is in that of
- * its buildings; and a table with no shapes, which is in none.
+ * its buildings; a table a pass reads only numbers of; and a table with no
+ * shapes, which is in none.
  *
  * The passes run through autk-grammar's own compute code, the build the app
  * bundles, on a stand-in autk-compute that records each dispatch
@@ -104,9 +105,9 @@ describe('a pass over tables in more than one coordinate system does not run, an
       said('sky', 'cameras in EPSG:3395, walls in EPSG:32616'),
     ],
     [
-      "a GPGPU pass's table and the one a uniform reads",
+      "a GPGPU pass's table and the one a uniform reads a corner of",
       [walls(MERCATOR, IN_MERCATOR), cameras(UTM, IN_UTM)],
-      over({ uniforms: { height: { fromFeature: { layer: 'walls', path: 'properties.height' } } } }),
+      over({ uniforms: { west: { fromFeature: { layer: 'walls', path: 'geometry.coordinates.0.0.0' } } } }),
       said('cameras', 'cameras in EPSG:32616, walls in EPSG:3395'),
     ],
     [
@@ -170,6 +171,19 @@ describe('guard: a pass whose tables share a coordinate system runs', () => {
       'the windows a pass wrote and the buildings they are on',
       [walls(UTM, IN_UTM)],
       [{ type: 'windows', dataRef: 'walls', floors: 2, outputTableName: 'windows' }, sky('windows')],
+    ],
+    [
+      'beside a table in another system it reads only a number of',
+      [cameras(UTM, IN_UTM), walls(MERCATOR, IN_MERCATOR)],
+      [over({ uniforms: { height: { fromFeature: { layer: 'walls', path: 'properties.height' } } } })],
+    ],
+    [
+      'over numbers alone, beside the shapes of a table in another system',
+      [cameras(UTM, IN_UTM), walls(MERCATOR, IN_MERCATOR)],
+      [over({
+        attributes: { tall: 'height' },
+        uniformMatrices: { ring: { fromFeature: { layer: 'walls', path: 'geometry.coordinates.0' }, cols: 2 } },
+      })],
     ],
     [
       'a table with no shapes is in none',

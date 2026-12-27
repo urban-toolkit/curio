@@ -219,12 +219,31 @@ function systemOf(collection: any): TableSystem | null {
 }
 
 /**
- * Why *pass* cannot compute over the tables it reads (utils/autkInput
- * `documentTableRefs`), in words: *systems* has them in more than one
- * coordinate system. Null when they share one.
+ * *pass* with only the tables whose shapes it reads: a GPGPU pass names, for
+ * each value, the path it reads, and a number such as `properties.height` is
+ * the same in any system. Every other type of pass reads shapes.
+ */
+function readingShapes(pass: any): any {
+    if (pass.type !== undefined && pass.type !== 'gpgpu') return pass;
+    const ofShapes = (path: unknown) => typeof path !== 'string' || path === 'geometry' || path.startsWith('geometry.');
+    const kept = (group: any) => Object.fromEntries(
+        Object.entries(group ?? {}).filter(([, value]) => ofShapes((value as any)?.fromFeature?.path)),
+    );
+    return {
+        ...pass,
+        dataRef: Object.values(pass.attributes ?? {}).some(ofShapes) ? pass.dataRef : undefined,
+        uniforms: kept(pass.uniforms),
+        uniformMatrices: kept(pass.uniformMatrices),
+    };
+}
+
+/**
+ * Why *pass* cannot compute over the tables whose shapes it reads
+ * (utils/autkInput `documentTableRefs`), in words: *systems* has them in more
+ * than one coordinate system. Null when they share one.
  */
 function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): string | null {
-    const read = documentTableRefs({ compute: [pass] }).flatMap((key) => {
+    const read = documentTableRefs({ compute: [readingShapes(pass)] }).flatMap((key) => {
         const system = systems.get(key);
         return system ? [{ key, ...system }] : [];
     });
