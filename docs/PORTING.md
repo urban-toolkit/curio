@@ -175,7 +175,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 - **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
 - **A menu can name a city too.** The options of a Choice or a Checkbox group and the ends of a Slider are fixed, so a menu of one city's districts belongs to a loading node. A computing node takes a click through a selection tag, or a rank, or years counted back from the last one in the data.
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
-- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes.
+- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 
@@ -205,6 +205,8 @@ For how the code is laid out, see [A node's logic is in its package's functions]
 | Charts or glyphs placed on a map | A chart beside the map that follows what is picked, or shapes the map draws as a layer |
 
 A port's views are new nodes of these types. It brings no page or screen of its own, and it lays nothing over an Autark map. A [node type with its own interface](AUTHORING-NODES.md#tier-2-a-node-with-its-own-interface) is for what none of these views can do: agree on it on the page first.
+
+**A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 
