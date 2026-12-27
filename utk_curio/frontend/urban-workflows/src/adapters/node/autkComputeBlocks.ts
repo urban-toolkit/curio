@@ -3,7 +3,8 @@
 
 import type { FeatureCollection } from 'geojson';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
-import { withDefaultHeights, withHeightsAsHeld } from '../../utils/autkInput';
+import { documentTableRefs, withDefaultHeights, withHeightsAsHeld } from '../../utils/autkInput';
+import { firstCoordinate, systemCode, systemOfLayer } from '../../utils/geoCrs';
 import { autkWorkspaceOf } from './autkDataCompile';
 import { checkedPasses } from './autkComputeScopes';
 import { handOnTables } from './autkHandOn';
@@ -54,6 +55,10 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // autk-grammar 5 renamed, or one a node does not run yet (contracts/autkGrammar),
 // runs no pass and is a failure, named.
 //
+// A pass computes over the coordinates of its tables as they come, so one that
+// reads tables in more than one coordinate system does not run and is a
+// failure, which names each table with its system (`systemsProblem`).
+//
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
 // `withDefaultHeights`), so a pass that reads every building's height with
@@ -95,6 +100,8 @@ export async function applyComputeBlocks(
     // The grammar's caches, as its own run keeps them: each table by tableKey.
     const cache = new Map<string, FeatureCollection>();
     const types = new Map<string, any>();
+    // The coordinate system each table is in, by key.
+    const systems = new Map<string, TableSystem | null>();
     // Each buildings layer as the step holds it, where its passes read it with
     // the default height (withDefaultHeights), by key.
     const asHeld = new Map<string, FeatureCollection>();
@@ -106,6 +113,7 @@ export async function applyComputeBlocks(
         if (read !== layer.geojson) asHeld.set(key, layer.geojson);
         cache.set(key, read);
         types.set(key, layer.type);
+        systems.set(key, systemOf(layer.geojson));
     }
     // The adapter is handed no data adapter's cache: the step's tables are all
     // in its own cache, which a pass reads first.
@@ -126,6 +134,11 @@ export async function applyComputeBlocks(
         if (!cache.has(tableKey(workspace, source))) continue;
         const name = typeof pass.outputTableName === 'string' && pass.outputTableName ? pass.outputTableName : source;
         const key = tableKey(workspace, name);
+        const apart = systemsProblem(pass, systems);
+        if (apart !== null) {
+            failures.push(`${name}: ${apart}`);
+            continue;
+        }
         const before = { table: cache.get(key), type: types.get(key) };
         try {
             await adapter.resolveCompute(db, pass);
@@ -144,6 +157,9 @@ export async function applyComputeBlocks(
             continue;
         }
         ran.push(pass);
+        // What it wrote is in the system of the table it was computed from,
+        // which a new collection, as windows are, does not say.
+        systems.set(key, systems.get(tableKey(workspace, source)) ?? null);
         const result: any = cache.get(key);
         if (!result) continue;
         // The pipelines write each GPGPU output under properties.compute.<col>.
@@ -182,6 +198,59 @@ export async function applyComputeBlocks(
         },
     });
     return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }) as Layer);
+}
+
+/** The coordinate system a table is in: what tells it from another's, and how a failure names it. */
+type TableSystem = { id: string; told: string };
+
+/**
+ * The coordinate system of *collection*, as a map reads it (utils/geoCrs
+ * `systemOfLayer`): the one its `crs` names, by its code, else by what it
+ * calls itself; for one that names none, the one its numbers read as. Null for
+ * a table with no shapes, which is in none.
+ */
+function systemOf(collection: any): TableSystem | null {
+    const features: any[] = Array.isArray(collection?.features) ? collection.features : [];
+    if (!features.some((feature) => firstCoordinate(feature?.geometry) !== null)) return null;
+    const { format, problem } = systemOfLayer(collection, '');
+    const named = collection.crs?.properties?.name;
+    if (problem !== null) return { id: named, told: `${named} (a system with no code)` };
+    return { id: format, told: systemCode(named) !== null ? format : `${format} (read from its numbers, as it names no system)` };
+}
+
+/**
+ * *pass* with only the tables whose shapes it reads: a GPGPU pass names, for
+ * each value, the path it reads, and a number such as `properties.height` is
+ * the same in any system. Every other type of pass reads shapes.
+ */
+function readingShapes(pass: any): any {
+    if (pass.type !== undefined && pass.type !== 'gpgpu') return pass;
+    const ofShapes = (path: unknown) => typeof path !== 'string' || path === 'geometry' || path.startsWith('geometry.');
+    const kept = (group: any) => Object.fromEntries(
+        Object.entries(group ?? {}).filter(([, value]) => ofShapes((value as any)?.fromFeature?.path)),
+    );
+    return {
+        ...pass,
+        dataRef: Object.values(pass.attributes ?? {}).some(ofShapes) ? pass.dataRef : undefined,
+        uniforms: kept(pass.uniforms),
+        uniformMatrices: kept(pass.uniformMatrices),
+    };
+}
+
+/**
+ * Why *pass* cannot compute over the tables whose shapes it reads
+ * (utils/autkInput `documentTableRefs`), in words: *systems* has them in more
+ * than one coordinate system. Null when they share one.
+ */
+function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): string | null {
+    const read = documentTableRefs({ compute: [readingShapes(pass)] }).flatMap((key) => {
+        const system = systems.get(key);
+        return system ? [{ key, ...system }] : [];
+    });
+    if (new Set(read.map(({ id }) => id)).size < 2) return null;
+    return `this pass reads tables in different coordinate systems: ${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
+        + 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the '
+        + 'Autark node that loads it.';
 }
 
 /**

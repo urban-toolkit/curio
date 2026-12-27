@@ -51,6 +51,11 @@ Code: <repository and commit>
 Weights: <address and size>
 Data: <address and size>
 
+## What loading hands on
+
+| Table or raster | Its columns or bands, with meaning and unit | Loading node: type, name |
+|---|---|---|
+
 ## Computing steps, in the order they run
 
 | What it computes: input, output, key numbers | In its code | Curio node: type, name | New | Note |
@@ -96,13 +101,14 @@ What **New** says:
 How to map:
 
 - **Read the code, not only the paper.** A percentile that sets a color is a step. A check box, a legend and a hover text are controls. Each gets a row.
-- **One view is one node.** A step that several nodes read is a node of its own. Steps that nobody would look between can share a node.
+- **Loading, computing and drawing are separate nodes.** Only loading knows the city ([section 5](#keep-loading-computing-and-drawing-apart)).
+- **One view is one node.** A step that several nodes read is a node of its own. Computing steps that nobody would look between can share a node.
 - **A setting is a widget** on the node that reads it. When several nodes read it, it is a widget of one small Python Computation node that hands it on.
 - **A selection that highlights is an interaction edge** between two views. Plots that light each other are nodes of their own, since plots inside one Autark node do not.
 - **A selection that sets what is computed is a selection tag,** and the person then runs the steps below it: a pick starts no run. A changed widget on a dashboard does.
 - **Such a pick needs a view that keeps it:** a Vega-Lite chart with a point selection, whose clicks come back after a run, or a map that neither its results nor a Map Editor redraws. An Autark view forgets its pick each time it draws, unless the pick is [map tiles](USAGE.md#select-tiles-on-a-map). A default in the code covers the first opening and nothing more.
 - **A Map Editor edits on an Autark map right below it,** one that the results of the edit do not feed.
-- **What differs between two cases is a scenario.**
+- **What differs between two cases is a scenario.** A scenario for another city changes loading nodes alone.
 - **The page around the views is left out:** panels, tabs, loading screens, phone layouts, and the state in the address. The canvas, the dashboard, the node's status and the saved dataflow do that.
 
 Before you fill it in:
@@ -134,7 +140,7 @@ Before you fill it in:
 3. Match the original first, its quirks included, and test that.
 4. Then mend a mistake you found, with a test of its own. List it in the module's docstring and in the walkthrough. A quirk you keep gets a test too.
 5. Work out one case by hand and keep it as a test: a tower of 100 m under a sun at 45 degrees casts a shadow of 100 m.
-6. Measure in metres. Lengths, areas and shadows need a projected coordinate system of the area, such as its UTM zone. A web map's own units stretch the ground away from the equator, by about a third in Chicago. An Autark node measures in the system its [workspace](USAGE.md#workspaces) names as `coordinateFormat`.
+6. Measure in metres. Lengths, areas and shadows need a projected coordinate system of the area, such as its UTM zone. A web map's own units stretch the ground away from the equator, by about a third in Chicago. An Autark node that loads hands its tables on in the system its [workspace](USAGE.md#workspaces) names as `coordinateFormat`, and an Autark node that only computes measures in it. One that also draws a map measures in its own workspace, which is stretched unless it says otherwise, so compute in a node of its own.
 
 *Tile2Net:* on three windows of a photo, the port's classes are the original's, pixel for pixel ([#1809](https://github.com/urban-toolkit/curio/pull/1809)). The original drops the third of three joined lines, and a test holds that. It also ends a connection on a sidewalk without giving the sidewalk a corner there. The port adds the corner, and a test holds that too. Both are in [`test_tile2net_package.py`](../utk_curio/backend/tests/test_packages/test_tile2net_package.py).
 
@@ -146,7 +152,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 |---|---|---|
 | Weights converted or packed by hand | The authors' own file, fetched by address and digest. Export to ONNX when Curio cannot run the framework, as for [Deep Umbra](BRINGING-MODELS.md#10-case-study-deep-umbra-tensorflow-image-to-image) | 578 MB from figshare, at the first run or at a start with the examples |
 | Input in the form the authors stored it | Input in the form the method reads | The model reads map tiles, so the node takes map tiles |
-| A place in its code, its name or its package | The place is an input, and the package is named for what it does | Tiles picked on a map, or a box |
+| A place in its code, its name or its package | The place comes with the data, and the package is named for what it does | Tiles picked on a map, in 41 |
 | One script, or commands with options | A node type for each step that others should run, with widgets for what a user sets | Two node types, Extract Sidewalks and Screen Tiles, with three widgets |
 | Reads and writes files | Takes tables and rasters, and returns them, each under its key | `pedestrian_network`, `classes`, `coverage` and five more |
 | Rows known by their order | An id made from the row's own content | `segment_id`, from the line's shape |
@@ -157,7 +163,25 @@ The method's functions keep their names and their arithmetic. What changes is ho
 | State in the browser or a database | State in the dataflow: widgets, selection tags, Map Editor edits | Judgments are a layer of the Map Editor |
 | A server, routes | Nothing | |
 
-**Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node cannot call them.
+### Keep loading, computing and drawing apart
+
+| Part | It knows | It never names, in its code or its settings |
+|---|---|---|
+| Loading | The city, the source, the area and the dates. The source's column names, codes, units, clock and coordinate system. Local names, such as a list of known places | The method |
+| Computing | The method and its settings | The city or the source: no place name, coordinate or time zone, no coordinate system of one place, no size of one grid, no column or code of one source |
+| Drawing | Which columns to show, and how | How they were computed. It works out nothing that another node needs |
+
+- **Loading hands on general tables.** It renames the source's columns, turns codes into names and units into metric ones, puts times on the local clock, and fills or drops what the source lacks. Your page lists what it hands on, and computing reads nothing else.
+- **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
+- **A menu can name a city too.** The options of a Choice or a Checkbox group and the ends of a Slider are fixed, so a menu of one city's districts belongs to a loading node. A computing node takes a click through a selection tag, or a rank, or years counted back from the last one in the data.
+- **A node type does one job.** A type that reads a format and also derives a measure from it is two.
+- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes.
+
+*Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
+
+### Give each step its package
+
+**Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node can call those of the built-in package alone, such as `spatial_join`.
 
 **What is useful without your paper gets a package of its own.** [Rasterization](../packages/curio.rasterization@1/) came with SCOUT's shadow model. It is a package beside the model's, and other dataflows use it too.
 
@@ -203,7 +227,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 | In the use case | In Curio |
 |---|---|
-| `data.ts`, `db.ts`, `sql.ts` | The `data` section of an Autark node, or Data Loading |
+| `data.ts`, `db.ts`, `sql.ts` | The `data` section of an Autark node that only loads, or Data Loading |
 | `compute.ts`, `*.wgsl` | A compute pass of an Autark node, or a node type of a package |
 | `map.ts`, `plot.ts` | The `map` and `plot` sections of Autark nodes, or a chart |
 | `ui.ts`, `app.ts` | Widgets, selection tags, scenarios and edges |
@@ -228,6 +252,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 - **Against the original.** Run the original once on a small input. Commit the input, its output, and the script that made them, which names the original's commit and environment. A test runs your code on that input and states how close it must come, as [`test_scout_routing.py`](../utk_curio/backend/tests/test_packages/test_scout_routing.py) and [`test_scout_shadow.py`](../utk_curio/backend/tests/test_packages/test_scout_shadow.py) do. If its data is too large to commit, record the run on made-up input of the same form. If the original does not run, compare with a number the paper prints or a case worked out by hand, and say so on the page.
 - **For a way to draw,** compare what lies behind the marks, not the picture: the value of each piece, and the place and length of each mark.
+- **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
 - **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are.
 - **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.
@@ -276,7 +301,8 @@ CI does not run the test suites on a pull request from a fork. Run the ones you 
 - [ ] No shipped dataflow does with code of its own what the new package does, unless that code is what it tests.
 - [ ] Code, weights and data each name where they come from: a commit, an address, a digest.
 - [ ] Every number's unit, time window and area show in the view that draws it.
-- [ ] The input comes in the form the method reads, and the place is an input.
+- [ ] The input comes in the form the method reads.
+- [ ] Only loading nodes know the city and the source. With another city's data in them, every other node runs unchanged.
 - [ ] The code of each new node type holds its settings and one call of the package's function (`test_package_node_code_rule.py`).
 - [ ] The package imports nothing from Curio (`test_node_code_imports_no_curio.py`), and Curio's code does not name it (`test_no_artifact_ids_in_core.py`).
 - [ ] Each output can be picked, edited, mapped and joined: ids that never repeat and shapes that a map draws.
