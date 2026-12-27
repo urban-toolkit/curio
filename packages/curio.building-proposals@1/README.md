@@ -48,7 +48,7 @@ percent as deep.
 | Mark column (`mark_column`) | `design` | Marks an outline's row when it is true, a number but 0, or a text but 0, false, no or off |
 | Building id column (`id_column`) | `building_id` | Rows that share an id are parts of one building |
 | Height column (`height_column`) | `height` | The top of a part above the ground, in meters |
-| Base column (`base_column`) | `min_height` | The bottom of a part above the ground, in meters. Missing is 0 |
+| Base column (`base_column`) | `min_height` | The bottom of a part above the ground, in meters. Missing is 0, unless `min_level` or `building:min_level` says the part starts some levels up |
 
 A visitor of a dashboard can change the lists, the choice and the numbers.
 
@@ -116,8 +116,7 @@ What Autark's module does not do: take a whole layer and give it back with its
 columns, sizes in meters along the outline's own sides, a first block that
 keeps the outline's own height, and floor areas. It keeps the parts of a
 building apart in a first block that is as wide and as deep as the outline,
-where Stack Blocks joins them, and it reads a base from levels too, where Stack
-Blocks reads the base column alone.
+where Stack Blocks joins them.
 
 ## Skill
 

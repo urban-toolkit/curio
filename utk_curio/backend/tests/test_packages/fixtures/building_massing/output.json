@@ -1023,6 +1023,87 @@
      }
     ]
    }
+  },
+  "a building whose other parts start some levels up, two blocks": {
+   "type": "Feature",
+   "id": 8,
+   "geometry": {
+    "type": "GeometryCollection",
+    "geometries": [
+     {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         500500,
+         4000000
+        ],
+        [
+         500540,
+         4000000
+        ],
+        [
+         500540,
+         4000024
+        ],
+        [
+         500500,
+         4000024
+        ],
+        [
+         500500,
+         4000000
+        ]
+       ]
+      ]
+     },
+     {
+      "type": "MultiPolygon",
+      "coordinates": [
+       [
+        [
+         [
+          500508,
+          4000006
+         ],
+         [
+          500532,
+          4000006
+         ],
+         [
+          500532,
+          4000018
+         ],
+         [
+          500508,
+          4000018
+         ],
+         [
+          500508,
+          4000006
+         ]
+        ]
+       ]
+      ]
+     }
+    ]
+   },
+   "properties": {
+    "building_id": 8,
+    "height": 60,
+    "parts": [
+     {
+      "geometryIndex": 0,
+      "min_height": 0,
+      "height": 20
+     },
+     {
+      "geometryIndex": 1,
+      "min_height": 20,
+      "height": 60
+     }
+    ]
+   }
   }
  },
  "refusals": {

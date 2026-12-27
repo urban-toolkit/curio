@@ -1,12 +1,12 @@
 {
   "sha256": {
-    "README.md": "2fe4bce4d0c00e87fc492ad4de91cef1ce645cfcfb0c98bd1c5c11c466cdb56e",
+    "README.md": "84f2acb6f2bf125d66fb37d2a9ef4a00f0e6cdfc165bdbefcfe111244cd704b5",
     "manifest.json": "fa5c1233c66e2db1fa1f03eb9b3d936dc7d63bf21eb1fb212bbb8ec77433994f",
-    "skills/building-proposals/SKILL.md": "7d986632769d363f47984fd8b923bf8cc9717ff8a8041953c07a35867920db55",
+    "skills/building-proposals/SKILL.md": "3be1483316c352fb8c015cb0584c1c9f65d309495b6779ea9b7320a6be8737f5",
     "skills/building-proposals/evals/evals.json": "5c37a394d24b2b1cdaa07cb82232c260f6e322bb2790fd4e0a9033a5f0e905ff",
     "skills/building-proposals/evals/files/new-tower.json": "8734722c08444b518c5870c75d6ff384313cf9b12645efc0e7cbe7caee4514e9",
     "skills/building-proposals/evals/truth.json": "8228fb50d7b7739bd0f87e8f41fc667f25722add2e7a351a4ed0cb42763b245a",
-    "sources/building_proposals.py": "6323c1f01d7e39ae03586d54bd5b9844092c3c38e47900cdc2237762ce871c97",
+    "sources/building_proposals.py": "ff3fe63b31021ec3923152fe9fea5b4cb45cf889f06f7911678c651a589ddd3c",
     "sources/stack-blocks.py": "557dddc0a2b29a1469e1bf73c9c43aa7b2c6fbe4c2728c3cec88bea176fbd87d"
   }
 }

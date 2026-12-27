@@ -73,6 +73,23 @@
     "properties": {"building_id": 6, "height": 9}
    },
    "blocks": [[10, 100, 100], [20, 90, 45], [30, 80, 20]]
+  },
+  {
+   "name": "a building whose other parts start some levels up, two blocks",
+   "building": {
+    "type": "Feature",
+    "geometry": {"type": "GeometryCollection", "geometries": [
+     {"type": "Polygon", "coordinates": [[[500530, 3999990], [500560, 3999990], [500560, 4000030], [500530, 4000030], [500530, 3999990]]]},
+     {"type": "Polygon", "coordinates": [[[500500, 4000000], [500540, 4000000], [500540, 4000024], [500500, 4000024], [500500, 4000000]]]},
+     {"type": "Polygon", "coordinates": [[[500490, 4000010], [500510, 4000010], [500510, 4000040], [500490, 4000040], [500490, 4000010]]]}
+    ]},
+    "properties": {"building_id": 8, "parts": [
+     {"geometryIndex": 0, "height": 41, "building:min_level": 3},
+     {"geometryIndex": 1, "height": 14},
+     {"geometryIndex": 2, "height": 27, "min_level": 2}
+    ]}
+   },
+   "blocks": [[20, 100, 100], [40, 60, 50]]
   }
  ],
  "refusals": [

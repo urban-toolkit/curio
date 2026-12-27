@@ -14,7 +14,6 @@ percent, the same shapes. What differs from it:
 - The parts of a building on the ground are joined to one outline, so its
   first block is one row. The original keeps each part when that block is as
   wide and as deep as the outline.
-- A part's base is read from one column. The original reads levels too.
 - Sizes may be meters along the outline's own sides.
 - A first block may keep the outline's own height.
 - It gives the design's floor area, or the heights that make one.
@@ -41,6 +40,9 @@ WORDS = {"width": ("wide", "wider"), "depth": ("deep", "deeper")}
 #: The columns a block's row gains: its place in its design, from 1 on the ground, and the
 #: design's total height, in meters, and floor area, in square meters.
 BLOCK, TOTAL_HEIGHT, FLOOR_AREA = "design_block", "design_height", "design_floor_area"
+#: The columns that say a part's base in levels. A map reads them where the base in meters is 0 or
+#: missing, so a part they raise does not stand on the ground, and its row is no block's.
+BASE_LEVELS = ("min_level", "building:min_level")
 #: What the names of a roof's columns start with. A map draws that roof above a part's height.
 ROOF = "roof:"
 #: The texts that mark no outline, in any case.
@@ -63,9 +65,10 @@ def stack_blocks(
     a building, and the result is in the same one. A cell marks its row when it
     is true, a number but 0, or a text but 0, false, no or off. The marked rows
     of one *id_column* value are one building. Those that stand on the ground,
-    their *base_column* 0 or missing, are its outline, and the blocks replace
-    them all, in the place of the first on the ground, whose other columns each
-    block's row keeps, but for those of its roof (``roof:``): a block is flat.
+    with no base above it in *base_column* or in levels (``min_level``,
+    ``building:min_level``), are its outline, and the blocks replace them all,
+    in the place of the first on the ground, whose other columns each block's
+    row keeps, but for those of its roof (``roof:``): a block is flat.
 
     *heights* holds the height of each block in meters, from the ground up,
     each from 1 to 500. A first height of 0 keeps the outline's own, from
@@ -246,11 +249,11 @@ def _sizes(kind, given, count, unit):
 def _outline(layer, places, base_column, name):
     """The outline of a building whose marked rows are at *places*: the places
     of those that stand on the ground, and their areas as one shape."""
+    bases = [column for column in (base_column, *BASE_LEVELS) if column in layer.columns]
     ground, areas = [], []
     for place in places:
-        base = pd.to_numeric(layer[base_column].iat[place], errors="coerce") if base_column in layer.columns else 0
         shape = layer.geometry.iat[place]
-        if base > 0 or shape is None:
+        if shape is None or any(pd.to_numeric(layer[column].iat[place], errors="coerce") > 0 for column in bases):
             continue
         shape = _areas(shape if shape.is_valid else shapely.make_valid(shape))
         if shape.area > 0:

@@ -23,7 +23,7 @@ Stack Blocks, `curio.building-proposals/stack-blocks`, stands one to six blocks 
 - One layer of buildings, a GeoDataFrame, in any coordinate system it names: longitude and latitude, a UTM zone or a map's own. Meters are worked out from where the layer lies. An input of several layers stops it: wire a Python Computation node between that returns the one with the buildings, such as `return [!! input_0:buildings !!]`.
 - A mark, in the column `design`: 1 on each outline to build on, 0 or nothing on every other row. True and a text such as `yes` mark too; `no`, `false` and `off` do not.
 - An id, in the column `building_id`. The marked rows of one id are one building: its parts on the ground, joined, are the outline, and the blocks replace all of them, those above the ground too.
-- `height` and `min_height`, a part's top and base above the ground in meters, where the layer has them. A missing `min_height` is 0.
+- `height` and `min_height`, a part's top and base above the ground in meters, where the layer has them. A missing `min_height` is 0, unless `min_level` or `building:min_level` says the part starts some levels up.
 
 ### Mark the outlines in a Map Editor
 

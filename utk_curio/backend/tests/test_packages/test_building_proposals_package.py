@@ -243,18 +243,19 @@ def test_the_nodes_code_reads_each_widget_once_in_its_one_call(stack):
 
 def _as_an_autark_node_hands_it_on(building: dict) -> list[dict]:
     """The rows of *building*, a feature as Autark's pages hold one: a row for
-    each part, with its own height and base, and the building's id."""
+    each part, with its own height, its base as it says it, and the building's id."""
     from shapely.geometry import shape
 
     said = {key: value for key, value in building["properties"].items() if key != "parts"}
     geometry = building["geometry"]
     if geometry["type"] != "GeometryCollection":
         return [{**said, "design": 1, "geometry": shape(geometry)}]
-    parts = {part["geometryIndex"]: part for part in building["properties"]["parts"]}
+    parts = {
+        part["geometryIndex"]: {key: value for key, value in part.items() if key != "geometryIndex"}
+        for part in building["properties"]["parts"]
+    }
     return [
-        {**said, "height": parts[place]["height"], "min_height": parts[place].get("min_height"), "design": 1,
-         "geometry": shape(part)}
-        for place, part in enumerate(geometry["geometries"])
+        {**said, **parts[place], "design": 1, "geometry": shape(part)} for place, part in enumerate(geometry["geometries"])
     ]
 
 
@@ -568,6 +569,29 @@ def test_a_block_has_no_roof_of_the_building_it_replaces(stack):
     assert out.loc[~blocks, "roof:shape"].tolist() == ["hipped", "gabled"]
     assert out.loc[~blocks, "roof:height"].tolist() == [3, 2.5]
     assert out["building:levels"].tolist() == [3, 2, 2, 6, 8, 8]
+
+
+def test_a_part_that_starts_some_levels_up_is_not_built_on_and_lifts_no_block(stack):
+    """A base said in levels alone, as many parts in OpenStreetMap say it. As
+    in the original, the part does not stand on the ground. Its row is no
+    block's either: a map reads levels where the base in meters is 0, and would
+    raise the first block by them."""
+    import shapely
+
+    city = _city().drop(columns="min_height")
+    raised, ground = 3, [1, 2]  # the part above, now the first of its building
+    city = city.iloc[[0, raised, *ground, 4, 5]].reset_index(drop=True)
+    city["building:min_level"] = [None, "2", None, None, None, None]
+    out = stack(city, [15, 30], [100, 50], [100, 50])
+    blocks = out["design_block"].notna()
+    assert _apart(out.geometry.iloc[1], shapely.union_all(_city().geometry.iloc[ground])) < 1e-9
+    assert out["building_id"].tolist() == [10, 11, 11, 12, 13, 13] and out["part"].tolist() == ["a", "b", "b", "e", "f", "f"]
+    assert out.loc[blocks, "min_height"].tolist() == [0, 15, 0, 15]
+    assert out.loc[blocks, "building:min_level"].isna().all()
+
+    city["building:min_level"] = [None, "2", None, None, None, "1"]
+    with pytest.raises(ValueError, match="building_id 13 is marked, and no area of it stands on the ground"):
+        stack(city, [15])
 
 
 def test_a_part_left_without_the_mark_stays(stack):
