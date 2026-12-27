@@ -1,13 +1,17 @@
 {
   "sha256": {
-    "manifest.json": "c40b3f320e802cbde7dee1ad93f039cadd751a2559ead7065644feb1c56ab0bc",
+    "README.md": "f6426f007ab0702abb30f82275c84e675d2c87eb54a41b8c3fe2120eca9ecdaf",
+    "manifest.json": "ab4e64aea7cca9c06f2fec734c56f07a11698edd6c4c55dace038bcf2a341ad7",
+    "skills/activity-pulses/SKILL.md": "abb1df4de48863c925c5899c48582257bd719e5a4784e13c11cbd36a8481c09a",
+    "skills/activity-pulses/evals/evals.json": "c7d48789d22527bd7a39264f48211a88d8bf3fbe27b6a0db6fcc2ce970c9ac06",
+    "skills/activity-pulses/evals/truth.json": "6e2eb2b676fad3cf9765e9b4889e03092ff21da6fb247e9324bcba567627a95c",
     "sources/activity-grids.py": "89bab8ee90d9891f08e7ca2bde14640dc1f715fc544074e5c602b6188c812ed3",
     "sources/activity_pulses/SOURCE.json": "c5085bc11a14cde177e8a8b6b2144472443b2a5815862b13930f8d4a312a9109",
     "sources/activity_pulses/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "sources/activity_pulses/grids.py": "6da3e02cbdc15f74dba7490b12ed24fa41dd8c5de6f3a5cd70187416c56cf9bf",
     "sources/activity_pulses/pulses.py": "bf267bb3e18227ff26512658b9e918b18421fa85343ccc46818213f2b89cfcf3",
-    "sources/activity_pulses/similar.py": "9b784194340a6ec29cc24646ca312d6ee9d5f1e50cfa939b92d832f9c788068e",
+    "sources/activity_pulses/similar.py": "1beafb33f68cf49b5d477cf2d575b24c54e119c2319df28efee4020ebed40d7a",
     "sources/find-pulses.py": "e6f41899eaa33edfc3d1befe360accaac6219f34586a0d8061f5cdc3599bafbf",
-    "sources/similar-pulses.py": "fa059148401142d6e4295ac3e75fa29dd4cb73b9af9bb2effc5082487ae54418"
+    "sources/similar-pulses.py": "7f11e53ea06563979a6cf9b5bd983569b4055f09595d05bea082ee1873519a3a"
   }
 }

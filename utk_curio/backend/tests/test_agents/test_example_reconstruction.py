@@ -234,6 +234,9 @@ class TestReachability:
             # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
             # out, and the export's file name and part.
             "42-west-loop-sidewalk-review",
+            # The time, the place asked about in each city, and the settings of
+            # Activity Pulses' nodes and of the chart of beats.
+            "48-urban-pulse-city-rhythms",
         }
         for fixture in with_widgets:
             example = _example(fixture)

@@ -3,9 +3,9 @@
 Input: for each area, or each condition of one, what Find Pulses gives, with
 any layers of areas beside it, such as the regions drawn in a Map Editor. For
 a third one, add input_2 to the list.
-Output: {"pulses": those of every area, each with the reference nearest to it
-and how far apart their beats are, "beats": the beats of them all}. The pulses
-in a region are the references.
+Output: two tables, (pulses, beats): the pulses of every area, each with the
+reference nearest to it and how far apart their beats are, which a chart
+reads, and the beats of them all. The pulses in a region are the references.
 The Widgets tab sets where to look for matches and which beats to compare.
 The search of Urban Pulse, https://doi.org/10.1109/TVCG.2016.2598585.
 """

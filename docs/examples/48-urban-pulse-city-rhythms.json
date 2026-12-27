@@ -198,7 +198,7 @@
         "y": 0,
         "width": 570,
         "height": 330,
-        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"]\npulses[\"name\"] = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses, \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = pulses[\"pulse_id\"].map(near.set_index(\"pulse_id\")[\"name\"]).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Name each pulse after the known place nearest to it.",
@@ -444,7 +444,7 @@
         "y": 1250,
         "width": 570,
         "height": 330,
-        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"]\npulses[\"name\"] = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses, \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = pulses[\"pulse_id\"].map(near.set_index(\"pulse_id\")[\"name\"]).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Name each pulse after the known place nearest to it.",
@@ -507,7 +507,7 @@
         "dashboardPinned": true
       },
       {
-        "id": "guide",
+        "id": "pulse-guide",
         "type": "curio.builtin/note",
         "x": -690,
         "y": 0,
@@ -526,7 +526,7 @@
         "dashboardPinned": true
       },
       {
-        "id": "time",
+        "id": "chosen-time",
         "type": "curio.builtin/python-computation",
         "x": 1380,
         "y": 870,
@@ -603,13 +603,13 @@
         "dashboardPinned": true
       },
       {
-        "id": "similar",
+        "id": "similar-rhythms",
         "type": "curio.activity-pulses/similar-pulses",
         "x": 4560,
         "y": 870,
         "width": 570,
         "height": 330,
-        "content": "\"\"\"Similar Pulses: which places keep the same rhythm as those in a drawn region.\n\nInput: for each area, or each condition of one, what Find Pulses gives, with\nany layers of areas beside it, such as the regions drawn in a Map Editor. For\na third one, add input_2 to the list.\nOutput: {\"pulses\": those of every area, each with the reference nearest to it\nand how far apart their beats are, \"beats\": the beats of them all}. The pulses\nin a region are the references.\nThe Widgets tab sets where to look for matches and which beats to compare.\nThe search of Urban Pulse, https://doi.org/10.1109/TVCG.2016.2598585.\n\"\"\"\nfrom activity_pulses.similar import similar_pulses\n\nreturn similar_pulses([input_0, input_1], look_in=[!! look_in !!], compare_by=[!! compare_by !!])\n",
+        "content": "\"\"\"Similar Pulses: which places keep the same rhythm as those in a drawn region.\n\nInput: for each area, or each condition of one, what Find Pulses gives, with\nany layers of areas beside it, such as the regions drawn in a Map Editor. For\na third one, add input_2 to the list.\nOutput: two tables, (pulses, beats): the pulses of every area, each with the\nreference nearest to it and how far apart their beats are, which a chart\nreads, and the beats of them all. The pulses in a region are the references.\nThe Widgets tab sets where to look for matches and which beats to compare.\nThe search of Urban Pulse, https://doi.org/10.1109/TVCG.2016.2598585.\n\"\"\"\nfrom activity_pulses.similar import similar_pulses\n\nreturn similar_pulses([input_0, input_1], look_in=[!! look_in !!], compare_by=[!! compare_by !!])\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Find the pulses whose beats are nearest to those of the references.",
@@ -665,7 +665,7 @@
         "y": 870,
         "width": 570,
         "height": 330,
-        "content": "# A row for each pulse and each step of the kind of time chosen, hour, weekday\n# or month, with what the chart says of the pulse.\npulses, beats, time = input_0[\"pulses\"], input_0[\"beats\"], input_1\nkind = time.split()[0]\nabout = pulses[[\"pulse_id\", \"name\", \"area\", \"number\", \"rank\", \"is_reference\", \"reference\", \"distance\", \"nearness\"]]\nrows = beats[beats[\"resolution\"] == kind].merge(about, on=\"pulse_id\")\nrows[\"time\"] = rows[\"resolution\"] + \" \" + rows[\"label\"]\nrows[\"chosen\"] = rows[\"time\"] == time\nreturn rows\n",
+        "content": "# A row for each pulse and each step of the kind of time chosen, hour, weekday\n# or month, with what the chart says of the pulse.\n(pulses, beats), time = input_0, input_1\nkind = time.split()[0]\nabout = pulses[[\"pulse_id\", \"name\", \"area\", \"number\", \"rank\", \"is_reference\", \"reference\", \"distance\", \"nearness\"]]\nrows = beats[beats[\"resolution\"] == kind].merge(about, on=\"pulse_id\")\nrows[\"time\"] = rows[\"resolution\"] + \" \" + rows[\"label\"]\nrows[\"chosen\"] = rows[\"time\"] == time\nreturn rows\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Take the beats of every pulse at the steps of the chosen kind of time.",
@@ -675,7 +675,7 @@
         "title": "Beat rows"
       },
       {
-        "id": "ranks",
+        "id": "rank-panes",
         "type": "curio.builtin/vis-vega",
         "x": 5250,
         "y": 0,
@@ -696,7 +696,7 @@
         "dashboardPinned": true
       },
       {
-        "id": "similarity",
+        "id": "distance-chart",
         "type": "curio.builtin/vis-vega",
         "x": 5250,
         "y": 470,
@@ -717,7 +717,7 @@
         "dashboardPinned": true
       },
       {
-        "id": "beats",
+        "id": "beat-chart",
         "type": "curio.builtin/vis-vega",
         "x": 5940,
         "y": 870,
@@ -891,8 +891,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-timeout-new-york-nowin_1",
-        "source": "time",
+        "id": "reactflow__edge-chosen-timeout-new-york-nowin_1",
+        "source": "chosen-time",
         "sourceHandle": "out",
         "target": "new-york-now",
         "targetHandle": "in_1"
@@ -912,10 +912,10 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-new-york-regionsout-similarin",
+        "id": "reactflow__edge-new-york-regionsout-similar-rhythmsin",
         "source": "new-york-regions",
         "sourceHandle": "out",
-        "target": "similar",
+        "target": "similar-rhythms",
         "targetHandle": "in"
       },
       {
@@ -961,8 +961,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-timeout-san-francisco-nowin_1",
-        "source": "time",
+        "id": "reactflow__edge-chosen-timeout-san-francisco-nowin_1",
+        "source": "chosen-time",
         "sourceHandle": "out",
         "target": "san-francisco-now",
         "targetHandle": "in_1"
@@ -982,45 +982,45 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-san-francisco-regionsout-similarin_1",
+        "id": "reactflow__edge-san-francisco-regionsout-similar-rhythmsin_1",
         "source": "san-francisco-regions",
         "sourceHandle": "out",
-        "target": "similar",
+        "target": "similar-rhythms",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-similarout-ranksin",
-        "source": "similar",
+        "id": "reactflow__edge-similar-rhythmsout-rank-panesin",
+        "source": "similar-rhythms",
         "sourceHandle": "out",
-        "target": "ranks",
+        "target": "rank-panes",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-similarout-similarityin",
-        "source": "similar",
+        "id": "reactflow__edge-similar-rhythmsout-distance-chartin",
+        "source": "similar-rhythms",
         "sourceHandle": "out",
-        "target": "similarity",
+        "target": "distance-chart",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-similarout-beat-rowsin",
-        "source": "similar",
+        "id": "reactflow__edge-similar-rhythmsout-beat-rowsin",
+        "source": "similar-rhythms",
         "sourceHandle": "out",
         "target": "beat-rows",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-timeout-beat-rowsin_1",
-        "source": "time",
+        "id": "reactflow__edge-chosen-timeout-beat-rowsin_1",
+        "source": "chosen-time",
         "sourceHandle": "out",
         "target": "beat-rows",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-beat-rowsout-beatsin",
+        "id": "reactflow__edge-beat-rowsout-beat-chartin",
         "source": "beat-rows",
         "sourceHandle": "out",
-        "target": "beats",
+        "target": "beat-chart",
         "targetHandle": "in"
       },
       {
@@ -1040,65 +1040,65 @@
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-ranksin/out-beatsin/out",
+        "id": "reactflow__edge-rank-panesin/out-beat-chartin/out",
         "type": "Interaction",
-        "source": "ranks",
+        "source": "rank-panes",
         "sourceHandle": "in/out",
-        "target": "beats",
+        "target": "beat-chart",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-ranksin/out-new-york-mapin/out",
+        "id": "reactflow__edge-rank-panesin/out-new-york-mapin/out",
         "type": "Interaction",
-        "source": "ranks",
+        "source": "rank-panes",
         "sourceHandle": "in/out",
         "target": "new-york-map",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-ranksin/out-san-francisco-mapin/out",
+        "id": "reactflow__edge-rank-panesin/out-san-francisco-mapin/out",
         "type": "Interaction",
-        "source": "ranks",
+        "source": "rank-panes",
         "sourceHandle": "in/out",
         "target": "san-francisco-map",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-similarityin/out-beatsin/out",
+        "id": "reactflow__edge-distance-chartin/out-beat-chartin/out",
         "type": "Interaction",
-        "source": "similarity",
+        "source": "distance-chart",
         "sourceHandle": "in/out",
-        "target": "beats",
+        "target": "beat-chart",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-similarityin/out-new-york-mapin/out",
+        "id": "reactflow__edge-distance-chartin/out-new-york-mapin/out",
         "type": "Interaction",
-        "source": "similarity",
+        "source": "distance-chart",
         "sourceHandle": "in/out",
         "target": "new-york-map",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-similarityin/out-san-francisco-mapin/out",
+        "id": "reactflow__edge-distance-chartin/out-san-francisco-mapin/out",
         "type": "Interaction",
-        "source": "similarity",
+        "source": "distance-chart",
         "sourceHandle": "in/out",
         "target": "san-francisco-map",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-beatsin/out-new-york-mapin/out",
+        "id": "reactflow__edge-beat-chartin/out-new-york-mapin/out",
         "type": "Interaction",
-        "source": "beats",
+        "source": "beat-chart",
         "sourceHandle": "in/out",
         "target": "new-york-map",
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-beatsin/out-san-francisco-mapin/out",
+        "id": "reactflow__edge-beat-chartin/out-san-francisco-mapin/out",
         "type": "Interaction",
-        "source": "beats",
+        "source": "beat-chart",
         "sourceHandle": "in/out",
         "target": "san-francisco-map",
         "targetHandle": "in/out"
@@ -1148,14 +1148,14 @@
         ],
         "set": "set-cities",
         "context": [
-          "time"
+          "chosen-time"
         ],
         "outcomes": [
-          "similar",
-          "ranks",
-          "similarity",
+          "similar-rhythms",
+          "rank-panes",
+          "distance-chart",
           "beat-rows",
-          "beats"
+          "beat-chart"
         ]
       },
       {
@@ -1175,14 +1175,14 @@
         ],
         "set": "set-cities",
         "context": [
-          "time"
+          "chosen-time"
         ],
         "outcomes": [
-          "similar",
-          "ranks",
-          "similarity",
+          "similar-rhythms",
+          "rank-panes",
+          "distance-chart",
           "beat-rows",
-          "beats"
+          "beat-chart"
         ]
       }
     ],

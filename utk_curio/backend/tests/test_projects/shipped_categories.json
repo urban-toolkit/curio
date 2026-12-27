@@ -479,6 +479,19 @@
       "Rasters"
     ]
   },
+  "48-urban-pulse-city-rhythms": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Topology"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "Rasters"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",

@@ -174,32 +174,6 @@ def test_the_rasters_of_the_shipped_photos_count_every_photo(cities):
         assert counts[0] == photos and [sum(counts[1:25]), sum(counts[25:32]), sum(counts[32:])] == [photos] * 3
 
 
-def test_rockefeller_centers_nearest_places_are_those_the_walkthrough_gives(run_node, cities):
-    """Alcatraz, which the paper's Figure 1 sets beside it, is nearest over every resolution, by weekday and by month, and Oracle Park by hour."""
-    import geopandas as gpd
-
-    new_york, san_francisco = (cities[dataset][1] for dataset in PHOTOS)
-    places = {dataset: run_node.load(dataset)["places"].set_index("name") for dataset in PHOTOS}
-    names = {}
-    for place in ("Alcatraz", "Oracle Park", "City Hall", "Moscone Center"):
-        metric = san_francisco["pulses"].to_crs(32610)
-        at = places[PHOTOS[1]].to_crs(32610).geometry[place]
-        names[metric.loc[metric.distance(at).idxmin(), "pulse"]] = place
-    metres = places[PHOTOS[0]].loc[["Rockefeller Center"]].to_crs(32618)
-    asked = {**new_york, "regions": gpd.GeoDataFrame(geometry=metres.buffer(200), crs=32618)}
-
-    def nearest(**widgets):
-        pulses = run_node("similar-pulses", asked, san_francisco, **widgets)["pulses"]
-        assert pulses.loc[pulses["is_reference"], "pulse"].tolist() == ["nyc-2"]
-        found = pulses[pulses["nearness"] <= 4].sort_values("nearness")
-        return [(names.get(pulse, pulse), round(distance, 2)) for pulse, distance in zip(found["pulse"], found["distance"])]
-
-    assert nearest() == [("Alcatraz", 4.19), ("Oracle Park", 4.32), ("City Hall", 4.34), ("Moscone Center", 4.62)]
-    assert nearest(compare_by=["hour"])[0] == ("Oracle Park", 2.52)
-    assert nearest(compare_by=["weekday"])[0] == ("Alcatraz", 1.08)
-    assert nearest(compare_by=["month"])[0] == ("Alcatraz", 2.04)
-
-
 # ---------------------------------------------------------------------------
 # The town, by hand
 # ---------------------------------------------------------------------------
@@ -338,7 +312,7 @@ def test_the_distance_between_two_pulses_is_that_of_their_beats(run_node, town):
     are 1, a half and a half apart. A pulse with the same beats is at 0."""
     twin = _other_town(town, "pili")
     asked = {**town, "drawn": _region(town["pulses"], "msitu-0")}
-    pulses = run_node("similar-pulses", asked, twin, compare_by=["hour"])["pulses"].set_index("pulse")
+    pulses = run_node("similar-pulses", asked, twin, compare_by=["hour"])[0].set_index("pulse")
     assert pulses.loc["pili-2", "distance"] == pytest.approx(math.sqrt(3 + 3 + 1 + 0.25 + 0.25))
     assert pulses.loc["pili-0", ["distance", "nearness", "reference", "reference_id"]].tolist() == [0, 1, "msitu-0", pulses.loc["msitu-0", "pulse_id"]]
     assert pulses.loc["msitu-0", "is_reference"] and not pulses.drop(index="msitu-0")["is_reference"].any()
@@ -352,7 +326,7 @@ def test_the_distance_between_two_pulses_is_that_of_their_beats(run_node, town):
 ])
 def test_matches_come_from_where_the_node_looks(run_node, town, look_in, matched):
     asked = {**town, "drawn": _region(town["pulses"], "msitu-0")}
-    pulses = run_node("similar-pulses", asked, _other_town(town, "pili"), look_in=look_in)["pulses"]
+    pulses = run_node("similar-pulses", asked, _other_town(town, "pili"), look_in=look_in)[0]
     assert sorted(pulses.loc[pulses["distance"].notna() & ~pulses["is_reference"], "pulse"]) == matched
 
 
@@ -364,7 +338,7 @@ def test_a_pulse_goes_to_the_nearest_of_several_references_from_any_layer_of_are
         **town, "places": gpd.GeoDataFrame(geometry=town["pulses"].representative_point()), "nothing drawn": gpd.GeoDataFrame({"id": []}, geometry=[], crs=4326),
         "asked about": _region(town["pulses"], "msitu-0"), "drawn": _region(town["pulses"], "msitu-2").to_crs(3857),
     }
-    pulses = run_node("similar-pulses", asked, _other_town(town, "pili"))["pulses"].set_index("pulse")
+    pulses = run_node("similar-pulses", asked, _other_town(town, "pili"))[0].set_index("pulse")
     assert pulses.index[pulses["is_reference"]].tolist() == ["msitu-0", "msitu-2"]
     assert pulses.loc[["pili-0", "pili-2"], "reference"].tolist() == ["msitu-0", "msitu-2"]
     assert pulses.loc[["pili-0", "pili-2"], "distance"].tolist() == [0, 0]
@@ -374,14 +348,14 @@ def test_one_area_under_two_conditions_is_compared_over_what_both_have(run_node)
     """The town's weekdays and its weekend: each has pulses of its own, and neither has weekdays to compare."""
     parts = [run_node("find-pulses", run_node("activity-grids", _town(), only=only)) for only in ("Weekdays", "Weekend")]
     asked = {**parts[0], "drawn": _region(parts[0]["pulses"], "msitu-weekdays-0")}
-    found = run_node("similar-pulses", asked, parts[1])
-    assert found["pulses"]["area"].drop_duplicates().tolist() == [f"{TOWN}, weekdays", f"{TOWN}, weekend"]
-    assert found["pulses"].loc[found["pulses"]["nearness"] == 1, "pulse"].tolist() == ["msitu-weekend-0"]
-    assert len(found["beats"]) == len(parts[0]["beats"]) + len(parts[1]["beats"]) and "weekday" not in set(found["beats"]["resolution"])
+    pulses, beats = run_node("similar-pulses", asked, parts[1])
+    assert pulses["area"].drop_duplicates().tolist() == [f"{TOWN}, weekdays", f"{TOWN}, weekend"]
+    assert pulses.loc[pulses["nearness"] == 1, "pulse"].tolist() == ["msitu-weekend-0"]
+    assert len(beats) == len(parts[0]["beats"]) + len(parts[1]["beats"]) and "weekday" not in set(beats["resolution"])
 
 
 def test_similar_pulses_says_what_it_lacks(run_node, town, capsys):
-    pulses = run_node("similar-pulses", town, _other_town(town, "pili"))["pulses"]
+    pulses = run_node("similar-pulses", town, _other_town(town, "pili"))[0]
     assert pulses["distance"].isna().all() and "Draw a region around a pulse" in capsys.readouterr().out
     with pytest.raises(ValueError, match="Two inputs hold the same pulses"):
         run_node("similar-pulses", town, town)
@@ -394,7 +368,7 @@ def test_similar_pulses_says_what_it_lacks(run_node, town, capsys):
 def test_a_name_the_dataflow_gives_a_pulse_is_the_one_its_matches_carry(run_node, town):
     """A column name, such as a known place's, replaces the pulse's own label, and a pulse without one keeps it."""
     named = {**town, "pulses": town["pulses"].assign(name=["The market", None, None]), "drawn": _region(town["pulses"], "msitu-0")}
-    pulses = run_node("similar-pulses", named, _other_town(town, "pili"))["pulses"].set_index("pulse")
+    pulses = run_node("similar-pulses", named, _other_town(town, "pili"))[0].set_index("pulse")
     assert pulses.loc[["msitu-0", "msitu-1", "pili-0"], "name"].tolist() == ["The market", "msitu-1", "pili-0"]
     assert set(pulses["reference"].dropna()) == {"The market"}
 

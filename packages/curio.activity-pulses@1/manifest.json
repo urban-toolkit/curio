@@ -73,7 +73,7 @@
       "id": "find-pulses",
       "inputPorts": [{"cardinality": "1", "types": ["RASTER"]}],
       "label": "Find Pulses",
-      "outputPorts": [{"cardinality": "1", "types": ["JSON", "GEODATAFRAME", "DATAFRAME"]}],
+      "outputPorts": [{"cardinality": "1", "types": ["JSON"]}],
       "paletteOrder": 1,
       "source": "sources/find-pulses.py",
       "widgets": [
@@ -84,7 +84,7 @@
     {
       "behavior": "code",
       "category": "computation",
-      "description": "Which places keep the same rhythm as those in a drawn region. Its inputs, one circle each, are what Find Pulses gives for each area, or for each condition of one area, with any layers of areas beside it, such as the regions drawn in a Map Editor: its code lists them, input_0 and input_1, and a third one is added there. The pulses with a cell in a region are the references, and each other pulse goes to the reference whose beats are nearest to its own. Returns, each named by key: pulses, those of every input, with is_reference, reference and reference_id, the reference nearest to each, distance, how far apart their beats are, 0 for the same rhythm, and nearness, the place of each in its reference's order, from 1; and beats, the beats of them all. Its widgets are look_in, where matches come from (Other areas, The same area or All areas), and compare_by, the resolutions whose beats count (all, hour, weekday, month).",
+      "description": "Which places keep the same rhythm as those in a drawn region. Its inputs, one circle each, are what Find Pulses gives for each area, or for each condition of one area, with any layers of areas beside it, such as the regions drawn in a Map Editor: its code lists them, input_0 and input_1, and a third one is added there. The pulses with a cell in a region are the references, and each other pulse goes to the reference whose beats are nearest to its own. Returns two tables, (pulses, beats), the first of which a chart reads: pulses, those of every input, with is_reference, reference and reference_id, the reference nearest to each, distance, how far apart their beats are, 0 for the same rhythm, and nearness, the place of each in its reference's order, from 1; and beats, the beats of them all. Its widgets are look_in, where matches come from (Other areas, The same area or All areas), and compare_by, the resolutions whose beats count (all, hour, weekday, month).",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -92,9 +92,9 @@
       "hasWidgets": true,
       "iconRef": "fa-solid:code-compare",
       "id": "similar-pulses",
-      "inputPorts": [{"cardinality": "[1,n]", "types": ["JSON", "GEODATAFRAME", "DATAFRAME"]}],
+      "inputPorts": [{"cardinality": "[1,n]", "types": ["JSON"]}],
       "label": "Similar Pulses",
-      "outputPorts": [{"cardinality": "1", "types": ["JSON", "GEODATAFRAME", "DATAFRAME"]}],
+      "outputPorts": [{"cardinality": "[1,n]", "types": ["GEODATAFRAME", "DATAFRAME"]}],
       "paletteOrder": 2,
       "source": "sources/similar-pulses.py",
       "widgets": [

@@ -59,6 +59,8 @@ from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
+ACTIVITY_PULSES = "curio.activity-pulses@1"
+ACTIVITY_PULSES_SKILL = REPO_ROOT / "packages" / ACTIVITY_PULSES / "skills" / "activity-pulses"
 RASTERIZATION = "curio.rasterization@1"
 RASTERIZATION_DIR = REPO_ROOT / "packages" / RASTERIZATION
 RASTERIZATION_SKILL = RASTERIZATION_DIR / "skills" / "rasterization"
@@ -407,8 +409,8 @@ def test_every_skill_a_shipped_package_ships_serves_its_own_templates_by_names_t
     """Each skill a package Curio ships ships is read strictly, says when to
     use it, and names what it serves by names the code knows: templates of
     its own package, behaviors Curio's templates declare, and features
-    ``skill_runs`` reads. Rasterization's serves every Rasterization
-    template, the Vega-Lite package's every chart of its own, SAM 3's its
+    ``skill_runs`` reads. Activity Pulses' serves its three templates,
+    Rasterization's every Rasterization template, the Vega-Lite package's every chart of its own, SAM 3's its
     Track Objects and Segment Images, and Tile2Net's its Extract Sidewalks and
     Screen Tiles, and none a behavior, since their templates' behaviors are
     those of Curio's Python and Vega-Lite nodes; a package's skill holds no
@@ -438,10 +440,10 @@ def test_every_skill_a_shipped_package_ships_serves_its_own_templates_by_names_t
             assert "{{" not in skill.body, folder
             served[f"{root.name}/{folder.name}"] = named
     assert list(served) == [
-        f"{RASTERIZATION}/rasterization", f"{VEGA_LITE}/vega-lite-charts", f"{SAM3}/sam3-tracking",
-        f"{TILE2NET}/tile2net"], list(served)
-    for package, folder in ((RASTERIZATION, RASTERIZATION_SKILL), (VEGA_LITE, VEGA_LITE_SKILL), (SAM3, SAM3_SKILL),
-                            (TILE2NET, TILE2NET_SKILL)):
+        f"{ACTIVITY_PULSES}/activity-pulses", f"{RASTERIZATION}/rasterization", f"{VEGA_LITE}/vega-lite-charts",
+        f"{SAM3}/sam3-tracking", f"{TILE2NET}/tile2net"], list(served)
+    for package, folder in ((ACTIVITY_PULSES, ACTIVITY_PULSES_SKILL), (RASTERIZATION, RASTERIZATION_SKILL),
+                            (VEGA_LITE, VEGA_LITE_SKILL), (SAM3, SAM3_SKILL), (TILE2NET, TILE2NET_SKILL)):
         skill = skills.parse(folder)
         assert (skill.license, skill.metadata["author"]) == ("MIT", "curio")
         manifest = json.loads((folder.parents[1] / "manifest.json").read_text(encoding="utf-8"))

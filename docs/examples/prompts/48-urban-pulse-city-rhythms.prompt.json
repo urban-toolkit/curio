@@ -1,0 +1,445 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "48-urban-pulse-city-rhythms",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/48-urban-pulse-city-rhythms.json",
+    "sha256": "5379adf6d3216aed133aabcf940654100154915f97bad154b2e595ef62167a54",
+    "walkthrough": "docs/examples/48-urban-pulse-city-rhythms.md"
+  },
+  "prompt": "Which place in San Francisco keeps the rhythm of Rockefeller Center? Use the method of the paper Urban Pulse on the photos on Flickr of New York and of San Francisco, two datasets of the Data Catalog. Make each city a scenario of its own with the same steps, and let only the steps that load data know which city it is. In each, one step loads the photos with their local times and the area they cover, and another loads the known places from the same dataset, with a menu to ask about one of them, and hands on a region of 200 m around that one: New York asks about Rockefeller Center, and San Francisco about none. Count the photos around each cell of a grid for each hour, weekday and month, with cells of 50 m and a reach of 100 m, and find the places that stand out, at most ten each hour, weekday or month. Name each of them after the nearest known place within 250 m. Then put them in a Map Editor with the region, where I can draw more regions on a layer of their own. Draw an Autark map of each city on light street tiles: how much goes on at the hour I choose, as a share of the greatest, the regions, and on top the places that stand out, each cell as a disc of 100 m, in the color of its scenario. One menu for both cities sets the hour, the weekday or the month. Then find how far the rhythm of each place is from that of the places inside the regions of the other city, and show it in three Vega-Lite charts. The first has three panes that share a brush: each place by how strong it is over the hours, over the weekdays and over the months, beside how strong it is over all. The second sets the places of the other city by their distance, and names the nearest five. The third shows when each place is busy, a line over a row of circles that say whether it stands out then, for the kind of time I chose, which a short Python step takes: at first for the reference and its five nearest, and when I brush the first chart, or pick a place in the second or on a map, for those alone. What I pick in any of them lights up on both maps. Add a note that says how to read it all. Put the menus, the maps, the charts and the note on the dashboard.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.urban-pulse.new-york-photos",
+      "data.urban-pulse.san-francisco-photos"
+    ],
+    "packages": [
+      "curio.activity-pulses@1"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "analysis1",
+        "type": "curio.activity-pulses/activity-grids",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.activity-pulses/activity-grids",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.activity-pulses/find-pulses",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.activity-pulses/find-pulses",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.activity-pulses/similar-pulses",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader2",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader3",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader4",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform2",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint1",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis7",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis8",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis9",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis10",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis11",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "analysis1",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis9",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "analysis10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis11",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "loader2",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "loader3",
+        "to": "analysis9",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader4",
+        "to": "analysis10",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "transform1",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform2",
+        "to": "analysis5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "transform2",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "transform2",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis8",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis11",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis9",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "transform2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis11",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization5",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization4",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization4",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization4",
+        "to": "visualization5",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization5",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization5",
+        "to": "visualization2",
+        "kind": "interaction"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.urban-pulse.new-york-photos",
+        "data.urban-pulse.san-francisco-photos"
+      ],
+      "paths": [],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "analysis9",
+      "mustMention": [
+        "name"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis10",
+      "mustMention": [
+        "name"
+      ],
+      "outputKind": "json"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "reason": "The Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-27",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids. The photos' places and times are those that the paper's authors published.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.urban-pulse.new-york-photos",
+        "licence": "No license is stated"
+      },
+      {
+        "datasetId": "data.urban-pulse.san-francisco-photos",
+        "licence": "No license is stated"
+      }
+    ]
+  },
+  "notes": "Activity Pulses' three nodes, a package's, in two scenarios that differ in their loading steps alone: a Map Editor fed one dict, whose regions mark the references, one band of a raster on each map, a choice of the time that both read, and three charts linked to each other and to both maps."
+}

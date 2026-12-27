@@ -206,6 +206,15 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # Urban Pulse on two cities, a scenario each: its photos and its known
+    # places loaded, Activity Grids and Find Pulses, the pulses named, a Map
+    # Editor of the regions, one grid for the map, and the map. Similar Pulses
+    # reads both, and three charts are linked to each other and to the maps.
+    ("48-urban-pulse-city-rhythms.json", 23, 35,
+     {"curio.builtin/data-loading": 4, "curio.activity-pulses/activity-grids": 2,
+      "curio.activity-pulses/find-pulses": 2, "curio.activity-pulses/similar-pulses": 1,
+      "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
+      "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
 ]
 
 
@@ -246,19 +255,28 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # In each city the pulses and the places that name them, the activity and
+    # the time chosen, and the map of both; Similar Pulses, and the rows of the
+    # beats at the time chosen.
+    "48-urban-pulse-city-rhythms.json": 8,
 }
 
 
+#: The numbers below the highest that ports of papers under way hold
+#: (docs/PORTING.md). A port that lands takes its own off this list.
+HELD_FOR_PORTS = [43, 44, 45, 46, 47]
+
+
 def test_examples_present():
-    """Every NN-*.json under docs/examples/ is sequentially numbered with no gaps."""
+    """Every NN-*.json under docs/examples/ is sequentially numbered, with no gap but the numbers held for ports under way."""
     paths = _example_json_paths()
     basenames = [os.path.basename(p) for p in paths]
     assert len(paths) >= 9, (
         f"Expected at least 9 example JSONs, found {len(paths)}: {basenames}"
     )
     prefixes = sorted(int(b[:2]) for b in basenames)
-    assert prefixes == list(range(1, len(prefixes) + 1)), (
-        f"Example prefixes have gaps or duplicates: {prefixes}"
+    assert prefixes == [n for n in range(1, prefixes[-1] + 1) if n not in HELD_FOR_PORTS], (
+        f"Example prefixes have gaps or duplicates, or one of {HELD_FOR_PORTS} landed and is still held: {prefixes}"
     )
 
 

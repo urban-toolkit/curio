@@ -81,10 +81,9 @@ pulses, places = input_0["pulses"], input_1["places"]
 metres = places.estimate_utm_crs()
 near = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col="away")
 near = near.sort_values("away").drop_duplicates("pulse_id").drop_duplicates("name")
-names = near.set_index("pulse_id")["name"]
-pulses["name"] = pulses["pulse_id"].map(names).fillna(pulses["pulse"])
+names = pulses["pulse_id"].map(near.set_index("pulse_id")["name"]).fillna(pulses["pulse"])
 
-return {"pulses": pulses, "beats": input_0["beats"], "regions": input_1["regions"]}
+return {"pulses": pulses.assign(name=names), "beats": input_0["beats"], "regions": input_1["regions"]}
 """
 
 REGIONS_CODE = """\
@@ -120,7 +119,7 @@ return rasterio.open(path)
 ROWS_CODE = """\
 # A row for each pulse and each step of the kind of time chosen, hour, weekday
 # or month, with what the chart says of the pulse.
-pulses, beats, time = input_0["pulses"], input_0["beats"], input_1
+(pulses, beats), time = input_0, input_1
 kind = time.split()[0]
 about = pulses[["pulse_id", "name", "area", "number", "rank", "is_reference", "reference", "distance", "nearness"]]
 rows = beats[beats["resolution"] == kind].merge(about, on="pulse_id")
@@ -395,34 +394,34 @@ def city_nodes(city: str, top: int) -> list[tuple]:
 
 
 SHARED = [
-    ("guide", "curio.builtin/note", "Places with the same rhythm", "Say what the dataflow shows and how to use it.", GUIDE, -690, 0, 570, 480, {}),
-    ("time", PYTHON, "Time", "Choose the hour, the weekday or the month that the maps and the beats show.", TIME_CODE, 1380, 870, 570, 260,
+    ("pulse-guide", "curio.builtin/note", "Places with the same rhythm", "Say what the dataflow shows and how to use it.", GUIDE, -690, 0, 570, 480, {}),
+    ("chosen-time", PYTHON, "Time", "Choose the hour, the weekday or the month that the maps and the beats show.", TIME_CODE, 1380, 870, 570, 260,
      {"widgets": [{"name": "time", "type": "choice", "label": "Time", "default": "hour 14", "options": {"choices": TIMES, "display": "dropdown"}}]}),
-    ("similar", OF_PACKAGE + "similar-pulses", "Similar", "Find the pulses whose beats are nearest to those of the references.", SIMILAR, 4560, 870, 570, 330, SIMILAR_HELD),
+    ("similar-rhythms", OF_PACKAGE + "similar-pulses", "Similar", "Find the pulses whose beats are nearest to those of the references.", SIMILAR, 4560, 870, 570, 330, SIMILAR_HELD),
     ("beat-rows", PYTHON, "Beat rows", "Take the beats of every pulse at the steps of the chosen kind of time.", ROWS_CODE, 5250, 870, 570, 330, {}),
-    ("ranks", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 420, {}),
-    ("similarity", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 340, {}),
-    ("beats", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 760, {"widgets": BEATS_WIDGETS}),
+    ("rank-panes", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 420, {}),
+    ("distance-chart", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 340, {}),
+    ("beat-chart", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 760, {"widgets": BEATS_WIDGETS}),
 ]
 #: source, target, in the order of the target's inputs: the first is input_0.
 EDGES = [
     edge for city in CITIES for edge in (
         (f"{city}-photos", f"{city}-activity"), (f"{city}-activity", f"{city}-pulses"),
         (f"{city}-pulses", f"{city}-names"), (f"{city}-places", f"{city}-names"), (f"{city}-names", f"{city}-regions"),
-        (f"{city}-activity", f"{city}-now"), ("time", f"{city}-now"),
-        (f"{city}-regions", f"{city}-map"), (f"{city}-now", f"{city}-map"), (f"{city}-regions", "similar"),
+        (f"{city}-activity", f"{city}-now"), ("chosen-time", f"{city}-now"),
+        (f"{city}-regions", f"{city}-map"), (f"{city}-now", f"{city}-map"), (f"{city}-regions", "similar-rhythms"),
     )
-] + [("similar", "ranks"), ("similar", "similarity"), ("similar", "beat-rows"), ("time", "beat-rows"), ("beat-rows", "beats")]
+] + [("similar-rhythms", "rank-panes"), ("similar-rhythms", "distance-chart"), ("similar-rhythms", "beat-rows"), ("chosen-time", "beat-rows"), ("beat-rows", "beat-chart")]
 MAPS = [f"{city}-map" for city in CITIES]
 #: Each Map Editor with its map, and the views that show one selection.
 LINKED = [(f"{city}-regions", f"{city}-map") for city in CITIES] + [
-    (chart, other) for chart, others in (("ranks", ["beats", *MAPS]), ("similarity", ["beats", *MAPS]), ("beats", MAPS)) for other in others]
+    (chart, other) for chart, others in (("rank-panes", ["beat-chart", *MAPS]), ("distance-chart", ["beat-chart", *MAPS]), ("beat-chart", MAPS)) for other in others]
 #: The dashboard: x, y, width and height of each tile.
 TILES = {
-    "guide": (0, 0, 420, 250), "time": (430, 0, 200, 120), "similar": (640, 0, 220, 250),
+    "pulse-guide": (0, 0, 420, 250), "chosen-time": (430, 0, 200, 120), "similar-rhythms": (640, 0, 220, 250),
     "new-york-places": (430, 130, 200, 120), "san-francisco-places": (870, 0, 200, 120),
     "new-york-map": (0, 260, 530, 560), "san-francisco-map": (540, 260, 530, 560),
-    "ranks": (1080, 0, 740, 330), "similarity": (1080, 340, 740, 240), "beats": (1080, 590, 740, 720),
+    "rank-panes": (1080, 0, 740, 330), "distance-chart": (1080, 340, 740, 240), "beat-chart": (1080, 590, 740, 720),
 }
 
 
@@ -442,8 +441,8 @@ def build() -> dict:
               for source, target in LINKED]
     scenarios = [{
         "id": f"s-{city}", "name": held["name"], "color": held["color"], "description": f"The photos of {held['name']}, and the place asked about there.",
-        "nodes": [node[0] for node in city_nodes(city, 0)], "set": "set-cities", "context": ["time"],
-        "outcomes": ["similar", "ranks", "similarity", "beat-rows", "beats"],
+        "nodes": [node[0] for node in city_nodes(city, 0)], "set": "set-cities", "context": ["chosen-time"],
+        "outcomes": ["similar-rhythms", "rank-panes", "distance-chart", "beat-rows", "beat-chart"],
     } for city, held in CITIES.items()]
     return {"dataflow": {
         "categories": {"city": [held["name"] for held in CITIES.values()], "topic": ["Mobility and streets"], "complexity": ["Advanced"]},

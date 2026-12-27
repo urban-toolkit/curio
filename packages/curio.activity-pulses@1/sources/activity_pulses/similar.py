@@ -46,10 +46,10 @@ def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "
     *compare_by* names the resolutions whose beats count, and two pulses are
     compared over those that both have.
 
-    Returns ``pulses``, those of every area, with ``is_reference``, the
-    ``reference`` nearest to each, its ``distance`` and its place in that
-    reference's order (``nearness``, from 1), and ``beats``, the beats of them
-    all.
+    Returns two tables, ``(pulses, beats)``, so that a chart reads the first:
+    the pulses of every area, with ``is_reference``, the ``reference`` nearest
+    to each, its ``distance`` and its place in that reference's order
+    (``nearness``, from 1), and the beats of them all.
     """
     import numpy as np
     import pandas as pd
@@ -91,4 +91,4 @@ def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "
         print("No pulse lies in a region, so none is compared. Draw a region around a pulse, and commit it.")
     for match in every[every["nearness"] == 1].itertuples():
         print(f"{match.name} is most like {match.reference}, at a distance of {match.distance:.2f}.")
-    return {"pulses": every.drop(columns="of"), "beats": pd.concat([area["beats"] for area in areas], ignore_index=True)}
+    return every.drop(columns="of"), pd.concat([area["beats"] for area in areas], ignore_index=True)

@@ -37,7 +37,9 @@ views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with
 Media's Mosaic Map, the Autark map that draws its photos (2026-12-23).
 Example 41, the South Loop's sidewalks from an aerial photo, is placed by the
 same rules (2026-12-23), and so is example 42, a review of the West Loop's
-sidewalks (2026-12-23).
+sidewalks (2026-12-23). Example 48, Urban Pulse on the photos of two cities, is
+placed by the same rules (2026-12-27): its package, Activity Pulses, declares
+``Topology``.
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -118,6 +120,7 @@ def test_sources():
         "33-sideseeing-frames-segments-blocks",
         "41-tile2net-south-loop-sidewalks",
         "42-west-loop-sidewalk-review",
+        "48-urban-pulse-city-rhythms",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 35
     assert len(by_source[SOURCE_TEST]) == 31
