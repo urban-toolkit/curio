@@ -1997,6 +1997,11 @@ that table, unless it names a new one:
   has no rows.
 - A pass the GPU cannot run fails the node, and the node's error names the
   table the pass writes.
+- In a compute step without [writeBack](#writeback) or [after](#after), a pass
+  that reads tables in different coordinate systems fails the node, and the
+  node's error names each table with its system: bring them into one, in
+  metres, with `to_crs` in the Python node that makes a table, or with
+  [`workspaces`](#workspaces) in the Autark node that loads it.
 
 ### Render passes
 
