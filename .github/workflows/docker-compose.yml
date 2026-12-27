@@ -1758,7 +1758,7 @@ jobs:
   # the system account of the account its run is for.
   test-isolated:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-isolated'] }}
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 45 }}
     permissions:
@@ -1790,7 +1790,6 @@ jobs:
       # session's first check fails every test when the stack says otherwise
       # (utk_curio/backend/tests/test_frontend/stacks.py).
       CURIO_E2E_STACK: isolated
-      CURIO_E2E_TARGETS: tests/test_frontend/test_time_of_a_tools_call.py tests/test_frontend/test_agent_package_tools_e2e.py
     steps:
       - *reclaim
 
@@ -1938,7 +1937,7 @@ jobs:
   # HTTP API instead, which touches none of the hardened paths from the host.
   test-exec-user:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-exec-user'] }}
     timeout-minutes: 30
     permissions:
