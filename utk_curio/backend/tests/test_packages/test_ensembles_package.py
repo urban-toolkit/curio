@@ -441,11 +441,36 @@ def test_only_the_runs_in_the_table_count(ensembles, map_of, raster):
 
 def test_groups_keep_the_tables_order_and_a_run_with_no_group_counts_in_all_alone(ensembles, raster):
     rows = table().assign(ice=["thin", None, "thick"])[::-1]
-    made = ensembles.ensemble_over_time(raster(), rows, group_by="ice")
+    made = ensembles.ensemble_over_time(raster(), rows, group_by="ice", intervals=[5, 10])
     assert list(made["groups"]["group"].unique()) == ["thick", "thin", "All"]
+    # A chart is picked from by an id: each row has one of its own, made from what it is about.
+    for name, one in made.items():
+        assert len(one) and one["id"].is_unique and (one["id"] != "").all(), name
     assert list(made["runs"]["run"].unique()) == ["c", "b", "a"]
     assert pd.isna(at(made["runs"], run="b")["group"]) and at(made["runs"], run="b")["about"] == "soil: wet"
     assert [at(made["groups"], group=group)["runs"] for group in ("thin", "All")] == [1, 3]
+
+
+def test_a_setting_may_be_the_column_of_a_table_of_one_row(ensembles, map_of, raster):
+    """A node of settings hands on a table, since a chart reads it too."""
+    given = {"limit": 5, "group_by": "ice", "measure": "mean", "variable": "Rain", "unit": "mm", "lowest": 0}
+    settings = pd.DataFrame([given]).assign(intervals=[[5, 10]])
+    plain = ensembles.ensemble_over_time(raster(), table(), intervals=[5, 10], **given)
+    from_a_table = ensembles.ensemble_over_time(raster(), table(), **{name: settings[name] for name in settings})
+    for name, one in plain.items():
+        pd.testing.assert_frame_equal(from_a_table[name], one)
+    assert plain["groups"]["runs_reached"].notna().all()
+    row = pd.DataFrame([{"time": FIRST, "group_by": "ice", "group": "thin"}])
+    assert cells(map_of(raster(), table(), time=row["time"], group_by=row["group_by"], group=row["group"])) == cells(
+        map_of(raster(), table(), time=FIRST, group_by="ice", group="thin"))
+
+
+@pytest.mark.parametrize("name, wrong", [
+    ("limit", {"Rian": 10}), ("unit", {"Rian": "mm"}), ("lowest", {"Rian": 0}), ("intervals", {"Rian": [5]}),
+])
+def test_a_setting_by_variable_that_names_none_of_them_stops(ensembles, raster, name, wrong):
+    with pytest.raises(ValueError, match=f"{name} is given for Rian, and the runs hold Rain"):
+        ensembles.ensemble_over_time(raster(), table(), variable="Rain", **{name: wrong})
 
 
 def test_numbered_runs_are_the_same_by_number_and_by_text(ensembles, map_of, raster):

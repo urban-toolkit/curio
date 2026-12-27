@@ -99,6 +99,7 @@ Three numbers are easily mixed up. Say which one you give:
 - Ensemble Map's `share`: at one cell, the share of the group's **runs** that reach the limit;
 - Ensemble Over Time's `share`: the share of the **cells**, of one run or of all the runs of a group;
 - `runs_reached`: how many runs reach it in **at least one cell** of the area.
+- `id`: names the row and no other, in all three tables. Pick from a chart by it, in a selection tag or a linked view.
 
 Many runs can reach a limit somewhere while the map stays low everywhere: they agree that it happens, and not where.
 

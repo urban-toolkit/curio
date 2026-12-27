@@ -82,6 +82,12 @@ def _missing(value) -> bool:
     return bool(pd.api.types.is_scalar(value) and (pd.isna(value) or value == ""))
 
 
+def _cell(setting):
+    """A setting, or the one cell of a table's column that holds it, as a node of settings hands it on."""
+    alone = isinstance(setting, pd.Series) and len(setting) == 1 and not isinstance(setting.index[0], str)
+    return setting.iloc[0] if alone else setting
+
+
 def _text(value) -> str:
     """The name of a run or a group as text: ``7`` for 7, 7.0 and ``"7"``."""
     if isinstance(value, (float, np.floating)) and float(value).is_integer():
@@ -96,6 +102,7 @@ def _kind(value) -> str:
 
 
 def _number(value, name: str) -> float | None:
+    value = _cell(value)
     if _missing(value):
         return None
     try:
@@ -592,10 +599,16 @@ def _variables(runs: _Runs, how: _Measure, *, variable, variables, unit, limit, 
         raise EnsembleError(
             f"The table of the variables has no column variable, which names each one. Its columns: {_listed(table)}."
         )
+    variable, unit, limit, lowest, intervals = map(_cell, (variable, unit, limit, lowest, intervals))
+    names = {key: str(_said(variable, "") or "") if key is None else str(key) for key in runs.bands}
+    for what, setting in (("unit", unit), ("limit", limit), ("lowest", lowest), ("intervals", intervals)):
+        by_name = list(setting.keys()) if isinstance(setting, (dict, pd.Series)) else []
+        if by_name and not set(by_name) & set(names.values()):
+            held = _listed(name for name in names.values() if name) or "one with no name: name it in variable"
+            raise EnsembleError(f"{what} is given for {_listed(by_name)}, and the runs hold {held}.")
     found = {}
     for key, bands in runs.bands.items():
-        name = _said(variable, "") if key is None else key
-        name = "" if name is None else str(name)
+        name = names[key]
         rows = [] if table is None else table[table["variable"] == name].to_dict("records")
         if key is None and variables is not None and not rows:
             asked = f"The table of the variables has no row for {name}." if name else (
@@ -654,6 +667,7 @@ def ensemble_map(runs, table=None, area=None, condition=None, *, group_by=None, 
     """
     if output_file is None:
         raise EnsembleError("ensemble_map writes the raster it returns: give it output_file=curio_output_file.")
+    group_by, group, time, measure = map(_cell, (group_by, group, time, measure))
     given, how = _runs_of(runs, "The runs"), _measure(measure, quantile)
     counted = _group(_table_of(table, given), group_by, group)
     known = _variables(given, how, variable=variable, variables=variables, limit=limit, unit=unit)
@@ -748,8 +762,10 @@ def ensemble_over_time(runs, table=None, area=None, *, group_by=None, measure="m
     (the value less and plus twice the spread), ``runs`` and ``cells`` counted,
     and ``runs_reached``. ``intervals`` has a row for each group, time and
     interval, with the ``share`` of the group's cells in it. All three also have
-    ``variable``, ``measure`` and ``unit``.
+    ``variable``, ``measure`` and ``unit``, and an ``id`` that no other row of
+    the table has.
     """
+    group_by, measure = _cell(group_by), _cell(measure)
     given, how = _runs_of(runs, "The runs"), _measure(measure, quantile)
     rows = _table_of(table, given)
     groups = _groups(rows, group_by)
@@ -820,9 +836,9 @@ def _over_time(one: _Variable, rows: pd.DataFrame, groups: dict, cells: _Cells, 
     of_groups.sort(key=lambda row: group_at[row["group"]])
     of_intervals.sort(key=lambda row: group_at[row["group"]])
     return {
-        "runs": _framed(of_runs, "run group about time hour value spread cells reached", said),
-        "groups": _framed(of_groups, "group time hour value spread low high runs cells runs_reached", said),
-        "intervals": _framed(of_intervals, "group time hour interval from to share", said),
+        "runs": _framed(of_runs, "run group about time hour value spread cells reached", said, "run time"),
+        "groups": _framed(of_groups, "group time hour value spread low high runs cells runs_reached", said, "group time"),
+        "intervals": _framed(of_intervals, "group time hour interval from to share", said, "group time interval"),
     }
 
 
@@ -842,12 +858,15 @@ def _interval_of(values: np.ndarray, bands: list[_Band], ends: list[float]) -> n
     return out
 
 
-def _framed(rows: list[dict], columns: str, said: dict) -> pd.DataFrame:
+def _framed(rows: list[dict], columns: str, said: dict, named_by: str) -> pd.DataFrame:
     """The rows as a table, and what is *said* of all of them. Each column is of one kind, however many of its cells
-    are empty."""
+    are empty. A row's ``id`` is the variable and what its columns *named_by* hold, which no other row has."""
+    for row in rows:
+        names = [said["variable"], *map(row.get, named_by.split())]
+        row["id"] = ", ".join(str(name) for name in names if not _missing(name))
     kinds = {
         "time": "datetime64[us]", "reached": "boolean", "runs_reached": "Int64", "runs": "int64", "cells": "int64",
         **dict.fromkeys(("hour", "value", "spread", "low", "high", "from", "to", "share"), "float64"),
     }
-    frame = pd.DataFrame(rows, columns=columns.split())
+    frame = pd.DataFrame(rows, columns=["id", *columns.split()])
     return frame.astype({column: kind for column, kind in kinds.items() if column in frame}).assign(**said)

@@ -62,9 +62,11 @@ runs in the table count, so a table of some of the runs is a choice of them.
 ### The table of the variables
 
 A variable's name, unit, lowest value and intervals are settings of the nodes.
-They can also come with the data, as a table with the columns `variable`,
-`unit`, `lowest` and `intervals`, given to the call as `variables`, or held by a
-run's dict under `variables`. A setting wins over the table.
+Any setting can come from another node, as the column of a table of one row, such
+as `limit=input_1["limit"]`. These four can also come with the data, as a table
+with the columns `variable`, `unit`, `lowest` and `intervals`, given to the call
+as `variables`, or held by a run's dict under `variables`. A setting wins over the
+table.
 
 ### An example
 
@@ -137,6 +139,8 @@ It returns three tables:
 
 - All three also have `variable`, `measure` and `unit`, the same in every row of
   a variable, so that a chart can say what it shows.
+- All three have an `id`, such as `Rain, Kessler, 2011-01-12 01:00:00`, which no
+  other row has. A chart is picked from by it, for a selection tag or a linked view.
 - `time` is on the clock of the bands, without its distance from GMT, so a chart
   shows the same hour in a browser anywhere. `hour` counts from the first time.
 - `about` holds the run's row of the table of the runs in words.
