@@ -230,9 +230,10 @@ export function askedLine(turn: AgentSessionTurn): string | null {
 }
 
 /** How a failed tool call reads under its reply, without its tool's id, which
- * Show run details adds: what the call did, in plain words, then its reason. */
+ * Show run details adds: what the call did, in plain words, or a package's
+ * tool's own name, then its reason. */
 export function failedCallWords(call: AgentToolCall): string {
-  const what = CALL_WORDS[call.tool] ?? "A step";
+  const what = CALL_WORDS[call.tool] ?? call.label ?? "A step";
   const reason = (call.reason ?? "").trim();
   return /^refused\b/i.test(reason) ? `${what} was ${reason}` : `${what} failed: ${reason}`;
 }

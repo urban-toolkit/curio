@@ -2,6 +2,7 @@ import React, { useId } from "react";
 import type { PackagePayload, ResolveConflict } from "../../../services/packages";
 import { describePackagePermission } from "../../../utils/packagePermissions";
 import ModalShell from "../../ModalShell";
+import { ForAgentsInReview } from "./PackageForAgents";
 import styles from "./InstallPermissionsDialog.module.css";
 
 export interface InstallPermissionsDialogProps {
@@ -99,6 +100,8 @@ const InstallPermissionsReview: React.FC<
             </ul>
           </>
         )}
+
+        <ForAgentsInReview pkg={pkg} />
 
         {(packageDeps.length > 0 || pythonDeps.length > 0 || jsDeps.length > 0) && (
           <div className={styles.depsBox}>

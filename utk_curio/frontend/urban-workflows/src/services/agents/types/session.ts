@@ -27,6 +27,9 @@ export interface AgentToolCall {
   reason?: string;
   /** The egress policy refused it: its line stays under the reply (#447). */
   egress?: boolean;
+  /** A call of a package's tool that failed: the tool's name for people, by
+   *  which its line names it. */
+  label?: string;
   /** A call that failed: its whole result, and the params it gave as JSON,
    *  each bounded, for a look at the run later; the chat shows neither. */
   detail?: string;
