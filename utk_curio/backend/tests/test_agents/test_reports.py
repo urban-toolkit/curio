@@ -419,30 +419,33 @@ def _block(verdict: str) -> str:
     return f"```curio.v1\n{json.dumps({'report': {'verdict': verdict, 'findings': []}, 'suggestedPrompts': PROMPTS})}\n```"
 
 
-def _reads(text: str) -> dict:
-    """A reply that says *text* and reads the dataflow."""
-    return {"text": text, "toolCalls": [{"name": "dataflow.read", "arguments": {}}]}
+def _calls(text: str, tool: str = "dataflow.read") -> dict:
+    """A reply that says *text* and calls *tool*."""
+    return {"text": text, "toolCalls": [{"name": tool, "arguments": {}}]}
 
 
 def _card(content_parts: list) -> tuple:
-    """The verdict of each report among a turn's parts, and whether a
-    follow-up prompt is among them."""
+    """The verdict of each report among a turn's parts, and how many follow-up
+    prompts are among them."""
     return ([part.get("verdict") for part in content_parts if part["type"] == "report"],
-            any(part["type"] == "suggestedPrompts" for part in content_parts))
+            sum(part["type"] == "suggestedPrompts" for part in content_parts))
 
 
 @pytest.mark.parametrize("path", ["run", "run/stream"])
 @pytest.mark.parametrize("replies, words, card", [
+    pytest.param([f"It does not.\n\n{_block('Not right')}"], "It does not.", (["Not right"], 1), id="nothing"),
     pytest.param([f"It does not.\n\n{_block('Not right')}\n\nTo fix it, ask the Node Builder."],
-                 "It does not.\n\n\n\nTo fix it, ask the Node Builder.", (["Not right"], True), id="words"),
-    pytest.param([_reads(f"It does not.\n\n{_block('Not right')}\n\nI look once more."), "It is as I said."],
-                 "It does not.\n\n\n\nI look once more.\n\nIt is as I said.", (["Not right"], False), id="words-and-a-call"),
-    pytest.param([_reads(f"It does not.\n\n{_block('Not right')}"), "It is as I said."],
-                 "It does not.\n\nIt is as I said.", (["Not right"], False), id="a-call"),
-    pytest.param([_reads(f"It does.\n\n{_block('Right')}\n\nI look once more."),
+                 "It does not.\n\n\n\nTo fix it, ask the Node Builder.", (["Not right"], 1), id="words"),
+    pytest.param([_calls(f"It does not.\n\n{_block('Not right')}\n\nI look once more."), "It is as I said."],
+                 "It does not.\n\n\n\nI look once more.\n\nIt is as I said.", (["Not right"], 0), id="words-and-a-call"),
+    pytest.param([_calls(f"It does not.\n\n{_block('Not right')}"), "It is as I said."],
+                 "It does not.\n\nIt is as I said.", (["Not right"], 0), id="a-call"),
+    pytest.param([_calls(f"It does.\n\n{_block('Right')}\n\nI look once more."),
                   f"It does not: this replaces it.\n\n{_block('Not right')}\n\nAsk the Node Builder."],
                  "It does.\n\n\n\nI look once more.\n\nIt does not: this replaces it.\n\n\n\nAsk the Node Builder.",
-                 (["Not right"], True), id="another-report"),
+                 (["Not right"], 1), id="another-report"),
+    pytest.param([f"It does.\n\n{_block('Right')}\n\nNo:\n\n{_block('Not right')}\n\nAsk the Node Builder."],
+                 "It does.\n\n\n\nNo:\n\n\n\nAsk the Node Builder.", (["Not right"], 1), id="another-report-in-the-same-reply"),
 ])
 def test_a_report_is_its_turns_card_whatever_its_model_goes_on_with(
         client, headers, user_and_token, alice_project, path, replies, words, card):  # noqa: F811
@@ -462,6 +465,36 @@ def test_a_report_is_its_turns_card_whatever_its_model_goes_on_with(
     assert (turn["text"], _card(turn["content"])) == (words, card)
 
 
+@pytest.mark.parametrize("path", ["run", "run/stream"])
+@pytest.mark.parametrize("tool, answer", [
+    pytest.param("node.check", "It does not: 12 buildings have no height.", id="a-check"),
+    pytest.param("dataflow.try", "It does not: at 500 m none is left.", id="a-try"),
+    pytest.param("dashboard.try", "It does not: at 500 m the chart is empty.", id="a-dashboards-try"),
+    pytest.param("dataflow.read", f"It does not.\n\n{_block('Not right')[:-4]}}}\n```", id="a-report-that-does-not-read"),
+])
+def test_an_older_verdict_never_stands_over_what_came_after_it(
+        client, headers, user_and_token, alice_project, monkeypatch, path, tool, answer):  # noqa: F811
+    """The model writes that it is right as it goes on to check, and then
+    says that it is not, with no report, or with one of one bracket too many:
+    the first verdict would stand above the check that fails it."""
+    from utk_curio.backend.app.agents.application import tool_rounds
+
+    def ran(user_key, project_id, loop_ctx, req, tool_calls, minted, **_how):
+        tool_calls.append({"tool": req["tool"], "status": "ok", "durationMs": 0})
+        return "ok", "12 rows fail"
+
+    monkeypatch.setattr(tool_rounds, "_execute_tool_request", ran)
+    _write_reader(user_and_token[0])
+    att = scripted._attach(client, headers, alice_project, READER)
+    testing_provider.push_replies(_calls(f"It does so far.\n\n{_block('Right')}", tool), answer, attachment=att)
+
+    kind, ended, _streamed = scripted._ask(client, headers, alice_project, att, path)
+
+    assert kind == "done", ended
+    assert ended["reply"] == f"It does so far.\n\n{answer}"
+    assert _card(ended["content"]) == ([], 0)
+
+
 @pytest.mark.parametrize("path", cuts.PATHS)
 def test_a_turn_cut_after_its_report_keeps_it(client, user_and_token, tmp_curio, alice_project, monkeypatch, path):
     cuts._CutAtItsLimit(monkeypatch, ["It does not.\n\n", _block("Not right"), "\n\nTo fix it, ask the No"], thinking=False)
@@ -471,7 +504,7 @@ def test_a_turn_cut_after_its_report_keeps_it(client, user_and_token, tmp_curio,
     ended = cuts._ended(client, token, alice_project, att, path)
 
     assert ended["reply"].startswith("It does not.\n\n\n\nTo fix it, ask the No\n\n") and "curio.v1" not in ended["reply"]
-    assert ended["cutAtOutputLimit"] is True and _card(ended["content"]) == (["Not right"], True)
+    assert ended["cutAtOutputLimit"] is True and _card(ended["content"]) == (["Not right"], 1)
 
 
 def test_a_turn_ended_after_its_report_keeps_it(client, user_and_token, tmp_curio, alice_project, monkeypatch):
@@ -495,4 +528,4 @@ def test_a_turn_ended_after_its_report_keeps_it(client, user_and_token, tmp_curi
     ended = cuts._ended(client, token, alice_project, att, "run/stream")
 
     assert ended["reply"].startswith("It does not.\n\n\n\nTo fix it, \n\n") and "Node Builder" not in ended["reply"]
-    assert "curio.v1" not in ended["reply"] and _card(ended["content"]) == (["Not right"], True)
+    assert "curio.v1" not in ended["reply"] and _card(ended["content"]) == (["Not right"], 1)

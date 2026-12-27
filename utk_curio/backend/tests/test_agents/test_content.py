@@ -19,6 +19,8 @@ PROMPTS = {"suggestedPrompts": {"primary": "Do the thing", "alternatives": ["Or 
 CARDS = {"cards": [{"kind": "result", "title": "Created node"}]}
 REPORT = {"report": {"verdict": "Not right", "findings": [{"kind": "problem", "title": "Every building has one color."}]}}
 REQUEST = {"toolRequest": {"tool": "node.read", "params": {"nodeId": "map"}}}
+CANDIDATES = {"datasetCandidates": {"lanes": {"catalog": [
+    {"name": "Trees", "sourceType": "catalog", "datasetId": "data.test.trees"}]}}}
 
 
 class TestSplitTail:
@@ -167,8 +169,7 @@ class TestParseParts:
         {"delegateRequest": {"capability": "node.kind.author", "inputs": {"look": "post-it"}}},
         {"dataflowPlan": {"goal": "Map the trees", "nodes": [
             {"ref": "a", "title": "Trees", "nodeType": "curio.builtin/python-computation", "intent": "Load the trees"}]}},
-        {"datasetCandidates": {"lanes": {"catalog": [
-            {"name": "Trees", "sourceType": "catalog", "datasetId": "data.test.trees"}]}}},
+        CANDIDATES,
         {**PROMPTS, "futurePartType": {}},
     ], ids=["tool", "delegation", "plan", "candidates", "unknown-key"])
     def test_a_block_that_asks_for_something_is_never_mended(self, payload):
@@ -177,6 +178,15 @@ class TestParseParts:
 
         assert content.parse_parts(body)
         assert content.parse_parts(body[:-1]) is None
+
+    @pytest.mark.parametrize("held", [REPORT, CANDIDATES], ids=["a-report", "candidates"])
+    def test_a_block_that_misses_an_earlier_bracket_is_not_mended(self, held):
+        """One more at its end would put the second part inside the first,
+        where nothing reads it: the block stays as the model wrote it."""
+        body = json.dumps(PROMPTS)[:-2] + ", " + json.dumps(held)[1:]
+
+        assert list(json.loads(body + "}")) == ["suggestedPrompts"]
+        assert content.parse_parts(body) is None
 
 
 class TestToolRequestPart:
@@ -793,12 +803,22 @@ class TestReportBlocks:
             content.parse_parts(json.dumps(report)) for report in (first, REPORT)]
         assert content.without_reports(text) == f"A.\n\nB.\n{_tail(PROMPTS)}\nC."
 
+    @pytest.mark.parametrize("before, after", [("A.\n", "\nB."), ("A. ", ". B."), (_tail(PROMPTS), _tail(PROMPTS))],
+                             ids=["lines-of-their-own", "on-its-line", "blocks-around-it"])
+    def test_a_report_may_quote_a_fence_and_stand_beside_anything(self, before, after):
+        quoted = {"verdict": "Not right", "findings": [{"kind": "problem", "title": "It drops rows.", "evidence": "```df.dropna()```"}]}
+
+        [(_match, parts)] = content.report_blocks(f"{before}{_tail({'report': quoted})}{after}")
+
+        assert parts == [{"type": "report", **quoted}]
+
     @pytest.mark.parametrize("text", [
+        f" A.\n{_tail({**CANDIDATES, **REPORT})}\nB.\n",
         f" A.\n```curio.v1\n{json.dumps(REPORT)}\n{_tail(PROMPTS)}\nB.\n",
         f" Syntax:\n{_tail(PROMPTS)}\nUse it like so.\n",
         f" Syntax:\n{_tail(REQUEST)}\nUse it like so.\n",
         " It says `report`.\n",
-    ], ids=["a-report-whose-fence-the-next-blocks-ends", "prompts", "a-request", "no-block"])
+    ], ids=["a-report-beside-candidates", "a-report-whose-fence-the-next-blocks-ends", "prompts", "a-request", "no-block"])
     def test_words_with_no_whole_report_stay_byte_for_byte(self, text):
         assert content.report_blocks(text) == []
         assert content.without_reports(text) == text

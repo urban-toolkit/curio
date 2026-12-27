@@ -95,6 +95,8 @@ class _Sandbox:
         self.runs, self.reads, self.forgotten = [], [], []
         self.made = {}
         self.table = None
+        #: The type of what each node makes, as the sandbox names it.
+        self.kind = "dataframe"
         self.hold = set()
         self.gate = threading.Event()
 
@@ -107,7 +109,7 @@ class _Sandbox:
             self.runs.append((node, body))
             made = f"art-{node}-{len(self.runs)}"
             self.made[body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": self.kind}})
 
     def sessions(self, method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
@@ -265,6 +267,17 @@ def test_a_tile_shows_the_first_20_rows_it_draws_from(app, alices, sandbox, coun
 
     assert [row["zip"] for row in drawn["output"]["sampleRows"]] == sandbox.table["zip"][:shows]
     assert drawn["output"]["rowCount"] == count
+
+
+def test_a_try_reads_a_list_a_tile_draws_that_is_too_large_to_read_once(app, alices, sandbox):
+    """A read takes a list whole however many rows it asks for."""
+    sandbox.kind = "list"
+    sandbox.table = {"area": ["x" * 30_000] * 21}
+
+    [drawn] = _tiles(_tried(app, alices.key, alices.id, alices.alice, alices.token))["chart"]["drawsFrom"]
+
+    assert drawn["output"] == {"status": "too-large"}
+    assert [read["maxRows"] for read in sandbox.reads] == [20]
 
 
 def test_a_try_too_long_for_one_answer_shows_three_rows_of_what_each_tile_draws(app, alices, sandbox, monkeypatch):

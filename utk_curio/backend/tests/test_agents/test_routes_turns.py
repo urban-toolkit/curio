@@ -2082,6 +2082,22 @@ class TestStructuredContent:
         assert events[-1][1]["reply"] == full
         assert events[-1][1]["content"] == []
 
+    def test_stream_never_shows_a_report_that_has_words_after_it(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
+        """In the pieces a provider sends, the block's own among them."""
+        block = '```curio.v1\n{"report": {"verdict": "Not right", "findings": []}}\n```'
+        self._mock_stream(monkeypatch, ["It does not.\n\n", block[:30], block[30:], "\n\nTo fix it, ", "ask the Node Builder."])
+        _, token = user_and_token
+        att_id = self._attach_builtin(client, token, alice_project)
+        r = client.post(
+            f"/api/agents/projects/{alice_project}/attachments/{att_id}/run/stream",
+            json={"message": "q1"}, headers=_auth(token),
+        )
+        events = self._sse_events(r)
+        words = "It does not.\n\n\n\nTo fix it, ask the Node Builder."
+        assert "".join(p["text"] for kind, p in events if kind == "delta") == words
+        assert events[-1][1]["reply"] == words
+        assert [(part["type"], part["verdict"]) for part in events[-1][1]["content"]] == [("report", "Not right")]
+
     def test_stream_invalid_terminal_tail_is_flushed(self, client, user_and_token, tmp_curio, alice_project, monkeypatch):
         full = "Answer.\n```curio.v1\n{broken\n```"
         self._mock_stream(monkeypatch, ["Answer.\n", "```curio.v1\n{broken\n```"])

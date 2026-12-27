@@ -297,6 +297,12 @@ def sandbox(monkeypatch, tmp_path):
     return fake
 
 
+class _Saved(dict):
+    """The outputs a dataflow saved, by node, each labelled *kind*."""
+
+    kind = "dataframe"
+
+
 @pytest.fixture()
 def shown(monkeypatch):
     """The outputs alice's dataflow saved, by node: what a canvas shows of a
@@ -304,10 +310,10 @@ def shown(monkeypatch):
     from utk_curio.backend.app.projects import services, storage
     from utk_curio.backend.app.projects.schemas import OutputRef
 
-    saved: dict = {}
+    saved = _Saved()
     monkeypatch.setattr(services, "_saved_outputs", lambda ukey, project_id: (
         storage.read_spec(ukey, project_id),
-        [OutputRef(node_id=node_id, filename=name, data_type="dataframe") for node_id, name in saved.items()],
+        [OutputRef(node_id=node_id, filename=name, data_type=saved.kind) for node_id, name in saved.items()],
         [],
     ))
     return saved
@@ -793,6 +799,22 @@ def test_a_try_shows_three_rows_of_an_output_whose_first_20_are_too_large_to_rea
 
     assert [params["maxRows"] for params, _account in sandbox.reads] == [20, 3]
     assert (_sampled(load), load["output"]["rowCount"]) == (_zips(3)["zip"], 21)
+
+
+def test_a_try_shows_three_rows_of_a_large_table_saved_of_what_javascript_returned(
+        client, people, sandbox, shown, monkeypatch):
+    """The saved file is a table, and its label names what the node returned."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes + [{"id": "chart", "type": CHART, "content": "{}"}],
+                    edges + [_edge("grid", "chart")])
+    shown.update({"load": "saved-load", "grid": "saved-grid"})
+    shown.kind = "list"
+    _record_as_saved(people.alice_key, pid, {"grid": "saved-grid"})
+    monkeypatch.setattr(sandbox, "_table", lambda name: {**_zips(21), "area": ["x" * 30_000] * 21})
+
+    [chart] = _answer(_try(people, pid, {"nodeIds": ["chart"]}))["nodes"]
+
+    assert (_sampled(chart), chart["output"]["rowCount"]) == (_zips(3)["zip"], 21)
 
 
 def test_a_try_reads_a_list_too_large_to_read_once(client, people, sandbox, monkeypatch):

@@ -1368,19 +1368,23 @@ def _parse_delegate_request(raw: object) -> dict | None:
 
 #: The keys of a block that only shows something, and asks for nothing.
 _SHOWN_KEYS = frozenset({"suggestedPrompts", "cards", reports.TYPE})
+#: Every key of a block.
+_BLOCK_KEYS = _SHOWN_KEYS | {"dataflowPlan", "datasetCandidates", *REQUEST_KEYS}
 
 
 def _mended(body: str) -> dict | None:
     """What a *body* that is no JSON holds when it misses only its last
     bracket, as models leave it out of a block that ends in a list; None when
-    it is broken otherwise, or does more than show something
-    (:data:`_SHOWN_KEYS`): a request, a plan and candidates are asked for
-    again, with what is wrong with them."""
+    it is broken otherwise, when one part would hold another's key, since the
+    bracket it misses is then an earlier one, or when it does more than show
+    something (:data:`_SHOWN_KEYS`): a request, a plan and candidates are
+    asked for again, with what is wrong with them."""
     try:
         payload = json.loads(body + "}")
     except ValueError:
         return None
-    return payload if isinstance(payload, dict) and set(payload) <= _SHOWN_KEYS else None
+    named = {key for key in _BLOCK_KEYS if f'"{key}"' in body}
+    return payload if isinstance(payload, dict) and set(payload) == named and named <= _SHOWN_KEYS else None
 
 
 def parse_parts(body: str) -> list[dict] | None:
@@ -1733,14 +1737,21 @@ def _without_candidates_markup(visible: object) -> object:
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
+#: A block wherever it stands in a text, to the first fence that begins a line
+#: and carries no tag: one in a text it quotes closes none, nor does the next
+#: block's opening.
+_WHOLE_BLOCK_RE = re.compile(r"```curio\.v1[ \t]*\n(.*?)\n```(?!\w)", re.DOTALL)
+
+
 def report_blocks(text: str) -> list[tuple[re.Match, list[dict]]]:
     """Each block of *text* that holds a report, wherever it stands, and its
-    parts. One whose fence never closes, so that the next block's opening
-    ends it, is none."""
+    parts, unless it holds a plan or candidates too, which are not shown
+    alone: such a block counts only where any other does."""
     found = []
-    for match in _ANY_BLOCK_RE.finditer(text):
+    for match in _WHOLE_BLOCK_RE.finditer(text):
         parts = parse_parts(match.group(1)) or []
-        if any(part["type"] == reports.TYPE for part in parts) and not text[match.end():match.end() + 1].strip():
+        types = {part["type"] for part in parts}
+        if reports.TYPE in types and types <= {"suggestedPrompts", "card", reports.TYPE}:
             found.append((match, parts))
     return found
 

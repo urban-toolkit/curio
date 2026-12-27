@@ -155,6 +155,11 @@ CONTINUE = "continue"
 BREAK = "break"
 
 
+#: The tools whose results a report's verdict rests on
+#: (:meth:`AttachmentTurn._keep_report`).
+_JUDGED_BY = ("node.check", "dataflow.try", "dashboard.try")
+
+
 def _before_an_open_block(text: str) -> str:
     """*text* without a ```curio.v1 block it begins and never closes, which a
     reply its server cut can end inside: such a block is half written, a
@@ -361,8 +366,10 @@ class AttachmentTurn:
         self.ran_calls: list = []
         self.final_parts: list = []
         # The parts of the last block that holds a report, of any round's
-        # reply, for the turn's card (_keep_report).
+        # reply, for the turn's card, and how many checks and tries the turn
+        # had run when it was written (_keep_report).
         self.reported: list = []
+        self.judged_before_report = 0
         self.conversation = _RunConversation(messages, self.loop_ctx)
         # The tools the turn's latest call offered (_RunConversation.offer).
         self.offered: dict = {}
@@ -558,11 +565,24 @@ class AttachmentTurn:
     def _keep_report(self, reply: str) -> None:
         """Keep the last report of a round's *reply* for the turn's card,
         whatever the round went on with: more words, a call, Stop, or its
-        server's cut. An earlier round's stays until a later one replaces it,
-        without the follow-up prompts beside it, which the rounds since may
-        have answered."""
+        server's cut. An earlier round's stands without the follow-up prompts
+        beside it, which the rounds since may have answered, and only until a
+        later one is written, one that does not read among them, or until
+        something is checked or tried, of which its verdict knows nothing
+        (:meth:`settle_ok`)."""
         blocks = content.report_blocks(reply)
-        self.reported = blocks[-1][1] if blocks else [one for one in self.reported if one["type"] == reports.TYPE]
+        if blocks:
+            match, self.reported = blocks[-1]
+            self.judged_before_report = self._judged()
+            reply = reply[match.end():]
+        else:
+            self.reported = [one for one in self.reported if one["type"] == reports.TYPE]
+        if f'"{reports.TYPE}"' in reply:
+            self.reported = []
+
+    def _judged(self) -> int:
+        """How many of the turn's checks and tries ran so far."""
+        return sum(call.get("tool") in _JUDGED_BY and call.get("status") == "ok" for call in self.tool_calls)
 
     def _unchanged(self, changed: bool) -> bool:
         """Count the round just added: one that changed nothing adds to the
@@ -1472,7 +1492,8 @@ class AttachmentTurn:
         # which is the turn's card wherever the model wrote it.
         reply_text = content.without_reports(content.without_copies_of("\n\n".join(self.folded), self.ran_calls))
         ended_with = {part.get("type") for part in self.final_parts}
-        final_parts = [*(part for part in self.reported if part["type"] not in ended_with), *self.final_parts]
+        kept = self.reported if self._judged() == self.judged_before_report else []
+        final_parts = [*(part for part in kept if part["type"] not in ended_with), *self.final_parts]
         # proposals ride the turn (dev/41); a report holds what the turn checked and tried
         run_parts = self.minted + agents_reports.completed(final_parts, self.minted, self.loop_ctx)
         # A call the model wrote as text in Curio's own fence that the turn
