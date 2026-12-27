@@ -416,16 +416,51 @@ class PackageTool(ToolContract):
         shared = self.package.texts.get(SHARED_PARAMETERS)
         page = {**(shared.parameters if shared is not None else {}), **self.text.parameters}
         say = _Say(self.id, page, tool_text(PACKAGE_TOOL).parameters, tool_text(SHARED_PARAMETERS).parameters)
-        added = {name: self._added(name, say(name)) for name in self.tool.added}
+        added = {name: {**schema, "description": say(name)} for name, schema in self.tool.offered_curios.items()}
         where = {name: added.pop(name) for name in ("nodeId", "view", "layer", "key") if name in added}
         own = {name: tool_pages.described(schema, name, page) for name, schema in self.tool.offered.items()}
         return _object({**where, **own, **added}, *self.tool.required)
 
-    def _added(self, name: str, description: str) -> dict:
-        """The schema of the parameter *name*, which Curio adds."""
-        if name == "kind":
-            return {"type": "string", "enum": list(self.tool.rows.kinds), "description": description}
-        return {**_text(description), "type": {"from": "integer", "save": "boolean"}.get(name, "string")}
+
+#: The text of :data:`PACKAGE_TOOL`'s section that says what the ``problems``
+#: of ``view.select`` take of a package's tool (:class:`_SelectsRows`).
+ROWS_OF_A_TOOL = "problems.tool"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SelectsRows(ToolContract):
+    """``view.select`` in a run that holds packages' tools that list rows of
+    the lines a map draws, *listing*. Its ``problems`` take the ``tool`` whose
+    rows they are, that tool's kinds beside the check's, and its own
+    parameters. A run on the fenced protocol is told so after what the tool
+    does, and a native one by its parameters."""
+
+    listing: tuple = field(compare=False)
+
+    @property
+    def description(self) -> str:
+        return f"{super().description} {tool_text(PACKAGE_TOOL).parameters[ROWS_OF_A_TOOL]}"
+
+    @property
+    def parameters(self) -> dict:
+        found = super().parameters
+        inside = found["properties"]["problems"]["properties"]
+        inside["tool"] = {"type": "string", "enum": [contract.id for contract in self.listing],
+                          "description": tool_text(PACKAGE_TOOL).parameters[ROWS_OF_A_TOOL]}
+        kinds = inside["kinds"]["items"]["enum"]
+        for contract in self.listing:
+            kinds += [kind for kind in contract.tool.rows.kinds if kind not in kinds]
+            its = contract.parameters["properties"]
+            for name in contract.tool.parameters:
+                inside.setdefault(name, its[name])
+        return found
+
+
+def selecting_the_rows_of(select: ToolContract, listing: Iterable[PackageTool]) -> ToolContract:
+    """*select*, the contract of ``view.select``, for a run that holds the
+    tools *listing* (:class:`_SelectsRows`)."""
+    return _SelectsRows(id=select.id, contract_version=select.contract_version, effect=select.effect,
+                        parameter_schema=select.parameter_schema, label=select.label, listing=tuple(listing))
 
 
 # The server-owned allowlist (DEC-017). Each contract has a named consumer in

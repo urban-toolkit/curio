@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 
 #: The key of a run's loop context that holds its map.
 CONTRACTS = "contracts"
+#: Curio's tool that selects the rows other tools list.
+SELECT = "view.select"
 
 
 def _contracts(packages: Iterable[packages_services.PackageTools]) -> dict[str, tools.PackageTool]:
@@ -99,7 +101,17 @@ def for_chat(user_key: str, project_id: str, manifest, spec, *, asker=None) -> t
     effects = ("read", "mutate") if changes_dataflows(manifest, own) else ("read",)
     granted += [tool_id for effect in effects for tool_id, contract in used.items()
                 if contract.effect == effect and tool_id not in granted]
-    return {**used, **own}, granted
+    held = {**used, **own}
+    listing = [held[tool_id] for tool_id in granted if lists_rows_of_lines(held[tool_id])]
+    if listing:
+        held[SELECT] = tools.selecting_the_rows_of(held[SELECT], listing)
+    return held, granted
+
+
+def lists_rows_of_lines(contract: tools.ToolContract) -> bool:
+    """Whether *contract* is that of a package's tool that lists rows of the
+    lines a map draws, which ``view.select`` selects (``problems.tool``)."""
+    return isinstance(contract, tools.PackageTool) and contract.tool.takes == "lines" and contract.tool.rows is not None
 
 
 # --- A run's map, where its calls are read and run ----------------------------------

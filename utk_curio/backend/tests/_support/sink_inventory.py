@@ -92,6 +92,8 @@ REASONS = {
         "values used only to take saved keys out of the column names node.output.picture's answer names",
     ('agents/application/output_rows.py', 'read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
         "values used only to take saved keys out of the rows node.output.read answers",
+    ('agents/application/package_calls.py', '_on_an_output', 'askers.saved_key_values(askers.keys_account(call.user_key, who["asker"]))'):
+        "values used only to take saved keys out of the answers and refusals of a package's tool",
     ('agents/application/skill_lifecycle.py', '_zip_members', 'safe_archive.copy_member(archive, info, dest, budget)'):
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
     ('agents/application/skill_lifecycle.py', '_staged', 'target.write_bytes(data)'):

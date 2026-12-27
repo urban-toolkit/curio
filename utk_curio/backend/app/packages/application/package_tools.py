@@ -34,6 +34,7 @@ from utk_curio.backend.app.packages.infrastructure.locks import package_seed_loc
 from utk_curio.backend.app.packages.infrastructure.pip_runner import _canonical_dist_name
 from utk_curio.backend.app.packages.repositories import shipped_packages
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+from utk_curio.backend.app.packages.repositories.python_modules import SOURCES_DIR, module_names
 from utk_curio.backend.app.packages.repositories.store import package_dir
 from utk_curio.backend.app.packages.repositories.tools import TOOLS_FILE, page_texts
 
@@ -100,6 +101,22 @@ def shipped_tools(package_id: str) -> PackageTools | None:
                     "which not every account has", package_id, ", ".join(needs))
         return None
     return found
+
+
+def tool_modules(package: PackageTools, project_id: str | None = None) -> dict | list | None:
+    """What a call of a tool of *package* imports, as the sandbox takes it: its
+    own modules, and for a copy in an account's store those of the packages it
+    depends on, as a run of its nodes on the dataflow *project_id* gets them
+    (``python_modules.modules_for_node``). None when its folder ships none."""
+    if package.store_key is None:
+        names = module_names(package.root, package.manifest)
+        return {"root": str(package.root / SOURCES_DIR), "names": sorted(names)} if names else None
+    majors = packages_store_reads._installed_majors_by_pkg(package.store_key)
+    pins = packages_python_modules._dataflow_pins(package.store_key, project_id, majors)
+    with package_seed_lock(package.store_key, shared=True):
+        sources = packages_python_modules._module_sources(
+            package.store_key, package.manifest.dir_name, package.manifest, majors, pins)
+    return sources or None
 
 
 def _read(root: Path, store_key: str | None) -> PackageTools | None:

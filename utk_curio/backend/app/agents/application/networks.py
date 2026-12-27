@@ -303,7 +303,7 @@ def one_tables(workflow, node_id: str, ref) -> list:
     return [len(held) == 1 and held[0] in ONE_FRAME_TYPES for held in kinds.values()]
 
 
-def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
+def reads_of(who: dict, held: node_outputs.Held) -> tuple:
     """The reads of *held*, with those of the outputs its one stored output
     names when that is a list of them, which the sandbox reads for it
     (``node_exec.wrapped_input_names``)."""
@@ -321,14 +321,11 @@ def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
     )
 
 
-def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
-    """What the sandbox answers *asked*, one ``check``, one ``problems``, one
-    ``fix`` or one ``match``, of the layers *tables* names that *feed* brings
-    the map *drawn*, or of every one it brings with None, read from *held*
-    (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
-    it refuses."""
-    from utk_curio.backend.app.projects import output_reads
-
+def layers_of(workflow, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held) -> dict:
+    """What says which layers the map *drawn* draws of *held*, the stored
+    input of *feed*, for the sandbox to read them as a tab does
+    (``sandbox/util/map_layers.MapLayers``): those *tables* names, or every one
+    *feed* brings with None."""
     ones = one_tables(workflow, feed.node_id, held.ref)
     editor = None
     if feed.reading is not None:
@@ -343,14 +340,25 @@ def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_out
                 "selects": table.fields[0] if table.fields else None, "names": sorted(table.names)}
         return {key: value for key, value in told.items() if value is not None}
 
-    reads = _reads_of(who, held)
+    return {"oneTable": ones, "editor": editor, "place": feed.place or 0, "several": drawn.inputs > 1,
+            "layers": None if tables is None else [layer(table) for table in tables]}
+
+
+def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
+    """What the sandbox answers *asked*, one ``check``, one ``problems``, one
+    ``fix`` or one ``match``, of the layers *tables* names that *feed* brings
+    the map *drawn*, or of every one it brings with None, read from *held*
+    (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
+    it refuses."""
+    from utk_curio.backend.app.projects import output_reads
+
+    reads = reads_of(who, held)
     # One read of them all: an editor's account, when a run of one made any
     # of them, never the owner's.
     whose = next((read for read in reads if read.owners), reads[0])
     return output_reads.map_network(
         held.ref, workflow.input_slots(feed.node_id), reads,
-        {"oneTable": ones, "editor": editor, "place": feed.place or 0, "several": drawn.inputs > 1,
-         "layers": None if tables is None else [layer(table) for table in tables], **asked},
+        {**layers_of(workflow, drawn, feed, tables, held), **asked},
         account=output_reads.reader_account(who["asker"], held.dataflow, whose),
     )
 
@@ -588,9 +596,11 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
 
 
 def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Named, asked: dict,
-         words: Optional[Callable[[Feed, str, dict], Optional[str]]] = None) -> Found:
+         words: Optional[Callable[[Feed, str, dict], Optional[str]]] = None, asks: Optional[Callable] = None) -> Found:
     """The network *named* names, with what the sandbox answers *asked* of it,
-    one ``check``, one ``problems`` or one ``fix`` (:func:`ask`), on *spec*, the
+    one ``check``, one ``problems`` or one ``fix`` (:func:`ask`), or whatever
+    *asks* answers in its place, handed the same (a package's tool,
+    ``package_calls``), on *spec*, the
     dataflow it was named in. Each tool finds it here, the feeds read in one
     order, so a fix mends the network the check read, and a selection is of its
     lines. Raises :class:`Refused` when it cannot be read, or the sandbox
@@ -622,7 +632,7 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
                 raise (named.misnamed
                        or in_its_own_words(feed, "private" if results.private is not None else None, {})
                        or _unread(who, results, given, editor or named.name, above))
-            answer = ask(named.workflow, who, named.drawn, feed, named.drawn.tables, results.held, asked)
+            answer = (asks or ask)(named.workflow, who, named.drawn, feed, named.drawn.tables, results.held, asked)
         except NotFoundError:
             raise Refused(agent_text.message("mint.no-saved-spec")) from None
         except output_reads.MatchRefused as refused:

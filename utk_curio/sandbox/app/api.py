@@ -1873,8 +1873,8 @@ def call_a_tool():
     ``session_id`` and ``saved_paths``, a saved file read as the kind its
     first bytes say). ``package_modules``, ``user_key``, ``library_keys`` and
     ``visitor`` are ``/exec``'s too: the package's code runs as a node's code
-    of that account does. ``files_of`` names the accounts whose runs made what
-    the call reads, whose files it opens.
+    of that account does. ``files_of`` names the other accounts whose files it
+    opens, those whose runs derived files that the rows it reads name.
 
     The reply is ``/exec``'s, kept busy while the call waits for its place,
     then ``{"answer", "read"}``, or ``{"refused": {"status", "code",

@@ -27,6 +27,8 @@ counted.
 ``problems`` selects the lines in the problems of a network, by their kinds, as
 ``network.check`` finds them (:func:`_mint_problems`): the lines are found again
 on the data the check reads, so a selection of thousands is one short call.
+With ``tool`` inside it, they are the lines in the rows a package's tool lists
+(:func:`_mint_rows_of_a_tool`).
 
 A layer of a map that a Map Editor feeds is read as the map draws it before
 any run, from the Map Editor's stored input with the edits its code holds
@@ -51,6 +53,8 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import networks
 from utk_curio.backend.app.agents.application import node_outputs
+from utk_curio.backend.app.agents.application import package_calls
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools as agents_tools
@@ -102,10 +106,13 @@ class _Refused(Exception):
 @dataclass(frozen=True)
 class _Way:
     """What the call asks: ``values``, ``where``, ``top``, ``problems`` or
-    ``clear``, with what it gives."""
+    ``clear``, with what it gives; for the ``problems`` of a package's *tool*,
+    its contract, with what its own call would ask (``asked``) and the
+    ``kinds`` of row, every one when empty."""
 
     mode: str
     given: object = None
+    tool: Optional[agents_tools.PackageTool] = None
 
 
 @dataclass(frozen=True)
@@ -172,8 +179,9 @@ def _once(values: list) -> list:
     return kept
 
 
-def _way(params: dict) -> _Way:
-    """What the call asks, its parameters checked."""
+def _way(params: dict, loop_ctx: dict) -> _Way:
+    """What the call asks in the run *loop_ctx* is of, its parameters
+    checked."""
     unknown = sorted(str(key) for key in set(params) - set(PARAMS))
     if unknown and "problems" in params and set(unknown) <= _OF_PROBLEMS:
         raise _not_problems()
@@ -194,7 +202,13 @@ def _way(params: dict) -> _Way:
         return _values(params["values"])
     if given == ["where"]:
         return _where(params["where"])
-    return _top(params["top"]) if given == ["top"] else _problems(params["problems"])
+    if given == ["top"]:
+        return _top(params["top"])
+    problems = params["problems"]
+    if isinstance(problems, dict) and problems.get("tool") not in (None, networks.TOOL):
+        return _rows_of_a_tool(problems, loop_ctx)
+    return _problems({key: value for key, value in problems.items() if key != "tool"}
+                     if isinstance(problems, dict) else problems)
 
 
 def _values(raw) -> _Way:
@@ -244,6 +258,28 @@ def _problems(raw) -> _Way:
     if asked is None:
         raise _not_problems()
     return _Way("problems", {**asked, **({} if kinds is None else {"kinds": kinds})})
+
+
+def _rows_of_a_tool(raw: dict, loop_ctx: dict) -> _Way:
+    """The rows of a package's tool the ``problems`` *raw* name: a tool that
+    the run holds and that lists rows of the lines a map draws, ``kinds`` of
+    its rows, the ``key`` that names each line and the tool's own parameters,
+    checked as a call of it is."""
+    held = {tool_id: contract for tool_id, contract in agents_run_tools.of_run(loop_ctx).items()
+            if tool_id in loop_ctx["granted"] and agents_run_tools.lists_rows_of_lines(contract)}
+    contract = held.get(raw["tool"]) if isinstance(raw["tool"], str) else None
+    if contract is None and held:
+        raise _Refused(agent_text.message("view-select.which-tool", tools=", ".join(held)), params=True)
+    if contract is None:
+        raise _Refused(agent_text.message("view-select.no-such-tool"), params=True)
+    kinds, its_own = raw.get("kinds"), contract.tool.rows.kinds
+    if kinds is not None and not (isinstance(kinds, list) and kinds and all(kind in its_own for kind in kinds)):
+        raise _Refused(agent_text.message("view-select.kinds-of-a-tool", tool=contract.id,
+                                          kinds=", ".join(its_own) or contract.tool.rows.name), params=True)
+    with package_calls.in_its_words(contract):
+        asked = package_calls.asked_of(
+            contract, {key: value for key, value in raw.items() if key not in ("tool", "kinds")}, ("key",))
+    return _Way("problems", {"asked": asked, "kinds": list(dict.fromkeys(kinds or ()))}, contract)
 
 
 def _not_problems() -> _Refused:
@@ -676,7 +712,7 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
 
     params = req.get("params") or {}
-    way = _way(params)
+    way = _way(params, loop_ctx)
     node_id = agents_tools._resolve_node_id(loop_ctx.get("target"), params)
     if not node_id:
         raise _Refused(agent_text.message("tools.no-node-id"), params=True)
@@ -689,6 +725,9 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     name = labels.node_label(node, templates=template_labels(user_key, project_id))
     if way.mode == "clear":
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
+    if way.tool is not None:
+        with package_calls.in_its_words(way.tool):
+            return _mint_rows_of_a_tool(user_key, project_id, loop_ctx, spec, params, way)
     if way.mode == "problems":
         return _mint_problems(user_key, project_id, loop_ctx, spec, params, way)
     workflow = parse_workflow_dict(spec)
@@ -734,27 +773,15 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
     asked = way.given if params.get("layer") is None else {**way.given, "layer": params["layer"]}
     found = networks.find(user_key, project_id, loop_ctx, spec, named, {"problems": asked}, of_the_field)
     answer = redaction.redact_tree(found.answer, found.keys)
-    table = named.drawn.table_of(answer["layer"], answer.get("workspace"))
-    if table is None or not table.fields:
-        raise _Refused(agent_text.message("view-select.no-select-fields", view=name))
-    views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node_id))
-    if len(views) > 1 and not table.view:
-        raise _Refused(agent_text.message("view-select.map-has-no-id", node=name))
-    key, view_name = _one_view(views, table.view, name)[:2]
-    view = _View(key, view_name, table.fields[0], networks.part_of(table.name), answer["layer"], table=table)
+    view, source = _in_its_map(workflow, named, found, answer)
     kinds = [kind for kind in domain_networks.KINDS if kind in way.given.get("kinds", domain_networks.KINDS)]
     if not answer["picked"]:
-        raise _Refused(agent_text.message("view-select.no-problems", view=view_name, tolerance=answer["tolerance"],
+        raise _Refused(agent_text.message("view-select.no-problems", view=view.name, tolerance=answer["tolerance"],
                                           kinds=", ".join(map(domain_networks.name, kinds))))
-
-    def match(held, ask):
-        return networks.ask(workflow, found.who, named.drawn, found.feed, [table], held, {"match": ask})
-
-    source = _Source(found.results.kind, found.results, match)
     words = _source_words(source)
     values = [value for value in answer["values"] if shared_selections.is_value(value)]
     if not values:
-        raise _Refused(agent_text.message("view-select.none-match", source=words, view=view_name))
+        raise _Refused(agent_text.message("view-select.none-match", source=words, view=view.name))
     counts = domain_networks.by_kind({kind: answer["counts"][kind] for kind in kinds})
     lines = [agent_text.message("view-select.picked-problems", count=f"{answer['picked']:,}", counts=counts,
                                 tolerance=answer["tolerance"], source=words, field=view.field, values=_named(values))]
@@ -762,6 +789,65 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
         lines.append(agent_text.message("view-select.problems-values", count=f"{len(values):,}", field=view.field))
     return _mint_rows(user_key, project_id, loop_ctx, spec, node_id, view, source, values,
                       _shown_of(view, source, values), found.who, lines)
+
+
+def _in_its_map(workflow, named: networks.Named, found: networks.Found, read: dict) -> tuple:
+    """``(view, source)``: the view of the map *named* names that draws the
+    lines *found* read, by the layer and the workspace *read* gives, and what a
+    selection in it reads of the same stored outputs. Refused for a map that
+    selects those lines by no field, and for one of several without an id."""
+    node_id = named.drawn.node_id
+    name = named.name_of(node_id)
+    table = named.drawn.table_of(read["layer"], read.get("workspace"))
+    if table is None or not table.fields:
+        raise _Refused(agent_text.message("view-select.no-select-fields", view=name))
+    views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node_id))
+    if len(views) > 1 and not table.view:
+        raise _Refused(agent_text.message("view-select.map-has-no-id", node=name))
+    key, view_name = _one_view(views, table.view, name)[:2]
+
+    def match(held, ask):
+        return networks.ask(workflow, found.who, named.drawn, found.feed, [table], held, {"match": ask})
+
+    return (_View(key, view_name, table.fields[0], networks.part_of(table.name), read["layer"], table=table),
+            _Source(found.results.kind, found.results, match))
+
+
+def _mint_rows_of_a_tool(user_key: str, project_id: str, loop_ctx: dict, spec: dict, params: dict, way: _Way):
+    """The lines in the rows a package's tool lists of the lines the call
+    names, of the kinds it asks for, in the map that draws them. The tool finds
+    them again (``package_calls.find_lines``) and gives their places in the
+    layer, by which the values the map selects them by are read
+    (``matches.matched``)."""
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.common import redaction
+
+    contract, asked, kinds = way.tool, way.given["asked"], way.given["kinds"]
+    named = networks.named_by(user_key, project_id, loop_ctx, spec, params)
+    node_id = named.drawn.node_id
+    if node_id is None:
+        raise _Refused(agent_text.message("network.no-map", editor=named.name))
+    found = package_calls.find_lines(user_key, project_id, loop_ctx, contract, spec, named, asked,
+                                     package_calls.function_of(contract, asked, picks=kinds))
+    told = redaction.redact_tree(found.answer, found.keys)
+    package_calls.raise_its_refusal(told["answer"])
+    view, source = _in_its_map(parse_workflow_dict(spec), named, found, told["read"])
+    of_kinds = ", ".join(kinds or contract.tool.rows.kinds) or contract.tool.rows.name
+    places = told["answer"]["places"]
+    if not places:
+        raise _Refused(agent_text.message("view-select.no-rows-of-a-tool", tool=contract.id, view=view.name, kinds=of_kinds))
+    words = _source_words(source)
+    try:
+        values, shown, _tie, _layer = _matched(_Way("places", places), view, source)
+    except output_reads.MatchRefused as refused:
+        raise _Refused(_refusal_of(refused, view, words)) from None
+    values = redaction.redact_tree(values, found.keys)
+    lines = [agent_text.message("view-select.picked-rows-of-a-tool", tool=contract.id, kinds=of_kinds,
+                                count=f"{len(places):,}", source=words, field=view.field, values=_named(values))]
+    if len(values) != len(places):
+        lines.append(agent_text.message("view-select.problems-values", count=f"{len(values):,}", field=view.field))
+    return _mint_rows(user_key, project_id, loop_ctx, spec, node_id, view, source, values, shown, found.who, lines)
 
 
 def _mint_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, source: _Source,

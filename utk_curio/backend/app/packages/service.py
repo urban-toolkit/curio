@@ -96,7 +96,12 @@ from utk_curio.backend.app.packages.application.package_skills import (
     package_skill_names,
     shipped_skill_folder,
 )
-from utk_curio.backend.app.packages.application.package_tools import PackageTools, dataflow_tools, shipped_tools
+from utk_curio.backend.app.packages.application.package_tools import (
+    PackageTools,
+    dataflow_tools,
+    shipped_tools,
+    tool_modules,
+)
 from utk_curio.backend.app.packages.builder.factory import FactoryError
 
 from utk_curio.backend.app.packages.application.store_install import (
@@ -267,6 +272,7 @@ __all__ = [
     "ToolManifest",
     "dataflow_tools",
     "shipped_tools",
+    "tool_modules",
     "template_content_kind",
     "template_flags",
     "template_is_executable",

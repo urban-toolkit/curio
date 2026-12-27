@@ -49,6 +49,8 @@ import logging
 import os
 import re
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -420,9 +422,33 @@ def message(message_id: str, /, **values: object) -> str:
     ``messages.md`` as an agent reads it, each ``{name}`` filled with
     ``values[name]`` as an f-string writes it. Raises :class:`AgentTextError`,
     naming the section, when the page has no such message or its places and
-    *values* differ."""
+    *values* differ. In a block of :func:`in_the_words_of` it is said in the
+    words that block gives it."""
     where = f"{PAGE_PREFIX}{MESSAGES_PAGE}, section {message_id}"
-    return fill(section(MESSAGES_PAGE, message_id), {name: format(value, "") for name, value in values.items()}, where)
+    filled = {name: format(value, "") for name, value in values.items()}
+    for words in _WORDS.get():
+        text = words.get(message_id)
+        if text is not None and (named := places(text)) <= filled.keys():
+            return fill(text, {name: filled[name] for name in named}, where)
+    return fill(section(MESSAGES_PAGE, message_id), filled, where)
+
+
+#: The words of the block of :func:`in_the_words_of` that runs, the first first.
+_WORDS: ContextVar[tuple[Mapping[str, str], ...]] = ContextVar("agent_text_words", default=())
+
+
+@contextmanager
+def in_the_words_of(*words: Mapping[str, str]):
+    """A block in which each message is said in the first of *words*, texts by
+    message id, that has one for it: a call of a package's tool says Curio's
+    refusals in the tool's own words (``tool_pages.ToolText.messages``). A text
+    names those of the message's values it needs. One that names a value the
+    message has none of is passed over."""
+    token = _WORDS.set(words)
+    try:
+        yield
+    finally:
+        _WORDS.reset(token)
 
 
 def json_block(text: str, where: str):

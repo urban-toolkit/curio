@@ -312,9 +312,27 @@ _VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.c
 _VALUES_PARAM_MAPS = frozenset({"dataflow.try"})
 _VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
 
-#: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts).
+#: The tools whose TAIL may exceed TAIL_MAX_BYTES (both gates in parse_parts),
+#: beside each tool a package defines (:func:`_of_a_package`).
 _BIG_TAIL_TOOLS = (frozenset(_TOOL_PARAM_BUDGETS) | frozenset(_CONTENT_PARAM_PATHS) | _NOTES_PARAM_TOOLS
                    | frozenset(_VALUES_PARAM_PATHS))
+#: A call of a package's tool, as the text of a block names it.
+_CALLS_A_PACKAGES_TOOL = re.compile(r'"tool"\s*:\s*"[a-z][a-z0-9.-]*/[a-z][a-z0-9-]*"')
+
+
+def _of_a_package(tool: object) -> bool:
+    """Whether *tool* is the id of a tool a node package defines."""
+    return isinstance(tool, str) and tool_names.of_package(tool) is not None
+
+
+def _lists_of(tool: str, params: dict) -> tuple:
+    """The path of each list a call of *tool* may carry on the lists' own
+    budget: those :data:`_VALUES_PARAM_PATHS` names, or, for a package's tool,
+    whose manifest says what it takes, each parameter of *params* that is a
+    list."""
+    if _of_a_package(tool):
+        return tuple((name,) for name, value in params.items() if isinstance(value, list))
+    return _VALUES_PARAM_PATHS.get(tool, ())
 
 
 def _pop_content_field(params: dict, path: tuple[str, ...]) -> tuple[str | None, dict]:
@@ -416,11 +434,10 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
             errors.append(agent_text.message(
                 "request.params-beside-notes-too-big", rest_bytes=rest_bytes, max_bytes=_TOOL_PARAMS_MAX_BYTES,
             ))
-    elif tool in _VALUES_PARAM_PATHS:
+    elif paths := _lists_of(tool, params):
         # Each list is lifted only when it is a list, or for a tool of maps a
         # map of lists, as the notes are, so a wrong-typed one stays in the
         # rest, for the tool's own refusal.
-        paths = _VALUES_PARAM_PATHS[tool]
         rest, lists = params, []
         for path in paths:
             listed = _field_at(rest, path)
@@ -435,7 +452,7 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         named = " and ".join("params." + ".".join(path) for path in paths)
-        selects, mends = tool == "view.select", tool == "network.fix"
+        selects, mends, packaged = tool == "view.select", tool == "network.fix", _of_a_package(tool)
         big, most = values_bytes, _VALUES_PARAM_MAX_BYTES
         if big > most:
             errors.append(
@@ -443,6 +460,8 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
                 if selects else
                 agent_text.message("request.fixes-too-big", lists=named, values_bytes=big, max_bytes=most)
                 if mends else
+                agent_text.message("request.lists-too-big", lists=named, values_bytes=big, max_bytes=most)
+                if packaged else
                 agent_text.message("request.checks-too-big", lists=named, values_bytes=big, max_bytes=most))
         rest_most = _TOOL_PARAMS_MAX_BYTES
         if rest_bytes > rest_most:
@@ -453,6 +472,9 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
                 agent_text.message("request.params-beside-fixes-too-big", lists=named, rest_bytes=rest_bytes,
                                    max_bytes=rest_most)
                 if mends else
+                agent_text.message("request.params-beside-lists-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most)
+                if packaged else
                 agent_text.message("request.params-beside-checks-too-big", lists=named, rest_bytes=rest_bytes,
                                    max_bytes=rest_most))
     else:
@@ -1412,6 +1434,7 @@ def parse_parts(body: str) -> list[dict] | None:
         if body_bytes > PLAN_TAIL_MAX_BYTES or (
             '"dataflowPlan"' not in body
             and not any(f'"{tool}"' in body for tool in _BIG_TAIL_TOOLS)
+            and not _CALLS_A_PACKAGES_TOOL.search(body)
             # dev/90 A6: authoring delegations carry look specs + findings.
             and not ('"delegateRequest"' in body and any(
                 f'"{capability}"' in body
@@ -1432,7 +1455,7 @@ def parse_parts(body: str) -> list[dict] | None:
     if body_bytes > TAIL_MAX_BYTES and "dataflowPlan" not in payload:
         req = payload.get("toolRequest")
         delegate_req = payload.get("delegateRequest")
-        big_tool = isinstance(req, dict) and req.get("tool") in _BIG_TAIL_TOOLS
+        big_tool = isinstance(req, dict) and (req.get("tool") in _BIG_TAIL_TOOLS or _of_a_package(req.get("tool")))
         big_delegate = (isinstance(delegate_req, dict)  # dev/90 A6
                         and delegate_req.get("capability") in PACKAGE_AUTHORING_CAPABILITIES)
         # Checked on the PARSED payload, so a padded param that merely mentions

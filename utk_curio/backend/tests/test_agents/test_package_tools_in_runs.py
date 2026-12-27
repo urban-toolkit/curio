@@ -60,6 +60,8 @@ HELPER = "agent.test.line-helper@1"
 #: A hosted guest's sign-in to the shared guest account.
 GUEST_TOKEN = "hosted-guest-of-the-line-tools"
 CANNOT_RUN = agent_text.message("package-tool.cannot-run-yet")
+#: What a read of the output of :data:`NODES`' node, which never ran, answers.
+NOTHING_RAN = agent_text.message("package-tool.no-output", node="Row Count", tool=line_tools.COUNT)
 #: A dataflow's node of the test package.
 NODES = [{"id": "count", "type": line_tools.ROW_COUNT, "content": "return 1", "x": 0, "y": 0}]
 
@@ -298,12 +300,12 @@ def _calls(protocol: str, tool_id: str, params: dict) -> str | dict:
 
 
 @pytest.mark.parametrize("protocol", ["fenced", "native"])
-@pytest.mark.parametrize("tool_id, params, label", [
-    (line_tools.COUNT, {"nodeId": "count"}, "Count rows"),
-    (line_tools.DROP_SHORT, {"nodeId": "count", "under": 5}, "Take out short lines"),
+@pytest.mark.parametrize("tool_id, params, label, status, why", [
+    (line_tools.COUNT, {"nodeId": "count"}, "Count rows", "error", NOTHING_RAN),
+    (line_tools.DROP_SHORT, {"nodeId": "count", "under": 5}, "Take out short lines", "refused", CANNOT_RUN),
 ], ids=["a-read", "a-change"])
-def test_a_call_of_a_packages_tool_is_refused_and_the_turn_goes_on(
-    client, account, scripted, protocol, tool_id, params, label,
+def test_a_call_of_a_packages_tool_that_gives_no_answer_says_why_and_the_turn_goes_on(
+    client, account, scripted, protocol, tool_id, params, label, status, why,
 ):
     """The model reads why and answers. The call's record names the tool as
     people do, no card and no change comes of it, and the run is pinned the
@@ -317,26 +319,24 @@ def test_a_call_of_a_packages_tool_is_refused_and_the_turn_goes_on(
     assert not answer.get("changes")
     first, second = _run_calls()
     said = second[-1]["content"]
-    assert said == (f"[tool result] {tool_id}: refused\n{CANNOT_RUN}" if protocol == "fenced"
-                    else f"refused: {CANNOT_RUN}")
+    assert said == (f"[tool result] {tool_id}: {status}\n{why}" if protocol == "fenced" else f"{status}: {why}")
     turn = _turns(client, scripted, pid, att)[-1]
     (call,) = turn["execution"]["toolCalls"]
     assert {key: call[key] for key in ("tool", "status", "label", "reason")} == {
-        "tool": tool_id, "status": "refused", "label": label, "reason": CANNOT_RUN.splitlines()[0]}
+        "tool": tool_id, "status": status, "label": label, "reason": why.splitlines()[0]}
     assert json.loads(call["arguments"]) == params
     assert turn["execution"]["pins"]["tools"] == [
         *_curios(NB), *line_tools.READS, *line_tools.CHANGES, "skill.read"]
-    assert not [part for part in turn.get("content") or [] if part["type"] in ("change", "proposal", "card")]
+    assert not [part for part in turn.get("content") or [] if part["type"] in ("change", "proposal", "card", "packageTool")]
 
 
 def test_a_streamed_calls_event_names_the_tool_as_people_do(client, account, scripted):
     pid = _project(client, scripted, packages=[line_tools.LINE_TOOLS], nodes=NODES)
     att = _attach(client, scripted, pid, NB)
-    testing_provider.push_replies(_calls("fenced", line_tools.COUNT, {}), _tail(
+    testing_provider.push_replies(_calls("fenced", line_tools.COUNT, {"nodeId": "count"}), _tail(
         {"toolRequest": {"tool": "node.read", "params": {"nodeId": "none-here"}}}, prose=""), "Done.")
     results = [data for name, data in _stream(client, scripted, pid, att) if name == "tool_result"]
-    assert results[0] == {"tool": line_tools.COUNT, "status": "refused", "label": "Count rows",
-                          "reason": CANNOT_RUN.splitlines()[0]}
+    assert results[0] == {"tool": line_tools.COUNT, "status": "error", "label": "Count rows", "reason": NOTHING_RAN}
     assert results[1]["tool"] == "node.read" and "label" not in results[1]
 
 

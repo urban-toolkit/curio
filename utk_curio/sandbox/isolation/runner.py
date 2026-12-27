@@ -696,10 +696,10 @@ def execute_tool(call, file_path, data_type, launch_dir=None, *, config, user_ke
     account *user_key* is (:func:`_ready_for`), with a read's memory budget and
     a node run's time, once one of the tools' places is free
     (``IsolationConfig.tool_place``). *files_of* are the accounts whose runs
-    made what it reads, whose files it opens; *staged* is what
-    :func:`tool_request` takes. Returns the answer its process wrote, checked
-    (``protocol.parse_tool_result``), and raises ``reads.ReadRefused`` for a
-    call that has none."""
+    derived files that the rows it reads name, which it opens; *staged* is
+    what :func:`tool_request` takes. Returns the answer its process wrote,
+    checked (``protocol.parse_tool_result``), and raises
+    ``reads.ReadRefused`` for a call that has none."""
     from utk_curio.sandbox.isolation import accounts
     from utk_curio.sandbox.reads import read_tool_result
     from utk_curio.sandbox.util import own_files

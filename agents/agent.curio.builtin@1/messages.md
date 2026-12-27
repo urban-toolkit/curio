@@ -90,8 +90,60 @@ not run again: this turn ran this same check already, and nothing has changed si
 
 ## package-tool.cannot-run-yet
 
-Curio cannot run a package's tool yet.
+Curio cannot make the change of a package's tool yet.
 Go on without it, and tell the user that it did not run.
+
+## package-tool.unknown-params
+
+not run: {tool} takes {keys}, not {unknown}
+
+## package-tool.missing-params
+
+not run: {tool} needs {missing}
+
+## package-tool.bad-param
+
+not run: {name} does not fit what {tool} takes there, {schema}
+
+## package-tool.no-output
+
+{node} has no output on the server yet, so {tool} has nothing to read. Tell the user to run it, then call this tool again.
+
+## package-tool.browser-output
+
+only a browser runs {node}, so the server holds no output of it that {tool} can read. Give nodeId, a node that runs on the server.
+
+## package-tool.raised
+
+{tool}, of the package {package}, stopped on an error of its own, so it gave no answer. The error: {why}. Go on without this tool, and tell the user what its error says.
+
+## package-tool.no-answer
+
+{tool}, of the package {package}, gave what is no answer of a tool: {why}. Go on without this tool, and tell the user what is wrong with what it gave.
+
+## package-tool.too-much
+
+{tool}, of the package {package}, answered more than the {megabytes} MB an answer may hold. Go on without this tool, and tell the user.
+
+## package-tool.out-of-time
+
+{tool} took more than the {seconds} s a tool may run, so it was stopped. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
+
+## package-tool.out-of-memory
+
+{tool} needed more memory than a tool may use, so it was stopped. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
+
+## package-tool.ended
+
+{tool}, of the package {package}, ended without an answer. Go on without this tool, and tell the user.
+
+## package-tool.not-run
+
+{tool} could not run just now (status {status}); try again in a moment
+
+## package-tool.called-in-an-earlier-turn
+
+[This turn called {tool} with {call}. It found {later}. No row it listed is kept here, and what it read may have changed since: call {tool} again before you name, select or change any.]
 
 ## tools.result-truncated
 
@@ -869,6 +921,14 @@ the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep the
 ## request.params-beside-fixes-too-big
 
 the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, layer and key short
+
+## request.lists-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer entries
+
+## request.params-beside-lists-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep them short
 
 ## plan.field-not-string
 
@@ -2202,6 +2262,18 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 problems is {"kinds": a list of some of {kinds}, every kind when left out, "tolerance": the check's, a number of metres from {least} to {most}, "key": the check's, the column of the lines' ids}, each optional and each inside problems, such as {"problems": {"tolerance": 3}}
 
+## view-select.which-tool
+
+inside problems, tool is one of your tools of a package that list rows of the lines a map draws: {tools}
+
+## view-select.no-such-tool
+
+you hold no tool of a package that lists rows of the lines a map draws, so problems takes no tool and nothing changed: select by where, top or values
+
+## view-select.kinds-of-a-tool
+
+inside problems, kinds is a list of some of the kinds of row {tool} lists, {kinds}, every one when left out
+
 ## view-select.not-a-view
 
 {node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view
@@ -2326,6 +2398,10 @@ problems are what network.check finds, and you do not hold it, so nothing change
 
 a check of {view} at {tolerance} metres finds none of these, so nothing changed: {kinds}. A selection you made there before stays until clear takes it off.
 
+## view-select.no-rows-of-a-tool
+
+{tool} lists none of these in {view}, so nothing changed: {kinds}. A selection you made there before stays until clear takes it off.
+
 ## view-select.nothing-to-clear
 
 {view} holds no agent's selection, so there is nothing to clear
@@ -2393,6 +2469,10 @@ A where on {column} {at} would not take exactly the tie.
 ## view-select.picked-problems
 
 Lines in problems: {count}, as a check at {tolerance} metres finds them in {source} ({counts}), by {field}: {values}.
+
+## view-select.picked-rows-of-a-tool
+
+Lines in the rows {tool} lists ({kinds}): {count}, in {source}, by {field}: {values}.
 
 ## view-select.problems-values
 

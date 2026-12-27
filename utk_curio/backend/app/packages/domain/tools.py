@@ -124,6 +124,15 @@ class ToolManifest:
         return tuple(name for name in CURIO_PARAMETERS if added[name])
 
     @property
+    def curios(self) -> dict[str, dict]:
+        """The parameters Curio adds to a call of it (:attr:`added`), a JSON
+        Schema each: a text, but for the kind of row, the number of the first
+        one and the save."""
+        others = {"kind": {"type": "string", "enum": list(self.rows.kinds) if self.rows is not None else []},
+                  "from": {"type": "integer", "minimum": 1}, "save": {"type": "boolean"}}
+        return {name: others.get(name, {"type": "string", "minLength": 1}) for name in self.added}
+
+    @property
     def offered(self) -> dict[str, dict]:
         """Its own parameters as a model is offered them, in the keywords
         Curio's own tools use, which every endpoint reads: types, the values
@@ -131,6 +140,26 @@ class ToolManifest:
         object of every property they give. ``parameters`` keeps the shapes
         and the bounds, to check a call by, and the tool's page says them."""
         return {name: _offered(schema) for name, schema in self.parameters.items()}
+
+    @property
+    def offered_curios(self) -> dict[str, dict]:
+        """The parameters Curio adds (:attr:`curios`), offered the same way."""
+        return {name: _offered(schema) for name, schema in self.curios.items()}
+
+    @property
+    def said_by_curio(self) -> tuple[str, ...]:
+        """What an answer of it says that its function does not give as a fact:
+        Curio's own (:data:`ANSWER_FIELDS`), and its rows."""
+        return (*ANSWER_FIELDS, *([self.rows.name] if self.rows is not None else ()))
+
+    def problem_in(self, name: str, value: object) -> dict | None:
+        """The JSON Schema of the parameter *name* of a call of it, one it
+        takes, when *value* does not fit it, else None. An object holds the
+        properties its schema names alone."""
+        import jsonschema
+
+        schema = {**self.curios, **self.parameters}[name]
+        return None if jsonschema.Draft202012Validator(_closed(schema)).is_valid(value) else schema
 
 
 def parse_tools(raw: object, *, templates: Collection[str] = ()) -> tuple[ToolManifest, ...]:
@@ -348,6 +377,20 @@ def _is_a(value: object, kind: str) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return isinstance(value, int) if kind == "integer" else math.isfinite(value)
+
+
+def _closed(schema: Mapping) -> dict:
+    """*schema* with each object in it holding the properties it names alone,
+    so a value fits one shape of a ``oneOf``."""
+    found = dict(schema)
+    if "oneOf" in found:
+        found["oneOf"] = [_closed(shape) for shape in found["oneOf"]]
+    if isinstance(found.get("items"), dict):
+        found["items"] = _closed(found["items"])
+    if isinstance(found.get("properties"), dict):
+        found["properties"] = {name: _closed(inner) for name, inner in found["properties"].items()}
+        found["additionalProperties"] = False
+    return found
 
 
 # --- What a model is offered --------------------------------------------------------

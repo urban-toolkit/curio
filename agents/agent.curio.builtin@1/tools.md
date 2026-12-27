@@ -6,7 +6,9 @@ paragraph is the tool's description; `### Native` replaces it for a run that cal
 is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). The section
 `parameters` holds the texts of the parameters several tools take. A tool a node package defines is
 told in the `tools.md` of its package, in this same form, and the section `package-tool` holds the
-texts of the parameters Curio adds to it.
+texts of the parameters Curio adds to it. `### Messages` gives a tool's own words for messages of
+`messages.md`, by their ids. A message that speaks of a check of a network is said in those of
+`package-tool` for a package's tool that has no words of its own for it.
 
 ## dataflow.read
 
@@ -409,6 +411,21 @@ Delegate one specialized capability to the agent that handles it, and receive it
 - kind: The one kind of row to list. Every kind when left out.
 - from: The number of the first row to list: next, in an earlier answer.
 - save: true turns on the {{template.label:curio.builtin/edit-features}}'s Save output dataset, so that its next run keeps the edited layer in the Data Catalog. Give it alone.
+- problems.tool: With "tool" inside problems, the id of one of your tools of a package that list rows of the lines a map draws, view.select selects the lines in the rows that tool lists, however many: kinds are then that tool's, key is the column that names each line, and every other key is that tool's own parameter.
+
+### Messages
+
+- network.which-editor: not run: {node} draws the edits of several {{template.label:curio.builtin/edit-features}} nodes. Give layer, the one of lines you mean, or nodeId, one of {editors}.
+- network.no-lines: no layer that {node} draws is made of lines alone, so this tool has none to work on. Give nodeId, another map that draws the lines, or tell the user to give them a layer of their own.
+- network.nothing-feeds: no node feeds {node}, so the server holds no lines of it. Tell the user to connect the node that gives the lines.
+- network.no-input: the server holds no output of what feeds {node}, so there are no lines to read. Tell the user to run {above}, then call this tool again.
+- network.browser-only: only a browser holds what feeds {node}, so its lines cannot be read here. Tell the user to give it the lines from a node that runs on the server, such as {{template.label:curio.builtin/data-loading}}.
+- network.private-no-saved: a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads what this tool answers. The dataflow has no other output to read instead. Tell {name} that once {owner} runs and saves the dataflow, you can call this tool on its saved output.
+- network.unreadable-editor: {editor} cannot read its own code, so its edits are not known. Tell the user to put the code right, or to ask the {{agent.name:agent.curio.node-builder}} to, then call this tool again. The node says: {problem}
+- network.edits-failed: the edits of {editor} do not apply to what feeds it, so its lines are not known. Tell the user to put that right in the node, then call this tool again. Its next run would say: {why}
+- network.too-large: {node} draws {lines} lines of {corners} corners, and a tool takes at most {most_lines} lines and {most_corners} corners. Tell the user to keep a smaller area in the node that makes them.
+- network.summary-results: Read from {results}.
+- network.summary-with-edits: Read from {results}, with the edits switched on in {editor} ({edits}).
 
 ## parameters
 

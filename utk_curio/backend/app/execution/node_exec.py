@@ -1358,33 +1358,62 @@ def _input_on(run: NodeRun, slot: int) -> dict | None:
 
 
 def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _InputAccess) -> list:
-    """The members of the dataflow, beside the account *run* runs as, whose
-    runs derived files the rows of its inputs name, as those of a result the
+    """The members whose runs derived files the rows of *run*'s inputs name,
+    opened to it (:func:`_opened_to`)."""
+    return _opened_to(user, user_key, run.dataflow_id, access.names, kept_on=access.kept_on,
+                      saved=access.saved_inputs, what=f"the inputs of node {run.node_id}")
+
+
+def _opened_to(user, user_key: str | None, dataflow_id: str | None, names, *, kept_on: str | None, saved: dict,
+               what: str) -> list:
+    """The members of the dataflow *dataflow_id*, beside the account
+    *user_key* that code runs as, whose runs derived files the rows of the
+    outputs *names*, kept on *kept_on*, name, as those of a result the
     owner's run made and an editor's reuses do, where each account's node
     code runs as a system account of its own: their runs' folders opened to
     this run (``media_grants.open_to_a_run``), so its code opens those files
     by their paths; but the folders its own account holds, as the owner's does
     those of an editor's result (:func:`_keep_run_output`). None for a run of
-    someone who neither owns the dataflow nor edits it. Fail-open: the run
-    then says what it cannot open."""
+    someone, *user*, who neither owns the dataflow nor edits it. Fail-open: the
+    run then says what of *what* it cannot open."""
     from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
     try:
-        if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
+        if not (user_key and names and kept_on) or media_dirs.account_uid_of(user_key) is None:
             return []
-        if _reader_on(user, run.dataflow_id, keeps=True) is None:
+        if _reader_on(user, dataflow_id, keeps=True) is None:
             return []
-        members = [key for key in kept.members_keys(access.kept_on) if key != user_key]
-        folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs) if members else None
+        members = [key for key in kept.members_keys(kept_on) if key != user_key]
+        folders = kept.folders_named_by(kept_on, names, saved=saved) if members else None
         if folders:
             folders -= set(media_dirs.holders([user_key], folders).get(user_key, ()))
         return media_grants.open_to_a_run(members, folders) if folders else []
     except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
-        print(f"[node_exec] the files the inputs of node {run.node_id} name could not be opened to its run: "
+        print(f"[node_exec] the files {what} name could not be opened to its run: "
               f"{e.__class__.__name__}", flush=True)
         return []
+
+
+def runs_as(user, dataflow_id: str | None, reads, *, kept_on: str | None) -> dict:
+    """Whom the code of a call of a package's tool runs for: *user*, on the
+    dataflow *dataflow_id*, as the body of a run of theirs says it
+    (:func:`_execute`): the account, for an editor the dataflow owner's, whose
+    node libraries it reads too (``library_keys``), and a hosted guest's mark;
+    and the members whose runs derived the files that the rows it reads name,
+    which it opens (``files_of``, :func:`_opened_to`): *reads* are the reads of
+    its inputs (``output_reads.OutputRead``), kept on *kept_on*."""
+    user_key = exec_user_key(user)
+    opened = _opened_to(
+        user, user_key, dataflow_id, [read.file_name for read in reads], kept_on=kept_on,
+        saved={read.file_name: {"path": read.saved_path} for read in reads if read.saved_path},
+        what="the inputs of a package's tool",
+    )
+    return {
+        "user_key": user_key, **library_keys_of(owners_packages_for(user, dataflow_id)),
+        **visitor_field(user_key, dataflow_id=dataflow_id), "files_of": opened,
+    }
 
 
 def input_value(user, session_token: str | None, run: NodeRun, slot: int):
