@@ -177,7 +177,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 - **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
 - **A menu can name a city too.** The options of a Choice or a Checkbox group and the ends of a Slider are fixed, so a menu of one city's districts belongs to a loading node. A computing node takes a click through a selection tag, or a rank, or years counted back from the last one in the data.
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
-- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes.
+- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 
@@ -215,6 +215,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 - **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
 - **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row.
 - **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. A tile under 200 by 150 opens at 525 by 350, over its neighbors.
+- **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 

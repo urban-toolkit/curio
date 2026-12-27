@@ -31,9 +31,9 @@ NAME = "Downtown Brooklyn: lots that split, merged and changed use"
 
 #: What became of a lot, in the package's words, and its color, the same on
 #: the map and in every chart.
-BECAME = {"as it was": "#c3cad1", "new number": "#00b894", "merged": "#257de0", "split": "#f47230"}
+BECAME = {"as it was": "#c3cad1", "new number": "#00b894", "merged": "#257de0", "split": "#f47230", "no lot before": "#8a5a2b"}
 #: The same of a whole lineage.
-LINEAGE_BECAME = {"as it was": "#c3cad1", "new number": "#00b894", "merged or split": "#7b61c9"}
+LINEAGE_BECAME = {"as it was": "#c3cad1", "new number": "#00b894", "merged or split": "#7b61c9", "no lot before": "#8a5a2b"}
 #: A place with no value, in a chart. A map draws the darker gray over the place at 40%, which gives the first, so that a
 #: place lit from another view shows through it.
 NO_VALUE, NO_VALUE_OVER = "#d5dade", "#a3b0b9"
@@ -47,12 +47,17 @@ LIT = "#111827"
 LOTS_CODE = """\
 # The lots of a city, a row for each lot and year. Drop another city's table here to follow its lots.
 data = curio_load_data([!! data !!])
-return data
+
+# A lot's number and its block are names, not amounts, and a year is a whole number.
+return data.astype({"lot": str, "block": str, "year": int})
 """
 
 NEIGHBORHOODS_CODE = """\
-# The neighborhoods of a city, a row for each one and year, with the totals of its lots.
+# The neighborhoods of a city, a row for each one and year, with the totals of its lots. Drop another city's table here.
 data = curio_load_data([!! data !!])
+
+# A neighborhood goes by its name, and a year is a whole number.
+data = data.astype({"area": str, "year": int})
 
 # The part of the city that the map colors. The others are drawn in gray.
 data["in_study"] = data["group"] == "Brooklyn"
@@ -107,20 +112,20 @@ SETTINGS_WIDGETS = [
 #: draw of it.
 HISTORY = """\
 # Each year beside the one it is compared with. With no value in one of the two there is no change.
-years = list(value.columns)
-fixed = years[max(len(years) - 1 - settings["years"], 0)]
-before = {
-    "the first year": value[[years[0]] * len(years)].set_axis(years, axis=1),
-    "the year before": value.shift(1, axis=1),
-    "some years before": value.shift(settings["years"], axis=1),
-    "one year for all": value[[fixed] * len(years)].set_axis(years, axis=1),
+years, ago = list(value.columns), settings["years"]
+fixed = max([year for year in years if year <= years[-1] - ago], default=years[0])
+compared = {
+    "the first year": [years[0]] * len(years),
+    "the year before": [years[0] - 1, *years[:-1]],
+    "some years before": [year - ago for year in years],
+    "one year for all": [fixed] * len(years),
 }[settings["since"]]
-change = value - before
+change = value - value.reindex(columns=compared).set_axis(years, axis=1)
 showing_change = settings["show"] == "change"
 shown = change if showing_change else value
 
 # The colors, from -1 to 1. A gain and a loss of one size are as far from 0, and a value runs from 0 to 1.
-drawn = shown.stack()
+drawn = shown.stack().dropna()
 if showing_change:
     drawn = drawn[drawn != 0].abs()
 low, high = drawn.quantile([0.02, 0.98] if settings["percentiles"] else [0, 1]) if len(drawn) else (0, 1)
@@ -129,7 +134,9 @@ shade = ((shown - low) / ((high - low) or 1)).clip(-1 if showing_change else 0, 
 
 # The rows of the chart: the places that changed the most, or, with no change to tell, that have the most.
 map_year = years[max(len(years) - 1 - settings["map_year"], 0)]
-moved = change.abs().max(axis=1).fillna(value.max(axis=1)).fillna(0).sort_values(ascending=False, kind="stable")
+most = value.max(axis=1)
+moved = pd.DataFrame({"by": change.abs().max(axis=1).fillna(most), "most": most}).fillna(0)
+moved = moved.sort_values(["by", "most"], ascending=False, kind="stable")
 listed = moved.index[moved.index.isin(candidates)][:settings["rows"]]
 if settings["order"] == "name":
     listed = sorted(listed, key=lambda name: (len(name) if name.isdigit() else 99, name))
@@ -142,12 +149,13 @@ history.insert(0, "cell", history["year"].astype(str) + "/" + history[PLACE])
 history["order"] = history[PLACE].map({name: order for order, name in enumerate(listed)})
 
 # What the chart says above its two parts.
-since = {"the first year": years[0], "one year for all": fixed, "some years before": f"{settings['years']} years before"}
+since = {"the first year": years[0], "one year for all": fixed, "some years before": f"{ago} years before"}
 since = since.get(settings["since"], settings["since"])
-unit = settings["unit"].replace("money", str(currency))
+unit = settings["unit"] if pd.isna(currency) else settings["unit"].replace("money", currency)
 measure = settings["measure"] + (", mean of a lot" if averaged else "") + (f" ({unit})" if unit else "")
 said = {True: f"{measure}, change since {since}", False: f"{measure}"}
-limit = f"a gain or a loss of {high:,.0f}" if showing_change else f"{low:,.0f} at one end and {high:,.0f} at the other"
+digits = ",.0f" if high >= 10 else ".3g"
+limit = f"a gain or a loss of {high:{digits}}" if showing_change else f"{low:{digits}} at one end and {high:{digits}} at the other"
 history = history.assign(title=f"{WHAT}: {said[showing_change]}", limit=f"The colors reach their limit at {limit}. The map shows {map_year}.",
                          other_title=f"The rows you click, or the first three: {said[not showing_change]}")
 """
@@ -157,6 +165,9 @@ import pandas as pd
 
 rows, settings = [!! input_0 !!], [!! input_1 !!]
 PLACE, WHAT = "area", "Neighborhoods"
+if not rows["in_study"].any():
+    groups = ", ".join(sorted(rows["group"].dropna().unique()))
+    raise ValueError(f"No neighborhood is in the study. In the node that loads them, choose one of these groups: {groups}.")
 
 # The measure of each neighborhood of the study in each year.
 column, currency = settings["column"], rows["currency"].iloc[0]
@@ -183,14 +194,16 @@ import pandas as pd
 lots, settings = [!! input_0 !!], [!! input_1 !!]
 PLACE, WHAT = "block", "Blocks"
 
-# The measure of each block in each year, over the lots that pass the filters.
+# The measure of each block in each year, over the lots that pass the filters. Where no lot's is known, neither is the
+# block's. The value of a square metre is of the lots whose land is known.
 column, currency = settings["column"], lots["currency"].iloc[0]
+lots = lots.assign(value_on_land=lots["total_value"].where(lots["land_area"] > 0))
 passing = lots[lots["passes"]].groupby(["block", "year"])
-totals = passing[["land_area", "office_area", "home_area", "buildings", "land_value", "total_value"]].sum()
+totals = passing[["land_area", "office_area", "home_area", "buildings", "land_value", "total_value", "value_on_land"]].sum(min_count=1)
 totals["lots"] = passing.size()
 averaged = settings["mean"] and column not in ("lots", "value_of_a_square_metre")
 if column == "value_of_a_square_metre":
-    value = totals["total_value"] / totals["land_area"].where(totals["land_area"] > 0)
+    value = totals["value_on_land"] / totals["land_area"].where(totals["land_area"] > 0)
 else:
     value = totals[column] / (totals["lots"] if averaged else 1)
 value = value.unstack("year").reindex(index=lots["block"].unique(), columns=sorted(lots["year"].unique()))
@@ -198,8 +211,9 @@ candidates = value.index
 
 """ + HISTORY + """
 # The map: each block's outline, the last shape of each of its lots, with gaps of less than 60 cm between them closed.
-last = lots.sort_values("year", kind="stable").drop_duplicates("lot", keep="last")
-places = last.to_crs(last.estimate_utm_crs()).dissolve("block")[["geometry", "area"]]
+last = lots[lots.geometry.notna()].sort_values("year", kind="stable").drop_duplicates("lot", keep="last")
+last = last.to_crs(last.estimate_utm_crs())
+places = last.set_geometry(last.make_valid()).dissolve("block")[["geometry", "area"]]
 places["geometry"] = places.buffer(0.3, join_style="mitre").buffer(-0.3, join_style="mitre")
 places = places.to_crs(lots.crs).reset_index()
 places = places.assign(shade=places["block"].map(shade[map_year]), shown=places["block"].map(shown[map_year]))
@@ -213,11 +227,13 @@ import pandas as pd
 lots, settings, (points, _) = [!! input_0 !!], [!! input_1 !!], [!! input_2 !!]
 block = points["block"].iloc[0]
 PLACE, WHAT = "lot", f"Lots of block {block}"
+# A lot with no other number is a lineage of its own, so a click on one lights it alone.
+lots = lots.assign(lineage=lots["lineage"].fillna(lots["lot"]))
 
-# The measure of each lot in each year, where it passes the filters.
+# The measure of each lot in each year, where it passes the filters. An age is a value, whatever the settings show.
 column, currency, averaged = settings["column"], lots["currency"].iloc[0], False
 if [!! age !!]:
-    settings = {**settings, "measure": "years since its number was first used", "unit": ""}
+    settings = {**settings, "measure": "years since its number was first used", "unit": "", "show": "value"}
     value = lots["year"] - lots.groupby("lot")["year"].transform("min")
 elif column == "value_of_a_square_metre":
     value = lots["total_value"] / lots["land_area"].where(lots["land_area"] > 0)
@@ -293,7 +309,7 @@ for axis, name in {"x": across, "y": up}.items():
 if [!! typical !!]:
     table.loc[far, ["x", "y"]] = np.nan
 
-currency = now["currency"].iloc[0]
+currency = "money" if pd.isna(now["currency"].iloc[0]) else now["currency"].iloc[0]
 units = {**dict.fromkeys(["land", "floor area of homes", "floor area of offices"], " (m²)"),
          **dict.fromkeys(["assessed value of the land", "assessed value in all"], f" ({currency})")}
 return table.assign(
@@ -385,13 +401,14 @@ if points["lineage"].notna().any():
 else:
     title = f"Block {block}: none of its lots split, merged or took a new number"
 
-# The lots of a lineage follow each other, the earliest first, and the lineage with the most lots comes first.
+# The lots of a lineage follow each other, the earliest first, and the lineage with the most lots comes first. A lot with
+# no other number is a lineage of its own, so a click on one lights it alone.
 lineage = points["lineage"].fillna(points["lot"])
 points = points.assign(
-    lots=points.groupby(lineage)["lot"].transform("nunique"), of=lineage, since=points.groupby("lot")["year"].transform("min"),
+    lots=points.groupby(lineage)["lot"].transform("nunique"), lineage=lineage, since=points.groupby("lot")["year"].transform("min"),
     merged_from=points["lot_year"].map(links.groupby("to").size()).fillna(0).astype(int),
     splits_into=points["lot_year"].map(links.groupby("from").size()).fillna(0).astype(int), title=title)
-points = points.sort_values(["lots", "of", "since", "lot", "year"], ascending=[False, True, True, True, True], kind="stable")
+points = points.sort_values(["lots", "lineage", "since", "lot", "year"], ascending=[False, True, True, True, True], kind="stable")
 points["order"] = pd.factorize(points["lot"])[0]
 
 # Each link, from a lot of one year to a lot of the next.
@@ -411,16 +428,21 @@ from shapely.geometry import LineString
 
 points, links = [!! input_0 !!]
 clicked = [!! selection lineage !!]
+points = points[points.geometry.notna()]
+if points.empty:
+    raise ValueError("None of these lots has a shape to draw.")
 
-# The lineage clicked in Lineages. With none, or one of another block, the lineage with the most lots. A block with no
-# lineage shows all its lots.
-if points["lineage"].notna().any():
-    held = points[points["lot_year"].isin(clicked)]
-    points = points[points["lineage"] == (points if held.empty else held)["lineage"].iloc[0]]
+# The lineage clicked in Lineages. With none, or one of another block, the lineage with the most lots. A block where no
+# lot has another number shows all its lots.
+held = points[points["lot_year"].isin(clicked)]
+if len(held) or points["lots"].max() > 1:
+    points = points[points["lineage"] == (held if len(held) else points)["lineage"].iloc[0]]
 points = points.to_crs(points.estimate_utm_crs()).sort_values(["year", "lot"])
+points = points.set_geometry(points.make_valid())
 
 # A period lasts for as long as the same lots keep the same shapes and come from the same lots.
-told = points.fillna({"came_from": ""}).groupby("year")[["lot", "shape_id", "came_from"]].apply(lambda rows: str(rows.to_numpy().tolist()))
+told = points.assign(came_from=points["came_from"].fillna(points["lot"]))
+told = told.groupby("year")[["lot", "shape_id", "came_from"]].apply(lambda rows: str(rows.to_numpy().tolist()))
 points["period"] = points["year"].map((told != told.shift()).cumsum())
 spans = points.groupby("period")["year"]
 points["begins"], points["ends"] = spans.transform("min"), spans.transform("max")
@@ -455,11 +477,11 @@ return drawn.assign(title=f"Block {points['block'].iloc[0]}: the shapes of these
 # ---------------------------------------------------------------------------
 
 ANSWER_CODE = """\
-lots = [!! input_0:lots !!]
+lots = [!! input_0:lots !!].fillna({"area": "no neighborhood given"})
 
 # The floors of homes and of offices in each year, by what became of the lots: those that merged or split at some
-# time, those that only took a new number, and the others.
-totals = lots.groupby(["area", "year", "lineage_became"])[["home_area", "office_area"]].sum().reset_index()
+# time, those that only took a new number, and the others. Where no lot's floors are known, neither is their sum.
+totals = lots.groupby(["area", "year", "lineage_became"])[["home_area", "office_area"]].sum(min_count=1).reset_index()
 totals = totals.rename(columns={"home_area": "homes", "office_area": "offices"})
 return totals.melt(["area", "year", "lineage_became"], var_name="floors_of", value_name="floor_area")
 """
@@ -491,7 +513,7 @@ def colors(words: dict) -> dict:
 def history_chart(place: str, title: str, tips: list) -> dict:
     """A matrix of the places by the years, colored by value or by change, and
     under it the line of each row that is clicked, of the other of the two."""
-    number = {"type": "quantitative", "format": ",.0f"}
+    number = {"type": "quantitative", "format": ",.2~f"}
     tips = [{"field": place, "type": "nominal", "title": title}, *tips, {"field": "year", "type": "ordinal", "title": "Year"},
             {"field": "value", "title": "Value", **number}, {"field": "change", "title": "Change", **number}]
     lines = {"or": [

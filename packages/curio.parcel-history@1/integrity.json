@@ -1,12 +1,12 @@
 {
   "sha256": {
-    "README.md": "1e43e2d51448c1abb5a06ae5eed86892eb183887e582fc9abc927b72a76722c0",
+    "README.md": "47622f232a51d088a2d5776b6f363a23e8e9a3966ebd40c88024a06fa7bec034",
     "manifest.json": "bda7487d2dfba64850a7763c3d443af2f33b70caabf9509274a960f999a12fa2",
-    "skills/parcel-history/SKILL.md": "c6b0bc6af6d49a6e0d89fde807cac1d66577d7453cd95e5754dd5a71a9337db6",
-    "skills/parcel-history/evals/evals.json": "8eba67cd91f59112f9e3fb4f0781da40b8dab5f694aa3476c7d20b7aab8b2f2f",
-    "skills/parcel-history/evals/truth.json": "6093bd2264349c625562c9686c7db4387a6a9c3d4bc4755ae99dd5be3eea99c7",
+    "skills/parcel-history/SKILL.md": "cb22d7e54c20b8f6f1e0e08a08e8407be5634a61cf7c9ecc68b69048821c2c67",
+    "skills/parcel-history/evals/evals.json": "b66215da9d92eab9a7614c757906a2d092d132a7b605a056d1a8674a80101c9e",
+    "skills/parcel-history/evals/truth.json": "cd1e28db53c80e13e14ffcb38ac5fc1e801f31b8273aabd27c57ff920b7dbdb4",
     "sources/SOURCE.json": "cae6255918c653c261f04c2abf741461fb241ac596944727c3a8ac2bd7cf7736",
     "sources/link-lots.py": "196fdde4756768b24e08592a7d52565ff2da8dccbc15456747a63a0f5ecf248e",
-    "sources/parcel_history.py": "60aa7fb11afe07d835963b2ca5934211f3c8cebb14b29a0c1c322172f36590b0"
+    "sources/parcel_history.py": "08a4da2437e179e43bd367f95b7693a644d4bd01ab2c2beadf5834c82deacfd6"
   }
 }

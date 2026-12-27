@@ -47,13 +47,16 @@ def drawn_tile() -> bytes:
 
 
 def draws_streets(spec: dict) -> bool:
-    """Whether a map of *spec*'s dataflow is drawn over OpenStreetMap's tiles."""
+    """Whether a map of *spec*'s dataflow is drawn over OpenStreetMap's tiles.
+    A document whose value is a chip is no JSON before a run, so the chip holds
+    its place."""
+    from utk_curio.backend.app.execution.code_references import with_chip_placeholders
     from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
 
     for node in (spec.get("dataflow") or {}).get("nodes") or []:
         if node.get("type") != f"{BUILTIN_PACKAGE_ID}/autk-grammar":
             continue
-        maps = json.loads(node.get("content") or "{}").get("map") or []
+        maps = json.loads(with_chip_placeholders(node.get("content") or "{}")).get("map") or []
         for view in maps if isinstance(maps, list) else [maps]:
             if (view.get("basemap") or {}).get("source") in STREET_BASEMAPS:
                 return True

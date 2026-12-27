@@ -13,8 +13,12 @@ return, as the sandbox runs node code (``input_names.call_as_node``).
   are ``test_packages/test_parcel_history_package.py``'s.
 - Another city. Loading alone knows the city: a small one made up here, in the
   south of Brazil, with three releases two and five years apart and its values
-  in reais, comes out of the two loading nodes, and every other node runs as it
-  is, its code and its settings unchanged. What it gives was worked out by hand.
+  in reais, goes into the two loading nodes as the walkthrough says, and every
+  other node runs as it is, its code and its settings unchanged. Its table is as
+  rough as a city's: names of its own for the columns, numbers for the lots'
+  names, a lot that comes from nothing, one with no shape in a release, one whose
+  outline crosses itself and one in no neighborhood. What it gives was worked
+  out by hand.
 - The filters, the clicks and the settings, which differ from Autark's page:
   a filter changes the totals, each year by itself, as in the paper.
 - The numbers the walkthrough prints.
@@ -59,17 +63,19 @@ WIRED = _wired()
 class Run:
     """The example's nodes, each run once on what the nodes above it return.
 
-    *loaded* gives what the loading nodes return, in place of the shipped
-    datasets. *picks* are the ids of the selection tags, by node and tag, and
-    *settings* the widgets' values, by node and widget. A run of other settings
-    is made with :meth:`again`, which keeps what they do not reach."""
+    *tables* are what the loading nodes load, by node, in place of the shipped
+    datasets, and *code* the code of a loading node that loads another city.
+    *picks* are the ids of the selection tags, by node and tag, and *settings*
+    the widgets' values, by node and widget. A run of other settings is made
+    with :meth:`again`, which keeps what they do not reach."""
 
-    def __init__(self, loaded: dict | None = None, picks: dict | None = None, **settings):
-        self.loaded, self.picks, self.settings = loaded or {}, picks or {}, settings
+    def __init__(self, tables: dict | None = None, code: dict | None = None, picks: dict | None = None, **settings):
+        self.tables, self.code, self.picks, self.settings = tables or {}, code or {}, picks or {}, settings
+        assert set(self.tables) | set(self.code) <= set(LOADING), "another city goes into the loading nodes alone"
         self.results: dict[str, object] = {}
 
     def again(self, picks: dict | None = None, **settings) -> "Run":
-        other = Run(self.loaded, {**self.picks, **(picks or {})}, **{**self.settings, **settings})
+        other = Run(self.tables, self.code, {**self.picks, **(picks or {})}, **{**self.settings, **settings})
         moved = {node.replace("_", "-") for node in settings} | set(picks or {})
         while more := {node for node, sources in WIRED.items() if node not in moved and moved & set(sources)}:
             moved |= more
@@ -80,8 +86,7 @@ class Run:
         import copy
 
         if name not in self.results:
-            self.results[name] = self.loaded[name] if name in self.loaded else self.call(
-                name, [copy.deepcopy(self[source]) for source in WIRED.get(name, [])])
+            self.results[name] = self.call(name, [copy.deepcopy(self[source]) for source in WIRED.get(name, [])])
         return self.results[name]
 
     def call(self, name: str, values: list):
@@ -93,6 +98,8 @@ class Run:
         from utk_curio.sandbox.util.input_names import call_as_node
 
         def load(dataset_id):
+            if name in self.tables:
+                return self.tables[name].copy()
             root = REPO / "datasets" / f"{dataset_id}@1"
             return gpd.read_parquet(root / json.loads((root / "manifest.json").read_text(encoding="utf-8"))["dataFile"])
 
@@ -103,7 +110,7 @@ class Run:
         tags = [{**tag, "ids": picked.get(tag["name"], tag["ids"])} for tag in held.get("selections", [])]
         slots = list(range(len(values)))
         code, problems = resolve_references(
-            NODES[name]["content"], widgets, "python", [{"slot": slot} for slot in slots], selections=tags)
+            self.code.get(name, NODES[name]["content"]), widgets, "python", [{"slot": slot} for slot in slots], selections=tags)
         assert problems == [], (name, problems)
         body = "\n".join("    " + line for line in code.splitlines())
         return call_as_node(body, {"curio_load_data": load, "curio_layer": curio_layer},
@@ -141,6 +148,12 @@ AUTARK_MEASURES = {
 }
 
 
+def column_of(measure: str) -> str:
+    """The column of the lots that *measure* adds up."""
+    return {"floor area of homes": "home_area", "floor area of offices": "office_area", "land": "land_area", "buildings": "buildings",
+            "lots": "lot", "assessed value of the land": "land_value", "assessed value in all": "total_value"}[measure]
+
+
 @pytest.mark.parametrize("measure", AUTARK_MEASURES)
 def test_the_yearly_totals_of_every_block_are_autarks(brooklyn, measure):
     import pandas as pd
@@ -148,7 +161,11 @@ def test_the_yearly_totals_of_every_block_are_autarks(brooklyn, measure):
     recorded = pd.read_parquet(RECORDED / "blocks.parquet").set_index(["block", "year"])
     column, unit = AUTARK_MEASURES[measure]
     history = brooklyn.again(study_settings={"measure": measure, "rows": 1000})["blocks-in-view"][0]
-    ours = (history.set_index(["block", "year"])["value"] / unit).round().astype("int64")
+    ours = history.set_index(["block", "year"])["value"] / unit
+    # Autark adds nothing known up to 0. Here it is empty: no lot of that block has a known amount in that year.
+    known = brooklyn["linked-lots"]["lots"].dropna(subset=column_of(measure)).groupby(["block", "year"]).size()
+    assert set(ours.index[ours.isna()]) == set(ours.index) - set(known.index)
+    ours = ours.fillna(0).round().astype("int64")
     theirs = recorded[column].reindex(ours.index)
     assert len(ours) == len(recorded) == 3_495
     assert (ours == theirs).all(), ours[ours != theirs].head()
@@ -159,7 +176,9 @@ def test_the_periods_of_every_lineage_are_autarks(brooklyn):
     of Autark's Geometry panel: the same periods, with the same lots, shapes
     and parents. That panel opens by a lot's number, and the city gave one of
     those numbers to a second lot years later. There Autark shows the lineages
-    of both lots at once, and here a click follows the one that is clicked."""
+    of both lots at once, and here a click follows the one that is clicked.
+    No lot has a parent in 2011, so Autark's first period is that year alone.
+    Here it goes on for as long as the lots and their shapes stay the same."""
     import pandas as pd
 
     recorded = pd.read_parquet(RECORDED / "periods.parquet")
@@ -176,6 +195,10 @@ def test_the_periods_of_every_lineage_are_autarks(brooklyn):
                     for r in shapes.itertuples()}
             theirs = recorded[recorded["lineage"] == lineage]
             theirs = {(r.start, r.end, r.lot, r.shape_id, r.came_from if isinstance(r.came_from, str) else None) for r in theirs.itertuples()}
+            first, second = ({held for held in theirs if held[0] == year} for year in (2011, 2012))
+            assert {end for _begins, end, *_ in first} == {2011}
+            if {(lot, shape, lot) for _begins, _end, lot, shape, _parent in first} == {held[2:] for held in second}:
+                theirs = theirs - first - second | {(2011, end, lot, shape, None) for _begins, end, lot, shape, _parent in second}
             assert len(ours) == len(shapes), lineage
             if ours != theirs:
                 different[lineage] = [{lot for _begins, _ends, lot, *_ in periods} for periods in (ours, theirs)]
@@ -194,57 +217,85 @@ LOTS_COLUMNS = ["lot", "year", "block", "area", "use", "building_kind", "special
 PLACES_COLUMNS = ["area", "group", "year", "lots", "land_area", "office_area", "home_area", "buildings", "land_value", "total_value",
                   "currency", "geometry", "in_study"]
 RELEASES = (2001, 2003, 2008)
+#: What that city calls three of them.
+THEIR_NAMES = {"lot": "parcela", "year": "ano", "block": "quadra"}
 
 
 def _another_city() -> dict:
-    """What the loading nodes would hand on for a small city: Porto Alegre's
-    ground, two neighborhoods, three blocks, lots 30 m deep.
+    """What a city would put in the loading nodes: Porto Alegre's ground, two
+    neighborhoods, three blocks, lots 30 m deep, whose numbers and blocks are
+    whole numbers, whose years came as fractions, and columns by its own names.
 
-    In block R1, A and B (10 m each) merge into A by 2003, under a tower of
-    900 m² of homes; C (30 m) is cut into C and D by 2008. In R2, E takes the
-    new number F in 2003. In R3, of the other neighborhood, G stays a park."""
+    In block 1, 101 and 102 (10 m each) merge into 101 by 2003, under a tower of
+    900 m² of homes, and 103 (30 m) is cut into 103 and 104 by 2008. 105 is a
+    street until then, and 106 has no shape in the release of 2003. In block 2,
+    201 takes the new number 202 in 2003. In block 3 nothing changes: 301 is a
+    park, of the other neighborhood, 302 is in no neighborhood, and the outline
+    of 303 crosses itself."""
     import geopandas as gpd
-    from shapely.geometry import box
+    from shapely.geometry import Polygon, box
 
     def lot(west, east, south):
         return box(478000 + west, 6677000 + south, 478000 + east, 6677000 + south + 30)
 
-    drawn = [  # lot, block, area, the use, the shape and the homes in each release
-        ("A", "R1", "Cais", [("homes", lot(0, 10, 0), 200), ("homes", lot(0, 20, 0), 900), ("homes", lot(0, 20, 0), 900)]),
-        ("B", "R1", "Cais", [("offices and shops", lot(10, 20, 0), 0), None, None]),
-        ("C", "R1", "Cais", [("parking", lot(20, 50, 0), 0), ("parking", lot(20, 50, 0), 0), ("homes", lot(20, 35, 0), 300)]),
-        ("D", "R1", "Cais", [None, None, ("vacant", lot(35, 50, 0), 0)]),
-        ("E", "R2", "Cais", [("homes", lot(0, 10, 100), 150), None, None]),
-        ("F", "R2", "Cais", [None, ("homes", lot(0, 10, 100), 150), ("homes", lot(0, 10, 100), 150)]),
-        ("G", "R3", "Morro", [("open space", lot(500, 600, 100), 0)] * 3),
+    bow = Polygon([(478620, 6677100), (478630, 6677130), (478630, 6677100), (478620, 6677130)])
+    gone, unknown = None, "no shape"
+    drawn = [  # lot, block, area, and the use, the shape and the homes in each release
+        (101, 1, "Cais", [("homes", lot(0, 10, 0), 200), ("homes", lot(0, 20, 0), 900), ("homes", lot(0, 20, 0), 900)]),
+        (102, 1, "Cais", [("offices and shops", lot(10, 20, 0), 0), gone, gone]),
+        (103, 1, "Cais", [("parking", lot(20, 50, 0), 0), ("parking", lot(20, 50, 0), 0), ("homes", lot(20, 35, 0), 300)]),
+        (104, 1, "Cais", [gone, gone, ("vacant", lot(35, 50, 0), 0)]),
+        (105, 1, "Cais", [gone, gone, ("homes", lot(50, 60, 0), 5000)]),
+        (106, 1, "Cais", [("homes", lot(60, 70, 0), 50), ("homes", unknown, 50), ("homes", lot(60, 70, 0), 50)]),
+        (201, 2, "Cais", [("homes", lot(0, 10, 100), 150), gone, gone]),
+        (202, 2, "Cais", [gone, ("homes", lot(0, 10, 100), 150), ("homes", lot(0, 10, 100), 150)]),
+        (301, 3, "Morro", [("open space", lot(500, 600, 100), 0)] * 3),
+        (302, 3, None, [("vacant", lot(600, 610, 100), 0)] * 3),
+        (303, 3, "Cais", [("parking", bow, 0)] * 3),
     ]
     rows = []
-    for name, block, area, releases in drawn:
+    for number, block, area, releases in drawn:
         for year, held in zip(RELEASES, releases):
             if held:
                 use, shape, homes = held
-                rows.append({"lot": name, "year": year, "block": block, "area": area, "use": use, "building_kind": None, "special_area": None,
-                             "land_area": shape.area, "office_area": 80.0 if name == "B" else 0.0, "home_area": float(homes),
-                             "buildings": int(homes > 0), "land_value": 10 * int(shape.area), "total_value": 10 * int(shape.area) + homes,
+                shape = None if shape == unknown else shape
+                land = shape.area if shape else None
+                rows.append({"lot": number, "year": float(year), "block": block, "area": area, "use": use, "building_kind": None, "special_area": None,
+                             "land_area": land, "office_area": 80.0 if number == 102 else 0.0, "home_area": float(homes),
+                             "buildings": int(homes > 0), "land_value": 10 * int(land or 50), "total_value": 10 * int(land or 50) + homes,
                              "currency": "reais", "geometry": shape})
     lots = gpd.GeoDataFrame(rows, crs=31982)
     measures = ["land_area", "office_area", "home_area", "buildings", "land_value", "total_value"]
     places = lots.groupby(["area", "year"])[measures].sum().assign(lots=lots.groupby(["area", "year"]).size()).reset_index()
-    outlines = lots.dissolve("area").convex_hull
-    places = gpd.GeoDataFrame(places.assign(currency="reais", group="Centro", in_study=places["area"] == "Cais"),
+    outlines = lots[lots.geometry.notna()].assign(geometry=lambda table: table.make_valid()).dissolve("area").convex_hull
+    places = gpd.GeoDataFrame(places.assign(currency="reais", group=places["area"].map({"Cais": "Centro", "Morro": "Norte"})),
                               geometry=places["area"].map(outlines).to_numpy(), crs=31982)
-    return {"yearly-lots": lots[LOTS_COLUMNS], "yearly-neighborhoods": places[PLACES_COLUMNS]}
+    tables = {"yearly-lots": lots[LOTS_COLUMNS], "yearly-neighborhoods": places[PLACES_COLUMNS[:-1]]}
+    return {name: table.rename(columns=THEIR_NAMES) for name, table in tables.items()}
+
+
+def _run_of(tables: dict) -> Run:
+    """The example with another city's *tables* in its loading nodes, put there
+    as the walkthrough says: with its line that gives the columns their names
+    here, and with the part of that city to color."""
+    (renames,) = re.findall(r"`(data = data\.rename\([^`]+\))`", EXAMPLE.with_suffix(".md").read_text(encoding="utf-8"))
+    loads, part, code = "data = curio_load_data([!! data !!])\n", '"Brooklyn"', {name: NODES[name]["content"] for name in LOADING}
+    assert all(held.count(loads) == 1 for held in code.values()) and code["yearly-neighborhoods"].count(part) == 1
+    return Run(tables=tables, code={name: held.replace(loads, f"{loads}{renames}\n").replace(part, '"Centro"') for name, held in code.items()})
 
 
 @pytest.fixture(scope="module")
 def elsewhere(package_module) -> Run:
-    return Run(loaded=_another_city())
+    return _run_of(_another_city())
 
 
 def test_the_loading_nodes_hand_on_the_columns_the_others_read(brooklyn, elsewhere):
     for run in (brooklyn, elsewhere):
-        assert list(run["yearly-lots"].columns) == LOTS_COLUMNS
-        assert list(run["yearly-neighborhoods"].columns) == PLACES_COLUMNS
+        lots, places = run["yearly-lots"], run["yearly-neighborhoods"]
+        assert (list(lots.columns), list(places.columns)) == (LOTS_COLUMNS, PLACES_COLUMNS)
+        # Names are text and years are whole, whatever the table holds them as.
+        assert all(isinstance(name, str) for name in (*lots["lot"], *lots["block"], *places["area"]))
+        assert lots["year"].dtype.kind == places["year"].dtype.kind == "i"
 
 
 def test_another_city_goes_through_the_same_nodes(elsewhere):
@@ -252,53 +303,105 @@ def test_another_city_goes_through_the_same_nodes(elsewhere):
     number are found, and the views name the city's own years and money."""
     lots = elsewhere["linked-lots"]["lots"].set_index("lot_year")
     assert lots["became"].to_dict() == {
-        "2001/A": "as it was", "2003/A": "merged", "2008/A": "merged", "2001/B": "as it was",
-        "2001/C": "as it was", "2003/C": "as it was", "2008/C": "split", "2008/D": "split",
-        "2001/E": "as it was", "2003/F": "new number", "2008/F": "new number",
-        "2001/G": "as it was", "2003/G": "as it was", "2008/G": "as it was",
+        "2001/101": "as it was", "2003/101": "merged", "2008/101": "merged", "2001/102": "as it was",
+        "2001/103": "as it was", "2003/103": "as it was", "2008/103": "split", "2008/104": "split", "2008/105": "no lot before",
+        "2001/106": "as it was", "2003/106": "no lot before", "2008/106": "no lot before",
+        "2001/201": "as it was", "2003/202": "new number", "2008/202": "new number",
+        "2001/301": "as it was", "2003/301": "as it was", "2008/301": "as it was",
+        "2001/302": "as it was", "2003/302": "as it was", "2008/302": "as it was",
+        "2001/303": "as it was", "2003/303": "as it was", "2008/303": "as it was",
     }
 
     history, places, _ = elsewhere["blocks-in-view"]
     history = history.set_index("cell")
     assert history["value"].to_dict() == {
-        "2001/R1": 200, "2003/R1": 900, "2008/R1": 1200, "2001/R2": 150, "2003/R2": 150, "2008/R2": 150, "2001/R3": 0, "2003/R3": 0, "2008/R3": 0}
+        "2001/1": 250, "2003/1": 950, "2008/1": 6250, "2001/2": 150, "2003/2": 150, "2008/2": 150, "2001/3": 0, "2003/3": 0, "2008/3": 0}
     assert history["change"].to_dict() == {
-        "2001/R1": 0, "2003/R1": 700, "2008/R1": 1000, "2001/R2": 0, "2003/R2": 0, "2008/R2": 0, "2001/R3": 0, "2003/R3": 0, "2008/R3": 0}
+        "2001/1": 0, "2003/1": 700, "2008/1": 6000, "2001/2": 0, "2003/2": 0, "2008/2": 0, "2001/3": 0, "2003/3": 0, "2008/3": 0}
     assert history["title"].unique().tolist() == ["Blocks: floor area of homes (m²), change since 2001"]
     assert history["limit"].iloc[0].endswith("The map shows 2008.")
-    # An outline is of all the ground its lots had, 50 by 30 m here.
-    outlines = places.set_index("block").to_crs(31982).area.round()
-    assert outlines.to_dict() == {"R1": 1500, "R2": 300, "R3": 3000}
+    # An outline is of all the ground its lots had: 70 by 30 m, 10 by 30 m, and 110 by 30 m with the two halves of a bow.
+    outlines = places.set_index("block").to_crs(31982).area
+    assert outlines.to_dict() == pytest.approx({"1": 2100, "2": 300, "3": 3450}, abs=1)
 
     # The block with the most mergers and splits opens, and its lineage with the most lots.
     points, _ = elsewhere["block-lineages"]
-    assert points["title"].iloc[0] == "Block R1: its lots that split, merged or took a new number"
-    assert points.drop_duplicates("lot")["lot"].tolist() == ["A", "B", "C", "D"]
+    assert points["title"].iloc[0] == "Block 1: its lots that split, merged or took a new number"
+    assert points.drop_duplicates("lot")["lot"].tolist() == ["101", "102", "103", "104"]
     shapes = elsewhere["shapes-by-period"]
     assert shapes[shapes["kind"] == "label"]["label"].tolist() == ["2001", "2003 to 2008"]
     assert shapes[shapes["kind"] == "shape"][["lot", "begins", "ends", "ground"]].round().to_numpy().tolist() == [
-        ["A", 2001, 2001, 300], ["B", 2001, 2001, 300], ["A", 2003, 2008, 600]]
+        ["101", 2001, 2001, 300], ["102", 2001, 2001, 300], ["101", 2003, 2008, 600]]
+    # A click on another block, as a chart writes it: one with a new number, and one of no lineage, which shows each lot once.
+    clicked = {block: elsewhere.again(picks={"block-lineages": {"block": [block]}}) for block in ("2", "3")}
+    assert [run["block-lineages"][0]["title"].iloc[0] for run in clicked.values()] == [
+        "Block 2: its lots that split, merged or took a new number", "Block 3: none of its lots split, merged or took a new number"]
+    shapes = {block: run["shapes-by-period"][lambda drawn: drawn["kind"] == "shape"] for block, run in clicked.items()}
+    assert shapes["2"][["lot", "begins", "ends"]].to_numpy().tolist() == [["201", 2001, 2001], ["202", 2003, 2008]]
+    assert dict(zip(shapes["3"]["lot"], shapes["3"]["ground"].round())) == {"301": 3000, "302": 300, "303": 150}
 
     history, places, no_value = elsewhere["lots-in-view"]
-    assert history["title"].iloc[0] == "Lots of block R1: floor area of homes (m²), change since 2001"
-    assert sorted(places["lot"]) == ["A", "C", "D", "F", "G"]
-    # F and D have no value in 2001, so they have no change since then.
-    assert sorted(no_value["lot"]) == ["D", "F"]
+    assert history["title"].iloc[0] == "Lots of block 1: floor area of homes (m²), change since 2001"
+    assert sorted(places["lot"]) == ["101", "103", "104", "105", "106", "202", "301", "302", "303"]
+    # Three of them have no value in 2001, so they have no change since then.
+    assert sorted(no_value["lot"]) == ["104", "105", "202"]
+    assert history.set_index("cell")["became"]["2008/105"] == "no lot before"
 
     history, places, no_value = elsewhere["neighborhoods-in-view"]
     assert history["area"].unique().tolist() == ["Cais"]
     assert sorted(places["area"]) == ["Cais", "Morro"] and no_value["area"].tolist() == ["Morro"]
 
-    answer = elsewhere["floor-area"].set_index(["floors_of", "area", "year", "lineage_became"])["floor_area"]
+    # Every lot counts in the floors, whatever became of it and wherever it is.
+    floors = elsewhere["floor-area"]
+    answer = floors.set_index(["floors_of", "area", "year", "lineage_became"])["floor_area"]
     assert answer["homes", "Cais"].to_dict() == {
-        (2001, "merged or split"): 200, (2001, "new number"): 150, (2003, "merged or split"): 900, (2003, "new number"): 150,
-        (2008, "merged or split"): 1200, (2008, "new number"): 150}
+        (2001, "as it was"): 50, (2001, "merged or split"): 200, (2001, "new number"): 150,
+        (2003, "as it was"): 0, (2003, "merged or split"): 900, (2003, "new number"): 150, (2003, "no lot before"): 50,
+        (2008, "as it was"): 0, (2008, "merged or split"): 1200, (2008, "new number"): 150, (2008, "no lot before"): 5050}
+    whole = elsewhere["yearly-lots"].groupby("year")[["home_area", "office_area"]].sum()
+    assert floors.groupby(["year", "floors_of"])["floor_area"].sum().unstack()[["homes", "offices"]].to_numpy().tolist() == whole.to_numpy().tolist()
     assert elsewhere["lots-to-plot"]["bar_title"].iloc[0] == "Lots of 2008 by use"
 
     in_money = elsewhere.again(study_settings={"measure": "assessed value of a square metre", "show": "value"})["blocks-in-view"][0]
     assert in_money["title"].iloc[0] == "Blocks: assessed value of a square metre (reais per m²)"
-    # The sum of the values over the sum of the ground: 15,000 and 900 of the homes, over 1,500 m².
-    assert in_money.set_index("cell")["value"]["2003/R1"] == pytest.approx(15_900 / 1_500)
+    # The sum of the values over the sum of the ground: 15,000 and 900 of the homes, over 1,500 m². The land of 106 is not known that year.
+    assert in_money.set_index("cell")["value"]["2003/1"] == pytest.approx(15_900 / 1_500)
+
+
+def test_some_years_before_is_years_and_not_releases(elsewhere):
+    """The releases are of 2001, 2003 and 2008. Five years before 2008 there is
+    one, and two years before it there is none."""
+    def changes(**settings):
+        history = elsewhere.again(study_settings=settings)["blocks-in-view"][0]
+        return history["title"].iloc[0], history[history["block"] == "1"].set_index("year")["change"].fillna(-1).to_dict()
+
+    assert changes(since="some years before", years=5) == (
+        "Blocks: floor area of homes (m²), change since 5 years before", {2001: -1, 2003: -1, 2008: 5300})
+    assert changes(since="some years before", years=2)[1] == {2001: -1, 2003: 700, 2008: -1}
+    # One year for all is the last release that is as many years back, and the title names it.
+    assert changes(since="one year for all", years=4) == (
+        "Blocks: floor area of homes (m²), change since 2003", {2001: -700, 2003: 0, 2008: 5300})
+
+
+def test_a_city_that_gives_its_lots_and_nothing_else_goes_through_too(package_module):
+    """With no column but those the walkthrough asks for, every node runs, and
+    nothing that is not known is shown as 0."""
+    tables = _another_city()
+    for table, needed in (("yearly-lots", ["parcela", "ano", "quadra", "geometry"]), ("yearly-neighborhoods", ["area", "group", "ano", "lots", "geometry"])):
+        tables[table] = tables[table].assign(**{column: None for column in tables[table].columns if column not in needed})
+    run = _run_of(tables)
+    for name in ("neighborhoods-in-view", "blocks-in-view", "lots-in-view"):
+        history, places, no_value = run[name]
+        assert history["value"].isna().all() and len(no_value) == len(places) > 0
+    assert run["shapes-by-period"]["kind"].value_counts().to_dict() == {"shape": 3, "link": 2, "label": 2}
+    assert run["lots-to-plot"]["bar"].isna().all() and run["filter-lots"]["passes"].all()
+    assert run["floor-area"]["area"].unique().tolist() == ["no neighborhood given"] and run["floor-area"]["floor_area"].isna().all()
+
+
+def test_a_part_of_the_city_that_no_neighborhood_is_in_is_told(package_module):
+    code = NODES["yearly-neighborhoods"]["content"].replace('"Brooklyn"', '"The Bronx"')
+    with pytest.raises(ValueError, match="choose one of these groups: Bronx, Brooklyn, Manhattan, Queens, Staten Island"):
+        Run(code={"yearly-neighborhoods": code})["neighborhoods-in-view"]
 
 
 def test_only_the_loading_nodes_name_the_city_its_source_or_a_year():
@@ -349,6 +452,47 @@ def test_a_click_on_what_is_no_longer_there_is_none(brooklyn):
 
     gone = brooklyn.again(lots_to_plot={"one": "land"}, picks={"filter-lots": {"bars": ["vacant"]}})["filter-lots"]
     assert gone["passes"].all()
+
+
+def test_a_dot_of_a_lot_that_nothing_happened_to_is_a_lineage_of_its_own(brooklyn):
+    """So a click on it lights that lot in the views linked to Lineages, and no
+    other: a view matches the lineage of what is clicked."""
+    quiet = brooklyn.again(picks={"block-lineages": {"block": ["270"]}})
+    points, (history, places, _) = quiet["block-lineages"][0], quiet["lots-in-view"]
+    dot = points.iloc[-1]
+    assert set(points.loc[points["lineage"] == dot["lineage"], "lot"]) == {dot["lot"]}
+    assert places.loc[places["lineage"] == dot["lineage"], "lot"].tolist() == [dot["lot"]]
+    assert not any(table["lineage"].isna().any() for table in (points, history, places))
+    shapes = quiet.again(picks={"shapes-by-period": {"lineage": [dot["lot_year"]]}})["shapes-by-period"]
+    assert shapes[shapes["kind"] == "shape"]["lot"].unique().tolist() == [dot["lot"]]
+
+
+def test_a_measure_that_did_not_change_keeps_its_colors_and_its_words(brooklyn):
+    """A lot is one lot in every year, so its number of lots never changes: it
+    has the color of no change. With no lot left, no number is made up."""
+    history, places, no_value = brooklyn.again(study_settings={"measure": "lots"})["lots-in-view"]
+    assert places["shade"].dropna().unique().tolist() == [0] and len(no_value) == places["shown"].isna().sum() == 197
+    assert history["limit"].iloc[0] == "The colors reach their limit at a gain or a loss of 1. The map shows 2025."
+    history, places, no_value = brooklyn.again(filter_lots={"written": "land_area > 1e9"})["blocks-in-view"]
+    assert len(no_value) == len(places) and "nan" not in history["limit"].iloc[0]
+
+
+def test_an_amount_that_is_not_known_is_no_zero(brooklyn):
+    """The city gives no land for some lots in some years. A block none of
+    whose land is known is empty, and a block's value of a square metre leaves
+    out the lots whose land is not known."""
+    lots = brooklyn["linked-lots"]["lots"]
+    land = brooklyn.again(study_settings={"measure": "land", "rows": 1000})["blocks-in-view"][0].set_index(["block", "year"])["value"]
+    for block in ("5", "12"):
+        assert land[block].loc[:2018].isna().all() and land[block].loc[2019:].notna().all()
+    price = brooklyn.again(study_settings={"measure": "assessed value of a square metre", "show": "value", "rows": 1000})["blocks-in-view"][0]
+    price = price.set_index(["block", "year"])["value"]
+    known = lots[lots["land_area"] > 0].groupby(["block", "year"])[["total_value", "land_area"]].sum()
+    known = (known["total_value"] / known["land_area"]).reindex(price.index)
+    assert price.fillna(-1).to_numpy() == pytest.approx(known.fillna(-1).to_numpy())
+    # Two condominiums of block 166 have a value and no land in 2018.
+    without = lots[(lots["block"] == "166") & (lots["year"] == 2018) & lots["land_area"].isna()]
+    assert len(without) == 2 and without["total_value"].sum() > 70e6 and round(price["166", 2018]) == 6_521
 
 
 def test_a_filter_changes_the_totals_of_each_year_by_itself_and_keeps_every_lot(brooklyn):
@@ -439,9 +583,40 @@ def test_the_colors_end_where_autarks_do(brooklyn):
 
 
 def test_the_age_of_a_lot_counts_from_the_first_year_of_its_number(brooklyn):
-    history = brooklyn.again(lots_in_view={"age": True}, study_settings={"show": "value"})["lots-in-view"][0]
+    """The check box shows ages with the settings as they ship, which show a
+    change of every other measure."""
+    history, places, no_value = brooklyn.again(lots_in_view={"age": True})["lots-in-view"]
     ages = history.set_index("cell")["value"]
     assert ages["2011/3001740001"] == 0 and ages["2024/3001740001"] == 13 and ages["2025/3001747503"] == 0
+    assert history["title"].iloc[0] == "Lots of block 174: years since its number was first used"
+    # The oldest has the strongest color, and every lot has one.
+    assert places.loc[places["shown"].idxmax(), "shade"] == 1 and places["shade"].nunique() > 10 and no_value.empty
+
+
+def test_the_other_settings_do_what_they_say(brooklyn):
+    import numpy as np
+    import pandas as pd
+
+    lots = brooklyn["linked-lots"]["lots"]
+    settings = {"measure": "floor area of homes", "show": "value", "rows": 1000}
+    history, places, _ = brooklyn.again(study_settings={**settings, "of": "mean of a lot"})["blocks-in-view"]
+    means = lots.groupby(["block", "year"])["home_area"].agg(lambda homes: homes.sum() / len(homes))
+    assert history["title"].iloc[0] == "Blocks: floor area of homes, mean of a lot (m²)"
+    assert history.set_index(["block", "year"])["value"].to_numpy() == pytest.approx(means.reindex(history.set_index(["block", "year"]).index).to_numpy())
+    # The year of the maps, back from the last.
+    history, places, _ = brooklyn.again(study_settings={**settings, "map_year": 3})["blocks-in-view"]
+    then = history[history["year"] == 2022].set_index("block")["value"]
+    assert history["limit"].iloc[0].endswith("The map shows 2022.") and places.set_index("block")["shown"].to_dict() == then.to_dict()
+    # The order of the rows: by name, 9 before 10, and by the value in the maps' year.
+    by_name = brooklyn.again(study_settings={**settings, "order": "name"})["blocks-in-view"][0]["block"].drop_duplicates().tolist()
+    assert by_name == sorted(by_name, key=int)
+    by_value = brooklyn.again(study_settings={**settings, "order": "value in the year of the maps"})["blocks-in-view"][0]
+    assert by_value[by_value["year"] == 2025]["value"].is_monotonic_decreasing
+    # The typical range leaves out the lots past the percentile 98 of either value, and keeps the others where they are.
+    typical, full = (brooklyn.again(lots_to_plot={"typical": on})["lots-to-plot"] for on in (True, False))
+    far = pd.concat([full[axis] > np.ceil(full.loc[full[axis] > 0, axis].quantile(0.98)) for axis in ("x", "y")], axis=1).any(axis=1)
+    assert 0 < far.sum() < len(full) / 20 and typical.loc[far, ["x", "y"]].isna().all(axis=None)
+    assert typical.loc[~far, ["x", "y"]].equals(full.loc[~far, ["x", "y"]])
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +648,9 @@ def test_the_walkthrough_prints_the_numbers_of_a_run(brooklyn):
     given_back = added.copy()
     given_back["as it was"] += lost.sum()
     by_area = places[places["in_study"]].pivot(index="area", columns="year", values="home_area")
+    # What the lots whose land is not given do to a neighborhood's value of a square metre.
+    totals, known = places.set_index(["area", "year"]), lots[lots["land_area"] > 0].groupby(["area", "year"])[["total_value", "land_area"]].sum()
+    too_high = (totals["total_value"] / totals["land_area"]).reindex(known.index) / (known["total_value"] / known["land_area"]) - 1
     # Lots that turn into parks, with the settings the walkthrough names: each such block is listed, and gets a color.
     parks = brooklyn.again(filter_lots={"uses": ["open space"]}, study_settings={"measure": "lots", "show": "value"})
     parks = parks["blocks-in-view"][0].pivot(index="block", columns="year", values=["value", "shade"])
@@ -499,6 +677,7 @@ def test_the_walkthrough_prints_the_numbers_of_a_run(brooklyn):
         *(f"| {word} | {color} | {now['became'].value_counts()[name]:,} |" for name, word, color in (
             ("as it was", "`as it was`", "gray"), ("new number", "`new number`", "green"),
             ("merged", "`merged`, from several lots", "blue"), ("split", "`split`, off a larger lot", "orange"))),
+        f"| `no lot before`, such as a street that became a lot | brown | {(now['became'] == 'no lot before').sum()} |",
         f"the block with the most mergers and splits, block {block['block'].iloc[0]}.",
         f"one of them has {block['home_area']['2022/3001747502']:,.0f} m² of homes;",
         f"with {block['home_area']['2025/3001747503']:,.0f} m² of homes.",
@@ -507,6 +686,8 @@ def test_the_walkthrough_prints_the_numbers_of_a_run(brooklyn):
         f"In Brooklyn Heights and Cobble Hill the first share is {heights['merged or split']:.0%}",
         f"they went from {thousands(offices[first]['merged or split'])} to {thousands(offices[last]['merged or split'])} m².",
         f"{lineages['new number']} of {lineages.sum()}, are only new numbers.",
+        f"The city's files give no land in {lots['land_area'].isna().sum()} of the lots' rows.",
+        f"which makes it up to {too_high.max():.1%} too high, in {too_high.idxmax()[1]}.",
     ]
     text = " ".join(EXAMPLE.with_suffix(".md").read_text(encoding="utf-8").split())
     missing = [sentence for sentence in said if " ".join(sentence.split()) not in text]

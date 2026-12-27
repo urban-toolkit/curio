@@ -30,24 +30,34 @@ flowchart LR
     L[yearly-lots · Data Loading<br/>the lots, year by year]
     H[yearly-neighborhoods · Data Loading<br/>the city's neighborhoods, year by year]
   end
-  L --> K[linked-lots · Link Lots Across Years<br/>which split, merged or took a new number]
   S[study-settings · Python<br/>the measure, and the years to compare]
+  L --> K[linked-lots · Link Lots Across Years<br/>which split, merged or took a new number]
   K --> B[block-lineages · Python<br/>the lots of one block and their links]
   B --> G[lineage-chart · Vega-Lite<br/>its lots, year by year]
-  B --> P[shapes-by-period · Python] --> Q[shapes-over-time · Vega-Lite<br/>their shapes, period by period]
-  K --> A[floor-area · Python] --> W[homes-and-offices · Vega-Lite<br/>what was built, and on which lots]
-  K --> O[lots-to-plot · Python] --> V[one-value, two-values · Vega-Lite<br/>charts of the lots, to filter by]
+  B --> P[shapes-by-period · Python<br/>the shapes of one lineage]
+  P --> Q[shapes-over-time · Vega-Lite<br/>the shapes, period by period]
+  K --> A[floor-area · Python<br/>floors, by what became of the lot]
+  A --> W[homes-and-offices · Vega-Lite<br/>what was built, and on which lots]
+  K --> O[lots-to-plot · Python<br/>one value and two values of each lot]
+  O --> V[one-value · Vega-Lite<br/>bars of lots, to filter by]
+  O --> T[two-values · Vega-Lite<br/>a dot for each lot]
   K --> F[filter-lots · Python<br/>marks the lots that pass]
   O --> F
-  F --> X[blocks-in-view · Python] --> Y[block-map, block-history<br/>the blocks]
-  F --> Z[lots-in-view · Python] --> M[lot-map, lot-history<br/>the lots]
+  F --> X[blocks-in-view · Python<br/>the measure of each block]
+  X --> Y[block-map · autk-grammar]
+  X --> I[block-history · Vega-Lite]
+  F --> Z[lots-in-view · Python<br/>the measure of each lot]
   B --> Z
-  H --> N[neighborhoods-in-view · Python] --> R[neighborhood-map, neighborhood-history<br/>the neighborhoods]
-  S --> N
+  Z --> M[lot-map · autk-grammar]
+  Z --> J[lot-history · Vega-Lite]
+  H --> N[neighborhoods-in-view · Python<br/>the measure of each neighborhood]
+  N --> R[neighborhood-map · autk-grammar]
+  N --> U[neighborhood-history · Vega-Lite]
+  S --> O
   S --> X
   S --> Z
-  S --> O
-  Y -.->|a click on a block| B
+  S --> N
+  I -.->|a click on a block| B
   G -.->|a click on a lineage| P
   V -.->|a click on bars| F
 ```
@@ -86,7 +96,15 @@ The two Data Loading nodes are the only ones that know New York. **Lots** loads 
 **Neighborhoods** loads the totals of the same measures, and says which neighborhoods the map colors:
 
 ```python
+# The neighborhoods of a city, a row for each one and year, with the totals of its lots. Drop another city's table here.
+data = curio_load_data([!! data !!])
+
+# A neighborhood goes by its name, and a year is a whole number.
+data = data.astype({"area": str, "year": int})
+
+# The part of the city that the map colors. The others are drawn in gray.
 data["in_study"] = data["group"] == "Brooklyn"
+return data
 ```
 
 Write another borough there to look at its neighborhoods.
@@ -97,6 +115,15 @@ Write another borough there to look at its neighborhoods.
 smaller one. Lots joined by links, directly or through others, are one **lineage**.
 
 ```python
+"""Link Lots Across Years.
+
+Input: a table with a row for each lot and year, and the lot's shape in that
+year. The widgets name its columns for the number, the year and the block, and
+set how much two lots must share to be linked and how far an outline may move
+and still be the same. Returns `lots`, the same rows with what became of each
+one, and `links`, a row for each link between two years.
+"""
+
 from parcel_history import link_lots
 
 return link_lots(
@@ -118,6 +145,7 @@ became a condominium. Each row gets a word for what became of the lot by that ye
 | `new number` | green | 104 |
 | `merged`, from several lots | blue | 88 |
 | `split`, off a larger lot | orange | 93 |
+| `no lot before`, such as a street that became a lot | brown | 0 |
 
 The package's [README](../../packages/curio.parcel-history@1/README.md) says what the node returns, column by column.
 
@@ -139,7 +167,8 @@ To follow another block:
 1. In **Block history**, click a cell of its row. The block lights up on the **Block map**.
 2. Run **Lineages**, then **Lot history**. **Lineages of a block** reads the click through its selection tag,
    `[!! selection block !!]`.
-3. Click a dot in **Lineages**. Its whole lineage lights up there, on the **Lot map** and in **Lot history**.
+3. Click a dot in **Lineages**. Its whole lineage lights up there, on the **Lot map**, and in **Lot history** for the
+   lots that it lists.
 4. Run **Shapes over time** to see the shapes of that lineage.
 
 With nothing clicked, the widget of **Lineages of a block** picks the block by its rank: 1 has the most mergers and
@@ -183,7 +212,7 @@ block of Step 3. It opens on the floor area of homes and its change since the fi
 | **Measure** | Floor area of homes or offices, land, buildings, lots, or assessed values |
 | **Of a neighborhood or a block** | The sum over its lots, or the mean of a lot |
 | **Maps and matrices show its** | Change, or value. The lines under each matrix show the other one |
-| **Change since** | The first year, the year before, some years before, or one year for all |
+| **Change since** | The first year, the year before, some years before, or one year for all. **Years back** says how many, for the last two |
 | **Year of the maps, back from the last** | 0 is the last year, 1 the one before |
 | **Order of the rows**, **Rows** | What a matrix lists, those that changed the most first |
 
@@ -226,10 +255,12 @@ A click on a dot of **Lineages** lights its lineage on the **Lot map** and in **
 Only the two loading nodes change:
 
 1. Drop your own table on **Lots**, with a row for each lot and year, and give its columns the names of Step 1 there,
-   as in `data = data.rename(columns={"parcela": "lot", "ano": "year", "quadra": "block"})`. A column you have nothing
-   for can be empty. The years need not follow one another: a lot is linked to the next year the table has.
-2. Give **Neighborhoods** the yearly totals of your areas, with `area`, `group`, `lots` and the measures, and choose
-   there which of them the map colors.
+   as in `data = data.rename(columns={"parcela": "lot", "ano": "year", "quadra": "block"})`. Every row needs its lot, its
+   year and its block, and a lot with no shape is linked to none. The other columns can be empty. The years need not
+   follow one another: a lot is linked to the next year the table has, and **some years before** gives a change to each
+   year that has another so many years before it.
+2. In the same way, give **Neighborhoods** the yearly totals of your areas, with the columns `area`, `group`, `year` and
+   `lots`, the measures, `currency` and `geometry`, and choose there which groups the map colors.
 
 Every other node keeps its code and its settings.
 
@@ -240,6 +271,8 @@ Every other node keeps its code and its settings.
 - Lots are linked inside their own block, so a merger across a closed street is not found.
 - A boundary that moves by a quarter of the smaller lot counts as a merger and a split.
 - Assessed values are in the dollars of each year.
+- The city's files give no land in 206 of the lots' rows. A block's value of a square metre leaves those lots out. A
+  neighborhood's counts their value, which makes it up to 4.7% too high, in 2018.
 
 These are findings of this port, but for the first, which is Autark's own note.
 
@@ -255,6 +288,8 @@ These are findings of this port, but for the first, which is Autark's own note.
 
 The port gives the same links, lineages and yearly totals of blocks as Autark's version on these lots, and the same
 shapes for every lineage but one. The city gave the number of that one's first lot to another lot years later. Autark
-opens a history by the lot's number, so it shows both, while a click here follows the lineage that is clicked.
+opens a history by the lot's number, so it shows both, while a click here follows the lineage that is clicked. It also
+draws the first year as a period of its own, and gives a block 0 where the city gives the land of none of its lots. Here
+the first period lasts until something changes, and such a block has no value.
 [Issue #1891](https://github.com/urban-toolkit/curio/issues/1891) maps each step and view of the original to a node here,
 and says what was left out.

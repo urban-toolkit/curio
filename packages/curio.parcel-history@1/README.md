@@ -43,8 +43,8 @@ Two tables, each under its name.
 | `shape_id` | The id of its shape, the same in every year the lot keeps it |
 | `came_from` | The number of the lot it came from. A lot keeps the one it got when it split or merged |
 | `lineage` | The id of the lots that links join to it, when they have more than one number: the `lot_year` of the earliest |
-| `became` | What became of it by that year: `as it was` in the first year of the table, `merged` from several lots, `split` off a larger one, or the same with a `new number` |
-| `lineage_became` | The same of the whole lineage: `merged or split`, `new number` or `as it was` |
+| `became` | What became of it by that year: `as it was` in the first year of the table, `merged` from several lots, `split` off a larger one, or the same with a `new number`. A lot of a later year whose block had no lot on that ground the year before reads `no lot before` |
+| `lineage_became` | The same of the whole lineage: `merged or split`, `new number`, `as it was` or `no lot before` |
 
 **`links`**, a row for each link: `from` and `to`, the ids of its two rows,
 their `block` and `lineage`, the ground they share in square metres
@@ -60,7 +60,11 @@ Read one in the next node as `[!! input_0:lots !!]` or `[!! input_0:links !!]`.
   their own block.
 - A boundary that moves by a quarter of a lot counts as a split and a merger.
 - A new number alone is often a building that became a condominium.
-- A lot of a later year with nothing before it has no `became`.
+- `no lot before` can be a street that became a lot. It can also be a block that
+  was given another number, a release that leaves the lot out, or one that has
+  no shape for it.
+- Lots drawn over one another, such as the units of a condominium, are linked to
+  one another, and share a lineage. Each keeps its own word.
 
 ## Functions
 
