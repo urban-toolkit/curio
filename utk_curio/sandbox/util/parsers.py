@@ -156,6 +156,11 @@ def parseInput(parsed_json, *, raster_from=None):
     data_type = parsed_json.get('dataType')
     data_value = parsed_json.get('data')
 
+    if data_value is None and 'path' in parsed_json:
+        # An output's name, whose value is not here to read.
+        from utk_curio.sandbox.util.stored_inputs import NAME_FOR_A_VALUE
+
+        raise KeyError(NAME_FOR_A_VALUE)
     if data_type in ['int', 'float', 'bool', 'dict', 'str']:
         return parse_primitive(data_type, data_value)
     elif data_type == 'list':

@@ -203,6 +203,24 @@ def _his_build_naming(client, alice, alice_token, bob, monkeypatch, *, named: st
     }
 
 
+@pytest.mark.parametrize("case", ["first", "second"])
+def test_what_the_tests_before_searched_spends_no_portals_requests_of_a_test(case):
+    """Two builds that ought to read alike are told alike of a portal only
+    while it answers both. Each case spends all the requests a portal takes in
+    a minute, and the second finds them unspent."""
+    from utk_curio.backend.app.discovery.domain.errors import RateLimited
+    from utk_curio.backend.app.discovery.infrastructure import ratelimit
+
+    def refused() -> bool:
+        try:
+            ratelimit.limiter.check("1", "source.a-portal@1", 2)
+        except RateLimited:
+            return True
+        return False
+
+    assert [refused() for _request in range(3)] == [False, False, True]
+
+
 class TestALoaderIsNeverBuiltOnAnotherDataset:
     """A loader whose Data widget holds a dataset's id, or whose goal writes
     one, is built on that dataset until the user picks a source on its card:

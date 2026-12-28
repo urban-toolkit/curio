@@ -673,6 +673,19 @@ def parse_workflow_dict(
 # "dataType": <sandbox data type | "outputs">}``.
 
 
+def several_inputs(refs: list) -> dict:
+    """The reference of several inputs, *refs*, in circle order. One that is
+    several itself, as a Data Pool or a view of several inputs hands them on,
+    is the bundle a run on the server holds in its place
+    (``run_engine.node_input``)."""
+    return {
+        "path": [
+            {"dataType": "outputs", "data": ref["path"]} if isinstance(ref.get("path"), list) else ref for ref in refs
+        ],
+        "dataType": "outputs",
+    }
+
+
 def resolve_node_input(spec, node_id: str, outputs: dict) -> dict:
     """Return the input reference for *node_id*, for a node about to execute.
 
@@ -685,7 +698,7 @@ def resolve_node_input(spec, node_id: str, outputs: dict) -> dict:
         return {"path": "", "dataType": ""}
     if len(upstreams) == 1:
         return dict(outputs[upstreams[0]])
-    return {"path": [outputs[uid] for uid in upstreams], "dataType": "outputs"}
+    return several_inputs([outputs[uid] for uid in upstreams])
 
 
 def propagate_node_input(spec, node_id: str, outputs: dict) -> dict | None:
@@ -710,10 +723,7 @@ def propagate_node_input(spec, node_id: str, outputs: dict) -> dict | None:
     if len(upstreams) == 1 and upstreams[0] in outputs:
         return dict(outputs[upstreams[0]])
     if len(upstreams) > 1:
-        return {
-            "path": [outputs[uid] for uid in upstreams if uid in outputs],
-            "dataType": "outputs",
-        }
+        return several_inputs([outputs[uid] for uid in upstreams if uid in outputs])
     return None
 
 

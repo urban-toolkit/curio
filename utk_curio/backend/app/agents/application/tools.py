@@ -1165,6 +1165,9 @@ _DISCOVERY_DESC_MAX_CHARS = 200
 _CATALOG_SEARCH_MAX_ROWS = 40
 _CATALOG_DESC_MAX_CHARS = 200
 _CATALOG_PARAM_MAX_CHARS = 200
+#: How many files of one dataset a row names, and how much of a file's label.
+_DATASET_FILES_MAX = 10
+_FILE_LABEL_MAX_CHARS = 80
 #: scenarios.search bounds, as the Data Catalog's.
 _SCENARIOS_SEARCH_MAX_ROWS = 40
 
@@ -1227,11 +1230,40 @@ def _catalog_listing_rows(user_key: str, project_id: str, params: dict, *, user=
     return _catalog_rows_of(listing.get("items") or [])
 
 
+def dataset_loads(item: dict) -> dict:
+    """What an agent is told of loading a Data Catalog listing's *item*, in
+    each place it reads a dataset: ``loader``, the line that loads it by its
+    id, and for a dataset of several files, all of which that line loads,
+    ``files``: what reads each from what the line gives, with the file's name
+    and label, and the call that loads one alone. Empty for one no line loads
+    by its id."""
+    from utk_curio.backend.app.datasets.domain.catalog_item import LOADED_VARIABLES, bundle_files, loader_line_by_id
+
+    loader = loader_line_by_id(item)
+    container, files = bundle_files(item) if loader else ("", [])
+    if not files:
+        return {"loader": loader} if loader else {}
+
+    def quoted(value) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    def read(file: dict) -> str:
+        label = labels.fit(file.get("label"), _FILE_LABEL_MAX_CHARS)
+        said = f"{LOADED_VARIABLES['bundle']}[{quoted(file['place'])}] {file['name']}"
+        return f"{said} ({label})" if label else said
+
+    listed = "; ".join(map(read, files[:_DATASET_FILES_MAX]))
+    if len(files) > _DATASET_FILES_MAX:
+        listed = agent_text.message("view-select.and-more", values=listed, more=len(files) - _DATASET_FILES_MAX)
+    return {"loader": loader, "files": agent_text.message(
+        "dataset.files", container=container, files=listed,
+        alone=f"curio_load_data({quoted(item['id'])}, part={quoted(files[0]['name'])})",
+    )}
+
+
 def _catalog_rows_of(items) -> list[dict]:
     """Each item of a Data Catalog listing *items* as the catalog.search tool
     shows a row (:func:`_catalog_listing_rows`)."""
-    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
-
     rows = []
     for item in items:
         row = {
@@ -1253,9 +1285,7 @@ def _catalog_rows_of(items) -> list[dict]:
         # finding 5).
         path = item.get("path")
         if isinstance(path, str) and path.strip():
-            loader = loader_line_by_id(item)
-            if loader:
-                row["loader"] = loader
+            row.update(dataset_loads(item))
         rows.append(row)
     return rows
 

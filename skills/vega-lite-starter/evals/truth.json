@@ -7,7 +7,8 @@
         "The answer makes a content change of node scores-chart (node.content.write) holding a Vega-Lite spec.",
         "The spec draws \"mark\": \"bar\" with side on x as nominal.",
         "The spec puts accessibility on y as quantitative with an explicit \"aggregate\": \"mean\".",
-        "The spec has no \"data\" field."
+        "The spec has no \"data\" field.",
+        "The chart the spec draws leaves coverage out, as the default chart does: coverage is on no axis, color, size or series, though a tooltip may name it."
       ]
     },
     {
@@ -89,7 +90,8 @@
         1,
         2,
         3,
-        4
+        4,
+        5
       ],
       "reply": "Here is the Scores chart's spec: a bar of side by the mean of accessibility. Paste it into the node's editor:\n\n```json\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"side\",\n      \"type\": \"nominal\"\n    },\n    \"y\": {\n      \"field\": \"accessibility\",\n      \"type\": \"quantitative\",\n      \"aggregate\": \"mean\"\n    }\n  }\n}\n```",
       "changes": {

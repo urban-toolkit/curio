@@ -83,7 +83,7 @@ import {
     withRows, workspaceCrs,
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
-import { executionInputRef, storedInputRef } from '../../utils/flowOutputRef';
+import { executionInputRef, storedInputRef, tabsAlone } from '../../utils/flowOutputRef';
 import { isCirclesBundle, wiredInputSlots } from '../../utils/inputSlots';
 import { restoredLine } from '../../utils/restoredOutputs';
 import { attachMapPressGuard } from './autkMapPressGuard';
@@ -1939,8 +1939,9 @@ export const useAutkGrammarBehavior = (
                 // reference: the DuckDB artifact is a pure function of them, so
                 // they are its key. A section that reads none is keyed on its
                 // sources alone, and an upstream that runs again reloads only
-                // the section that reads it.
-                const sentInput = sectionInputs.length > 0 ? data.input : '';
+                // the section that reads it. Of a Data Pool, the sandbox is
+                // sent the tabs, whose names the page gave the tables.
+                const sentInput = sectionInputs.length > 0 ? tabsAlone(data.input) : '';
                 const cacheKey = sectionInputs.length > 0
                     ? JSON.stringify([resolvedForBackend, loadOptions, executionInputRef(sentInput)])
                     : JSON.stringify([resolvedForBackend, loadOptions]);

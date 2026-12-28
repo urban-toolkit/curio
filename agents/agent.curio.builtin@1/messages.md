@@ -86,7 +86,7 @@ not made again: this turn made this same call already, and nothing has changed s
 
 ## tool-round.checked-again
 
-not run again: this turn ran this same check already, and nothing has changed since, so its result above still holds. Answer the user, or make another call
+not run again: this turn asked this already and nothing changed since, so its result above still holds, and it changed nothing in the dataflow. Answer the user, or make another call
 
 ## tools.result-truncated
 
@@ -1762,6 +1762,10 @@ The user is shown {total} dataset candidate{s} to choose from; Curio checked eac
 
 {unconfirmed} Discovery resource id{s} went unconfirmed, and a row whose id went unconfirmed is not marked downloadable.
 
+## dataset.files
+
+It loads as a {container} of these files: {files}. To load one alone, name it in part: {alone}
+
 ## dataset.catalog-listed
 
 The project's Data Catalog as catalog.search returned it
@@ -1817,6 +1821,14 @@ press its row's Solve in the {name}'s chat to build {node} from it
 ## dataset.pick-download-failed
 
 {failed} Pick another row.
+
+## delegate.in-words-alone
+
+[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. What you make of the text takes a call of your own.{there}]
+
+## delegate.ask-there
+
+When the text proposes a change the user asked for and you cannot make, tell them what is proposed, and that the {agent} makes it when they ask for it in its own chat.
 
 ## delegate.content-not-written
 
@@ -1960,7 +1972,7 @@ no delegate of this agent declares capability {capability}
 
 ## dataset.confirmed-source
 
-The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"), an external row from its exact url.
+The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), but a dataset of several files by its `use` line in catalogDatasets, which loads them all, or one of them alone with `part` when the node needs one; a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"); an external row from its exact url.
 
 ## delegate.result-truncated
 
@@ -2125,6 +2137,18 @@ the arguments must be an object
 ## map-edits.unreadable
 
 Map Editor cannot read this code: {problem}
+
+## map-edits.would-fail
+
+Map Editor: a run of this call would fail, so nothing changed. {reasons}
+
+## map-edits.no-layer
+
+No layer for edit {edits}: add layer="input_1", the one layer input_1 brings, or a layer's own name, as layer="table_osm_buildings".
+
+## map-edits.no-key
+
+No key for edit {edits}: add key="building_id" to the call, the column that identifies a feature.
 
 ## map-edits.made-up-ids
 
@@ -2305,6 +2329,10 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 ## view-select.no-select-fields
 
 {view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"], or, to select the tiles of a map's photo, isPick on its basemap.
+
+## view-select.refused-again
+
+{first} That alone is not enough, so do not promise the selection: once the view names its fields, this same call would still be refused. Tell the user why, too: {then}
 
 ## view-select.which-layer
 
@@ -3055,6 +3083,10 @@ no node feeds {node}, so the server holds no lines of it to check. Tell the user
 ## network.no-input
 
 the server holds no output of what feeds {node}, so there are no lines to check. Tell the user to run {above}, then check again.
+
+## network.no-editor-either
+
+If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one before {node}, and the user connects it.
 
 ## network.browser-only
 

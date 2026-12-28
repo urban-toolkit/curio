@@ -7,7 +7,8 @@ arrived on input circle 0 ... Check the nodes feeding this one", though the
 node feeding it had run. The run now names the cause and asks nothing of the
 sandbox. A bundle of several inputs is read either way, and a reference or
 code that reads no input is not this case. A bundle whose data is no list of
-inputs is refused the same way.
+inputs is refused the same way, and so are inputs gathered on one circle that
+no run reads.
 """
 
 from unittest import mock
@@ -78,3 +79,40 @@ def test_a_bundle_whose_data_is_no_list_is_refused_and_never_asks_the_sandbox():
             "so this node does not run."
         ), data
         assert reply["output"] == {"path": "", "dataType": "str"}
+
+
+def test_inputs_gathered_on_a_circle_that_no_run_reads_are_refused_in_words_and_never_ask_the_sandbox():
+    """One circle of several can hold the inputs a Data Pool or a view
+    gathered, and those can be gathered themselves: a list of inputs at each
+    level, up to 16 levels and 1,000 inputs in all."""
+    def gathered(data):
+        return {"dataType": "outputs", "data": data}
+
+    def nested(levels: int):
+        held = {"path": "1792169042468_bd44c99d", "dataType": "dataframe"}
+        for _ in range(levels):
+            held = gathered([held])
+        return held
+
+    other = {"path": "1792169042469_0a1b2c3d", "dataType": "dataframe"}
+    says = {
+        "what is gathered on one of its circles is not a list of inputs": gathered("1792169042468_bd44c99d"),
+        "its inputs are gathered in more than 16 levels, one inside another": nested(17),
+        # Beside the one on the other circle.
+        "more than 1000 inputs are gathered on its circles": gathered([other] * 1000),
+    }
+    for words, circle in says.items():
+        with mock.patch.object(node_exec, "sandbox_request") as sandbox:
+            reply, status = node_exec._execute(
+                None, "a-token", _run("    return input_1\n", gathered([circle, other])), language="python",
+            )
+
+        sandbox.assert_not_called()
+        assert (status, reply["output"]) == (200, {"path": "", "dataType": "str"}), words
+        assert reply["stderr"] == f"This node's input could not be loaded: {words}"
+
+    for circle in (nested(16), gathered([other] * 999), gathered([])):
+        assert node_exec.outputs_data_problem(gathered([circle, other])) is None
+
+    # One that comes under `path`, as no page sends it, names no output, and the sandbox fails its run.
+    assert node_exec.input_names({"path": [gathered("1792169042468_bd44c99d"), other], "dataType": "file"}) == []

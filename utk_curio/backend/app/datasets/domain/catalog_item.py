@@ -357,6 +357,29 @@ def loader_snippet(
     }
 
 
+def bundle_files(item: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """``(container, files)`` of the Data Catalog listing's *item*, a bundle:
+    the ``tuple``, ``list`` or ``dict`` its loader gives, and each file as its
+    ``bundle.json`` lists it, with its ``place`` in that container, a number
+    or its key, and its ``name``, which ``part`` of ``curio_load_data`` takes.
+    No file for any other dataset, nor for one whose list no load takes."""
+    from utk_curio.sandbox.util.catalog_helpers import bundle_container, bundle_part_file, read_bundle_json
+
+    if item.get("format") != "bundle" or not item.get("path"):
+        return "", []
+    try:
+        held, base = read_bundle_json(item["path"]), Path(item["path"]).parent.parent.resolve()
+        parts = sorted(held["parts"], key=lambda part: part.get("index", 0))
+        bundle_container(held, parts)
+        container = held.get("container") or "tuple"
+        return container, [
+            {**part, "place": part["key"] if container == "dict" else place, "name": os.path.basename(part["file"])}
+            for place, part in enumerate(parts) if bundle_part_file(base, part.get("file")) is not None
+        ]
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return "", []
+
+
 def loader_line_by_id(item: dict[str, Any]) -> str | None:
     """The code that loads the Data Catalog listing's *item* by its id, as
     :func:`loader_snippet` writes it: the listing's own snippet, unless it

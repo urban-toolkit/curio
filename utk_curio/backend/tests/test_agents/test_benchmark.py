@@ -199,6 +199,87 @@ def test_a_spec_check_reads_a_chip_outside_a_string_as_a_string():
     assert checks.passes(_check("spec", path="encoding.color.scale", equals="[!! scenario colors !!]"), run)
 
 
+def _tile(x=None, y=None, width=None, height=None, pinned=True) -> dict:
+    """A node's fields of its tile, as a dataflow holds them: one left out is not there."""
+    fields = {"dashboardPinned": pinned or None, "dashboardX": x, "dashboardY": y, "dashboardWidth": width,
+              "dashboardHeight": height}
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def _dashboard_run(tmp_path: Path, name: str, changed: dict, nodes: dict | None = None):
+    """The record of a run on a dataflow of controls at the top left, a chart
+    beside them, a map below, a table on no dashboard and a note that was
+    unpinned where the table goes, whose nodes the run *changed*, each named
+    with its fields after it."""
+    before = {"controls": _tile(0, 0, 300, 220), "chart": _tile(320, 0, 590, 350), "map": _tile(0, 370, 600, 420),
+              "table": {}, "note": _tile(920, 0, 400, 350, pinned=False), **(nodes or {})}
+    folder = tmp_path / name
+    (folder / "outputs").mkdir(parents=True)
+    (folder / "flow.json").write_text(json.dumps({"dataflow": {"nodes": [
+        {"id": node, "type": "curio.builtin/vis-simple", **fields} for node, fields in before.items()]}}), encoding="utf-8")
+    hows: dict = {}
+    for node, fields in changed.items():
+        if fields is None:
+            hows.setdefault("removed", []).append({"id": node})
+        elif node not in before:
+            hows.setdefault("added", []).append({"id": node, "type": "curio.builtin/vis-simple", **fields})
+        else:
+            hows.setdefault("changed", []).append({"id": node, "changes": {
+                key: {"before": before[node].get(key), "after": value} for key, value in fields.items()}})
+    (folder / "outputs" / "changes.json").write_text(json.dumps({"changed": {"nodes": hows} if hows else {}}),
+                                                     encoding="utf-8")
+    return _checks().RunRecord.of(folder, folder / "flow.json")
+
+
+def test_a_tile_check_asks_that_a_placed_tile_covers_none_and_leaves_the_others(tmp_path):
+    """The run placed the tile named, over no other pinned tile, and every
+    other tile is still pinned, where it was and at its size. A tile the page
+    lays out by itself may be under it, so the check does not hold then."""
+    checks = _checks()
+    beside = _tile(920, 0, 400, 350)
+    meets = {
+        "beside the chart": {"table": beside},
+        "against the chart's edge": {"table": _tile(910, 0, 300, 350)},
+        "below the chart, against the map's edge": {"table": _tile(600, 350, 310, 440)},
+        "beside a tile the run pinned too": {"table": beside, "note": _tile(1330, 0, 400, 350)},
+        "beside a node the run added as a tile": {"table": beside, "new": _tile(920, 360, 400, 350)},
+    }
+    misses = {
+        "nothing done": {},
+        "pinned, and left to the page to place": {"table": _tile()},
+        "a place and no size": {"table": _tile(920, 0)},
+        "placed on no dashboard": {"table": _tile(920, 0, 400, 350, pinned=False)},
+        "another node placed": {"note": _tile()},
+        "on the chart": {"table": _tile(600, 0, 400, 350)},
+        "a corner over the map": {"table": _tile(590, 780, 400, 350)},
+        "around every tile": {"table": _tile(-10, -10, 2000, 2000)},
+        "on a tile the run pinned too": {"table": beside, "note": _tile()},
+        "on a node the run added as a tile": {"table": beside, "new": _tile(1000, 100, 400, 350)},
+        "the chart moved": {"table": beside, "chart": {"dashboardX": 330}},
+        "the chart narrowed": {"table": beside, "chart": {"dashboardWidth": 500}},
+        "the map unpinned": {"table": beside, "map": {"dashboardPinned": None}},
+        "the map deleted": {"table": beside, "map": None},
+    }
+    check = _check("tile", node="table")
+    for at, (what, changed) in enumerate(meets.items()):
+        run = _dashboard_run(tmp_path, f"meets-{at}", changed)
+        assert checks.passes(check, run), what
+        assert not checks.passes(_check("tile", node="table", absent=True), run), what
+    for at, (what, changed) in enumerate(misses.items()):
+        assert not checks.passes(check, _dashboard_run(tmp_path, f"misses-{at}", changed)), what
+    # A tile that has no place of its own, before the run or by it.
+    automatic = _dashboard_run(tmp_path, "automatic", {"table": beside}, {"map": _tile()})
+    assert not checks.passes(check, automatic)
+    # A tile that was there already is placed when the run changes its place or its size, not when it leaves it.
+    there = {"table": beside}
+    assert checks.passes(check, _dashboard_run(tmp_path, "wider", {"table": {"dashboardWidth": 500}}, there))
+    assert not checks.passes(check, _dashboard_run(tmp_path, "left", {"note": {"goal": "x"}}, there))
+    problems: list[str] = []
+    checks.read([{"assertion": 1, "kind": "tile"}, {"assertion": 1, "kind": "tile", "node": "table", "x": 920}], 1,
+                "case 1", problems)
+    assert problems == ["case 1: checks[1]: a tile check needs node", "case 1: checks[2]: a tile check takes no x"]
+
+
 def _write_skill(folder: Path, cases: list[dict], queries: list[dict] | None = None) -> None:
     (folder / "evals").mkdir(parents=True)
     (folder / "SKILL.md").write_text(

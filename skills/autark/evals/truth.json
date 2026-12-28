@@ -6,7 +6,7 @@
       "assertions": [
         "The answer creates one new node (node.create) of type curio.builtin/autk-grammar.",
         "Its document has a \"plot\" with \"mark\": \"bar\", a \"binning-1d\" transform and an \"axis\" that names height.",
-        "The plot's \"dataRef\" is table_osm_buildings, the name the OpenStreetMap layers node gives its buildings.",
+        "The plot's \"dataRef\" is the buildings layer of the OpenStreetMap layers node: the name that node gives it, table_osm_buildings, or its layer chip, [!! input_0:table_osm_buildings !!].",
         "The document has no \"data\" section that loads OpenStreetMap again, and no \"map\": it reads its input and draws one view.",
         "The plot names a brush event, such as \"events\": [\"brushX\"]."
       ]
@@ -35,15 +35,15 @@
       "case": 1,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/11-autark-pbf-loading.json node pbf-plot, its content (a plot of table_osm_buildings: mark bar, axis height and @transform, the binning-1d preset, events brushX), with the Chicago Loop's title from docs/examples/dataflows/interaction-autark.json node ia-plot's content",
+      "source": "docs/examples/11-autark-pbf-loading.json node pbf-plot, its content (a plot of table_osm_buildings: mark bar, axis height and @transform, the binning-1d preset, events brushX), with the Chicago Loop's title from docs/examples/dataflows/interaction-autark.json node ia-plot's content and the layer read by its chip, [!! input_0:table_osm_buildings !!], as docs/examples/dataflows/chicago-loop-layers.json node d517325b-266b-575d-ab48-2685bb889536 reads it",
       "fails": [],
-      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef table_osm_buildings, the name the OpenStreetMap layers node gives its buildings, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas.",
+      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef the buildings layer of its input, [!! input_0:table_osm_buildings !!], and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
-                "content": "{\n  \"plot\": {\n    \"dataRef\": \"table_osm_buildings\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}",
+                "content": "{\n  \"plot\": {\n    \"dataRef\": \"[!! input_0:table_osm_buildings !!]\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}",
                 "goal": "Show a brushable histogram of building heights.",
                 "id": "389eda52-e6cf-4c2a-8a6b-c337d5859650",
                 "title": "Building heights",
@@ -76,7 +76,7 @@
             "nodeType": "curio.builtin/autk-grammar",
             "title": "Building heights",
             "goal": "Show a brushable histogram of building heights.",
-            "content": "{\n  \"plot\": {\n    \"dataRef\": \"table_osm_buildings\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}"
+            "content": "{\n  \"plot\": {\n    \"dataRef\": \"[!! input_0:table_osm_buildings !!]\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}"
           }
         }
       ]
@@ -93,7 +93,7 @@
         4,
         5
       ],
-      "reply": "Here is the document for an Autark histogram of the buildings' heights. Add an Autark node, paste it in and connect the OpenStreetMap layers node to it:\n\n```json\n{\n  \"plot\": {\n    \"dataRef\": \"table_osm_buildings\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}\n```",
+      "reply": "Here is the document for an Autark histogram of the buildings' heights. Add an Autark node, paste it in and connect the OpenStreetMap layers node to it:\n\n```json\n{\n  \"plot\": {\n    \"dataRef\": \"[!! input_0:table_osm_buildings !!]\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -154,6 +154,58 @@
             "title": "Building heights",
             "goal": "Show a brushable histogram of building heights.",
             "content": "{\n  \"plot\": {\n    \"dataRef\": \"table_osm_buildings\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  },\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"table_osm_buildings\"\n      }\n    ]\n  },\n  \"links\": [\n    {\n      \"source\": \"table_osm_buildings\",\n      \"target\": \"buildings\"\n    }\n  ]\n}"
+          }
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "name": "refused-chip",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_execution/test_code_references.py::TestResolveCodeReferences::test_an_input_with_no_edge_is_refused: a node's run refuses the chip of a circle no edge reaches: the buildings read from input_1, where the OpenStreetMap layers node feeds the node's one circle, 0",
+      "fails": [
+        3
+      ],
+      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef the buildings layer of its input, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "{\n  \"plot\": {\n    \"dataRef\": \"[!! input_1:table_osm_buildings !!]\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}",
+                "goal": "Show a brushable histogram of building heights.",
+                "id": "389eda52-e6cf-4c2a-8a6b-c337d5859650",
+                "title": "Building heights",
+                "type": "curio.builtin/autk-grammar"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Autark node · Building heights",
+            "lines": [
+              "Autark · curio.builtin/autk-grammar",
+              "node 389eda52-e6cf-4c2a-8a6b-c337d5859650"
+            ],
+            "nodeId": "389eda52-e6cf-4c2a-8a6b-c337d5859650",
+            "nodeType": "curio.builtin/autk-grammar",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "nodeType": "curio.builtin/autk-grammar",
+            "title": "Building heights",
+            "goal": "Show a brushable histogram of building heights.",
+            "content": "{\n  \"plot\": {\n    \"dataRef\": \"[!! input_1:table_osm_buildings !!]\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"height\",\n      \"@transform\"\n    ],\n    \"title\": \"Chicago Loop building heights\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 12\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}"
           }
         }
       ]

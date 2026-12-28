@@ -486,21 +486,29 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None, 
     from the output it was read from. A persisted wrapper's element that holds
     one fails the input first (``stored_inputs.refuse_rasters_by_name``, in
     ``runner._build_input_spec``). The child rebuilds them as a list, the one
-    the in-process path hands a node's code.
+    the in-process path hands a node's code. The inputs a request's list
+    gathers on one circle (``stored_inputs.Gathered``) are staged by the same
+    rule, each under its place, as a list of their own there.
     """
-    from utk_curio.sandbox.util.stored_inputs import is_ref, ref_name
+    from utk_curio.sandbox.util.stored_inputs import Gathered, is_ref, ref_name
 
     scratch_dir = Path(scratch_dir)
-    items = []
-    for index, ref in enumerate(refs):
-        slot = f"in_{index}"
-        if is_ref(ref):
-            items.append(stage_input(ref_name(ref), scratch_dir, session_id=session_id, slot=slot,
-                                     saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names))
-        else:
-            items.append(_stage_inline(ref, scratch_dir, slot=slot, session_id=session_id,
-                                       saved_paths=saved_paths, names=names))
-    return {"kind": "sequence", "container": "list", "items": items}
+
+    def staged(elements, place, container):
+        return {"kind": "sequence", "container": container, "items": [
+            item(element, f"{place}_{index}") for index, element in enumerate(elements)
+        ]}
+
+    def item(element, slot):
+        if isinstance(element, Gathered):
+            return staged(element, slot, "gathered")
+        if is_ref(element):
+            return stage_input(ref_name(element), scratch_dir, session_id=session_id, slot=slot,
+                               saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names)
+        return _stage_inline(element, scratch_dir, slot=slot, session_id=session_id,
+                             saved_paths=saved_paths, names=names)
+
+    return staged(refs, "in", "list")
 
 
 #: Why an isolated run refuses a Python node's raster an input holds inline
