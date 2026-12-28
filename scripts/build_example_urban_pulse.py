@@ -31,11 +31,15 @@ PACKAGE = REPO / "packages" / "curio.activity-pulses@1"
 SCHEMA = "https://vega.github.io/schema/vega-lite/v6.json"
 STAMP = "2026-12-27T00:00:00Z"
 
-#: The two scenarios. Their colors are the first two of Vega's own list, which
-#: the charts give the areas in the order of their names.
+#: The colors Curio gives new scenarios, in turn (``SCENARIO_COLORS`` in
+#: ``backend/app/projects/scenarios.py``). The charts give them to the areas in
+#: the order of Similar's inputs, so a chart and a map agree, and a copy of a
+#: scenario takes the next one by itself.
+PALETTE = ["#3567c7", "#e86a3c", "#2f8f4a", "#7a4bd1", "#c0392b", "#2e6874", "#996300", "#a3417a"]
+#: The two scenarios, in the order of Similar's inputs.
 CITIES = {
-    "new-york": {"name": "New York", "color": "#4c78a8", "asked": "Rockefeller Center"},
-    "san-francisco": {"name": "San Francisco", "color": "#f58518", "asked": "None"},
+    "new-york": {"name": "New York", "color": PALETTE[0], "asked": "Rockefeller Center"},
+    "san-francisco": {"name": "San Francisco", "color": PALETTE[1], "asked": "None"},
 }
 
 
@@ -119,15 +123,15 @@ return rasterio.open(path)
 """
 
 ROWS_CODE = """\
-# A row for each pulse and each step of the kind of time chosen, hour, weekday
-# or month, with what the chart says of the pulse, and its ranks, by which a
-# brush in Ranks finds it.
+# A row for each pulse and time step, with what the chart says of the pulse, and
+# its ranks, by which a brush in Ranks finds it. The chart draws the kind of time
+# chosen, hour, weekday or month, and its filter can ask about any of them.
 (pulses, beats), time = input_0, input_1
-kind = time.split()[0]
-ranks = [column for column in pulses if column.startswith("rank")]
-about = pulses[["pulse_id", "name", "area", "number", *ranks, "is_reference", "reference_id", "reference", "distance", "nearness"]]
-rows = beats[beats["resolution"] == kind].merge(about, on="pulse_id")
+ranks = [column for column in ("rank", "rank_hour", "rank_weekday", "rank_month") if column in pulses]
+about = pulses[["pulse_id", "name", "area", "area_number", "number", *ranks, "is_reference", "reference_id", "reference", "distance", "nearness"]]
+rows = beats[beats["resolution"] != "all"].drop(columns="pulse").merge(about, on="pulse_id")
 rows["time"] = rows["resolution"] + " " + rows["label"]
+rows["of_kind"] = rows["resolution"] == time.split()[0]
 rows["chosen"] = rows["time"] == time
 return rows
 """
@@ -136,7 +140,7 @@ GUIDE = """\
 **Which place in San Francisco keeps the rhythm of Rockefeller Center?**
 
 - **Time** sets the hour, weekday or month that the maps and the beats show.
-- **Known places** asks about a place. For any other, draw a region around a pulse in **Regions**, then **Commit edits**.
+- **Known places** asks about a place. On the canvas, a region drawn in **Regions** asks about any other.
 - **Similarity** has the pulses of the other city by how far their rhythm is from the reference's.
 - Brush in **Ranks**, or click in **Similarity**, to read the beats of those pulses and find them on the maps.
 
@@ -151,15 +155,15 @@ TIMES = [f"{kind} {step}" for kind, steps in STEPS.items() for step in steps]
 # The views
 # ---------------------------------------------------------------------------
 
-#: What is picked, brushed or pointed at, on the maps and in the charts alike.
-LIT = "#d6006c"
+#: What is picked, brushed or pointed at, on the maps and in the charts alike: apart from the first colors of the palette and from the greens of the activity.
+LIT = "#b4008f"
 
 MAP_SPEC = {
     "map": {
         "basemap": {"source": "osmLight"},
         "highlightColor": LIT,
         "layerRefs": [
-            {"dataRef": "[!! input_1 !!]", "title": "Photos at this time, share of the greatest", "getFnv": "band_1",
+            {"dataRef": "[!! input_1 !!]", "title": "Photos, share of the greatest: darkest from 0.2 up", "getFnv": "band_1",
              "colorMapInterpolator": "interpolateGreens", "colorMapRange": [0, 0.2],
              "transferFunction": {"mode": "far-zero", "opacityMin": 0.5, "opacityMax": 0.95, "gamma": 0.5}, "legend": True},
             {"dataRef": "regions", "title": "Place asked about", "color": "#333333", "opacity": 0.15, "stroke": "#111111"},
@@ -172,7 +176,9 @@ MAP_SPEC = {
 
 #: Whether another view, or this chart, picked a row's pulse.
 PICKED = "datum.interacted === '1'"
-AREA = {"field": "area", "type": "nominal", "title": None, "legend": {"orient": "top", "labelLimit": 240}}
+#: An area's color, by its place among Similar's inputs: with its name in a legend, or without one, where the rows shown can be of one area alone.
+AREA = {"field": "area", "type": "nominal", "title": None, "legend": {"orient": "top", "labelLimit": 240}, "sort": {"field": "area_number", "op": "min"}, "scale": {"range": PALETTE}}
+AREA_COLOR = {"field": "area_number", "type": "nominal", "legend": None, "scale": {"domain": list(range(1, len(PALETTE) + 1)), "range": PALETTE}}
 
 
 def lit(*params: str, on, off) -> dict:
@@ -231,7 +237,7 @@ SIMILARITY_SPEC = {
             "params": [{"name": "pick", "select": {"type": "point", "fields": ["pulse_id"]}}],
             "mark": {"type": "point", "filled": True, "cursor": "pointer"},
             "encoding": {
-                "color": {**AREA, "legend": None},
+                "color": AREA_COLOR,
                 "opacity": lit("pick", on=1, off=0.6),
                 "size": lit("pick", on=160, off=70),
                 "stroke": lit("pick", on=LIT, off=None),
@@ -255,13 +261,13 @@ SIMILARITY_SPEC = {
         {
             "transform": [
                 {"calculate": "datum.nearness ? 1 : 0", "as": "matched"},
-                {"aggregate": [{"op": "sum", "field": "asked", "as": "asked"}, {"op": "sum", "field": "matched", "as": "matched"}], "groupby": ["area"]},
-                {"window": [{"op": "row_number", "as": "line"}], "sort": [{"field": "area"}]},
+                {"aggregate": [{"op": "sum", "field": "asked", "as": "asked"}, {"op": "sum", "field": "matched", "as": "matched"}], "groupby": ["area", "area_number"]},
+                {"window": [{"op": "row_number", "as": "line"}], "sort": [{"field": "area_number"}]},
                 {"calculate": "datum.area + ': ' + (datum.asked ? datum.asked + (datum.asked > 1 ? ' references' : ' reference') : datum.matched ? '' : 'no reference')"
                               " + (datum.asked && datum.matched ? ', ' : '') + (datum.matched ? datum.matched + ' pulses compared' : '')", "as": "says"},
             ],
             "mark": {"type": "text", "align": "right", "baseline": "top", "dy": {"expr": "16 * (datum.line - 1)"}, "fontSize": 12, "fontWeight": 600},
-            "encoding": {"x": {"value": "width"}, "y": {"value": 0}, "text": {"field": "says"}, "color": {**AREA, "legend": None}},
+            "encoding": {"x": {"value": "width"}, "y": {"value": 0}, "text": {"field": "says"}, "color": AREA_COLOR},
         },
         {
             "transform": [{"aggregate": [{"op": "max", "field": "references", "as": "references"}]}, {"filter": "!datum.references"}],
@@ -271,11 +277,10 @@ SIMILARITY_SPEC = {
     ],
 }
 
-#: The pulses that Beats shows: those picked in a linked view, else what its menu says, and of them those whose beats at the chosen times are as asked.
-SHOWN = ("(datum.any_picked ? datum.picked : !datum.any_asked || show === 'The strongest' ? datum.number < 5 : show === 'The references' ? datum.is_reference : datum.near <= 5)"
-         " && datum.met === datum.of")
-#: The color of an area in Beats, its place among all of them: the one it has in the other charts, also when the rows shown are of one area alone.
-AREA_COLOR = {"field": "area_order", "type": "nominal", "legend": None, "scale": {"domain": list(range(1, 11))}}
+#: The rows that Beats draws, of the kind of time chosen: of the pulses picked in a linked view, else of those its menu says, and of them those whose beats
+#: at the chosen times, of any kind, are as asked.
+SHOWN = ("datum.of_kind && (datum.any_picked ? datum.picked : !datum.any_asked || show === 'The strongest' ? datum.number < 5"
+         " : show === 'The references' ? datum.is_reference : datum.near <= 5) && datum.met === datum.of ? 1 : 0")
 SAME_KIND = {"field": "label", "type": "ordinal", "sort": {"field": "step", "op": "min"}, "scale": {"type": "band"}}
 BEAT = {
     "field": "beat", "type": "nominal", "title": None, "legend": {"orient": "top", "symbolStrokeColor": "#8a938a", "symbolSize": 110},
@@ -299,16 +304,7 @@ BEATS_SPEC = {
         {"joinaggregate": [{"op": "sum", "field": "filtered", "as": "of"}, {"op": "sum", "field": "meets", "as": "met"}], "groupby": ["pulse_id"]},
         {"calculate": "datum.is_reference ? datum.rank : 0", "as": "own_rank"},
         {"joinaggregate": [{"op": "max", "field": "own_rank", "as": "asker_rank"}], "groupby": ["reference_id"]},
-        {"window": [{"op": "dense_rank", "as": "area_order"}], "sort": [{"field": "area"}]},
-        {"filter": SHOWN},
-        {"calculate": "order === 'By similarity' && datum.any_asked", "as": "by_reference"},
-        {"calculate": "datum.by_reference ? -datum.asker_rank : 0", "as": "group"},
-        {"calculate": "datum.by_reference && datum.reference_id || ''", "as": "asker"},
-        {"calculate": "datum.by_reference ? datum.near : datum.number", "as": "first"},
-        {"window": [{"op": "dense_rank", "as": "place"}], "sort": [{"field": "group"}, {"field": "asker"}, {"field": "first"}, {"field": "area"}, {"field": "pulse_id"}]},
-        {"joinaggregate": [{"op": "max", "field": "activity", "as": "greatest"}]},
-        {"calculate": "values === 'Photos' ? datum.activity / datum.greatest : datum.share", "as": "high"},
-        {"calculate": "datum.significant ? 'Significant maximum' : datum.maximum ? 'Maximum' : 'No maximum'", "as": "beat"},
+        {"calculate": SHOWN, "as": "shown"},
     ],
     "vconcat": [
         {
@@ -316,16 +312,19 @@ BEATS_SPEC = {
             "layer": [
                 {
                     "transform": [
-                        {"aggregate": [{"op": "distinct", "field": "pulse_id", "as": "shown"}, {"op": "max", "field": "pulses", "as": "pulses"}, {"op": "max", "field": "any_picked", "as": "any_picked"}]},
-                        {"calculate": "(datum.any_picked ? 'Picked: ' : 'Shown: ') + datum.shown + ' of ' + datum.pulses + ' pulses'", "as": "says"},
+                        {"calculate": "datum.shown && datum.step === 0 ? 1 : 0", "as": "one"},
+                        {"aggregate": [{"op": "sum", "field": "one", "as": "shown"}, {"op": "max", "field": "pulses", "as": "pulses"}, {"op": "max", "field": "any_picked", "as": "any_picked"},
+                                       {"op": "max", "field": "of_kind", "as": "any_of_kind"}]},
+                        {"calculate": "(datum.any_picked ? 'Picked: ' : 'Shown: ') + datum.shown + ' of ' + datum.pulses + ' pulses'"
+                                      " + (datum.shown ? '' : datum.any_of_kind ? '. None is as the menus ask.' : '. None has beats of this kind of time.')", "as": "says"},
                     ],
                     "mark": {"type": "text", "align": "left", "baseline": "top", "color": "#666666", "fontSize": 12},
                     "encoding": {"x": {"value": 0}, "y": {"value": 0}, "text": {"field": "says"}},
                 },
                 {
                     "transform": [
-                        {"filter": "datum.chosen"}, {"aggregate": [{"op": "max", "field": "events", "as": "events"}], "groupby": ["area", "area_order", "time"]},
-                        {"window": [{"op": "row_number", "as": "line"}], "sort": [{"field": "area"}]},
+                        {"filter": "datum.chosen"}, {"aggregate": [{"op": "max", "field": "events", "as": "events"}], "groupby": ["area", "area_number", "time"]},
+                        {"window": [{"op": "row_number", "as": "line"}], "sort": [{"field": "area_number"}]},
                         {"calculate": "datum.area + ', ' + datum.time + ': ' + format(datum.events, ',') + ' photos'", "as": "says"},
                     ],
                     "mark": {"type": "text", "align": "right", "baseline": "top", "fontSize": 12, "fontWeight": 600},
@@ -335,6 +334,18 @@ BEATS_SPEC = {
             ],
         },
         {
+            "transform": [
+                {"filter": "datum.shown"},
+                {"calculate": "order === 'By similarity' && datum.any_asked", "as": "by_reference"},
+                {"calculate": "datum.by_reference ? -datum.asker_rank : 0", "as": "group"},
+                {"calculate": "datum.by_reference && datum.reference_id || ''", "as": "asker"},
+                {"calculate": "datum.by_reference ? datum.near : datum.number", "as": "first"},
+                {"window": [{"op": "dense_rank", "as": "place"}],
+                 "sort": [{"field": "group"}, {"field": "asker"}, {"field": "first"}, {"field": "area_number"}, {"field": "pulse_id"}]},
+                {"joinaggregate": [{"op": "max", "field": "activity", "as": "greatest"}]},
+                {"calculate": "values === 'Photos' ? datum.activity / datum.greatest : datum.share", "as": "high"},
+                {"calculate": "datum.significant ? 'Significant maximum' : datum.maximum ? 'Maximum' : 'No maximum'", "as": "beat"},
+            ],
             "facet": {"row": {"field": "pulse_id", "type": "nominal", "sort": {"field": "place", "op": "min"}, "header": None}},
             "spacing": 26,
             "spec": {
@@ -418,7 +429,7 @@ SHARED = [
     ("chosen-time", PYTHON, "Time", "Choose the hour, the weekday or the month that the maps and the beats show.", TIME_CODE, 1380, 870, 570, 260,
      {"widgets": [{"name": "time", "type": "choice", "label": "Time", "default": "hour 14", "options": {"choices": TIMES, "display": "dropdown"}}]}),
     ("similar-rhythms", OF_PACKAGE + "similar-pulses", "Similar", "Find the pulses whose beats are nearest to those of the references.", SIMILAR, 4560, 870, 570, 330, SIMILAR_HELD),
-    ("beat-rows", PYTHON, "Beat rows", "Take the beats of every pulse at the steps of the chosen kind of time.", ROWS_CODE, 5250, 870, 570, 330, {}),
+    ("beat-rows", PYTHON, "Beat rows", "Take the beats of every pulse, and mark the kind of time chosen.", ROWS_CODE, 5250, 870, 570, 330, {}),
     ("rank-panes", CHART, "Ranks", "Set each pulse's rank by hour, by weekday and by month beside its rank over all.", document(RANKS_SPEC), 5250, 0, 800, 340, {}),
     ("distance-chart", CHART, "Similarity", "Set the pulses by how far their beats are from the reference's.", document(SIMILARITY_SPEC), 5250, 470, 800, 330, {}),
     ("beat-chart", CHART, "Beats", "Show when each pulse beats: the picked ones, or the references and their nearest.", document(BEATS_SPEC), 5940, 870, 800, 830, {"widgets": BEATS_WIDGETS}),

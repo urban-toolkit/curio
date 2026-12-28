@@ -90,9 +90,12 @@ drawn in a [Map Editor](../../docs/USAGE.md#the-map-editor-node).
 | Compare by (`compare_by`) | `all`, `hour`, `weekday`, `month` | The kinds of time whose beats count |
 
 It returns two tables, `(pulses, beats)`, so a Vega-Lite chart wired from it reads
-the pulses as `input_0`. They have five more columns: `is_reference`,
-`reference`, `reference_id`, `distance` and `nearness`, a pulse's place in its
-reference's order, from 1.
+the pulses as `input_0`. They have these columns too: `name`, the one the dataflow
+gives a pulse or else its label, `area_number`, the place of its area among the
+inputs, from 1, `is_reference`, `reference`, `reference_id`, `distance` and
+`nearness`, a pulse's place in its reference's order, from 1.
+The time steps that count are those that every area has, by their names, so all
+distances add up over the same ones.
 Its code lists its inputs, `[input_0, input_1]`: for a third area, add
 `input_2`.
 

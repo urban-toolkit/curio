@@ -21,7 +21,7 @@ Activity Pulses holds the method of Urban Pulse (Miranda and others, IEEE TVCG, 
 
 ### The nodes, in order
 
-1. **Loading** hands on a dict, `{"events": ..., "area": ...}`. `events` is a layer of points with a column `time`, dates and times on the local clock, with no time zone. `area` is one shape, the area to cover, with a `name` and a `short` name, which start each pulse's id.
+1. **Loading** hands on a dict, `{"events": ..., "area": ...}`. `events` is a layer of points with a column `time`, dates and times on the local clock, with no time zone. `area` is one shape, the area to cover, with a `name` and a `short` name, which starts each pulse's id. An event outside the shape does not count.
 2. **Activity Grids**, `activity-grids`, counts the events around each cell of a grid, once for all of them and once for each hour, weekday and month. It hands on one raster whose bands are named by kind and step, such as `hour 14`.
 3. **Find Pulses**, `find-pulses`, hands on `{"pulses": ..., "beats": ...}`.
 4. **Similar Pulses**, `similar-pulses`, takes what Find Pulses gives for each area, one input circle each, with layers of regions beside it. It hands on the same two tables for every area together, as a tuple, `(pulses, beats)`.
@@ -49,11 +49,11 @@ Activity Pulses holds the method of Urban Pulse (Miranda and others, IEEE TVCG, 
 
 - `pulses`, a row for each pulse: `pulse_id`, which never repeats, `pulse`, its number by rank after the area's short name, `number`, `area`, `cells`, `rank` over every kind of time, `rank_all`, `rank_hour`, `rank_weekday` and `rank_month`, and the middles of its cells as its points. On an Autark map draw them with `"pointSize": 100`, the reach.
 - `beats`, a row for each pulse and time step: `pulse_id`, `pulse`, `resolution` (`all`, `hour`, `weekday` or `month`), `step`, `label` (`14`, `Sat`, `Jul`), `events`, how many events the area has then, `significant` and `maximum`, whether the pulse is a peak that stands out, or any peak, `share`, its value as a share of the area's greatest for that kind of time, and `activity`, the value itself.
-- Similar Pulses adds to `pulses`: `is_reference`, `reference` and `reference_id`, the reference nearest to each pulse, `distance`, and `nearness`, its place in that reference's order, from 1. A column `name` that a Python step adds to `pulses` is the name its messages and `reference` use.
+- Similar Pulses adds to `pulses`: `area_number`, the place of the area among its inputs, from 1, `is_reference`, `reference` and `reference_id`, the reference nearest to each pulse, `distance`, and `nearness`, its place in that reference's order, from 1. A column `name` that a Python step adds to `pulses` is the name its messages and `reference` use.
 
 ### How to read them
 
-- A distance of 0 is the same rhythm. Distances compare only with others made with the same `compare_by`: the more kinds of time count, the larger they are. Say which kinds counted.
+- A distance of 0 is the same rhythm. It adds up over the time steps that every area has, by their names: a weekend has no weekdays, so none count beside one. Distances compare only with others made with the same `compare_by`: the more kinds of time count, the larger they are. Say which kinds counted.
 - The nearest few are often close together, so give a short list with its distances, not one winner.
 - The method counts events, not people: many photos can be one visitor's.
 - A rank says how often a place peaks and how much goes on there. It is no share and no count.

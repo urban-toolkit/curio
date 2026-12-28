@@ -52,7 +52,10 @@ def _bands(raster):
     grids = np.nan_to_num(grids, nan=0.0).astype(np.float32)
     if grids.min() < 0:
         raise ValueError("Find Pulses reads a measure of 0 or more, such as Activity Grids gives. This raster has values below 0.")
-    named = [str(text or f"step {band}").partition(" ") for band, text in enumerate(raster.descriptions, 1)]
+    names = [str(text or f"step {band}") for band, text in enumerate(raster.descriptions, 1)]
+    if len(set(names)) < len(names):
+        raise ValueError(f"More than one band is named {max(names, key=names.count)}. Give each time step a name of its own.")
+    named = [name.partition(" ") for name in names]
     resolutions = {}
     for band, (name, _, step) in enumerate(named):
         resolutions.setdefault(name, []).append((band, step or name))
@@ -98,15 +101,17 @@ def find_pulses(activity, *, most=10, least=0.01):
         cells, persistence = _peaks(grid)
         for cell in cells[grid.ravel()[cells] > grid.min()]:
             maxima.setdefault(int(cell), set()).add(step)
-        enough = np.flatnonzero(persistence >= np.float32(least))
+        enough = np.flatnonzero((persistence >= np.float32(least)) & (persistence > 0))
         for peak in enough[np.argsort(-persistence[enough], kind="stable")][:int(most) or None]:
             significant.setdefault(int(cells[peak]), set()).add(step)
+    if not maxima:
+        raise ValueError("No place stands out: at every time step the values are the same everywhere. Give more events, or a larger area.")
     if not significant:
         raise ValueError("No peak stands out that far. Lower the persistence a peak has to have.")
 
     # Peaks are one place when they lie within the reach of an event from west to east, and one cell from south to north.
     cells, reach = np.array(sorted(significant)), int(activity.tags().get("reach_in_cells", 2))
-    near = cKDTree(np.stack([cells % width / reach, cells // width], 1)).query_pairs(1, p=np.inf, output_type="ndarray")
+    near = cKDTree(np.stack([cells % width, cells // width * reach], 1)).query_pairs(reach, p=np.inf, output_type="ndarray")
     joined = connected_components(coo_matrix((np.ones(len(near)), near.T), shape=(len(cells),) * 2), directed=False)[1]
     steps = range(len(share))
     pulses = []
@@ -124,7 +129,7 @@ def find_pulses(activity, *, most=10, least=0.01):
     tags = activity.tags()
     area, short, only = tags.get("name", ""), tags.get("short", "pulse"), tags.get("only", "All")
     if only != "All":
-        area, short = f"{area}, {only.lower()}", f"{short}-{only.lower()}"
+        area, short = f"{area}, {only.lower()}" if area else only.lower(), f"{short}-{only.lower()}"
     counts = [int(activity.tags(band).get("events", 0)) for band in range(1, len(share) + 1)]
     places, rows = [], []
     for number, (rank, group, ranks, beats) in enumerate(pulses):

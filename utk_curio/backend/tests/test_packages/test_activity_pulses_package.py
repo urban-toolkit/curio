@@ -100,7 +100,7 @@ def _town(events=None, south_of_the_equator=True):
     }
 
 
-def _raster(path, bands):
+def _raster(path, bands, names=None):
     """A raster of made-up grids, each band named."""
     import numpy as np
     import rasterio
@@ -110,7 +110,7 @@ def _raster(path, bands):
     with rasterio.open(path, "w", driver="GTiff", count=len(grids), height=grids.shape[1], width=grids.shape[2],
                        dtype="float32", crs="EPSG:3857", transform=from_origin(0, 0, 50, 50), nodata=0) as raster:
         raster.write(grids)
-        raster.descriptions = tuple(bands)
+        raster.descriptions = names or tuple(bands)
     return rasterio.open(path)
 
 
@@ -150,9 +150,15 @@ def test_the_shipped_photos_give_the_pulses_the_originals_gave(cities, dataset):
     import numpy as np
 
     recorded = json.loads(RECORDED.read_text(encoding="utf-8"))[dataset]
-    pulses, beats = cities[dataset][1]["pulses"], cities[dataset][1]["beats"]
+    activity, found = cities[dataset]
+    pulses, beats = found["pulses"], found["beats"]
     assert len(recorded) == 95 and pulses["number"].tolist() == list(range(95))
     assert [pulse_id.rpartition("-")[2] for pulse_id in pulses["pulse_id"]] == [str(pulse["cells"][0]) for pulse in recorded]
+    # Each point back to its cell, numbered from the south-west as the originals number theirs.
+    points = pulses.to_crs(activity.crs).geometry.explode()
+    columns, rows = (np.floor(at).astype(int) for at in ~activity.transform * (points.x.to_numpy(), points.y.to_numpy()))
+    cells = (activity.height - 1 - rows) * activity.width + columns
+    assert [sorted(cells[points.index == pulse].tolist()) for pulse in pulses.index] == [pulse["cells"] for pulse in recorded]
     assert pulses["cells"].tolist() == [len(pulse["cells"]) for pulse in recorded]
     np.testing.assert_allclose(pulses["rank"], [pulse["rank"] for pulse in recorded], atol=1e-6, rtol=0)
 
@@ -179,13 +185,15 @@ def test_the_rasters_of_the_shipped_photos_count_every_photo(cities):
 # ---------------------------------------------------------------------------
 
 def test_an_event_weighs_what_the_papers_gaussian_says(run_node):
-    """1 at its own cell, e to the minus one quarter 50 m away, a half on the diagonal, 1 at the reach of 100 m, and nothing past 500 m."""
+    """1 at its own cell, e to the minus one quarter 50 m away, a half on the diagonal, 1 at the reach of 100 m, and nothing
+    more than ten cells away, in a square as both originals have it: its corner counts, though it lies 707 m off."""
     raster = run_node("activity-grids", _town([(MARKET, "2024-07-01 09:15", 1)]))
     grid = raster.read(raster.descriptions.index("hour 09") + 1)
     column, row = MARKET
     assert (raster.width, raster.height) == (40, 30)
     for right, down, weight in ((0, 0, 1), (1, 0, math.exp(-0.25)), (0, 1, math.exp(-0.25)), (1, 1, math.exp(-0.5)), (2, 0, math.exp(-1)), (0, 11, 0), (11, 0, 0)):
         assert grid[row + down, column + right] == pytest.approx(weight, abs=1e-6), (right, down)
+    assert grid[row, column + 11] == grid[row + 11, column] == 0 < grid[row + 10, column + 10]
 
 
 def test_a_raster_names_its_steps_its_counts_and_its_area(run_node):
@@ -288,16 +296,22 @@ def test_what_a_node_cannot_read_it_says(run_node, tmp_path):
     town = _town()
     with pytest.raises(ValueError, match="a column named time"):
         run_node("activity-grids", {**town, "events": town["events"].rename(columns={"time": "taken"})})
+    with pytest.raises(ValueError, match="holds no dates and times yet.*pd.to_datetime"):
+        run_node("activity-grids", {**town, "events": town["events"].assign(time=town["events"]["time"].astype(str))})
     with pytest.raises(ValueError, match="counts events at points"):
-        run_node("activity-grids", {**town, "events": town["events"].set_geometry(town["events"].buffer(0.001))})
+        run_node("activity-grids", {**town, "events": town["events"].to_crs(3857).assign(geometry=lambda events: events.buffer(10))})
     with pytest.raises(ValueError, match="Choose a larger cell"):
         run_node("activity-grids", town, cell=1)
     with pytest.raises(ValueError, match="No event with a time lies in the area"):
         run_node("activity-grids", {**town, "area": town["area"].translate(1).to_frame("geometry").set_geometry("geometry")})
     with pytest.raises(ValueError, match="values below 0"):
         run_node("find-pulses", _raster(tmp_path / "below.tif", {"hour 09": [[-1, 2], [0, 0]]}))
-    with pytest.raises(ValueError, match="No peak stands out that far"):
+    with pytest.raises(ValueError, match="the values are the same everywhere"):
         run_node("find-pulses", _raster(tmp_path / "flat.tif", {"hour 09": [[1, 1], [1, 1]]}))
+    with pytest.raises(ValueError, match="No peak stands out that far"):
+        run_node("find-pulses", _raster(tmp_path / "low.tif", {"hour 09": [[1.0, 0.99], [0.99, 0.99]]}), least=0.5)
+    with pytest.raises(ValueError, match="More than one band is named hour 09"):
+        run_node("find-pulses", _raster(tmp_path / "twice.tif", {"hour 09": [[1, 0], [0, 0]], "hour 10": [[1, 0], [0, 0]]}, names=("hour 09", "hour 09")))
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +370,79 @@ def test_one_area_under_two_conditions_is_compared_over_what_both_have(run_node)
     assert len(beats) == len(parts[0]["beats"]) + len(parts[1]["beats"]) and "weekday" not in set(beats["resolution"])
 
 
+def test_an_event_counts_when_it_lies_in_the_areas_shape(run_node, capsys):
+    """The area is the shape itself, not its box: with the half of the town north-west of a diagonal, the beach is left out."""
+    from shapely.geometry import Polygon
+
+    town = _town()
+    west, south, east, north = town["area"].total_bounds
+    half = town["area"].set_geometry([Polygon([(west, south), (west, north), (east, north)])], crs=4326)
+    activity = run_node("activity-grids", {**town, "area": half})
+    assert "4 events lie outside the area and are left out." in capsys.readouterr().out
+    assert int(activity.tags(1)["events"]) == 8 and (activity.width, activity.height) == (40, 30)
+
+
+def test_times_in_utc_are_told_and_counted_as_they_are(run_node, capsys):
+    """A file whose times end in Z loads in UTC. Which clock the place keeps, only the loading node knows. Another zone's hours are its own."""
+    town = _town()
+    for zone, told in (("UTC", True), ("Africa/Nairobi", False), (None, False)):
+        events = town["events"].assign(time=town["events"]["time"].dt.tz_localize(zone))
+        activity = run_node("activity-grids", {**town, "events": events})
+        assert ("The times are in UTC" in capsys.readouterr().out) == told, zone
+        assert int(activity.tags(activity.descriptions.index("hour 09") + 1)["events"]) == 4
+
+
+def test_a_place_where_nothing_goes_on_is_no_pulse(run_node, tmp_path):
+    """With no least persistence, an empty corner is as high as what lies around it, and no peak."""
+    raster = _raster(tmp_path / "empty.tif", {"hour 09": [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 5]]})
+    found = run_node("find-pulses", raster, least=0)
+    assert len(found["pulses"]) == 1 and found["beats"]["activity"].tolist() == [5]
+
+
+def test_peaks_join_at_the_edge_of_the_reach_in_every_column(run_node, tmp_path):
+    """Three cells apart with a reach of 150 m is one place, and four are two, however many columns lie to the west."""
+    import numpy as np
+    import rasterio
+
+    for apart, places in ((3, 1), (4, 2)):
+        for column in range(30):
+            grid = np.zeros((1, 40), dtype="float32")
+            grid[0, [column, column + apart]] = 3, 2
+            path = tmp_path / f"{apart}-{column}.tif"
+            _raster(path, {"hour 09": grid}).close()
+            with rasterio.open(path, "r+") as raster:
+                raster.update_tags(reach_in_cells=3)
+            assert len(run_node("find-pulses", rasterio.open(path))["pulses"]) == places, (apart, column)
+
+
+def test_time_steps_are_compared_by_their_names(run_node, tmp_path):
+    """The same week written from Monday and from Sunday is the same rhythm, and a morning has no step in common with an evening."""
+    import numpy as np
+
+    busy = {"Mon": 5, "Tue": 4, "Wed": 3, "Thu": 0, "Fri": 0, "Sat": 0, "Sun": 0}
+
+    def week(name, days):
+        grids = {f"weekday {day}": np.pad([[busy.get(day, 1) + 1]], 1, constant_values=1) for day in days}
+        found = run_node("find-pulses", _raster(tmp_path / f"{name}.tif", grids))
+        return {**found, **{key: table.assign(**{column: table[column].str.replace("pulse-", f"{name}-") for column in ("pulse_id", "pulse")}) for key, table in found.items()}}
+
+    monday, sunday = week("mon", list(busy)), week("sun", ["Sun", *list(busy)[:-1]])
+    monday["drawn"] = _region(monday["pulses"], "mon-0")
+    pulses, _ = run_node("similar-pulses", monday, sunday, compare_by=["weekday"])
+    assert pulses.set_index("pulse").loc["sun-0", "distance"] == 0
+
+
+def test_areas_under_different_conditions_are_compared_over_the_same_steps(run_node, town, capsys):
+    """A weekend has no weekdays, so none count for either area, also where one area is searched for itself in all."""
+    weekend = run_node("find-pulses", run_node("activity-grids", _town(), only="Weekend"))
+    asked = {**town, "drawn": _region(town["pulses"], "msitu-0")}
+    pulses, _ = run_node("similar-pulses", asked, weekend, look_in="All areas")
+    assert "Not every area has beats by weekday, so those do not count." in capsys.readouterr().out
+    alone, _ = run_node("similar-pulses", asked, look_in="The same area", compare_by=["all", "hour", "month"])
+    both = pulses.set_index("pulse")["distance"], alone.set_index("pulse")["distance"]
+    assert both[0]["msitu-1"] == pytest.approx(both[1]["msitu-1"]) and both[0]["msitu-2"] == pytest.approx(both[1]["msitu-2"])
+
+
 def test_similar_pulses_says_what_it_lacks(run_node, town, capsys):
     pulses = run_node("similar-pulses", town, _other_town(town, "pili"))[0]
     assert pulses["distance"].isna().all() and "Draw a region around a pulse" in capsys.readouterr().out
@@ -365,6 +452,26 @@ def test_similar_pulses_says_what_it_lacks(run_node, town, capsys):
         run_node("similar-pulses", town["pulses"])
     with pytest.raises(ValueError, match="at least one resolution"):
         run_node("similar-pulses", town, compare_by=[])
+
+
+@pytest.mark.parametrize("beside, settings, why", [
+    ([], {}, "there is no other area. Connect one, or set Look in to The same area."),
+    (["weekend"], {"compare_by": ["weekday"]}, "none of the kinds of time to compare by is one that every area has."),
+])
+def test_similar_pulses_says_why_it_compared_nothing(run_node, town, capsys, beside, settings, why):
+    asked = {**town, "drawn": _region(town["pulses"], "msitu-0")}
+    others = [run_node("find-pulses", run_node("activity-grids", _town(), only=only.capitalize())) for only in beside]
+    capsys.readouterr()
+    pulses, _ = run_node("similar-pulses", asked, *(others or [None]), **settings)
+    assert f"No rhythm is compared: {why}" in capsys.readouterr().out and pulses["nearness"].isna().all()
+
+
+def test_points_alone_are_an_area_with_no_name(run_node, town):
+    """Its pulses are called pulse, and two such areas cannot be told apart."""
+    alone = [run_node("find-pulses", run_node("activity-grids", _town()["events"], only=only)) for only in ("All", "Weekend")]
+    assert [found["pulses"][["area", "pulse"]].iloc[0].tolist() for found in alone] == [["", "pulse-0"], ["weekend", "pulse-weekend-0"]]
+    with pytest.raises(ValueError, match="Two inputs hold the same pulses"):
+        run_node("similar-pulses", alone[0], alone[0])
 
 
 def test_a_name_the_dataflow_gives_a_pulse_is_the_one_its_matches_carry(run_node, town):

@@ -133,8 +133,8 @@ significant peaks at neighboring cells are one pulse. It finds 95 in each city, 
 peak and how much goes on there. Its two tables are `pulses`, a row for each, and `beats`, a row for each
 pulse and time.
 
-`new-york-names` names each pulse after the known place nearest to it, within 250 m. A pulse with none
-keeps its number, such as nyc-16.
+`new-york-names` names each pulse after the known place nearest to it, within 250 m. A place names one pulse,
+the nearest, and the others keep their number, such as nyc-16.
 
 ## Step 3: Set the rhythms side by side (`new-york-regions`, `similar-rhythms`)
 
@@ -147,8 +147,9 @@ return curio_edit_features(input_0, [
 ```
 
 **Similar Pulses** takes both cities. For each pulse it sets its beats beside the reference's: at how many
-times one is significant, or a maximum, and the other is not, and how far apart their values are. **Look in**
-says where the matches come from, and **Compare by** which kinds of time count:
+times one is significant, or a maximum, and the other is not, and how far apart their values are. Only the
+times that every city has count. **Look in** says where the matches come from, and **Compare by** which kinds
+of time count:
 
 | Compare by | The nearest to Rockefeller Center |
 |---|---|
@@ -179,13 +180,13 @@ greatest: at 14:00, half of those that show at all lie under 0.03. So the green 
 ```
 
 A pulse is all that lies within 100 m of its cells, as in the paper, so its points have a radius of 100 m.
-They take the color of their city's scenario.
+They take the color of their city's scenario, and so do the charts.
 
-`beat-rows` takes the beats at the kind of time chosen. Beats draws the picked pulses, or what its **Show**
-menu says when none is picked: the references and their five nearest, the references alone, or the five
-strongest pulses of each city. Other menus set the order and the values, and keep only the pulses that are
-significant, a maximum or neither at some times. Ask for those that are **Significant there** at `hour 02`
-and `hour 03`, with **The strongest**, and the places that never sleep are left.
+`beat-rows` takes the beats and marks the kind of time chosen. Beats draws the picked pulses, or what its
+**Show** menu says when none is picked: the references and their five nearest, the references alone, or the
+five strongest pulses of each city. Other menus set the order and the values, and keep only the pulses that
+are significant, a maximum or neither at some times, of any kind. Ask for those that are **Significant
+there** at `hour 02` and `hour 03`, with **The strongest**, and the places that never sleep are left.
 
 ## What the method gets wrong
 
@@ -220,7 +221,8 @@ and the [package's README](../../packages/curio.activity-pulses@1/README.md) eac
 
 ## Another city
 
-1. Copy a scenario with **Duplicate scenario** on its card.
+1. Copy a scenario with **Duplicate scenario** on its card. The copy takes the next of Curio's scenario
+   colors, and the charts use the same ones in the order of *Similar*'s inputs.
 2. Change the copy's two loading nodes, and none of its others. *Photos* hands on the events, with their local
    times, and the area, with a name and a short name of its own. *Known places* hands on some places, and the
    region of the one asked about.

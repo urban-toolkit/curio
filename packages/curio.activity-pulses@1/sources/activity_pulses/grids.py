@@ -45,22 +45,32 @@ def _mercator(lon, lat):
 
 
 def _events_and_area(given):
-    """The events with a place and a time, and the box, name and short name of their area."""
+    """The events with a time that lie in the area, and the area's box, name and short name."""
     import geopandas as gpd
     import pandas as pd
+    import shapely
 
     events, area = (given.get("events"), given.get("area")) if isinstance(given, dict) else (given, None)
-    if not isinstance(events, gpd.GeoDataFrame) or "time" not in events or not pd.api.types.is_datetime64_any_dtype(events["time"]):
+    if not isinstance(events, gpd.GeoDataFrame) or "time" not in events:
         raise ValueError("Activity Grids reads a layer of points with a column named time that holds dates and times. "
                          "Name it so in the node that loads the events.")
+    if not pd.api.types.is_datetime64_any_dtype(events["time"]):
+        raise ValueError("The column time holds no dates and times yet, such as when a file gives them as text. "
+                         "Turn it into them in the node that loads the events, for example with pd.to_datetime.")
+    if str(events["time"].dt.tz) == "UTC":
+        print("The times are in UTC, and each event counts at its hour there. If the place keeps another time, put them on its clock "
+              "in the node that loads the events, as the package's README shows.")
     if events.crs is None:
         raise ValueError("The events name no coordinate system. Set it in the node that loads them, for example with set_crs(4326).")
     events = events[["time", events.geometry.name]].dropna().to_crs(4326)
     if not (events.geom_type == "Point").all():
         raise ValueError("Activity Grids counts events at points, and some of these have another shape. Take one point of each in the node that loads them.")
-    box = tuple((events if area is None else area.to_crs(4326)).total_bounds)
-    x, y = events.geometry.x, events.geometry.y
-    inside = (x >= box[0]) & (x <= box[2]) & (y >= box[1]) & (y <= box[3])
+    if area is None:
+        box, inside = tuple(events.total_bounds), events.geometry.x.notna()
+    else:
+        shape = area.to_crs(4326).make_valid().union_all()
+        shapely.prepare(shape)
+        box, inside = shape.bounds, shapely.intersects_xy(shape, events.geometry.x, events.geometry.y)
     if not inside.any():
         raise ValueError("No event with a time lies in the area. Check that the node above loads both for one place.")
     if not inside.all():

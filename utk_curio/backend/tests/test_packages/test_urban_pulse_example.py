@@ -286,7 +286,7 @@ def test_another_city_as_rough_as_a_real_one_runs_through_every_other_node(run):
     pulses, beats = run.of("similar-rhythms", given=given)
     assert pulses.loc[pulses["is_reference"], "name"].tolist() == ["101"] and (pulses["nearness"] > 0).sum() == 95
     now, rows = run.of("new-york-now", given=given), run.of("beat-rows", given=given)
-    assert now.count == 1 and now.read(1).max() > 0 and len(rows) == (3 + 95) * 24
+    assert now.count == 1 and now.read(1).max() > 0 and len(rows) == (3 + 95) * 43
     assert rows.loc[rows["chosen"] & (rows["area"] == "7"), "events"].tolist() == [sum(1 for k in range(240) if (37 * k) % 24 == 14)] * 3
     # Each table can be kept as the sandbox keeps it: a column holds one kind of value.
     for table in (found, run.of("new-york-regions", given=given)["regions"], pulses, beats, rows):
@@ -302,9 +302,45 @@ def test_a_brush_in_ranks_finds_its_pulses_in_every_view_it_is_linked_to(run):
         assert named <= set(run.of(f"{city}-regions")["pulses"].columns)
 
 
-def test_the_rows_of_the_beats_are_the_steps_of_the_time_chosen(run):
-    """A row for each of the 190 pulses and each step of its kind, the chosen one marked, with what the chart says of the pulse."""
+def test_the_rows_of_the_beats_mark_the_kind_of_time_chosen(run):
+    """A row for each of the 190 pulses and each of the 43 times, so the chart's filter can ask about any of them. Those of the
+    kind it draws and the chosen one are marked. Each says what the chart says of the pulse."""
     for time, steps in (("hour 14", 24), ("weekday Sat", 7), ("month Jul", 12)):
         rows = run.of("beat-rows", settings={("chosen-time", "time"): time})
-        assert len(rows) == 190 * steps and set(rows.loc[rows["chosen"], "time"]) == {time} and rows["chosen"].sum() == 190
-        assert {"name", "area", "reference_id", "nearness", "distance", "share", "activity", "events"} <= set(rows.columns)
+        assert len(rows) == 190 * 43 and rows["of_kind"].sum() == 190 * steps and set(rows.loc[rows["of_kind"], "resolution"]) == {time.split()[0]}
+        assert set(rows.loc[rows["chosen"], "time"]) == {time} and rows["chosen"].sum() == 190
+        assert {"name", "area", "area_number", "reference_id", "nearness", "distance", "share", "activity", "events"} <= set(rows.columns)
+
+
+def test_the_charts_and_the_maps_give_a_city_one_color(run):
+    """Its scenario's, by its place among Similar's inputs, in the colors Curio gives new scenarios, so a copy of a scenario agrees too."""
+    from utk_curio.backend.app.projects.scenarios import SCENARIO_COLORS
+
+    flow, palette = _dataflow(), list(SCENARIO_COLORS)
+    assert [scenario["color"] for scenario in flow["scenarios"]] == palette[:2]
+    assert [edge["source"] for edge in flow["edges"] if edge["target"] == "similar-rhythms"] == [f"{city}-regions" for city in CITIES]
+    pulses, _ = run.of("similar-rhythms")
+    assert pulses.groupby("area_number")["area"].unique().map(list).to_dict() == {1: ["New York"], 2: ["San Francisco"]}
+    colors = [value for node in flow["nodes"] if node["type"].endswith("/vis-vega") for value in _colors(json.loads(_chart(node)))]
+    assert len(colors) == 8 and all(color["scale"]["range"] == palette for color in colors)
+    assert {color["field"]: color.get("sort") or color["scale"]["domain"] for color in colors} == {
+        "area": {"field": "area_number", "op": "min"}, "area_number": list(range(1, 9))}
+
+
+def _chart(node) -> str:
+    """A chart's document with its widgets' values in their places."""
+    from utk_curio.backend.app.execution.code_references import resolve_references
+
+    text, problems = resolve_references(node["content"], [{**widget, "value": widget["default"]} for widget in node["metadata"].get("widgets", [])], "json", grammar="vega-lite")
+    assert not problems, (node["id"], problems)
+    return text
+
+
+def _colors(value) -> list[dict]:
+    """Each color encoding by an area, anywhere in a chart."""
+    if isinstance(value, list):
+        return [color for one in value for color in _colors(one)]
+    if not isinstance(value, dict):
+        return []
+    own = [value["color"]] if isinstance(value.get("color"), dict) and str(value["color"].get("field")).startswith("area") else []
+    return own + [color for one in value.values() for color in _colors(one)]
