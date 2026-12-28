@@ -293,8 +293,13 @@ export type { PreviewRaster };
  * nothing of it. */
 export type PreviewLayer = { name: string; table: PreviewTable } | { name: string; raster: PreviewRaster | null };
 
-/** One value of a tuple: a table, a raster, or any other value as itself. */
-export type TuplePart = { table: PreviewTable } | { raster: PreviewRaster | null } | { value: unknown; dataType: string | null };
+/** One value of a tuple: a table, a raster, or any other value as itself; of
+ * several inputs, one that is a tuple or a list of them by how many it holds. */
+export type TuplePart =
+    | { table: PreviewTable }
+    | { raster: PreviewRaster | null }
+    | { value: unknown; dataType: string | null }
+    | { size: number };
 
 /** What an input holds, as a chip's hover shows it. */
 export type InputPreview =
@@ -347,9 +352,11 @@ const isRecord = (value: unknown): value is Record<string, any> =>
  * Data Pool hands on its rows). Its first rows, its size, and each column over
  * the rows read; of a raster, its size, its bands and its CRS. For an Autark
  * node (*forMap*), a table a Map Editor handed on goes by the name that
- * editor's map showed it by too, as the node reads it. A failed read throws.
+ * editor's map showed it by too, as the node reads it. For a node whose code
+ * gets the value (*whole*), each of several inputs counts one, whatever it
+ * holds. A failed read throws.
  */
-export async function readInputPreview(value: unknown, forMap = false): Promise<InputPreview> {
+export async function readInputPreview(value: unknown, forMap = false, whole = false): Promise<InputPreview> {
     if (value == null || value === "") return { kind: "empty" };
     const declared = isRecord(value) && typeof value.dataType === "string" ? value.dataType : undefined;
     const path = isRecord(value) && typeof value.path === "string" && value.path ? value.path : null;
@@ -374,7 +381,7 @@ export async function readInputPreview(value: unknown, forMap = false): Promise<
         return envelope;
     };
     const grammar = await readGrammarInput(value, { label: "this input", preview: true, bundles: true, rasters: true, read });
-    return previewOf(grammar, path ? reads.get(path) : value, declared, reads, forMap);
+    return previewOf(grammar, path ? reads.get(path) : value, declared, reads, forMap, whole);
 }
 
 /**
@@ -411,13 +418,15 @@ function previewOf(
     declared: string | undefined,
     reads: Map<string, any>,
     forMap: boolean,
+    whole: boolean,
 ): InputPreview {
     const frames = grammar.frames.map((frame) =>
         forMap && !frame.name && frame.mapEditor?.name ? { ...frame, name: frame.mapEditor.name } : frame);
-    const size = frames.length + (grammar.skipped?.length ?? 0);
+    // The frames one of several inputs brought share its place.
+    const size = (whole ? new Set(frames.map(({ index }) => index)).size : frames.length) + (grammar.skipped?.length ?? 0);
     const bundle = declared === "outputs" || frames.length > 1;
     if (bundle && size > 1 && frames.every((frame) => frame.name == null)) {
-        return { kind: "tuple", size, parts: tupleParts(frames, envelope, reads) };
+        return { kind: "tuple", size, parts: tupleParts(frames, envelope, reads, whole) };
     }
     if (frames.length > 1) {
         const layers = frames
@@ -462,8 +471,9 @@ function plainOf(item: unknown): unknown {
     return data;
 }
 
-/** Each value of a tuple, in order: the table or the raster read at its place, else the value itself. */
-function tupleParts(frames: GrammarFrame[], envelope: unknown, reads: Map<string, any>): TuplePart[] {
+/** Each value of a tuple, in order: the table or the raster read at its place,
+ * else the value itself; with *whole*, one that holds several by how many. */
+function tupleParts(frames: GrammarFrame[], envelope: unknown, reads: Map<string, any>, whole: boolean): TuplePart[] {
     let bundle: unknown = envelope;
     while (isRecord(bundle) && typeof bundle.dataType === "string" && bundle.dataType !== "outputs"
         && !FRAME_TYPES.has(bundle.dataType) && "data" in bundle) {
@@ -476,11 +486,15 @@ function tupleParts(frames: GrammarFrame[], envelope: unknown, reads: Map<string
         // A circle left out brings nothing, as the reader skips it.
         if (item === null) return;
         const frame = frames.find((one) => one.index === index);
+        const held = isRecord(item) && typeof item.path === "string" && reads.has(item.path) ? reads.get(item.path) : item;
+        if (whole && isRecord(held) && Array.isArray(held.data) && (frame || held.dataType === "outputs")) {
+            parts.push({ size: held.data.length });
+            return;
+        }
         if (frame) {
             parts.push(partOf(frame));
             return;
         }
-        const held = isRecord(item) && typeof item.path === "string" && reads.has(item.path) ? reads.get(item.path) : item;
         const dataType = isRecord(held) && typeof held.dataType === "string" ? held.dataType : null;
         parts.push({ value: plainOf(held), dataType });
     });

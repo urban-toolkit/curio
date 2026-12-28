@@ -8,6 +8,7 @@
 // read as it arrives, so the widget shows the dataset that value picks.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowContext } from "../providers/FlowProvider";
+import { executionInputRef, gathersInputs } from "../utils/flowOutputRef";
 import { circleValue, emptyWiredSlots, holdsValuePerCircle } from "../utils/inputSlots";
 import type { InputScope } from "../utils/references/codeReferences";
 import {
@@ -25,17 +26,7 @@ import {
 import { resolveNodeDisplayLabel } from "../utils/palettePackageFactoryDraft";
 import { inputScenarios } from "../utils/scenarios/inputScenarios";
 import type { Scenario } from "../utils/scenarios/scenarioModel";
-import { isPicked, normalizeWidgets, pickedBy } from "../utils/widgets/widgetModel";
-
-/** The circles the dataset widgets an input picks read among *widgets*. */
-function pickedSlotsOf(widgets: unknown): number[] {
-    const slots = new Set<number>();
-    for (const widget of normalizeWidgets(widgets)) {
-        const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : null;
-        if (address !== null) slots.add(address.slot);
-    }
-    return Array.from(slots).sort((a, b) => a - b);
-}
+import { pickedSlotsOf } from "../utils/widgets/widgetModel";
 
 function labelOf(data: any): string | null {
     try {
@@ -50,8 +41,9 @@ function kindOf(data: any): string | null {
     return labelOf({ ...data, title: undefined });
 }
 
-/** What the node of *data* reads on its inputs; *forMap* for an Autark node, which finds a table by the names a map does. */
-export function useInputScope(data: any, forMap = false): {
+/** What the node of *data* reads on its inputs; *forMap* for an Autark node, which finds a table by the names a map does,
+ *  and *whole* for one whose code gets the value on each circle, of a Data Pool the inputs it gathered. */
+export function useInputScope(data: any, forMap = false, whole = false): {
     inputs: InputScope[];
     /** Wired circles that hold no value yet. */
     emptyInputs: number[];
@@ -87,18 +79,29 @@ export function useInputScope(data: any, forMap = false): {
         (slot: number): unknown => circleValue(data, slot),
         [data.inputSlots, data.portInputs, data.input],
     );
-    const previewOf = (value: unknown): InputPreview | undefined => {
+    // What the editor reads of it: with *whole*, the several inputs that a Data
+    // Pool or a view gathered, as the list the code gets, one object for each
+    // value. A picked dataset widget reads what the circle holds.
+    const lists = useRef(new WeakMap<object, unknown>());
+    const givenOf = (held: any): unknown => {
+        if (!whole || !gathersInputs(held)) return held;
+        if (!lists.current.has(held)) lists.current.set(held, executionInputRef(held));
+        return lists.current.get(held);
+    };
+    const previewOf = (held: unknown): InputPreview | undefined => {
+        const value = givenOf(held);
         const key = inputValueKey(value);
         if (key) return keyed.current.get(key);
         return value && typeof value === "object" ? inline.current.get(value as object) : undefined;
     };
-    const columnsOf = (value: unknown): InputColumns | undefined => {
+    const columnsOf = (held: unknown): InputColumns | undefined => {
         // A value or a raster is no table: it has no columns, with nothing to read.
-        if (hasNoColumns(value)) return { columns: [], dtypes: {} };
-        const preview = previewOf(value);
+        if (hasNoColumns(givenOf(held))) return { columns: [], dtypes: {} };
+        const preview = previewOf(held);
         return preview ? columnsOfPreview(preview) : undefined;
     };
-    const identityOf = (value: unknown): string => {
+    const identityOf = (held: unknown): string => {
+        const value = givenOf(held);
         const key = inputValueKey(value);
         if (key || !value || typeof value !== "object") return key ?? String(value);
         let id = inlineIds.current.get(value as object);
@@ -158,12 +161,12 @@ export function useInputScope(data: any, forMap = false): {
 
     const loadPreview = useCallback(
         (slot: number) => {
-            const value = valueOf(slot);
+            const value = givenOf(valueOf(slot));
             if (value == null || value === "" || previewOf(value) !== undefined) return;
             const marker = inputValueKey(value) ?? value;
             if (reading.current.has(marker)) return;
             reading.current.add(marker);
-            readInputPreview(value, forMap)
+            readInputPreview(value, forMap, whole)
                 .catch((): InputPreview => ({ kind: "unreadable" }))
                 .then((preview) => {
                     const key = inputValueKey(value);
@@ -173,14 +176,14 @@ export function useInputScope(data: any, forMap = false): {
                     setReadCount((n) => n + 1);
                 });
         },
-        [valueOf, forMap],
+        [valueOf, forMap, whole],
     );
 
     // The header reads an input for its columns, which a value or a raster has
     // none of: either is read only for its preview, as its tooltip shows.
     const loadColumns = useCallback(
         (slot: number) => {
-            if (!hasNoColumns(valueOf(slot))) loadPreview(slot);
+            if (!hasNoColumns(givenOf(valueOf(slot)))) loadPreview(slot);
         },
         [valueOf, loadPreview],
     );

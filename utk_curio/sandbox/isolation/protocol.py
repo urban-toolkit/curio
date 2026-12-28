@@ -79,7 +79,8 @@ class ProtocolError(ValueError):
 #   {"kind": "geodataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {...}}
 #   {"kind": "raster", "file": "in_0.tif"}
-#   {"kind": "sequence", "container": "list"|"tuple", "items": [spec, ...]}
+#   {"kind": "sequence", "container": "list"|"tuple"|"gathered",
+#    "items": [spec, ...]}
 #   {"kind": "mapping", "items": {"key": spec, ...}}
 #
 # 'sequence' with container 'tuple' is how a stored tuple arrives, and with
@@ -87,7 +88,8 @@ class ProtocolError(ValueError):
 # several layers) and a stored list whose items are stored outputs of their
 # own (a 'list_of_ids' row, staging._stage_row); the child rebuilds the right
 # container so user code sees exactly what the in-process path would have
-# handed it.
+# handed it. With 'gathered' they are the inputs gathered on one circle of an
+# 'outputs' input (stored_inputs.Gathered), a list too.
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}

@@ -282,6 +282,25 @@ class TestRunThroughNode:
             report["nodes"]["b"]["output"]["path"],
         ], c_payload["file_path"]
 
+    def test_inputs_gathered_by_a_pool_arrive_on_one_circle_of_several_as_the_list_of_them(self, tmp_curio):
+        """Its place holds the bundle a run on the server hands the node
+        (``run_engine.node_input``), beside the output on the other circle."""
+        spec = _spec(
+            [_node("a"), _node("b"), _node("c"), _node("pool", "curio.builtin/data-pool", ""),
+             _node("d", content="return input_0, input_1")],
+            [{"id": "e1", "source": "a", "target": "pool", "targetHandle": "in"},
+             {"id": "e2", "source": "b", "target": "pool", "targetHandle": "in_1"},
+             {"id": "e3", "source": "pool", "target": "d", "targetHandle": "in"},
+             {"id": "e4", "source": "c", "target": "d", "targetHandle": "in_1"}],
+        )
+        exec_fn = _RecordingExec()
+        report = runner.run_through_node(KEY, PID, spec, "d", exec_fn=exec_fn)
+        assert report["ok"] is True, report
+        made = {node_id: {"path": report["nodes"][node_id]["output"]["path"], "dataType": "dataframe"} for node_id in "abc"}
+        d_payload = exec_fn.calls[-1][1]
+        assert d_payload["file_path"] == [{"dataType": "outputs", "data": [made["a"], made["b"]]}, made["c"]]
+        assert (d_payload["dataType"], d_payload["input_slots"]) == ("outputs", [0, 1])
+
     def test_the_multi_input_example_runs_both_loaders_into_one_node(self, tmp_curio):
         """The shipped example that replaced Merge.json: two loaders feed the
         computation node directly on circles ``in`` and ``in_1``, and the node
