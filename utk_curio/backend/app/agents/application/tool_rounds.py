@@ -514,18 +514,6 @@ class NotRun(str):
     that changed nothing (``turn_loop``, "What ends a turn")."""
 
 
-# Curio's own tools whose call changes the dataflow or proposes an install, the
-# ones _mint_proposal dispatches (dev/73). A run asks its own map
-# (run_tools.mutating), which holds packages' changes too. A streamed round
-# holds back a request block that names one and fails to parse, never showing
-# it (#245: the params of a write are a whole source file), and a turn that
-# ends on a request for one it could not make shows a card, never a silent
-# drop under the reply's confident prose.
-MUTATE_PROPOSAL_TOOLS = frozenset(
-    tool_id for tool_id, contract in tools.REGISTRY.items() if contract.effect == "mutate"
-)
-
-
 #: The tools that spend the per-run web budget. ``discovery.sources`` is absent
 #: on purpose: it reads manifests off disk, and charging it would burn a run's
 #: allowance on a free call.
