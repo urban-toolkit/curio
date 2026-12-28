@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json as _json
 import logging
-import re
 import time
 import traceback
 
@@ -895,10 +894,6 @@ _NATIVE_OK_STATUSES = frozenset({"ok", "proposed", "applied"})
 #: How long a failed call's reason may be: one line under the reply (#447).
 _FAILURE_REASON_MAX_CHARS = 300
 
-#: A URL's query string. A search provider's key rides there
-#: (``CURIO_SEARCH_URL``), and transport errors repeat the URL they failed on.
-_URL_QUERY = re.compile(r"\?[^\s'\"()<>]+")
-
 
 def _failure_reason(status: str, text: object) -> str | None:
     """What the chat shows, and the turn saves, for a call that did not
@@ -910,7 +905,7 @@ def _failure_reason(status: str, text: object) -> str | None:
     lines = str(text or "").strip().splitlines()
     if not lines:
         return None
-    reason = _URL_QUERY.sub("?…", lines[0].strip())
+    reason = tools.URL_QUERY.sub("?…", lines[0].strip())
     if len(reason) > _FAILURE_REASON_MAX_CHARS:
         reason = reason[: _FAILURE_REASON_MAX_CHARS - 1] + "…"
     return reason
@@ -924,7 +919,7 @@ _FAILURE_ARGUMENTS_MAX_CHARS = 4000
 
 def _bounded_text(text: str, limit: int) -> str:
     """*text* with URL query strings cut and its length bounded."""
-    text = _URL_QUERY.sub("?…", text)
+    text = tools.URL_QUERY.sub("?…", text)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
