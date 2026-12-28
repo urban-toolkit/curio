@@ -17,6 +17,11 @@ go into the Map Editor's list after the line drawn there. The chat shows them on
 one card, under the title the package's function gave, with the package's name,
 what it left and an Undo for each line, which brings that line back.
 
+Asked for three things at once, it selects the short lines in the map with
+``pick-short``, has ``drop-short`` save the lines, which turns on the Map Editor's
+Save output, and sets a number of the loader to its rows with ``set-to-count``.
+Each has a card with the package's name, whose Undo takes that change back.
+
 Those run on the stack without accounts too, for its one local user, whose
 sandbox makes each call in a process of its own. The last one goes over the
 backend's routes, with no page: Bob, an editor Ana invited, asks the agent on her
@@ -40,6 +45,7 @@ from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE, _edits_of, _wait_for_
 from .test_map_network_tools_e2e import _at
 from .test_package_export_import import uninstall_packages  # noqa: F401 - a fixture of this test
 from .utils import (
+    SESSION_COOKIE_NAME,
     api_json,
     auth_enabled_env,
     captured_agent_prompts,
@@ -68,6 +74,8 @@ DRAWN, DRAWN_LINE = "new-1", [_at(3, 0), _at(3, 0.5)]
 SHORT = [("w4", "short"), ("w5", "tiny"), (DRAWN, "short")]
 PICKED = ["w4", DRAWN]
 
+#: A number of the loader's, which its code does not read.
+MOST = {"name": "most", "type": "number", "label": "Most", "default": 2}
 WALKS_CODE = (
     "import geopandas as gpd\n"
     "from shapely.geometry import LineString\n"
@@ -85,13 +93,15 @@ MAP_SPEC = json.dumps({"map": {"layerRefs": [
 ASKED, SAID = "Which sidewalks are short?", "Three of the seven sidewalks are short, and I selected the two longer than 4.5 m."
 #: What the agent is asked to change, and what it says of it.
 TAKE, TAKEN = "Take the short ones out, but keep w4.", "Two of the three are out, and w4 stays."
+MAKE, MADE = "Select the short ones, save the lines and note how many I loaded.", "All three are done, and Most is 6 now."
 
 
 def _spec() -> dict:
     return {"dataflow": {
         "name": NAME, "task": "", "description": "", "packages": [], "datasets": [],
         "nodes": [
-            {**_node(WALKS, "curio.builtin/data-loading", 0, 0, WALKS_CODE), "title": "Sidewalks"},
+            {**_node(WALKS, "curio.builtin/data-loading", 0, 0, WALKS_CODE), "title": "Sidewalks",
+             "metadata": {"keywords": [], "widgets": [MOST]}},
             {**_node(EDIT, EDIT_TYPE, 700, 0, EDIT_CODE), "title": "Map Editor"},
             {**_node(MAP, MAP_TYPE, 1400, 0, MAP_SPEC), "title": "Sidewalk map"},
         ],
@@ -232,6 +242,47 @@ def test_an_agent_changes_lines_with_a_packages_tool_and_its_card_brings_each_ba
     card.get_by_role("button", name="Undo: Took out w5", exact=True).click()
     expect(rows).to_have_text(["Took out w5Undone", f"Took out {DRAWN}Undone"], timeout=30000)
     assert _listed(page, 1, "the Undo of the other") == [drawn]
+
+
+def _held(page, backend: str, dataflow: str) -> tuple:
+    """What an agent changes with the other tools, as *dataflow* holds it now
+    for whoever opened it in *page*: the lines selected in the map, whether the
+    Map Editor saves its output, and the loader's number."""
+    from utk_curio.backend.app.collaboration import shared_selections
+
+    [token] = [cookie["value"] for cookie in page.context.cookies() if cookie["name"] == SESSION_COOKIE_NAME]
+    spec = api_json(f"{backend}/api/projects/{dataflow}", token)["spec"]
+    nodes = {node["id"]: node for node in spec["dataflow"]["nodes"]}
+    selected = [value for entry in shared_selections.entries(nodes[MAP].get("metadata")).values() for value in entry["values"]]
+    [widget] = nodes[WALKS]["metadata"]["widgets"]
+    return selected, bool(nodes[EDIT].get("saveOutputDataset")), widget.get("value", widget["default"])
+
+
+def test_a_packages_tools_select_save_and_set_and_each_card_takes_its_change_back(dataflow, current_server, page):
+    run_node_and_wait(page, WALKS)
+    before = _held(page, current_server, dataflow)
+    script_agent_replies(
+        current_server, _call(line_tools.PICK_SHORT, {"nodeId": MAP, "under": 45}),
+        _call(line_tools.DROP_SHORT, {"nodeId": MAP, "save": True}),
+        _call(line_tools.SET_TO_COUNT, {"nodeId": WALKS, "widget": MOST["name"]}), MADE, dataflow=dataflow)
+    panel = _ask(page, MAKE, MADE)
+
+    short = [line for line, _kind in SHORT]
+    assert (before, _held(page, current_server, dataflow)) == (([], False, 2), (short, True, len(CORNERS)))
+    request = _last_request(current_server, dataflow)
+    for tool, said in ((line_tools.PICK_SHORT, "3 lines shorter than 45 metres selected. "),
+                       (line_tools.SET_TO_COUNT, "most is 6 now. ")):
+        assert json.loads(_answer(request, tool, "applied"))["summary"].startswith(said), request
+
+    cards = panel.get_by_role("group", name=re.compile(r"^Change: "))
+    expect(cards).to_have_count(3, timeout=60000)
+    for title in ("Selected 3 segments in Sidewalk map", "Turned on Save output of Map Editor",
+                  "Changed the settings of Sidewalks"):
+        card = cards.filter(has=page.get_by_text(title, exact=True))
+        expect(card.get_by_text(f"from {line_tools.LINE_TOOLS_NAME}", exact=True)).to_be_visible()
+        card.get_by_role("button", name="Undo", exact=True).click()
+        expect(card.get_by_text("Undone", exact=True)).to_be_visible(timeout=30000)
+    assert _held(page, current_server, dataflow) == before
 
 
 @pytest.mark.accounts
