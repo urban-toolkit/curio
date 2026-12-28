@@ -350,8 +350,12 @@ export interface AgentChangePart
   changeId: string;
   /** The tool that made it: "dashboard.write" | "node.content.write" | "node.settings.write" |
    *  "node.create" | "dataflow.plan.write" | "scenario.duplicate" | "view.select" |
-   *  "network.fix". */
+   *  "network.fix", or a package's, "<packageId>/<toolId>". */
   tool: string;
+  /** The name of the package whose tool made it, and the title its function
+   *  gave, `{node}` in it the name of the node; neither for a tool of Curio's. */
+  package?: string;
+  title?: string;
   /** What a node's code reads (a code change, a new node), or where a
    *  selection took its values from; null for a selection taken off, and for
    *  one of a map's tiles, which are rows of no data. */
@@ -384,8 +388,9 @@ export interface AgentChangePart
    * run it (dev/119, DEC-076): display only. */
   nodeType?: string;
   executable?: boolean;
-  /** What `network.fix` did, which its card draws: the fixes of a call, or a
-   *  node's Save output turned on. Its `lines` say the same for the agents. */
+  /** What `network.fix`, or a package's tool that changes the lines a map
+   *  draws, did, which its card draws: the fixes of a call, or a node's Save
+   *  output turned on. Its `lines` say the same for the agents. */
   network?: AgentNetworkFixes | AgentNetworkSave;
 }
 

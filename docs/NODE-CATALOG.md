@@ -27,7 +27,7 @@ Every node Curio knows about belongs to a **package**, identified by a reverse-d
                                ai.utk.uhvi@1
 ```
 
-A package is a folder with a `manifest.json` (the contract), an optional `sources/` directory (one starter file per node kind, and the Python modules those starters import), an optional `skills/` directory (what the package tells Curio's agents, see [the manifest](#6-the-manifest)), and a few small sibling files (`README.md`, `LICENSE`, `integrity.json`). The manifest declares the **kinds** the package provides, and each kind becomes a draggable node in the palette.
+A package is a folder with a `manifest.json` (the contract), an optional `sources/` directory (one starter file per node kind, and the Python modules those starters import), an optional `skills/` directory (what the package tells Curio's agents, see [the manifest](#6-the-manifest)), and a few small sibling files (`README.md`, `LICENSE`, `integrity.json`, and `tools.md` when it defines tools for the agents). The manifest declares the **kinds** the package provides, and each kind becomes a draggable node in the palette.
 
 ### What ships with Curio
 
@@ -245,7 +245,7 @@ A package is portable: you can export it, send it, and the recipient can import 
 
 Open the **Node Catalog** dropdown in the Tools panel and click the **download** icon on your package's row (**Export package**). It saves the package as `<packageId>@<major>.curio.zip`.
 
-The archive holds `manifest.json`, `sources/`, `skills/`, `README.md`, `LICENSE`, and `scripts/`, so a custom-UI package's compiled `behaviors.js` travels with it and the recipient needs no build step. `integrity.json` is left out; the recipient's install regenerates it.
+The archive holds `manifest.json`, `sources/`, `skills/`, `tools.md`, `README.md`, `LICENSE`, and `scripts/`, so a custom-UI package's compiled `behaviors.js` travels with it and the recipient needs no build step. `integrity.json` is left out; the recipient's install regenerates it.
 
 Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder, which matters if you zip a package by hand. The installer ignores the archive's own name and takes the destination from the manifest.
 
@@ -257,7 +257,7 @@ Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder
 
 The `/catalog/nodes` page has the same **Import package** button in its header.
 
-The manifest is validated before the package is installed, and so is each of its skills. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification); the message names the file and what is wrong with it. **Publish** checks the same.
+The manifest is validated before the package is installed, and so is each of its skills and its tools. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification), or a tool its files do not hold as the manifest says; the message names the file or the tool and what is wrong with it. **Publish** checks the same.
 
 The packages the archive's package needs ([`dependencies.packages`](#6-the-manifest)) that your account lacks come with it from the shared catalog. When one is in neither your account nor the catalog, the archive is refused and the message names it: import that one first.
 
@@ -324,6 +324,10 @@ metadata:
 
 A skill names only its own package's templates, and an agent reads it as its author wrote it. A skill can also name, in `curio-asks`, words of a person's chat message that hand it to the chat ([EXTENDING §9](EXTENDING.md#9-writing-a-skill)). Name your skills after your package: a skill named like one of Curio's, or like one that a package before it in the dataflow's lockfile ships, is left out, with a warning in the backend's log. Rasterization's skill, [`rasterization`](../packages/curio.rasterization@1/skills/rasterization/SKILL.md), and the Vega-Lite package's, [`vega-lite-charts`](../packages/curio.vega-lite@1/skills/vega-lite-charts/SKILL.md), are examples.
 
+A package can also define up to 8 **tools** the agents call, in `tools`, each a function of the modules in its `sources/` that reads or changes the dataflow. `tools.md`, beside the manifest, tells agents what each tool does. [EXTENDING §10](EXTENDING.md#10-defining-a-tool) says how to write one, field by field, and [Tools from packages](AGENT-TOOLS.md#tools-from-packages) which agents hold it.
+
+**View details** on a package lists its tools and its skills under **For agents**, each with what it does and a chip: **Reads**, **Changes** or **Skill**. The review before a package is added lists them too.
+
 A package you save or import lands in your package store:
 
 ```
@@ -333,6 +337,7 @@ A package you save or import lands in your package store:
     <template-id>.{py,js,...}
   skills/
     <name>/SKILL.md
+  tools.md                       ← when the package defines tools
   integrity.json                 ← SHA-256 of every shipped file
 ```
 

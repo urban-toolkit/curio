@@ -33,6 +33,7 @@ import { AgentDatasetCandidatesCard } from "../../content/AgentDatasetCandidates
 import { AgentSolveAttemptsCard } from "../../content/AgentSolveAttemptsCard";
 import { AgentDelegationEntry } from "../../content/AgentDelegationEntry";
 import { AgentNetworkCheckCard } from "../../content/AgentNetworkCheckCard";
+import { AgentPackageToolCard } from "../../content/AgentPackageToolCard";
 import { AgentPictureCard } from "../../content/AgentPictureCard";
 import { AgentReportCard, picturesQuoted, RunTheChecksAgain } from "../../content/AgentReportCard";
 import { AgentReviewCard } from "../../content/AgentReviewCard";
@@ -48,6 +49,7 @@ import {
   callsOnlyWords,
   drawsNothing,
   failedCallWords,
+  isPackageToolCard,
   lastingToolFailures,
   planNodeStateFor,
   saysOfACardGone,
@@ -249,6 +251,9 @@ export const AgentTurn: React.FC<{
             .map((part, j) => (
               <AgentNetworkCheckCard key={`network-${j}`} part={part} />
             ))}
+          {(t.content ?? []).filter(isPackageToolCard).map((part, j) => (
+            <AgentPackageToolCard key={`package-tool-${j}`} part={part} category={attachment.category} tintClassName={tint} />
+          ))}
           {(t.content ?? [])
             .filter((p): p is AgentPicturePart => p.type === "picture" && !quoted.has((p as AgentPicturePart).pictureId))
             .map((part, j) => (

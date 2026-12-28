@@ -187,7 +187,8 @@ def _stored_bundle(element):
 EXEC_ACCOUNT = "curio-exec"
 
 #: What a zygote of the suite's own runs before it serves. Each child it forks
-#: notes in ``forks.log`` the read its request asks for, None for a node run.
+#: notes in ``forks.log`` the read its request asks for, None for a node run,
+#: and the function of the package's tool it calls, None for anything else.
 #: While ``gate`` names a count, a read's child waits, before it reads, until
 #: that many reads are in their children, for up to 20 s, and then notes in
 #: its file in ``gate.in`` how many it saw. Its children also know a read of
@@ -207,8 +208,9 @@ def _noted_main(request, *args, **kwargs):
     try:
         read = request.get("read")
         kind = read.get("kind") if isinstance(read, dict) else None
+        tool = (request.get("tool") or {{}}).get("function")
         with open(_os.path.join(_FOLDER, "forks.log"), "a", encoding="utf-8") as note:
-            note.write(_json.dumps({{"pid": _os.getpid(), "read": kind}}) + "\\n")
+            note.write(_json.dumps({{"pid": _os.getpid(), "read": kind, "tool": tool}}) + "\\n")
         gate = _os.path.join(_FOLDER, "gate")
         if kind and _os.path.exists(gate):
             with open(gate, encoding="utf-8") as held:
@@ -261,13 +263,21 @@ class ReadChildren:
     def reads(self):
         """The kind of read each child forked so far was for, in order; node
         runs are left out."""
+        return self._noted("read")
+
+    def tools(self):
+        """The function of a package's tool each child forked so far called,
+        in order; node runs and reads are left out."""
+        return self._noted("tool")
+
+    def _noted(self, what):
         import json
 
         log = self.folder / "forks.log"
         if not log.exists():
             return []
         noted = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
-        return [entry["read"] for entry in noted if entry.get("read")]
+        return [entry[what] for entry in noted if entry.get(what)]
 
     def hold_reads_until(self, count):
         """Hold each read's child, before it reads, until *count* are in."""

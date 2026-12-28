@@ -27,18 +27,19 @@ and never replaces the server's own validation.
 **What a run is told.** A contract's description and the text of each of its
 params are the base entry's ``tools.md``, the section named by its id
 (:func:`tool_text`); this module holds each schema's shape.
+
+**Tools of packages.** :data:`REGISTRY` holds Curio's own tools. A run's map of
+contracts (``run_tools``) adds those of node packages, and every function here
+that lists, offers or reads a call takes that map (:data:`Contracts`).
 """
 
 from __future__ import annotations
 
 import copy
 import json
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from functools import lru_cache
-from types import MappingProxyType
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import dashboard_reads
@@ -55,6 +56,7 @@ from utk_curio.backend.app.agents.domain import (
     networks,
     node_settings,
     plan_topology,
+    tool_pages,
     upstream_schema,
     widget_grammar,
 )
@@ -63,6 +65,7 @@ from utk_curio.backend.app.agents.domain.tool_names import (
     tool_id_of,
     wire_name,
 )
+from utk_curio.backend.app.agents.domain.tool_pages import SHARED_PARAMETERS, ToolText
 from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import dashboards
@@ -72,6 +75,9 @@ from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
+
+if TYPE_CHECKING:
+    from utk_curio.backend.app.packages.service import PackageTools, ToolManifest
 
 _EFFECTS = ("read", "mutate")
 
@@ -143,71 +149,20 @@ _MODEL_LABELS_MAX = contracts.MODEL_LABELS_MAX
 
 # --- What a run is told of each tool -------------------------------------------
 #
-# The base entry's tools.md: one section per tool by its id, the native
-# delegation tool's (``delegate``), and ``parameters``, the texts of the
-# parameters several tools take. A section's first part is the tool's
-# description, ``### Native`` the description a run on native tools gets in its
-# place, and ``### Parameters`` one ``- <path>: <text>`` line per parameter, by
-# its path in the tool's parameters: ``nodes.ref`` is the ``ref`` of each entry
-# of ``nodes``, and ``widgets[]`` an entry of ``widgets``.
+# The base entry's tools.md, a page of tools (``domain/tool_pages.py``): one
+# section per tool by its id, the native delegation tool's (``delegate``),
+# ``parameters``, the texts of the parameters several tools take, and
+# ``package-tool``, those of the parameters Curio adds to a package's tool.
 
-#: The section of ``tools.md`` with the texts of the parameters several tools take.
-SHARED_PARAMETERS = "parameters"
-_SUBSECTION_RE = re.compile(r"^### (.+?)[ \t]*$", re.MULTILINE)
-_SUBSECTIONS = ("Native", "Parameters")
-_PARAMETER_RE = re.compile(
-    r"^- (?P<path>[A-Za-z][A-Za-z0-9]*(?:\[\])?(?:\.[A-Za-z][A-Za-z0-9]*(?:\[\])?)*): (?P<text>\S.*)$"
-)
-
-
-@dataclass(frozen=True)
-class ToolText:
-    """What ``tools.md`` says of one tool."""
-
-    description: str
-    #: What a run on native tools gets in place of the description, or None.
-    native_description: str | None
-    #: The text of each parameter, by its path in the tool's parameters.
-    parameters: Mapping[str, str]
+#: The section with the texts of the parameters Curio adds to a package's tool
+#: (``run_tools``).
+PACKAGE_TOOL = "package-tool"
 
 
 def tool_texts() -> Mapping[str, ToolText]:
     """Every section of the base entry's ``tools.md``, by name, read as an
     agent reads the page (``agent_text``)."""
-    return _tool_texts(agent_text.page_text(builtin.TOOLS_FILE))
-
-
-@lru_cache(maxsize=8)
-def _tool_texts(text: str) -> Mapping[str, ToolText]:
-    where = agent_text.PAGE_PREFIX + builtin.TOOLS_FILE
-    return MappingProxyType({
-        name: _tool_text(name, body, f"{where}, section {name}")
-        for name, body in agent_text.split_sections(text, where).items()
-    })
-
-
-def _tool_text(name: str, body: str, where: str) -> ToolText:
-    """One section of ``tools.md``. The section ``parameters`` is parameter
-    lines alone."""
-    lead, *rest = ("", "Parameters", body) if name == SHARED_PARAMETERS else _SUBSECTION_RE.split(body)
-    parts = dict(zip(rest[0::2], rest[1::2]))
-    if set(parts) - set(_SUBSECTIONS) or len(parts) != len(rest) // 2:
-        raise agent_text.AgentTextError(
-            f"{where}: a tool's subsections are {' and '.join(_SUBSECTIONS)}, each at most once, "
-            f"not {rest[0::2]}"
-        )
-    parameters: dict[str, str] = {}
-    for line in parts.get("Parameters", "").splitlines():
-        if not line.strip():
-            continue
-        match = _PARAMETER_RE.match(line)
-        if match is None:
-            raise agent_text.AgentTextError(f"{where}: {line!r} is no '- <path>: <text>' line")
-        if match["path"] in parameters:
-            raise agent_text.AgentTextError(f"{where} gives the parameter {match['path']!r} twice")
-        parameters[match["path"]] = match["text"]
-    native = parts.get("Native", "").strip("\n")
-    return ToolText(lead.strip("\n"), native or None, MappingProxyType(parameters))
+    return tool_pages.read(agent_text.page_text(builtin.TOOLS_FILE), agent_text.PAGE_PREFIX + builtin.TOOLS_FILE)
 
 
 def tool_text(tool_id: str) -> ToolText:
@@ -224,18 +179,18 @@ def tool_text(tool_id: str) -> ToolText:
 
 class _Say:
     """The text of each parameter one tool's schema asks for, by its path:
-    the tool's own, else one several tools share. ``asked`` keeps each path
-    asked for."""
+    the first of *texts* that gives one, for a package's tool its page's then
+    Curio's (``run_tools``); without them the tool's own, else one several
+    tools share. ``asked`` keeps each path asked for."""
 
-    def __init__(self, tool_id: str) -> None:
+    def __init__(self, tool_id: str, *texts: Mapping[str, str]) -> None:
         self.tool_id = tool_id
-        self.own = tool_text(tool_id).parameters
-        self.shared = tool_text(SHARED_PARAMETERS).parameters
+        self.texts = texts or (tool_text(tool_id).parameters, tool_text(SHARED_PARAMETERS).parameters)
         self.asked: list[str] = []
 
     def __call__(self, path: str) -> str:
         self.asked.append(path)
-        for found in (self.own, self.shared):
+        for found in self.texts:
             if path in found:
                 return found[path]
         raise agent_text.AgentTextError(
@@ -409,6 +364,15 @@ class ToolContract:
     #: window lists an agent's tools. An install's starts "Propose"; a
     #: change's says what it does.
     label: str = ""
+    #: The kind of change a call lands at once as the agent's
+    #: (``proposals/changes.py``); None for a read, and for a tool that
+    #: proposes an install, which a person reviews.
+    change: str | None = None
+
+    @property
+    def lands(self) -> bool:
+        """Whether a call lands a change of the dataflow."""
+        return self.change is not None
 
     def __post_init__(self):
         if self.effect not in _EFFECTS:
@@ -425,6 +389,101 @@ class ToolContract:
     @property
     def parameters(self) -> dict:
         return self.parameter_schema(_Say(self.id))
+
+
+@dataclass(frozen=True, kw_only=True)
+class PackageTool(ToolContract):
+    """The contract of a tool a node package defines, made for each run that
+    holds it (``run_tools``).
+
+    What a run is told of it is its section of the package's ``tools.md``.
+    Its parameters are its manifest's own between those Curio adds
+    (``ToolManifest.added``): where the call works before them, which rows it
+    lists and its save after. The package's page gives each its text, or, for
+    one Curio adds, the section :data:`PACKAGE_TOOL` of Curio's."""
+
+    #: What the package's manifest says of the tool.
+    tool: ToolManifest = field(compare=False)
+    #: The copy of the package the run holds it from.
+    package: PackageTools = field(compare=False)
+
+    @property
+    def lands(self) -> bool:
+        """Whether a call lands a change: of which kind, what its function
+        gives says (``proposals/package_changes.py``)."""
+        return self.tool.changes
+
+    @property
+    def text(self) -> ToolText:
+        """The tool's section of the package's page."""
+        return self.package.texts[self.tool.tool_id]
+
+    @property
+    def description(self) -> str:
+        return self.text.description
+
+    @property
+    def native_description(self) -> str | None:
+        return self.text.native_description
+
+    @property
+    def parameters(self) -> dict:
+        shared = self.package.texts.get(SHARED_PARAMETERS)
+        page = {**(shared.parameters if shared is not None else {}), **self.text.parameters}
+        say = _Say(self.id, page, tool_text(PACKAGE_TOOL).parameters, tool_text(SHARED_PARAMETERS).parameters)
+        added = {name: {**schema, "description": say(name)} for name, schema in self.tool.offered_curios.items()}
+        where = {name: added.pop(name) for name in ("nodeId", "view", "layer", "key") if name in added}
+        own = {name: tool_pages.described(schema, name, page) for name, schema in self.tool.offered.items()}
+        # A call that saves gives none of the tool's own.
+        return _object({**where, **own, **added}, *(() if self.tool.saves else self.tool.required))
+
+
+#: The text of :data:`PACKAGE_TOOL`'s section that says what the ``problems``
+#: of ``view.select`` take of a package's tool (:class:`_SelectsRows`).
+ROWS_OF_A_TOOL = "problems.tool"
+
+
+@dataclass(frozen=True, kw_only=True)
+class _SelectsRows(ToolContract):
+    """``view.select`` in a run that holds packages' tools that list rows of
+    the lines a map draws, *listing*. Its ``problems`` take the ``tool`` whose
+    rows they are, that tool's kinds and its own parameters, beside those of
+    ``network.check`` in a run that *checks*. A run on the fenced protocol is
+    told so after what the tool does, and a native one by its parameters."""
+
+    listing: tuple = field(compare=False)
+    checks: bool = field(compare=False)
+
+    @property
+    def description(self) -> str:
+        return f"{super().description} {tool_text(PACKAGE_TOOL).parameters[ROWS_OF_A_TOOL]}"
+
+    @property
+    def parameters(self) -> dict:
+        found = super().parameters
+        inside = found["properties"]["problems"]["properties"]
+        inside["tool"] = {"type": "string", "enum": [contract.id for contract in self.listing],
+                          "description": tool_text(PACKAGE_TOOL).parameters[ROWS_OF_A_TOOL]}
+        kinds = inside["kinds"]["items"]["enum"]
+        if not self.checks:
+            kinds.clear()
+            del inside["tolerance"]
+        for contract in self.listing:
+            kinds += [kind for kind in contract.tool.rows.kinds if kind not in kinds]
+            its = contract.parameters["properties"]
+            for name in contract.tool.parameters:
+                inside.setdefault(name, its[name])
+        if not kinds:
+            del inside["kinds"]
+        return found
+
+
+def selecting_the_rows_of(select: ToolContract, listing: Iterable[PackageTool], *, checks: bool) -> ToolContract:
+    """*select*, the contract of ``view.select``, for a run that holds the
+    tools *listing*, and ``network.check`` when it *checks*
+    (:class:`_SelectsRows`)."""
+    return _SelectsRows(id=select.id, contract_version=select.contract_version, effect=select.effect,
+                        parameter_schema=select.parameter_schema, label=select.label, listing=tuple(listing), checks=checks)
 
 
 # The server-owned allowlist (DEC-017). Each contract has a named consumer in
@@ -506,6 +565,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="dashboard.write",
         contract_version="1",
         effect="mutate",
+        change="dashboard",
         label="Change the dashboard",
         parameter_schema=lambda say: _object({
             "pin": _texts(say("pin")),
@@ -583,6 +643,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="view.select",
         contract_version="1",
         effect="mutate",
+        change="selection",
         label="Select in a chart or map",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
@@ -611,6 +672,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.content.write",
         contract_version="1",
         effect="mutate",
+        change="content",
         label="Write a node's content",
         parameter_schema=lambda say: _object(
             {"nodeId": _node_id(say), "content": _text(say("content"))},
@@ -626,6 +688,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.settings.write",
         contract_version="1",
         effect="mutate",
+        change="settings",
         label="Change a node's settings",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
@@ -643,6 +706,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="scenario.duplicate",
         contract_version="1",
         effect="mutate",
+        change="scenario",
         label="Duplicate a scenario",
         parameter_schema=lambda say: _object(
             {
@@ -774,6 +838,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="dataflow.plan.write",
         contract_version="1",
         effect="mutate",
+        change="plan",
         label="Write a plan",
         parameter_schema=lambda say: _object(
             {
@@ -861,6 +926,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.create",
         contract_version="1",
         effect="mutate",
+        change="node",
         label="Add a node",
         parameter_schema=lambda say: _object(
             {
@@ -986,6 +1052,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="network.fix",
         contract_version="1",
         effect="mutate",
+        change="network",
         label="Fix a network of lines",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
@@ -1005,35 +1072,43 @@ REGISTRY: dict[str, ToolContract] = {
 }
 
 
-def resolve_grants(requested: Iterable[ToolRequirement]) -> list[str]:
-    """The tool ids this run is granted: requested ∩ registry ∩ policy.
+#: The contracts a run may call, by id: a run's own map (``run_tools``), which
+#: adds the tools of packages to Curio's, or :data:`REGISTRY`, Curio's alone,
+#: where none is given.
+Contracts = Mapping[str, ToolContract]
+
+
+def resolve_grants(requested: Iterable[ToolRequirement], held: Contracts | None = None) -> list[str]:
+    """The tool ids this run is granted: requested ∩ *held* ∩ policy.
 
     Both effects are grantable (dev/41): ``read`` executes inside the bounded
     loop; ``mutate`` runs its mint's checks, then a change lands as the
     agent's change, and an install's only execution authority is the apply
     endpoint. Anything unregistered resolves to "not granted" silently
     (required-ness is :func:`missing_required`'s concern)."""
+    held = REGISTRY if held is None else held
     granted: list[str] = []
     for req in requested:
-        contract = REGISTRY.get(req.id)
+        contract = held.get(req.id)
         if contract is not None and contract.id not in granted:
             granted.append(contract.id)
     return granted
 
 
-def missing_required(requested: Iterable[ToolRequirement]) -> list[str]:
+def missing_required(requested: Iterable[ToolRequirement], held: Contracts | None = None) -> list[str]:
     """Required tool ids that resolve no grant — each one refuses the run
     (fail-closed, same posture as a missing instruction prompt)."""
     requested = list(requested)
-    granted = set(resolve_grants(requested))
+    granted = set(resolve_grants(requested, held))
     return [r.id for r in requested if r.required and r.id not in granted]
 
 
-def grant_descriptions(granted: Iterable[str]) -> list[tuple[str, str]]:
+def grant_descriptions(granted: Iterable[str], held: Contracts | None = None) -> list[tuple[str, str]]:
     """(id, description) pairs for the grant-aware tail instruction."""
+    held = REGISTRY if held is None else held
     out: list[tuple[str, str]] = []
     for tool_id in granted:
-        contract = REGISTRY.get(tool_id)
+        contract = held.get(tool_id)
         if contract is not None:
             out.append((contract.id, contract.description))
     return out
@@ -1066,15 +1141,17 @@ def delegate_tool(capabilities: Iterable[str]) -> dict:
 
 def native_tools(
     granted: Iterable[str], delegate_capabilities: Iterable[str] = (), skills: Iterable[str] | None = None,
+    held: Contracts | None = None,
 ) -> list[dict]:
     """The run's grants as native tools, ``{name, description, parameters}``
     each, in grant order, then the delegation tool when there is something to
     delegate. ``skill.read``'s ``name`` takes exactly *skills*, the skills the
     run lists, when it gives them. Copies: a provider's conversion never
-    reaches the registry."""
+    reaches the contracts."""
+    held = REGISTRY if held is None else held
     specs: list[dict] = []
     for tool_id in granted:
-        contract = REGISTRY.get(tool_id)
+        contract = held.get(tool_id)
         if contract is None:
             continue
         parameters = copy.deepcopy(contract.parameters)
@@ -1091,7 +1168,7 @@ def native_tools(
     return specs
 
 
-def native_arguments(tool_id: str, arguments: dict) -> dict:
+def native_arguments(tool_id: str, arguments: dict, held: Contracts | None = None) -> dict:
     """The params a native call of *tool_id*, or the arguments of a call of
     the delegation tool (:data:`DELEGATE_TOOL`), gives, as its fenced block
     would hold them: each value its schema gives as JSON text
@@ -1102,7 +1179,7 @@ def native_arguments(tool_id: str, arguments: dict) -> dict:
     if tool_id == DELEGATE_TOOL:
         schema = delegate_tool(())["parameters"]
     else:
-        contract = REGISTRY.get(tool_id)
+        contract = (REGISTRY if held is None else held).get(tool_id)
         if contract is None:
             return arguments
         schema = contract.parameters

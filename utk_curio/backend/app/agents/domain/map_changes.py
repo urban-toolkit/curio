@@ -1,7 +1,10 @@
-"""The fixes of a landed ``network.fix`` in the list of the Map Editor that
-holds them: what the change keeps of each (:func:`recorded`), which edits of
-the list are whose (:func:`held`), and the list with some of the fixes taken
-out (:func:`without`), as their Undo leaves it.
+"""A landed change of a map's lines in the list of the Map Editor that holds
+its edits (``application/proposals/map_changes.py``): the fixes of a
+``network.fix``, or what a package's tool changed, a fix each here. What the
+change keeps of each (:func:`recorded`), which edits of the list are whose
+(:func:`held`), the list with some of them taken out (:func:`without`), as
+their Undo leaves it, and what the chat keeps of the call: where its edits
+show, the block its card draws and the lines a later turn reads.
 
 An edit of the list is as the node's reader gives it (``map_edits.read``),
 ``{"op", "layer", "ids" or "id", "geometry", ...}``. The change keeps of its
@@ -12,10 +15,33 @@ from __future__ import annotations
 import hashlib
 from typing import NamedTuple
 
-from utk_curio.backend.app.agents.domain.network_fixes import named
+from utk_curio.backend.app.agents.domain import agent_text
 
 #: What a change keeps of a fix by the lines' ids, as the sandbox's read tells it.
 _LINES = ("on", "redrew", "cornered", "removed")
+#: How many lines of a part a title names, and counts the others, when there are
+#: two of them or more.
+_NAMED = 3
+
+
+def named(line_id) -> str:
+    """The id of a line as people read it, a number as the page writes one."""
+    from utk_curio.sandbox.util import js_values
+
+    return js_values.string(line_id)
+
+
+def joined(names: list) -> str:
+    """*names* as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def shortened(names: list) -> str:
+    """*names* so listed, the first :data:`_NAMED` alone when there are two
+    more or above, with how many the others are."""
+    if len(names) <= _NAMED + 1:
+        return joined(names)
+    return agent_text.message("view-select.and-more", values=", ".join(names[:_NAMED]), more=len(names) - _NAMED)
 
 
 class Held(NamedTuple):
@@ -136,3 +162,41 @@ def without(edits: list[Held], fixes: list) -> tuple[list[Held], list[dict]]:
         else:
             kept.insert(0, {"n": fix["n"], "message": why})
     return edits, kept
+
+
+# ── what the chat says of it ─────────────────────────────────────────────────
+
+def seen_in(editor: str, drawn: list, others: list) -> list[str]:
+    """Where the fixes in the list of the Map Editor *editor* show, by the
+    names of the nodes below it: at once in those that have *drawn* them, and
+    in the *others* from its next run on. A sentence for each that names any."""
+    told = [drawn and agent_text.message("network-fix.drawn-already", nodes=shortened(drawn)),
+            others and agent_text.message("network-fix.at-the-next-run", nodes=shortened(others), editor=editor)]
+    return list(filter(None, told))
+
+
+def block(change: dict, edits: int) -> dict:
+    """What the card of *change* draws, its fixes and the places left as they
+    are, *edits* being how many of its edits the node's list holds."""
+    return {
+        "by": change["by"], "edits": edits,
+        "fixes": [{key: fix[key] for key in ("n", "title", "status")} for fix in change["fixes"]],
+        "left": [dict(place) for place in change["left"]],
+    }
+
+
+def lines(change: dict) -> list[str]:
+    """What a later turn reads of *change*: each fix, and whether it was
+    undone, or for a call by kinds what its fixes *did* and how many of them
+    were undone, and each place left."""
+    if "did" in change:
+        undone = sum(fix["status"] != "applied" for fix in change["fixes"])
+        since = [agent_text.message("network-fix.line-undone-since", count=f"{undone:,}")] if undone else []
+        fixes = [change["did"], *since]
+    else:
+        fixes = [fix["title"] if fix["status"] == "applied" else
+                 agent_text.message("network-fix.line-undone", title=fix["title"]) for fix in change["fixes"]]
+    return fixes + [
+        agent_text.message("network-fix.line-left", lines=joined(place["lines"]), why=place["why"])
+        for place in change["left"]
+    ]

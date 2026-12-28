@@ -188,6 +188,10 @@ class _Held:
     #: The skills only a capability that is no mode names as its own: a
     #: call another agent asks it for, which a built-in leaves unlabeled.
     asked: list[str]
+    #: The skills of packages its manifest names, which it holds in every
+    #: dataflow from the package as it ships with Curio
+    #: (``skill_runs.named_skills``).
+    packaged: dict = field(default_factory=dict)
 
     def always(self, name: str) -> bool:
         """Whether a run of the agent holds *name* whatever its skills are."""
@@ -216,15 +220,18 @@ def _own_modes(m: AgentManifest) -> tuple[dict[str, list[str]], list[str]]:
 
 def held_by(user_key: str, m: AgentManifest, seen: Seen) -> _Held:
     """What the agent *m* holds for the account *user_key* (:class:`_Held`),
-    of the skills the account sees (*seen*)."""
-    usable = seen.usable
+    of the skills the account sees (*seen*) and of those of packages its
+    manifest names."""
+    agent = skill_runs.named_skills(m, seen.usable, seen.shipped)
+    m, usable = agent.manifest, agent.usable
     placed = skill_runs.placed_in(prompts._resolve_prompt_text(user_key, m.dir_name, "system"), seen.shipped)
     choice = skill_runs.account_choice(user_key, m)
     own = [skill for skill in skill_runs.agent_skills(m, seen.shipped, choice=choice, usable=usable)
            if skill.name not in placed]
     chat = [name for name in dict.fromkeys(m.instruction_skills) if name in usable and name not in placed]
     modes, asked = _own_modes(m)
-    return _Held(placed=placed, own=own, chat=chat, modes=modes, asked=asked)
+    return _Held(placed=placed, own=own, chat=chat, modes=modes, asked=asked,
+                 packaged={name: usable[name] for name in agent.packages})
 
 
 def _require_agent(user_key: str, coord: str) -> AgentManifest:
@@ -288,7 +295,7 @@ def skills_listing(user_key: str) -> list[dict]:
         added = set(skill_runs.account_choice(user_key, m).added)
         names = [*sorted(held.placed), *(skill.name for skill in held.own), *held.chat, *held.modes, *held.asked]
         for name in dict.fromkeys(names):
-            if name in users:
+            if name in users and name not in held.packaged:
                 users[name].append({
                     "id": m.agent_id, "name": m.name, "coord": m.dir_name,
                     "card": not builtin.is_internal(m.dir_name),
@@ -368,14 +375,15 @@ def agent_skill_rows(user_key: str, coord: str, *, editable: bool = True) -> dic
     core skills its preamble holds first, then its own in its order, then
     those only its instruction names, then those only its capabilities name;
     ``addable``, the skills it does not hold, Curio's, the account's own,
-    then the shared catalog's, never a package's, which it holds on a
-    dataflow that uses the package; and ``changed``, whether the account
-    changed them, which Restore undoes. Only a skill its runs hold whatever
-    its skills are is not ``removable``."""
+    those of packages its manifest names, then the shared catalog's, never
+    another package's, which it holds on a dataflow that uses the package;
+    and ``changed``, whether the account changed them, which Restore undoes.
+    Only a skill its runs hold whatever its skills are is not
+    ``removable``."""
     m = _require_agent(user_key, coord)
     seen = seen_skills(user_key)
-    usable = seen.usable
     held = held_by(user_key, m, seen)
+    usable = {**seen.usable, **held.packaged}
     choice = skill_runs.account_choice(user_key, m)
     changeable = editable and m.agent_id in {row["id"] for row in catalog.choosable_agents(user_key)}
 
@@ -435,6 +443,13 @@ def _usable_name(user_key: str, name: object, seen: Seen) -> str:
     return name
 
 
+def _names_of(m: AgentManifest, seen: Seen) -> set[str]:
+    """The skills the manifest of *m* names, by name, before the account's
+    changes; every skill Curio ships for a manifest that names none."""
+    agent = skill_runs.named_skills(m, seen.usable, seen.shipped)
+    return {skill.name for skill in skill_runs.agent_skills(agent.manifest, seen.shipped, usable=agent.usable)}
+
+
 def _copy_published(user_key: str, name: str, *, newer_than: str | None = None) -> None:
     """Copy the shared catalog's skill *name* into the account's skills,
     marked as a copy (``user_skills.is_copy``), as adding a published agent
@@ -467,10 +482,12 @@ def add_skill(user_key: str, coord: str, name: object) -> dict:
     m = _require_agent(user_key, coord)
     _require_changeable(user_key, m)
     seen = seen_skills(user_key)
-    if isinstance(name, str) and name in seen.shipped and name in held_by(user_key, m, seen).placed:
+    held = held_by(user_key, m, seen)
+    if isinstance(name, str) and name in seen.shipped and name in held.placed:
         raise AgentServiceError(f"{m.name} holds {name} in every call already", 400)
-    name = _usable_name(user_key, name, seen)
-    named = {skill.name for skill in skill_runs.agent_skills(m, seen.shipped, usable=seen.usable)}
+    if not isinstance(name, str) or name not in held.packaged:
+        name = _usable_name(user_key, name, seen)
+    named = _names_of(m, seen)
 
     def change(current: agent_skill_store.SkillChoice) -> agent_skill_store.SkillChoice:
         removed = tuple(skill for skill in current.removed if skill != name)
@@ -488,15 +505,15 @@ def remove_skill(user_key: str, coord: str, name: object) -> dict:
     m = _require_agent(user_key, coord)
     _require_changeable(user_key, m)
     seen = seen_skills(user_key)
-    if not isinstance(name, str) or name not in seen.usable:
-        raise AgentServiceError(f"Curio ships no skill named {name}, and you hold none by that name", 404)
     held = held_by(user_key, m, seen)
+    if not isinstance(name, str) or (name not in seen.usable and name not in held.packaged):
+        raise AgentServiceError(f"Curio ships no skill named {name}, and you hold none by that name", 404)
     always = why_always(held, name, m.name)
     if always:
         raise AgentServiceError(always, 400)
     if all(skill.name != name for skill in held.own):
         raise AgentServiceError(f"{m.name} has no skill {name}", 404)
-    named = {skill.name for skill in skill_runs.agent_skills(m, seen.shipped, usable=seen.usable)}
+    named = _names_of(m, seen)
 
     def change(current: agent_skill_store.SkillChoice) -> agent_skill_store.SkillChoice:
         added = tuple(skill for skill in current.added if skill != name)

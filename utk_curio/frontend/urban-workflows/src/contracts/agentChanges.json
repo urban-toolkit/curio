@@ -1,3 +1,0 @@
-{
-  "tools": ["dashboard.write", "dataflow.plan.write", "network.fix", "node.content.write", "node.create", "node.settings.write", "scenario.duplicate", "view.select"]
-}

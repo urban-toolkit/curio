@@ -6,6 +6,7 @@ import { llmConfigsApi } from "../../../api/llmConfigsApi";
 import { requestAgentModel } from "../../apiSettings/apiSettingsRequest";
 import { triggerBlobDownload } from "../../../services/packages";
 import { AgentSkillsSection } from "./AgentSkillsSection";
+import { AgentToolsSection } from "./AgentToolsSection";
 import styles from "./AgentDetailModal.module.css";
 
 export interface AgentDetailModalProps {
@@ -109,8 +110,7 @@ export const AgentDetailModal: React.FC<AgentDetailModalProps> = ({ agent, onClo
     }
   };
 
-  // Every listing sends these; a card built anywhere else may not.
-  const tools = agent.tools ?? [];
+  // Every listing sends them; a card built anywhere else may not.
   const modes = agent.modes ?? [];
   // When each prompt file runs, by its path. The card lists them in the order
   // to read them: every call, a message you type, then each mode. The bundle
@@ -201,18 +201,7 @@ export const AgentDetailModal: React.FC<AgentDetailModalProps> = ({ agent, onClo
           </p>
         ) : null}
 
-        <section className={styles.section}>
-          <h3 className={styles.sectionLabel}>Tools</h3>
-          {tools.length > 0 ? (
-            <ul className={styles.list}>
-              {tools.map((tool) => (
-                <li key={tool.id}>{tool.label}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.sectionText}>None</p>
-          )}
-        </section>
+        <AgentToolsSection agent={agent} />
 
         <section className={styles.section}>
           <h3 className={styles.sectionLabel}>Modes (who asks)</h3>

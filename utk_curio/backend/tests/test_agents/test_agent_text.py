@@ -90,9 +90,13 @@ def _user_manifest(system: str, **over) -> dict:
 
 def test_no_prompt_lives_under_utk_curio():
     """``utk_curio/`` is the plumbing that reads agent text and holds none of
-    it: no prompt folder, and no Markdown file but its READMEs and the credits
-    of its test fixtures."""
+    it: no prompt folder, and no Markdown file but its READMEs, the credits
+    of its test fixtures and what a package the tests install tells agents of
+    its tools and its skills, each in the package's own folder."""
     assert not (REPO_ROOT / "utk_curio" / "llm-prompts").exists()
+    packages = REPO_ROOT / "utk_curio" / "backend" / "tests" / "test_frontend" / "packages"
+    of_a_package = {file.relative_to(REPO_ROOT).as_posix()
+                    for form in ("*@*/tools.md", "*@*/skills/*/SKILL.md") for file in packages.glob(form)}
     stray = []
     for here, dirs, files in os.walk(REPO_ROOT / "utk_curio"):
         dirs[:] = [name for name in dirs if name not in ("node_modules", "dist", "__pycache__") and not name.startswith(".")]
@@ -101,6 +105,7 @@ def test_no_prompt_lives_under_utk_curio():
             for name in files
             if name.endswith(".md") and name not in ("README.md", "ATTRIBUTION.md")
         ]
+    stray = set(stray) - of_a_package
     assert not stray, f"utk_curio/ holds text that belongs in agents/: {sorted(stray)}"
 
 

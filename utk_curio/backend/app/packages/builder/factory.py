@@ -98,7 +98,8 @@ from utk_curio.backend.app.packages.domain.package_id import TEMPLATE_ID_RE
 import tempfile
 from utk_curio.backend.app.packages.repositories.archive import is_non_content_filename
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
-from utk_curio.backend.app.packages.domain.python_modules import module_names_in
+from utk_curio.backend.app.packages.repositories.tools import TOOLS_FILE, refusal as tools_refusal
+from utk_curio.backend.app.packages.domain.python_modules import SOURCES_DIR, module_names_in
 
 log = logging.getLogger(__name__)
 
@@ -621,6 +622,27 @@ class _Prepared:
         return f"{self.manifest.dir_name}-{self.manifest.version}.curio.zip"
 
 
+def _refuse_unusable_tools(prepared: _Prepared) -> None:
+    """Refuse a draft whose files do not hold the tools its manifest defines,
+    as an install of it would (``tools.refusal``): the ``tools.md`` and the
+    modules the package it is saved into carries forward, beside the sources
+    the draft writes."""
+    files = dict(prepared.base.files) if prepared.base else {}
+    if not prepared.manifest.tools and TOOLS_FILE not in files:
+        return
+    files.update({f"{SOURCES_DIR}/{entry['filename']}": entry["code"].encode("utf-8")
+                  for entry in prepared.sources.values()})
+    with tempfile.TemporaryDirectory() as td:
+        for name, body in files.items():
+            if name == TOOLS_FILE or name.startswith(f"{SOURCES_DIR}/"):
+                path = Path(td) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+        reason = tools_refusal(Path(td), prepared.manifest)
+    if reason is not None:
+        raise FactoryError(reason)
+
+
 def _prepare(
     draft: dict[str, Any], onto: Path | None, imported_modules: frozenset[str], model: ModelSource | None,
 ) -> _Prepared:
@@ -654,7 +676,7 @@ def _prepare(
     )
     manifest_authoring = _stamp_manifest_created_at_when_absent(manifest_with_deps)
     manifest = _validate_manifest_dict(manifest_authoring)
-    return _Prepared(
+    prepared = _Prepared(
         manifest=manifest,
         manifest_authoring=manifest_authoring,
         sources=_validate_sources(manifest, sources),
@@ -663,6 +685,8 @@ def _prepare(
         base=base,
         model=model,
     )
+    _refuse_unusable_tools(prepared)
+    return prepared
 
 
 def _write_archive(handle: IO[bytes], prepared: _Prepared) -> None:

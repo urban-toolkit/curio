@@ -364,15 +364,18 @@ class _Seams:
         delegation_part = agents_delegates._delegation_part_for
 
         def _pool(user_key, manifest, preamble, spec=None, *, project_id=None, asker=None):
-            usable, placed, found, packages = pool(user_key, manifest, preamble, spec, project_id=project_id,
-                                                   asker=asker)
+            named, placed, found, packages = pool(user_key, manifest, preamble, spec, project_id=project_id,
+                                                  asker=asker)
             name = seams.left_out
             if name:
-                usable = {key: skill for key, skill in usable.items() if key != name}
+                named = dataclasses.replace(
+                    named, usable={key: skill for key, skill in named.usable.items() if key != name},
+                    packages={key: value for key, value in named.packages.items() if key != name},
+                )
                 placed = frozenset(placed - {name})
                 found = tuple(skill for skill in found if skill.name != name)
                 packages = {key: value for key, value in packages.items() if key != name}
-            return usable, placed, found, packages
+            return named, placed, found, packages
 
         def _resolve(user_key, coord, name):
             text = resolve(user_key, coord, name)
