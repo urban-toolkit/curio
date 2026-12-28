@@ -80,7 +80,8 @@ class TestItStartsFromItsTemplatesCode:
         project, _att, _body, [said] = _create(client, user, token, monkeypatch, nodeType=CALCULATOR, inputs=["shade-a"])
         new = _the_new_node(client, token, project)
         assert new["content"] == source
-        assert "Nothing feeds its input_1 yet" in said and "'Shade (Existing)' feeds its input_0" in said, said
+        assert ("It is connected already: 'Shade (Existing)' feeds its input_0. Say so in your reply. "
+                "Nothing feeds its input_1 yet: say in your reply which node the user connects there") in said, said
 
     @pytest.mark.parametrize("content", ["", "  \n"])
     def test_empty_content_is_none(self, client, user_and_token, tmp_curio, monkeypatch, content):
@@ -134,6 +135,15 @@ class TestWhatIsRefused:
         user, token = user_and_token
         said = self._refused(client, user, token, monkeypatch, nodeType=node_type)
         assert "params.content must be a non-empty string" in said, said
+
+    @pytest.mark.parametrize("content, why", [
+        (7, "params.content must be a non-empty string"), ({"expression": "a - b"}, "params.content is a JSON object"),
+    ])
+    def test_content_that_is_no_code(self, client, user_and_token, tmp_curio, monkeypatch, content, why):
+        """The call gave content, so the template's code does not stand in for it."""
+        user, token = user_and_token
+        said = self._refused(client, user, token, monkeypatch, nodeType=CALCULATOR, content=content)
+        assert why in said, said
 
     def test_a_widget_its_code_does_not_read(self, client, user_and_token, tmp_curio, monkeypatch):
         """A widget nothing reads would change nothing, and say nothing of it."""

@@ -984,7 +984,7 @@ def _node_create_content(
             widgets=", ".join(w["name"] for w in whole["widgets"]),
         )
     starter = whole
-    if whole is None and not given and not isinstance(raw, (dict, list)):
+    if whole is None and not given and (raw is None or isinstance(raw, str)):
         starter = packages_services.working_starter(user_key, project_id, entry["id"])
     proposed = starter["content"] if starter is not None else given
     # A node that holds no content, such as a Data Pool, is added without it.

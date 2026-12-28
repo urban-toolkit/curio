@@ -154,6 +154,17 @@ def test_what_is_written_in_a_picture_is_read_off_it_and_amounts_come_from_the_r
     assert "never off" not in text, text
 
 
+@pytest.mark.parametrize("page", ["view_analyst_instruction.md", "evaluator_instruction.md", "evaluation/SKILL.md"])
+def test_no_agent_that_sees_pictures_is_told_to_read_every_number_from_the_rows(page):
+    """A label on an axis, such as a zip code, is a number too: the rows give
+    the amounts."""
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    text = prompt_text(page)
+    assert re.search(r"[Rr]ead (its )?amounts (from rows|with node\.output\.read)", text), text
+    assert not re.search(r"[Rr]ead (its |the )?numbers", text), text
+
+
 def test_the_node_builder_names_the_new_nodes_type_when_it_delegates_its_content():
     """A ``node.content.generate`` delegation that names a ``nodeType`` and no
     ``nodeId`` writes a new node of that template, wherever the agent is

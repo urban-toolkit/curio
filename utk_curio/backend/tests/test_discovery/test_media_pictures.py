@@ -240,19 +240,19 @@ def test_an_agent_sees_a_videos_frame_at_the_time_it_names(app, monkeypatch):
     from utk_curio.sandbox.reads import media as sandbox_media
 
     _isolation(monkeypatch, "off")
-    asked_at = []
+    asked = []
     real = sandbox_media.write_picture
 
-    def noted(kind, source, path, *, at=None):
-        asked_at.append(at)
-        return real(kind, source, path, at=at)
+    def noted(kind, source, path, *, at=None, area=None):
+        asked.append((at, area))
+        return real(kind, source, path, at=at, area=area)
 
     monkeypatch.setattr(sandbox_media, "write_picture", noted)
 
     made = media.picture(_reader(), _found("video", STORAGE / DRAWN["a-video"][1]), at=0.5,
                          max_side=MAX_SIDE, max_bytes=MAX_BYTES)
 
-    assert asked_at == [0.5] and made.startswith(media.JPEG_START)
+    assert asked == [(0.5, None)] and made.startswith(media.JPEG_START)
 
 
 def test_an_agents_picture_of_a_bucket_file_not_on_this_machine_fetches_nothing(app, monkeypatch):

@@ -471,7 +471,7 @@ a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; t
 
 ## change.node-fed
 
-It is connected already, so the user connects nothing to it: {inputs}. Say so in your reply
+It is connected already: {inputs}. Say so in your reply
 
 ## change.node-not-fed
 

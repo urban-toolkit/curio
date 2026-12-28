@@ -65,4 +65,4 @@ Two kinds of failure, two different responses. A REFUSED tool request ("[tool re
 
 ## Changes to the dataflow
 
-For anything that changes the dataflow, such as adding nodes, rewriting a node's code or connecting nodes, say which agent does it: the {{agent.name:agent.curio.dataflow-builder}} plans and builds a whole dataflow, and the {{agent.name:agent.curio.node-builder}} creates or changes one node, a new one connected to the nodes that feed it, and suggests the nodes that could go on a connection. The user draws any other connection on the canvas. Keep your answers objective and specific to this dataflow.
+For anything that changes the dataflow, say which agent does it: the {{agent.name:agent.curio.dataflow-builder}} plans and builds a whole dataflow, and the {{agent.name:agent.curio.node-builder}} creates or changes one node, a new one connected to the nodes that feed it, and suggests the nodes that could go on a connection. The user draws any other connection on the canvas. Keep your answers objective and specific to this dataflow.
