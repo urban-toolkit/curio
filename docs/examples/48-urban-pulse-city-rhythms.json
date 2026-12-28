@@ -1152,9 +1152,9 @@
         ],
         "outcomes": [
           "similar-rhythms",
+          "beat-rows",
           "rank-panes",
           "distance-chart",
-          "beat-rows",
           "beat-chart"
         ]
       },
@@ -1179,9 +1179,9 @@
         ],
         "outcomes": [
           "similar-rhythms",
+          "beat-rows",
           "rank-panes",
           "distance-chart",
-          "beat-rows",
           "beat-chart"
         ]
       }

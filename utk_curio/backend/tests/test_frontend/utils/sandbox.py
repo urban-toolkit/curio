@@ -12,6 +12,7 @@ from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
 from ..workflow_spec import seed_node_code
+from .db_stubs import HTTP_TIMEOUT_S
 from .environment import REPO_ROOT, _backend_base_url_for_config
 
 
@@ -669,7 +670,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         headers={"Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urlopen(req, timeout=15) as resp:  # noqa: S310
+        with urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:  # noqa: S310
             answer = json.loads(resp.read().decode("utf-8")) or {}
             resolved = answer.get("paths") or {}
     except HTTPError as exc:

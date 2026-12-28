@@ -474,7 +474,7 @@ def build() -> dict:
     scenarios = [{
         "id": f"s-{city}", "name": held["name"], "color": held["color"], "description": f"The photos of {held['name']}, and the place asked about there.",
         "nodes": [node[0] for node in city_nodes(city, 0)], "set": "set-cities", "context": ["chosen-time"],
-        "outcomes": ["similar-rhythms", "rank-panes", "distance-chart", "beat-rows", "beat-chart"],
+        "outcomes": ["similar-rhythms", "beat-rows", "rank-panes", "distance-chart", "beat-chart"],
     } for city, held in CITIES.items()]
     return {"dataflow": {
         "categories": {"city": [held["name"] for held in CITIES.values()], "topic": ["Mobility and streets"], "complexity": ["Advanced"]},
