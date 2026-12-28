@@ -41,6 +41,9 @@ LINES, OUTPUT = TAKES = ("lines", "output")
 #: and the column of ids it works on, the kind and the first of the rows it
 #: lists, and the save of a change.
 CURIO_PARAMETERS = ("nodeId", "view", "layer", "key", "kind", "from", "save")
+#: What Curio's selection of the rows a tool lists takes for its own beside the
+#: tool's parameters (``view.select``), so no tool that lists rows declares one.
+SELECTION_PARAMETERS = ("tool", "kinds")
 #: What Curio says in a read's answer beside what the function gives, so no
 #: tool calls its rows by one of these names: the summary and the note, where
 #: the call worked, what was read there, and the number the next answer starts
@@ -213,6 +216,9 @@ def _tool(raw: object, where: str) -> ToolManifest:
     effect, takes = _one_of(raw, "effect", EFFECTS, where), _one_of(raw, "takes", TAKES, where)
     module, function = _function(raw.get("function"), f"{where}.function")
     parameters = _parameters(raw.get("parameters", {}), f"{where}.parameters")
+    if "rows" in raw and (taken := [name for name in SELECTION_PARAMETERS if name in parameters]):
+        raise ToolsError(f"{where}.parameters declares {taken[0]}, which a selection of the rows it lists takes itself, "
+                         f"as it does {' and '.join(name for name in SELECTION_PARAMETERS if name != taken[0])}")
     return ToolManifest(
         tool_id=tool_id,
         label=_plain_text(raw.get("label"), LABEL_MAX, f"{where}.label"),
@@ -395,7 +401,10 @@ def _is_a(value: object, kind: str) -> bool:
         return isinstance(value, bool)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    return isinstance(value, int) if kind == "integer" else math.isfinite(value)
+    try:
+        return math.isfinite(value) and (kind == "number" or isinstance(value, int))
+    except OverflowError:  # A whole number past the largest a number can be.
+        return False
 
 
 def _closed(schema: Mapping) -> dict:

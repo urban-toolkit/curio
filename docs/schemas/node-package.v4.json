@@ -457,7 +457,7 @@
             "not": { "enum": ["nodeId", "view", "layer", "key", "kind", "from", "save"] }
           },
           "additionalProperties": { "$ref": "#/$defs/toolParameter" },
-          "description": "The tool's own parameters, each one's schema by its name, a parameter of the function. Curio checks a call by them. A model is offered their types and the values a text takes, and reads the rest, such as a bound, in the text tools.md gives each. Curio adds those that say where a call works and which rows it lists, so a tool declares none of nodeId, view, layer, key, kind, from and save."
+          "description": "The tool's own parameters, each one's schema by its name, a parameter of the function. Curio checks a call by them. A model is offered their types and the values a text takes, and reads the rest, such as a bound, in the text tools.md gives each. Curio adds those that say where a call works and which rows it lists, so a tool declares none of nodeId, view, layer, key, kind, from and save, and one that lists rows neither tool nor kinds, which a selection of its rows takes. All of them take at most 8,000 characters, as JSON."
         },
         "required": {
           "type": "array",
@@ -496,7 +496,12 @@
       "allOf": [
         {
           "if": { "required": ["rows"] },
-          "then": { "properties": { "effect": { "const": "read" } } }
+          "then": {
+            "properties": {
+              "effect": { "const": "read" },
+              "parameters": { "propertyNames": { "not": { "enum": ["tool", "kinds"] } } }
+            }
+          }
         },
         {
           "if": { "required": ["saves"], "properties": { "saves": { "const": true } } },
