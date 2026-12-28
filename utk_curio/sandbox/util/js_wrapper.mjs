@@ -72,6 +72,17 @@ const keyedLayers = (value) => {
   const layers = Object.entries(value).filter(([, item]) => isFrameValue(item));
   return layers.length > 0 ? layers : null;
 };
+// Whether a list is the rows of a DataFrame: objects of one set of keys, none a layer or a dict of layers. A dict of
+// tables alone is told from a row by its cells, each a list of objects.
+const isRows = (list) => list.every((row) => isPlainObject(row) && !('dataType' in row) && !isPlainObject(row.geojson)
+  && row.type !== 'FeatureCollection' && String(Object.keys(row)) === String(Object.keys(list[0]))
+  && !Object.values(row).some((cell) => isPlainObject(cell) && cell.type === 'FeatureCollection')
+  && !Object.values(row).every(isFrameValue));
+// Each thing a value holds, after its key in a dict of frames, else null. In a list, those of an input a Data Pool
+// gathered with others stand in its place: the layers an Autark node handed on, and the frames of a dict.
+const heldIn = (value) => (Array.isArray(value) && !isRows(value)
+  ? value.flatMap((item) => heldIn(item))
+  : keyedLayers(value) ?? [[null, value]]);
 const curio_layer = (value, layer, slot = 0) => {
   const keyed = keyedLayers(value);
   if (keyed) {
@@ -79,18 +90,19 @@ const curio_layer = (value, layer, slot = 0) => {
     if (found) return found[1];
     throw new Error(missingLayerMessage(slot, layer, keyed.map(([key]) => key)));
   }
-  // The layers an Autark node handed on stand in the place of their list, which a Data Pool gathered with others.
   const items = value && typeof value === 'object' && !Array.isArray(value)
     && value.dataType === 'outputs' && Array.isArray(value.data)
-    ? value.data
-    : Array.isArray(value) ? value.flat(Infinity) : [value];
+    ? value.data.map((item) => [null, item])
+    : heldIn(value);
   const named = [];
   const unnamed = [];
-  for (const item of items) {
+  for (const [key, item] of items) {
     if (!item || typeof item !== 'object') continue;
-    let name = null;
+    let name = key;
     let found = null;
-    if ('dataType' in item) {
+    if (key !== null) {
+      found = item;
+    } else if ('dataType' in item) {
       name = item.layerName;
       found = item.data;
     } else if (item.geojson && typeof item.geojson === 'object') {

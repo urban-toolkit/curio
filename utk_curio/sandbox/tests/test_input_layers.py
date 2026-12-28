@@ -346,15 +346,40 @@ def gathered():
 
 class TestInputsGatheredOnOneCircle:
     """A chip finds, in the list, a layer that carries its name, as an Autark
-    node's do."""
+    node's do, or one a Python node's dict holds under it."""
 
     def test_a_layer_of_one_of_them_is_found_by_its_name(self):
         assert _layer(gathered(), "table_osm_buildings")["height"].tolist() == [12.0]
 
     def test_a_missing_layer_names_those_of_each(self):
+        import pandas as pd
+
         with pytest.raises(LookupError) as raised:
-            _layer(gathered(), "table_osm_water", 1)
-        assert str(raised.value).endswith("has no layer table_osm_water. Its layers are table_osm_roads, table_osm_buildings.")
+            _layer([*gathered(), {"means": pd.DataFrame({"a": [1]}), "count": 3}], "count", 1)
+        assert str(raised.value).endswith(
+            "has no layer count. Its layers are table_osm_roads, table_osm_buildings, means."
+        )
+
+    def test_a_dicts_layer_is_found_by_its_key(self, tmp_path):
+        import pandas as pd
+
+        dem = elevation(tmp_path)
+        try:
+            tables, rasters = {"means": pd.DataFrame({"a": [1]}), "count": 3}, {"dem": dem}
+            assert _layer([tables, rasters], "dem") is dem
+            assert _layer([tables, rasters], "means") is tables["means"]
+        finally:
+            dem.close()
+
+    def test_a_key_two_of_them_hold_names_neither(self):
+        """As a name two tables share."""
+        import pandas as pd
+
+        from utk_curio.sandbox.util.input_layers import ambiguous_layer_message
+
+        with pytest.raises(LookupError) as raised:
+            _layer([{"means": pd.DataFrame({"a": [1]})}, {"means": pd.DataFrame({"a": [2]})}], "means")
+        assert str(raised.value) == ambiguous_layer_message(0, "means", ["autk/means", "autk/means"])
 
 
 class TestNodeCodeReachesIt:
@@ -460,6 +485,43 @@ class TestTheJavaScriptTwin:
         run = self._run("return curio_layer(input_0, \"table_osm_buildings\", 0).features[0].properties.height;", gathered())
         assert run["success"], run.get("error")
         assert run["value"] == 12
+
+    def test_it_reads_a_dicts_layer_by_its_key_among_the_inputs_gathered_on_a_circle(self):
+        import geopandas as gpd
+        import pandas as pd
+        from shapely.geometry import Point
+
+        from utk_curio.sandbox.util.input_layers import ambiguous_layer_message
+
+        means = {"means": pd.DataFrame({"a": [3, 4]})}
+        code = "return curio_layer(input_0, \"means\", 0).map((row) => row.a);"
+        run = self._run(code, [*gathered(), means])
+        assert run["success"], run.get("error")
+        assert run["value"] == [3, 4]
+        # A key two of them hold names neither.
+        parks = {"means": gpd.GeoDataFrame({"v": [7]}, geometry=[Point(0, 0)], crs="EPSG:4326"), "count": 3}
+        for two in ([means, means], [parks, parks], [means, parks]):
+            run = self._run(code, two)
+            message = ambiguous_layer_message(0, "means", ["autk/means", "autk/means"])
+            assert run["error"].startswith(message + "\n"), run["error"]
+
+    def test_a_table_beside_a_layer_with_no_name_is_one_of_two_inputs(self):
+        """A chip that names neither fails, as in Python, and so does one that
+        names a table's column whose cells are lists of objects, as a dict's
+        tables are."""
+        import geopandas as gpd
+        import pandas as pd
+        from shapely.geometry import Point
+
+        from utk_curio.sandbox.util.input_layers import missing_layer_message
+
+        parks = gpd.GeoDataFrame({"v": [7]}, geometry=[Point(0, 0)], crs="EPSG:4326")
+        table = pd.DataFrame({"a": [1, 2], "tags": [[{"k": 1}], [{"k": 2}]]})
+        for inputs in ([table, parks], [table.head(1), parks]):
+            for name in ("parks", "tags"):
+                run = self._run(f"return curio_layer(input_0, \"{name}\", 0);", inputs)
+                assert not run["success"], run["value"]
+                assert run["error"].startswith(missing_layer_message(0, name, []) + "\n"), run["error"]
 
     def test_one_frame_with_no_name_is_the_layer_and_several_still_need_it(self):
         import geopandas as gpd
