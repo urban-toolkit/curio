@@ -12,6 +12,10 @@
  * - a Python or JavaScript node sends the backend the input the case names
  *   (`executionInputRef`), which the backend's half reads as the same rasters.
  * Through two pools in a row, and after a selection reaches the pool, the same.
+ *
+ * Of a pool of several inputs, a chart gets a tab for each table and raster,
+ * as ever, and a Python or JavaScript node the list of the inputs, whichever of
+ * its circles the pool feeds.
  */
 import React from "react";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
@@ -96,6 +100,23 @@ const READ: Record<string, any> = {
   "art-heatmap": { dataType: "list", data: [{ dataType: "dict", data: HEAT }] },
   "art-envelope": { dataType: "dict", data: HEAT },
   "art-text": { dataType: "str", data: "a note" },
+  // Two tables, a dict of rasters, and one of a raster and a table.
+  "art-north": { dataType: "dataframe", data: { station: { 0: "Howard", 1: "Loyola" } } },
+  "art-south": { dataType: "dataframe", data: { station: { 0: "Garfield", 1: "Pullman" } } },
+  "art-dry": {
+    dataType: "dict",
+    data: {
+      rain: { dataType: "raster", data: ".curio/data/artifacts/dry-rain.tif" },
+      wind: { dataType: "raster", data: ".curio/data/artifacts/dry-wind.tif" },
+    },
+  },
+  "art-wet": {
+    dataType: "dict",
+    data: {
+      rain: { dataType: "raster", data: ".curio/data/artifacts/wet-rain.tif" },
+      stations: { dataType: "dataframe", data: { station: { 0: "Howard", 1: "Pullman" } } },
+    },
+  },
   // The tuple through an Autark node, which hands on its table, one of its
   // own, then its raster.
   "art-handed": {
@@ -267,6 +288,58 @@ describe("a node fed through a Data Pool receives what it receives fed directly"
     expect(parks.data.features.map((f: any) => f.properties.interacted)).toEqual(["0", "1"]);
     expect(heat).toEqual((normalizeFlowInput(outputCallback.mock.calls[0][1]) as any).data[1]);
     expect(await autarkLoads(echo)).toEqual(await autarkLoads(direct));
+  });
+});
+
+type Several = (typeof table.several)[number];
+const SEVERAL: Array<[string, Several]> = table.several.map((c) => [c.name, c]);
+/** The input of a node of two circles, the first fed by *input*, the second with no pool between. */
+const onOneOfTwo = (input: unknown) => ({ dataType: "outputs", data: [input, { path: "art-text", dataType: "str" }] });
+
+describe("a node fed through a Data Pool of several inputs receives each of them whole", () => {
+  test.each(SEVERAL)("%s: a chart gets their tabs, a code node the list of them", async (_name, c) => {
+    const pooled = await throughPool(normalizeFlowInput(c.handedOn));
+
+    expect(pooled.data.map((tab: any) => tab.dataType)).toEqual(c.tabs);
+    for (const tab of pooled.data.filter((one: any) => one.dataType === "dataframe")) {
+      expect(Object.values(tab.data.interacted)).toEqual(["0", "0"]);
+    }
+    expect(executionInputRef(pooled)).toEqual(c.sent.pool);
+    expect(executionInputRef(onOneOfTwo(pooled))).toEqual(onOneOfTwo(c.sent.pool));
+  });
+
+  test.each(SEVERAL)("%s, through two pools in a row", async (_name, c) => {
+    const twice = await throughPool(await throughPool(normalizeFlowInput(c.handedOn)));
+
+    expect(twice.data.map((tab: any) => tab.dataType)).toEqual(c.tabs);
+    expect(executionInputRef(twice)).toEqual(c.sent.pool);
+  });
+
+  test.each(SEVERAL)("%s, through a pool on one circle of another pool: a list in a list", async (_name, c) => {
+    const pooled = await throughPool(normalizeFlowInput(c.handedOn));
+
+    expect(executionInputRef(await throughPool(onOneOfTwo(pooled)))).toEqual(onOneOfTwo(c.sent.pool));
+  });
+
+  test("a selection that reaches the pool flags a chart's rows, and a code node is sent the same inputs", async () => {
+    const [tables] = table.several;
+    const direct = normalizeFlowInput(tables.handedOn);
+    const outputCallback = jest.fn();
+    const { result, rerender } = renderHook(
+      ({ d }: { d: NodeBehaviorData }) => useDataPoolBehavior(d, nodeState()),
+      { initialProps: { d: poolData(direct, outputCallback) } },
+    );
+    await waitFor(() => expect(result.current.outputOverride).toMatchObject({ code: "success" }));
+
+    const picked = [{ nodeId: "chart", details: { highlight: { type: VisInteractionType.POINT, data: [1], priority: 1 } }, priority: 1 }];
+    await act(async () => {
+      rerender({ d: poolData(direct, outputCallback, picked) });
+    });
+    await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(2));
+
+    const echo: any = normalizeFlowInput(outputCallback.mock.calls[1][1]);
+    expect(Object.values(echo.data[0].data.interacted)).toEqual(["0", "1"]);
+    expect(executionInputRef(echo)).toEqual(tables.sent.pool);
   });
 });
 

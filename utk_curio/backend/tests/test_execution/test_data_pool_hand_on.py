@@ -11,6 +11,10 @@ of the node (``worker.execute_code``, in process), on an output of that kind in
 the sandbox's store, and the node must receive the same rasters both ways:
 their bands, size, transform, CRS and name.
 
+Through a Data Pool of several inputs (the cases' ``several``) the node must
+receive the list of them, each as it receives it fed directly, whatever else it
+is wired to.
+
 A dataflow saved before its outputs carried their type restores each as its
 path alone (``normalizeFlowInput`` of a string), and a node it feeds sends that:
 such an input is read by its reference, as one that names its type is.
@@ -63,9 +67,26 @@ CHECK = textwrap.indent(textwrap.dedent("""\
     return {"input": type(input_0).__name__, "rasters": [described(raster) for raster in rasters_in(input_0)]}
 """), "    ")
 
+#: What the node receives on each of its circles, whole: what a list or a dict
+#: holds, a table's columns, and a raster's file name and size.
+WHOLE = textwrap.indent(textwrap.dedent("""\
+    import os
 
-def _cases() -> list:
-    return json.loads(CASES_FILE.read_text(encoding="utf-8"))["cases"]
+    def whole(value):
+        if isinstance(value, (list, tuple)):
+            return [whole(item) for item in value]
+        if isinstance(value, dict):
+            return {key: whole(item) for key, item in value.items()}
+        if hasattr(value, "to_dict"):
+            return value.to_dict("list")
+        return [os.path.basename(value.name), value.width, value.height] if hasattr(value, "width") else value
+
+    return [whole(value) for value in CIRCLES]
+"""), "    ")
+
+
+def _cases(of: str = "cases") -> list:
+    return json.loads(CASES_FILE.read_text(encoding="utf-8"))[of]
 
 
 def _wire_envelope(at: int) -> dict:
@@ -91,6 +112,7 @@ def store(tmp_path, monkeypatch):
 def _stored(kind: str, folder: Path) -> str:
     """The id of an output of *kind* (the cases' ``artifact``) in the store."""
     import geopandas as gpd
+    import pandas as pd
     import rasterio
     from shapely.geometry import Point
 
@@ -130,6 +152,16 @@ def _stored(kind: str, folder: Path) -> str:
         value = heat
     elif kind == "text":
         value = "a note"
+    elif kind == "north":
+        value = pd.DataFrame({"station": ["Howard", "Loyola"]})
+    elif kind == "south":
+        value = pd.DataFrame({"station": ["Garfield", "Pullman"]})
+    elif kind == "dry":
+        opened = [raster("dry-rain.tif"), raster("dry-wind.tif")]
+        value = dict(zip(("rain", "wind"), opened))
+    elif kind == "wet":
+        opened = [raster("wet-rain.tif")]
+        value = {"rain": opened[0], "stations": pd.DataFrame({"station": ["Howard", "Pullman"]})}
     else:
         raise AssertionError(f"no output of kind {kind!r}")
     try:
@@ -212,3 +244,64 @@ def test_a_python_node_receives_through_a_data_pool_what_it_receives_without_one
 
         assert len(direct["rasters"]) == case["rasters"], f"{case['name']}: {direct}"
         assert pooled == direct, f"{case['name']}: through the pool {pooled}, directly {direct}"
+
+
+def _received_whole(sent: dict, slots=(0,)) -> list:
+    """What a Python node whose input is *sent* receives on each of its
+    circles *slots* (:data:`WHOLE`), as the backend and the sandbox read it."""
+    from utk_curio.backend.app.execution.node_exec import parse_input_ref
+    from utk_curio.sandbox.app.worker import execute_code
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    ref = parse_input_ref(sent)
+    circles = "[" + ", ".join(f"input_{slot}" for slot in slots) + "]"
+    result = execute_code(
+        WHOLE.replace("CIRCLES", circles), ref["path"], "curio.builtin/python-computation", ref["dataType"],
+        save_dataset=False, input_slots=list(slots),
+    )
+    assert result["stderr"] == "", result["stderr"]
+    return load_from_duckdb(result["output"]["path"])
+
+
+def test_a_python_node_receives_each_input_of_a_data_pool_of_several_as_it_receives_it_without_one(store):
+    """The pool alone on the node's one circle, on either circle of two, and
+    gathered with another input by a second pool."""
+    note = {"path": _stored("text", store), "dataType": "str"}
+    for case in _cases("several"):
+        sent = json.dumps(case["sent"]["pool"])
+        for kind in case["artifacts"]:
+            sent = sent.replace(f'"art-{kind}"', json.dumps(_stored(kind, store)))
+        pool = json.loads(sent)
+        each = [_received_whole(ref)[0] for ref in pool["data"]]
+        assert each[0] and each[1] and each[0] != each[1], f"{case['name']}: {each}"
+
+        def on(*circles):
+            return _received_whole({"dataType": "outputs", "data": list(circles)}, slots=(0, 1))
+
+        assert _received_whole(pool) == [each], case["name"]
+        assert on(pool, note) == [each, "a note"], case["name"]
+        assert on(note, pool) == ["a note", each], case["name"]
+        assert on({"dataType": "outputs", "data": [pool, note]}, note) == [[each, "a note"], "a note"], case["name"]
+
+
+def test_every_output_that_the_inputs_gathered_on_a_circle_name_is_one_of_the_runs_inputs():
+    """Each of them is read by the rule of an input, in its place and at any
+    depth: a layer named by its file by that name, a raster held inline from
+    the output it was read from. The run's inputs are what all of them name."""
+    from utk_curio.backend.app.execution.node_exec import element_names, inline_raster_names, input_names, parse_input_ref
+
+    def gathered(*inputs):
+        return {"dataType": "outputs", "data": list(inputs)}
+
+    layer = {"dataType": "geodataframe", "data": {"features": []}, "layerName": "roads", "filename": "art-1"}
+    rasters = {"path": "art-2", "dataType": "dict"}
+    inline = {"dataType": "raster", "data": "dem.tif", "artifact": "art-4", "part": 0}
+    table = {"path": "art-3", "dataType": "dataframe"}
+
+    ref = parse_input_ref(gathered(gathered(gathered(layer, rasters), inline), table, rasters))
+
+    named = {"path": "art-1", "dataType": "geodataframe"}
+    assert ref == {"path": [gathered(gathered(named, rasters), inline), table, rasters], "dataType": "outputs"}
+    assert input_names(ref) == ["art-1", "art-2", "art-3"]
+    assert element_names(ref) == [[["art-1", "art-2"]], "art-3", "art-2"]
+    assert inline_raster_names(ref) == ["art-4"]

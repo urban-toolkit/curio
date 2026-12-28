@@ -5,7 +5,8 @@ whichever the input picks (Solve's validation, an agent's run through a node,
 the collections a dataflow's runs read).
 
 The shared cases of ``codeReferences.cases.json`` pin what a run writes once
-it has read the input's value; these pin what a scan reads without it.
+it has read the input's value; these pin what a scan reads without it, and
+that a run reads none of the several inputs one circle can gather.
 ``code_references`` is imported inside each test, so a checkout without it
 fails each test on its own.
 """
@@ -87,3 +88,48 @@ def test_the_collections_a_saved_dataflow_reads_are_every_choice(monkeypatch):
     )
 
     assert asked == list(CHOICES.values())
+
+
+def test_several_inputs_gathered_on_the_circle_that_picks_are_a_list_which_picks_nothing():
+    """Two nodes that each return a text feed a Data Pool, and the pool the
+    loader's one circle: a run on the server and the headless runner read
+    neither text, and the loader's code is not written, in words."""
+    from utk_curio.backend.app.execution import run_engine
+    from utk_curio.backend.app.execution.workflow_spec import (
+        parse_workflow_dict,
+        picked_inputs,
+        propagate_node_input,
+        resolve_node_input,
+    )
+
+    def edge(source: str, target: str, circle: str = "in") -> dict:
+        return {"id": f"{source}-{target}", "source": source, "target": target,
+                "sourceHandle": "out", "targetHandle": circle}
+
+    text = "curio.builtin/python-computation"
+    spec = parse_workflow_dict({"dataflow": {
+        "nodes": [
+            {"id": "north", "type": text, "content": "return 'W042'"},
+            {"id": "south", "type": text, "content": "return 'W065'"},
+            {"id": "pool", "type": "curio.builtin/data-pool", "content": ""},
+            _loader(widgets=[_picked(picked_by="input_0")]),
+        ],
+        "edges": [edge("north", "pool"), edge("south", "pool", "in_1"), edge("pool", "load")],
+    }})
+    [loader] = [node for node in spec.nodes if node.id == "load"]
+    outputs = {name: {"path": f"art-{name}", "dataType": "str"} for name in ("north", "south")}
+    handed = {**outputs, "pool": run_engine.node_input(spec, "pool", outputs)}
+    runner = {**outputs, "pool": propagate_node_input(spec, "pool", outputs)}
+
+    for given in (run_engine.node_input(spec, "load", handed), resolve_node_input(spec, "load", runner)):
+        read = []
+        picked = picked_inputs(
+            loader.widgets, spec.input_refs("load", given), lambda slot, ref: read.append((slot, ref)) or "W042",
+        )
+        _code, problems = spec.node_code_and_problems(loader, "python", picked=picked)
+
+        assert read == []
+        assert [problem["message"] for problem in problems] == [
+            '[!! data !!]: Data is picked by input_0, which holds a list, not a text. '
+            'Its choices are "W042", "W065" and "W06E".'
+        ]

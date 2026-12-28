@@ -334,6 +334,29 @@ class TestADictOfFrames:
             dem.close()
 
 
+def gathered():
+    """The inputs a Data Pool of two hands on, as the node's code gets them: a
+    list that holds each whole, an Autark compute step's layers and a table."""
+    import pandas as pd
+
+    from utk_curio.sandbox.app.worker import _expand_outputs_wrapper
+
+    return [_expand_outputs_wrapper(envelopes()), pd.DataFrame({"a": [1, 2]})]
+
+
+class TestInputsGatheredOnOneCircle:
+    """The editor offers the layers of each input a Data Pool gathers, as the
+    pool's tabs, and a chip finds each of them in the list."""
+
+    def test_a_layer_of_one_of_them_is_found_by_its_name(self):
+        assert _layer(gathered(), "table_osm_buildings")["height"].tolist() == [12.0]
+
+    def test_a_missing_layer_names_those_of_each(self):
+        with pytest.raises(LookupError) as raised:
+            _layer(gathered(), "table_osm_water", 1)
+        assert str(raised.value).endswith("has no layer table_osm_water. Its layers are table_osm_roads, table_osm_buildings.")
+
+
 class TestNodeCodeReachesIt:
     """The node's code calls it by name, in process and under isolation."""
 
@@ -432,6 +455,11 @@ class TestTheJavaScriptTwin:
         run = self._run("return curio_layer(input_0, \"parks\", 0).features[0].properties.v;", [parks])
         assert run["success"], run.get("error")
         assert run["value"] == 7
+
+    def test_it_reads_a_layer_of_one_of_the_inputs_gathered_on_a_circle(self):
+        run = self._run("return curio_layer(input_0, \"table_osm_buildings\", 0).features[0].properties.height;", gathered())
+        assert run["success"], run.get("error")
+        assert run["value"] == 12
 
     def test_one_frame_with_no_name_is_the_layer_and_several_still_need_it(self):
         import geopandas as gpd

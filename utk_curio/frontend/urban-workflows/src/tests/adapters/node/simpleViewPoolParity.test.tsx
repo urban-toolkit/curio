@@ -182,6 +182,15 @@ describe("Simple View shows its inputs as a Data Pool does", () => {
     expect(mockFetchPreviewData).toHaveBeenCalledWith("art-stations");
   });
 
+  test("two inputs a view gathered on one circle, beside a third: a tab each", async () => {
+    const gathered = { dataType: "outputs", data: [{ path: "art-trees", dataType: "dataframe" }, { path: "art-stations", dataType: "dataframe" }] };
+    const { view } = await sameTabs(
+      { dataType: "outputs", data: [gathered, { path: "art-dict", dataType: "dict" }] },
+      ["Tab 1", "Tab 2", "trees", "stations"], TREE_ROWS,
+    );
+    expect(tableIn(view)).toEqual([{ station: "Clark/Lake", lines: "6" }]);
+  });
+
   test("a tuple of frames", async () => {
     await sameTabs({ path: "art-tuple", dataType: "outputs" }, ["Tab 1", "Tab 2"], TREE_ROWS);
   });

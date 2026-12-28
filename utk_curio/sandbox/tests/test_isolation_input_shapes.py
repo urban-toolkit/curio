@@ -47,6 +47,14 @@ class TestParseOutputsRefs(unittest.TestCase):
     def test_whitespace_does_not_hide_a_list(self):
         self.assertEqual(runner._parse_outputs_refs("  ['a1']  "), ["a1"])
 
+    def test_the_inputs_gathered_on_one_circle_are_a_list_in_the_list(self):
+        """As a Data Pool or a Simple View of several hands them on, in the
+        list a request carries and in its text."""
+        gathered = [{"dataType": "outputs", "data": [{"path": "a1"}, {"path": "b2"}]}, {"path": "c3"}]
+        for sent in (gathered, str(gathered)):
+            with self.subTest(sent=type(sent).__name__):
+                self.assertEqual(runner._parse_outputs_refs(sent), [[{"path": "a1"}, {"path": "b2"}], {"path": "c3"}])
+
     def test_empty_input_is_not_a_list(self):
         self.assertIsNone(runner._parse_outputs_refs(""))
         self.assertIsNone(runner._parse_outputs_refs(None))
@@ -113,6 +121,18 @@ class TestBuildInputSpec(unittest.TestCase):
             [{"path": "a1"}], "/scratch", session_id="s1", saved_paths=None
         )
         self.staging.stage_input.assert_not_called()
+
+    def test_a_bundle_in_the_reloaded_shape_is_staged_as_it_is_stored(self):
+        """Only the list a request carries gathers inputs: a bundle that a
+        stored one holds stays the dict it is."""
+        held = {"dataType": "outputs", "data": [{"path": "a1"}]}
+        self.staging.read_outputs_wrapper.return_value = [held, {"path": "b2"}]
+
+        runner._build_input_spec(RELOADED, "outputs", "/scratch", "s1")
+
+        self.staging.stage_outputs_list.assert_called_once_with(
+            [held, {"path": "b2"}], "/scratch", session_id="s1", saved_paths=None
+        )
 
     def test_an_outputs_ref_holding_something_else_is_staged_as_it_is(self):
         """Permissive, like the in-process path: degrade, do not fail."""

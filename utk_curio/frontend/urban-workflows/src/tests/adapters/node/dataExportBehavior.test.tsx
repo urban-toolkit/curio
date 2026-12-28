@@ -549,6 +549,24 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         }
       });
 
+      test('below a Data Pool of several inputs, offers those the run is given, not the tabs the pool draws', async () => {
+        const raster = { dataType: 'raster', data: 'dem.tif' };
+        const table = { dataType: 'dataframe', data: { n: { 0: 1 } } };
+        (fetchPreviewData as jest.Mock).mockImplementation(async (asked: string) => (
+          asked === 'rasters' ? { dataType: 'dict', data: { dem: raster, slope: raster } } : table
+        ));
+        const { result } = partNode({
+          dataType: 'outputs',
+          data: [{ ...raster, layerName: 'dem' }, { ...raster, layerName: 'slope' }, table],
+          gathered: [{ path: 'rasters', dataType: 'dict' }, { filename: 'table', dataType: 'dataframe' }],
+        });
+        await waitFor(() => expect(picker(result)).not.toBeNull());
+        expect(optionsOf(picker(result)!).map((o) => o.textContent)).toEqual([
+          'All parts', 'Object · part 1', 'Table · part 2',
+        ]);
+        expect((fetchPreviewData as jest.Mock).mock.calls.map(([asked]) => asked)).toEqual(['rasters', 'table']);
+      });
+
       test('a saved part the input no longer holds stays selected, marked as not in the input', async () => {
         holds(partsCase('the Chicago Loop Layers').envelope);
         const { result } = partNode({ path: 'in', dataType: 'outputs' }, 'Roads');

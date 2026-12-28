@@ -165,6 +165,31 @@ describe('executionInputRef', () => {
     expect(executionInputRef(inline)).toBe(inline);
     expect(executionInputRef('')).toBe('');
   });
+
+  const NORTH = { path: 'art_1', dataType: 'dataframe' };
+  const RUN = { path: 'art_2', dataType: 'dict' };
+  const OTHER = { path: 'art_3', dataType: 'dataframe' };
+  const several = (...data: unknown[]) => ({ dataType: 'outputs', data });
+  // One tab, which names the artifact it was read from.
+  const TAB = { dataType: 'dataframe', data: { label: ['a'], interacted: ['0'] }, filename: 'art_1' };
+
+  test.each([
+    ['of several tabs', { ...several(TAB, { dataType: 'raster', data: 'dem.tif', artifact: 'art_2', part: 0 }), gathered: [NORTH, RUN] }],
+    ['of one tab', { ...TAB, gathered: [NORTH, RUN] }],
+    ['of none', { ...several(), gathered: [NORTH, RUN] }],
+  ])('sends the several inputs a Data Pool %s names, in place of its tabs', (_tabs, pool) => {
+    expect(executionInputRef(pool)).toEqual(several(NORTH, RUN));
+    // On one circle of a node's, and on one of a view's that this node reads: there alone.
+    const circles = executionInputRef(several(pool, OTHER)) as { data: unknown[] };
+    expect(circles).toEqual(several(several(NORTH, RUN), OTHER));
+    expect(circles.data[1]).toBe(OTHER);
+    expect(executionInputRef(several(OTHER, several(pool, OTHER)))).toEqual(several(OTHER, several(several(NORTH, RUN), OTHER)));
+  });
+
+  test('gives back the same object for a bundle that holds no pool, what a view gathers on one circle in it', () => {
+    const bundle = several(several(NORTH, RUN), OTHER);
+    expect(executionInputRef(bundle)).toBe(bundle);
+  });
 });
 
 describe('storedInputRef', () => {
@@ -185,5 +210,14 @@ describe('storedInputRef', () => {
   test('is null for rows no stored output has, alone or as one of several', () => {
     expect(storedInputRef(INLINE)).toBeNull();
     expect(storedInputRef({ dataType: 'outputs', data: [STORED, INLINE] })).toBeNull();
+  });
+
+  test('names each of the inputs a Data Pool or a view gathers on one circle, in its place', () => {
+    const inputs = { dataType: 'outputs', data: [STORED, { path: 'art_3', dataType: 'dict' }] };
+    const pool = { dataType: 'outputs', data: [NAMED, INLINE], gathered: inputs.data };
+    const named = { dataType: 'outputs', data: [inputs, STORED] };
+    expect(storedInputRef({ dataType: 'outputs', data: [pool, STORED] })).toEqual(named);
+    expect(storedInputRef(named)).toEqual(named);
+    expect(storedInputRef({ dataType: 'outputs', data: [{ dataType: 'outputs', data: [STORED, INLINE] }, STORED] })).toBeNull();
   });
 });
