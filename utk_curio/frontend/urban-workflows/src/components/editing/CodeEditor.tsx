@@ -3,7 +3,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { NodeTemplateId } from "../../registry/types";
 // A JavaScript node runs on the JavaScript interpreter, a package's too: on
 // the Python one the sandbox raises a SyntaxError on its source.
-import { runsJavaScript, storedResultOnly } from "../../registry/declaredNodes";
+import { goesByTabs, runsJavaScript, storedResultOnly } from "../../registry/declaredNodes";
 
 // Editor
 import type { Monaco } from "@monaco-editor/react";
@@ -15,6 +15,7 @@ import { getCurrentProjectId } from "../../registry/projectPackagesStore";
 import { agentsDataflowId } from "../../services/agents/agentEditors";
 import { shouldSaveOutputOnRun } from "../../utils/saveOutputDataset";
 import { executionResultOutput } from "../../utils/executionResult";
+import { tabsAlone } from "../../utils/flowOutputRef";
 import { restoredLine } from "../../utils/restoredOutputs";
 import { runKeyOf } from "../../utils/references/runKeys";
 import { registerRunNodeAction } from "./runNodeMonacoAction";
@@ -446,8 +447,9 @@ function CodeEditor({
         if (backendRun) {
             // dev/91: a backendHandler template Runs through the package
             // backend sandbox — registry-driven dispatch, never another
-            // hardcoded template-id literal.
-            void backendRun({ content: replacedCode, input: data.input, dataflowId: runDataflowId }).then((outcome) => {
+            // hardcoded template-id literal. Its handler reads the rows the
+            // input carries, a Data Pool's tabs.
+            void backendRun({ content: replacedCode, input: tabsAlone(data.input), dataflowId: runDataflowId }).then((outcome) => {
                 if (outcome.ok) {
                     setOutputCallback({ code: "success", content: outcome.content, runKey });
                     markNodeExecuted(data.nodeId);
@@ -463,7 +465,7 @@ function CodeEditor({
         interpreter.interpretCode(
             code,
             replacedCode,
-            data.input,
+            goesByTabs(nodeType) ? tabsAlone(data.input) : data.input,
             data.inputTypes,
             (result: any) => processExecutionResult(result, runKey),
             nodeType,

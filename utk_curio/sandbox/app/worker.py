@@ -43,7 +43,14 @@ from utk_curio.sandbox.util.node_runtime import (
 )
 from utk_curio.sandbox.util.js_inputs import JSON_NUMBER, JSON_STRING, JSON_WORDS
 from utk_curio.sandbox.util.secrets import make_curio_secret
-from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, NotALiteral, raster_from_output, read_bundle
+from utk_curio.sandbox.util.stored_inputs import (
+    Gathered,
+    InputNotLoaded,
+    NotALiteral,
+    raster_from_output,
+    read_bundle,
+    request_list,
+)
 
 _globals_cache: dict = {}
 
@@ -407,6 +414,29 @@ def _resolve_outputs_elem(elem, session_id=None, saved_paths=None, *, raster_fro
     return read_element(elem, raster_from=raster_from)
 
 
+def _read_request_list(file_path, into, session_id=None, saved_paths=None):
+    """Read each input of a run's own list, *file_path*, into the list *into*
+    as it comes (:func:`_resolve_outputs_elem`), those gathered on one circle
+    into a list of their own there (``stored_inputs.request_list``). The list
+    the request carries is taken as it is. The text of one, from a caller that
+    sends it as text, is read as the literal it is
+    (``stored_inputs.read_bundle``), never as an expression. Each Python
+    node's raster an element holds is read from the output it was read from."""
+    raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+
+    def read(elements, held):
+        for elem in elements:
+            if isinstance(elem, Gathered):
+                held.append(Gathered())
+                read(elem, held[-1])
+            else:
+                held.append(_resolve_outputs_elem(
+                    elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
+                ))
+
+    read(request_list(file_path if isinstance(file_path, list) else read_bundle(file_path)), into)
+
+
 def _expand_outputs_wrapper(input_data, session_id=None, saved_paths=None):
     """A node's one input as user code reads it (``stored_inputs.read_stored``).
 
@@ -728,20 +758,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 input_data = ''
                 try:
                     if data_type == 'outputs':
-                        # The list the request carries, taken as it is. The
-                        # text of a list, from a caller that sends it as text,
-                        # is read as the literal it is
-                        # (stored_inputs.read_bundle), never as an expression.
-                        # Each Python node's raster an element holds is read
-                        # from the output it was read from.
-                        file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
-                        raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
-                        input_data = [
-                            _resolve_outputs_elem(
-                                elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
-                            )
-                            for elem in file_path_list
-                        ]
+                        input_data = []
+                        _read_request_list(file_path, input_data, session_id=session_id, saved_paths=saved_paths)
                     elif file_path:
                         # The store, or a saved output of the dataflow, read in
                         # place (#407).
@@ -1670,13 +1688,14 @@ def _js_inputs_read_in_a_child(file_path, data_type, session_id=None, saved_path
     dict, told from the request and the store's rows alone, with no value
     read (``parsers.artifact_read_in_a_child``):
     an element of its list that holds a Python node's raster
-    (``stored_inputs.python_rasters``) or names an output that holds one, or
+    (``stored_inputs.python_rasters``) or names an output that holds one,
+    those gathered on one circle among them, or
     the one output it names. A stored wrapper that one output turns out to
     be is told as it is read (:func:`_wrapper_names_a_read_in_a_child`).
-    Bundled text that is not a literal raises ``NotALiteral``, as the read
-    does."""
+    Bundled text that is not a literal raises ``NotALiteral``, and gathered
+    inputs a run cannot read ``KeyError``, as the read does."""
     from utk_curio.sandbox.util.parsers import artifact_read_in_a_child
-    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters, ref_name
+    from utk_curio.sandbox.util.stored_inputs import is_ref, leaves, python_rasters, ref_name
 
     def holds(name):
         return artifact_read_in_a_child(name, session_id=session_id, saved_paths=saved_paths)
@@ -1684,7 +1703,7 @@ def _js_inputs_read_in_a_child(file_path, data_type, session_id=None, saved_path
     if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
         elements = file_path if isinstance(file_path, list) else read_bundle(file_path)
         try:
-            elements = list(elements)
+            elements = leaves(request_list(elements))
         except TypeError:
             return False  # read here, it fails as it always did
         return any(holds(ref_name(elem)) if is_ref(elem) else bool(python_rasters(elem)) for elem in elements)
@@ -2089,17 +2108,10 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
             # Load input from Python DuckDB (same pattern as execute_code).
             nonlocal input_data
             if data_type == 'outputs' and (isinstance(file_path, list) or file_path):
-                # The list as it comes, an empty one included, and text read
-                # as a literal, each Python node's raster an element holds
-                # read from the output it was read from, as execute_code
-                # reads them. Each element joins the list as it is read.
-                file_path_list = file_path if isinstance(file_path, list) else read_bundle(file_path)
-                raster_from = raster_from_output(session_id=session_id, saved_paths=saved_paths)
+                # As execute_code reads it, an empty list included. Each
+                # element joins the list as it is read.
                 input_data = []
-                for elem in file_path_list:
-                    input_data.append(_resolve_outputs_elem(
-                        elem, session_id=session_id, saved_paths=saved_paths, raster_from=raster_from,
-                    ))
+                _read_request_list(file_path, input_data, session_id=session_id, saved_paths=saved_paths)
             elif file_path:
                 input_data = load_artifact(file_path, session_id=session_id, saved_paths=saved_paths)
             if in_children() and _wrapper_names_a_read_in_a_child(input_data, session_id, saved_paths):

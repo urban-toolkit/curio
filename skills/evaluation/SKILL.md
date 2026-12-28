@@ -56,7 +56,7 @@ Look at a picture only when the question is how a view looks: an empty frame, la
 
 ### Report
 
-Open your reply with one short paragraph that starts with what you tested and what failed ("I ran Top zip codes as it is and at 5 and 25 with three checks; all passed."), then answers the question in one sentence that says why ("No: at 90 dB no street is left, since the loudest reads 84 dB."), and ends with "This is advice: I changed nothing and kept nothing." Then end the reply with the report block, as its form says:
+Open your reply with one short paragraph that starts with what you tested and what failed ("I ran Top zip codes as it is and at 5 and 25 with three checks; all passed."), then answers the question in one sentence that names what it asks for and says why ("Yes: the loudest street is Halsted, first in every try at 84 dB." or "No: at 90 dB no street is left, since the loudest reads 84 dB."), and ends with "This is advice: I changed nothing and kept nothing." Then end the reply with the report block, as its form says:
 
 1. The verdict in words alone: "Right", "Mostly right" or "Not right"; the card counts the problems and gaps after it. A problem that changes the answer to the question makes it not right; problems that leave the answer standing make it mostly right.
 2. Findings, one each: a problem or a gap, a one-line claim, then its evidence. A finding a picture shows names the picture's node, when you saw that picture in this reply.

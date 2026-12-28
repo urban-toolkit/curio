@@ -272,7 +272,12 @@ export interface NodeBehaviorResult {
  * 4. Must not call `nodeState.setSendCodeCallback` directly — return
  *    `setSendCodeCallbackOverride` instead so UniversalNode can wire it.
  */
-export type NodeBehaviorHook = (data: NodeBehaviorData, nodeState: UseNodeStateReturn) => NodeBehaviorResult;
+export type NodeBehaviorHook = {
+  (data: NodeBehaviorData, nodeState: UseNodeStateReturn): NodeBehaviorResult;
+  /** The node goes by the tables, layers or tabs its input holds, not by the
+   *  input's value (registry/declaredNodes `goesByTabs`). */
+  byTabs?: boolean;
+};
 
 /* ── Full adapter for a node type ──────────────────────────────────── */
 

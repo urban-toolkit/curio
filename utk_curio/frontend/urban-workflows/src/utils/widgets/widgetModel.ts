@@ -163,6 +163,17 @@ export function pickedBy(widget: Pick<WidgetDef, "options">): { slot: number; ke
   return { slot: Number(match[1]), key: match[2] ?? null };
 }
 
+/** The circles the dataset widgets an input picks read among *widgets*. Kept in
+ * sync with `picked_slots`. */
+export function pickedSlotsOf(widgets: unknown): number[] {
+  const slots = new Set<number>();
+  for (const widget of normalizeWidgets(widgets)) {
+    const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : null;
+    if (address !== null) slots.add(address.slot);
+  }
+  return Array.from(slots).sort((a, b) => a - b);
+}
+
 /** What is wrong with how *def* says an input picks its value, or null. Kept
  * in sync with `pick_problem` in `code_references.py`. */
 export function pickProblem(def: Pick<WidgetDef, "type" | "options">): string | null {

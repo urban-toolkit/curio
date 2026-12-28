@@ -31,7 +31,7 @@ from utk_curio.sandbox.isolation.map_tile_places import MapTilePlaces
 from utk_curio.sandbox.isolation.protocol import ProtocolError
 from utk_curio.sandbox.isolation.supervisor import IsolatedExecutionError
 from utk_curio.sandbox.reads import CANNOT_OPEN_NOW, ReadRefused
-from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle
+from utk_curio.sandbox.util.stored_inputs import NotALiteral, read_bundle, request_list
 
 # Per-session import statements, the isolated counterpart of
 # worker._session_imports. That one caches live module objects, which cannot
@@ -114,7 +114,9 @@ def _parse_outputs_refs(file_path):
     ``worker._expand_outputs_wrapper``:
 
     * **live** -- the list of ``{'path': id}`` dicts the request carries,
-      taken as it is. A caller that sends it as text, a list literal, has it
+      taken as it is, with the inputs it gathers on one circle told apart
+      (``stored_inputs.request_list``, which raises ``KeyError`` for those a
+      run cannot read). A caller that sends it as text, a list literal, has it
       read as the literal it is (``stored_inputs.read_bundle``). Text that is
       not a literal raises ``stored_inputs.NotALiteral``, which fails the node.
     * **reloaded** -- when the upstream bundle was persisted (a project
@@ -128,12 +130,12 @@ def _parse_outputs_refs(file_path):
     caller load it the way the in-process path does.
     """
     if isinstance(file_path, list):
-        return file_path
+        return request_list(file_path)
     text = (file_path or "").strip()
     if not text.startswith("["):
         return None
     refs = read_bundle(text)
-    return refs if isinstance(refs, list) else None
+    return request_list(refs) if isinstance(refs, list) else None
 
 
 def _build_input_spec(file_path, data_type, scratch_dir, session_id, saved_paths=None, names=None):

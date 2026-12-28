@@ -33,6 +33,7 @@ from utk_curio.backend.app.execution.workflow_spec import (
     parse_workflow_dict,
     picked_inputs,
     seed_node_code,
+    several_inputs,
 )
 from utk_curio.backend.app.execution.code_references import CodeReferenceError
 from utk_curio.common import redaction
@@ -263,7 +264,8 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str
             ref = parse_input_ref({"path": path, "dataType": "outputs"})
             return ref["path"], ref["dataType"]
         return up.get("path", ""), up.get("dataType", "")
-    return [outputs[uid] for uid in upstreams if uid in outputs], "outputs"
+    several = several_inputs([outputs[uid] for uid in upstreams if uid in outputs])
+    return several["path"], several["dataType"]
 
 
 def _picked_values(
@@ -629,10 +631,7 @@ def run_through_node(
             if len(upstreams) == 1 and upstreams[0] in outputs:
                 outputs[node.id] = outputs[upstreams[0]]
             elif len(upstreams) > 1:
-                outputs[node.id] = {
-                    "path": [outputs[uid] for uid in upstreams if uid in outputs],
-                    "dataType": "outputs",
-                }
+                outputs[node.id] = several_inputs([outputs[uid] for uid in upstreams if uid in outputs])
             report["nodes"][node.id] = {"status": "pass-through", "executed": False}
             continue
         file_path, data_type = _resolve_input(spec, node.id, outputs)

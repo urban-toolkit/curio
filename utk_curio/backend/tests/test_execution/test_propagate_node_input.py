@@ -117,3 +117,36 @@ def test_a_data_pool_forwards_its_input():
     spec = _below_points(POOL, "")
 
     assert propagate_node_input(spec, "below", {"points": dict(POINTS)}) == POINTS
+
+
+def test_the_inputs_a_data_pool_gathers_reach_one_circle_of_several_as_a_run_on_the_server_hands_them_on():
+    """``both`` reads a pool of two nodes on one circle and a third node on the
+    other, and a second pool gathers the same: each runner names the outputs
+    a node reads as a run on the server does (``run_engine.node_input``)."""
+    from utk_curio.backend.app.execution import run_engine
+    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.execution.workflow_spec import (
+        parse_workflow_dict,
+        propagate_node_input,
+        resolve_node_input,
+    )
+
+    types = {"a": PYTHON, "b": PYTHON, "c": PYTHON, "pool": POOL, "both": PYTHON, "outer": POOL, "last": PYTHON}
+    fed_by = {"pool": ("a", "b"), "both": ("pool", "c"), "outer": ("pool", "c"), "last": ("outer", "a")}
+    spec = parse_workflow_dict({"dataflow": {
+        "nodes": [{"id": node_id, "type": node_type, "content": ""} for node_id, node_type in types.items()],
+        "edges": [
+            {"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": "out", "targetHandle": circle}
+            for target, sources in fed_by.items() for source, circle in zip(sources, ("in", "in_1"))
+        ],
+    }})
+    outputs = {name: {"path": f"art-{name}", "dataType": "dataframe"} for name in "abc"}
+    handed = {name: dict(output) for name, output in outputs.items()}
+    for pool in ("pool", "outer"):
+        outputs[pool] = propagate_node_input(spec, pool, outputs)
+        handed[pool] = run_engine.node_input(spec, pool, handed)
+
+    for node_id, names in (("both", ["art-a", "art-b", "art-c"]), ("last", ["art-a", "art-b", "art-c"])):
+        ref = resolve_node_input(spec, node_id, outputs)
+        assert ref == parse_input_ref(run_engine.node_input(spec, node_id, handed)), node_id
+        assert input_names(ref) == names, node_id

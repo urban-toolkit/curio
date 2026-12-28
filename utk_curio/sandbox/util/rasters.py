@@ -304,7 +304,9 @@ def rasters_for_python(value, directory, several=False):
     """A Python node's input with each Autark raster envelope in it, at the top
     or one of its parts, made a rasterio dataset; anything else as it came.
     With *several*, *value* is the list of a node's inputs, each read so: an
-    Autark node's layers are one of them, a list of their own.
+    Autark node's layers are one of them, a list of their own. So is each of
+    the inputs gathered on one circle (``stored_inputs.Gathered``), which come
+    back as a plain list.
     The dataset keeps the name, the layer type and the workspace its envelope
     gives it in its ``metadata``, as a table an Autark node hands on does
     (``stored_inputs.keep_layer_identity``), so a layer chip finds it by its
@@ -313,8 +315,10 @@ def rasters_for_python(value, directory, several=False):
     *directory* is where the rebuilt files go, or a function that returns it,
     called only when there is one to write.
     """
-    from utk_curio.sandbox.util.stored_inputs import keep_layer_identity
+    from utk_curio.sandbox.util.stored_inputs import Gathered, keep_layer_identity
 
+    if isinstance(value, Gathered):
+        return [rasters_for_python(item, directory) for item in value]
     if several and isinstance(value, (list, tuple)):
         read = [rasters_for_python(item, directory) for item in value]
         if all(now is came for now, came in zip(read, value)):

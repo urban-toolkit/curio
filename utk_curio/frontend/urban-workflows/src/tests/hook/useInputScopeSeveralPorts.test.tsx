@@ -125,3 +125,46 @@ describe("a growing node reads its circles as before", () => {
     expect(result.current.emptyInputs).toEqual([1]);
   });
 });
+
+describe("a Data Pool of several inputs on a circle counts what the node's code gets of it", () => {
+  const station = (name: string) => ({ dataType: "dataframe", data: { station: { 0: name } } });
+  const ROWS: Record<string, any> = {
+    "art-lines": { dataType: "outputs", data: [station("Howard"), station("Loyola")] },
+    "art-south": station("Garfield"),
+    "art-empty": { dataType: "dataframe", data: { station: {} } },
+  };
+  const LINES = { path: "art-lines", dataType: "outputs" };
+  const SOUTH = { path: "art-south", dataType: "dataframe" };
+  const EMPTY = { path: "art-empty", dataType: "dataframe" };
+  const one = (value: string) => ({ kind: "tuple", size: 2, parts: [expect.anything(), { table: expect.objectContaining({ totalRows: 1, rows: [{ station: value }] }) }] });
+
+  /** What the editor reads on the first circle of a node fed by *pool*, *whole* for one whose code gets the inputs. */
+  async function read(pool: unknown, whole: boolean) {
+    mockFetchPreviewData.mockImplementation(async (id: string) => ROWS[id]);
+    const data = { nodeId: JOIN_ID, nodeType: "curio.builtin/python-computation", inputSlots: [pool, undefined], input: pool };
+    const { result } = renderHook(() => useInputScope(data, false, whole));
+    act(() => result.current.loadPreview(0));
+    await waitFor(() => expect(result.current.previews[0].preview).toBeDefined());
+    return { chip: result.current.inputs[0], preview: result.current.previews[0].preview };
+  }
+
+  test("a tuple of two tables and a table are 2 values for code, and 3 tabs", async () => {
+    const pool = { dataType: "outputs", data: [station("Howard"), station("Loyola"), station("Garfield")], gathered: [LINES, SOUTH] };
+
+    const code = await read(pool, true);
+    expect(code.chip.tuple).toBe(2);
+    expect(code.preview).toEqual({ ...one("Garfield"), parts: [{ size: 2 }, one("Garfield").parts[1]] });
+    expect((await read(pool, false)).chip.tuple).toBe(3);
+  });
+
+  test("a table with no rows and a table are 2 values for code, and one tab", async () => {
+    const pool = { ...station("Garfield"), filename: "art-south", gathered: [EMPTY, SOUTH] };
+
+    const code = await read(pool, true);
+    expect(code.chip.tuple).toBe(2);
+    expect(code.preview).toEqual(one("Garfield"));
+    const tabs = await read(pool, false);
+    expect(tabs.chip.tuple).toBeUndefined();
+    expect(tabs.preview).toMatchObject({ kind: "frame" });
+  });
+});

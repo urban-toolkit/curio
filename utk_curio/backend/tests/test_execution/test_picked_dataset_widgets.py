@@ -5,7 +5,8 @@ whichever the input picks (Solve's validation, an agent's run through a node,
 the collections a dataflow's runs read).
 
 The shared cases of ``codeReferences.cases.json`` pin what a run writes once
-it has read the input's value; these pin what a scan reads without it.
+it has read the input's value; these pin what a scan reads without it, and
+which of the several inputs gathered on that circle a run reads.
 ``code_references`` is imported inside each test, so a checkout without it
 fails each test on its own.
 """
@@ -87,3 +88,48 @@ def test_the_collections_a_saved_dataflow_reads_are_every_choice(monkeypatch):
     )
 
     assert asked == list(CHOICES.values())
+
+
+def test_the_first_of_the_inputs_gathered_on_the_circle_that_picks_picks_the_dataset():
+    """Two nodes that each return a text feed a Data Pool, and the pool the
+    loader's one circle: a run on the server reads the first text. A play
+    hands the server the tabs of a pool that is up to date (``reuseFor`` in
+    ``serverRunSteps.ts``): the second text alone, when the first input has no
+    row by then."""
+    from utk_curio.backend.app.execution import node_exec, run_engine
+
+    def edge(source: str, target: str, circle: str = "in") -> dict:
+        return {"id": f"{source}-{target}", "source": source, "target": target,
+                "sourceHandle": "out", "targetHandle": circle}
+
+    text = "curio.builtin/python-computation"
+    dataflow = {"dataflow": {
+        "nodes": [
+            {"id": "north", "type": text, "content": "return 'W042'"},
+            {"id": "south", "type": text, "content": "return 'W065'"},
+            {"id": "pool", "type": "curio.builtin/data-pool", "content": ""},
+            _loader(widgets=[_picked(picked_by="input_0")]),
+        ],
+        "edges": [edge("north", "pool"), edge("south", "pool", "in_1"), edge("pool", "load")],
+    }}
+    texts = {"art-north": "W042", "art-south": "W065"}
+    outputs = {name: {"path": f"art-{name}", "dataType": "str"} for name in ("north", "south")}
+
+    def loaded(reuse: dict) -> list:
+        """The code of the loader's run, *reuse* the outputs that are up to date."""
+        def read(step, input_ref, slot):
+            run = node_exec.NodeRun(code="", node_type=step.node_type, input=input_ref, input_slots=(0,))
+            return texts[node_exec._input_on(run, slot)["path"]]
+
+        def execute(_step, code, _input_ref):
+            sent.append(code)
+            return {"output": {"path": "art-loaded", "dataType": "dataframe"}}
+
+        sent = []
+        plan = run_engine.plan_run(dataflow, target_node_id="load", reuse=reuse)
+        list(run_engine.run_events(plan, execute, read=read))
+        return sent
+
+    code = '    data = curio_load_data("{}")\n    return data\n'
+    assert loaded(outputs) == [code.format(CHOICES["W042"])]
+    assert loaded({**outputs, "pool": outputs["south"]}) == [code.format(CHOICES["W065"])]

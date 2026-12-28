@@ -507,6 +507,10 @@ function holdingOf(name: string, preview: InputPreview, language: CodeLanguage):
               <Line key={i}>
                 {name}[{i}] · {rasterCaption(part.raster)}
               </Line>
+            ) : "size" in part ? (
+              <Line key={i}>
+                {name}[{i}] · {countOf(part.size, "value", "values")}
+              </Line>
             ) : (
               <Line key={i} tone="mono">
                 {name}[{i}] = <Cell value={part.value} limit={VALUE_CHARS} />
