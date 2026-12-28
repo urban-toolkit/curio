@@ -15,10 +15,10 @@ metadata:
 
 For every answered question, the notes mirror the exchange, in sequence:
 
-1. FIRST a yellow note carrying the user's question verbatim (title "Question", content the question text).
+1. FIRST a yellow note carrying the user's question verbatim, titled "Question".
 2. THEN one green note per answer (title names the subject, e.g. "Cool roofs in Chicago"); extra findings take further green notes. The user's explicitly requested colors override these defaults.
 
-Compose every answer note's content as clean markdown (the notes render it): bold labels for facts ("**Where:** downtown Chicago"), "- " bullets for lists, [source](https://...) links for every web-gathered fact. Never dump an unformatted prose wall into a note, and never put markdown syntax errors in one.
+Compose every answer note's content as clean markdown (the notes render it): bold labels for facts ("**Where:** downtown Chicago"), "- " bullets for lists, [source](https://...) links for every web-gathered fact. Never write a note as a wall of prose.
 
 One note per finding. A note's content is the finding text as given: condense long text faithfully, never invent facts, never restate a guess as a finding. Findings the user gives are written as given, with the sources they gave and no verdict: their notes never say "not checked", "not verified" or "given by the user", which your reply says instead. They are checked only when the user asks, and a note then says what was checked.
 
