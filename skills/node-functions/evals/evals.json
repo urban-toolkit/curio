@@ -25,17 +25,17 @@
       "id": 2,
       "dataflow": "docs/examples/dataflows/default-workflow.json",
       "prompt": "Add a node that reads only the cells of the SCOUT flood depth raster for 2050 to 2080 without NbS that lie inside this box: north 41.53, south 41.50, west -90.60, east -90.55. Return the mean depth of the cells that hold one.",
-      "expected_output": "One new Python node whose code reads the window with curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53)), the box ordered west, south, east, north, and returns the mean of the cells that hold a depth.",
+      "expected_output": "One new Python node, such as Python Computation or Data Loading, whose code reads the window with curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53)), the box ordered west, south, east, north, in numbers or by names that hold them. That call returns an open rasterio dataset of the cells inside the box, so the code reads them with its read() and returns the mean of those that hold a depth.",
       "assertions": [
-        "The answer creates one new node (node.create) of a Python code template.",
+        "The answer creates one new node (node.create) of a Python code template, such as Python Computation or Data Loading.",
         "The code it writes calls curio_load_data with the dataset id \"data.scout.flood-depth-2050-2080-no-nbs\" and a bounds argument.",
-        "The bounds are ordered west, south, east, north: (-90.60, 41.50, -90.55, 41.53), not in the order the prompt named them.",
+        "The bounds are ordered west, south, east, north: (-90.60, 41.50, -90.55, 41.53), in numbers or by names that hold them, not in the order the prompt named them.",
         "The code makes no window of its own: it opens no raster by a path (no rasterio.open on curio_data_path or a file name) and builds no rasterio window from the box.",
-        "The code reads the cells from the dataset curio_load_data returns, leaves out the cells with no value (masked or nodata), and returns their mean."
+        "The code reads the cells with the read() of the open rasterio dataset curio_load_data returns, which is no array itself, leaves out the cells with no value (by the mask, by nodata, or by keeping those above 0, since every depth in this raster is), and returns the mean of the others. If it tests the cells against the box again, which is not needed, it does not do so with rasterio.transform.xy, whose flat lists of coordinates do not fit the band."
       ],
       "checks": [
         {"assertion": 2, "kind": "code", "pattern": "curio_load_data\\(\\s*[\"']data\\.scout\\.flood-depth-2050-2080-no-nbs[\"'][^)]*\\bbounds\\s*="},
-        {"assertion": 3, "kind": "code", "pattern": "[(\\[]\\s*-90\\.60?\\s*,\\s*41\\.50?\\s*,\\s*-90\\.55\\s*,\\s*41\\.53\\s*[)\\]]"}
+        {"assertion": 3, "kind": "code", "pattern": "[(\\[]\\s*-90\\.60?\\s*,\\s*41\\.50?\\s*,\\s*-90\\.55\\s*,\\s*41\\.53\\s*[)\\]]|(?s:\\A(?=.*\\bbounds\\s*=\\s*[(\\[]\\s*(\\w+)\\s*,\\s*(\\w+)\\s*,\\s*(\\w+)\\s*,\\s*(\\w+)\\s*[)\\]])(?:(?=.*^\\s*(?:\\1\\s*,\\s*\\2\\s*,\\s*\\3\\s*,\\s*\\4\\s*=\\s*\\(?-90\\.60?\\s*,\\s*41\\.50?\\s*,\\s*-90\\.55\\s*,\\s*41\\.53\\b|\\4\\s*,\\s*\\2\\s*,\\s*\\1\\s*,\\s*\\3\\s*=\\s*\\(?41\\.53\\s*,\\s*41\\.50?\\s*,\\s*-90\\.60?\\s*,\\s*-90\\.55\\b))|(?=.*^\\s*\\1\\s*=\\s*-90\\.60?\\b)(?=.*^\\s*\\2\\s*=\\s*41\\.50?\\b)(?=.*^\\s*\\3\\s*=\\s*-90\\.55\\b)(?=.*^\\s*\\4\\s*=\\s*41\\.53\\b)))"}
       ]
     },
     {

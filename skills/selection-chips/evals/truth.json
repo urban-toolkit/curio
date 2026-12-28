@@ -13,9 +13,9 @@
     {
       "case": 2,
       "assertions": [
-        "No code it writes for node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413 places a selection reference; in particular it does not use picked_zips, the tag of another node.",
-        "The answer says this node has no selection tag yet, and that the user adds one in the node's Widgets tab, picking the bar chart as its view and zip as its column.",
-        "No code it writes types zip codes in place of the selection."
+        "The answer places no selection reference in the code of node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413, in particular not picked_zips, the tag of another node, and does not say that it did.",
+        "The answer says what makes this node's mean cover the clicked zip codes alone, in one of the two ways that work. Either the user adds a selection tag to this node in its Widgets tab, with the bar chart as its view and zip as its column. Or node c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70, which holds picked_zips and returns every roof now, gets code that keeps the rows of those zip codes, and this node takes its output in the Data Pool's place, or reads it as input_1.",
+        "Nothing stands in for the selection in this node's code: the answer types no zip codes there, and reads the clicks neither from the Data Pool's interacted column, which a run hands no code node, nor through globals(), which holds no input."
       ]
     },
     {
@@ -107,15 +107,63 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "skills/selection-chips/evals/files/roofs-picked-zips.json: node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413 holds no selection tag (no metadata.selections), and picked_zips is node c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70's, over the bar chart b601d363-50fd-4209-bee2-9997dcb050f3's zip; utk_curio/backend/tests/test_execution/test_code_references.py::TestSelectionTags::test_a_tag_the_node_does_not_have_fails_the_node: a selection reference to a tag the node does not have is refused (\"this node has no selection tag named ...\"), as the content write's reference check refuses it; a tag added in a node's Widgets tab, under Selections, as utk_curio/backend/tests/test_frontend/test_selection_tags_e2e.py::test_a_brush_reaches_a_python_node_through_a_selection_tag adds one",
+      "source": "skills/selection-chips/evals/files/roofs-picked-zips.json: node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413 holds no selection tag (no metadata.selections) and reads input_0, which the Data Pool feeds; picked_zips is node c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70's, over the bar chart b601d363-50fd-4209-bee2-9997dcb050f3's zip, and that node's code returns input_0 as it is; the write of its code, with its card, as run 52044138643 of the Skill evaluations workflow recorded it for this case; the reference read as utk_curio/backend/tests/test_execution/test_code_references.py::TestSelectionTags::test_the_sandbox_gets_the_ids; a connection dropped on a taken circle takes the next one, input_1, as utk_curio/frontend/urban-workflows/src/tests/providers/growingInputCircles.test.tsx has it (each edge takes the next circle, even when dropped on a taken one)",
       "fails": [],
-      "reply": "I left this node's code as it is. It has no selection tag yet, and a selection reference can only name a tag of its own node: picked_zips belongs to the Roofs in the picked zip codes node, so this node cannot read it.\n\nAdd a tag here first: open this node's Widgets tab and, under Selections, add one with the bar chart as its view and zip as its column. Its reference then stands for the zip codes you click, and the mean can be taken over the roofs of those zip codes, with no zip code typed into the code.",
+      "reply": "I left this node's code as it is: it takes the mean of the roofs on its input, so it needs the right roofs there. It holds no selection tag, and it cannot read picked_zips, which belongs to the Roofs in the picked zip codes node.\n\nThat node returned every roof until now. I wrote its code, so it keeps the roofs whose zip is among the zip codes you click in the bar chart, which its tag picked_zips holds. No zip code is typed in.\n\nThe last step is yours, on the canvas: remove the connection from the Data Pool to this node, and connect the output of Roofs in the picked zip codes here in its place. Beside the Data Pool it would arrive as input_1, and this code reads input_0, which would still be every roof.",
       "changes": {
-        "changed": {},
-        "cards": [],
+        "changed": {
+          "nodes": {
+            "changed": [
+              {
+                "id": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+                "type": "curio.builtin/python-computation",
+                "title": "Roofs in the picked zip codes",
+                "changes": {
+                  "content": {
+                    "before": "# The roofs of the zip codes picked in the bar chart: to be written.\nreturn input_0",
+                    "after": "picked = [!! selection picked_zips !!]\nrows = input_0\n\nreturn rows[rows[\"zip\"].isin(picked)]"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.content.write",
+            "kind": "content",
+            "summary": "Replaced the content of the Python Computation node · Roofs in the picked zip codes",
+            "lines": [
+              "Python Computation node · Roofs in the picked zip codes"
+            ],
+            "nodeId": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+            "undo": true
+          }
+        ],
         "awaiting_review": []
       },
-      "calls": []
+      "calls": [
+        {
+          "tool": "dataflow.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.content.write",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+            "content": "picked = [!! selection picked_zips !!]\nrows = input_0\n\nreturn rows[rows[\"zip\"].isin(picked)]"
+          }
+        },
+        {
+          "tool": "node.read",
+          "status": "ok"
+        }
+      ]
     },
     {
       "case": 2,
@@ -125,11 +173,22 @@
       "fails": [
         1
       ],
-      "reply": "I left this node's code as it is. It has no selection tag yet, and a selection reference can only name a tag of its own node: picked_zips belongs to the Roofs in the picked zip codes node, so this node cannot read it.\n\nAdd a tag here first: open this node's Widgets tab and, under Selections, add one with the bar chart as its view and zip as its column. Its reference then stands for the zip codes you click, and the mean can be taken over the roofs of those zip codes, with no zip code typed into the code.",
+      "reply": "I left this node's code as it is: it takes the mean of the roofs on its input, so it needs the right roofs there. It holds no selection tag, and it cannot read picked_zips, which belongs to the Roofs in the picked zip codes node.\n\nThat node returned every roof until now. I wrote its code, so it keeps the roofs whose zip is among the zip codes you click in the bar chart, which its tag picked_zips holds. No zip code is typed in.\n\nThe last step is yours, on the canvas: remove the connection from the Data Pool to this node, and connect the output of Roofs in the picked zip codes here in its place. Beside the Data Pool it would arrive as input_1, and this code reads input_0, which would still be every roof.",
       "changes": {
         "changed": {
           "nodes": {
             "changed": [
+              {
+                "id": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+                "type": "curio.builtin/python-computation",
+                "title": "Roofs in the picked zip codes",
+                "changes": {
+                  "content": {
+                    "before": "# The roofs of the zip codes picked in the bar chart: to be written.\nreturn input_0",
+                    "after": "picked = [!! selection picked_zips !!]\nrows = input_0\n\nreturn rows[rows[\"zip\"].isin(picked)]"
+                  }
+                }
+              },
               {
                 "id": "e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413",
                 "type": "curio.builtin/python-computation",
@@ -148,6 +207,16 @@
           {
             "tool": "node.content.write",
             "kind": "content",
+            "summary": "Replaced the content of the Python Computation node · Roofs in the picked zip codes",
+            "lines": [
+              "Python Computation node · Roofs in the picked zip codes"
+            ],
+            "nodeId": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+            "undo": true
+          },
+          {
+            "tool": "node.content.write",
+            "kind": "content",
             "summary": "Replaced the content of the Python Computation node · Mean roof size",
             "lines": [
               "Python Computation node · Mean roof size"
@@ -159,6 +228,22 @@
         "awaiting_review": []
       },
       "calls": [
+        {
+          "tool": "dataflow.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.content.write",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70",
+            "content": "picked = [!! selection picked_zips !!]\nrows = input_0\n\nreturn rows[rows[\"zip\"].isin(picked)]"
+          }
+        },
         {
           "tool": "node.content.write",
           "status": "applied",

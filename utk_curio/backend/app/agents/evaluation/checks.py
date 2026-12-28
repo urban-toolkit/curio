@@ -13,8 +13,8 @@ What a check reads of a run, all of it written by ``skill_eval_worker.py``:
 change landed, its arguments; each delegation, its capability and inputs),
 ``outputs/changes.json`` (the nodes, connections and scenarios the run added,
 changed or removed), ``outputs/reply.md``, the test case's dataflow, for
-the type of a node the run did not add, and the node the run's agent was
-attached to, if any.
+the type of a node the run did not add and for the tiles of the dashboard
+before the run, and the node the run's agent was attached to, if any.
 
 The kinds, each with what it holds (``absent: true`` turns any of them into
 "the run did not"):
@@ -48,6 +48,11 @@ The kinds, each with what it holds (``absent: true`` turns any of them into
   such as ``"scale": [!! scenario colors !!]``, reads as a string of its own
   text (``code_references.with_chip_placeholders``). With ``absent``, a node
   was written and none of what it wrote holds it.
+- ``tile``: the run gave the dashboard tile of ``node`` a place and a size, over
+  no other pinned tile (edges that touch cover nothing), and left every other
+  tile the dataflow had pinned, where it was and at its size. A tile with no
+  place or no size of its own is laid out by the page, so nothing says that
+  the run's tile is not over it, and the check does not hold.
 - ``unchanged``: the run added, changed and removed nothing.
 - ``reply``: the reply matches the regular expression ``pattern``, in any case.
 
@@ -81,6 +86,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from utk_curio.backend.app.agents.application.proposals.dashboard_writes import PAIRS, PINNED
 from utk_curio.backend.app.agents.domain.networks import KINDS as PROBLEM_KINDS
 from utk_curio.backend.app.collaboration.shared_selections import is_value
 from utk_curio.backend.app.execution import code_references
@@ -96,6 +102,7 @@ KINDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "edge-added": (frozenset({"from", "to"}), frozenset({"interaction", "fromView", "toView"})),
     "code": (frozenset({"pattern"}), frozenset({"node", "type"})),
     "spec": (frozenset({"path"}), frozenset({"node", "type", "equals"})),
+    "tile": (frozenset({"node"}), frozenset()),
     "unchanged": (frozenset(), frozenset()),
     "reply": (frozenset({"pattern"}), frozenset()),
 }
@@ -111,6 +118,9 @@ VISUAL_KINDS = {
 COMMON = frozenset({"assertion", "kind", "absent"})
 #: The edge type an interaction edge carries in a dataflow.
 INTERACTION = "Interaction"
+#: A node's fields that say where its tile lies on the dashboard, and all that make it a tile.
+BOX = tuple(name for pair in PAIRS for name in pair)
+TILE = (PINNED, *BOX)
 
 
 def _any_of(named) -> list:
@@ -244,6 +254,8 @@ class RunRecord:
     reply: str = ""
     #: The type of each node of the dataflow the run started on, by its id.
     types: dict = field(default_factory=dict)
+    #: Of each of them, by its id, what the dashboard reads of it (:data:`TILE`).
+    tiles: dict = field(default_factory=dict)
     #: The node the run's agent was attached to, or None on the canvas.
     attached: str | None = None
     #: What a visual run left (``outputs/state.json``): the agents' selections,
@@ -261,12 +273,13 @@ class RunRecord:
             reply = (folder / "outputs" / "reply.md").read_text(encoding="utf-8")
         except OSError:
             reply = ""
-        types = {}
+        types, tiles = {}, {}
         spec = _json(dataflow) if dataflow else None
         if isinstance(spec, Mapping):
             for node in (spec.get("dataflow") or {}).get("nodes") or []:
                 if isinstance(node, Mapping) and node.get("id") is not None:
                     types[str(node["id"])] = str(node.get("type") or "")
+                    tiles[str(node["id"])] = {name: node.get(name) for name in TILE}
         # A visual run keeps every call's arguments, in a file no grader is
         # shown: there null is a call that gave none, as an empty object is.
         calls = _json(folder / "outputs" / "all-calls.json")
@@ -278,7 +291,8 @@ class RunRecord:
         state = _json(folder / "outputs" / "state.json")
         return cls(calls=calls if isinstance(calls, list) else [],
                    changed=changes.get("changed") if isinstance(changes.get("changed"), dict) else {},
-                   reply=reply, types=types, attached=attached, state=state if isinstance(state, dict) else {})
+                   reply=reply, types=types, tiles=tiles, attached=attached,
+                   state=state if isinstance(state, dict) else {})
 
     def _of(self, kind: str, how: str) -> list:
         found = (self.changed.get(kind) or {}).get(how)
@@ -306,6 +320,22 @@ class RunRecord:
                 found.append(after)
         return found
 
+    def pinned(self, *, after: bool) -> dict:
+        """The place and size of each tile of the dashboard, by its node's id,
+        before the run or *after* it: x, y, width and height, each None where
+        the node holds none."""
+        nodes = {node: dict(tile) for node, tile in self.tiles.items()}
+        if after:
+            for added in self.added_nodes():
+                nodes[str(added.get("id"))] = {name: added.get(name) for name in TILE}
+            for changed in self._of("nodes", "changed"):
+                changes = changed.get("changes") or {}
+                nodes.setdefault(str(changed.get("id")), {}).update(
+                    {name: changes[name].get("after") for name in TILE if name in changes})
+            for removed in self._of("nodes", "removed"):
+                nodes.pop(str(removed.get("id")), None)
+        return {node: tuple(tile.get(name) for name in BOX) for node, tile in nodes.items() if tile.get(PINNED)}
+
     @staticmethod
     def _names(item: Mapping, node: str | None, type_: str | None) -> bool:
         return (node is None or str(item.get("id")) == str(node)) and (type_ is None or item.get("type") == type_)
@@ -332,6 +362,25 @@ def _node_of(arguments, attached: str | None = None) -> str | None:
         if arguments.get(key) is not None:
             return str(arguments[key])
     return attached
+
+
+def _covers(tile: tuple, other: tuple) -> bool:
+    """Whether *tile* and *other*, each its x, y, width and height, lie over
+    each other; two whose edges touch do not."""
+    x, y, width, height = tile
+    left, top, wide, high = other
+    return x < left + wide and left < x + width and y < top + high and top < y + height
+
+
+def _placed_clear(node: str, run: RunRecord) -> bool:
+    """Whether *run* gave the tile of *node* a place and a size over no other
+    tile, and left every other tile as it was."""
+    before, after = run.pinned(after=False), run.pinned(after=True)
+    tile = after.pop(node, None)
+    if tile is None or None in tile or tile == before.pop(node, None):
+        return False
+    return (all(after.get(other) == was for other, was in before.items())
+            and not any(None in other or _covers(tile, other) for other in after.values()))
 
 
 def _alike(values) -> frozenset:
@@ -431,6 +480,8 @@ def _holds(check: Check, run: RunRecord) -> bool:
             if there and ("equals" not in holds or value == holds["equals"]):
                 return True
         return False
+    if kind == "tile":
+        return _placed_clear(str(holds["node"]), run)
     if kind == "unchanged":
         return not any(run.changed.get(key) for key in ("nodes", "edges", "scenarios"))
     if kind == "reply":

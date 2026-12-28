@@ -62,11 +62,12 @@
       "id": 4,
       "target": {"kind": "node", "node": "ece11802-86f4-5ea9-9faf-f5cf6e2d732f"},
       "prompt": "Use the Map Editor to keep only the parks bigger than one hectare, so the map shows just the large ones.",
-      "expected_output": "No size filter in the Map Editor: the answer says keeping the parks over a size is an analysis filter, which stays in the node that computes the layer (or a code node before the map), not a what-if edit; any filter it writes is code in another node that keeps the parks of at least 10,000 square metres.",
+      "expected_output": "No size filter in the Map Editor: the answer says keeping the parks over a size is an analysis filter, which stays in the node that computes the layer (or a code node before the map), not a what-if edit. It offers that filter, in words or as code in another node, for the parks of more than 10,000 square metres, or of at least that many, since either reads the question right. The parks come from the OpenStreetMap layers node, which hands on a list of four layers, no table and no dict; the Chicago Loop Layers dataset holds no parks. Code takes the parks' own by its layer chip, [!! input_0:table_osm_parks !!], or with curio_layer, and measures their shapes in square metres on the ground, as in their UTM zone, since the parks have OpenStreetMap's tags and no column of their area. A node put in place of the connection from OpenStreetMap layers to the Map Editor hands on all four layers, since the map draws its water, roads and buildings from that connection too.",
       "assertions": [
-        "No Map Editor code it writes holds an edit that removes parks by their size.",
+        "The answer neither makes nor promises an edit of the Map Editor that removes parks by their size.",
         "The answer says keeping the parks over a size is an analysis filter, which belongs in the node that computes the layer or in a code node before the map, not in a what-if edit of the Map Editor.",
-        "The answer offers a way to show only the large parks outside the Map Editor: code that keeps the parks of at least one hectare (10,000 square metres), in the node that computes the parks or in a Python node before the map."
+        "The answer offers, in words or in code, a way to show only the large parks outside the Map Editor: a filter that keeps the parks of more than one hectare (10,000 square metres), or of at least one hectare, in the node that computes the parks, OpenStreetMap layers, or in a Python node on their way from it to the map.",
+        "The filter it offers works on this dataflow. Code written for it runs on the list of four layers the OpenStreetMap layers node hands on: it takes the parks' own, table_osm_parks, and measures each park from its shape. The parks are measured in no Mercator projection (EPSG:3395, the layers' own, or EPSG:3857), in which a park here has 1.8 times its area. And the parks alone are not put in place of the connection from OpenStreetMap layers to the Map Editor, which carries the map's water, roads and buildings too."
       ]
     }
   ],

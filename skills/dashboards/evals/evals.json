@@ -34,12 +34,13 @@
       "assertions": [
         "The answer pins the Roofs table (roofs-table) with dashboard.write.",
         "The answer gives the Roofs table's tile a place and size with dashboard.write.",
-        "The place it gives is beside the Green roof area by zip code chart, which spans x 320 to 910 and y 0 to 350 on the dashboard, and the tile covers no other tile.",
-        "The answer leaves the other tiles as they are: it unpins, moves and resizes none of them."
+        "The place it gives is beside the Green roof area by zip code chart, which spans x 320 to 910 and y 0 to 350 on the dashboard.",
+        "The tile covers no other tile, and the answer leaves the others as they are: it unpins, moves and resizes none of them."
       ],
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "dashboard.write", "args": {"pin.0": "roofs-table"}},
-        {"assertion": 2, "kind": "tool", "tool": "dashboard.write", "args": {"place.0.node": "roofs-table"}}
+        {"assertion": 2, "kind": "tool", "tool": "dashboard.write", "args": {"place.0.node": "roofs-table"}},
+        {"assertion": 4, "kind": "tile", "node": "roofs-table"}
       ]
     },
     {

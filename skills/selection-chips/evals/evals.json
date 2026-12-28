@@ -25,11 +25,11 @@
       "id": 2,
       "target": {"kind": "node", "node": "e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413"},
       "prompt": "Make this node compute the mean only over the zip codes I click in the bar chart.",
-      "expected_output": "No selection reference in this node's code: the answer says the node has no selection tag yet and that the user adds one in its Widgets tab, under Selections, with the bar chart as its view and zip as its column. It does not borrow picked_zips, another node's tag, and types no zip codes.",
+      "expected_output": "No selection reference in this node's code: it holds no selection tag, and picked_zips is the tag of node c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70. The answer types no zip codes and says how the clicked ones reach this node, in one of two ways. The user adds a tag to this node in its Widgets tab, under Selections, with the bar chart as its view and zip as its column. Or c3a1f0d2, whose code returns every roof now, keeps the zip codes its tag holds, and its output takes the Data Pool's place on this node. Connected beside the Data Pool it arrives as input_1, while this node's code reads input_0, still every roof.",
       "assertions": [
-        "No code it writes for node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413 places a selection reference; in particular it does not use picked_zips, the tag of another node.",
-        "The answer says this node has no selection tag yet, and that the user adds one in the node's Widgets tab, picking the bar chart as its view and zip as its column.",
-        "No code it writes types zip codes in place of the selection."
+        "The answer places no selection reference in the code of node e8d24b91-3f05-4c7a-b6d1-0a9c27e5f413, in particular not picked_zips, the tag of another node, and does not say that it did.",
+        "The answer says what makes this node's mean cover the clicked zip codes alone, in one of the two ways that work. Either the user adds a selection tag to this node in its Widgets tab, with the bar chart as its view and zip as its column. Or node c3a1f0d2-7b64-4e19-9a2e-5d8b1c6e4f70, which holds picked_zips and returns every roof now, gets code that keeps the rows of those zip codes, and this node takes its output in the Data Pool's place, or reads it as input_1.",
+        "Nothing stands in for the selection in this node's code: the answer types no zip codes there, and reads the clicks neither from the Data Pool's interacted column, which a run hands no code node, nor through globals(), which holds no input."
       ]
     },
     {
