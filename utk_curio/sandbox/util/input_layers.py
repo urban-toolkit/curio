@@ -58,7 +58,7 @@ def _items(value) -> list:
     if isinstance(value, dict) and value.get("dataType") == "outputs" and isinstance(value.get("data"), list):
         return list(value["data"])
     if isinstance(value, (list, tuple)):
-        # The layers of an input that a Data Pool gathered with others stand in its place.
+        # The layers an Autark node handed on stand in the place of their list, which a Data Pool gathered with others.
         return [one for item in value for one in (_items(item) if isinstance(item, (list, tuple)) else [item])]
     return [value]
 

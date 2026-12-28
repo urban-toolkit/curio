@@ -53,6 +53,8 @@ export interface FlowNodeInput {
   path: string;
   dataType?: string;
   dataset?: string;
+  /** The several inputs a Data Pool hands on, beside its one tab (`gathersInputs`). */
+  gathered?: unknown[];
 }
 
 /**
@@ -75,6 +77,7 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
     dataset?: unknown;
     dataType?: unknown;
     data?: unknown;
+    gathered?: unknown;
   };
 
   // Rows that travel inline stay inline, even when the payload also names the
@@ -102,6 +105,9 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
   if (typeof r.dataset === "string" && r.dataset.trim()) {
     normalized.dataset = r.dataset.trim();
   }
+  // A Data Pool whose one tab is a reference, a raster's or a text's, names its
+  // several inputs beside it (`gathersInputs`).
+  if (Array.isArray(r.gathered)) normalized.gathered = r.gathered;
   return normalized;
 }
 
