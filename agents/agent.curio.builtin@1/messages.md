@@ -86,7 +86,7 @@ not made again: this turn made this same call already, and nothing has changed s
 
 ## tool-round.checked-again
 
-not run again: this turn ran this same check already, and nothing has changed since, so its result above still holds. Answer the user, or make another call
+not run again: this turn asked this already and nothing changed since, so its result above still holds, and it changed nothing in the dataflow. Answer the user, or make another call
 
 ## tools.result-truncated
 
@@ -1756,6 +1756,14 @@ press its row's Solve in the {name}'s chat to build {node} from it
 ## dataset.pick-download-failed
 
 {failed} Pick another row.
+
+## delegate.in-words-alone
+
+[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. What you make of the text takes a call of your own.{there}]
+
+## delegate.ask-there
+
+When the text proposes a change the user asked for and you cannot make, tell them what is proposed, and that the {agent} makes it when they ask for it in its own chat.
 
 ## delegate.content-not-written
 
