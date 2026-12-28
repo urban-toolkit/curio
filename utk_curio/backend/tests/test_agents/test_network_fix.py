@@ -475,7 +475,7 @@ def test_with_no_map_editor_before_the_map_the_card_says_what_to_do_once_a_turn(
     text = _message("network-fix.no-editor", above="Extract Sidewalks", node="Plain map")
     card = {"type": "card", "kind": "result", "title": "What you can do", "lines": [
         "Put a Map Editor between Extract Sidewalks and Plain map, then ask me again. "
-        "The Node Builder can add the node, and you connect it."]}
+        "The Node Builder can add it, connected to Extract Sidewalks, and you connect it to Plain map."]}
 
     assert _fix(app, flow, {**CALL, "nodeId": "plain"}, turn=turn) == ("refused", text, [card])
     for params in ({**CALL, "nodeId": "plain"}, {"nodeId": "plain", "fixes": [{"fix": "snap"}]}, {"nodeId": "plain"}):

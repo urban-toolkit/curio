@@ -3234,7 +3234,7 @@ What you can do
 
 ## network-fix.card-line
 
-Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add the node, and you connect it.
+Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add it, connected to {above}, and you connect it to {node}.
 
 ## network-fix.misfits
 

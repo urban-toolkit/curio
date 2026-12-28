@@ -87,7 +87,7 @@ Each edit shows on the map at once and in the node's list, where the user can un
 
 These tools cannot give two lines one corner where they cross, or where one ends on the other: a Split falls where the user clicks, so two of them make two points. Never send the user there for a crossing with no shared corner or an end on a line with no corner there: offer network.fix, which gives both lines the one corner.
 
-When editor is null, no {{template.label:curio.builtin/edit-features}} feeds the map: the user connects one between the node that gives the lines and the map, and links it to the map with an interaction edge.
+When editor is null, no {{template.label:curio.builtin/edit-features}} feeds the map: the {{agent.name:agent.curio.node-builder}} can add one, fed the lines, and the user connects it to the map and links them with an interaction edge.
 
 ### Keeping the result
 
