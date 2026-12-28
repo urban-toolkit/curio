@@ -8,7 +8,6 @@ import { resolveNodeDisplayLabel } from '../../utils/palettePackageFactoryDraft'
 import { triggerBlobDownload } from '../../services/packages';
 import { exportDownloadName } from '../../utils/dataExportTarget';
 import { exportParts, type ExportPart } from '../../utils/dataExportParts';
-import { executionInputRef, gathersInputs, sandboxArtifactId } from '../../utils/flowOutputRef';
 import { NEEDS_PACKAGE } from '../../utils/nodeRunStatus';
 import { nodeSettingWriter } from '../../utils/nodeSettingsWriters';
 import { runKeyOf } from '../../utils/references/runKeys';
@@ -24,9 +23,8 @@ const OWN_WIDGETS = [PART_WIDGET];
 const isRecord = (value: unknown): value is Record<string, any> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** Whether *item*, an element of a wrapper, names another output, by its path or, with no rows of its own, its file. */
-const isRef = (item: unknown): boolean => typeof item === 'string'
-  || (isRecord(item) && (typeof item.path === 'string' || (typeof item.filename === 'string' && item.data === undefined)));
+/** Whether *item*, an element of a wrapper, names another output. */
+const isRef = (item: unknown): boolean => typeof item === 'string' || (isRecord(item) && typeof item.path === 'string');
 
 /**
  * The envelope of the node's input, as `/get` answers it, or null when the
@@ -39,7 +37,7 @@ async function inputEnvelope(input: unknown): Promise<unknown> {
   if (typeof input.path === 'string' && input.path) return fetchPreviewData(input.path);
   if (!Array.isArray(input.data)) return input;
   const data = await Promise.all(
-    input.data.map((item: unknown) => (isRef(item) ? fetchPreviewData(sandboxArtifactId(item) ?? '') : item)),
+    input.data.map((item: unknown) => (isRef(item) ? fetchPreviewData(isRecord(item) ? item.path : (item as string)) : item)),
   );
   return { ...input, data };
 }
@@ -146,16 +144,13 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
   }, [upstreamId, getNode]);
   const input = data.input && typeof data.input === 'object' ? (data.input as any) : null;
 
-  // The parts the input holds as the node's run is given it, of a Data Pool of
-  // several inputs each of them and not its tabs, read once per input while the
-  // node is wired.
-  const given = useMemo(() => (gathersInputs(input) ? executionInputRef(input) : input), [input]);
-  const partsKey = wired ? inputKey(given) : null;
+  // The parts the input holds, read once per input while the node is wired.
+  const partsKey = wired ? inputKey(input) : null;
   const [readParts, setReadParts] = useState<{ key: string; parts: ExportPart[] | null } | null>(null);
   useEffect(() => {
     if (!partsKey || readParts?.key === partsKey) return undefined;
     let live = true;
-    inputEnvelope(given)
+    inputEnvelope(input)
       .then((envelope) => exportParts(envelope))
       .catch((): ExportPart[] | null => null)
       .then((parts) => { if (live) setReadParts({ key: partsKey, parts }); });
@@ -304,3 +299,5 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   return { controlsComponent, ownWidgets: OWN_WIDGETS };
 };
+// Its Part list, and the zip its run writes, hold each table and raster of a Data Pool's tabs.
+useDataExportBehavior.byTabs = true;

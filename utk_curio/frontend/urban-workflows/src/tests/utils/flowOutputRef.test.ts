@@ -4,6 +4,7 @@ import {
   executionInputRef,
   sandboxArtifactId,
   storedInputRef,
+  tabsAlone,
 } from '../../utils/flowOutputRef';
 
 describe('flowOutputRefFromRaw', () => {
@@ -197,6 +198,21 @@ describe('executionInputRef', () => {
   test('gives back the same object for a bundle that holds no pool, what a view gathers on one circle in it', () => {
     const bundle = several(several(NORTH, RUN), OTHER);
     expect(executionInputRef(bundle)).toBe(bundle);
+  });
+
+  test('sends the tabs of what holds a Data Pool, on a circle of its own or a view\'s, for a node that goes by them', () => {
+    const tabs = several(TAB, OTHER);
+    const pool = { ...tabs, gathered: [NORTH, RUN] };
+    for (const [held, sent] of [
+      [pool, tabs],
+      [{ ...TAB, gathered: [NORTH, RUN] }, { dataType: 'dataframe', filename: 'art_1' }],
+      [several(several(pool, NORTH), OTHER), several(several(tabs, NORTH), OTHER)],
+      // Any other input is sent as it was.
+      [TAB, { dataType: 'dataframe', filename: 'art_1' }], [NORTH, NORTH], [several(NORTH, TAB), several(NORTH, TAB)], ['', ''],
+    ]) {
+      expect(executionInputRef(tabsAlone(held))).toEqual(sent);
+    }
+    expect(pool.gathered).toEqual([NORTH, RUN]);
   });
 });
 

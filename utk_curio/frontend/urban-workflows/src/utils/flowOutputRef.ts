@@ -154,6 +154,18 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
 }
 
 /**
+ * *input* without the inputs a Data Pool names beside its tabs (`gathered`), at
+ * any depth: what is sent of it for a node that goes by the tabs
+ * (registry/declaredNodes `goesByTabs`).
+ */
+export function tabsAlone<T>(input: T): T {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+  const { gathered: _gathered, ...rest } = input as Record<string, unknown>;
+  if (rest.dataType === "outputs" && Array.isArray(rest.data)) rest.data = rest.data.map((each) => tabsAlone(each));
+  return rest as T;
+}
+
+/**
  * *input*, a node's, as references alone, each value of several one: what says
  * what a step a browser ran read (`BrowserStep`, JavaScriptInterpreter), and
  * what a Data Pool of several inputs was given. Null when it holds rows that no

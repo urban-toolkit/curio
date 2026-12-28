@@ -111,3 +111,5 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
     ...(fresh ? { defaultValueOverride: editFeaturesCode(undefined, circles) } : {}),
   };
 };
+// Its edits call a layer with no name by its place on the map, which draws a Data Pool's tabs.
+useEditFeaturesBehavior.byTabs = true;

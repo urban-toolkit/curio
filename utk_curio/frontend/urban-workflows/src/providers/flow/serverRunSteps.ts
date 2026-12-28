@@ -7,10 +7,14 @@ import type { NodeOutput } from "../../hook/useNodeState";
 import type { RunEvent, RunStatus, RunStep, StepRole, StepStatus } from "../../services/runs/runsApi";
 import type { IOutput } from "./flowTypes";
 import { directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
-import { isAutarkNodeType } from "../../registry/declaredNodes";
-import { executionInputRef, gathersInputs } from "../../utils/flowOutputRef";
+import { goesByTabs, isAutarkNodeType } from "../../registry/declaredNodes";
+import { classifyAutkSpecString } from "../../utils/autkSpecKind";
+import { isPassThroughNode } from "../../utils/dashboardLayout";
+import { executionInputRef, gathersInputs, tabsAlone } from "../../utils/flowOutputRef";
 import { getFlowNodeCanonicalType } from "../../utils/flowNodeCanonicalType";
+import { inputSlotOf } from "../../utils/inputSlots";
 import { nobodyHasWritten } from "../../utils/starterSpec";
+import { pickedSlotsOf } from "../../utils/widgets/widgetModel";
 
 /** What a node shows when Stop ended the run while it was executing. */
 export const STOPPED_MESSAGE = "Stopped before this node finished, so its result was not kept.";
@@ -202,11 +206,36 @@ export function reportsToRun(step: TrackedStep | undefined): boolean {
 }
 
 /**
+ * Whether a node of *willRun* that the server runs goes by the tabs of what
+ * *nodeId* hands on, straight from it or through the charts, pools and maps of
+ * *willRun* that hand it on: its behavior says so (registry/declaredNodes
+ * `goesByTabs`), or what is there picks a dataset widget, which the first tab does.
+ */
+function readByTabs(nodeId: string, willRun: ReadonlySet<string>, nodes: Node[], edges: Edge[]): boolean {
+  const read = directedEdgesOf(edges).filter(({ target }) => willRun.has(target));
+  // The set grows as it is walked, down to the nodes that make an output of their own.
+  const handOn = new Set([nodeId]);
+  for (const id of handOn) {
+    for (const { target, targetHandle } of read.filter(({ source }) => source === id)) {
+      const node = nodes.find((one) => one.id === target)!;
+      const type = getFlowNodeCanonicalType(node);
+      if (isPassThroughNode(node)) handOn.add(target);
+      // Not an Autark node whose document does more than load data: the tab runs it, on the input it holds.
+      else if (goesByTabs(type) && (!isAutarkNodeType(type) || classifyAutkSpecString(node.data?.code) === "data")) return true;
+      else if (pickedSlotsOf(node.data?.widgets).includes(inputSlotOf(targetHandle))) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The ancestor outputs a play of *target* reuses (one node, or the several of
  * an automatic run): those of the ancestors the in-browser walk would not run
  * again, as the canvas holds them. What a Data Pool or a view of several hands
  * on is the list of its inputs, as a play in the browser sends it
- * (utils/flowOutputRef `executionInputRef`).
+ * (utils/flowOutputRef `executionInputRef`), or its tabs once a node of the run
+ * goes by them (`readByTabs`): the run holds one output of each ancestor, so
+ * every node that reads that one then gets the tabs.
  */
 export function reuseFor(
   target: string | readonly string[],
@@ -220,7 +249,8 @@ export function reuseFor(
   for (const nodeId of ancestorIds) {
     if (willRun.has(nodeId)) continue;
     const held = outputs.find((o) => o.nodeId === nodeId)?.output as any;
-    const output = gathersInputs(held) ? executionInputRef(held) : held;
+    const output = !gathersInputs(held) ? held
+      : readByTabs(nodeId, willRun, nodes, edges) ? tabsAlone(held) : executionInputRef(held);
     if (output && typeof output === "object" && (output.path || output.data)) reuse[nodeId] = output;
   }
   return reuse;
