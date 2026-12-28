@@ -412,7 +412,8 @@ def test_peaks_join_at_the_edge_of_the_reach_in_every_column(run_node, tmp_path)
             _raster(path, {"hour 09": grid}).close()
             with rasterio.open(path, "r+") as raster:
                 raster.update_tags(reach_in_cells=3)
-            assert len(run_node("find-pulses", rasterio.open(path))["pulses"]) == places, (apart, column)
+            found = run_node("find-pulses", rasterio.open(path))["pulses"]
+            assert len(found) == places, (apart, column)
 
 
 def test_time_steps_are_compared_by_their_names(run_node, tmp_path):
