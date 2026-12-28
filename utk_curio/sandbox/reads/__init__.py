@@ -565,10 +565,43 @@ def read_result(folder) -> dict:
 
 def _result(folder, manifest) -> ReadResult:
     """The result *manifest* says, or its refusal raised."""
+    _raise_a_refusal(manifest)
+    return ReadResult(folder, manifest["json"], manifest["files"])
+
+
+def _raise_a_refusal(manifest) -> None:
+    """Raise the refusal *manifest*, a checked one, holds, if it holds one."""
     if not manifest["ok"]:
         refused = manifest["refused"]
         raise ReadRefused(refused["status"], refused["code"], refused["message"], refused.get("meta"))
-    return ReadResult(folder, manifest["json"], manifest["files"])
+
+
+def tool_result(raw, call) -> dict:
+    """What the call *call* of a package's tool answers, from *raw*, the JSON
+    its process wrote, once checked (``protocol.parse_tool_result``):
+    ``{"answer", "read"}``, or its refusal raised."""
+    from utk_curio.sandbox.isolation import protocol
+
+    manifest = protocol.parse_tool_result(raw, call)
+    _raise_a_refusal(manifest)
+    return {"answer": manifest["answer"], "read": manifest["read"]}
+
+
+def read_tool_result(folder, call) -> dict:
+    """:func:`tool_result` of the call *call* whose child left its result in
+    *folder*, of which no more is read than an answer holds. One that left
+    none, or a file that is no regular one, is refused ``tool-ended``."""
+    from utk_curio.sandbox.isolation.child import RESULT_FILENAME
+    from utk_curio.sandbox.util import output_files, tool_answers
+
+    try:
+        with output_files.open_regular_file(os.path.join(folder, RESULT_FILENAME)) as handle:
+            raw = handle.read(tool_answers.MAX_BYTES + 1)
+    except OSError as exc:
+        if exc.errno in CANNOT_OPEN_NOW:
+            raise not_opened_now("This tool's result", exc) from exc
+        raise ReadRefused(422, "tool-ended", "This tool ended without a result.") from exc
+    return tool_result(raw, call)
 
 
 # ---------------------------------------------------------------------------
@@ -704,20 +737,27 @@ STAGED_FILE = "staged-file"
 # In this process
 # ---------------------------------------------------------------------------
 
+def folder_here(what) -> str:
+    """A folder of its own for *what* this process makes, a read or a call of a
+    package's tool. Refused 503 ``runner-unavailable`` when it cannot be made,
+    as that of one made in a child is (:func:`_read_in_a_child`)."""
+    from utk_curio.sandbox.isolation import supervisor
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    try:
+        return supervisor.make_scratch_dir(str(_shared_data_dir()))
+    except OSError as exc:
+        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for {what}: {exc}") from exc
+
+
 def _read_here(kind, inputs, options) -> ReadResult:
     """:func:`read` with isolation off: the kind's function in this process,
     on the inputs as this process reads them. An input that cannot be read is
-    the read's refusal, as it is in a child (:func:`run_in_a_child`), and a
-    read whose folder cannot be made is refused 503 ``runner-unavailable``,
-    as one made in a child is (:func:`_read_in_a_child`)."""
+    the read's refusal, as it is in a child (:func:`run_in_a_child`)."""
     from utk_curio.sandbox.isolation import supervisor
-    from utk_curio.sandbox.util.parsers import _shared_data_dir
     from utk_curio.sandbox.util.rasters import close_datasets
 
-    try:
-        folder = supervisor.make_scratch_dir(str(_shared_data_dir()))
-    except OSError as exc:
-        raise ReadRefused(503, "runner-unavailable", f"Could not make a folder for this read: {exc}") from exc
+    folder = folder_here("this read")
     files = [item["path"] for item in inputs if "path" in item]
     done = False
     try:

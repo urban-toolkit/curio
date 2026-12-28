@@ -124,7 +124,7 @@ def sandbox_environment(worker: Mapping) -> dict:
     the endpoint the evaluations ask nor what only a backend may hold. Node
     code runs in the sandbox's process, with isolation off: every node of a
     visual run is code this repository holds, since no agent that answers in
-    one writes any (``skill_evals.LOOKS``)."""
+    one writes any (``skill_evals._looks``)."""
     held = {key: value for key, value in llm_endpoint.without_backend_only(worker).items() if key not in ENDPOINT}
     return {**held, "FLASK_USE_RELOADER": "0", "CURIO_ISOLATION": "off"}
 

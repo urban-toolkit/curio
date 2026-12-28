@@ -13,7 +13,10 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
   turn, so nothing below lists or hands them again. A name is a skill Curio
   ships or one the account holds of its own (:func:`account_skills`,
   ``repositories/user_skills.py``): one it imported, or its copy of one it
-  added from the shared catalog, read leniently and held as written.
+  added from the shared catalog, read leniently and held as written. A
+  manifest also names a package's skill, ``<packageId>/<name>``, which its
+  runs hold in every dataflow, from the package as it ships with Curio
+  (:func:`named_skills`).
 - **The packages' skills.** Every run on a dataflow also holds the skills of
   the packages the dataflow uses (``dataflow.packages``), each package's
   ``skills/`` (``packages.dataflow_skill_folders``), whatever its agent
@@ -104,7 +107,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -116,10 +119,10 @@ from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import plan_topology
 from utk_curio.backend.app.agents.domain import skills as skill_format
+from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.agents.infrastructure import agent_skills as agent_skill_store
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.repositories import user_skills
-from utk_curio.backend.app.collaboration import owner_uses
 from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
@@ -313,6 +316,55 @@ def usable_skills(user_key: str | None,
     return {**shipped, **account_skills(user_key)}
 
 
+@dataclass(frozen=True)
+class Named:
+    """An agent and the skills its manifest may name, each by its own name
+    (:func:`named_skills`)."""
+
+    #: The manifest, a package's skill it names under the skill's name alone.
+    manifest: object
+    #: The skills it may name, by name: those an agent of the account may
+    #: hold, and the packages' it names.
+    usable: Mapping[str, skill_format.Skill]
+    #: The package of each skill of a package it names, ``<packageId>@<major>``,
+    #: by the skill's name.
+    packages: Mapping[str, str] = field(default_factory=dict)
+
+
+def named_skills(manifest, usable: Mapping[str, skill_format.Skill],
+                 shipped: Mapping[str, skill_format.Skill]) -> Named:
+    """The agent *manifest* defines with the skills it may name: *usable*,
+    those an agent of the account may hold, and each skill of a package it
+    names, ``<packageId>/<name>``, in its ``skills``, its instruction's or a
+    capability's, read from the package as it ships with Curio
+    (``packages.shipped_skill_folder``), so its runs hold it in every
+    dataflow. A name Curio ships a skill by stays that skill's
+    (:func:`first_of_each_name`), and one no shipped package has a skill for
+    stays as written, the name of no skill."""
+    capabilities = getattr(manifest, "capabilities", None) or ()
+    lists = [getattr(manifest, "skills", None) or (), _instruction_skills(manifest), *(c.skills for c in capabilities)]
+    refs = {name: ref for names in lists for name in names if (ref := tool_names.of_package(name)) is not None}
+    if not refs:
+        return Named(manifest, usable)
+    own_names: dict[str, str] = {}
+    packages: dict[str, str] = {}
+    held = dict(usable)
+    for name, ref in refs.items():
+        folder = packages_services.shipped_skill_folder(*ref)
+        for dir_name, skill in first_of_each_name([folder], shipped) if folder is not None else ():
+            if skill.name not in packages:
+                own_names[name], packages[skill.name], held[skill.name] = skill.name, dir_name, skill
+
+    def by_own_name(names):
+        return None if names is None else tuple(dict.fromkeys(own_names.get(name, name) for name in names))
+
+    return Named(replace(
+        manifest, skills=by_own_name(manifest.skills),
+        capabilities=[replace(capability, skills=by_own_name(capability.skills)) for capability in capabilities],
+        prompts={key: replace(asset, skills=by_own_name(asset.skills)) for key, asset in manifest.prompts.items()},
+    ), held, packages)
+
+
 def agent_skills(manifest, shipped: Mapping[str, skill_format.Skill] | None = None, *,
                  choice: agent_skill_store.SkillChoice | None = None,
                  usable: Mapping[str, skill_format.Skill] | None = None) -> tuple[skill_format.Skill, ...]:
@@ -366,24 +418,24 @@ def placed_in(preamble: str | None, shipped: Mapping[str, skill_format.Skill]) -
 
 
 def package_skills(user_key: str | None, spec, shipped: Mapping[str, skill_format.Skill],
-                   held: Iterable[skill_format.Skill] = (), *, project_id: str | None = None,
-                   asker=None) -> tuple[tuple[str, skill_format.Skill], ...]:
+                   held: Iterable[skill_format.Skill] = (), *, named: Mapping[str, str] | None = None,
+                   project_id: str | None = None, asker=None) -> tuple[tuple[str, skill_format.Skill], ...]:
     """The skills of the packages the dataflow *spec* uses, as
     ``(<packageId>@<major>, skill)``: the packages in the lockfile's order,
     each one's skills by name (``packages.dataflow_skill_folders``), a name
     once, after a skill Curio ships (*shipped*) and a skill of the account
-    the agent holds (*held*) (:func:`first_of_each_name`).
+    the agent holds (*held*) (:func:`first_of_each_name`). A skill the agent's
+    manifest names from the same package (*named*, :attr:`Named.packages`) is
+    held already, as the package ships with Curio, so it is no other's here.
 
     A run for an editor the owner invited (*asker*, else the request's
-    account, ``askers.editor``) of the dataflow *project_id* holds only the
-    skills of the packages its owner added to it herself
-    (``collaboration.owner_uses``), as the editor's runs use only her packages
-    she added; the owner's runs hold every package's."""
-    hers = None
-    if user_key and project_id and agents_askers.editor(user_key, asker):
-        hers = owner_uses.recorded(user_key, project_id)
+    account) of the dataflow *project_id* holds only the skills of the
+    packages its owner added to it herself, and the owner's runs every
+    package's (``askers.holds_package``)."""
+    holds = agents_askers.holds_package(user_key, project_id, asker)
+    ids = {name: dir_name.partition("@")[0] for name, dir_name in (named or {}).items()}
     folders = [(dir_name, folder) for dir_name, folder in packages_services.dataflow_skill_folders(user_key, spec)
-               if hers is None or hers.package(dir_name)]
+               if holds(dir_name) and ids.get(folder.name) != dir_name.partition("@")[0]]
     return first_of_each_name(folders, shipped, held)
 
 
@@ -424,21 +476,22 @@ def first_of_each_name(folders: Iterable[tuple[str, Path]], shipped: Mapping[str
 
 def _pool(user_key: str | None, manifest, preamble: str | None,
           spec=None, *, project_id: str | None = None,
-          asker=None) -> tuple[dict, frozenset[str], tuple[skill_format.Skill, ...], dict[str, str]]:
-    """Every skill an agent of the account *user_key* may hold
-    (:func:`usable_skills`), the ones *preamble* holds, the skills a run may
-    hold that it does not (the agent's, after what the account changed of
-    them, then those of the packages the dataflow *spec*, *project_id*, uses,
-    :func:`package_skills`, for the run's *asker*), and the package each of
-    those comes from, ``<packageId>@<major>``, by the skill's name."""
+          asker=None) -> tuple[Named, frozenset[str], tuple[skill_format.Skill, ...], dict[str, str]]:
+    """The agent *manifest* defines with every skill it may name for the
+    account *user_key* (:func:`usable_skills`, :func:`named_skills`), the ones
+    *preamble* holds, the skills a run may hold that it does not (the
+    agent's, after what the account changed of them, then those of the
+    packages the dataflow *spec*, *project_id*, uses, :func:`package_skills`,
+    for the run's *asker*), and the package each package's skill comes from,
+    ``<packageId>@<major>``, by the skill's name."""
     shipped = shipped_skills()
-    usable = usable_skills(user_key, shipped)
+    named = named_skills(manifest, usable_skills(user_key, shipped), shipped)
     placed = placed_in(preamble, shipped)
-    agents = agent_skills(manifest, shipped, choice=account_choice(user_key, manifest), usable=usable)
+    agents = agent_skills(named.manifest, shipped, choice=account_choice(user_key, manifest), usable=named.usable)
     own = tuple(skill for skill in agents if skill.name not in placed)
-    packaged = package_skills(user_key, spec, shipped, own, project_id=project_id, asker=asker)
-    return usable, placed, (*own, *(skill for _, skill in packaged)), {
-        skill.name: dir_name for dir_name, skill in packaged
+    packaged = package_skills(user_key, spec, shipped, own, named=named.packages, project_id=project_id, asker=asker)
+    return named, placed, (*own, *(skill for _, skill in packaged)), {
+        **named.packages, **{skill.name: dir_name for dir_name, skill in packaged},
     }
 
 
@@ -659,7 +712,8 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     counts only as a message a person wrote (``sessions.a_persons_message``):
     the task the runtime records for a delegate names and asks for none. The
     pick asks a model, so it comes later (:func:`hold_picked`)."""
-    usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
+    agent, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
+    manifest, usable = agent.manifest, agent.usable
     category = getattr(manifest, "category", None)
     node_id = target.get("targetId") if isinstance(target, dict) and target.get("kind") == "node" else None
     node_type = agents_dataflow_block.node_type_of(spec, node_id) if node_id else None
@@ -696,7 +750,8 @@ def for_delegated(user_key: str, project_id: str, manifest, capability: str, inp
     which runs the agent's instruction, the instruction's. It lists none: it
     holds no tool. The words of *inputs* hand no skill: they are an agent's,
     and only a person's message asks for one (``skill_format.asked_in``)."""
-    usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
+    agent, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
+    manifest, usable = agent.manifest, agent.usable
     behaviors: set[str] = set()
     features: set[str] = set()
     templates: list[object] = []

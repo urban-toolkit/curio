@@ -107,6 +107,12 @@ def package_payload(manifest: PackageManifest, *, package_mtime_path: Path | Non
             "js": dict(manifest.js_deps),
         },
         "templates": templates,
+        # What the package defines for Curio's agents to call, as its details
+        # and the review before it is added show them.
+        "tools": [
+            {"id": tool.tool_id, "label": tool.label, "description": tool.description, "effect": tool.effect}
+            for tool in manifest.tools
+        ],
         "dirName": manifest.dir_name,
         "lineage": lineage_payload(manifest),
         "familyKey": family_key_for_manifest(manifest),

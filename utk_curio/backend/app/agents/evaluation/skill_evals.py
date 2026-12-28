@@ -50,7 +50,7 @@ A check there names a node of its test case's dataflow, and a ``view`` of a
 node of several alone, by its id.
 
 Only an agent that cannot write code that runs answers there: its manifest
-holds tools of :data:`LOOKS` alone and delegates to no agent.
+holds tools that look alone (:func:`_looks`) and delegates to no agent.
 
 ``agent_eval.py skills`` runs each trigger query and each test case three
 times (:data:`RUNS`):
@@ -95,7 +95,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utk_curio import shipped
-from utk_curio.backend.app.agents.application import networks
+from utk_curio.backend.app.agents.application import networks, run_tools, tools
+from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.domain import builtin, pictures, plan_topology
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.agents.evaluation import checks as case_checks
@@ -110,13 +111,9 @@ EVALS_FILE = "evals.json"
 #: the visual one, whose dataflows have run and are open in a tab.
 TEXT, VISUAL = "text", "visual"
 FILES = {TEXT: EVALS_FILE, VISUAL: "visual.json"}
-#: The tools an agent that answers in the visual set may hold: they read, look,
-#: select, try and mend, and none writes code that runs.
-LOOKS = frozenset({
-    "dataflow.read", "node.read", "node.runtime.read", "node.output.read", "node.output.picture", "node.check",
-    "view.picture", "view.select", "dashboard.read", "dashboard.write", "dashboard.try", "dataflow.try",
-    "network.check", "network.fix", "skill.read",
-})
+#: The kinds of change an agent that answers in the visual set may land: those
+#: of what a view or the dashboard shows. None writes code that runs.
+_SHOWN = frozenset({agents_changes.DASHBOARD, agents_changes.SELECTION, agents_changes.NETWORK})
 #: The fields a visual file holds at its top level, and on a test case.
 _VISUAL_FIELDS = frozenset({"skill_name", "agent", "dataflow", "target", "models", "evals"})
 _VISUAL_CASE_FIELDS = frozenset({"id", "prompt", "expected_output", "assertions", "agent", "dataflow", "target",
@@ -495,14 +492,23 @@ def _of_a_visual_case(raw: Mapping, context: Context | None, checks: tuple, wher
             "network": _network(raw.get("network"), nodes, where, problems)}
 
 
+def _looks(tool_id: str) -> bool:
+    """Whether an agent that answers in the visual set may hold the tool
+    *tool_id*, by its contract, Curio's or a shipped package's: it reads,
+    looks, selects, tries or mends, and writes no code that runs."""
+    contract = run_tools.shipped(tool_id)
+    return contract is not None and (
+        contract.effect == "read" or contract.change in _SHOWN or isinstance(contract, tools.PackageTool))
+
+
 def _writes(coord: str) -> str | None:
     """Why the agent *coord* may not answer in the visual set, by its manifest:
-    a tool that is none of :data:`LOOKS`, or an agent it delegates to. None
-    when it may."""
+    a tool that does more than look (:func:`_looks`), or an agent it delegates
+    to. None when it may."""
     manifest = builtin.get_builtin_manifest(coord)
     if manifest is None:
         return f"{coord} is no agent Curio ships"
-    others = [tool.id for tool in manifest.tools if tool.id not in LOOKS]
+    others = [tool.id for tool in manifest.tools if not _looks(tool.id)]
     if others:
         return f"{coord} holds {', '.join(others)}, and a visual test case is asked only of an agent that looks"
     if manifest.delegates_to:

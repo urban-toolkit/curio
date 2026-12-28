@@ -22,7 +22,6 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
-from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import dataflow_tries as agents_dataflow_tries
@@ -31,6 +30,8 @@ from utk_curio.backend.app.agents.application import networks as agents_networks
 from utk_curio.backend.app.agents.application import node_checks as agents_node_checks
 from utk_curio.backend.app.agents.application import output_pictures as agents_output_pictures
 from utk_curio.backend.app.agents.application import output_rows as agents_output_rows
+from utk_curio.backend.app.agents.application import package_calls as agents_package_calls
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import skill_pictures as agents_skill_pictures
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
@@ -137,7 +138,7 @@ def _mint_marks(user_key: str, project_id: str, loop_ctx: dict, tool_id: str) ->
       every write of it replaces: an editor's write of a loader files one
       (``loader_datasets.before_a_write``), and the owner's settles or files
       one (``loader_datasets.after_a_write``);
-    * for a tool whose work is a proposal, any but ``changes.CHANGE_TOOLS``,
+    * for a tool whose work is a proposal, any whose contract lands no change,
       the statuses of the proposals in the chat's transcript, where a later
       reply's proposal supersedes those before it (``store._store_proposal``).
       A change stores no proposal, so its marks never read the transcript.
@@ -152,7 +153,7 @@ def _mint_marks(user_key: str, project_id: str, loop_ctx: dict, tool_id: str) ->
             projects_storage.spec_revision(user_key, project_id),
             _file_mark(folder / projects_storage.SPEC_FILE),
             _file_mark(folder / projects_editor_requests.REQUESTS_FILE),
-            () if tool_id in agents_changes.CHANGE_TOOLS
+            () if (contract := agents_run_tools.of_run(loop_ctx).get(tool_id)) is not None and contract.lands
             else _proposal_statuses(user_key, project_id, loop_ctx.get("session_id")),
         )
     except Exception:  # noqa: BLE001 - a mark that could not be read rules no change out
@@ -513,27 +514,6 @@ class NotRun(str):
     that changed nothing (``turn_loop``, "What ends a turn")."""
 
 
-# The mutate tools _mint_proposal dispatches (dev/73). A streamed round holds
-# back a request block that names one and fails to parse, never showing it
-# (#245: the params of a write are a whole source file), and a turn that ends
-# on a request for one it could not make shows a card, never a silent drop
-# under the reply's confident prose.
-MUTATE_PROPOSAL_TOOLS = frozenset({
-    "dashboard.write",
-    "node.content.write",
-    "node.settings.write",
-    "node.create",
-    "dataset.install",
-    "discovery.acquire",
-    "package.install",  # dev/84
-    "package.draft.apply",  # dev/89
-    "dataflow.plan.write",
-    "scenario.duplicate",
-    "view.select",
-    "network.fix",
-})
-
-
 #: The tools that spend the per-run web budget. ``discovery.sources`` is absent
 #: on purpose: it reads manifests off disk, and charging it would burn a run's
 #: allowance on a free call.
@@ -602,6 +582,10 @@ def _own_tool_result(
     other tool, which the mint and read paths run."""
     tool_id = req.get("tool", "")
     params = req.get("params") or {}
+    contract = agents_run_tools.of_run(loop_ctx).get(tool_id)
+    if isinstance(contract, tools.PackageTool):
+        # A tool a node package defines, a read or a change.
+        return agents_package_calls.run(user_key, project_id, loop_ctx, contract, params, minted)
     if tool_id == agents_view_pictures.TOOL:
         # A picture of a chart or a map, asked of a tab of the asker's
         # before the call ran (view_pictures.ask), or the text a model
@@ -668,15 +652,16 @@ def _execute_tool_request(
     ``target`` and ``asker``, which they read) and for a plan's block
     (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
     its change's landing, after which a raise ends the turn (``_landed``,
-    ``_note_creates``, ``network_fixes._MADE``), name the run's mints rather
+    ``_note_creates``, ``map_changes._MADE``), name the run's mints rather
     than the call (``_mint_sequence_id``), or come with the card a refusal
-    shows once a turn (``network_fixes._CARD_SHOWN``).
+    shows once a turn (``map_changes._CARD_SHOWN``).
 
     Appends to ``tool_calls`` (the execution record's tool history) and
     ``minted`` (the change and proposal parts for the persisted turn). A
     granted call that failed also records the line the chat may show for it
     (:func:`_failure_fields`, #447)."""
     tool_id = req.get("tool", "")
+    contract = agents_run_tools.of_run(loop_ctx).get(tool_id)
     started = time.monotonic()
     granted = tool_id in loop_ctx["granted"]
     if not granted:
@@ -706,7 +691,10 @@ def _execute_tool_request(
                 loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
                     tool_id, req.get("params") or {}
                 )
-            contract = tools.REGISTRY.get(tool_id)
+            if contract is not None and contract.effect == "mutate":
+                # What the call can change, read before it runs: one that
+                # raises answers with its failure only when none of it moved.
+                marks = _mint_marks(user_key, project_id, loop_ctx, tool_id)
             if contract is None:
                 status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
             elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
@@ -720,13 +708,10 @@ def _execute_tool_request(
                 else:
                     _show_the_room_its_skills(project_id, loop_ctx)
             elif (own := _own_tool_result(user_key, project_id, loop_ctx, req, minted)) is not None:
-                # A picture, a try, a check or rows by a condition, each run
-                # by its own executor (:func:`_own_tool_result`).
+                # A package's tool, a picture, a try, a check or rows by a
+                # condition, each run by its own executor (:func:`_own_tool_result`).
                 status, text = own
             elif contract.effect == "mutate":
-                # What its mint can change, read before it runs: one that
-                # raises answers with its failure only when none of it moved.
-                marks = _mint_marks(user_key, project_id, loop_ctx, tool_id)
                 status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
                 if part is not None:
                     minted.append(part)
@@ -765,7 +750,7 @@ def _execute_tool_request(
     }
     if granted:
         # An ungranted request stays the model's alone (dev/41).
-        record.update(_failure_fields(status, text))
+        record.update(_failure_fields(status, text, contract))
         record.update(_failure_record(status, text, req.get("params")))
     tool_calls.append(record)
     if granted and tool_id in agents_skill_runs.VIEW_TOOLS:
@@ -949,24 +934,28 @@ def _failure_record(status: str, text: object, params: object) -> dict:
     return fields
 
 
-def _failure_fields(status: str, text: object) -> dict:
+def _failure_fields(status: str, text: object, contract: tools.ToolContract | None = None) -> dict:
     """The fields a granted call that did not succeed adds to its record and
-    its ``tool_result`` event (#447): ``reason``, and ``egress`` when the
-    egress policy refused it. The chat keeps an egress refusal's line under the
-    reply, and any other one only when no later call of the same tool in the
-    turn succeeded. Empty for a call that succeeded."""
+    its ``tool_result`` event (#447): ``reason``, ``egress`` when the egress
+    policy refused it, and ``label``, what a package's tool is called
+    (*contract*), by which the chat names its call. The chat keeps an egress
+    refusal's line under the reply, and any other one only when no later call
+    of the same tool in the turn succeeded. Empty for a call that succeeded."""
     reason = _failure_reason(status, text)
     if reason is None:
         return {}
     fields: dict = {"reason": reason}
     if str(text).startswith(agent_text.message("tools.egress-refused")):
         fields["egress"] = True
+    if isinstance(contract, tools.PackageTool):
+        fields["label"] = contract.label
     return fields
 
 
-def _native_request(call: ToolCall) -> tuple[dict | None, list[str]]:
+def _native_request(call: ToolCall, held: tools.Contracts | None = None) -> tuple[dict | None, list[str]]:
     """*call* as the request part its fenced block would parse to, or why it
-    is not one."""
+    is not one. *held* is the run's map of contracts (``run_tools.of_run``),
+    Curio's own without it."""
     if call.error:
         return None, [call.error]
     if call.name == tools.DELEGATE_TOOL:
@@ -980,7 +969,7 @@ def _native_request(call: ToolCall) -> tuple[dict | None, list[str]]:
     # The values its schema gives as JSON text, read back first, so the
     # parser sees the params a fenced block would hold.
     return content.parse_tool_request_verbose(
-        {"tool": tool_id, "params": tools.native_arguments(tool_id, call.arguments)}
+        {"tool": tool_id, "params": tools.native_arguments(tool_id, call.arguments, held)}
     )
 
 
@@ -1013,8 +1002,10 @@ def _unreadable_call_reply(text: str, call: ToolCall) -> str:
                                         "params": call.arguments or {}})
 
 
-def _is_mutate_call(call: ToolCall) -> bool:
-    return tools.tool_id_of(call.name) in MUTATE_PROPOSAL_TOOLS
+def _is_mutate_call(call: ToolCall, loop_ctx: dict) -> bool:
+    """Whether the native *call* is of a tool of the run's that changes the
+    dataflow or proposes an install (``run_tools.mutating``)."""
+    return tools.tool_id_of(call.name) in agents_run_tools.mutating(loop_ctx)
 
 
 class _RunConversation:
@@ -1161,7 +1152,8 @@ class _RunConversation:
         change, a proposal or a delegation is never left out (:meth:`shrink`):
         it says what landed or what was done, and made again it would make a
         second copy."""
-        whole = req.get("type") == "delegateRequest" or req.get("tool") in MUTATE_PROPOSAL_TOOLS
+        whole = (req.get("type") == "delegateRequest"
+                 or req.get("tool") in agents_run_tools.mutating(self._loop_ctx))
         skills = self._loop_ctx.get("skills")
         self._results.append({"round": self.rounds, "call": _call_named(req), "key": _request_key(req), "whole": whole,
                               "fenced": len(self._fenced) - 1, "native": native, "leftOut": False,

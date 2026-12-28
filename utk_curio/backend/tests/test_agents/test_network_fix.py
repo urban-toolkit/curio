@@ -1027,7 +1027,7 @@ def test_an_undo_of_fixes_whose_node_is_gone_says_so(app, client, flow):
     refused = _undo(client, flow, card, fix=5)
 
     assert (refused.status_code, refused.get_json()["error"]) == (
-        409, "the node of these fixes is not on the canvas any more; nothing was undone.")
+        409, "the node of these changes is not on the canvas any more; nothing was undone.")
     assert _changes(flow) == kept
 
 
@@ -1057,14 +1057,14 @@ def test_the_chats_card_the_history_and_the_next_turn_say_which_fix_was_undone(c
 def test_of_two_undos_of_one_card_at_the_same_moment_each_says_what_it_undid(app, client, flow, script, monkeypatch):  # noqa: F811
     """alice undoes one fix and bob the other. His edits leave the list after
     hers, and he goes on to tell the change and its card so while she does."""
-    from utk_curio.backend.app.agents.application.proposals import network_fixes
+    from utk_curio.backend.app.agents.application.proposals import map_changes
     from utk_curio.backend.app.collaboration import dataflow_docs
 
     _saved_for_everyone(flow)
     body = _turn(client, flow, script, flow.att, ("network.fix", {"nodeId": "map", "fixes": [SNAP, FIXES[4]]}), "Done.", who="bob")
     [card] = [part for part in body["content"] if part["type"] == "change"]
     take_out, write, taken, telling, answers = (
-        network_fixes._taken_out, dataflow_docs.write, threading.Event(), threading.Event(), {})
+        map_changes._taken_out, dataflow_docs.write, threading.Event(), threading.Event(), {})
     his = threading.Thread(target=lambda: answers.update(his=_undo(app.test_client(), flow, card, "bob", fix=1)), daemon=True)
 
     def taken_out(*args):
@@ -1084,7 +1084,7 @@ def test_of_two_undos_of_one_card_at_the_same_moment_each_says_what_it_undid(app
             his.join(1)
         return write(*args, **kwargs)
 
-    monkeypatch.setattr(network_fixes, "_taken_out", taken_out)
+    monkeypatch.setattr(map_changes, "_taken_out", taken_out)
     monkeypatch.setattr(dataflow_docs, "write", written)
     hers = _undo(client, flow, card, fix=2)
     his.join(10)
@@ -1116,9 +1116,9 @@ def test_an_undo_names_a_fix_by_its_number_and_each_goes_once(app, client, flow)
 
     for fix in (None, "5", True, 5.5, [5]):
         _not_undone(client, flow, card, "fix is the number of one of the change's fixes", status=400, fix=fix)
-    _not_undone(client, flow, card, "fix 3 not found", status=404, fix=3)
+    _not_undone(client, flow, card, "change 3 not found", status=404, fix=3)
     assert _undo(client, flow, card, fix=5).status_code == 200
-    _not_undone(client, flow, card, "this fix was undone already", fix=5)
+    _not_undone(client, flow, card, "this change was undone already", fix=5)
     assert _undo(client, flow, card).get_json()["status"] == "undone"
     _not_undone(client, flow, card, "this change was undone already")
 

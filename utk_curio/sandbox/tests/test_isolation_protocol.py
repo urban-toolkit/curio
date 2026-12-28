@@ -581,19 +581,22 @@ class NprocScalesWithParallelismTest(unittest.TestCase):
     def test_more_slots_means_more_processes(self):
         """A JavaScript node's Node runs as the same account, and so does
         each read's child, those that make a large raster ready for map tiles
-        in places of their own among them, so the budget also holds the
-        allowance of each Node slot, each read slot and each of those places
-        (here the defaults')."""
-        from utk_curio.common.exec_pool import js_parallelism, map_tile_builds, read_parallelism
+        in places of their own among them, and each call of a package's tool,
+        in places of their own too, so the budget also holds the allowance of
+        each Node slot, each read slot and each of those places (here the
+        defaults')."""
+        from utk_curio.common.exec_pool import js_parallelism, map_tile_builds, read_parallelism, tool_places
         from utk_curio.sandbox.isolation import supervisor
 
         per_child = supervisor.DEFAULT_LIMITS["nproc"]
         node_slots = js_parallelism({})
         read_slots = read_parallelism({})
-        builds = sum(map_tile_builds(read_slots))
+        builds, tools = sum(map_tile_builds(read_slots)), sum(tool_places(read_slots))
         self.assertGreaterEqual(builds, 2)
-        self.assertEqual(self._config("2").limits["nproc"], per_child * (2 + node_slots + read_slots + builds))
-        self.assertEqual(self._config("8").limits["nproc"], per_child * (8 + node_slots + read_slots + builds))
+        self.assertGreaterEqual(tools, 3)
+        others = node_slots + read_slots + builds + tools
+        self.assertEqual(self._config("2").limits["nproc"], per_child * (2 + others))
+        self.assertEqual(self._config("8").limits["nproc"], per_child * (8 + others))
 
     def test_an_operator_can_still_pin_it(self):
         from utk_curio.sandbox.isolation.runner import IsolationConfig

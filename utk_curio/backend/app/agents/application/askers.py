@@ -9,9 +9,10 @@ things follow the asker:
 * who a change made for the request is by (:func:`account`), so Provenance
   names the person who asked;
 * who wrote a chat message (:func:`writer`);
-* the skills of the dataflow's packages a run holds (:func:`editor`): an
-  editor's run holds those of the packages the owner added to the dataflow
-  (``skill_runs.package_skills``).
+* the skills and the tools of the dataflow's packages a run holds
+  (:func:`holds_package`): an editor's run holds those of the packages the
+  owner added to the dataflow (``skill_runs.package_skills``,
+  ``run_tools.for_chat``).
 
 A request's asker is its signed-in account (:func:`person`). A job's thread
 holds no request, so a job takes its asker when it starts and hands it on, as
@@ -24,6 +25,7 @@ it would have read while the request lasted.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -102,6 +104,20 @@ def editor(user_key: str, user=None) -> bool:
     *user_key* is. False when no one is known."""
     asker = user if user is not None else person()
     return asker is not None and getattr(asker, "id", None) is not None and _storage_key(asker) != user_key
+
+
+def holds_package(user_key: str | None, project_id: str | None, user=None) -> Callable[[str], bool]:
+    """Which packages of the dataflow *project_id*, which *user_key* stores,
+    a run holds the skills and the tools of, by their
+    ``<packageId>@<major>``: every one for the owner's run, and for an
+    editor's (:func:`editor`) those its owner added to it herself
+    (``collaboration.owner_uses``), as the editor's runs use only her packages
+    she added."""
+    if not user_key or not project_id or not editor(user_key, user):
+        return lambda dir_name: True
+    from utk_curio.backend.app.collaboration import owner_uses
+
+    return owner_uses.recorded(user_key, project_id).package
 
 
 def editors_store(user_key: str, user=None) -> str | None:

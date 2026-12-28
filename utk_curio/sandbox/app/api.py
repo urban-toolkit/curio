@@ -9,7 +9,7 @@ from utk_curio.sandbox.app.auth import require_sandbox_token
 from utk_curio.sandbox.isolation import lifecycle
 import os
 
-from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, chdir_locked
+from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, execute_tool, chdir_locked
 from utk_curio.sandbox.util import package_modules as package_modules_util
 from utk_curio.sandbox.util.catalog_helpers import dataset_refs
 from utk_curio.sandbox.util.collections import shape_collections, tile_refs
@@ -1525,8 +1525,9 @@ def output_match():
 def map_network():
     """What the lines a map draws from a node's stored input answer, as JSON
     (``reads/networks.py``): where they do not join, for ``network.check``, the
-    edits that mend them, for ``network.fix``, or the key values of those a
-    selection names, for ``view.select``. The body names the input as
+    edits that mend them, for ``network.fix``, those a package's tool gave, as
+    the Map Editor's code takes them, or the key values of those a selection
+    names, for ``view.select``. The body names the input as
     ``/exec``'s does (``file_path``, ``dataType``, ``input_slots`` and
     ``saved_paths``, a saved file read as the kind its first bytes say), and
     its ``network`` holds the Map Editor's settings, the layers of the map's
@@ -1549,10 +1550,7 @@ def map_network():
     named = file_path if isinstance(file_path, str) else ', '.join(
         str(ref['path']) for ref in file_path if isinstance(ref, dict) and ref.get('path')
     )
-    saved_paths = {
-        name: {**saved, 'dataType': saved_output_kind(saved['path'])} if saved.get('path') else saved
-        for name, saved in shape_saved_paths(body.get('saved_paths')).items()
-    }
+    saved_paths = _saved_as_their_files_say(body.get('saved_paths'))
     try:
         result = _read(
             "map.network",
@@ -1871,6 +1869,68 @@ def exec_js():
         )
 
     return _reply_when_run('/execJs', node_type, run, key=stop_key)
+
+
+@app.route('/tool', methods=['POST'])
+@require_sandbox_token
+def call_a_tool():
+    """A call of a tool a node package defines for Curio's agents
+    (``util/tool_calls.py``). The body's ``tool`` says which function of which
+    module it calls, with what, and what it takes of the node's input the body
+    names as ``/exec``'s does (``file_path``, ``dataType``, ``input_slots``,
+    ``session_id`` and ``saved_paths``, a saved file read as the kind its
+    first bytes say). ``package_modules``, ``user_key``, ``library_keys`` and
+    ``visitor`` are ``/exec``'s too: the package's code runs as a node's code
+    of that account does. ``files_of`` names the other accounts whose files it
+    opens, those whose runs derived files that the rows it reads name.
+
+    The reply is ``/exec``'s, kept busy while the call waits for its place,
+    then ``{"answer", "read"}``, or ``{"refused": {"status", "code",
+    "message", "meta"}}``."""
+    from utk_curio.sandbox import reads
+
+    body = request.get_json(silent=True)
+    call = body.get('tool') if isinstance(body, dict) else None
+    if not isinstance(call, dict) or not body.get('file_path') or not all(
+            isinstance(call.get(name), str) for name in ('module', 'function', 'takes')):
+        abort(400, "file_path and tool are required")
+    data_type, user_key = str(body.get('dataType') or ''), body.get('user_key') or None
+    library_keys, files_of = body.get('library_keys') or [], body.get('files_of') or []
+    visitor, launch_dir = _hosted_guests_run(user_key), os.environ.get('CURIO_LAUNCH_CWD', os.getcwd())
+    file_path = _node_input(body['file_path'], data_type)
+    staged = {
+        "input_slots": parse_slots(body.get('input_slots')), "session_id": body.get('session_id') or None,
+        "saved_paths": _saved_as_their_files_say(body.get('saved_paths')),
+        "package_modules": package_modules_util.shape(body.get('package_modules')),
+    }
+
+    def run():
+        try:
+            isolation = _read_isolation()
+            if isolation is None:
+                return execute_tool(
+                    call, file_path, data_type, launch_dir,
+                    accounts=own_files.accounts_of(user_key, [*library_keys, *files_of]), **staged)
+            from utk_curio.sandbox.isolation import runner
+
+            return runner.execute_tool(
+                call, file_path, data_type, launch_dir, config=isolation, user_key=user_key,
+                library_keys=library_keys, files_of=files_of, visitor=visitor, **staged)
+        except reads.ReadRefused as refused:
+            print(f"[sandbox /tool] refused  {refused.code}", file=sys.__stderr__, flush=True)
+            return {'refused': {
+                'status': refused.status, 'code': refused.code, 'message': str(refused), 'meta': refused.meta}}
+
+    return _reply_when_run('/tool', f"{call['module']}:{call['function']}", run)
+
+
+def _saved_as_their_files_say(saved_paths):
+    """The body's *saved_paths*, each saved file read as the kind its first
+    bytes say (``parsers.saved_output_kind``), whatever the body names."""
+    return {
+        name: {**saved, 'dataType': saved_output_kind(saved['path'])} if saved.get('path') else saved
+        for name, saved in shape_saved_paths(saved_paths).items()
+    }
 
 
 @app.route('/stop', methods=['POST'])

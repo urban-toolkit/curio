@@ -25,6 +25,7 @@ from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import catalog as agents_catalog
 from utk_curio.backend.app.agents.application import dataflow_block as agents_dataflow_block
 from utk_curio.backend.app.agents.application import lifecycle as agents_lifecycle
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application.turns import canvas_context as agents_canvas_context
@@ -80,8 +81,9 @@ def _prepare_run(
         user_key, project_id, manifest, spec, record.get("target"), preamble, prior, message=message,
     )
     # Grant-less runs keep the T2 tail byte-identical; granted runs get the
-    # toolRequest paragraph (memos dev/39/41).
-    resolved = tools.resolve_grants(requested_tools)
+    # toolRequest paragraph (memos dev/39/41). The run's map of contracts holds
+    # the tools of the dataflow's packages beside Curio's (run_tools).
+    held, resolved = agents_run_tools.for_chat(user_key, project_id, manifest, spec)
     dropped = sorted({req.id for req in requested_tools} - set(resolved))
     if dropped:
         renamed = any(t.startswith("datalake.") for t in dropped)
@@ -106,12 +108,12 @@ def _prepare_run(
         entries = delegation.offered_capability_entries(
             user_key, set(project_agents.project_agents(spec)), manifest,
         )
-    native_tools = _native_tools_for(config, user_key, granted, entries, run_skills.names)
+    native_tools = _native_tools_for(config, user_key, granted, entries, run_skills.names, held)
 
     def compose(*, native: bool) -> dict:
         """The run's system turn for one protocol, its skills as they are now."""
         return _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
-                               native=native, run_skills=run_skills)
+                               native=native, run_skills=run_skills, held=held)
 
     fenced_system = compose(native=False)
     system = compose(native=True) if native_tools else fenced_system
@@ -142,6 +144,8 @@ def _prepare_run(
         pins["skills"] = run_skills.pins()
     loop_ctx = {
         "granted": granted,
+        # The run's map of tool contracts, by which its calls are read and run.
+        agents_run_tools.CONTRACTS: held,
         "target": record.get("target"),
         "attachment_id": attachment_id,
         "session_id": session_id,
@@ -193,7 +197,7 @@ def _runnable(user_key: str, project_id: str, attachment_id: str) -> tuple:
     spec, record, coord = _resolve_run_target(user_key, project_id, attachment_id)
     manifest = agents_catalog._resolve_definition(user_key, coord)
     requested_tools = manifest.tools if manifest is not None else []
-    missing = tools.missing_required(requested_tools)
+    missing = tools.missing_required(requested_tools, agents_run_tools.held_by_agent(manifest))
     if missing:
         raise AgentServiceError(
             f"required tool{'' if len(missing) == 1 else 's'} not available for this agent: "
@@ -288,9 +292,10 @@ def _roster_blocks(user_key: str, project_id: str, manifest, granted: list) -> l
 
 
 def _system_content(preamble, instruction, configuration, granted: list, runtime_blocks: list, entries: list,
-                    *, native: bool, run_skills=None) -> dict:
-    """The system message for one protocol — the two differ only in how a tool or a delegate is asked for.
-    The run's skills (``skill_runs``) take the slots after the preamble: the catalog, then the skills it holds."""
+                    *, native: bool, run_skills=None, held: tools.Contracts | None = None) -> dict:
+    """The system message for one protocol: the two differ only in how a tool or a delegate is asked for.
+    The run's skills (``skill_runs``) take the slots after the preamble: the catalog, then the skills it holds.
+    *held* is the run's map of contracts, by which its tools are told."""
     blocks = list(runtime_blocks)
     if entries:
         blocks.append(content.delegation_instruction(entries, native_tools=native))
@@ -301,7 +306,7 @@ def _system_content(preamble, instruction, configuration, granted: list, runtime
         instruction=instruction,
         configuration=configuration,
         tool_protocol=content.tail_instruction(
-            tools.grant_descriptions(granted), native_tools=native
+            tools.grant_descriptions(granted, held), native_tools=native
         ),
         runtime=blocks,
     ))
@@ -353,11 +358,13 @@ def _run_pins(coord: str, manifest, record: dict, config: ProviderConfig, grante
 
 def _native_tools_for(
     config: ProviderConfig, user_key: str, granted: list, entries: list, skills: list | None = None,
+    held: tools.Contracts | None = None,
 ) -> list | None:
     """The run's tools and delegates as native tools, when its LLM
     configuration calls tools natively (``chat_capabilities``); None puts the
     run on the fenced protocol. A run with nothing to call asks nothing.
-    ``skill.read`` takes the names of *skills*, the skills the run lists."""
+    ``skill.read`` takes the names of *skills*, the skills the run lists, and
+    *held* is the run's map of contracts."""
     if not granted and not entries:
         return None
     try:
@@ -368,7 +375,7 @@ def _native_tools_for(
         return None
     if protocol != "native":
         return None
-    return tools.native_tools(granted, [capability for capability, _ in entries], skills=skills)
+    return tools.native_tools(granted, [capability for capability, _ in entries], skills=skills, held=held)
 
 
 def _persist_exchange(

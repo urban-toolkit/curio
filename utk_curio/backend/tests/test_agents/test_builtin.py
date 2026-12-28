@@ -213,9 +213,9 @@ class TestRoster:
 
     def test_every_card_meets_the_rule(self):
         from utk_curio.backend.app.agents.domain import content
-        from utk_curio.backend.app.agents.application import tool_rounds as services
+        from utk_curio.backend.app.agents.application import run_tools
 
-        mutate = set(services.MUTATE_PROPOSAL_TOOLS)
+        mutate = run_tools.mutating({})
         structured = set(content.STRUCTURED_CAPABILITIES)
         manifests = builtin.list_builtin_manifests()
         for m in manifests:
@@ -234,9 +234,9 @@ class TestRoster:
     def test_no_internal_agent_meets_the_rule(self):
         # Otherwise it would be a card.
         from utk_curio.backend.app.agents.domain import content
-        from utk_curio.backend.app.agents.application import tool_rounds as services
+        from utk_curio.backend.app.agents.application import run_tools
 
-        mutate = set(services.MUTATE_PROPOSAL_TOOLS)
+        mutate = run_tools.mutating({})
         structured = set(content.STRUCTURED_CAPABILITIES)
         for m in builtin.list_builtin_manifests():
             if m.catalog.listed:

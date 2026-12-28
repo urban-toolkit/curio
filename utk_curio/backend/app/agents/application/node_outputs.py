@@ -208,6 +208,12 @@ class ForEveryone:
     private: Optional[Held] = None
 
 
+def files_of(found: Optional[ForEveryone]) -> list:
+    """The stored outputs *found* reads for everyone, by name, in their
+    inputs' order: a run of what gave them gives others."""
+    return [read.file_name for read in found.held.reads] if found is not None and found.held is not None else []
+
+
 def for_everyone(who: dict, output_for, names_of) -> ForEveryone:
     """What an ask of *who* (:func:`who_asks`) reads for everyone in the
     dataflow: what their canvas shows, but for a result a saved key of theirs

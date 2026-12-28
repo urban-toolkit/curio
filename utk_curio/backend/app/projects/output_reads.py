@@ -353,21 +353,51 @@ def map_network(given: dict, slots: list, reads, network: dict, *, account: Opti
     them. Raises :class:`MatchRefused` with the sandbox's code when it
     refuses."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
+
+    owners = dict.fromkeys(key for read in reads for key in (read.made_by, *read.owners) if key)
+    return _answered(sandbox_request(
+        "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": read_alone()},
+        json={**_stored_input(given, slots, reads), "network": network}, account=account, owners=list(owners),
+    ))
+
+
+def _stored_input(given: dict, slots: list, reads) -> dict:
+    """What a body names a node's input by, as ``/exec``'s does: *given*, over
+    the circles *slots*, and how each stored output *reads* reads is found:
+    in its saved file, else under the kept session of the run that made it."""
     from utk_curio.backend.app.execution.node_exec import parse_input_ref
 
     ref = parse_input_ref(given)
-    body = {
-        "file_path": ref["path"], "dataType": ref["dataType"], "input_slots": list(slots), "network": network,
+    return {
+        "file_path": ref["path"], "dataType": ref["dataType"], "input_slots": list(slots),
         "saved_paths": {
             read.file_name: {"path": read.saved_path} if read.saved_path else {"session": read.session}
             for read in reads if read.saved_path or read.last
         },
     }
-    owners = dict.fromkeys(key for read in reads for key in (read.made_by, *read.owners) if key)
-    return _answered(sandbox_request(
-        "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": read_alone()},
-        json=body, account=account, owners=list(owners),
-    ))
+
+
+def call_tool(given: dict, slots: list, reads, call: dict, *, package_modules, runs_as: dict) -> dict:
+    """What the sandbox's ``/tool`` answers *call*, one of a package's tool
+    (``sandbox/util/tool_calls.py``), on *given*, what reaches a node or what
+    it gave, over its circles *slots*, *reads* as :func:`map_network` takes
+    them: ``{"answer", "read"}``. The package's code, *package_modules*, runs
+    for whom *runs_as* says (``node_exec.runs_as``), and waits for its place as
+    a node run does. Raises :class:`MatchRefused` with the sandbox's code when
+    it refuses, and for a call it failed itself."""
+    from utk_curio.backend.app.execution.node_exec import SANDBOX_EXEC_TIMEOUT
+
+    # Its status goes out before the call runs: a refusal says its own.
+    body = _answered(sandbox_request("post", "/tool", label="/tool", timeout=SANDBOX_EXEC_TIMEOUT, json={
+        **_stored_input(given, slots, reads), "session_id": read_alone(), "tool": call,
+        "package_modules": package_modules, **runs_as,
+    }))
+    refused = body.get("refused")
+    if isinstance(refused, dict):
+        raise MatchRefused(refused["status"], refused.get("code"), str(refused.get("message") or ""), refused.get("meta"))
+    if "answer" not in body:
+        raise MatchRefused(500, body.get("error"), str(body.get("message") or ""))
+    return body
 
 
 def output_rows(read: OutputRead, match: dict, max_bytes: int, *, account: Optional[str]) -> dict:

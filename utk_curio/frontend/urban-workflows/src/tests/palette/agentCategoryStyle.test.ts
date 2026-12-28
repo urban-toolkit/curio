@@ -48,6 +48,7 @@ const AGENT_CATEGORY_SURFACES = [
   "components/agents/attach/AgentAvatarBadge.module.css",
   "components/agents/attach/AgentChatPanel.module.css",
   "components/agents/content/AgentDelegationEntry.module.css",
+  "components/agents/content/AgentPackageToolCard.module.css",
   "pages/agents/AgentCatalogBrowseCard.module.css",
 ];
 

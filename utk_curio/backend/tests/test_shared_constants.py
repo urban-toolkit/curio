@@ -26,7 +26,7 @@ CONTRACTS = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows" / "src" / "
 #: Each shared file, by its name without ``.json``.
 FILES = (
     "renderCauses", "solveStopReasons", "agentCategories", "noteColors", "autkGrammar", "visDefaults", "nodeSettings",
-    "dashboardRuns", "agentInstalls", "agentChanges", "catalogCode", "interactionEdges", "agentPictures",
+    "dashboardRuns", "agentInstalls", "catalogCode", "interactionEdges", "agentPictures",
 )
 
 
@@ -246,19 +246,23 @@ def test_the_installs_a_dataflows_owner_reviews_are_the_files():
         assert tools.REGISTRY[tool].effect == "mutate", tool
 
 
-def test_the_tools_whose_work_lands_as_a_change_are_the_files():
-    """The tools whose work lands at once as the agent's change, each a mutate
-    tool with a kind of Undo, none an install: a review of one saved before
-    agents changed the dataflow directly is refused at its Apply."""
+def test_each_tool_that_changes_something_lands_it_or_installs():
+    """A tool of the registry that changes something lands its work at once as
+    the agent's change, of the kind its contract names, which has an Undo, or
+    it is one of the file's installs, whose review a person applies. The page
+    takes any tool but an install for one that lands (``landsAsAChange``)."""
     from utk_curio.backend.app.agents.application import editors, tools
     from utk_curio.backend.app.agents.application.proposals import changes
 
-    named = _file("agentChanges")["tools"]
-    assert changes.CHANGE_TOOLS == frozenset(named) == frozenset(changes.KIND_OF_TOOL)
-    assert len(named) == len(set(named)) > 0
-    assert not changes.CHANGE_TOOLS & editors.ACCOUNT_INSTALL_TOOLS
-    for tool in named:
-        assert tools.REGISTRY[tool].effect == "mutate", tool
+    installs = frozenset(_file("agentInstalls")["tools"])
+    mutate = {tool_id for tool_id, contract in tools.REGISTRY.items() if contract.effect == "mutate"}
+    assert changes.CHANGE_TOOLS == frozenset(changes.KIND_OF_TOOL) and changes.CHANGE_TOOLS
+    assert not changes.CHANGE_TOOLS & installs
+    assert changes.CHANGE_TOOLS | installs == mutate
+    assert set(changes.KIND_OF_TOOL.values()) == {
+        changes.CONTENT, changes.SETTINGS, changes.NODE, changes.PLAN, changes.SCENARIO, changes.DASHBOARD,
+        changes.SELECTION, changes.NETWORK}
+    assert editors.ACCOUNT_INSTALL_TOOLS == installs
 
 
 def test_a_pictures_bounds_and_why_a_tab_draws_none_are_the_files():

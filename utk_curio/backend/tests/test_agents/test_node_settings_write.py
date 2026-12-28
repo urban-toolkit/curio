@@ -694,15 +694,16 @@ class TestAWrongChangeIsRefusedToTheModel:
         ) in refused, refused
 
 
+@pytest.mark.parametrize("as_it_writes", [False, True], ids=["while-it-waits", "as-it-writes"])
 class TestAChangeToANodeRemovedMeanwhile:
-    """The change waits for anyone in its node after its mint read the
-    dataflow (``changes.wait_for_people``), and the person removes the node
-    meanwhile: nothing lands, the agent is told the node was removed, not
-    that it changed, no point of the history is the change's, and the chat
-    keeps no change an Undo could take back, and lets go of none it kept
-    before."""
+    """The person removes the node after the change's mint read the dataflow,
+    while the change waits for anyone in its node
+    (``changes.wait_for_people``) or right before its own write: nothing
+    lands, the agent is told the node was removed, not that it changed, no
+    point of the history is the change's, and the chat keeps no change an
+    Undo could take back, and lets go of none it kept before."""
 
-    def _removed_meanwhile(self, client, user, token, monkeypatch, *, off_the_doc: bool = False,
+    def _removed_meanwhile(self, client, user, token, monkeypatch, *, as_it_writes: bool, off_the_doc: bool = False,
                            before_the_run=None):
         """The project, its attachment, the run's reply, what the model was
         told of its request, and each time the person removed the node.
@@ -712,6 +713,7 @@ class TestAChangeToANodeRemovedMeanwhile:
         *before_the_run*, given the project and the attachment, runs before
         the run is asked."""
         from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+        from utk_curio.backend.app.collaboration import dataflow_docs
         from utk_curio.backend.tests.test_agents.test_agent_changes import _person_writes
 
         project = _project(client, user, token, _nodes())
@@ -719,7 +721,7 @@ class TestAChangeToANodeRemovedMeanwhile:
         att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "pool"})
         if before_the_run is not None:
             before_the_run(project, att)
-        wait = agents_changes.wait_for_people
+        wait, write = agents_changes.wait_for_people, dataflow_docs.write
         removed: list = []
 
         def removes(flow):
@@ -735,7 +737,16 @@ class TestAChangeToANodeRemovedMeanwhile:
                 _person_writes(user, project, removes)
             return wait(*args, **kwargs)
 
-        monkeypatch.setattr(agents_changes, "wait_for_people", waits)
+        def writes(user_key, project_id, spec, actor, **kwargs):
+            if actor.what == "apply" and not removed:
+                removed.append(True)
+                _person_writes(user, project, removes)
+            return write(user_key, project_id, spec, actor, **kwargs)
+
+        if as_it_writes:
+            monkeypatch.setattr(dataflow_docs, "write", writes)
+        else:
+            monkeypatch.setattr(agents_changes, "wait_for_people", waits)
         calls = _script(monkeypatch, [_request(dataPool={"betweenCharts": "MERGE_AND"}), "Changed it."])
         body = _run(client, token, project, att, "change it")
         return project, att, body, _tool_results(calls[-1], TOOL), removed
@@ -755,34 +766,36 @@ class TestAChangeToANodeRemovedMeanwhile:
         assert not [p for t in turns for p in t.get("content") or [] if p.get("changeId")], turns[-1]
 
     def test_it_is_refused_and_the_agent_is_told_the_node_was_removed(
-        self, client, user_and_token, tmp_curio, monkeypatch,
+        self, client, user_and_token, tmp_curio, monkeypatch, as_it_writes,
     ):
         user, token = user_and_token
-        project, att, body, said, removed = self._removed_meanwhile(client, user, token, monkeypatch)
-        assert removed, "the change never waited"
+        project, att, body, said, removed = self._removed_meanwhile(
+            client, user, token, monkeypatch, as_it_writes=as_it_writes)
+        assert removed, "the change never waited, or never wrote"
         self._nothing_landed(client, user, token, project, att, body, said)
 
     def test_a_write_to_the_file_alone_is_refused_too_and_the_node_stays_out(
-        self, client, user_and_token, tmp_curio, monkeypatch,
+        self, client, user_and_token, tmp_curio, monkeypatch, as_it_writes,
     ):
         """The write to the file alone makes the doc's merge against the file,
         so it refuses the change as the doc does, and the node removed
-        meanwhile does not come back with it."""
+        meanwhile does not come back with it. A change that finds the node
+        gone once it waited writes nothing."""
         from utk_curio.backend.tests.test_agents.test_agent_changes import _to_the_file_alone
 
         user, token = user_and_token
         alone = _to_the_file_alone(monkeypatch)
         project, att, body, said, removed = self._removed_meanwhile(
-            client, user, token, monkeypatch, off_the_doc=True)
-        assert removed, "the change never waited"
-        # The person's write, then the change's, went to the file alone.
-        assert alone[:2] == ["edit", "apply"], alone
+            client, user, token, monkeypatch, as_it_writes=as_it_writes, off_the_doc=True)
+        assert removed, "the change never waited, or never wrote"
+        # The person's write went to the file alone, then the change's.
+        assert ("apply" in alone) is as_it_writes and alone[:2] == ["edit", "apply" if as_it_writes else "title"], alone
         self._nothing_landed(client, user, token, project, att, body, said)
         # What the person wrote beside the removal stays theirs.
         assert _saved(user, project)["view"].get("place") == "here", _saved(user, project)["view"]
 
     def test_a_refused_change_lets_go_of_none_the_chat_kept_before_it(
-        self, client, user_and_token, tmp_curio, monkeypatch,
+        self, client, user_and_token, tmp_curio, monkeypatch, as_it_writes,
     ):
         """The chat keeps its last ``changes.CHANGES_KEPT`` changes, and it
         keeps that many already: the refused change takes none of them off,
@@ -794,9 +807,9 @@ class TestAChangeToANodeRemovedMeanwhile:
         user, token = user_and_token
         older: list = []
         project, att, body, said, removed = self._removed_meanwhile(
-            client, user, token, monkeypatch,
+            client, user, token, monkeypatch, as_it_writes=as_it_writes,
             before_the_run=lambda project, att: older.extend(_changes_kept_already(user, project, att)))
-        assert removed, "the change never waited"
+        assert removed, "the change never waited, or never wrote"
         self._nothing_landed(client, user, token, project, att, body, said)
         assert _kept_changes(user, project, att) == older
 

@@ -1,6 +1,6 @@
 # Agent tools
 
-**Tools** are one of the four words [The agents](AGENT-CATALOG.md#the-agents) defines for what an agent does and knows, beside in chat, modes and skills. This page lists every tool Curio defines: what it does, whether it reads, changes your dataflow or proposes something for your review, and which of Curio's agents use it. An agent's manifest names the tools it uses, and Curio grants only the tools on this page ([Tools in an agent you write](#tools-in-an-agent-you-write)).
+**Tools** are one of the four words [The agents](AGENT-CATALOG.md#the-agents) defines for what an agent does and knows, beside in chat, modes and skills. This page lists every tool Curio defines: what it does, whether it reads, changes your dataflow or proposes something for your review, and which of Curio's agents use it. A node package can define more, for the dataflows that use it ([Tools from packages](#tools-from-packages)). An agent's manifest names the tools it uses ([Tools in an agent you write](#tools-in-an-agent-you-write)).
 
 ## Reads, changes and proposals
 
@@ -38,7 +38,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `discovery.sources` | List the data portals | Lists the portals of the Discovery Catalog, each with what it delivers, whether it needs a key and whether you saved it, then the services that offer an endpoint, such as an aerial photo, each with the area it covers | Reads | Dataset Finder |
 | `discovery.search` | Search the data portals | Searches one portal or service of the Discovery Catalog, or all of them | Reads | Dataset Finder |
 | `dashboard.write` | Change the dashboard | Pins and unpins nodes, each pinned node a tile of the dataflow's dashboard, as the pin in a node's header does, and places and sizes tiles, as the dashboard's **Save layout** does, only when the dataflow's owner asks. A node that loads its own data is never pinned | Changes | View Analyst |
-| `view.select` | Select in a chart or map | Selects rows in a chart, a map or another node's view for everyone on the dataflow, by the view's own key field: a list of values, the rows a condition on a column holds, those with the largest or the smallest values of a column, or, for an agent that holds `network.check`, the lines in the problems of a network, by the kinds of problem. It picks them from the dataflow's last results, whoever ran them, or else from its saved output, and says which. Each person's view shows the selection over its own rows, marked as the agent's, until **Clear** or **Undo** takes it off | Changes | View Analyst, Network Fixer |
+| `view.select` | Select in a chart or map | Selects rows in a chart, a map or another node's view for everyone on the dataflow, by the view's own key field: a list of values, the rows a condition on a column holds, those with the largest or the smallest values of a column, or, for an agent that holds `network.check`, the lines in the problems of a network, by the kinds of problem, or the lines a package's tool found, for an agent that has one that lists them. It picks them from the dataflow's last results, whoever ran them, or else from its saved output, and says which. Each person's view shows the selection over its own rows, marked as the agent's, until **Clear** or **Undo** takes it off | Changes | View Analyst, Network Fixer |
 | `network.fix` | Fix a network of lines | Mends the lines a map draws, such as sidewalks or streets, every place of some kinds of problem in one call or places one by one, as edits in the Map Editor that feeds the map: an end moves onto the line it stops short of, a line gets a corner where another ends on it, two lines are cut at one shared corner where they cross, a missing piece is drawn, and a line drawn twice, a short part cut off from the rest or a short dead end is removed. It also saves the network, by turning on that Map Editor's **Save output dataset** | Changes | Network Fixer |
 | `node.content.write` | Write a node's content | Replaces a node's code or spec | Changes | Node Builder |
 | `node.settings.write` | Change a node's settings | Sets a node's settings, such as a widget's value, a Data Pool's modes or a Simple View's image column, as the node's own controls do | Changes | Node Builder, Dataflow Builder |
@@ -66,6 +66,29 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 
 `network.fix` writes its fixes into the Map Editor that feeds the map directly. The maps and plots that Map Editor feeds show them at once, and the other nodes below it take them at its next run or with **Commit edits**; the answer names both. With no Map Editor there it changes nothing, and a card in the chat says what to do. A call names kinds of problem, any but parts cut off from the rest, and Curio mends every place of them, checking the lines again after each round of fixes for places that came up, until none it can mend is left or the call has made 250 fixes. A place the agent leaves gets no fix of its own, and of two lines it leaves as drawn twice neither is removed. The fix of another place can still cut, move or remove a line of it, or mend it too, and the answer names each place mended that way. A place Curio cannot mend stays as it is. The answer says how many places stay of each sort, and why for the first 8 it could not mend. Or a call names 1 to 50 fixes by the ids of their lines, made in the order the agent gives them, and one that does not fit the lines as they are now refuses them all. An end moves onto a line within the distance of the check, and a missing piece is drawn over at most 5 times that distance, 25 m at the longest. The agent's removals in a network, those of its earlier calls among them, take at most 3 lines, or more while they stay within a tenth of its length. Its card lists the fixes, each with an **Undo** of its own, and the places the agent left as they are. Asked to save, it turns on the Map Editor's **Save output dataset**: from its next run on, each run of that node by the dataflow's owner keeps the network in the owner's Data Catalog.
 
+## Tools from packages
+
+A node package can define up to 8 tools of its own, functions of the package that agents call ([Defining a tool](EXTENDING.md#10-defining-a-tool)). Such a tool works on one of two things:
+
+- **What a node gave**, as a node below it gets it.
+- **The lines a map draws**, such as sidewalks or streets, with the edits its Map Editor holds, run or not. It takes a layer of up to 10,000 lines with 185,000 corners in all.
+
+It reads the dataflow's last results, whoever ran them, or else its saved output, and its answer says which. On a dataflow you do not own, it works on what everyone sees.
+
+**Who has it.** On a dataflow that uses the package, every agent you chat with has the package's tools that read. An agent that changes dataflows, such as the Node Builder, the Researcher, the View Analyst or the Network Fixer, also has those that change. An agent whose manifest names a tool of a package that ships with Curio has it in every dataflow. A package's details list its tools under **For agents**, and an agent's details say which tools of a package it gets.
+
+**A read** can show on a card what it found, in up to 8 rows, with the package's name under the title: *from Line Tools*. When it lists the lines it found, the View Analyst and the Network Fixer can select them: `view.select` lights every one of them on the map.
+
+**A change** lands at once, as one of Curio's own does, with its card and **Undo**, and the package's name under the title. When what it was worked out on changed meanwhile, or you pressed **Stop**, nothing lands. It is one of three:
+
+- edits of the lines, in the list of the Map Editor that feeds the map, up to 250 in one call, each a row of the card with an **Undo** of its own;
+- settings of the node the call names, as `node.settings.write` sets them;
+- a selection in the view the call names, as `view.select` makes one.
+
+With no Map Editor between the node that gives the lines and the map, a tool that edits lines changes nothing, and a card says how to put one there. Some tools also save the lines: they turn on that Map Editor's **Save output dataset**.
+
+A call that failed reads under the reply by the tool's name, as in *Take out short lines failed*, with its reason.
+
 ## Tools that reach outside Curio
 
 Four tools send requests outside Curio while a chat runs:
@@ -84,7 +107,7 @@ The other tools work on what Curio holds.
 
 ## Tools in an agent you write
 
-An agent's manifest names its tools in `tools`, by the ids on this page ([6. The manifest](AGENT-CATALOG.md#6-the-manifest)). A tool Curio does not define is never granted, and the agent's details leave it out. An agent asks another agent for one of its modes when its manifest's `delegatesTo` names that agent; that takes no tool on this page ([Modes](AGENT-CATALOG.md#modes)).
+An agent's manifest names its tools in `tools`, by the ids on this page ([6. The manifest](AGENT-CATALOG.md#6-the-manifest)), or as `<packageId>/<toolId>` for a tool of a package that ships with Curio. The package then needs no other package, and no library but those of Curio's built-in package. A tool that neither Curio nor such a package defines is never granted, and the agent's details leave it out. An agent asks another agent for one of its modes when its manifest's `delegatesTo` names that agent; that takes no tool on this page ([Modes](AGENT-CATALOG.md#modes)).
 
 ---
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.packages.domain.catalog_family import (
     CatalogReleaseTriple,
     catalog_release_collision_groups,
@@ -27,6 +28,7 @@ from utk_curio.backend.app.packages.repositories import (
 )
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.python_modules import module_names
+from utk_curio.backend.app.packages.repositories.skills import skill_folders
 from utk_curio.backend.app.packages.repositories.store import list_user_packages
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.schemas.responses import package_payload
@@ -34,12 +36,28 @@ from utk_curio.backend.app.packages.schemas.responses import package_payload
 log = logging.getLogger(__name__)
 
 
+def _skill_rows(folder) -> list[dict]:
+    """``{name, description}`` of each skill the package in *folder* ships for
+    Curio's agents, by name. One that cannot be read is left out, as runs go
+    without it."""
+    rows = []
+    for skill_folder in skill_folders(folder):
+        try:
+            skill = skill_format.parse(skill_folder)
+        except (OSError, ValueError) as exc:  # a SkillError, or a file that is not UTF-8
+            log.warning("The skill in %s cannot be read, so its package's listing leaves it out: %s", skill_folder, exc)
+            continue
+        rows.append({"name": skill.name, "description": skill.description})
+    return rows
+
+
 def _listing_payload(manifest: PackageManifest, folder) -> dict:
     """*manifest*'s payload as a listing shows it, read from its *folder*: the
-    modules it ships, and for a model package whether its weights download
-    on first use."""
+    modules it ships, its skills for Curio's agents, and for a model package
+    whether its weights download on first use."""
     payload = package_payload(manifest, package_mtime_path=folder)
     payload["modules"] = sorted(module_names(folder, manifest))
+    payload["skills"] = _skill_rows(folder)
     if manifest.model is not None:
         payload["model"]["downloadsOnFirstUse"] = weights_on_first_use(manifest, folder)
     return payload

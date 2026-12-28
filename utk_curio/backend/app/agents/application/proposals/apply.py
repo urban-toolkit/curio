@@ -45,6 +45,7 @@ from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
+from utk_curio.backend.app.execution.code_references import normalize_widgets
 from utk_curio.backend.app.projects import editor_requests as projects_editor_requests
 from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.users.capabilities import is_hosted_guest
@@ -274,25 +275,35 @@ def _created_for_canvas(created: dict, writer: str | None) -> dict:
 
 
 def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """``node.settings.write``, landed: the settings it names, each written
-    into the saved node as the node stores it once picked, as the agent's
-    change, with a point of the history of its own. The canvas makes the same
-    change through the node's own setters. The node must still stand
-    (``dataflow_docs.write``'s ``standing``): one removed after the mint read
-    it is refused, nothing lands, the change is not kept, and the model is
-    told the node was removed."""
+    """A change of settings, landed: those it names, each written into the
+    node of the dataflow as it is now (``changes.as_it_is_now``) as the node
+    stores it once picked, as the agent's change, with a point of the history
+    of its own. Its Undo puts back what the node held then, which a person may
+    have set since the mint read *spec*. The canvas makes the same change
+    through the node's own setters. The node must still stand
+    (``dataflow_docs.write``'s ``standing``) and hold each widget the change
+    sets: otherwise nothing lands, the change is not kept, and the model is
+    told what went."""
     attachment_id = loop_ctx.get("attachment_id")
     node_id = proposal["nodeId"]
     settings = proposal.get("settings") or {}
+    spec, why = agents_changes.as_it_is_now(user_key, project_id, loop_ctx, proposal)
+    if why is not None:
+        return "refused", why, None
     node = _node_in(spec, node_id)
     # A widget its template declares that the node holds none of yet comes
     # first, at its default, so the change's Undo puts that value back.
     agents_changes.hold_declared_widgets(node, proposal.get("addsWidgets"))
+    held = {widget["name"] for widget in normalize_widgets((node.get("metadata") or {}).get("widgets"))}
+    gone = [name for name in settings.get("widgets") or {} if name not in held]
+    if gone:
+        return "refused", agent_text.message(
+            "change.widget-gone-meanwhile", node_id=repr(node_id), widget=", ".join(gone)), None
     undo_steps = agents_changes.settings_undone(node, settings)
     agents_changes.write_settings(node, settings)
     change = agents_changes.new_change(
-        "node.settings.write", proposal["summary"], nodeId=node_id, settings=settings, undo=undo_steps,
-        basisAfter=agents_changes.settings_basis(node, settings),
+        proposal["tool"], proposal["summary"], agents_changes.SETTINGS, nodeId=node_id, settings=settings,
+        undo=undo_steps, basisAfter=agents_changes.settings_basis(node, settings),
     )
     put_back = agents_changes.keep(spec, attachment_id, change)
 

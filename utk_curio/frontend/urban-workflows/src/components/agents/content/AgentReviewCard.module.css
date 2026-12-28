@@ -34,6 +34,16 @@
   flex: 0 0 auto;
 }
 
+/* A title of two lines, the package of the tool that made the change under it:
+   the dot stays beside the first. */
+.headerFrom {
+  align-items: flex-start;
+}
+
+.headerFrom .accentDot {
+  margin-top: 6px;
+}
+
 .preview {
   background: var(--curio-card-bg);
   border: 1px solid var(--curio-border);

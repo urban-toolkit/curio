@@ -822,14 +822,17 @@ def _feeds(user_key: str, project_id: str, spec: dict, node: dict) -> dict:
 
 
 def _mint_node_settings_write(
-    user_key: str, project_id: str, loop_ctx: dict, req: dict
+    user_key: str, project_id: str, loop_ctx: dict, req: dict, *, of: dict | None = None, unless=None,
 ) -> tuple[str, str, dict | None]:
     """A change of one existing node's settings: a Data Pool's modes, a Simple
     View's image column and the values of its widgets, a Spatial Join's
     operation and output among them, each judged by its node's own rule on a
     node whose template keeps it, worded for the card as the node words it,
     then landed as the agent's change (``apply.land_settings``). A Simple
-    View's Time column is its template's widget on a view saved before it."""
+    View's Time column is its template's widget on a view saved before it.
+    *of* is what the card says of a package's tool that makes the change
+    (``package_changes.card_of``), and *unless* why it does not land after
+    all (``changes.as_it_is_now``)."""
     params = req.get("params") or {}
     taken = ("nodeId", *_SETTING_PARAMS)
     unknown = sorted(str(key) for key in set(params) - set(taken))
@@ -876,17 +879,19 @@ def _mint_node_settings_write(
         ))
     if values is not None:
         change["widgets"] = values
-    node_name = _node_display_name(node, entry)
-    summary = f"Changed the settings of the {node_name}"
+    node_name, of = _node_display_name(node, entry), of or {"tool": "node.settings.write"}
+    summary = of.get("summary") or f"Changed the settings of the {node_name}"
     # The card's lines, each change in its node's own words.
-    part = {"tool": "node.settings.write", "summary": summary, "preview": "\n".join(lines), "settingLines": lines}
+    part = {**of, "summary": summary, "preview": "\n".join(lines), "settingLines": lines}
     landing = {
-        "tool": "node.settings.write",
+        "tool": of["tool"],
+        "kind": agents_changes.SETTINGS,
         "nodeId": node_id,
         "nodeName": node_name,
         "settings": change,
         "settingLines": lines,
         "summary": summary,
+        "unless": unless,
     }
     # New widget values on a node whose code or document reads them leave it
     # and the nodes below it out of date, as the canvas judges a change

@@ -26,6 +26,9 @@ shows the node's code as it lands. A selection in a view waits for nobody and
 takes no lock, as a click takes none: the agent's state alone names the view's
 node, for the same moment. Its ``change`` event says what the agent's state
 said (``writing``), for a tab no doc binds.
+A node's settings, a selection and the edits of a map's lines land on the
+dataflow read again right before their write (:func:`as_it_is_now`), as the
+dashboard's tiles do, and not at all once their turn stopped.
 
 The attachment keeps its changes (``changes``, the last :data:`CHANGES_KEPT`),
 each with what its Undo needs, and the turn carries each one's card (a part of
@@ -50,9 +53,9 @@ writes:
   taken out of the list their Map Editor holds, where everyone's other edits
   stay as they are. A fix stays while the list holds an edit of its own that
   a person changed, or something after it that builds on it: the change
-  stays applied until its last fix goes (``network_fixes.undo``);
+  stays applied until its last fix goes (``map_changes.undo``);
 * a network's save turns the Map Editor's Save output dataset off again, as a
-  new point, only while it is on (``network_fixes.undo_save``);
+  new point, only while it is on (``map_changes.undo_save``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -94,10 +97,11 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
+from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
-from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
+from utk_curio.backend.app.agents.application.proposals import map_changes as agents_map_changes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
@@ -109,28 +113,18 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.execution.code_references import normalize_widgets
 from utk_curio.backend.app.projects import saved_joins
-from utk_curio.common import shared_constants
 
-#: The kinds of change, by the tool that makes each.
+#: The kinds of change. ``network`` is that of edits of the lines a map draws,
+#: in the list of the Map Editor that feeds it, and of its save.
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 DASHBOARD = "dashboard"
 SELECTION = "selection"
 NETWORK = "network"
-KIND_OF_TOOL = {
-    "dashboard.write": DASHBOARD,
-    "node.content.write": CONTENT,
-    "node.settings.write": SETTINGS,
-    "node.create": NODE,
-    "dataflow.plan.write": PLAN,
-    "scenario.duplicate": SCENARIO,
-    "view.select": SELECTION,
-    "network.fix": NETWORK,
-}
-#: The tools whose work lands as the agent's change, as
-#: ``src/contracts/agentChanges.json`` names them, which the review card reads
-#: too: a review of one saved before agents changed the dataflow directly can
-#: no longer be applied (``apply.apply_proposal``), only dismissed.
-CHANGE_TOOLS = frozenset(shared_constants.read("agentChanges")["tools"])
+#: The kind each tool of Curio's lands, as its contract says: a package's tool
+#: says it with each change (:func:`_kind_of`).
+KIND_OF_TOOL = {tool_id: contract.change for tool_id, contract in agents_tools.REGISTRY.items() if contract.lands}
+#: Curio's tools whose work lands as the agent's change.
+CHANGE_TOOLS = frozenset(KIND_OF_TOOL)
 #: The status a landed change has, and the one its Undo gives it.
 APPLIED, UNDONE = "applied", "undone"
 #: The tool status a landed change answers the model with.
@@ -173,7 +167,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     at a time, each new node dragged in (:func:`_land_played`). Returns the
     tool's ``(status, text for the model, the change's card)``: :data:`LANDED`,
     or ``refused`` with no card when nothing changed."""
-    kind = KIND_OF_TOOL[proposal["tool"]]
+    kind = _kind_of(proposal)
     if kind == SELECTION:
         return _land_unheld(user_key, project_id, loop_ctx, spec, proposal, part, agents_view_selects.land)
     if kind == DASHBOARD:
@@ -183,10 +177,16 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     if kind == SETTINGS:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_settings)
     if kind == NETWORK:
-        return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_network_fixes.land)
+        return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_map_changes.land)
     lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
               SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
+
+
+def _kind_of(proposal: dict) -> str:
+    """The kind of the change *proposal* holds: the one it names, or its
+    tool's."""
+    return proposal.get("kind") or KIND_OF_TOOL[proposal["tool"]]
 
 
 def _land_unheld(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, lander):
@@ -258,11 +258,31 @@ def _writes_of(spec: dict, proposal: dict) -> str:
     say it: a node's code or spec, its widgets' values or its settings, or the
     dashboard's pins and tiles. The fixes of a network are the node's
     ``code``, and its save is a setting."""
-    if proposal["tool"] == "node.content.write" or "code" in proposal:
+    kind = _kind_of(proposal)
+    if kind == CONTENT or "code" in proposal:
         return agents_room.content_writes(spec, proposal["nodeId"])
-    if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
+    if kind == DASHBOARD:
         return agent_peers.PINS
     return agents_room.settings_writes(proposal.get("settings"))
+
+
+def as_it_is_now(user_key: str, project_id: str, loop_ctx: dict, proposal: dict) -> tuple:
+    """``(spec, None)``: the dataflow read again, for *proposal*, worked out on
+    it as it was before, to land on right after: what others did since stays,
+    and its Undo puts back what was there right before it. ``(None, why)``
+    when it does not land: its turn stopped, the node it changes was removed,
+    or what it was worked out on is something else by now, as its ``unless``
+    says of that dataflow."""
+    stopping = loop_ctx.get("stopping")
+    if stopping is not None and stopping():
+        return None, agent_text.message("change.turn-stopped")
+    spec, node_id = dataflow_docs.live(user_key, project_id), proposal["nodeId"]
+    if spec is None:
+        return None, agent_text.message("mint.no-saved-spec")
+    if _node(spec, node_id) is None:
+        return None, agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id))
+    why = proposal["unless"](spec) if proposal.get("unless") is not None else None
+    return (spec, None) if why is None else (None, why)
 
 
 def _say_what_it_wrote(loop_ctx: dict, before: int, writing: dict) -> None:
@@ -277,18 +297,20 @@ def _nodes_it_changes(proposal: dict) -> list:
     """The nodes already on the canvas a change changes: the ones whose tiles
     it pins, places or sizes, the one whose code or settings it writes, the
     ones a plan removes."""
-    if proposal["tool"] == "dashboard.write":
+    kind = _kind_of(proposal)
+    if kind == DASHBOARD:
         return [tile["id"] for tile in proposal.get("tiles") or []]
-    if proposal["tool"] in ("node.content.write", "node.settings.write", "network.fix"):
+    if kind in (CONTENT, SETTINGS, NETWORK):
         return [proposal["nodeId"]]
-    if proposal["tool"] == "dataflow.plan.write":
+    if kind == PLAN:
         return list((proposal.get("plan") or {}).get("removeNodes") or [])
     return []
 
 
-def new_change(tool: str, summary: str, **fields) -> dict:
-    """A change record of *tool*, applied, with a new id and *fields*."""
-    return {"changeId": uuid.uuid4().hex, "tool": tool, "kind": KIND_OF_TOOL[tool],
+def new_change(tool: str, summary: str, kind: str | None = None, **fields) -> dict:
+    """A change record of *tool*, applied, with a new id and *fields*: of the
+    kind *kind*, or the tool's."""
+    return {"changeId": uuid.uuid4().hex, "tool": tool, "kind": kind or KIND_OF_TOOL[tool],
             "summary": summary, "status": APPLIED, **fields}
 
 
@@ -493,7 +515,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     typed where, which the card's Undone line says.
 
     A change of a network's fixes is undone one *fix*, by its number, at a
-    time, or all that is left of it (``network_fixes.undo``)."""
+    time, or all that is left of it (``map_changes.undo``)."""
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
     change = _change_or_404(record, change_id)
@@ -504,7 +526,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
     if "fixes" in change:
-        return agents_network_fixes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
+        return agents_map_changes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
         try:
@@ -517,7 +539,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     else:
         undo_kind = {DASHBOARD: agents_dashboard_writes.undo, CONTENT: _undo_content, NODE: _undo_node,
                      SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo,
-                     SELECTION: agents_view_selects.undo, NETWORK: agents_network_fixes.undo_save}[change["kind"]]
+                     SELECTION: agents_view_selects.undo, NETWORK: agents_map_changes.undo_save}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)
