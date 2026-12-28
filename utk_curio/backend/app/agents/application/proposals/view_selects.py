@@ -870,8 +870,9 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
                 gave, rows: list, says, of: dict):
     """The *rows* a package's tool gave of what the node *name* gave
     (``package_calls.Gave``), selected in the view of it *params* name, as
-    :func:`select_lines` selects lines. Refused once the view draws other
-    rows than those the tool was handed."""
+    :func:`select_lines` selects lines. Refused when the view draws other
+    rows than those the tool was handed: once the node gave something else,
+    and in a layer that never drew them."""
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.common import redaction
@@ -879,15 +880,17 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
     workflow = parse_workflow_dict(spec)
     view, source = _stored(user_key, project_id, spec, workflow, node["id"],
                            _view(user_key, workflow, node, name, params), gave.who)
+    changed = package_calls.changed_since(user_key, project_id, node["id"], gave)
     if node_outputs.files_of(source.found) != node_outputs.files_of(gave.results):
-        raise _Refused(agent_text.message("package-tool.output-changed", node=name))
+        why = changed(spec)
+        raise _Refused(why or agent_text.message("view-select.draws-other-rows", view=view.name, node=name), params=why is None)
     try:
         values, shown, _tie, _layer = _matched(_Way("places", rows), view, source)
     except output_reads.MatchRefused as refused:
         raise _Refused(_refusal_of(refused, view, _source_words(source))) from None
     values = redaction.redact_tree(values, gave.keys)
     return _mint_picked(user_key, project_id, loop_ctx, spec, node["id"], view, source, values, len({*rows}), says,
-                        gave.who, shown, of, package_calls.changed_since(user_key, project_id, node["id"], gave))
+                        gave.who, shown, of, changed)
 
 
 def _mint_picked(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, source: _Source,

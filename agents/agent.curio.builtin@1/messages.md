@@ -2517,6 +2517,10 @@ Lines in the rows {tool} lists ({kinds}): {count}, in {source}, by {field}: {val
 
 Rows picked: {count}, in {source}, by {field}: {values}.
 
+## view-select.draws-other-rows
+
+the rows this tool picked are none that {view} draws there, so nothing changed: give the view or the layer that draws what {node} gave. When none does, tell the user that this tool cannot select in it.
+
 ## view-select.problems-values
 
 Values of {field} they hold: {count}. A line that holds none is not selected, and lines that share one are selected together.

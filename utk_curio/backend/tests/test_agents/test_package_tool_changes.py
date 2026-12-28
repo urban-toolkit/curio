@@ -20,7 +20,6 @@ sandbox is a fake, but for what it answers, which its own code makes.
 """
 from __future__ import annotations
 
-import dataclasses
 import json
 import shutil
 import textwrap
@@ -28,7 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from utk_curio.backend.app.agents.application import package_calls, run_tools, tools
+from utk_curio.backend.app.agents.application import run_tools, tools
 from utk_curio.backend.app.agents.domain import agent_text, builtin
 from utk_curio.backend.tests._support import tools_test_package as line_tools
 from utk_curio.backend.tests.test_agents._map_networks import editor_code
@@ -508,15 +507,19 @@ def test_rows_are_selected_in_the_layer_the_call_names(app, client, charted):
     assert _held(charted, "plain")["*"]["values"] == ["s1", "s3"]
 
 
-def test_rows_are_selected_only_in_a_view_that_draws_them(app, charted, monkeypatch):
-    """Not in a node that draws none, nor in one whose data is another than
-    what the function was handed."""
-    _refused(app, charted, SET, {"nodeId": "walks", "widget": "s1"}, _words("view-select.not-a-view", node="Sidewalks"))
+def test_rows_are_selected_only_in_a_view_that_draws_them(app, charted):
+    """Not in a node that draws none, nor in a layer whose data is another
+    than what the function was handed, here an input no node feeds. No run
+    changed it, so the call is not told to be made again."""
+    layers = [{"dataRef": table, "title": title, "selectFields": ["segment_id"]} for table, title in (
+        (CHIP, "Sidewalks"), ("input_1", "Parks"))]
+    _join(charted, content={"plain": json.dumps({"map": {"layerRefs": layers}})})
 
-    find, other = package_calls.find_output, SimpleNamespace(held=SimpleNamespace(reads=[SimpleNamespace(file_name="art-other")]))
-    monkeypatch.setattr(package_calls, "find_output",
-                        lambda *args, **kwargs: dataclasses.replace(find(*args, **kwargs), results=other))
-    _refused(app, charted, SET, {"nodeId": "chart", "widget": "s1"}, _words("package-tool.output-changed", node="Walks chart"))
+    _refused(app, charted, SET, {"nodeId": "walks", "widget": "s1"}, _words("view-select.not-a-view", node="Sidewalks"))
+    _refused(app, charted, SET, {"nodeId": "plain", "widget": "s1", "layer": "Parks"}, _words(
+        "view-select.draws-other-rows", view="Plain map", node="Plain map"))
+
+    assert _landed(app, charted, SET, {"nodeId": "plain", "widget": "s1", "layer": "Sidewalks"})["count"] == 1
 
 
 # ── nothing lands ────────────────────────────────────────────────────────────
