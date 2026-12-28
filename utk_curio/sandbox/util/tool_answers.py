@@ -119,11 +119,10 @@ def whole(text: str) -> str:
 
 
 def cut(text: str, most: int) -> str:
-    """*text* as an answer holds one of at most *most* characters. The backend
-    takes the asker's saved keys out of it only after this, so a longer one is
-    cut where white space stands, which cuts no key in two but one that holds
-    white space itself, and a space ends its last word, which the mark of the
-    cut would not. Empty for one with no white space so far in."""
+    """*text* as an answer holds one of at most *most* characters: a longer one
+    is cut where white space stands (``redaction.cut_at_space``), with a space
+    and the mark of the cut after its last word. Empty for one with no white
+    space so far in."""
     from utk_curio.common import redaction
 
     if len(text) <= most:

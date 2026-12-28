@@ -73,7 +73,7 @@ A node package can define up to 8 tools of its own, functions of the package tha
 - **What a node gave**, as a node below it gets it.
 - **The lines a map draws**, such as sidewalks or streets, with the edits its Map Editor holds, run or not. It takes a layer of up to 10,000 lines with 185,000 corners in all.
 
-It reads the dataflow's last results, whoever ran them, or else its saved output, and its answer says which. On a dataflow you do not own, it works on what everyone sees, not on a result that a key you saved made.
+It reads the dataflow's last results, whoever ran them, or else its saved output, and its answer says which. On a dataflow you do not own, it works on what everyone sees.
 
 **Who has it.** On a dataflow that uses the package, every agent you chat with has the package's tools that read. An agent that changes dataflows, such as the Node Builder, the Researcher, the View Analyst or the Network Fixer, also has those that change. An agent whose manifest names a tool of a package that ships with Curio has it in every dataflow. A package's details list its tools under **For agents**, and an agent's details say which tools of a package it gets.
 

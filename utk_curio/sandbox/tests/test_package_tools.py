@@ -405,7 +405,7 @@ def test_a_function_that_raises_refuses_its_call_in_the_errors_words(folder, cod
 
 
 def test_a_long_error_is_cut_where_white_space_stands(folder):
-    """The backend takes saved keys out of it after this, whole."""
+    """At 500 characters at most, with the mark of the cut."""
     _status, _code, meta = _refusal(
         folder, _stored(1), "does", tool={"parameters": {"code": "raise RuntimeError('word ' * 200)"}})
 
