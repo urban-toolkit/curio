@@ -493,7 +493,8 @@ def run_through_node(
     - A model's weights that fail to download on their first use (left out
       of a pip install, or named by a shipped package's ``fetch``) fail the
       node with the download's own error, and the sandbox is not asked, as
-      on Play (``node_exec``).
+      on Play (``node_exec``). So does a folder or a file outside Curio that
+      the node's code names and that cannot be read (``named_paths``).
 
     Returns ``{ok, target, order, nodes: {id: {status, stderrTail,
     stdoutTail, output, executed}}, blocker, infrastructure, error,
@@ -778,6 +779,18 @@ def run_through_node(
             if brought.tiles:
                 payload["tiles"] = brought.tiles
             code_problem, download_problem = _why_no_tiles(brought.refused)
+        if is_py and code_problem is None and download_problem is None:
+            # The folders and files outside Curio the node's code names, looked
+            # at as it is about to run, as on Play: what a node above wrote is
+            # there. Its own payload alone is given them, since no path is a
+            # dataset's id (*slice_reads*).
+            from utk_curio.backend.app.execution import named_paths
+
+            with _downloads_told(downloads, node.id):
+                seen = named_paths.look(named_paths.in_code(payload["code"]))
+            download_problem = "\n\n".join(named_paths.problems(seen)) or None
+            if seen:
+                payload["dataset_paths"] = {**(dataset_paths or {}), **{path: path for path in seen}}
         started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         t0 = time.monotonic()
         sent_keys = keys_now()
@@ -835,8 +848,9 @@ def run_through_node(
             "durationMs": duration_ms,
         }
         if code_problem is None and download_problem is not None:
-            # What the node reads could not be downloaded: no change to its
-            # code mends that (``validation.validate_candidate``).
+            # What the node reads could not be downloaded, or is not where its
+            # code says: no change to its code mends that
+            # (``validation.validate_candidate``).
             record["downloadFailed"] = True
         report["nodes"][node.id] = record
         if keep_stdout and node.id == node_id:

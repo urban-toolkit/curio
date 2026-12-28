@@ -469,12 +469,22 @@ def _make_curio_data_path(dataset_paths):
     Generated Data Loading nodes reference datasets by id instead of a baked-in
     absolute path; the backend resolves the ids it finds in the code and passes
     the mapping here. Missing ids raise with an actionable message rather than
-    surfacing a broken foreign path from another machine or user.
+    surfacing a broken foreign path from another machine or user. The whole
+    path of a folder or a file outside Curio is in the mapping as itself, when
+    the code holds it as text.
     """
+    from utk_curio.sandbox.util.catalog_helpers import MAX_NAMED_DATASETS, names_a_path
+
     mapping = dict(dataset_paths or {})
 
     def curio_data_path(dataset_id):
         path = mapping.get(str(dataset_id))
+        if not path and names_a_path(dataset_id):
+            raise RuntimeError(
+                f"Curio did not find the path {dataset_id} in this node's code. It looks at a path before the code "
+                'runs, so write it whole, as text in the call, such as curio_data_path("/data/records"), or take it '
+                f"from a Text widget. A node names at most {MAX_NAMED_DATASETS} datasets and paths."
+            )
         if not path:
             raise RuntimeError(
                 f"Dataset '{dataset_id}' is not available in this environment - "
