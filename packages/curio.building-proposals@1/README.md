@@ -18,14 +18,21 @@ Catalog** dropdown.
 
 ```
 [ Buildings ] ──► [ Map Editor ] ──► [ Stack Blocks ] ──► [ Autark: a map of the proposal ]
+                        │
+                        └─────► [ Autark: the map you draw on, linked to the Map Editor ]
 ```
 
-1. In a [Map Editor](../../docs/USAGE.md#the-map-editor-node), add a property
+1. Connect the buildings to a [Map Editor](../../docs/USAGE.md#the-map-editor-node)
+   and the Map Editor to an Autark map of its own, and link those two with an
+   interaction edge. It draws and picks on that map alone, never on one after
+   Stack Blocks.
+2. In the Map Editor, add a property
    `design`, a number, 0 by default. Then draw an outline, or pick a building,
    and set its `design` to 1. Remove what stands in the way of an outline you
    drew.
-2. Connect the Map Editor to Stack Blocks, and Stack Blocks to a map.
-3. Give the blocks on the node's **Widgets** tab, where it opens.
+3. Connect the Map Editor to Stack Blocks too, and Stack Blocks to a second map,
+   which shows the proposal.
+4. Give the blocks on the node's **Widgets** tab, where it opens.
 
 Its code holds these settings and one call of `stack_blocks`, from the
 package's module `building_proposals`.

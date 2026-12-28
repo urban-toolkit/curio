@@ -819,9 +819,12 @@ def _stored(value):
     return load_from_duckdb(save_to_duckdb(value, node_id="stack-blocks-test"))
 
 
+def _evaluation() -> dict:
+    return json.loads((SKILL / "evals" / "files" / "new-tower.json").read_text(encoding="utf-8"))["dataflow"]
+
+
 def _evaluation_nodes() -> dict:
-    spec = json.loads((SKILL / "evals" / "files" / "new-tower.json").read_text(encoding="utf-8"))
-    return {node["id"]: node for node in spec["dataflow"]["nodes"]}
+    return {node["id"]: node for node in _evaluation()["nodes"]}
 
 
 def _is_a_map_document(document: str) -> bool:
@@ -869,6 +872,10 @@ def test_the_evaluations_dataflow_runs_from_its_street_to_its_tower(package_modu
     assert _apart(out.geometry.iloc[4], _house(11.2, 33, 21.6, 18)) < 1e-6
     assert out["design_floor_area"].iloc[3] == pytest.approx((1080 * 60 + 388.8 * 40) / 3.4)
     assert out.crs == street.crs and out.__dict__["metadata"]["layerType"] == "buildings"
+    # A Map Editor draws on a map it feeds and is linked to, and on no other.
+    of_the_editor = [(edge["target"], edge.get("type")) for edge in _evaluation()["edges"] if edge["source"] == "site"]
+    assert {("site-map", None), ("site-map", "Interaction")} <= set(of_the_editor)
+    assert _is_a_map_document(nodes["site-map"]["content"])
     street_map = nodes["street-map"]["content"]
     assert _is_a_map_document(street_map) and _colors_the_blocks_alone(street_map, out)
 
