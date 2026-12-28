@@ -96,8 +96,10 @@ def _problem_said(problem: dict, source: str, label: str) -> str:
 def circles_unfed(code: str, entry: dict, inputs: list[str]) -> list[str]:
     """The inputs a new node of *entry*'s template reads that *inputs* do not
     feed, by the name its code or document reads each by: every one *code*
-    names, but for a port of its own that may stay empty, else each its
-    template needs. None for a template that takes no input."""
+    names, but for a port of its own that may stay empty. A document that
+    names none draws what reaches it, so it waits for each its template
+    needs; code that names none reads none. None for a template that takes
+    no input."""
     ports = entry.get("inputs") or []
     if not ports:
         return []
@@ -108,7 +110,8 @@ def circles_unfed(code: str, entry: dict, inputs: list[str]) -> list[str]:
     reads = {int(slot) for slot in _INPUT_RE.findall(text)}
     if len(ports) > 1:
         reads = {slot for slot in reads if slot >= len(ports) or ports[slot].get("min")}
-    reads = reads or {slot for slot, port in enumerate(ports) if port.get("min")}
+    if engine is None:
+        reads = reads or {slot for slot, port in enumerate(ports) if port.get("min")}
     return [contracts.input_table_name(slot) for slot in sorted(reads) if slot >= len(inputs)]
 
 

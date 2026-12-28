@@ -189,6 +189,21 @@ class TestItLandsConnected:
         )
         assert "is on the canvas" in said and "feeds" not in said, said
 
+    @pytest.mark.parametrize("params", [
+        {"content": "return [!! season !!]", "widgets": [
+            {"name": "season", "type": "choice", "default": "summer", "options": {"choices": ["summer", "winter"]}}]},
+        {"content": "import pandas as pd\nreturn pd.DataFrame({'year': [2020, 2030]})"},
+    ], ids=["it-holds-a-setting", "it-makes-its-own-table"])
+    def test_a_node_whose_code_reads_no_input_is_told_nothing_of_one(
+        self, client, user_and_token, tmp_curio, monkeypatch, params,
+    ):
+        """Its template takes inputs, and needs one, but nothing its code
+        does waits for it."""
+        user, token = user_and_token
+        assert _roster()[PYTHON]["inputs"][0]["min"] == 1
+        _project, _att, _body, [said] = _create(client, user, token, monkeypatch, nodeType=PYTHON, **params)
+        assert "is on the canvas" in said and "feeds" not in said, said
+
     @pytest.mark.parametrize("node_type,code,inputs,unfed", [
         (PYTHON, "return input_0 + input_2", ["parks"], ["input_2"]),
         (PYTHON, "return [!! input_0:roads !!]", [], ["input_0"]),
@@ -197,6 +212,11 @@ class TestItLandsConnected:
         (JOIN, "return spatial_join(input_0, input_1)", ["parks"], ["input_1"]),
         (LOAD, "return curio_load_data('x')", [], []),
         (PYTHON, "x = 'input_4'  # input_5\nreturn input_0", ["parks"], []),
+        # Code that names no input reads none; a document that names none draws the first.
+        (PYTHON, "return [!! season !!]", [], []),
+        (PYTHON, "return 'input_0'  # input_1", [], []),
+        (CHART, '{"mark": "bar"}', [], ["input_0"]),
+        (CHART, '{"mark": "bar"}', ["parks"], []),
     ])
     def test_which_inputs_it_reads_that_nothing_feeds(self, node_type, code, inputs, unfed):
         from utk_curio.backend.app.agents.application.proposals import node_inputs
