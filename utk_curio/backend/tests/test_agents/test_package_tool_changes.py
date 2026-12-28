@@ -586,10 +586,13 @@ def test_a_function_refuses_a_change_in_its_own_words(app, client, changing, par
     (DROP, {"under": 900}, [("package-tool.bad-param", {"name": "under", "schema": UNDER})]),
     (DROP, {"under": 5, "kinds": ["tiny"]}, [
         ("package-tool.unknown-params", {"keys": "nodeId, view, layer, key, save, under, keep", "unknown": "kinds"})]),
+    (DROP, {"under": 5, "keep": ["s4", 5, "s5", 7]}, [
+        ("package-tool.bad-entries", {"name": "keep", "numbers": "2, 4", "schema": '{"type": "string"}'})]),
     (DROP, {"save": True, "under": 5}, [("package-tool.save-alone", {"others": "under"})]),
     (PICK, {"save": True}, [("package-tool.unknown-params", {"keys": "nodeId, view, layer, key, under", "unknown": "save"}),
                             ("package-tool.missing-params", {"missing": "under"})]),
-], ids=["no-length", "too-long", "another-parameter", "a-save-with-a-length", "a-save-of-a-tool-that-makes-none"])
+], ids=["no-length", "too-long", "another-parameter", "entries-of-another-kind", "a-save-with-a-length",
+        "a-save-of-a-tool-that-makes-none"])
 def test_a_call_that_does_not_fit_says_how_and_reads_nothing(app, client, changing, tool, params, messages):
     _played(client, changing, _walks(STUBBED))
 

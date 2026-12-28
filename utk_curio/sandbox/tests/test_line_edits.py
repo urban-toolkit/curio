@@ -317,7 +317,7 @@ def _changes(*changes, **more):
       "changes": [{**ONE, "n": 3, "on": ["s0"], "cornered": ["s0"]}, {**ONE, "n": 4, "on": [], "cornered": []}]}),
     ({"summary": "S", "settings": {"widgets": {"width": 3}}}, {"summary": "S", "settings": {"widgets": {"width": 3}}}),
     ({"summary": "S", "title": "T", "select": [3, 0]}, {"summary": "S", "title": "T", "select": [3, 0]}),
-    ({"refused": "No such line.", "parameters": True}, {"refused": "No such line.", "parameters": True}),
+    ({"refused": "No such line. " * 500, "parameters": True}, {"refused": ("No such line. " * 500).strip(), "parameters": True}),
 ], ids=["a-change", "none", "numbers-and-what-is-left", "settings", "rows", "a-refusal"])
 def test_a_change_answers_what_it_changes_and_what_is_said_of_it(folder, given, answer):  # noqa: F811
     assert _given(folder, given)["answer"] == answer
@@ -344,9 +344,11 @@ def test_a_change_answers_what_it_changes_and_what_is_said_of_it(folder, given, 
     (_changes({**ONE, "on": [None]}), "on of change 1 holds what is no line's id"),
     (_changes(ONE, left=[{"lines": [], "why": "w"}]), "place 1 it left names 0 lines"),
     (_changes(ONE, left=[{"lines": ["s1"], "why": "w" * 121}]), "why place 1 it left takes 121 characters, more than 120"),
+    (_changes(ONE, left=[{"lines": ["s1"], "why": "w"}] * 101), "the places it left are no list of at most 100"),
+    ({"refused": "w" * 8_001}, "why it refused takes 8,001 characters, more than 8,000"),
 ], ids=["nothing", "two-kinds", "facts", "a-later-line-of-rows", "no-summary", "no-title", "settings-in-a-list", "no-row",
         "a-word-for-rows", "a-text", "too-many", "a-number-twice", "another-field", "a-blank-title", "a-long-label",
-        "no-edits", "no-id", "no-line-left", "a-long-reason"])
+        "no-edits", "no-id", "no-line-left", "a-long-reason", "too-many-places-left", "a-long-refusal"])
 def test_what_is_no_change_is_refused_and_told(folder, given, why):  # noqa: F811
     assert _given(folder, given)["refused"] == {
         "status": 422, "code": "tool-answer", "message": why, "meta": {"why": why}}

@@ -1027,15 +1027,15 @@ The facts and the rows of one answer take at most 28,000 characters.
   {"title": f"Took out {line}", "label": "short", "edits": [{"op": "remove", "ids": [line]}]}
   ```
 
-  `title` is the row, and `label`, at most 60 characters, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A new line that is a part of another names it in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and undoes the later one first.
+  `title` is the row, and `label`, at most 60 characters, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and undoes the later one first.
 - `settings`: settings of the node the call names, as `node.settings.write` takes them: `{"widgets": {"threshold": 4}}`.
 - `select`: rows of the table the function got, to select in the view the call names.
 
-Beside it, `summary`, at most 8,000 characters; `title`, the card's, at most 120 characters, with `{node}` where the node's name goes, which `changes` need; and `next`, what the agent does then, at most 2,000. Beside `changes` also `left`, up to 20 places left as they are, each `{"lines": [ids], "why": "..."}`, `later`, and `soFar`, a sentence of at most 1,000 characters that comes last.
+Beside it, `summary`, at most 8,000 characters; `title`, the card's, at most 120 characters, with `{node}` where the node's name goes, which `changes` need; and `next`, what the agent does then, at most 2,000. Beside `changes` also `left`, up to 100 places left as they are, each `{"lines": [ids], "why": "..."}`, `later`, and `soFar`, a sentence of at most 1,000 characters that comes last.
 
 Curio makes a change whole or not at all. One of something else than a line of that layer, a setting that node takes or a row that view draws is refused, and the agent reads which it was.
 
-**A call it does not answer** returns `{"refused": "<why, in words for the agent>"}`, with `"parameters": True` when a call with other parameters would do.
+**A call it does not answer** returns `{"refused": "<why, in words for the agent>"}`, at most 2,000 characters, or 8,000 from a change, with `"parameters": True` when a call with other parameters would do.
 
 **How a call runs.** On Curio's server, as the package's nodes do, with the package's modules and libraries, for whoever asked the agent. It has 1,024 MB of memory and the time of a node run (`--exec-timeout`), and what it returns takes at most 2 MB. It reads what everyone in the dataflow sees: the last results, whoever ran them, or else the saved output. What it prints is dropped. An error it raises reaches the agent, with the line of your module it came from.
 

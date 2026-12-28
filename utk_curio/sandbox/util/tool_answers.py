@@ -72,14 +72,15 @@ MOST_VALUE = 40
 MOST_CHANGES = 250
 MOST_CHANGE_TITLE = 2_000
 MOST_LABEL = 60
-#: The most characters of a change's summary, of what the agent does next and
-#: of the sentence that comes last.
+#: The most characters of a change's summary, and of why it refuses a call,
+#: which may name each thing asked that does not fit; of what the agent does
+#: next; and of the sentence that comes last.
 MOST_CHANGE_SUMMARY = 8_000
 MOST_NEXT = 2_000
 MOST_SO_FAR = 1_000
 #: The most places a change says it left, the most lines of one, and the most
 #: characters of why.
-MOST_LEFT = 20
+MOST_LEFT = 100
 MOST_LEFT_LINES = 100
 MOST_LEFT_WHY = 120
 
@@ -272,7 +273,8 @@ def checked(answer, call: Mapping) -> dict:
     answer = plain(answer)
     if "refused" in answer:
         _only(answer, ("refused", "parameters"), "it")
-        return {"refused": _text(answer["refused"], MOST_SUMMARY, "why it refused"),
+        most = MOST_SUMMARY if call.get("change") is None else MOST_CHANGE_SUMMARY
+        return {"refused": _text(answer["refused"], most, "why it refused"),
                 "parameters": answer.get("parameters") is True}
     if call.get("change") is not None:
         return _changed(answer, call)

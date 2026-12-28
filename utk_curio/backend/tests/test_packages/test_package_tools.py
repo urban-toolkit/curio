@@ -260,6 +260,20 @@ def test_a_calls_parameters_are_checked_by_the_shapes_the_manifest_gives(name, f
     assert tool.parameters == {**READ["parameters"], "fixes": FIXES}, "a check changes no schema"
 
 
+def test_the_entries_of_a_list_that_do_not_fit_are_told_by_their_numbers():
+    """Each held to the schema of one. A list that does not fit by itself, and
+    a value that is no list, have none."""
+    few = {"type": "array", "maxItems": 2, "items": {"type": "integer", "minimum": 1}}
+    (tool,) = package_tools.parse_tools([{**READ, "parameters": {"fixes": FIXES, "few": few}}])
+    fits = {"fix": "snap", "line": "a", "to": "b"}
+
+    assert tool.entries_that_do_not_fit("fixes", [fits, "snap a onto b", fits, {**fits, "why": "short"}]) == (
+        [2, 4], FIXES["items"])
+    assert tool.entries_that_do_not_fit("few", [1, 0]) == ([2], few["items"])
+    assert [tool.entries_that_do_not_fit(name, value)[0] for name, value in (
+        ("few", [1, 0, 2]), ("few", 3), ("few", [1, 2]), ("layer", ""))] == [[]] * 4
+
+
 def test_the_shapes_of_a_oneof_are_offered_as_one_object():
     (tool,) = package_tools.parse_tools([{**READ, "parameters": {"fixes": FIXES}}])
     assert tool.offered == {"fixes": {"type": "array", "items": {

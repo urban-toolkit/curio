@@ -100,9 +100,14 @@ def _checked(contract: tools.PackageTool, params: dict, takes: dict, required: t
         problems.append(agent_text.message("package-tool.missing-params", tool=contract.id, missing=", ".join(missing)))
     asked = {name: _whole_numbers(value) for name, value in given.items() if name in takes}
     for name, value in asked.items():
-        if (schema := tool.problem_in(name, value)) is not None:
-            problems.append(agent_text.message("package-tool.bad-param", tool=contract.id, name=name,
-                                               schema=json.dumps(schema, ensure_ascii=False)))
+        if (schema := tool.problem_in(name, value)) is None:
+            continue
+        numbers, of_each = tool.entries_that_do_not_fit(name, value)
+        problems.append(agent_text.message(
+            "package-tool.bad-entries", tool=contract.id, name=name, numbers=", ".join(map(str, numbers)),
+            schema=json.dumps(of_each, ensure_ascii=False),
+        ) if numbers else agent_text.message(
+            "package-tool.bad-param", tool=contract.id, name=name, schema=json.dumps(schema, ensure_ascii=False)))
     if problems:
         raise networks.Refused("\n".join(problems), params=True)
     return asked

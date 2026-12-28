@@ -17,8 +17,11 @@ go into the Map Editor's list after the line drawn there. The chat shows them on
 one card, under the title the package's function gave, with the package's name,
 what it left and an Undo for each line, which brings that line back.
 
-It runs on the stack without accounts too, for its one local user, whose sandbox
-makes each call in a process of its own.
+Those run on the stack without accounts too, for its one local user, whose
+sandbox makes each call in a process of its own. The last one goes over the
+backend's routes, with no page: Bob, an editor Ana invited, asks the agent on her
+dataflow, which calls the tools of the package she added on what he ran. The
+history names the change after him, and she undoes it.
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ from .utils import (
     run_node_and_wait,
     script_agent_replies,
     stub_db_login,
+    stub_db_user,
     use_scripted_llm,
 )
 
@@ -228,3 +232,50 @@ def test_an_agent_changes_lines_with_a_packages_tool_and_its_card_brings_each_ba
     card.get_by_role("button", name="Undo: Took out w5", exact=True).click()
     expect(rows).to_have_text(["Took out w5Undone", f"Took out {DRAWN}Undone"], timeout=30000)
     assert _listed(page, 1, "the Undo of the other") == [drawn]
+
+
+@pytest.mark.accounts
+def test_an_editors_agent_calls_the_tools_of_the_package_the_owner_added(current_server, uninstall_packages):  # noqa: F811
+    backend, suffix = current_server, uuid.uuid4().hex[:8]
+    with catalog_test_package(backend, line_tools.LINE_TOOLS):
+        ana, bob = (stub_db_user(backend, username=f"package_tools_{name.lower()}_{suffix}", name=name)
+                    for name in ("Ana", "Bob"))
+        hers, his = ana["token"], bob["token"]
+        project = api_json(f"{backend}/api/testing/stub-project", hers, method="POST",
+                           payload={"username": ana["user"]["username"], "name": NAME, "spec": _spec()})["id"]
+        agents = f"{backend}/api/agents/projects/{project}"
+        uninstall_packages(hers, line_tools.LINE_TOOLS, project)
+        api_json(f"{backend}/api/packages/projects/{project}/install", hers, method="POST",
+                 payload={"dirName": line_tools.LINE_TOOLS})
+        use_scripted_llm(backend, hers)
+        api_json(f"{agents}/install", hers, method="POST", payload={"coord": AGENT})
+        attached = api_json(f"{agents}/attachments", hers, method="POST",
+                            payload={"coord": AGENT, "target": {"kind": "canvas"}})["attachmentId"]
+        api_json(f"{backend}/api/projects/{project}/editors", hers, method="POST",
+                 payload={"username": bob["user"]["username"]})
+        played = api_json(f"{backend}/processPythonCode", his, method="POST", dataflow=project, timeout=180, payload={
+            "code": "".join(f"    {line}\n" for line in WALKS_CODE.split("\n")), "nodeType": "curio.builtin/data-loading",
+            "nodeId": WALKS, "dataflowId": project, "input": None})
+        assert played.get("output", {}).get("path"), played
+
+        script_agent_replies(
+            backend, _call(line_tools.COUNT, {"nodeId": WALKS}),
+            _call(line_tools.DROP_SHORT, {"nodeId": MAP, "under": 45, "keep": ["w4"]}), TAKEN, dataflow=project)
+        turn = api_json(f"{agents}/attachments/{attached}/run", his, method="POST", timeout=180, payload={"message": TAKE})
+
+        [card] = [part for part in turn["content"] if part["type"] == "change"]
+        assert (card["package"], [fix["title"] for fix in card["network"]["fixes"]]) == (
+            line_tools.LINE_TOOLS_NAME, ["Took out w5", f"Took out {DRAWN}"])
+        assert json.loads(_answer(_last_request(backend, project), line_tools.COUNT))["summary"] == (
+            f"{len(CORNERS)} rows. Read from the dataflow's last results.")
+
+        def listed() -> list[str]:
+            nodes = api_json(f"{backend}/api/projects/{project}", hers)["spec"]["dataflow"]["nodes"]
+            [code] = [node["content"] for node in nodes if node["id"] == EDIT]
+            return [edit["op"] for edit in _edits_of(code)[0]]
+
+        assert listed() == ["add", "remove", "remove"]
+        versions = api_json(f"{backend}/api/projects/{project}/history", hers)["versions"]
+        assert versions[-1]["what"] == f"{AGENT_NAME}, asked by Bob"
+        undone = api_json(f"{agents}/attachments/{attached}/changes/{card['changeId']}/undo", hers, method="POST", payload={})
+        assert (undone["status"], listed()) == ("undone", ["add"])

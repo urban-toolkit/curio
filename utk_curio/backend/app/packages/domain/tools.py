@@ -165,6 +165,21 @@ class ToolManifest:
             return schema
         return None if jsonschema.Draft202012Validator(_closed(schema)).is_valid(value) else schema
 
+    def entries_that_do_not_fit(self, name: str, value: object) -> tuple[list[int], dict]:
+        """``(numbers, schema)``: of the list *value* given for the parameter
+        *name*, the numbers, from 1, of the entries that do not fit, and the
+        JSON Schema each is held to. No number for any other value, nor for a
+        list that does not fit by itself, such as one too long."""
+        import jsonschema
+
+        schema = {**self.curios, **self.parameters}[name]
+        items = schema.get("items", {})
+        if not isinstance(value, list) or not items or not jsonschema.Draft202012Validator(
+                {key: held for key, held in schema.items() if key != "items"}).is_valid(value):
+            return [], items
+        each = jsonschema.Draft202012Validator(_closed(items))
+        return [number for number, one in enumerate(value, start=1) if not each.is_valid(one)], items
+
 
 def parse_tools(raw: object, *, templates: Collection[str] = ()) -> tuple[ToolManifest, ...]:
     """The tools of a manifest's ``tools``, none when it is absent. *templates*

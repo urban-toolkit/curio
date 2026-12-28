@@ -100,6 +100,10 @@ not run: {tool} needs {missing}
 
 not run: {name} does not fit what {tool} takes there, {schema}
 
+## package-tool.bad-entries
+
+not run: {name} holds entries that do not fit what {tool} takes of each, {schema}. Counted from 1, they are {numbers}.
+
 ## package-tool.no-output
 
 {node} has no output on the server yet, so {tool} has nothing to read. Tell the user to run it, then call this tool again.
