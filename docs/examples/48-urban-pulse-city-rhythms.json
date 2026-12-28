@@ -85,7 +85,7 @@
         "title": "Known places",
         "dashboardX": 0,
         "dashboardY": 334,
-        "dashboardWidth": 520,
+        "dashboardWidth": 545,
         "dashboardHeight": 150,
         "dashboardPinned": true
       },
@@ -256,7 +256,7 @@
         "title": "Pulse map",
         "dashboardX": 0,
         "dashboardY": 494,
-        "dashboardWidth": 520,
+        "dashboardWidth": 545,
         "dashboardHeight": 480,
         "dashboardPinned": true
       },
@@ -329,9 +329,9 @@
           ]
         },
         "title": "Known places",
-        "dashboardX": 570,
+        "dashboardX": 595,
         "dashboardY": 334,
-        "dashboardWidth": 520,
+        "dashboardWidth": 545,
         "dashboardHeight": 150,
         "dashboardPinned": true
       },
@@ -500,9 +500,9 @@
           "keywords": []
         },
         "title": "Pulse map",
-        "dashboardX": 570,
+        "dashboardX": 595,
         "dashboardY": 494,
-        "dashboardWidth": 520,
+        "dashboardWidth": 545,
         "dashboardHeight": 480,
         "dashboardPinned": true
       },
@@ -521,7 +521,7 @@
         "title": "Places with the same rhythm",
         "dashboardX": 0,
         "dashboardY": 0,
-        "dashboardWidth": 640,
+        "dashboardWidth": 670,
         "dashboardHeight": 270,
         "dashboardPinned": true
       },
@@ -596,9 +596,9 @@
           ]
         },
         "title": "Time",
-        "dashboardX": 650,
+        "dashboardX": 680,
         "dashboardY": 0,
-        "dashboardWidth": 200,
+        "dashboardWidth": 210,
         "dashboardHeight": 270,
         "dashboardPinned": true
       },
@@ -652,9 +652,9 @@
           ]
         },
         "title": "Similar",
-        "dashboardX": 860,
+        "dashboardX": 900,
         "dashboardY": 0,
-        "dashboardWidth": 230,
+        "dashboardWidth": 240,
         "dashboardHeight": 270,
         "dashboardPinned": true
       },
@@ -689,7 +689,7 @@
           "keywords": []
         },
         "title": "Ranks",
-        "dashboardX": 1130,
+        "dashboardX": 1180,
         "dashboardY": 0,
         "dashboardWidth": 740,
         "dashboardHeight": 330,
@@ -712,7 +712,7 @@
         "title": "Similarity",
         "dashboardX": 0,
         "dashboardY": 1010,
-        "dashboardWidth": 1090,
+        "dashboardWidth": 1140,
         "dashboardHeight": 260,
         "dashboardPinned": true
       },
@@ -840,7 +840,7 @@
           ]
         },
         "title": "Beats",
-        "dashboardX": 1130,
+        "dashboardX": 1180,
         "dashboardY": 340,
         "dashboardWidth": 740,
         "dashboardHeight": 930,

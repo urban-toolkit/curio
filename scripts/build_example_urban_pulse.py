@@ -449,12 +449,13 @@ MAPS = [f"{city}-map" for city in CITIES]
 LINKED = [(f"{city}-regions", f"{city}-map") for city in CITIES] + [
     (chart, other) for chart, others in (("rank-panes", ["beat-chart", *MAPS]), ("distance-chart", ["beat-chart", *MAPS]), ("beat-chart", MAPS)) for other in others]
 #: The dashboard: x, y, width and height of each tile. What both cities share comes first, then each city's own tiles, with room for the frame
-#: and the name the page puts around a scenario's. A tile under 200 by 150 would open at the page's own size, over its neighbors.
+#: and the name the page puts around a scenario's. A tile under 200 by 150 would open at the page's own size, over its neighbors. A map is wide enough
+#: for its whole credit beside its legend.
 TILES = {
-    "pulse-guide": (0, 0, 640, 270), "chosen-time": (650, 0, 200, 270), "similar-rhythms": (860, 0, 230, 270),
-    "new-york-places": (0, 334, 520, 150), "san-francisco-places": (570, 334, 520, 150),
-    "new-york-map": (0, 494, 520, 480), "san-francisco-map": (570, 494, 520, 480),
-    "distance-chart": (0, 1010, 1090, 260), "rank-panes": (1130, 0, 740, 330), "beat-chart": (1130, 340, 740, 930),
+    "pulse-guide": (0, 0, 670, 270), "chosen-time": (680, 0, 210, 270), "similar-rhythms": (900, 0, 240, 270),
+    "new-york-places": (0, 334, 545, 150), "san-francisco-places": (595, 334, 545, 150),
+    "new-york-map": (0, 494, 545, 480), "san-francisco-map": (595, 494, 545, 480),
+    "distance-chart": (0, 1010, 1140, 260), "rank-panes": (1180, 0, 740, 330), "beat-chart": (1180, 340, 740, 930),
 }
 
 
