@@ -1788,12 +1788,15 @@ def _grounding_context(
 
     hints = _grounding_hints(user_key, project_id, loop_ctx, verified, secrets)
     secret_values = _exec_secrets_resolver(keys)
+    folders = source_grounding.whole_paths(texts)
     ctx = source_grounding.GroundingContext(
         catalog_paths=catalog_paths,
         catalog_ids=catalog_ids,
         catalog_read=catalog_read,
         read_catalog=read_catalog,
-        user_paths=source_grounding.user_paths(texts),
+        # A lone /name may be a skill's, which a chat message names so.
+        user_paths=source_grounding.user_paths(texts) | {p for p in folders if re.search(r"[^\\/][\\/]+[^\\/]", p)},
+        user_folders=folders,
         dataflow_paths=_dataflow_paths(user_key, project_id),
         missing_paths=loop_ctx.setdefault("_missing_paths", set()),
         verified_urls=verified,
