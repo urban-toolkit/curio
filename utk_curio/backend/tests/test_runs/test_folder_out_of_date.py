@@ -240,6 +240,9 @@ def test_a_collections_node_is_out_of_date_only_once_a_file_was_cached_as_it_ran
     again = _outputs(_run(client, alice, project_id, target="step", fresh=True))
 
     assert _opens(client, alice, project_id) == (again, ["step"]), "its rows name no file cached as it ran"
+    settled = _outputs(_run(client, alice, project_id))
+    assert _opens(client, alice, project_id) == (settled, [])
+    assert _outputs(_run(client, alice, project_id)) == settled != again
 
 
 def test_a_node_finds_what_a_node_above_it_wrote_in_the_same_run(client, people, computed, records):  # noqa: F811
@@ -515,7 +518,6 @@ def looks(records, monkeypatch) -> list:
 def test_a_run_looks_at_no_path_where_files_come_through_the_data_catalog(
     client, people, sandbox, records, looks, node_code_runs_as,  # noqa: F811
 ):
-    """The sandbox is sent the same whether something is there or not."""
     alice = people.tokens["alice"]
 
     def sent(folder) -> dict:

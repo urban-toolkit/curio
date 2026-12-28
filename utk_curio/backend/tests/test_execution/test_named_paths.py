@@ -189,7 +189,6 @@ def test_an_agents_check_of_a_node_whose_folder_is_not_there_stops_before_its_co
 
 
 def test_an_agents_check_looks_at_no_path_where_files_come_through_the_data_catalog(tmp_curio, tmp_path, monkeypatch):
-    """Whether something is there or not, the same request goes out."""
     records = _file(tmp_path / "records" / "one.json").parent
 
     def sent(folder) -> list:
