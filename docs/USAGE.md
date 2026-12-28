@@ -2734,9 +2734,9 @@ the camera: at the row's point, as high in meters as the point's third
 coordinate, looking the way `direction` names, as a render pass's `direction`
 does, without `turns`. `key` names a column and `picked` the value there of the
 row to stand at, or a list, whose first value counts: with a
-[selection tag](#selection-tags), `"picked": [!! selection views !!]`, the map
-stands at the row you pick in a chart. Without `picked`, or with an empty list,
-it stands at the first row.
+[selection tag](#selection-tags), `"picked": [!! selection views !!]`, a new run
+of the map stands at the row you picked in a chart. Without `picked`, or with an
+empty list, it stands at the first row.
 `fov` is the angle the map's height spans, 45 degrees by default: with the
 `fov` of a pass's `camera`, the square in the middle of the map is the picture
 that pass counted. The mouse moves on from there, and R stands there again.

@@ -60,16 +60,25 @@ def test_the_autark_skill_says_what_a_maps_camera_does():
     skill = prompt_text("autark/SKILL.md")
     # Right under the map's line: the camera, then each of its fields, in the
     # schema's words but for "fitBounds", which frames a node's map on every
-    # layer, where the grammar alone frames it on the first, all of them in the
-    # skill an agent reads.
+    # layer, where the grammar alone frames it on the first, and "standAt", with
+    # the fields of its own, all of them in the skill an agent reads.
     at = next(i for i, line in enumerate(region) if line.startswith('- "map":'))
     said = camera["description"].split(" Read by the ", 1)[0]
     assert region[at + 1] == f'  - "camera": {said}'
-    assert {"zoom", "pitch", "bearing", "center", "motion", "fitBounds"} <= set(camera["properties"])
+    assert {"zoom", "pitch", "bearing", "center", "motion", "fitBounds", "standAt"} <= set(camera["properties"])
     words = {name: field["description"] for name, field in camera["properties"].items()}
     words["fitBounds"] = (
         'Frame the map on all its layers, as it opens without this, before "pitch" and "bearing" turn it. '
         'A camera with it takes no "center", "zoom" or "route", and its map no "terrain".'
+    )
+    words["standAt"] = (
+        'Stand at a row of a table and look its way, with no other key of the camera and no "terrain": '
+        '{"dataRef": "views", "key": "view_id", "picked": ["v12"], "direction": {"bearing": "bearing", '
+        '"pitch": "pitch"}, "fov": 60}. The eye is the row\'s point, its third coordinate the height in meters. '
+        '"picked" is the row\'s value in the column "key", or a list, whose first counts, as a selection tag gives '
+        'it; without it, the table\'s first row. "direction" is a render pass\'s, without "turns". "fov" is the '
+        'angle the map\'s height spans, 45 without it: with the "fov" of a pass\'s "camera", the square in the '
+        'middle of the map is the picture that pass counted.'
     )
     fields = [f'    - "{name}": {said}' for name, said in words.items()]
     assert region[at + 2:at + 2 + len(fields)] == fields
