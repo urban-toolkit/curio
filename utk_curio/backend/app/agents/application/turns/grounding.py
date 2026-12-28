@@ -2068,7 +2068,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "datasetId": ref.dataset_id,
             "title": ref.title,
             "format": ref.format,
-            "use": ref.use_line,
+            **_used_by(ref),
         }
         for ref in _handed_datasets(ctx)
     ]
@@ -2100,6 +2100,16 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
                 if ctx.user_messages else "",
         ),
     }
+
+
+def _used_by(ref: "source_grounding.CatalogRef") -> dict:
+    """The line that reads the dataset *ref* by its id (``use``); for one of
+    several files, whose own path is that of their list, the line that loads
+    them all, and its ``files`` (``tools.dataset_loads``)."""
+    if ref.format != "bundle":
+        return {"use": ref.use_line}
+    loads = tools.dataset_loads({"id": ref.dataset_id, "format": ref.format, "path": ref.path})
+    return {"use": loads.pop("loader", ref.use_line), **loads}
 
 
 #: How many Data Catalog datasets a content delegate is handed at most

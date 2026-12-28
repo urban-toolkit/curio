@@ -22,11 +22,16 @@ class AgentServiceError(Exception):
 
 class Refused(Exception):
     """Nothing is read, or written: *text* says why, a refusal of the call's
-    parameters when *params*, and *card* is what the chat shows of it, None
-    for nothing."""
+    parameters when *params*, *unrun* when what feeds the map has to run
+    first, *keyless* the views a selection's call may mean when all they lack
+    is a key field (``view_selects._and_then``), and *card* is what the chat
+    shows of it, None for nothing."""
 
-    def __init__(self, text: str, *, params: bool = False, card: Optional[dict] = None):
+    def __init__(self, text: str, *, params: bool = False, unrun: bool = False, keyless: tuple = (),
+                 card: Optional[dict] = None):
         super().__init__(text)
         self.text = text
         self.params = params
+        self.unrun = unrun
+        self.keyless = keyless
         self.card = card

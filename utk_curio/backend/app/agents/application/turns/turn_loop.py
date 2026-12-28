@@ -143,7 +143,9 @@ from utk_curio.backend.app.agents.application import dataset_resolution as agent
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import reports as agents_reports
 from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
+from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
+from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
@@ -643,10 +645,8 @@ class AttachmentTurn:
         """Keep *req*, the round's call, as made (:meth:`_made_again`) when
         it landed a change or put one up for review, or delegated work that
         succeeded: a mutate tool's call that succeeded, or a delegation that
-        ended ``ok`` (:attr:`delegated`), whose work landed, or that added
-        to the turn any part but its own ``delegation`` entry (a package
-        draft's proposal, an install's, a card of dataset candidates). One
-        that succeeded with neither is a check, whose result is its text
+        ended ``ok`` (:attr:`delegated`) or did work (:meth:`_did_work`). One
+        that succeeded and did none is a check, whose result is its text
         alone (:attr:`checks`). A call of a package's tool that landed edits
         or settings is not kept: what its function works on is other now, so
         the same call may go on, as one that changes so many lines a call. A
@@ -655,8 +655,7 @@ class AttachmentTurn:
         *minted* are the counts of the turn's changes and of its parts before
         the round."""
         if req.get("type") == "delegateRequest":
-            work = len(self.landed) > landed or any(
-                isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
+            work = self._did_work(landed, minted)
             made = self.delegated == "ok" or work
             if made and not work:
                 self.checks.add(key)
@@ -669,6 +668,31 @@ class AttachmentTurn:
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
         if made:
             self.made[key] = len(self.landed)
+
+    def _did_work(self, landed: int, minted: int) -> bool:
+        """Whether a delegation did more than answer, since the turn had
+        *landed* changes and *minted* parts: a change of it landed, sent to
+        the turn's events or not yet, or it added to the turn any part but
+        its own ``delegation`` entry (a package draft's proposal, an
+        install's, a card of dataset candidates)."""
+        return len(self.landed) + len(self.loop_ctx.get("_landed") or ()) > landed or any(
+            isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
+
+    def _in_words_alone(self, text: str, resolution, home: str | None) -> str:
+        """*text*, the answer of a delegation that did no work, with what says
+        that nothing changed after it (``delegate.in-words-alone``). An agent
+        whose own chat keeps the work (*home*, which for work on a node may be
+        the chat of the node's own agent), with a tool there that changes the
+        dataflow or proposes an install, Curio's or a package's its manifest
+        names, is one the user can ask for the change it writes of."""
+        there, held = "", agents_run_tools.held_by_agent(resolution.manifest)
+        its = agents_tools.resolve_grants(getattr(resolution.manifest, "tools", None) or (), held)
+        if (home not in (None, self.loop_ctx.get("attachment_id"))
+                and any(held[tool_id].effect == "mutate" for tool_id in its)
+                and agents_spec_reads.attachment_agent_id(
+                    self.user_key, self.project_id, home) == resolution.coord.split("@", 1)[0]):
+            there = " " + agent_text.message("delegate.ask-there", agent=resolution.manifest.name)
+        return f"{text}\n{agent_text.message('delegate.in-words-alone', there=there)}"
 
     def _end_unchanged(self) -> None:
         """End the turn on rounds that changed nothing: a plan its last round,
@@ -1199,8 +1223,14 @@ class AttachmentTurn:
                 return False
             # The delegate is at work in the room from its run until what it
             # made has landed.
+            landed, minted = len(self.landed), len(self.minted)
             with ExitStack() as stay:
                 status, text, child, home_att, delegate_summary = self._run_delegate(req, resolution, stay, check)
+            # A node's code goes back as it is written: the model that asked
+            # writes the result into a node whole.
+            if (status == "ok" and req["capability"] != agents_dataflow_block.NODE_CAPABILITY
+                    and not self._did_work(landed, minted)):
+                text = self._in_words_alone(text, resolution, home_att)
             # dev/72: the parent keeps the compact, linkable entry.
             self.minted.append(agents_delegates._delegation_part_for(
                 resolution, req["capability"], status, delegate_summary, home_att,

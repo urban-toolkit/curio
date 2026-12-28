@@ -122,7 +122,7 @@ def no_editor(named: networks.Named) -> networks.Refused:
 def in_an_editor(named: networks.Named) -> networks.Named:
     """*named*, the lines a call names, nothing of them read yet. Refused when
     no Map Editor holds them."""
-    if not any(feed.reading is not None for feed in named.feeds):
+    if not named.edited:
         if _givers(named):
             raise no_editor(named)
         raise networks.Refused(agent_text.message("network.nothing-feeds", node=named.name))

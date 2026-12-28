@@ -20,6 +20,10 @@ again either, its result saying that the check's result above still holds
 result is. A delegation that failed is asked again. Each such round changes
 nothing, and four in a row end the turn (``turn.ended-unchanged``).
 
+A delegation whose result is its text alone says so where its result ends
+(``delegate.in-words-alone``), and so does the line a second ask of it gets:
+gemma4 told its user that a plan another agent only wrote down was made.
+
 An empty reply was the turn's answer before, and the chat showed an empty
 message: DeepSeek, Curio's default model on dev and stable, wrote one in 28
 of 486 replies on 11-24 (run 45341666171). Runs go through the scripted
@@ -108,6 +112,9 @@ LINE_MAX_CHARS = 200
 #: What the line of a change made again says of it, and of a check run again.
 MADE_CUE = "what it made is in the dataflow, or waits for the user's review"
 CHECKED_CUE = "its result above still holds"
+#: What the result of a delegation that gave its text alone says of it, and
+#: where the user can ask for the change it proposes.
+WORDS_CUE, THERE_CUE = "changed nothing in the dataflow", "in its own chat"
 
 
 def _made_again_line() -> str | None:
@@ -203,6 +210,15 @@ def _message(message_id: str, **values) -> str | None:
         return agent_text.message(message_id, **values)
     except agent_text.AgentTextError:
         return None
+
+
+def _checked_result() -> str:
+    """The result of the first ask of :data:`CHECK`: the Researcher's answer,
+    then that it is no more than that, naming the chat where the Researcher
+    makes a change."""
+    there = _message("delegate.ask-there", agent="Researcher")
+    alone = _message("delegate.in-words-alone", there=f" {there}")
+    return f"[delegate result] {RS} (research.verify): ok\n{CHECKED}\n{alone}"
 
 
 def _saved_nodes(user, project) -> dict[str, dict]:
@@ -455,9 +471,9 @@ def test_a_check_asked_for_again_runs_its_delegate_once_and_the_turn_ends_on_the
         f"{len(asked)} requests of the turn, {len(delegated)} of the Researcher: {ended!r}")
     checked = _message("tool-round.checked-again")
     assert checked is not None and len(checked) <= LINE_MAX_CHARS and "\n" not in checked, checked
-    assert CHECKED_CUE in checked and MADE_CUE not in checked, checked
+    assert CHECKED_CUE in checked and WORDS_CUE in checked and MADE_CUE not in checked, checked
     results = _results(asked[-1], "[delegate result]")
-    assert results[0].endswith(f": ok\n{CHECKED}"), results
+    assert results[0] == _checked_result(), results
     assert results[1:] == [f"[delegate result] research.verify: error\n{checked}"] * (UNCHANGED_ROUNDS - 1), results
     line = _message("turn.ended-unchanged", rounds=UNCHANGED_ROUNDS)
     assert line is not None and (kind, ended.get("reply")) == ("done", line), ended
@@ -479,5 +495,77 @@ def test_a_check_whose_delegate_failed_is_asked_again(client, headers, project):
     assert (len(asked), len(delegated), testing_provider.pending()) == (3, 2, 0), (
         f"{len(asked)} requests of the turn, {len(delegated)} of the Researcher: {ended!r}")
     results = _results(asked[-1], "[delegate result]")
-    assert len(results) == 2 and ": error\n" in results[0] and results[1].endswith(f": ok\n{CHECKED}"), results
+    assert len(results) == 2 and ": error\n" in results[0] and results[1] == _checked_result(), results
     assert (kind, ended.get("reply")) == ("done", "Checked."), ended
+
+
+@pytest.mark.parametrize("native", [True, False], ids=["native-call", "fenced-block"])
+def test_a_delegation_that_gave_its_text_alone_says_that_nothing_changed(
+        client, headers, project, user_and_token, native):
+    """The Node Builder hands the Dataflow Builder a task. A delegate has no
+    tools, so what comes back is a plan in words, and its result says so: it
+    changed nothing, and the Dataflow Builder makes it when the user asks in
+    its own chat. The same task asked again says that nothing changed too.
+    My Reader, whose chat has no tool that changes a dataflow either, and the
+    Researcher, whose check of n1 is kept in the chat of n1's own Node
+    Builder, send the user nowhere. Code the Node Builder's own mode writes
+    comes back as it was written, for a node that is not there yet, and lands
+    in n1, whose result says nothing of the kind."""
+    user, _ = user_and_token
+    testing_provider.script_chat_capabilities(tools=native)
+    for coord in (DFB, READER, RS):
+        client.post(f"/api/agents/projects/{project}/install", json={"coord": coord}, headers=headers)
+    att = _attach(client, headers, project, NB)
+
+    def handed(capability, **inputs):
+        request = {"capability": capability, "inputs": inputs}
+        if native:
+            return {"toolCalls": [_call("delegate", request)]}
+        return "```curio.v1\n" + json.dumps({"delegateRequest": request}) + "\n```"
+
+    planned, explained = "Load the rows, then draw them on a map.", "The rows are counts."
+    laid_out = handed("dataflow.orchestrate", intent="lay out a map")
+    testing_provider.route_by_intent({"lay out a map": planned, "say what the rows are": explained,
+                                      "check the rows": CHECKED, "count three times": "return 3",
+                                      "count twice": "return 2"})
+    testing_provider.push_replies(
+        laid_out, laid_out, handed("conversation.respond", intent="say what the rows are"),
+        handed("research.verify", intent="check the rows", nodeId="n1"),
+        handed("node.content.generate", intent="count three times", nodeType=CA),
+        handed("node.content.generate", intent="count twice", nodeId="n1"), "Here is what is proposed.", attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, "run")
+    asked, delegated = _by_whom(_run_calls())
+    assert (kind, len(asked), len(delegated)) == ("done", 7, 5), ended
+    results = ([m["content"] for m in asked[-1] if m.get("role") == "tool"] if native
+               else _results(asked[-1], "[delegate result]"))
+    first, again, answered, checked, code, written = results
+    assert planned in first and WORDS_CUE in first, first
+    assert "Dataflow Builder" in first and THERE_CUE in first, first
+    assert CHECKED_CUE in again and WORDS_CUE in again, again
+    for text, result in ((explained, answered), (CHECKED, checked)):
+        assert text in result and WORDS_CUE in result and THERE_CUE not in result, result
+    assert code.rpartition(": ok\n")[2] == "return 3", code
+    assert _saved_nodes(user, project)["n1"]["content"] == "return 2"
+    assert "'n1'" in written and WORDS_CUE not in written, written
+
+
+@pytest.mark.parametrize("reply", ["return 3", json.dumps({
+    "content": "return 3", "widgets": [{"name": "rows", "type": "number", "value": 3}],
+})], ids=["code", "code-with-widgets"])
+def test_the_code_a_delegation_gives_lands_as_the_result_holds_it(client, headers, project, user_and_token, reply):
+    """The Node Builder asks its own mode for the code of a node that is not
+    there yet, then sends the whole result on in node.create, which reads the
+    code out of it."""
+    user, _ = user_and_token
+    att = _attach(client, headers, project, NB)
+    testing_provider.route_by_intent({"count three times": reply})
+    testing_provider.push_replies({"toolCalls": [_call("delegate", {
+        "capability": "node.content.generate", "inputs": {"intent": "count three times", "nodeType": CA},
+    })]}, "Here is the code.", attachment=att)
+    _ask(client, headers, project, att, "run")
+    [result] = [m["content"] for m in _by_whom(_run_calls())[0][-1] if m.get("role") == "tool"]
+    create = _call("node.create", {"nodeType": CA, "content": result, "title": "Three"})
+    testing_provider.push_replies({"toolCalls": [create]}, "Added.", attachment=att)
+    kind, ended, _ = _ask(client, headers, project, att, "run")
+    added = [n.get("content") for n in _saved_nodes(user, project).values() if n["id"] != "n1"]
+    assert (kind, added) == ("done", ["return 3"]), (result, ended)
