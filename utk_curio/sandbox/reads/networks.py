@@ -25,9 +25,7 @@ words each for the agent by its code (``application/networks.py``).
 """
 from __future__ import annotations
 
-import contextlib
 import functools
-import itertools
 import json
 import math
 import re
@@ -88,9 +86,6 @@ NOT_MENDED_NAMED = 8
 #: length, or so many lines where that allows more.
 MOST_REMOVED = 0.1
 MOST_LINES_REMOVED = 3
-#: How many ids the lines a call adds leave free, for those a person's split
-#: made on the code before it takes.
-IDS_LEFT = 10
 #: How many of the lines a call would cut off a refusal names.
 CUT_OFF_NAMED = 8
 
@@ -346,32 +341,23 @@ def fix(layers: MapLayers, ask) -> dict:
     others (``feature_edits_code.settings_with``, with what ``editor`` holds).
     A line one adds carries the values of the line it was cut from, so none of
     them is for an agent to read. The edits go through the node's own function
-    first: the layer must come out with the lines the fixes leave."""
-    from utk_curio.sandbox.util import feature_edits, feature_edits_code, network_check, network_fix
+    first: the layer must come out with the lines the fixes leave
+    (``line_edits.LineEdits``)."""
+    from utk_curio.sandbox.util import line_edits, network_check, network_fix
 
     by_kinds, by = "kinds" in ask, ask.get("by")
     asked = _kinds_of(ask) if by_kinds else _fixes_of(ask)
     if not isinstance(by, str) or not by:
         raise _refused(400, "bad-read", "a fix says which agent makes it")
     lines, network = _network(layers, ask)
-    held = lines.layer.held
-    if held is None:
-        raise _refused(400, "bad-read", "no Map Editor holds this layer")
-    there = layers.edits_on(held)
-    if there and lines.layer.key not in (None, lines.key):
-        raise _refused(400, "other-key", "the Map Editor's edits of this layer name its lines by another column",
-                       key=lines.key, editorKey=lines.layer.key)
+    into = line_edits.LineEdits(layers, lines)
 
     before = lines.found(network)
-    rows = Counter(map(feature_edits._id_key, _column(lines.table, lines.key).tolist()))
-    taken = [*lines.ids, *layers.ids_brought(held, lines.key), *(edit["id"] for edit in there if edit["op"] == "add")]
-    mending_of = functools.partial(network_fix.Mending, held=rows, tolerance=lines.tolerance, new_ids=_new_ids(taken))
-    removed = functools.cache(lambda: _removed_before(layers, lines, network, [
-        edit for edit in there if edit["op"] == "remove" and edit.get("enabled") is not False
-        and str(edit.get("label") or "").startswith(f"{by}, ")]))
-    editor = {"layer": held.name, "key": lines.key, "crs": lines.crs, "made": held.made}
+    mending_of = functools.partial(
+        network_fix.Mending, held=into.rows, tolerance=lines.tolerance, new_ids=into.new_ids())
+    removed = functools.cache(lambda: _removed_before(network, into.before_removals_of(by)))
     if by_kinds:
-        mending = _ByKinds(layers, ask, lines, network, before, mending_of, removed, editor)
+        mending = _ByKinds(ask, lines, network, before, mending_of, removed, into)
         mending.mend()
     else:
         mending = mending_of(network, before["groups"], lines.ids, lines.shapes)
@@ -380,20 +366,9 @@ def fix(layers: MapLayers, ask) -> dict:
         if mending.misfits:
             raise _refused(422, "misfit", "not every fix fits the network", fixes=mending.misfits)
 
-    values, left = _values_of(lines, sorted(set(mending.part_of.values())))
     edits = [edit for made in mending.fixes for edit in made["edits"]]
-    for edit in edits:
-        carried = values[mending.part_of[edit["id"]]] if edit["op"] == "add" else None
-        if carried:
-            edit["values"] = carried
-    settings = feature_edits_code.normalize_edit_features(
-        feature_edits_code.settings_with(layers.settings, edits, **editor))
-    table, skipped = layers.edited_by(settings, held)
-    kept, shapes = _lines_in(table)
-    if skipped > layers.unmatched or _same_lines(_column(table, lines.key)[kept].tolist(), shapes) != _same_lines(
-            *zip(*((line.id, line.shape) for line in mending.lines))):
-        raise _refused(422, "not-applied", "the node's own function does not make of the edits what the fixes leave",
-                       skipped=max(0, skipped - layers.unmatched))
+    left = into.give_values(edits, mending.part_of)
+    into.check(edits, [(line.id, line.shape) for line in mending.lines])
 
     after = mending.found if by_kinds else lines.found(mending.network)
     for groups, now in ((before["groups"], after["groups"]),
@@ -409,7 +384,7 @@ def fix(layers: MapLayers, ask) -> dict:
         "fixes": [{name: value for name, value in made.items() if name != "edits"} for made in mending.fixes],
         "leftOut": mending.left_out, "columnsLeft": left,
         "before": lines.counted(before, len(lines.ids)), "after": lines.counted(after, len(mending.lines)),
-        "editor": editor, "edits": [made["edits"] for made in mending.fixes],
+        "editor": into.editor, "edits": [made["edits"] for made in mending.fixes],
         **({"byKinds": mending.told()} if by_kinds else {}),
     }
 
@@ -435,46 +410,6 @@ def _fixes_of(ask) -> list:
                 fits(name, one[name]) for name in names):
             raise _refused(400, "bad-read", f"fix {number} is none a network takes")
     return fixes
-
-
-def _new_ids(taken):
-    """The ids the lines a call adds take where *taken* are: those the mouse's
-    tools would give one after the other (``network_tools.next_id``), but for
-    the first :data:`IDS_LEFT`."""
-    from utk_curio.sandbox.util import network_tools
-
-    first, used = network_tools.next_id(taken, []), {value for value in taken if isinstance(value, str)}
-    free = itertools.count(first) if not isinstance(first, str) else (
-        name for name in map("new-{}".format, itertools.count(1)) if name not in used)
-    return itertools.islice(free, IDS_LEFT, None)
-
-
-def _values_of(lines: _Lines, places) -> tuple:
-    """``(values, left)``: what a part of each line in *places*, added as a
-    line, keeps of its properties, by its place, as the page reads them
-    (``network_tools.carried_values``), and the columns an edit cannot hold."""
-    import numpy as np
-
-    from utk_curio.sandbox.util import network_tools, parsers
-
-    if not places:
-        return {}, []
-    rows = np.flatnonzero(lines.kept)[places].tolist()
-    features = [lines.layer.fc["features"][row] for row in rows] if lines.layer.fc is not None else (
-        parsers.parseOutput(lines.table.iloc[rows])["data"]["features"])
-    carried = [network_tools.carried_values(feature.get("properties"), lines.key) for feature in features]
-    return {place: values for place, (values, _left) in zip(places, carried)}, list(
-        dict.fromkeys(column for _values, left in carried for column in left))
-
-
-def _same_lines(ids, shapes) -> Counter:
-    """The lines *ids* and *shapes* give, to compare: each its id as an edit
-    names it, and its corners to the last digit."""
-    import shapely
-
-    from utk_curio.sandbox.util.feature_edits import _id_key
-
-    return Counter(zip(map(_id_key, ids), shapely.to_wkb(list(shapes)).tolist()))
 
 
 def _cut_off(before, after, own, network) -> Optional[dict]:
@@ -515,15 +450,14 @@ class _Removed(NamedTuple):
                 "lines": count, "mostLines": MOST_LINES_REMOVED}
 
 
-def _removed_before(layers: MapLayers, lines: _Lines, network, earlier) -> _Removed:
-    """What the edits *earlier* of the node's code, those one agent removed
-    lines with, took of the *network* (:class:`_Removed`)."""
+def _removed_before(network, before) -> _Removed:
+    """What one agent removed of the *network* in its calls before
+    (:class:`_Removed`), *before* being the layer as it would be without that
+    (``LineEdits.before_removals_of``), None when it removed nothing."""
     now = float(network.lengths.sum())
-    if not earlier:
+    if before is None:
         return _Removed(0, 0.0, now)
-    edits = [edit for edit in layers.settings["edits"] if not any(edit is one for one in earlier)]
-    table, _skipped = layers.edited_by({**layers.settings, "edits": edits}, lines.layer.held)
-    without = network.with_lines(_lines_in(table)[1], None)
+    without = network.with_lines(_lines_in(before)[1], None)
     whole = float(without.lengths.sum())
     return _Removed(max(0, len(without) - len(network)), max(0.0, whole - now), whole)
 
@@ -563,23 +497,19 @@ class _ByKinds:
     characters, its comment lines left out, each under the label its ``labels``
     give the kind of the fix."""
 
-    def __init__(self, layers: MapLayers, ask, lines: _Lines, network, found, mending_of, removed, editor):
+    def __init__(self, ask, lines: _Lines, network, found, mending_of, removed, into):
         from utk_curio.sandbox.util import network_check
-        from utk_curio.sandbox.util.feature_edits_code import edit_features_code, py_literal
 
-        self._ask, self._layer, self._mending_of, self._removed = ask, lines, mending_of, removed
-        self._bare, self._editor = {**layers.settings, "edits": []}, editor
+        self._ask, self._layer, self._mending_of, self._removed, self._into = ask, lines, mending_of, removed, into
         first = mending_of(network, found["groups"], lines.ids, lines.shapes)
         self.lines, self.network, self.found, self._joined = first.lines, network, found, network_check.joined(network)
         self.fixes, self.left_out, self.part_of, self.gone, self.gone_metres = [], [], {}, 0, 0.0
         #: Why each place the last round looked at is not mended, by its key,
         #: and why each whose fix would cut lines off is not tried again.
         self._why, self._aside = {}, {}
-        #: The characters of the node's code, with what its call says once it
-        #: holds new edits; and whether the next fix has no room there.
-        self._written, self._full = len(py_literal(editor)), False
-        with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
-            self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
+        #: The characters of the node's code, and whether the next fix has no
+        #: room there.
+        self._written, self._full = into.written, False
         #: The lines each entry of ``left`` names, by their places in the
         #: layer; and the entries that named a place other than a part.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
@@ -730,14 +660,12 @@ class _ByKinds:
     def _size(self, mending) -> int:
         """The characters the edits of the last fix of *mending* take in the
         node's code, a line of its call each."""
-        from utk_curio.sandbox.util.feature_edits_code import py_literal, settings_with
-
         made = mending.fixes[-1]
         of = {one["id"]: self.lines[mending.part_of[one["id"]]].of for one in made["added"]}
-        values, _left = _values_of(self._layer, sorted({*of.values()}))
-        edits = [{**edit, "label": (self._ask.get("labels") or {}).get(made["kind"], ""),
-                  **({"values": values[of[edit["id"]]]} if edit["op"] == "add" else {})} for edit in made["edits"]]
-        return sum(len(f"\n    {py_literal(edit)},") for edit in settings_with(self._bare, edits, **self._editor)["edits"])
+        values, _left = self._into.values_of(sorted({*of.values()}))
+        return self._into.characters([
+            {**edit, "label": (self._ask.get("labels") or {}).get(made["kind"], ""),
+             **({"values": values[of[edit["id"]]]} if edit["op"] == "add" else {})} for edit in made["edits"]])
 
     def _hold_together(self, after) -> tuple:
         """``(kept, cut_off)``: how many of a round's first fixes cut no line
