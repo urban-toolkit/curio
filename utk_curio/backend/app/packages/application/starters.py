@@ -14,7 +14,9 @@ Data Pool or Python Computation built-ins) contribute no starter, and the
 editor opens empty.
 
 A template whose starter is a node's whole content (``starterIsContent``)
-gives it to a node an agent's plan creates too: :func:`content_starters`.
+gives it to a node an agent's plan creates too: :func:`content_starters`. Any
+template that comes with working code gives it to a node an agent's
+``node.create`` makes with no content: :func:`working_starter`.
 Every template's declared widgets go to such a node: :func:`declared_widgets`.
 The shipped catalog's starters, read the same way with no account's store,
 are :func:`catalog_starters`.
@@ -36,6 +38,7 @@ from utk_curio.backend.app.packages.application import (
     templates as packages_templates,
 )
 from utk_curio.backend.app.packages.application.model_packages import model_default_cell
+from utk_curio.backend.app.packages.builder.factory import _looks_like_placeholder_source
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest, TemplateManifest
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
@@ -170,27 +173,59 @@ def template_starter(user_key: str, project_id: str, node_type: object) -> tuple
     The template resolves as :func:`content_starters` resolves it, to the
     first package in the project's scope that holds it, in one snapshot under
     the per-user seed lock."""
-    wanted = packages_templates.canonical_template_id(node_type)
-    if not wanted:
-        return None, ""
     scope = packages_project_packages._lockfile_or_empty(user_key, project_id)  # project-spec I/O: outside
     with package_seed_lock(user_key, shared=True):
-        store = packages_store_reads._store_index(user_key)
-        for dir_name, manifest in packages_templates._in_scope(scope, store):
-            if isinstance(manifest, Exception):
-                continue
-            template = next((t for t in manifest.templates
-                             if f"{manifest.package_id}/{t.template_id}" == wanted), None)
-            if template is None:
-                continue
-            if template.source:
-                read = _read_source(user_key, dir_name, template)
-                suffix = "." + template.source.rsplit(".", 1)[-1].lower() if "." in template.source else ""
-                return (read[1], STARTER_LANGUAGES.get(suffix, "")) if read is not None else (None, "")
-            if manifest.kind == "model" and manifest.model is not None:
-                return model_default_cell(manifest, package_dir(user_key, dir_name)), "python"
+        dir_name, manifest, template = _in_the_project(user_key, scope, node_type)
+        if template is None:
             return None, ""
-    return None, ""
+        if template.source:
+            read = _read_source(user_key, dir_name, template)
+            suffix = "." + template.source.rsplit(".", 1)[-1].lower() if "." in template.source else ""
+            return (read[1], STARTER_LANGUAGES.get(suffix, "")) if read is not None else (None, "")
+        if manifest.kind == "model" and manifest.model is not None:
+            return model_default_cell(manifest, package_dir(user_key, dir_name)), "python"
+        return None, ""
+
+
+def _in_the_project(user_key: str, scope, node_type: object) -> tuple:
+    """``(folder, manifest, template)`` of the template *node_type* names, in
+    the first package of *scope*, the project's, that holds it, or three
+    Nones. Called under the store's lock."""
+    wanted = packages_templates.canonical_template_id(node_type)
+    store = packages_store_reads._store_index(user_key)
+    for dir_name, manifest in packages_templates._in_scope(scope, store) if wanted else ():
+        for template in () if isinstance(manifest, Exception) else manifest.templates:
+            if f"{manifest.package_id}/{template.template_id}" == wanted:
+                return dir_name, manifest, template
+    return None, None, None
+
+
+def _only_a_place_to_start(code: str) -> bool:
+    """Whether *code*, a template's ``source``, is only a place to start
+    writing: nothing but comments, or what the package builder opens a new
+    template with (``factory._STARTER_CODE_SENTINEL``)."""
+    return _looks_like_placeholder_source(code) or all(
+        line.lstrip().startswith(("#", "//")) for line in code.splitlines() if line.strip()
+    )
+
+
+def working_starter(user_key: str, project_id: str, node_type: object) -> dict | None:
+    """What a node of the template *node_type* names starts with when an
+    agent's ``node.create`` gives it no content: ``{"content", "widgets"}``,
+    the text of its ``source`` file and the template's widgets, as one dropped
+    from the palette does. None when the template comes with no working code:
+    it names no ``source``, as Python Computation, or an onnx model's, whose
+    cell Curio writes is a skeleton to fill in (``domain/default_cells.py``),
+    or its source is :func:`_only_a_place_to_start`.
+
+    The template resolves as :func:`template_starter` resolves it."""
+    scope = packages_project_packages._lockfile_or_empty(user_key, project_id)  # project-spec I/O: outside
+    with package_seed_lock(user_key, shared=True):
+        dir_name, _manifest, template = _in_the_project(user_key, scope, node_type)
+        read = _read_source(user_key, dir_name, template) if template is not None and template.source else None
+    if read is None or _only_a_place_to_start(read[1]):
+        return None
+    return {"content": read[1], "widgets": [dict(w) for w in normalize_widgets(template.widgets)]}
 
 
 def catalog_starters() -> dict[str, str]:

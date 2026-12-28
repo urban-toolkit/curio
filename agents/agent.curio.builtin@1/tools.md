@@ -194,12 +194,16 @@ Propose installing ONE node package from the Nodes Catalog into this project. Pa
 
 ## node.create
 
-Add ONE new node to the canvas, connected to the nodes that feed it. Params: {"nodeType": "<packageId>/<templateId>", "content": "...", "inputs": ["<node id>", ...], "title": "<the node's name, shown in its header>", "goal": "<one-line purpose>", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}, "widgets": [...], "dataPool": {...}, "simpleVis": {...}}: all but nodeType and content are optional; a note template renders title and backgroundColor, so give both for notes. inputs are the nodes that feed it, in order: the first is its input_0. When you cannot tell which, leave inputs out and say in your reply which to connect. A template whose starter is a node's whole content, such as a chart of the Vega-Lite package, gives the node that starter: leave content empty and set its widgets by name in "widgets". nodeType must be an id from the "Available node templates" list, never invented. The node lands at once with its connections, for everyone in the dataflow, and the user can undo it from the chat.
+Add ONE new node to the canvas, connected to the nodes that feed it. Params: {"nodeType": "<packageId>/<templateId>", "content": "...", "inputs": ["<node id>", ...], "title": "<the node's name, shown in its header>", "goal": "<one-line purpose>", "appearance": {"backgroundColor": "<palette name or #RRGGBB>"}, "widgets": [...], "dataPool": {...}, "simpleVis": {...}}: all but nodeType are optional; a note template renders title and backgroundColor, so give both for notes. inputs are the nodes that feed it, in order: the first is its input_0. When you cannot tell which feed it, leave inputs out and say in your reply which to connect. Leave content out and the node starts from the code its template comes with, as a package's does; a template whose starter is a node's whole content, such as a chart of the Vega-Lite package, takes no other. Set the template's widgets by name in "widgets", in a plan or a node.create alike. nodeType must be an id from the "Available node templates" list, never invented. The node lands at once with its connections, for everyone in the dataflow, and the user can undo it from the chat.
+
+### Native
+
+Add ONE new node to the canvas, connected to the nodes that feed it. A note template renders title and backgroundColor, so give both for notes. When you cannot tell which nodes feed it, leave inputs out and say in your reply which to connect. Leave content out and the node starts from the code its template comes with, as a package's does; a template whose starter is a node's whole content, such as a chart of the Vega-Lite package, takes no other. Set the template's widgets by name in widgets, in a plan or a node.create alike. The node lands at once with its connections, for everyone in the dataflow, and the user can undo it from the chat.
 
 ### Parameters
 
-- nodeType: A <packageId>/<templateId> id from the Available node templates list.
-- content: The node's content: empty for a node that holds none, such as a {{template.label:curio.builtin/data-pool}}.
+- nodeType: A <packageId>/<templateId> id from the Available node templates list, never invented.
+- content: The node's content. Leave it out to start from the code the template comes with, and for a node that holds none, such as a {{template.label:curio.builtin/data-pool}}.
 - inputs: The ids of the nodes that feed the new one, in the order of its input circles, input_0 first. Leave it out when you cannot tell which feed it.
 - title: The node's name, shown in its header; without one, it is its template's label. A note's title is its heading.
 - goal: The node's purpose, in one line.

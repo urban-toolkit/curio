@@ -7,7 +7,9 @@ mint, so its card shows what landed.
 Every other template keeps its path, in which a planned node is created empty
 and Solve writes its content: Rasterization's Raster Calculator, whose operation
 the agent writes for each use, and Rasterize Buildings, whose starter is a
-starting point."""
+starting point. A ``node.create`` with no content starts a node of one that
+comes with working code from that code
+(``test_a_new_node_starts_from_its_templates_code.py``)."""
 
 from __future__ import annotations
 
@@ -262,15 +264,14 @@ class TestACreatedTemplateStartsFromItsStarter:
         user, token = user_and_token
         starter, widgets = _vega_lite_bars()
         create = TestNodeCreate()._create_tail_json
-        calculator = create(nodeType="curio.rasterization/raster-calculator", content="")
+        python = create(nodeType="curio.builtin/python-computation", content="")
         bars = create(nodeType="curio.vega-lite/bars", title="Mean shadow", content="",
                       widgets=[{"name": "y", "type": "text", "value": "shadow_minutes"}])
         helper, card, created, results = self._run(
-            client, user, token, alice_project, monkeypatch, calculator, bars,
+            client, user, token, alice_project, monkeypatch, python, bars,
         )
         refused, landed = results
-        # A template whose starter is not its content keeps today's rule: its
-        # code is the agent's to write.
+        # A template that comes with no code: its code is the agent's to write.
         assert "params.content must be a non-empty string" in refused, refused
         assert landed.startswith("[tool result] node.create: applied"), landed
         # The card shows what landed: the template's spec, as its package holds it.

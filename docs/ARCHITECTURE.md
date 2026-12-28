@@ -4699,9 +4699,20 @@ refused (`mint.starter-is-content`, which names the template's widgets). The
 mint reads the starter with `content_starters` and sets the request's widgets
 over the template's with `widget_grammar.set_over`, so the change's card shows
 the spec and the widgets the node holds. Neither the source-grounding gate nor
-the document check reads the starter, as neither reads a plan's. A template
-whose starter is not its whole content keeps its rule: the request gives the
-content.
+the document check reads the starter, as neither reads a plan's.
+
+A `node.create` of any other template may leave its content out too when the
+template comes with working code: the node starts from that code and the
+template's widgets, as one dropped from the palette does
+(`starters.working_starter`, `mint._node_create_content`). Working code is a
+`source` its manifest names that is more than a place to start writing: neither
+comments alone nor the text the package builder opens a new template with. The
+code then passes the checks code of the request's own passes, a widget it does
+not read is refused (`mint.widgets-not-declared`), and the result gives it to the
+model (`change.node-own-code`), with the data it waits for when its Data holds no
+dataset (`change.node-empty-data`). With no such code, as for Python
+Computation, or an onnx model's template with no `source`, whose cell is a
+skeleton to fill in, the request gives the content (`mint.content-required`).
 
 ### Dataset widgets and drops
 

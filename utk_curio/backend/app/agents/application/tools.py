@@ -876,7 +876,7 @@ REGISTRY: dict[str, ToolContract] = {
                 "dataPool": _data_pool(say),
                 "simpleVis": _simple_vis(say),
             },
-            "nodeType", "content",
+            "nodeType",
         ),
     ),
     # dev/89, consumers: the Node Builder (its package-writing mode's drafts),
