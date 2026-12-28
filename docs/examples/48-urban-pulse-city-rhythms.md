@@ -91,8 +91,9 @@ to another, never data.
    the 24 hours, and Alcatraz at 16.
 4. Change **Time** to another hour, a weekday or a month. The maps show how much goes on then, and Beats
    turns to that kind of time.
-5. Drag a brush in **Ranks** over some points. Beats shows those pulses, and the maps light them. Point at a
-   row of Beats to light that pulse alone.
+5. Drag a brush in **Ranks** over some points, or click a point of Similarity. Beats shows those pulses, and
+   the maps light them. Point at a row of Beats to light that pulse alone. To take a pick back, click an empty
+   place in the same chart.
 6. In New York's **Known places**, ask about another place. For Times Square, too, Alcatraz comes first, at
    4.35. For Washington Square Park it is Coit Tower, at 3.75.
 

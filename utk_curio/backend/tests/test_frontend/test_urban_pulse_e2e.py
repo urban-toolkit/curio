@@ -10,7 +10,8 @@ what its walkthrough says:
 - drags a brush in Ranks: Beats shows the brushed pulses alone, and both maps
   light them, with no run;
 - points at a row of Beats: the map lights that pulse, and Beats keeps its rows;
-- clicks Alcatraz in Similarity: its map lights it, and Beats shows it;
+- clicks Alcatraz in Similarity: its map lights it, and Beats shows it, until a
+  click beside the points takes it back;
 - draws a region on San Francisco's map and commits it: the pulses inside are
   references too, and share one row of Similarity, and Beats grows by a row for
   each and for those nearest to it; undone and committed, the views are as they
@@ -203,6 +204,15 @@ class TestUrbanPulse:
         # In its area's color, though no pulse of the other area shows.
         for each in (SIMILARITY, BEATS):
             save_node_closeup(page, STEM, each, test_name=f"clicked-{each}", still=True, sweep_toasts=True)
+
+        # Between the reference and the nearest pulse there is no point: a click there takes the pick back.
+        frame_nodes(page, [SIMILARITY])
+        points = {mark["datum"]["name"]: mark for mark in _marks(page, SIMILARITY) if "pulse_id" in mark["datum"]}
+        reference, nearest = points["Rockefeller Center"], points["Alcatraz"]
+        page.mouse.click(*assert_in_view(page, (reference["x"] + nearest["x"]) / 2, nearest["y"], "a place with no point"))
+        park_pointer(page, bare=True)
+        _until(page, lambda: _rows(page), OPENS_ON, "Beats is as it opened")
+        _until(page, lambda: _lit_on_the_maps(page), [], "no map lights a pulse")
 
     def test_a_region_drawn_on_the_map_makes_the_pulses_inside_references(self, opened, workflow_page):
         page, editor = workflow_page, "san-francisco-regions"
