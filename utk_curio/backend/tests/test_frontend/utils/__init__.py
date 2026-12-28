@@ -337,6 +337,7 @@ from .offline_install import (  # noqa: F401
     offline_catalog_package,
     catalog_test_package,
 )
+from .street_tiles import STREET_BASEMAPS, draws_streets, drawn_tile, street_tiles  # noqa: F401
 from .stand_ins import (  # noqa: F401
     STAND_INS,
     StandIn,

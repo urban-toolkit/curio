@@ -479,6 +479,18 @@
       "Rasters"
     ]
   },
+  "52-downtown-brooklyn-lots": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",
