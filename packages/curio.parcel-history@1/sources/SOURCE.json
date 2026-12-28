@@ -1,0 +1,16 @@
+{
+  "upstream": "https://github.com/urban-toolkit/autark",
+  "commit": "12fb678011d9ac8c99afa9388b521122c8b72f75",
+  "files": {
+    "usecases/scripts/urban_chronicles/prepare.py": "7fe87d7a0597b506309a80d5816442c067a7b0af2a628ccf3e30be30c5668289",
+    "usecases/src/chronicles/data.ts": "64c3b8a83d4a0de8cb75cb04d88693d7e1b0e181ed8b5e3c3adbf8d390c1b4a3",
+    "usecases/src/chronicles/parcel-history.ts": "85fd6040a2e7925bba33859c33e1a04d8a7f9b1a4b7c5d0a492f55adcbc46a71"
+  },
+  "adaptations": [
+    "parcel_history.py is written anew in Python, with geopandas, Shapely and SciPy, from four functions: register_geometry with reusable (prepare.py), queryParcelLinks (data.ts, a DuckDB query), and parentLots and parcelLineages (parcel-history.ts).",
+    "The shapes are measured in the UTM zone of the lots' extent. register_geometry measures in EPSG:2263, New York's own feet, and queryParcelLinks in degrees.",
+    "The next year of a lot is the next year of the table, as Autark's is the next of its releases. The columns that hold the number, the year and the block are settings, and so are the 25%, the 1 cm and the 99.9%.",
+    "Two columns are new: became says what became of each lot, and lineage_became says it of the whole lineage. Autark says it only under the pointer, as how many lots merged or split.",
+    "parcelHistory, which gives a lineage's shapes period by period, is not here: a dataflow does it where it draws them."
+  ]
+}

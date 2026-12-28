@@ -89,8 +89,9 @@ def test_skills_ref_validates_every_skill_a_shipped_package_ships():
         for folder in skill_folders(root)
     }
     assert list(folders) == [
-        "curio.building-proposals@1/building-proposals", "curio.rasterization@1/rasterization",
-        "curio.vega-lite@1/vega-lite-charts", "model.curio.sam3@1/sam3-tracking", "model.curio.tile2net@1/tile2net",
+        "curio.building-proposals@1/building-proposals", "curio.parcel-history@1/parcel-history",
+        "curio.rasterization@1/rasterization", "curio.vega-lite@1/vega-lite-charts",
+        "model.curio.sam3@1/sam3-tracking", "model.curio.tile2net@1/tile2net",
     ], list(folders)
     problems = {name: skills_ref.validate(folder) for name, folder in folders.items()}
     assert problems == {name: [] for name in folders}
