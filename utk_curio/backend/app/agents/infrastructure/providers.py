@@ -190,6 +190,16 @@ it, and that endpoint gets no room again in this process; the turn says so
 the tools or the reply schema. ``ChatTurn.output_limit`` is the limit the
 request that answered carried, the room included.
 
+**An endpoint that is spared.** A turn can do without some of its requests,
+such as the pick of its message's skills (``skill_picks.py``), which asks
+:func:`spared` first. An endpoint, its API type, base URL and model, is spared
+them for :data:`SPARED_S` in this process, once its server answered any
+request there with a 429, as each of them takes the place of one the turn
+needs: the one a request ended with (:func:`_note_the_end`), or, of a call
+made under a bound, one its SDK or Curio then waits out and asks again after
+(:func:`_heard_by`). So it is once :data:`SPARED_AFTER` of them in a row got
+no answer (:func:`note_optional`), as each had its turn wait for nothing.
+
 **The model's context window.** A request too long for its model's context
 window is refused by its server: an OpenAI-compatible server's 400 that names
 the context length (OpenAI's ``context_length_exceeded``, the "maximum context
@@ -416,10 +426,22 @@ _anthropic_maxima: dict[tuple[str, str], int] = {}
 #: ``(model, base URL)``, on :func:`_lookup_clock`.
 _anthropic_failed_at: dict[tuple[str, str], float] = {}
 _anthropic_maxima_lock = threading.Lock()
+#: How long an endpoint is asked for nothing a turn can do without (see the
+#: module docstring), and how many such requests in a row get no answer
+#: before it is.
+SPARED_S = 600.0
+SPARED_AFTER = 2
+#: Since when each such endpoint is spared, on :func:`_lookup_clock`, and how
+#: many such requests in a row each endpoint left with no answer, by
+#: ``(api_type, base_url, model)`` (:func:`_endpoint`).
+_spared_at: dict[tuple[str, str, str], float] = {}
+_missed: dict[tuple[str, str, str], int] = {}
+_spared_lock = threading.Lock()
 
 
 def _lookup_clock() -> float:
-    """The clock a failed listing's wait runs on (:data:`_ANTHROPIC_LOOKUP_RETRY_S`):
+    """The clock a failed listing's wait (:data:`_ANTHROPIC_LOOKUP_RETRY_S`)
+    and an endpoint's being spared (:data:`SPARED_S`) run on:
     ``time.monotonic``, which a test moves on through this name."""
     return time.monotonic()
 #: The finish reasons a whole Gemini turn is taken with, by their names: none
@@ -577,10 +599,19 @@ def _in_curios_words(failure: BaseException) -> str:
     return agent_text.message("turn.answer-unreadable")
 
 
+def _note_the_end(exc: BaseException, config: ProviderConfig) -> None:
+    """Note how a request on *config* that raised *exc* ended: on *exc*
+    (:func:`_note_the_outcome`), and, when its server gets too many requests,
+    of the endpoint, which is spared from now on (:func:`spare`)."""
+    _note_the_outcome(exc)
+    if is_too_many_requests(exc):
+        spare(config)
+
+
 def _redacted(exc: BaseException, config: ProviderConfig) -> str:
     """*exc*, what a request to a model's server raised, as
     :func:`redacted_text` tells it, once how it ended is noted."""
-    _note_the_outcome(exc)
+    _note_the_end(exc, config)
     return redacted_text(exc, config)
 
 
@@ -967,26 +998,27 @@ def _provider_base_url(config: ProviderConfig) -> str:
     return _ANTHROPIC_BASE_URL if (config.api_type or "").strip() == "anthropic" else _GEMINI_BASE_URL
 
 
-def _sdk(kind: str, **settings):
+def _sdk(kind: str, config: ProviderConfig, **settings):
     """A client of a provider's SDK: ``"openai"`` (an OpenAI-compatible
-    endpoint), ``"anthropic"`` or ``"gemini"``, made with *settings*. The
-    one place in Curio such a client is made, for a turn, whole or streamed,
-    the native-tools trial, a listing of the models and /monitor's check of
-    a model alike.
+    endpoint), ``"anthropic"`` or ``"gemini"``, made with *settings* for
+    requests on *config*. The one place in Curio such a client is made, for a
+    turn, whole or streamed, the native-tools trial, a listing of the models
+    and /monitor's check of a model alike.
 
     A client made for a call under a bound is closed when the call ends
     (:meth:`_Call.closes`), so neither its SDK nor Curio sends the request
     again, or as the call returns (:meth:`_Call.returned`), and sends through
     an HTTP client that hands the call each connection it opens, as it opens
     it (:func:`_shut_at_its_end`): the call's end shuts it, whether its
-    server began to answer or not. That client is its SDK's
+    server began to answer or not. It also reads the status of each answer
+    (:func:`_heard_by`). That client is its SDK's
     ``DefaultHttpxClient``, or for Gemini an httpx2 client of its own, with
     no wait of its own, as the SDK names each request's, in its
     ``HttpOptions``, whose other options, the timeout among them, are kept;
     either is closed with the call, as its SDK's client is. A client made
     outside a bound is made with *settings* as they are."""
     call = _current_call()
-    hooks = {"request": [_shut_at_its_end]} if call is not None else None
+    hooks = {"request": [_shut_at_its_end], "response": [_heard_by(config)]} if call is not None else None
     if kind == "gemini":
         from google import genai
 
@@ -1024,7 +1056,7 @@ def _anthropic_client(config: ProviderConfig, **settings):
     turn's client (:func:`_anthropic_max_tokens`), /monitor's check of a
     model and a listing of the models, each sent to
     :func:`_provider_base_url`."""
-    return _sdk("anthropic", api_key=config.api_key, base_url=_provider_base_url(config), **settings)
+    return _sdk("anthropic", config, api_key=config.api_key, base_url=_provider_base_url(config), **settings)
 
 
 def _anthropic_max_tokens(config: ProviderConfig, client) -> int:
@@ -1488,6 +1520,7 @@ def _gemini_client(config: ProviderConfig, seconds: float):
 
     return _sdk(
         "gemini",
+        config,
         api_key=(config.api_key or "").strip() or "no-key",
         vertexai=False,
         http_options=types.HttpOptions(
@@ -1622,6 +1655,42 @@ def _room_for(config: ProviderConfig, max_output_tokens, thinking_tokens) -> int
     with _thinking_lock:
         seen = _endpoint(config) in _thinking_endpoints
     return int(thinking_tokens) if seen else 0
+
+
+# -- an endpoint that is spared (see the module docstring) ----------------------
+
+def spare(config: ProviderConfig) -> None:
+    """*config*'s endpoint is asked for nothing a turn can do without from
+    now on, for :data:`SPARED_S`."""
+    with _spared_lock:
+        _spared_at[_endpoint(config)] = _lookup_clock()
+
+
+def spared(config: ProviderConfig) -> bool:
+    """Whether *config*'s endpoint is asked for nothing a turn can do without
+    now."""
+    with _spared_lock:
+        since = _spared_at.get(_endpoint(config))
+    return since is not None and _lookup_clock() - since < SPARED_S
+
+
+def note_optional(config: ProviderConfig, *, answered: bool) -> None:
+    """Keep whether *config*'s model gave a request a turn can do without its
+    answer: :data:`SPARED_AFTER` in a row it did not, or one more after the
+    endpoint was spared for that, spare it (:func:`spare`)."""
+    with _spared_lock:
+        missed = 0 if answered else _missed.get(_endpoint(config), 0) + 1
+        _missed[_endpoint(config)] = missed
+    if missed >= SPARED_AFTER:
+        spare(config)
+
+
+def forget_spared() -> None:
+    """Spare no endpoint, as a new process does: each run of an evaluation
+    asks for what a person's own does, whatever a run before it met."""
+    with _spared_lock:
+        _spared_at.clear()
+        _missed.clear()
 
 
 def _wrote_nothing(text: str, calls) -> bool:
@@ -1837,7 +1906,7 @@ def run_chat_turn(
         raise
     except Exception as exc:
         # How it ended goes on with it, as codes, whatever a key's scrub takes off.
-        _note_the_outcome(exc)
+        _note_the_end(exc, config)
         # With a key sent, no failure it was raised in goes on with it.
         cause = None if keys else exc
         if _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
@@ -2006,7 +2075,7 @@ def _openai_events(config, messages, max_output_tokens, usage_out, tools, tool_c
               "timeout": openai.Timeout(first_chunk_s, connect=_CONNECT_S)}
     if config.base_url:
         kwargs["base_url"] = config.base_url
-    client = _sdk("openai", **kwargs)
+    client = _sdk("openai", config, **kwargs)
     create_kwargs = {
         "model": config.model,
         "messages": _openai_messages(messages),
@@ -2232,6 +2301,18 @@ def _shut_at_its_end(request) -> None:
 
     trace.shuts_at_its_end = True
     request.extensions["trace"] = trace
+
+
+def _heard_by(config: ProviderConfig):
+    """The response hook of the HTTP client a call under a bound on *config*
+    sends with (:func:`_sdk`): an answer of 429, one its SDK then waits and
+    asks again after among them, spares *config*'s endpoint
+    (:func:`spare`)."""
+    def heard(response) -> None:
+        if response.status_code == 429:
+            spare(config)
+
+    return heard
 
 
 # -- Stop and the clock: a call made under a bound ------------------------------
@@ -2726,7 +2807,7 @@ def stream_chat_turn(
         except CallEnded:
             raise
         except Exception as exc:
-            _note_the_outcome(exc)
+            _note_the_end(exc, config)
             if not started and _status_code_of(exc) in _PICTURE_REFUSALS and _carries_pictures(messages):
                 raise PicturesRefused(keys.text(_in_its_place(exc, config))) from (None if keys else exc)
             if not started and _too_long(exc):
@@ -3116,7 +3197,7 @@ def list_provider_models(config: ProviderConfig, *, timeout: float = 20.0,
         kwargs: dict = {"api_key": config.api_key, "timeout": timeout, **retries}
         if config.base_url:
             kwargs["base_url"] = config.base_url
-        listing = _sdk("openai", **kwargs).models.list()
+        listing = _sdk("openai", config, **kwargs).models.list()
         return sorted({m.id for m in listing.data if getattr(m, "id", None)})
     except Exception as exc:  # noqa: BLE001 - every SDK failure is one answer here
         # A rejected key, an unreachable host and an endpoint without a models
@@ -3180,6 +3261,7 @@ def model_reply_outcome(config: ProviderConfig, *, seconds: float) -> service_ch
     except ServerStoppedSending:
         return service_checks.offline(service_checks.TIMED_OUT)
     except Exception as exc:  # noqa: BLE001 - every failure is an outcome, read by its kind alone
+        _note_the_end(exc, config)
         return _reply_outcome(exc)
     return service_checks.online()
 
@@ -3325,6 +3407,26 @@ def _too_long(exc: BaseException) -> bool:
         return False
     text = str(exc).lower()
     return any(words in text for words in _CONTEXT_WINDOW_WORDS)
+
+
+def is_refusal(exc: BaseException) -> bool:
+    """Whether *exc* is a model's server refusing the request itself: a 400,
+    a 413 or a 422 (:func:`_said`)."""
+    return bool(_said(exc) & set(_PICTURE_REFUSALS))
+
+
+def is_too_many_requests(exc: BaseException) -> bool:
+    """Whether *exc* is a model's server that gets too many requests: a 429
+    (:func:`_said`)."""
+    return 429 in _said(exc)
+
+
+def _said(exc: BaseException) -> set:
+    """The HTTP status a model's server gave the request that raised *exc*:
+    the one it answered with, and the one an error it sent in a stream it
+    had opened names, which the outcome *exc* keeps has
+    (:func:`_note_the_outcome`)."""
+    return {_status_code_of(exc), getattr(getattr(exc, _OUTCOME, None), "http_status", None)} - {None}
 
 
 def _status_code_of(exc: Exception) -> int | None:

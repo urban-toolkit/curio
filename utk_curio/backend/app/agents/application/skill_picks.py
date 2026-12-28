@@ -21,6 +21,10 @@ holds them whole from its first round (``skill_runs.hold_picked``, which
   :data:`PICK_WAIT_S`, at Stop or at the turn's clock (``providers.bounded``),
   and an answer that names no skill it was given are no pick: the turn goes
   on with its list as it was, and its chat says nothing of it.
+- **Where it is not asked for a while.** On an endpoint it does not suit
+  (``providers.spared``): one whose server gets too many requests, whose next
+  the turn needs, or whose model gave two picks in a row no answer, but for
+  one its turn's Stop or clock ended.
 - **What it spends** is the turn's, whatever it answered.
 - **Under test,** the scripted provider answers it apart from its queues
   (``testing_provider.run_scripted_pick``).
@@ -64,23 +68,28 @@ def pick(config: ProviderConfig, message: str, run: agents_skill_runs.RunSkills 
     """The skills *config*'s model picks for *message*, by name, of those
     *run* lists and does not hold; none is an answer too. *before* is the
     exchange the message follows (``sessions.last_exchange``). None when it
-    was not asked, or gave no answer (the module docstring). *usage_out* gets
-    what the request spent."""
+    was not asked, or gave no answer, as the module docstring says of each.
+    *usage_out* gets what the request spent."""
     if run is None or not sessions.a_persons_message({"role": "user", "text": message}):
         return None
-    offered = agents_skill_runs.to_pick(run)
+    offered = () if agents_providers.spared(config) else agents_skill_runs.to_pick(run)
     if not offered:
         return None
-    ends_at = time.monotonic() + PICK_WAIT_S
+    ends_at, picked = time.monotonic() + PICK_WAIT_S, None
     try:
         with agents_providers.bounded(lambda: time.monotonic() >= ends_at):
             turn = _asked(config, _request(message, offered, run.held(), before), usage_out)
+        # The last line of a reply its server cut may be the start of another name.
+        answer = turn.text.rpartition("\n")[0] if turn.cut_at_output_cap else turn.text
+        picked = skill_format.picked_in(answer, [skill.name for skill in offered], run.held())
     except Exception as exc:  # noqa: BLE001 - a turn never fails for its pick
         agents_providers.log_failure("the pick of a message's skills", exc, config)
-        return None
-    # The last line of a reply its server cut may be the start of another name.
-    answer = turn.text.rpartition("\n")[0] if turn.cut_at_output_cap else turn.text
-    return skill_format.picked_in(answer, [skill.name for skill in offered], run.held())
+        if agents_providers.is_too_many_requests(exc):
+            agents_providers.spare(config)
+    if picked is not None or not agents_providers.bound_ended():
+        # A pick that Stop or the turn's clock ended says nothing of its endpoint.
+        agents_providers.note_optional(config, answered=picked is not None)
+    return picked
 
 
 def _request(message: str, offered, held: list[str], before: tuple[str, str] | None) -> list[dict]:

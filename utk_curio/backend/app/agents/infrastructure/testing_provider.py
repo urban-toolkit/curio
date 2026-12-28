@@ -227,8 +227,13 @@ def _routed_reply(messages: list):
 
 
 def reset() -> None:
-    """Drop anything still queued and everything captured, and release every
-    hold, so no call waits for a test that is over. Call between tests."""
+    """Drop anything still queued and everything captured, release every
+    hold, so no call waits for a test that is over, and spare no endpoint
+    (``providers.spared``) for what a test's model answered. Call between
+    tests."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    providers.forget_spared()
     with _lock:
         _queue.clear()
         _by_attachment.clear()

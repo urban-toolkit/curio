@@ -2308,8 +2308,9 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
         return "error", f"{agent_text.message("tools.egress-refused")}: {said}"
     except Exception as exc:
         # Read by its kind, as /monitor's check reads it (:func:`web_search_outcome`).
-        timed_out = service_checks.timed_out(exc)
-        return "error", agent_text.message("tools.request-past-deadline" if timed_out else "tools.search-provider-failed")
+        if service_checks.timed_out(exc):
+            return "error", agent_text.message("tools.request-past-deadline")
+        return "error", agent_text.message("tools.search-provider-failed")
     # A provider that limits a caller can answer with no results at all, such as
     # an empty 202 or a page of HTML: say so with its status, never as a JSON error.
     body = (result.body or "").strip()

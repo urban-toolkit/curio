@@ -32,12 +32,14 @@ runs, so no sandbox either.
   packages'), and the preamble leaves out its text
   (``prompts._resolve_prompt_text``), for a delegated run too.
 - **The pick:** the chat's model is asked which skills its message needs
-  before its first round, as Curio asks it (``skill_picks``). A skill it
-  picks is the model's own choice, as one it loads with skill.read is, and
-  counts as loaded; the record names what it picked (``pickedSkills``: null
-  when it gave no answer or was asked nothing) and says how many seconds the
-  run waited for it (``pickSeconds``: null when it was asked nothing). A
-  capture, which asks no model, asks for none.
+  before its first round, as Curio asks it (``skill_picks``), whatever the
+  runs before met: each begins with no endpoint spared the pick
+  (``providers.forget_spared``). A skill it picks is the model's own choice,
+  as one it loads with skill.read is, and counts as loaded; the record names
+  what it picked (``pickedSkills``: null when it gave no answer or was asked
+  nothing) and says how many seconds the run waited for it (``pickSeconds``:
+  null when it was asked nothing). A capture, which asks no model, asks for
+  none.
 - **Used:** a run used the skill when it reached a model: loaded, handed or
   in the preamble, handed to a delegate, or handed to a chat on the canvas
   with a view tool's result (``skill_runs.handed_on_touch``,
@@ -454,7 +456,8 @@ class _Seams:
                     chat["picked"] = []
                 return
             seams.picked = chat["picked"] = list(names)
-            seams.loaded += names
+            # The same names again once a refusal turned out not to be of them.
+            seams.loaded += [name for name in names if name not in seams.loaded]
             if seams.watch in names:
                 raise _Loaded()
 
@@ -1170,8 +1173,10 @@ class Worker:
             self.seams.reset(left_out=task.skill if without else None, left_out_text=text if without else None,
                              watch=task.skill if trigger and self.stop_early else None,
                              stop_at_hand_off=trigger and self.stop_early)
-            # Each run, and each try of it, on an account of its own.
+            # Each run, and each try of it, on an account of its own, and
+            # asked for its pick whatever the one before it met.
             self._sign_in()
+            providers.forget_spared()
             attempt_started = time.monotonic()
             status, body, project_id, before = self._attempt(task, message, folder, record)
             wait = self._tried_again(status, record, failed)

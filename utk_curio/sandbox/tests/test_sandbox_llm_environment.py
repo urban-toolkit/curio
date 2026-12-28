@@ -1,4 +1,4 @@
-"""Node code never sees this Curio's own LLM endpoint, its web search's address, the backend's own secrets or the sandbox's token.
+"""Node code never sees this Curio's own endpoints, the backend's own secrets or the sandbox's token.
 
 The sandbox server runs node code in its own process (isolation off, a local
 launch's default) and forks every isolated child from a zygote that inherits

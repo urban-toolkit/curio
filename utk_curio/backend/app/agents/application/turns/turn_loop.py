@@ -27,6 +27,15 @@ that none can be sent in this turn, and asks no tab
 (``_RunConversation.withhold_pictures``). Only a refusal of a request with no
 picture falls back to the fenced protocol.
 
+Any other request that the server refuses with one of those, for a reason
+Curio does not know, is asked again once without the skills picked for the
+message, when it held some, on the same protocol
+(:meth:`AttachmentTurn._set_the_picks_aside`). Answered so, the turn goes on
+without them. Refused again, the refusal was not of them, and says what any
+other does: that the model takes no tools, after which the fenced request
+holds the picked skills again (:meth:`AttachmentTurn._fall_back`), or that the
+turn failed.
+
 The rounds are the agent's work in the dataflow's room (:meth:`at_work`): it
 joins as they begin, with who asked and the skills its run holds, and leaves
 as they end, before the reply's settlement and its last events.
@@ -405,6 +414,11 @@ class AttachmentTurn:
         # The server refused the latest request as too long for the model's
         # context window, which is asked once more with less (rounds).
         self.context_refused = False
+        # Whether the latest request's answer has begun to come, and, until
+        # one is answered, the skills picked for the message that a refused
+        # request held and the next goes without (_set_the_picks_aside).
+        self.answering = False
+        self.set_aside: list[str] = []
         # The last round corrected a plan, so the next call is the plan's next
         # try (plan_corrected); this round is that try (plan_try); and what the
         # plan's last refusal said (plan_errors).
@@ -488,6 +502,27 @@ class AttachmentTurn:
         self.conversation.compose_again(self.loop_ctx["compose"])
         self.pins["skills"] = self.loop_ctx["skills"].pins()
 
+    def _set_the_picks_aside(self) -> bool:
+        """The model's server refused a request for a reason Curio does not
+        know: have the next one hold none of the skills picked for the
+        message. False when the refused one held none, so the refusal is of
+        something else."""
+        picked = self.pins.get("skills", {}).get("picked") or []
+        if picked:
+            self.set_aside = picked
+            self._hold_picked(None)
+        return bool(picked)
+
+    def _fall_back(self, refusal: Exception) -> None:
+        """The model's server takes no native tools after all: the turn goes
+        on, on the fenced protocol. The skills picked for the message that
+        the refused request was asked without, which was not of them, are
+        held again."""
+        self.conversation.fall_back(refusal, self.pins)
+        if self.set_aside:
+            self._hold_picked(self.set_aside)
+            self.set_aside = []
+
     # ── the loop ────────────────────────────────────────────────────────────
 
     def rounds(self):
@@ -508,7 +543,7 @@ class AttachmentTurn:
             if self._stopping():
                 self._stop_here()
                 break
-            self.usage_sink = {}
+            self.usage_sink, self.answering = {}, False
             try:
                 result = yield from self._provider_round()
             except agents_providers.CallEnded:
@@ -526,9 +561,11 @@ class AttachmentTurn:
                     raise
                 continue
             except NativeToolsRefused as refusal:
-                # The endpoint takes no native tools after all: the same round
-                # again, on the fenced protocol.
-                self.conversation.fall_back(refusal, self.pins)
+                # The same round again, without the skills picked for the
+                # message, or, when it held none, on the fenced protocol: the
+                # endpoint takes no native tools after all.
+                if not self._set_the_picks_aside():
+                    self._fall_back(refusal)
                 continue
             except ContextWindowExceeded:
                 # Too long for the model's context window: the same round once
@@ -544,7 +581,13 @@ class AttachmentTurn:
                     self._end("context", agent_text.message("turn.ended-context-full"))
                     break
                 continue
-            self.context_refused = False
+            except Exception as exc:
+                # Another refusal, before a word of the answer: the same round
+                # again without the skills picked for the message.
+                if self.answering or not agents_providers.is_refusal(exc) or not self._set_the_picks_aside():
+                    raise
+                continue
+            self.context_refused, self.set_aside = False, []
             self.replies += 1
             self._keep_report(result["reply"])
             # Only a correction of a plan in this round makes the next its try.
@@ -1012,6 +1055,7 @@ class AttachmentTurn:
     # ── provider rounds ─────────────────────────────────────────────────────
 
     def _answered(self) -> None:
+        self.answering = True
         self.conversation.answered(self.config, self.user_key)
         agents_policy._add_usage(self.usage_total, self.usage_sink)
 
@@ -1114,6 +1158,7 @@ class AttachmentTurn:
         )
         try:
             for delta in _stream_without_call_markup(deltas, markup):
+                self.answering = True
                 if self._stopping():
                     return {"stopped": True, "shown": "".join(shown), "reply": "".join(chunks)}
                 if isinstance(delta, ToolCall):

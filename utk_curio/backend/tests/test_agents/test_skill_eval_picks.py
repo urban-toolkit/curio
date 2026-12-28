@@ -129,19 +129,51 @@ def test_the_half_without_the_skill_is_offered_a_list_that_lacks_it(worker, scri
     assert _counted(record) == (None, [], False, None, False)
 
 
+#: A refusal for a reason Curio does not know.
+REFUSED = {"error": "no such request", "status": 400}
+
+
 @pytest.mark.parametrize("read", [False, True], ids=["before any round", "after a round"])
-def test_a_picked_skill_left_out_of_a_request_too_long_counts_only_once_a_round_read_it(
-        worker, scripted, read):  # noqa: F811
-    """The model's server refuses the turn's request as too long, and the
-    turn goes on without the skills it picked (``turn_loop``)."""
+@pytest.mark.parametrize("refusal", [TOO_LONG, REFUSED], ids=["too long", "refused"])
+def test_a_picked_skill_left_out_of_a_refused_request_counts_only_once_a_round_read_it(
+        worker, scripted, refusal, read):  # noqa: F811
+    """The model's server refuses the turn's request, as too long or for a
+    reason Curio does not know, and the turn goes on without the skills it
+    picked (``turn_loop``)."""
     task = calls._task()
     testing_provider.script_chat_capabilities(tools=True)
     testing_provider.push_picks(SKILL)
     first = [calls._call("dataflow.read", {})] if read else []
-    testing_provider.push_replies(*first, TOO_LONG, "Done.", calls._grade(task))
+    testing_provider.push_replies(*first, refusal, "Done.", calls._grade(task))
     record = worker.run(task)
     assert _counted(record) == ([SKILL], [SKILL] if read else [], read, "listed", read)
     assert testing_provider.pending() == 0
+
+
+@pytest.mark.parametrize("read", [False, True], ids=["before any round", "after a round"])
+def test_a_picked_skill_a_refusal_was_not_of_counts_once(worker, scripted, read):  # noqa: F811
+    """The model's server refuses the tools, with the picked skill and
+    without it, and the fenced request holds the skill again."""
+    task = calls._task()
+    testing_provider.script_chat_capabilities(tools=True)
+    testing_provider.push_picks(SKILL)
+    first = [calls._call("dataflow.read", {})] if read else []
+    testing_provider.push_replies(*first, REFUSED, REFUSED, "Done.", calls._grade(task))
+    assert _counted(worker.run(task)) == ([SKILL], [SKILL], True, "listed", True)
+    assert testing_provider.pending() == 0
+
+
+def test_every_run_asks_for_its_pick_whatever_the_runs_before_it_met(worker, scripted):  # noqa: F811
+    """A chat's next message asks for none once its model's server got too
+    many requests, or gave two picks in a row no answer
+    (``providers.spared``)."""
+    task, asked = calls._task(), []
+    for number, answer in enumerate(({"error": "too many requests", "status": 429}, "", "", SKILL), start=1):
+        testing_provider.push_picks(answer)
+        testing_provider.push_replies("Done.", calls._grade(task))
+        record = worker.run(dataclasses.replace(task, run=number, key=f"eval-2/with_skill/run-{number}"))
+        asked.append((record["pickedSkills"], record["pickSeconds"] is not None))
+    assert asked == [(None, True), (None, True), (None, True), ([SKILL], True)]
 
 
 @pytest.mark.parametrize("answer, picked", [

@@ -10,7 +10,8 @@ holds what this one's was given. It is asked once the turn is admitted, for a
 message a person wrote alone, while the chat has a skill left to pick. One
 that fails, names no skill it was given, waits too long, or ends at Stop or at
 the turn's clock leaves the turn as it was: the list under its own words, and
-nothing said in the chat.
+nothing said in the chat. So does none asked, on an endpoint the pick does not
+suit (``test_spared_endpoints.py``).
 
 The model is Curio's scripted one (``testing_provider``), which answers a pick
 apart from its queues: ``none``, unless a test scripts its answer
@@ -194,20 +195,25 @@ def test_the_list_a_pick_reads_gives_each_skill_the_description_the_chats_own_li
 
 
 def test_the_turn_asked_again_on_the_fenced_protocol_holds_the_picked_skills_too(chat, picking):
-    """The model refuses the native tools of the turn's first call, and the
-    round is asked again on the fenced protocol: both system turns hold what
-    was picked, and the message is asked about once."""
+    """The model refuses the native tools of the turn's first call, without
+    the picked skills too, and the round is asked again on the fenced
+    protocol: the first system turn and the last hold what was picked, and
+    the message is asked about once. Each refusal is in
+    ``test_refused_picks.py``."""
     client, headers, pid, att = chat
     testing_provider.script_chat_capabilities(tools=True)
     testing_provider.push_picks("widgets")
-    testing_provider.push_replies({"error": "tools are not supported", "status": 400}, "Done.")
+    refused = {"error": "tools are not supported", "status": 400}
+    testing_provider.push_replies(refused, refused, "Done.")
     payload = _run(client, headers, pid, att, MESSAGE)
-    native, fenced = _run_calls()
-    assert [bool(offer["tools"]) for offer in testing_provider.offered()[:2]] == [True, False]
+    native, without, fenced = _run_calls()
+    assert [bool(offer["tools"]) for offer in testing_provider.offered()[:3]] == [True, True, False]
     for call in (native, fenced):
         assert _held_by(call) == [*NB_INSTRUCTION, "widgets"]
         assert _list_words(call) == _section("skill-catalog-picked")
+    assert _held_by(without) == NB_INSTRUCTION and _list_words(without) == _section("skill-catalog")
     assert payload["reply"] == "Done." and len(testing_provider.picks()) == 1
+    assert payload["skills"]["picked"] == ["widgets"]
 
 
 @pytest.mark.parametrize("answer", ["none", "reuse-first", "nodes\ndata-sources"])
@@ -606,6 +612,91 @@ def test_a_picked_skill_that_cannot_be_read_leaves_the_turn_as_it_was(chat, pick
     assert payload["reply"] == "Done." and payload["skills"] == {"handed": NB_INSTRUCTION}
     logged = [str(record.exc_info[1]) for record in caplog.records if record.name == turn_loop.__name__]
     assert logged == ["the skill's text could not be read"]
+
+
+# --- An endpoint it does not suit ----------------------------------------------------------------
+
+#: What a server that gets too many requests answers, and one that fails.
+BUSY = {"error": "too many requests", "status": 429}
+AWAY = {"error": "the model is away", "status": 500}
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """The clock an endpoint is spared by, in seconds: ``clock[0]``."""
+    now = [5_000.0]
+    monkeypatch.setattr(providers, "_lookup_clock", lambda: now[0])
+    return now
+
+
+def _asked_about(chat) -> bool:
+    """Send the chat a message, which its model answers: whether the model
+    was asked for a pick first. A turn that was not goes on as one whose pick
+    failed: the list under its own words, and no pick in its record."""
+    client, headers, pid, att = chat
+    before = len(testing_provider.picks())
+    testing_provider.push_reply("Done.")
+    payload = _run(client, headers, pid, att, MESSAGE)
+    assert payload["reply"] == "Done."
+    asked = len(testing_provider.picks()) - before
+    if not asked:
+        call = _run_calls()[-1]
+        assert _held_by(call) == NB_INSTRUCTION and _list_words(call) == _section("skill-catalog")
+        assert payload["skills"] == {"handed": NB_INSTRUCTION}
+        assert _pins(client, headers, pid, att) == {"catalog": NB_SKILLS, "handed": NB_INSTRUCTION}
+    return bool(asked)
+
+
+@pytest.mark.parametrize("picks, replies", [
+    pytest.param([BUSY], ["Done."], id="its pick"),
+    pytest.param([], [BUSY], id="the turn"),
+    pytest.param([], ["Done.", BUSY], id="its title"),
+])
+def test_after_a_429_the_next_messages_ask_for_no_pick_for_ten_minutes(chat, picking, clock, picks, replies):
+    """Whichever request of a message met it."""
+    client, headers, pid, att = chat
+    testing_provider.push_picks(*picks)
+    testing_provider.push_replies(*replies)
+    url = f"/api/agents/projects/{pid}/attachments/{att}/run"
+    client.post(url, json={"message": MESSAGE}, headers=headers)
+    assert (len(testing_provider.picks()), testing_provider.pending()) == (1, 0)
+    assert not _asked_about(chat)
+    clock[0] += 599
+    assert not _asked_about(chat)
+    clock[0] += 1
+    assert _asked_about(chat) and _asked_about(chat)
+
+
+@pytest.mark.parametrize("unanswered", [
+    pytest.param(AWAY, id="an error"),
+    pytest.param("The message needs the widgets skill.", id="a sentence"),
+    pytest.param({"hold": HOLD, "text": "widgets"}, id="not in time"),
+])
+def test_after_two_picks_in_a_row_with_no_answer_the_next_messages_ask_for_none(
+        chat, picking, monkeypatch, clock, unanswered):
+    """An answer between two begins the count again. Ten minutes on, a
+    message asks for a pick again, and one more with no answer is enough."""
+    monkeypatch.setattr(skill_picks, "PICK_WAIT_S", 0.3)
+    testing_provider.push_picks(unanswered, "none", unanswered, AWAY)
+    assert [_asked_about(chat) for _ in range(6)] == [True, True, True, True, False, False]
+    clock[0] += 600
+    testing_provider.push_picks(unanswered)
+    assert [_asked_about(chat), _asked_about(chat)] == [True, False]
+    clock[0] += 600
+    assert [_asked_about(chat), _asked_about(chat)] == [True, True]
+
+
+def test_a_pick_that_stop_or_the_clock_ended_says_nothing_of_its_endpoint(tmp_curio):
+    testing_provider.reset()
+    run = skill_runs.RunSkills(catalog=(skills.parse(skills.skills_dir() / "widgets"),))
+    testing_provider.push_picks(*[{"hold": HOLD, "text": "widgets"}] * 3)
+    for _ in range(3):
+        with providers.bounded(lambda: True):
+            assert REAL_PICK(ENDPOINT, MESSAGE, run) is None
+    assert REAL_PICK(ENDPOINT, MESSAGE, run) == [] and len(testing_provider.picks()) == 4
+
+
+# --- When the server refuses the request that holds them ------------------------------------------
 
 
 @pytest.mark.parametrize("read_before", [False, True], ids=["the first request", "after two reads"])
