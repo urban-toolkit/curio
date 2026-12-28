@@ -865,7 +865,9 @@ def land_node(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propos
     edges = agents_node_inputs.draw(user_key, project_id, spec, created, inputs)
     change = agents_changes.new_change(
         "node.create", proposal["summary"], nodeId=created["id"],
-        created=[{"id": created["id"], "type": node_type, "content": created.get("content") or ""}],
+        # What its Undo holds the node to (``changes._undo_node``).
+        created=[{"id": created["id"], "type": node_type, "content": created.get("content") or "",
+                  "widgets": copy.deepcopy(proposal.get("widgets") or [])}],
         **({"edgeIds": [edge["id"] for edge in edges]} if edges else {}),
     )
     agents_changes.keep(spec, attachment_id, change)

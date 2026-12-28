@@ -27,7 +27,7 @@ from utk_curio.backend.tests.test_agents.test_a_new_node_arrives_connected impor
     _new_edges,
     _nodes,
 )
-from utk_curio.backend.tests.test_agents.test_agent_changes import _by_id, _saved, _the_card
+from utk_curio.backend.tests.test_agents.test_agent_changes import _by_id, _person_writes, _saved, _the_card, _undo
 
 PACKAGES = Path(__file__).resolve().parents[4] / "packages"
 #: A dataset Curio ships, which every account may read.
@@ -118,6 +118,20 @@ class TestALoaderStartsFromItsData:
         project, _att, _body, [said] = _create(client, user, token, monkeypatch, nodeType=LOAD)
         assert _the_new_node(client, token, project)["content"] == _template(LOAD)[0]
         assert "Its Data holds no dataset yet" in said, said
+
+    @pytest.mark.parametrize("picked", [False, True], ids=["as-it-landed", "once-a-dataset-is-picked"])
+    def test_its_undo_takes_it_away_until_the_person_picks_one(
+        self, client, user_and_token, tmp_curio, monkeypatch, picked,
+    ):
+        user, token = user_and_token
+        project, att, body, _said = _create(client, user, token, monkeypatch, nodeType=LOAD)
+        new = _the_new_node(client, token, project)
+        if picked:
+            _person_writes(user, project, lambda flow: _by_id(flow)[new["id"]]["metadata"]["widgets"][0].update(
+                value=PEDESTRIANS))
+        undone = _undo(client, token, project, att, _the_card(body)["changeId"])
+        assert undone.status_code == (409 if picked else 200), undone.get_json()
+        assert (new["id"] in _by_id(_saved(client, token, project))) is picked
 
 
 class TestWhatIsRefused:

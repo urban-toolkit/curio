@@ -418,6 +418,34 @@ class TestUndoByKind:
         assert "nothing was undone" in refused.get_json()["error"]
         assert new_id in _by_id(_saved(client, token, project))
 
+    @pytest.mark.parametrize("theirs", ["a-value", "a-widget"])
+    def test_undo_of_a_new_node_whose_widgets_someone_changed_is_refused(
+        self, client, user_and_token, tmp_curio, monkeypatch, theirs,
+    ):
+        """A value the person picked in it, or a widget they added, would go
+        with the node: its code is still the agent's."""
+        user, token = user_and_token
+        project, att = _setup(client, user, token)
+        year = {"name": "year", "type": "number", "default": 2020}
+        body, _ = _ask(client, token, project, att, monkeypatch,
+                       [_tail("node.create", nodeType=CA, content="return [!! year !!]", widgets=[year]), "Added."])
+        card = _the_card(body)
+        new_id = body["changes"][0]["canvas"]["node"]["id"]
+
+        def change(flow):
+            widgets = _by_id(flow)[new_id]["metadata"]["widgets"]
+            if theirs == "a-value":
+                widgets[0]["value"] = 2030
+            else:
+                widgets.append({"name": "month", "type": "number", "default": 7})
+
+        _person_writes(user, project, change)
+        held = _by_id(_saved(client, token, project))[new_id]["metadata"]["widgets"]
+        refused = _undo(client, token, project, att, card["changeId"])
+        assert refused.status_code == 409, refused.get_json()
+        assert "changed this node after; nothing was undone." in refused.get_json()["error"]
+        assert _by_id(_saved(client, token, project))[new_id]["metadata"]["widgets"] == held
+
     def _plan(self, client, user, token, monkeypatch):
         project, att = _setup(client, user, token, coord=DFB)
         plan = {
