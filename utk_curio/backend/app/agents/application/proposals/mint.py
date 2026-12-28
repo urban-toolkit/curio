@@ -994,7 +994,8 @@ def _node_create_content(
     if gave_none:
         starter = packages_services.working_starter(user_key, project_id, entry["id"])
         if starter is None and map_edits.is_map_edits(user_key, project_id, entry["id"]):
-            starter = {"content": map_edits.new_node_code(len(inputs) if isinstance(inputs, list) else 1), "widgets": []}
+            fed_by = len(inputs) if isinstance(inputs, list) else 1
+            starter = {"content": map_edits.new_node_code(fed_by), "widgets": []}
     proposed = starter["content"] if starter is not None else given
     refusal = _content_refusal(raw, proposed, entry)
     if not proposed and entry.get("contentKind") == CONTENT_KIND_NONE:
