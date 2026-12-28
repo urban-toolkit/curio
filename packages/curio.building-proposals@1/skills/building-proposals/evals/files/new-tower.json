@@ -161,6 +161,20 @@
         "metadata": {
           "keywords": []
         }
+      },
+      {
+        "id": "site-map",
+        "type": "curio.builtin/autk-grammar",
+        "title": "Site map",
+        "x": 1600,
+        "y": 800,
+        "content": "{\n  \"map\": {\n    \"id\": \"site\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"buildings\",\n        \"title\": \"Building\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the street as Site edits it, to pick and draw on.",
+        "metadata": {
+          "keywords": []
+        }
       }
     ],
     "edges": [
@@ -184,6 +198,21 @@
         "sourceHandle": "out",
         "target": "street-map",
         "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-siteout-site-mapin",
+        "source": "site",
+        "sourceHandle": "out",
+        "target": "site-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sitein/out-site-mapin/out",
+        "source": "site",
+        "sourceHandle": "in/out",
+        "target": "site-map",
+        "targetHandle": "in/out",
+        "type": "Interaction"
       }
     ]
   }
