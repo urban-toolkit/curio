@@ -1,0 +1,248 @@
+/**
+ * What is seen from places: what a node's run gives autk-db so that a pass
+ * measures, and a map shows, the whole city around a place, in its true
+ * proportions.
+ *
+ * An `impact` pass, and a render pass whose viewpoints look their own way
+ * (`direction`) or that counts by class, measure what each place sees
+ * (utils/autkInput `seesFromPlaces`). A map stands at a place (its camera's
+ * `standAt`) or draws the windows people look out of (`layerType: "windows"`).
+ *
+ * **Every table whole.** autk-db makes the first table it loads the extent of
+ * its workspace, and its outline when it holds polygons, and cuts every later
+ * table to both: buildings loaded first cut the ground to their own
+ * footprints, and drop a tower on an empty lot. So in the workspace of such a
+ * pass or map a line around all the tables the node hands autk-db there loads
+ * before them (`areaLines`): a line gives an extent and no outline. And each
+ * table such a pass reads or such a map draws is counted once it is loaded
+ * (`countedLoads`): one that lost a row fails the run, named.
+ *
+ * **True proportions.** autk-db's own system, World Mercator, stretches the
+ * ground and leaves heights as they are: by a third at New York, so a street
+ * looks too wide there and its buildings too low. So a run whose document
+ * writes no `workspaces` keeps the tables of such a pass, or of a map that
+ * stands at a place, in the system the table of its places came in, when that
+ * is one in metres that Autark draws a map in, and in the zone of UTM they lie
+ * in when they are in degrees (`workspacesForPlaces`). A map that stands at a
+ * place then shows what a compute step, which reads its tables as they come,
+ * measured there.
+ */
+import type { Feature, FeatureCollection } from 'geojson';
+import { documentTableRefs, passSource, rowsAsGiven, seesFromPlaces, tableKeyOf, writtenTables } from '../../utils/autkInput';
+import { firstCoordinate, unitOf, utmZoneAt } from '../../utils/geoCrs';
+import { GRID_METERS } from '../../utils/geoPrecision';
+import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
+
+/** A source a node hands its run: one of type `geojson` is a table, whose shapes are in its `coordinateFormat`. */
+type Source = { type?: unknown; geojsonObject?: any; outputTableName?: unknown; coordinateFormat?: unknown; workspace?: unknown };
+
+/** A `workspaces` entry of autk-grammar. */
+type Workspace = { name?: string; coordinateFormat: string; precisionGrid: number };
+
+/** The table of the line around the others of a workspace, which no document names. */
+export const AREA_TABLE = '__curio_area';
+
+/** The system autk-db keeps a workspace in when nothing says another. */
+const OWN_SYSTEM = 'EPSG:3395';
+
+const listOf = (held: any): any[] => (held == null ? [] : Array.isArray(held) ? held : [held]);
+
+const isTable = (source: Source): boolean => source?.type === 'geojson' && source.geojsonObject != null;
+
+const featuresOf = (source: Source): any[] => (Array.isArray(source.geojsonObject?.features) ? source.geojsonObject.features : []);
+
+const standsAt = (map: any): boolean => map?.camera?.standAt !== undefined;
+
+const drawsWindows = (map: any): boolean => listOf(map?.layerRefs).some((ref) => ref?.layerType === 'windows');
+
+/** The feature a map's `standAt` names among *features*: the row of its first `picked`, else the first one with a place. */
+function placeAmong(features: readonly any[], stand: any): any {
+    const [picked] = listOf(stand?.picked);
+    const row = picked === undefined ? undefined
+        : features.find((feature) => String(feature?.properties?.[stand.key]) === String(picked));
+    return [row, ...features].find((feature) => firstCoordinate(feature?.geometry) !== null);
+}
+
+/**
+ * The system in metres what is seen from the places of *source* is kept in:
+ * its own, or the zone of UTM of *place*, one of its features, when it is in
+ * degrees. Throws, in words, for any other, which Autark cannot tell the unit of.
+ */
+function systemOfPlaces(source: Source, place: any): string {
+    const format = String(source.coordinateFormat ?? '').toUpperCase();
+    const unit = unitOf(format, featuresOf(source));
+    const at = firstCoordinate(place?.geometry);
+    if (unit === 'metres') return format;
+    if (unit === 'degrees' && at !== null) return utmZoneAt(at);
+    throw new Error(
+        `${tableKeyOf(source)} is in ${format}, and Autark does not know that system to be in metres, which what is seen from a `
+        + 'place needs. Bring the table into a zone of UTM with to_crs in the Python node that makes it, or name the system '
+        + `the node works in: "workspaces": [{"coordinateFormat": "${format}", "precisionGrid": ${GRID_METERS}}].`,
+    );
+}
+
+/**
+ * The `workspaces` the run of *spec* sets up over *sources*, the tables it
+ * loads: the document's own when it writes any, else one entry for each
+ * workspace where a map stands at a place or a pass measures what is seen from
+ * places, in the system of that map's places, else of the first such pass's.
+ * Undefined when that is autk-db's own for each.
+ */
+export function workspacesForPlaces(spec: any, sources: readonly Source[]): Workspace[] | undefined {
+    if (Array.isArray(spec?.workspaces) && spec.workspaces.length > 0) return spec.workspaces;
+    const tables = new Map(sources.filter(isTable).map((source) => [tableKeyOf(source), source]));
+    const madeFrom = new Map(writtenTables(spec).map(({ name, from, workspace }) => [autkTableKey(workspace, name), autkTableKey(workspace, from)]));
+    // The table a table is computed from, through the passes that write one from another.
+    const loaded = (key: string | undefined, passes = madeFrom.size): Source | undefined => (
+        key === undefined ? undefined : tables.get(key) ?? (passes > 0 ? loaded(madeFrom.get(key), passes - 1) : undefined)
+    );
+    const places = [
+        ...listOf(spec?.map).filter(standsAt).map((map) => ({ entry: map, table: map.camera.standAt?.dataRef, stand: map.camera.standAt })),
+        ...listOf(spec?.compute).filter(seesFromPlaces).map((pass) => ({ entry: pass, table: passSource(pass), stand: undefined })),
+    ];
+    const systems = new Map<string | undefined, string>();
+    for (const { entry, table, stand } of places) {
+        const workspace = autkWorkspaceOf(entry);
+        const source = typeof table === 'string' ? loaded(autkTableKey(workspace, table)) : undefined;
+        if (source && !systems.has(workspace)) systems.set(workspace, systemOfPlaces(source, placeAmong(featuresOf(source), stand)));
+    }
+    const entries = [...systems].filter(([, system]) => system !== OWN_SYSTEM)
+        .map(([name, coordinateFormat]) => ({ ...(name ? { name } : {}), coordinateFormat, precisionGrid: GRID_METERS }));
+    return entries.length > 0 ? entries : undefined;
+}
+
+type Box = [west: number, south: number, east: number, north: number];
+
+/** The box around the shapes of *source*, or null for a table with none. */
+function boxOf(source: Source): Box | null {
+    const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+    const reach = (held: any): void => {
+        if (!Array.isArray(held)) return;
+        if (typeof held[0] !== 'number') {
+            for (const inside of held) reach(inside);
+            return;
+        }
+        const [x, y] = held;
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        box[0] = Math.min(box[0], x);
+        box[1] = Math.min(box[1], y);
+        box[2] = Math.max(box[2], x);
+        box[3] = Math.max(box[3], y);
+    };
+    const reachShape = (geometry: any): void => {
+        if (geometry?.type === 'GeometryCollection') listOf(geometry.geometries).forEach(reachShape);
+        else reach(geometry?.coordinates);
+    };
+    for (const feature of featuresOf(source)) reachShape(feature?.geometry);
+    return box[0] <= box[2] ? box : null;
+}
+
+/** How many pieces each side of the line is made of, so it bends with the ground in another system. */
+const PIECES_A_SIDE = 16;
+
+/** A closed line around *boxes*, a hundredth of their size away, in the units of *unit*. */
+function lineAround(boxes: readonly Box[], unit: 'degrees' | 'metres' | null): Feature {
+    const [west, south] = [0, 1].map((side) => Math.min(...boxes.map((box) => box[side])));
+    const [east, north] = [2, 3].map((side) => Math.max(...boxes.map((box) => box[side])));
+    const away = Math.max((east - west) / 100, (north - south) / 100, unit === 'degrees' ? 1e-4 : 10);
+    const within = (value: number, most: number) => (unit === 'degrees' ? Math.min(most, Math.max(-most, value)) : value);
+    const [left, right] = [west - away, east + away].map((x) => within(x, 180));
+    const [bottom, top] = [south - away, north + away].map((y) => within(y, 89.9));
+    const corners = [[left, bottom], [right, bottom], [right, top], [left, top]];
+    const line = corners.flatMap(([x, y], at) => {
+        const [toX, toY] = corners[(at + 1) % corners.length];
+        return Array.from({ length: PIECES_A_SIDE }, (_, piece) => [
+            x + ((toX - x) * piece) / PIECES_A_SIDE, y + ((toY - y) * piece) / PIECES_A_SIDE,
+        ]);
+    });
+    return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [...line, line[0]] } };
+}
+
+/**
+ * The sources a run loads before *sources*, the tables it hands autk-db: for
+ * each workspace where a pass of *spec* measures what is seen from places, or
+ * a map stands at one or draws windows, a line around all its tables, so that
+ * autk-db cuts none of them to another. None for a workspace of one table,
+ * which nothing cuts. Throws, in words, for tables in systems that cannot be
+ * laid over one another here.
+ */
+export async function areaLines(spec: any, sources: readonly Source[]): Promise<Source[]> {
+    const workspaces = new Set([
+        ...listOf(spec?.compute).filter(seesFromPlaces),
+        ...listOf(spec?.map).filter((map) => standsAt(map) || drawsWindows(map)),
+    ].map(autkWorkspaceOf));
+    const lines: Source[] = [];
+    for (const workspace of workspaces) {
+        const placed = sources.filter((source) => isTable(source) && autkWorkspaceOf(source) === workspace)
+            .flatMap((source) => {
+                const box = boxOf(source);
+                return box ? [{ source, box, format: String(source.coordinateFormat ?? '').toUpperCase() }] : [];
+            });
+        if (placed.length < 2) continue;
+        const [{ source: first, format }] = placed;
+        let boxes = placed.map(({ box }) => box);
+        if (placed.some((table) => table.format !== format)) {
+            const { isSupportedCrs, reprojectBounds } = await import('@urban-toolkit/autk-core');
+            const unknown = placed.find((table) => !isSupportedCrs(table.format));
+            if (unknown) {
+                throw new Error(
+                    `${tableKeyOf(unknown.source)} is in ${unknown.format}, which the page cannot lay over the other tables this node `
+                    + `loads: ${placed.map((table) => `${tableKeyOf(table.source)} in ${table.format}`).join(', ')}. `
+                    + 'Bring them into one system, in metres, with to_crs in the Python node that makes a table.',
+                );
+            }
+            boxes = placed.map((table) => (table.format === format ? table.box : reprojectBounds(table.box, table.format, format) as Box));
+        }
+        lines.push({
+            type: 'geojson',
+            geojsonObject: { type: 'FeatureCollection', features: [lineAround(boxes, unitOf(format, featuresOf(first)))] } as FeatureCollection,
+            outputTableName: AREA_TABLE,
+            layerType: 'polylines',
+            coordinateFormat: format,
+            ...(workspace ? { workspace } : {}),
+        } as Source);
+    }
+    return lines;
+}
+
+/** The tables, by key, *spec*'s passes that measure what is seen from places read, and its maps that stand at one draw. */
+function tablesSeen(spec: any): Set<string> {
+    const asGiven = rowsAsGiven(spec);
+    const maps = listOf(spec?.map).filter(standsAt).map(({ workspace, layerRefs }) => ({ workspace, layerRefs }));
+    return new Set([
+        ...documentTableRefs({ map: maps }).filter((key) => !asGiven.has(key)),
+        ...documentTableRefs({ compute: listOf(spec?.compute).filter(seesFromPlaces) }),
+    ]);
+}
+
+/**
+ * *adapter*, which loads a run's sources into its database, with each table
+ * *spec* sees from places counted once it is loaded (`tablesSeen`): one that
+ * holds fewer rows with a shape than its source gave fails the run, named, with
+ * how many it lost. The same adapter for a document that sees none so.
+ */
+export function countedLoads<A extends { resolveSource(context: any, source: any): Promise<any> }>(adapter: A, spec: any): A {
+    const seen = tablesSeen(spec);
+    if (seen.size === 0) return adapter;
+    return {
+        ...adapter,
+        resolveSource: async (context: any, source: any) => {
+            const db = await adapter.resolveSource(context, source);
+            if (!isTable(source) || !seen.has(tableKeyOf(source))) return db;
+            const given = featuresOf(source).filter((feature) => firstCoordinate(feature?.geometry) !== null).length;
+            const rows = await db.rawQuery({
+                query: `SELECT CAST(count(*) AS INTEGER) AS kept FROM "${String(source.outputTableName).replace(/"/g, '""')}" `
+                    + 'WHERE geometry IS NOT NULL AND NOT ST_IsEmpty(geometry)',
+                output: { type: 'RETURN_OBJECT' },
+            });
+            const lost = given - (Number(rows?.[0]?.kept) || 0);
+            if (lost > 0) {
+                throw new Error(
+                    `${tableKeyOf(source)}: Autark's database dropped ${lost} of its ${given} rows as it loaded them, so what is seen `
+                    + 'from a place would lack them. Bring the tables this node reads into one coordinate system, in metres.',
+                );
+            }
+            return db;
+        },
+    };
+}

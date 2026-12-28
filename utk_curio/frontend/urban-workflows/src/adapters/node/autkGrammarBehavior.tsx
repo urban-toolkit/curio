@@ -31,8 +31,8 @@ import {
 import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
-    loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
-    tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
+    loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem, tableKeyOf,
+    tablePositions, tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -104,6 +104,7 @@ import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
+import { areaLines, countedLoads, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
 import {
@@ -1905,6 +1906,8 @@ export const useAutkGrammarBehavior = (
         // "the spec names no tables", which must not follow an empty-render
         // verdict that already said what went wrong.
         let summaryListsItems = false;
+        // Each compute pass the run leaves out, in words, which the node says.
+        const leftOut: string[] = [];
         // Whether the node holds this run's grammar (grammarRef): the last
         // run's maps are gone, so a run that fails before then leaves none.
         let wired = false;
@@ -2106,10 +2109,12 @@ export const useAutkGrammarBehavior = (
                 // so one written from another's holds its rows too. By key:
                 // a pass reads and writes tables of its own workspace. A
                 // render pass's building windows are counted as the buildings'
-                // rows: there are none when there are no buildings.
+                // rows: there are none when there are no buildings. The
+                // buildings an impact pass counts are those of either city.
                 const written = writtenTables(spec);
-                for (const { name, from, workspace } of written) {
-                    const source = tableRows.get(autkTableKey(workspace, from));
+                for (const { name, from, also = [], workspace } of written) {
+                    const sources = [from, ...also].flatMap((table) => tableRows.get(autkTableKey(workspace, table)) ?? []);
+                    const source = sources.find(({ rows }) => typeof rows === 'number' && rows > 0) ?? sources[0];
                     if (source) tableRows.set(autkTableKey(workspace, name), { ...source });
                 }
                 // A table a source after compute makes (a heatmap, a SQL
@@ -2175,16 +2180,25 @@ export const useAutkGrammarBehavior = (
                 // these already clipped layers holds (see utils/geoPrecision).
                 // The sources after compute follow them as the document writes
                 // them, their file URLs resolved for the browser: the grammar's
-                // run phases them itself, after its passes.
+                // run phases them itself, after its passes. What the document
+                // sees from places (autkPlaces) has its tables whole, a line
+                // around them loaded first, in a system in metres. A table
+                // whose rows a map reads as given is not put on the grid.
                 const uses = heightUses(spec);
+                const asGiven = rowsAsGiven(spec);
+                const workspaces = workspacesForPlaces(spec, handed);
                 spec = {
                     ...spec,
+                    ...(workspaces ? { workspaces } : {}),
                     data: [
-                        ...handed.map((source) => snapSourceToGrid(heightsAtUse(source, uses))),
+                        ...await areaLines(spec, handed),
+                        ...handed.map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
                         ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
                 };
+                // The CRS each workspace of the run keeps its tables in.
+                const crsOf = workspaceCrsOf(workspaces);
                 if (dataSectionSources.length === 0 && !basemaps.draws.includes(true)) {
                     console.warn(
                         '[autk-grammar] render node has no data sources left: the '
@@ -2228,7 +2242,9 @@ export const useAutkGrammarBehavior = (
                     // draw nothing, is left out of its pass (passesAtHand). A
                     // pass that runs writes its table, in its own workspace.
                     if (Array.isArray(spec.compute)) {
-                        const passes = passesAtHand(spec.compute, knownNames, availableNames);
+                        const passes = passesAtHand(spec.compute, knownNames, availableNames, {
+                            leftOut, unusable: refusedTables, problem: preparedInput?.inputProblem,
+                        });
                         for (const { name, workspace } of writtenTables({ compute: passes })) {
                             availableNames.add(autkTableKey(workspace, name));
                         }
@@ -2267,6 +2283,16 @@ export const useAutkGrammarBehavior = (
                             },
                         };
                     });
+                    // A map whose camera stands at a row of a table that has
+                    // none here has nowhere to stand, which fails the run.
+                    for (const { entry } of maps) {
+                        const places = entry?.camera?.standAt;
+                        if (typeof places?.dataRef !== 'string') continue;
+                        const key = mapRefKey(entry, places);
+                        if (!knownNames.has(key) || availableNames.has(key)) continue;
+                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
+                        throw new Error(`The map's camera stands at a row of ${key}, which ${why}`.trim());
+                    }
                     // A plot bound to an unavailable layer has nothing to draw:
                     // drop it rather than fail resolving the missing table.
                     plots = plots.filter(({ entry }) => {
@@ -2440,7 +2466,7 @@ export const useAutkGrammarBehavior = (
                     // Each attempt of the run reads anew (withExtensionRetry).
                     readBackFailure = null;
                     try {
-                        readBacks = await readBackAfterCompute(db, enterWorkspace, afterPasses, workspaceCrsOf(loadOptions.workspaces));
+                        readBacks = await readBackAfterCompute(db, enterWorkspace, afterPasses, crsOf);
                     } catch (e) {
                         readBacks = new Map();
                         readBackFailure = computeFailure('compute', e);
@@ -2482,10 +2508,11 @@ export const useAutkGrammarBehavior = (
                         g = new AutkGrammar(targets, {
                             // A raster loads into it too (autkRasters), entering its
                             // workspace when the document keeps tables in more than
-                            // the default one (autkUsesWorkspaces).
-                            wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
+                            // the default one (autkUsesWorkspaces). Each table it
+                            // sees from places is counted once loaded (autkPlaces).
+                            wrapDataAdapter: (adapter) => database.handedTo(countedLoads(drawsRasters
                                 ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
-                                : adapter),
+                                : adapter, spec)),
                             // Each pass the run computes is checked, as a compute
                             // step's is (autkComputeScopes): one the GPU refuses
                             // fails the run, named by the table it writes. It
@@ -2811,7 +2838,6 @@ export const useAutkGrammarBehavior = (
                     const input = handsOnInput && data.input
                         ? inputTablesOf(autkSourcesFrom(await readInput(data.input), spec, { alias: false }))
                         : [];
-                    const crsOf = workspaceCrsOf(loadOptions.workspaces);
                     const tables = await handOnTables({
                         held: withRows(heldTables(input, ownLayers), '[autk-grammar] not handing on empty table(s): '),
                         passes: Array.isArray(spec.compute) ? spec.compute : [],
@@ -2842,8 +2868,9 @@ export const useAutkGrammarBehavior = (
                 // A partial drop still drew something; say what it lost rather
                 // than leaving the console as the only record. It rides as the
                 // success output, since a render node's body is its map, with
-                // why a map goes without its image.
-                const note = [partialRenderNote(renderCounts), ...unread].filter(Boolean).join(' ');
+                // each compute pass it left out and why a map goes without its
+                // image.
+                const note = [partialRenderNote(renderCounts), ...leftOut, ...unread].filter(Boolean).join(' ');
                 if (note) summary = note;
                 if (!preview) unread.forEach(reportMapProblem);
                 if (drawing?.sheet) await showRedrawn(grammar, drawing, lit);
@@ -2946,7 +2973,9 @@ export const useAutkGrammarBehavior = (
                         // a map node's do (passesAtHand): one over a dropped
                         // layer does not run, and a render layer of one is left
                         // out of its pass. Each by key, in its workspace.
-                        const runs = passesAtHand(passes, held, new Set(layers.map(layerKey)));
+                        const runs = passesAtHand(passes, held, new Set(layers.map(layerKey)), {
+                            leftOut, unusable: new Set(computeInput?.unusable), problem: computeInput?.inputProblem,
+                        });
                         // Its sources after compute run once its passes have,
                         // on the database the passes kept their results in
                         // (autkComputeBlocks), their file URLs resolved for
@@ -2956,6 +2985,7 @@ export const useAutkGrammarBehavior = (
                                 after: resolveDataSourceUrls({ data: afterPasses }, false).data,
                                 workspaces: spec.workspaces,
                                 signal,
+                                leftOut,
                             },
                         );
                         if (computeFailures.length > 0) {
@@ -2974,6 +3004,7 @@ export const useAutkGrammarBehavior = (
                             autkTableKey(l.workspace, l.name), loadedRows(l), l.type === RASTER_TABLE ? 'cells' : 'rows',
                         )),
                     );
+                    if (leftOut.length > 0) summary += `. ${leftOut.join(' ')}`;
                     summaryListsItems = layers.length > 0;
                     runCounts = {
                         rowsIn,

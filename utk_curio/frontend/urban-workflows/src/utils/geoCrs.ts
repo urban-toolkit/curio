@@ -76,6 +76,26 @@ export function detectCoordinateFormat(fc: any): string {
   return systemOfLayer(fc, "").format;
 }
 
+/** The systems in metres Autark draws a map in: World Mercator, Web Mercator and the zones of UTM. */
+const IN_METRES = /^EPSG:(3395|3857|32[67](0[1-9]|[1-5]\d|60))$/;
+
+/**
+ * What *format*, a `coordinateFormat`, measures in, for a table whose shapes
+ * are *features*: `metres` for a system in metres Autark draws a map in,
+ * `degrees` for longitude and latitude, which a code JavaScript does not know
+ * is told by its numbers, and null for any other system, in metres or not.
+ */
+export function unitOf(format: string, features: any): "metres" | "degrees" | null {
+  if (IN_METRES.test(format)) return "metres";
+  return /^EPSG:(4326|4269)$/.test(format) || detectCoordinateFormat({ features }) === "EPSG:4326" ? "degrees" : null;
+}
+
+/** The zone of UTM at a longitude and a latitude, as an EPSG code. */
+export function utmZoneAt([lon, lat]: readonly number[]): string {
+  const zone = Math.min(60, Math.max(1, Math.floor((lon + 180) / 6) + 1));
+  return `EPSG:${lat < 0 ? 327 : 326}${String(zone).padStart(2, "0")}`;
+}
+
 /** The `coordinateFormat` the layer *layer* loads with. Throws why Autark cannot place it. */
 export function coordinateFormatOf(fc: any, layer: string): string {
   const { format, problem } = systemOfLayer(fc, layer);

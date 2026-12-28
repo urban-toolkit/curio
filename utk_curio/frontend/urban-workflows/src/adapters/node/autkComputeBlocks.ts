@@ -3,11 +3,13 @@
 
 import type { FeatureCollection } from 'geojson';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
-import { documentTableRefs, withDefaultHeights, withHeightsAsHeld } from '../../utils/autkInput';
-import { firstCoordinate, systemCode, systemOfLayer } from '../../utils/geoCrs';
+import {
+    documentTableRefs, heightUses, passKind, passLeftOut, passSource, seesFromPlaces, withDefaultHeights, withHeightsAsHeld,
+} from '../../utils/autkInput';
+import { firstCoordinate, systemCode, systemOfLayer, unitOf } from '../../utils/geoCrs';
 import { autkWorkspaceOf } from './autkDataCompile';
 import { checkedPasses } from './autkComputeScopes';
-import { handOnTables } from './autkHandOn';
+import { handOnTables, withLiftedComparison } from './autkHandOn';
 
 /**
  * A layer a compute step holds, in the workspace it names when it is not the
@@ -34,8 +36,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // unchanged.
 //
 // Each pass runs as the grammar's own run runs it: through autk-grammar's
-// compute adapter (`createComputeAdapter`), a GPGPU pass, a render pass, a
-// windows pass and a clusters pass alike, over its caches seeded with the
+// compute adapter (`createComputeAdapter`), a GPGPU, render, impact, windows
+// and clusters pass alike, over its caches seeded with the
 // layers by `tableKey`, each in its own workspace. A pass reads and writes the
 // tables of its own workspace. The adapter keeps a pass's result under its
 // `outputTableName`, leaving the table it computed over as it was, and else in
@@ -49,15 +51,20 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // as it came, is no table a pass reads: it goes on as it came.
 //
 // A pass whose own table (a GPGPU, windows or clusters pass's `dataRef`, a
-// render pass's viewpoints) matches no layer of its workspace is skipped quietly: chained
-// compute nodes can target different layers, and a no-op pass is far less
-// surprising than aborting the whole pipeline. A section that writes a key
-// autk-grammar 5 renamed, or one a node does not run yet (contracts/autkGrammar),
-// runs no pass and is a failure, named.
+// render pass's viewpoints) matches no layer of its workspace does not run, and
+// the step says so in its line (*afterCompute.leftOut*, utils/autkInput
+// `passLeftOut`): chained compute nodes can target different layers, and a pass
+// left out is far less surprising than aborting the whole pipeline. A pass that
+// measures what is seen from places (`seesFromPlaces`: an impact pass, a render
+// pass with a direction or a count by class), and one of a type autk-grammar
+// does not know, is never left out: what it lacks is a failure. A section that
+// writes a key autk-grammar 5 renamed, or one a node does not run yet
+// (contracts/autkGrammar), runs no pass and is a failure, named.
 //
 // A pass computes over the coordinates of its tables as they come, so one that
-// reads tables in more than one coordinate system does not run and is a
-// failure, which names each table with its system (`systemsProblem`).
+// reads tables in more than one coordinate system, or looks out over tables in
+// degrees, does not run and is a failure, which names each table with its
+// system (`systemsProblem`).
 //
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
@@ -77,9 +84,9 @@ export async function applyComputeBlocks(
     computeBlocks: any[],
     /** Appended to for every pass that failed, named by the table it writes,
      *  so the caller can refuse to report success. A pass whose table matches
-     *  no layer is still skipped quietly - that is a no-op, not a failure. */
+     *  no layer is a no-op, not a failure: *afterCompute.leftOut* tells it. */
     failures: string[] = [],
-    afterCompute: { after?: any[]; workspaces?: unknown; signal?: AbortSignal } = {},
+    afterCompute: { after?: any[]; workspaces?: unknown; signal?: AbortSignal; leftOut?: string[] } = {},
 ): Promise<Layer[]> {
     const after = Array.isArray(afterCompute.after) ? afterCompute.after : [];
     const passes = Array.isArray(computeBlocks) ? computeBlocks : [];
@@ -93,6 +100,7 @@ export async function applyComputeBlocks(
         const { computeOnADatabase } = await import('./autkComputeDatabase');
         const handed = await computeOnADatabase(
             layers, passes, after, { workspaces: afterCompute.workspaces, compute: passes, data: after }, failures, afterCompute.signal,
+            afterCompute.leftOut,
         );
         return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }));
     }
@@ -103,13 +111,15 @@ export async function applyComputeBlocks(
     // The coordinate system each table is in, by key.
     const systems = new Map<string, TableSystem | null>();
     // Each buildings layer as the step holds it, where its passes read it with
-    // the default height (withDefaultHeights), by key.
+    // the default height (withDefaultHeights), by key: one typed so, or one a
+    // pass that measures what is seen from places draws as buildings.
     const asHeld = new Map<string, FeatureCollection>();
+    const { asBuildings } = heightUses({ compute: passes.filter(seesFromPlaces) });
     for (const layer of layers) {
         if (layer.asItCame !== undefined) continue;
         const workspace = autkWorkspaceOf(layer);
         const key = tableKey(workspace, layer.name);
-        const read = layer.type === 'buildings' ? withDefaultHeights(layer.geojson) : layer.geojson;
+        const read = layer.type === 'buildings' || asBuildings.has(key) ? withDefaultHeights(layer.geojson) : layer.geojson;
         if (read !== layer.geojson) asHeld.set(key, layer.geojson);
         cache.set(key, read);
         types.set(key, layer.type);
@@ -121,17 +131,18 @@ export async function applyComputeBlocks(
     const db = heldTables(types, HELD_TABLES_CRS);
     // The passes that ran, in order: what wrote each table handed on.
     const ran: any[] = [];
-    for (const pass of computeBlocks) {
+    for (const pass of passes) {
         // A GPGPU pass's type is `gpgpu` or left out. Every other type reaches
-        // the grammar's adapter, which runs a render pass on the GPU, a
-        // windows or a clusters pass on the CPU, and refuses any other type by
-        // its name.
-        const gpgpu = pass?.type === undefined || pass?.type === 'gpgpu';
-        const render = pass?.type === 'render';
-        const source = render ? pass?.viewpoints?.dataRef : pass?.dataRef;
-        if (!pass || !source || (gpgpu && !pass.wgslFunction)) continue;
+        // the grammar's adapter, which runs a render or an impact pass on the
+        // GPU, a windows or a clusters pass on the CPU, and refuses any other
+        // type by its name.
+        const left = passLeftOut(pass, (key) => cache.has(key));
+        if (left !== null) {
+            afterCompute.leftOut?.push(left);
+            continue;
+        }
         const workspace = autkWorkspaceOf(pass);
-        if (!cache.has(tableKey(workspace, source))) continue;
+        const source = String(passSource(pass) ?? '');
         const name = typeof pass.outputTableName === 'string' && pass.outputTableName ? pass.outputTableName : source;
         const key = tableKey(workspace, name);
         const apart = systemsProblem(pass, systems);
@@ -165,8 +176,12 @@ export async function applyComputeBlocks(
         // The pipelines write each GPGPU output under properties.compute.<col>.
         // Also lift them to top-level properties so later passes can reference
         // the column by its bare name (e.g. `height_m`), as the nodes below do
-        // (autkHandOn `withLiftedColumns`, which hands every table on so).
-        const outCols: string[] = render ? [] : (pass.outputColumns ?? (pass.outputColumnName ? [pass.outputColumnName] : []));
+        // (autkHandOn `withLiftedColumns`, which hands every table on so), and
+        // an impact pass's comparison with them (`withLiftedComparison`).
+        const kind = passKind(pass);
+        if (kind === 'impact') cache.set(key, withLiftedComparison(result));
+        const outCols: string[] = kind === 'render' || kind === 'impact' ? []
+            : (pass.outputColumns ?? (pass.outputColumnName ? [pass.outputColumnName] : []));
         if (outCols.length > 0 && Array.isArray(result.features)) {
             for (const f of result.features) {
                 const p: any = f?.properties;
@@ -200,8 +215,8 @@ export async function applyComputeBlocks(
     return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }) as Layer);
 }
 
-/** The coordinate system a table is in: what tells it from another's, and how a failure names it. */
-type TableSystem = { id: string; told: string };
+/** The coordinate system a table is in: what tells it from another's, how a failure names it, and whether it is in degrees. */
+type TableSystem = { id: string; told: string; degrees: boolean };
 
 /**
  * The coordinate system of *collection*, as a map reads it (utils/geoCrs
@@ -214,8 +229,12 @@ function systemOf(collection: any): TableSystem | null {
     if (!features.some((feature) => firstCoordinate(feature?.geometry) !== null)) return null;
     const { format, problem } = systemOfLayer(collection, '');
     const named = collection.crs?.properties?.name;
-    if (problem !== null) return { id: named, told: `${named} (a system with no code)` };
-    return { id: format, told: systemCode(named) !== null ? format : `${format} (read from its numbers, as it names no system)` };
+    if (problem !== null) return { id: named, told: `${named} (a system with no code)`, degrees: false };
+    return {
+        id: format,
+        told: systemCode(named) !== null ? format : `${format} (read from its numbers, as it names no system)`,
+        degrees: unitOf(format, features) === 'degrees',
+    };
 }
 
 /**
@@ -240,15 +259,19 @@ function readingShapes(pass: any): any {
 /**
  * Why *pass* cannot compute over the tables whose shapes it reads
  * (utils/autkInput `documentTableRefs`), in words: *systems* has them in more
- * than one coordinate system. Null when they share one.
+ * than one coordinate system, or in degrees, which a pass that measures what
+ * is seen from places (`seesFromPlaces`) cannot look out over: the height it
+ * looks from and those of the buildings are in metres. Null when it can.
  */
 function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): string | null {
     const read = documentTableRefs({ compute: [readingShapes(pass)] }).flatMap((key) => {
         const system = systems.get(key);
         return system ? [{ key, ...system }] : [];
     });
-    if (new Set(read.map(({ id }) => id)).size < 2) return null;
-    return `this pass reads tables in different coordinate systems: ${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
+    const apart = new Set(read.map(({ id }) => id)).size > 1;
+    if (!apart && !(seesFromPlaces(pass) && read.some(({ degrees }) => degrees))) return null;
+    return `this pass reads tables in ${apart ? 'different coordinate systems' : 'degrees, and what is seen from a place is in metres'}: `
+        + `${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
         + 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the '
         + 'Autark node that loads it.';
 }
