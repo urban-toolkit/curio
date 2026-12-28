@@ -8,7 +8,7 @@ leaves out (``domain/skills.py``), so no run is offered it:
 - ``evals``: test cases, each an ``id``, a ``prompt`` (a realistic user
   message), an ``expected_output`` (what success looks like) and
   ``assertions`` (what a grader checks the answer against).
-- ``trigger_queries``, for a skill a chat loads with ``skill.read``: about
+- ``trigger_queries``, for a skill a chat's model picks or loads: about
   twenty queries, each a ``query`` and whether it ``should_trigger`` the
   skill, half of each (https://agentskills.io/skill-creation/optimizing-descriptions).
   No query may hand the chat the skill as a person's message does, through
@@ -25,8 +25,12 @@ default, or ``{"kind": "node", "node": <id>}``); and ``models``, the model
 packages Curio ships that the run's evaluation account holds, each
 ``<id>@<major>``, which its worker adds to the account before the run, as the
 Model Catalog's Add adds one, so ``models.search`` lists them (none by
-default). A test case may also hold ``checks``: assertions decided from a
-run's own record, with no model (``checks.py``).
+default). A test case may also hold ``checks``, assertions decided from a
+run's own record, with no model (``checks.py``), and ``search_results``, the
+file of recorded web search results its runs' web.search answers from
+(:func:`recorded_results`), whatever the words they search for, with no
+search made: its rows, those that hold the most words of the query first
+(:func:`ranked`).
 
 These are the **text set** (:data:`TEXT`), whose dataflows never run. A
 skill's folder may also hold ``evals/visual.json``, its part of the **visual
@@ -52,7 +56,9 @@ holds tools of :data:`LOOKS` alone and delegates to no agent.
 ``agent_eval.py skills`` runs each trigger query and each test case three
 times (:data:`RUNS`):
 
-- **Trigger rate:** a query's runs that loaded the skill, of its runs. A
+- **Trigger rate:** a query's runs that loaded the skill, of its runs: whose
+  chat's model picked it for the message, as Curio has it do before the first
+  round (``skill_picks.py``), or loaded it with ``skill.read``. A
   query that should trigger passes above :data:`THRESHOLD`, one that should
   not below it. A run whose chat delegated its work, before it loaded the
   skill, to a run Curio hands the skill handed the work to the skill without
@@ -146,8 +152,13 @@ CANVAS = "canvas"
 NODE = "node"
 #: The kind of package a ``models`` entry names, as its manifest says it.
 MODEL_KIND = "model"
-#: Where a skill's own files for its evaluations start, in a ``dataflow`` path.
+#: Where a skill's own files for its evaluations start, in a ``dataflow`` or a
+#: ``search_results`` path.
 _OWN_PREFIX = f"{skill_format.EVALS_DIR}/"
+#: What a recorded web search result holds (:func:`recorded_results`), and a
+#: word of one, or of a query (:func:`ranked`).
+_RESULT_FIELDS = frozenset({"title", "url", "content"})
+_WORD = re.compile(r"\w+")
 #: Hosts a needle is not searched for by name alone: Curio's own text names them.
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -199,6 +210,9 @@ class Case:
     context: Context
     #: The assertions its run's record decides, with no model (``checks.py``).
     checks: tuple = ()
+    #: The file of recorded results its runs' web.search answers from, or None
+    #: for the live search.
+    searches: Path | None = None
     #: In the visual set: what the person selected before asking, and the map
     #: whose lines are checked again after the run.
     selected: tuple = ()
@@ -325,6 +339,52 @@ def _dataflow_path(value, folder: Path, where: str, problems: list[str]) -> Path
         problems.append(f"{where}: the dataflow {value!r} is no file")
         return None
     return path
+
+
+def recorded_results(file: Path) -> list[dict]:
+    """The rows of *file*, recorded web search results: JSON whose
+    ``results`` lists them as SearXNG's answer does, each a ``title``, a
+    ``url`` and its ``content``, the snippet, and whose ``recorded`` says when
+    and from what. Raises :class:`EvalsError` naming what is wrong with it."""
+    where = f"the recorded results {file.name}"
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EvalsError(f"{where} cannot be read: {exc}") from None
+    rows = data.get("results") if isinstance(data, Mapping) else None
+    if not isinstance(rows, list) or not rows or not _text(data.get("recorded")):
+        raise EvalsError(f"{where} must hold results, a list of rows, and recorded, when and from what")
+    seen: set[str] = set()
+    for at, row in enumerate(rows, start=1):
+        if (not isinstance(row, Mapping) or set(row) != _RESULT_FIELDS or not _text(row["title"])
+                or not isinstance(row["content"], str)):
+            raise EvalsError(f"{where}: results[{at}] must hold a title, a url and its content, texts all three")
+        if not str(row["url"]).startswith(("https://", "http://")) or row["url"] in seen:
+            raise EvalsError(f"{where}: results[{at}] must have the address of a page no other row has")
+        seen.add(row["url"])
+    return rows
+
+
+def ranked(rows: Iterable[Mapping], query: str) -> list[Mapping]:
+    """*rows*, recorded results, those that hold the most of *query*'s words
+    first, in any case; rows that hold as many keep their order."""
+    words = set(_WORD.findall(query.casefold()))
+    return sorted(rows, key=lambda row: -len(words & set(_WORD.findall(" ".join(row.values()).casefold()))))
+
+
+def _searches(value, folder: Path, where: str, problems: list[str]) -> Path | None:
+    """The file of recorded results *value* names, in the skill's own ``evals/``."""
+    if value is None:
+        return None
+    if not _text(value) or not value.startswith(_OWN_PREFIX) or ".." in Path(value).parts:
+        problems.append(f"{where}: search_results must name a file of the skill's evals/, not {value!r}")
+        return None
+    try:
+        recorded_results(folder / value)
+    except EvalsError as exc:
+        problems.append(f"{where}: {exc}")
+        return None
+    return folder / value
 
 
 def _nodes(dataflow: Path) -> list[dict]:
@@ -468,7 +528,8 @@ def _case(raw, folder: Path, default: Context | None, seen: set, problems: list[
     context = _context(raw, folder, default, where, problems)
     kinds = case_checks.VISUAL_KINDS if which == VISUAL else case_checks.KINDS
     found = case_checks.read(raw.get("checks"), len(assertions), where, problems, kinds)
-    more = _of_a_visual_case(raw, context, found, where, problems) if which == VISUAL else {}
+    more = (_of_a_visual_case(raw, context, found, where, problems) if which == VISUAL
+            else {"searches": _searches(raw.get("search_results"), folder, where, problems)})
     if context is None or not _text(raw.get("prompt")) or not _text(raw.get("expected_output")):
         return None
     return Case(id=case_id, prompt=raw["prompt"], expected_output=raw["expected_output"],
@@ -597,6 +658,8 @@ class Task:
     case: int | None = None
     expected_output: str | None = None
     assertions: tuple[str, ...] = ()
+    #: The file of recorded results its web.search answers from (:class:`Case`).
+    searches: Path | None = None
     #: The prepared answer a grade run grades: its ``name``, ``kind``,
     #: ``fails``, ``reply``, ``changes`` and ``calls``.
     answer: Mapping | None = None
@@ -612,14 +675,15 @@ class Task:
         return f"{self.skill}/{self.key}"
 
     def as_dict(self) -> dict:
-        only_visual = {key: value for key, value in (("selected", list(self.selected)), ("network", self.network),
-                                                     ("photos", list(map(list, self.photos)))) if value}
+        only_some = {key: value for key, value in (("selected", list(self.selected)), ("network", self.network),
+                                                   ("photos", list(map(list, self.photos))),
+                                                   ("searches", str(self.searches or ""))) if value}
         return {
             "kind": self.kind, "skill": self.skill, "key": self.key, "condition": self.condition,
             "run": self.run, "message": self.message, "context": self.context.as_dict(),
             "query": self.query, "should_trigger": self.should_trigger, "case": self.case,
             "expected_output": self.expected_output, "assertions": list(self.assertions),
-            "answer": dict(self.answer) if self.answer is not None else None, **only_visual,
+            "answer": dict(self.answer) if self.answer is not None else None, **only_some,
         }
 
     @classmethod
@@ -629,6 +693,7 @@ class Task:
         values["assertions"] = tuple(data.get("assertions") or ())
         values["selected"] = tuple(data.get("selected") or ())
         values["photos"] = tuple(map(tuple, data.get("photos") or ()))
+        values["searches"] = Path(data["searches"]) if data.get("searches") else None
         return cls(**values)
 
 
@@ -661,7 +726,7 @@ def plan(evals: Iterable[SkillEvals], *, runs: int = RUNS, kinds: Iterable[str] 
                             kind=TASK, skill=skill.name, key=f"eval-{case.id}/{condition}/run-{run}",
                             condition=condition, run=run, message=case.prompt, context=case.context,
                             case=case.id, expected_output=case.expected_output, assertions=case.assertions,
-                            selected=case.selected, network=case.network,
+                            searches=case.searches, selected=case.selected, network=case.network,
                         ))
         if GRADE in kinds:
             by_id = {case.id: case for case in skill.cases}
@@ -677,6 +742,16 @@ def plan(evals: Iterable[SkillEvals], *, runs: int = RUNS, kinds: Iterable[str] 
                         answer=answer,
                     ))
     return tasks
+
+
+def recorded_cases(tasks: Iterable[Task]) -> dict[str, list[int]]:
+    """The test cases of *tasks* whose web.search answers from recorded
+    results, by skill."""
+    found: dict[str, set[int]] = {}
+    for task in tasks:
+        if task.searches:
+            found.setdefault(task.skill, set()).add(task.case)
+    return {name: sorted(cases) for name, cases in sorted(found.items())}
 
 
 @dataclass(frozen=True)
@@ -844,9 +919,9 @@ def benchmark(skill: SkillEvals, results: Iterable[Mapping]) -> dict:
     """*skill*'s test cases with the skill and without it, from their runs'
     *results*, as agentskills.io's ``benchmark.json``: each condition's pass
     rate, time and tokens over its runs, and the difference. A run with the
-    skill also says whether the skill reached the model (loaded with
-    ``skill.read``, handed, or in its preamble), and the pass rate is split by
-    that too."""
+    skill also says whether the skill reached the model (picked for the
+    message or loaded with ``skill.read``, handed, or in its preamble), and
+    the pass rate is split by that too."""
     cases = {case.id: case for case in skill.cases}
     runs = [r for r in results if r.get("kind") == TASK and r.get("skill") == skill.name
             and not unseen(cases.get(r.get("case")), r)]

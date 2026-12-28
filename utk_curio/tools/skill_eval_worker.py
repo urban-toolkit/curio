@@ -27,10 +27,16 @@ runs, so no sandbox either.
   the agent is attached to, as the agent's reads say; the route adds the
   dataflow's graph, as it does for a browser's), and the session read back.
 - **Without the skill:** the run's skills leave it out wherever a run gets
-  one (``skill_runs._pool``: its catalog, what it is handed, its
-  instruction's and its capabilities' skills, the dataflow's packages'), and
-  the preamble leaves out its text (``prompts._resolve_prompt_text``), for a
-  delegated run too.
+  one (``skill_runs._pool``: its catalog, which its pick reads too, what it
+  is handed, its instruction's and its capabilities' skills, the dataflow's
+  packages'), and the preamble leaves out its text
+  (``prompts._resolve_prompt_text``), for a delegated run too.
+- **The pick:** the chat's model is asked which skills its message needs
+  before its first round, as Curio asks it (``skill_picks``). A skill it
+  picks is the model's own choice, as one it loads with skill.read is, and
+  counts as loaded; the record names what it picked (``pickedSkills``: null
+  when it gave no answer or was asked nothing). The visual set's chats are
+  asked none (:attr:`Worker.picks`).
 - **Used:** a run used the skill when it reached a model: loaded, handed or
   in the preamble, handed to a delegate, or handed to a chat on the canvas
   with a view tool's result (``skill_runs.handed_on_touch``,
@@ -41,14 +47,14 @@ runs, so no sandbox either.
   sent; a trigger run's chat listed it and was not handed it, judged by the
   chat's own system turn (a run the chat delegates to may be handed it, as
   Curio hands it). A run that breaks this is an error, and counts nowhere.
-- **A trigger run** stops once its chat loads the skill, as agentskills.io's
-  guide suggests, or once it delegates its work, before loading it, to a run
-  Curio hands the skill (a node's content writer, say): the chat handed the
-  work to the skill without consulting it, which counts as not loading it,
-  and that run never starts. Any other delegation runs on, and the chat may
-  still load the skill after it. ``--full-trigger-runs`` lets every run
-  finish; a delegated run handed the skill before the chat loaded it then
-  makes the run an error.
+- **A trigger run** stops once its chat picks or loads the skill, as
+  agentskills.io's guide suggests, or once it delegates its work, before
+  loading it, to a run Curio hands the skill (a node's content writer, say):
+  the chat handed the work to the skill without consulting it, which counts
+  as not loading it, and that run never starts. Any other delegation runs on,
+  and the chat may still load the skill after it. ``--full-trigger-runs``
+  lets every run finish; a delegated run handed the skill before the chat
+  loaded it then makes the run an error.
 - **Retried:** a run whose own model call the server failed (a 5xx, 408 or
   429 it answered, a lost connection) runs again in a new account, on a fresh
   dataflow, after :data:`RETRY_WAITS_S`; the grader waits the same. Its
@@ -74,6 +80,11 @@ runs, so no sandbox either.
   and as it ends (``turns.delegates._delegation_part_for``, its card), with
   its outcome as the card says it. The grader and ``outputs/calls.json`` are
   shown each one in its place among the calls.
+- **The web searches:** a run's web.search asks the search the app asks, or,
+  in a test case that names recorded results, answers from them with no
+  search made (:meth:`Worker._searching`). ``outputs/searches.json`` keeps
+  each query of a test case's run with what it answered, which later
+  recorded results can be made from.
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
@@ -82,9 +93,11 @@ runs, so no sandbox either.
   thinks and then write its grade. A grader reply its server cut is not
   read, however much of it parses: the grader is asked again, and a grade
   that never came whole says its server stopped it, and whether the grader
-  was still thinking. The grade records what the grader's last answered try
-  spent: its output tokens (``outputTokens``), and ``thinking`` when its
-  server streamed the model's thinking apart from its reply.
+  was still thinking. A whole reply that is no list of one result per
+  assertion is asked again too, and the grade keeps it (``unreadable``), cut
+  to :data:`UNREADABLE_MAX_CHARS`. The grade records what the grader's last
+  answered try spent: its output tokens (``outputTokens``), and ``thinking``
+  when its server streamed the model's thinking apart from its reply.
 - **Each model call** of a run, its delegates' among them, is recorded in
   its ``run.json`` (``modelCalls``, :func:`_model_call`): its output tokens,
   the output limit it was asked with when it carried one (an Anthropic
@@ -134,6 +147,7 @@ from utk_curio.backend import config as backend_config  # noqa: E402
 from utk_curio.backend.app import create_app  # noqa: E402
 from utk_curio.backend.app.agents.application import askers, attachments, skill_runs, tool_rounds  # noqa: E402
 from utk_curio.backend.app.agents.application import output_pictures, view_pictures  # noqa: E402
+from utk_curio.backend.app.agents.application import tools as agents_tools  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates  # noqa: E402
@@ -166,6 +180,8 @@ ENV_GRADER = "CURIO_EVAL_GRADER_MODEL"
 RETRY_WAITS_S = (15, 45)
 #: The most characters of one text of a change the grader is shown.
 PREVIEW_MAX_CHARS = 16000
+#: The most characters kept of a grader's reply that could not be read.
+UNREADABLE_MAX_CHARS = 4000
 #: The name every run's dataflow has, which says nothing of what it tests.
 PROJECT_NAME = "My dataflow"
 #: Each run's evaluation account: its display name, the same for every one,
@@ -213,7 +229,7 @@ class _Config:
 
 
 class _Loaded(BaseException):
-    """A trigger run loaded the skill it watches for: its outcome is known.
+    """A trigger run picked or loaded the skill it watches for: its outcome is known.
 
     A ``BaseException``, so no ``except Exception`` of the turn takes it for
     a failure of the model or of a tool."""
@@ -238,6 +254,8 @@ SEAMS = (
     (prompts, "_resolve_prompt_text"),
     (skill_runs, "for_chat"),
     (skill_runs, "for_delegated"),
+    (skill_runs, "to_pick"),
+    (skill_runs, "hold_picked"),
     (skill_runs, "read"),
     (skill_runs, "handed_on_touch"),
     (providers, "run_chat_turn"),
@@ -264,13 +282,19 @@ class _Seams:
         self.reset()
 
     def reset(self, *, left_out: str | None = None, left_out_text: str | None = None,
-              watch: str | None = None, stop_at_hand_off: bool = False) -> None:
+              watch: str | None = None, stop_at_hand_off: bool = False, picks: bool = True) -> None:
         self.left_out = left_out
         self.left_out_text = left_out_text
         self.watch = watch
         self.stop_at_hand_off = stop_at_hand_off
+        #: Whether the run's chat is asked which skills its message needs.
+        self.picks = picks
         self.handed_off: str | None = None
         self.capturing = True
+        #: What the chat's model picked for its message, or None when it gave
+        #: no answer, or was asked nothing.
+        self.picked: list[str] | None = None
+        #: The skills the chat's own model took: picked for its message, then loaded.
         self.loaded: list[str] = []
         #: The skills a view tool's result handed the run's chat, which its chat never loaded.
         self.handed_with_a_view: list[str] = []
@@ -284,6 +308,8 @@ class _Seams:
         self.model_calls: list[dict] = []
         #: Each tool call the run made, in call order (:meth:`called`).
         self.tool_calls: list[dict] = []
+        #: Each web search the run made, in order, with what it answered (:meth:`Worker._searching`).
+        self.searches: list[dict] = []
         #: How many tool requests are running now: a plan made while none is
         #: was a fenced reply's plan block.
         self.requests = 0
@@ -356,7 +382,7 @@ class _Seams:
         that takes the same parameters, passed on as they came."""
         seams = self
         pool, resolve, read = skill_runs._pool, prompts._resolve_prompt_text, skill_runs.read
-        handed_on_touch = skill_runs.handed_on_touch
+        to_pick, hold_picked, handed_on_touch = skill_runs.to_pick, skill_runs.hold_picked, skill_runs.handed_on_touch
         for_chat, for_delegated, chat_turn = skill_runs.for_chat, skill_runs.for_delegated, providers.run_chat_turn
         redacted_text = providers.redacted_text
         execute, mint_plan = tool_rounds._execute_tool_request, agents_plans._mint_dataflow_plan
@@ -401,6 +427,23 @@ class _Seams:
                 seams.handed_off = str(capability)
                 raise _HandedOff()
             return run
+
+        def _to_pick(run):
+            return to_pick(run) if seams.picks else ()
+
+        def _hold_picked(run, names):
+            hold_picked(run, names)
+            chat = next(record for record in reversed(seams.runs) if record["kind"] == "chat")
+            if names is None:
+                # The turn goes on without them: they reached the model only if a round read them before.
+                if not seams.texts(chat=True):
+                    seams.loaded.clear()
+                    chat["picked"] = []
+                return
+            seams.picked = chat["picked"] = list(names)
+            seams.loaded += names
+            if seams.watch in names:
+                raise _Loaded()
 
         def _read(run, params):
             before = list(run.loaded)
@@ -509,7 +552,8 @@ class _Seams:
 
         wrappers = {
             "_pool": _pool, "_resolve_prompt_text": _resolve, "for_chat": _for_chat,
-            "for_delegated": _for_delegated, "read": _read, "handed_on_touch": _handed_on_touch,
+            "for_delegated": _for_delegated, "to_pick": _to_pick, "hold_picked": _hold_picked,
+            "read": _read, "handed_on_touch": _handed_on_touch,
             "run_chat_turn": _chat_turn,
             "redacted_text": _redacted_text,
             "_execute_tool_request": _execute, "_mint_dataflow_plan": _mint_plan,
@@ -792,6 +836,8 @@ class Worker:
     accounts = 0
     #: Whether its backend is served, to a tab beside its own runs.
     served = False
+    #: Whether its chats are asked which skills their message needs (``skill_picks``).
+    picks = True
     #: What a run's context says beside its dataflow (``run_context.compose``).
     beside: dict = {}
     #: The page whose section :data:`GRADER_SECTION` tells the grader how to judge.
@@ -976,13 +1022,14 @@ class Worker:
         ``placed``, or None), and why that breaks the run's condition, or None.
         The chat is judged by its own system turn alone: a run it delegated
         to may be handed the skill, as Curio hands it, without the chat
-        holding it."""
+        holding it. A skill its model picked was listed to it, and its text
+        is in the system turn by that pick."""
         name = task.skill
         chat = next((run for run in self.seams.runs if run["kind"] == "chat"), None)
         if chat is None:
             return None, "the run built no chat"
         in_text = bool(text) and any(text in system for system in self.seams.texts(chat=True))
-        placed = name in chat["placed"] or in_text
+        placed = name in chat["placed"] or (in_text and name not in chat.get("picked", []))
         handed = any(name in chat.get(key, []) for key in ("handed", "kept", "named", "asked"))
         how = "handed" if handed else "placed" if placed else "listed" if name in chat.get("catalog", []) else None
         if task.kind == skill_evals.TRIGGER:
@@ -995,8 +1042,9 @@ class Worker:
             return how, None
         if task.condition == skill_evals.WITH_SKILL:
             return how, None if how or self._delegates_held(name, text) else f"the run did not hold {name}"
+        held_by = ("catalog", "handed", "kept", "named", "asked", "picked", "placed")
         for run in self.seams.runs:
-            if any(name in run.get(key, []) for key in ("catalog", "handed", "kept", "named", "asked", "placed")):
+            if any(name in run.get(key, []) for key in held_by):
                 return how, f"a {run['kind']} run still held {name}"
         if text and any(text in system for system in self.seams.texts()):
             return how, f"a system turn still held the text of {name}"
@@ -1011,6 +1059,31 @@ class Worker:
     def _ask(self, url: str, request: dict) -> tuple[int, dict]:
         """Ask *request* of the run's agent and wait for its turn to end."""
         return self._json("POST", url, request)
+
+    @contextlib.contextmanager
+    def _searching(self, task: skill_evals.Task):
+        """The block's web searches (``tools._execute_web_search``) are noted,
+        each with what it answered, and answered from the recorded results
+        *task* names (``skill_evals.recorded_results``), when it names them:
+        whatever the query, those that hold the most of its words first, in
+        the form a provider's take, and no search is made."""
+        rows = skill_evals.recorded_results(task.searches) if task.searches else None
+        search = agents_tools._execute_web_search
+
+        def _execute_web_search(params):
+            query = params.get("q")
+            if rows is None or not isinstance(query, str) or not query.strip():
+                status, text = search(params)
+            else:
+                status, text = agents_tools.search_answer(skill_evals.ranked(rows, query))
+            self.seams.searches.append({"q": query, "status": status, "answer": _json_object(text) or text})
+            return status, text
+
+        agents_tools._execute_web_search = _execute_web_search
+        try:
+            yield
+        finally:
+            agents_tools._execute_web_search = search
 
     def _attempt(self, task: skill_evals.Task, message: str, folder: Path, record: dict):
         """One attempt at *task*'s run, on a dataflow and an attachment of its
@@ -1031,7 +1104,8 @@ class Worker:
             request = self._request(message, attachment, before)
             record["contextChars"] = len(request.get("context") or "")
             try:
-                status, body = self._ask(url, request)
+                with self._searching(task):
+                    status, body = self._ask(url, request)
                 record["stoppedEarly"] = False
                 if status >= 400:
                     record["error"] = f"the run answered {status}: {body.get('error') or body}"
@@ -1075,7 +1149,7 @@ class Worker:
         while True:
             self.seams.reset(left_out=task.skill if without else None, left_out_text=text if without else None,
                              watch=task.skill if trigger and self.stop_early else None,
-                             stop_at_hand_off=trigger and self.stop_early)
+                             stop_at_hand_off=trigger and self.stop_early, picks=self.picks)
             # Each run, and each try of it, on an account of its own.
             self._sign_in()
             attempt_started = time.monotonic()
@@ -1089,14 +1163,15 @@ class Worker:
         if failed:
             record["failedAttempts"] = failed
         self.seams.capturing = False
+        record["pickedSkills"] = self.seams.picked
         record["loadedSkills"] = list(self.seams.loaded)
         record["loaded"] = task.skill in self.seams.loaded
         record["skills"] = self.seams.runs
         how, problem = self._held(task, text)
         record["held"] = how
         record["handedWithAView"] = list(self.seams.handed_with_a_view)
-        # What reached a model of the skill: loaded, handed or placed, handed
-        # with a view's result, or handed to a delegate.
+        # What reached a model of the skill: picked or loaded, handed or
+        # placed, handed with a view's result, or handed to a delegate.
         record["used"] = (record["loaded"] or how in ("handed", "placed") or task.skill in record["handedWithAView"]
                           or bool(self._delegates_held(task.skill, text)))
         if problem and "error" not in record:
@@ -1114,6 +1189,8 @@ class Worker:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
             self._outputs(folder, body, changes, calls)
+            if self.seams.searches:
+                _write(folder / "outputs" / "searches.json", scrub(self.seams.searches, values=self.secrets))
             self._keep_evidence(folder)
             _write(folder / "timing.json", timing)
             # A capture asks nothing, so it has no assertion to grade.
@@ -1217,7 +1294,15 @@ class Worker:
                own: bool = False) -> dict:
         """The grade of *task*'s answer: its reply, *changes*, what it changed,
         and *calls*, the tools it called (:meth:`_calls`). *own* grades with
-        the model measured, never the benchmark's one grader."""
+        the model measured, never the benchmark's one grader. Each reply of
+        the grader's that is no list of one result per assertion is kept
+        (``unreadable``): scrubbed, then cut, so no cut leaves part of a
+        secret."""
+        unreadable: list[str] = []
+
+        def told(**grade) -> dict:
+            return {**grade, **({"unreadable": unreadable} if unreadable else {})}
+
         values = {
             "prompt": task.message,
             "expected_output": task.expected_output or "",
@@ -1248,7 +1333,7 @@ class Worker:
                 if not _server_failed(exc):
                     # Not asked again: Curio's own error, or a server that
                     # stopped sending, whose new try would wait out its silence.
-                    return {"error": problem, "grader": {"model": grader,"attempts": attempt, **spent}}
+                    return told(error=problem, grader={"model": grader, "attempts": attempt, **spent})
                 if attempt < GRADER_ATTEMPTS and waits:
                     time.sleep(waits.pop(0))
                 continue
@@ -1266,10 +1351,11 @@ class Worker:
                            "evidence": str(item.get("evidence") or "")}
                           for text, item in zip(task.assertions, results) if isinstance(item, dict)]
                 if len(graded) == len(task.assertions):
-                    return {"assertion_results": graded, "summary": skill_evals.grading_summary(graded),
-                            "grader": {"model": grader,"attempts": attempt, **spent}}
+                    return told(assertion_results=graded, summary=skill_evals.grading_summary(graded),
+                                grader={"model": grader, "attempts": attempt, **spent})
             problem = "its reply was no list of one result per assertion"
-        return {"error": problem, "grader": {"model": grader,"attempts": GRADER_ATTEMPTS, **spent}}
+            unreadable.append(scrub(turn.text, values=self.secrets)[:UNREADABLE_MAX_CHARS])
+        return told(error=problem, grader={"model": grader, "attempts": GRADER_ATTEMPTS, **spent})
 
 
 def _asked_again(probe):
@@ -1302,6 +1388,7 @@ class VisualWorker(Worker):
     signed in as the run's account (``skill_eval_tab.py``)."""
 
     served = True
+    picks = False
     judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}
