@@ -1808,8 +1808,9 @@ The sandbox runs as a separate Flask process. It:
   instance started with `--deploy` refuses to boot without one. Node code never holds
   it: the zygote, whose environment every isolated child inherits, and each JavaScript
   run's Node start without it (`common/node_code_environment.py::for_node_code`), as
-  the sandbox starts without the backend's own key and database address (`SECRET_KEY`,
-  `DATABASE_URL`, `DATABASE_URL_TEST`, among `BACKEND_ONLY_VARIABLES`).
+  the sandbox starts without the backend's own key, its database's address and the
+  address of its web search (`SECRET_KEY`, `DATABASE_URL`, `DATABASE_URL_TEST`,
+  `CURIO_SEARCH_URL`, among `BACKEND_ONLY_VARIABLES`).
 - Sends no CORS headers, because no browser calls it directly.
 - Returns the memory its allocators keep free to the system whenever no
   request is in flight (`sandbox/util/memory_release.py`): every request runs

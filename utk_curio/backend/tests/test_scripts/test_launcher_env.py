@@ -1014,7 +1014,7 @@ def _child_environments(monkeypatch):
 
 BACKEND_ONLY = (
     "CURIO_DEFAULT_LLM_API_KEY", "CURIO_DEFAULT_LLM_BASE_URL",
-    "GUEST_LLM_API_KEY", "GUEST_LLM_BASE_URL", ENDPOINT_FILE,
+    "GUEST_LLM_API_KEY", "GUEST_LLM_BASE_URL", ENDPOINT_FILE, "CURIO_SEARCH_URL",
 )
 
 
@@ -1035,6 +1035,20 @@ def test_only_the_backend_starts_with_the_endpoint_and_its_file(tmp_path, monkey
         held = [name for name in BACKEND_ONLY if name in environments[child]]
         assert held == [], f"the {child} starts with {held}"
         assert "guest-fake-value-0003" not in json.dumps(environments[child]), child
+
+
+def test_only_the_backend_starts_with_the_address_of_the_agents_web_search(monkeypatch):
+    """The flag's URL may hold the provider's key: the backend, whose agents
+    search with it, starts with it whole, and no other child with any of it."""
+    url = f"https://search.example.test/v1/{FAKE_KEY}/search?q={{q}}"
+    set_environment_variables(**BASE, agent_search_url=url)
+
+    environments = _child_environments(monkeypatch)
+
+    assert environments["backend"]["CURIO_SEARCH_URL"] == url
+    for child in ("sandbox", "frontend", "frontend (--dev)"):
+        text = json.dumps(environments[child])
+        assert "CURIO_SEARCH_URL" not in environments[child] and FAKE_KEY not in text, child
 
 
 def test_a_key_that_reached_the_environment_stays_with_the_backend_too(monkeypatch):

@@ -674,7 +674,7 @@ Curio ships with **no default LLM endpoint**. Until an operator names an endpoin
 | Variable | Flag | Effect |
 |---|---|---|
 | `CURIO_DEFAULT_LLM_ENDPOINT_FILE` | `--llm-endpoint-file` | The file of this Curio's own LLM endpoints, one section each, with its key, its models and, optionally, its URL and provider ([DEPLOYMENT.md](DEPLOYMENT.md#llm-configurations)). Only the backend reads it. Each section is a **Curio** row on the **API keys** tab, provided by the section's name, and users can pick any of its models on the **Agent configuration** tab. The first section's first model is Curio's default and the guest configuration. Without it there is no Curio's default. |
-| `CURIO_SEARCH_URL` | `--agent-search-url` | Where the web-search tool looks, as a URL template with `{q}`. Defaults to DuckDuckGo's keyless Instant Answer API; point it at a local SearXNG, SerpAPI, or Google Programmable Search for ranked results. |
+| `CURIO_SEARCH_URL` | `--agent-search-url` | Where the web-search tool looks, as a URL template with `{q}`. Defaults to DuckDuckGo's keyless Instant Answer API; point it at a local SearXNG, SerpAPI, or Google Programmable Search for ranked results. Only the backend reads it. |
 | `CURIO_SOLVE_MAX_ATTEMPTS` | `--solve-max-attempts` | How many times Solve may try one node, counting the first generation. Default 40. |
 | `CURIO_SOLVE_NODE_BUDGET` | `--solve-node-budget` | Wall-clock seconds Solve may spend repairing a node solved on its own, as with **Solve this node**. Default 900. |
 | `CURIO_SOLVE_SESSION_DEADLINE` | `--solve-session-deadline` | Seconds one Solve session keeps managing the dataflow. A node in the session gets what is left of it as its repair budget. Default 900. |

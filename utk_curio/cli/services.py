@@ -377,7 +377,8 @@ def start_sandbox(host, port):
     # glibc and Arrow settle theirs once per process (isolation/lifecycle.py).
     env = server_environment(env)
     # Node code runs in this process and in its children, so the deployment's
-    # LLM key and URL, and the file that holds them, stay with the backend.
+    # LLM key and URL, the file that holds them, and the address of its web
+    # search stay with the backend.
     env = without_backend_only(env)
     # And it loads models with no kernels fetched from the Hugging Face Hub,
     # whatever the launcher's environment held, as in the zygote and Node

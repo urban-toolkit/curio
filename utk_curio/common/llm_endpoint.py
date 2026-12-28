@@ -65,7 +65,8 @@ RETIRED_VARIABLES = (
 #: can neither print a key or URL that reached the launcher's environment nor
 #: find the file. Nor the key the backend's sessions are signed with, or its
 #: database's address, which for Postgres carries the password: no sandbox
-#: code reads them, and a JavaScript node has network. Nor the secret the
+#: code reads them, and a JavaScript node has network. Nor the address of the
+#: agents' web search, which may hold its provider's key. Nor the secret the
 #: start's backends show each other (``backend_processes.TOKEN_VARIABLE``),
 #: with which a call could change any dataflow.
 BACKEND_ONLY_VARIABLES = (
@@ -77,6 +78,7 @@ BACKEND_ONLY_VARIABLES = (
     "SECRET_KEY",
     "DATABASE_URL",
     "DATABASE_URL_TEST",
+    "CURIO_SEARCH_URL",
     "CURIO_BACKEND_TOKEN",
 )
 

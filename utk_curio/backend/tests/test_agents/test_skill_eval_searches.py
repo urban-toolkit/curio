@@ -26,7 +26,7 @@ import pytest
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.turns import delegates
-from utk_curio.backend.app.agents.domain import agent_text, skills
+from utk_curio.backend.app.agents.domain import skills
 from utk_curio.backend.app.agents.evaluation import benchmark, skill_evals
 from utk_curio.backend.app.agents.infrastructure import egress, testing_provider
 from utk_curio.backend.tests.test_agents import test_skill_eval_calls as calls
@@ -261,11 +261,10 @@ def test_a_run_with_no_recorded_results_asks_the_search_and_a_test_cases_run_kee
 
 def test_of_a_search_that_failed_a_run_keeps_the_status_alone(
         client, user_and_token, scripted, tmp_path, monkeypatch):  # noqa: F811 - the fixture above
-    """What a failed request says can quote the search's URL, where a
-    provider's key rides, and no file of the run holds it."""
+    """Whatever the failed search's words say, no file of the run holds the
+    URL it asked, a provider's key in it."""
     worker = calls._worker(client, user_and_token, tmp_path, monkeypatch)
-    said = agent_text.message(
-        "tools.search-provider-failed", exc=f"500 for https://search.provider.test/v1?api_key={SEARCH_KEY}&q=oaks")
+    said = f"it failed: 500 for https://search.provider.test/v1?api_key={SEARCH_KEY}&q=oaks"
     monkeypatch.setattr(tools, "_execute_web_search", lambda params: ("error", said))
     task = _research(searches=None)
     testing_provider.script_chat_capabilities(tools=True)

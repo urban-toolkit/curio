@@ -162,11 +162,11 @@ params.q must be a non-empty query string
 
 ## tools.search-not-configured
 
-web search is not configured for this deployment: CURIO_SEARCH_URL (--agent-search-url) has no {q} where the query goes - verify direct URLs with web.fetch instead
+web search is not configured for this deployment: CURIO_SEARCH_URL (--agent-search-url) must be an http or https URL with {q} where the query goes - verify direct URLs with web.fetch instead
 
 ## tools.search-provider-failed
 
-the search provider failed: {exc}
+the search provider could not be reached, or broke off its answer: search again later, or read a page you know with web.fetch
 
 ## tools.search-provider-empty
 
