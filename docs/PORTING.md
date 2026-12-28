@@ -213,7 +213,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 **Before you call a view done:**
 
 - **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
-- **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row.
+- **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row. Then count what the picture shows, not what the chart holds: a brush over nine places once drew six.
 - **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. A tile under 200 by 150 opens at 525 by 350, over its neighbors.
 - **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 
