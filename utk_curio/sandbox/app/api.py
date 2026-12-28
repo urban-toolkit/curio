@@ -1518,8 +1518,9 @@ def output_match():
 def map_network():
     """What the lines a map draws from a node's stored input answer, as JSON
     (``reads/networks.py``): where they do not join, for ``network.check``, the
-    edits that mend them, for ``network.fix``, or the key values of those a
-    selection names, for ``view.select``. The body names the input as
+    edits that mend them, for ``network.fix``, those a package's tool gave, as
+    the Map Editor's code takes them, or the key values of those a selection
+    names, for ``view.select``. The body names the input as
     ``/exec``'s does (``file_path``, ``dataType``, ``input_slots`` and
     ``saved_paths``, a saved file read as the kind its first bytes say), and
     its ``network`` holds the Map Editor's settings, the layers of the map's
