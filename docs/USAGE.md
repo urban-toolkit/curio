@@ -2124,9 +2124,10 @@ both:
 An impact pass, a render pass with `direction` or `"by": "class"`, and a map
 whose camera [stands at a place](#the-maps-camera) work in meters:
 
-- A compute step reads its tables as they come, and the files its own `data`
-  loads as each is written: all in one coordinate system, in meters. Tables in
-  degrees, or in several systems, fail it.
+- A compute step reads its tables as they come: in one coordinate system, in
+  meters. Tables in degrees, or in several systems, fail it. The files its own
+  `data` loads come in the system each file is in, or in the one its
+  [`workspaces`](#workspaces) names.
 - A node that draws a map or a plot, and a compute step with
   [writeBack](#writeback) or [after](#after), works in the system the table of
   the places came in, or, when that is in degrees, in the zone of UTM the
