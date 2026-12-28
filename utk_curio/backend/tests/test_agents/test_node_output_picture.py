@@ -107,8 +107,9 @@ def seen(flow, monkeypatch):
             return named
         return cell_files.CellFile(found=cell, service=getattr(asker, "username", None))
 
-    def picture(service, found, *, at=None, max_side, max_bytes):
-        state["draws"].append({"for": service, "file": found, "at": at, "maxSide": max_side, "maxBytes": max_bytes})
+    def picture(service, found, *, at=None, max_side, max_bytes, **part):
+        state["draws"].append({"for": service, "file": found, "at": at, "maxSide": max_side, "maxBytes": max_bytes,
+                               **part})
         return state["jpeg"]
 
     def details(service, found):
@@ -287,9 +288,9 @@ def test_a_raster_the_node_returned_is_drawn_within_the_canvas_bounds(client, fl
     asked = []
 
     def raster_picture(file_name, session_id, saved_path=None, *, account, owners=(), part=None, max_cells,
-                       max_side, picture_side, picture_bytes):
+                       max_side, picture_side, picture_bytes, **area):
         asked.append({"name": file_name, "account": account, "maxCells": max_cells, "maxSide": max_side,
-                      "pictureSide": picture_side, "pictureBytes": picture_bytes})
+                      "pictureSide": picture_side, "pictureBytes": picture_bytes, **area})
         return seen["jpeg"], None
 
     monkeypatch.setattr(api_routes, "raster_picture", raster_picture)
@@ -308,6 +309,53 @@ def test_a_raster_the_node_returned_is_drawn_within_the_canvas_bounds(client, fl
 
     _turn(client, flow, BOB_TOKEN, script, (TOOL, {"nodeId": "heights"}))
     assert asked[1:] == asked[:1]
+
+    # A closer look at a part of it, which takes no row either.
+    closer = _turn(client, flow, flow.token, script, (TOOL, {"nodeId": "heights", "area": [0.5, 0, 1, 0.5]}))
+    assert asked[-1] == {**asked[0], "area": (0.5, 0, 1, 0.5)}
+    assert [(part.get("row"), part["area"]) for part in _parts(closer)] == [(None, [0.5, 0, 1, 0.5])]
+
+
+def test_a_closer_look_draws_the_part_and_stays_in_the_turn_beside_the_whole_picture(client, flow, script, seen):
+    """The file is drawn again, the part the call names alone, and the model
+    keeps both pictures; the whole seen again, and the same part, take the
+    place of the ones before. Each look counts toward the turn's six, and the
+    chat's card says which part it shows."""
+    _photos_of(client, flow, "alice")
+    whole = {"nodeId": "heights", "row": 1, "column": "photo"}
+    left, right = [0, 0.25, 0.5, 0.75], [0.5, 0.25, 1, 0.75]
+
+    body = _turn(client, flow, flow.token, script, (TOOL, whole), (TOOL, {**whole, "area": left}),
+                 (TOOL, {**whole, "area": right}), (TOOL, {**whole, "area": left}), (TOOL, {**whole, "area": [0, 0, 1, 1]}),
+                 (TOOL, {**whole, "area": []}), (TOOL, {**whole, "area": left}))
+
+    assert [draw.get("area") for draw in seen["draws"]] == [None, tuple(left), tuple(right), tuple(left), None, None]
+    assert {draw["file"] for draw in seen["draws"]} == {_link(_file("alice", 1))}
+    results = _results(script)
+    # The newest look at each part, and at the whole, holds its picture still.
+    assert [bool(result.get("pictures")) for result in results] == [False, False, True, True, False, True, False]
+    file = _message("output-picture.a-rows-file", row=1, column=repr("photo"))
+    what = _message("output-picture.a-part", file=file, area="0.5, 0.25, 1, 0.75")
+    assert _said(results[2]) == ("ok", _message("output-picture.taken", what=what, width=40, height=30,
+                                                whose=_message("output-picture.last-results")))
+    assert _said(results[-1]) == ("error", _message("view-picture.turn-cap", count=6))
+    assert [(part["row"], part.get("area")) for part in _parts(body)] == [
+        (1, None), (1, left), (1, right), (1, left), (1, None), (1, None)]
+
+
+@pytest.mark.parametrize("area", [
+    [10, 20, 50, 60], [0, 0, 1], [0.5, 0, 0.5, 1], [0, 0.8, 1, 0.2], ["0", "0", "1", "1"], "the left half",
+    {"left": 0, "top": 0, "right": 1, "bottom": 1},
+])
+def test_an_area_that_names_no_part_is_refused_with_the_form_to_use(client, flow, script, seen, area):
+    _photos_of(client, flow, "alice")
+
+    body = _turn(client, flow, flow.token, script, (TOOL, {"nodeId": "heights", "row": 1, "area": area}))
+
+    (result,) = _results(script)
+    assert _said(result) == ("refused", _message("output-picture.area-invalid"))
+    assert "[0, 0.25, 0.5, 0.75]" in _said(result)[1]
+    assert seen["draws"] == [] and _parts(body) == []
 
 
 def test_a_row_past_the_end_a_row_of_minus_one_and_a_list_with_no_index_are_refused_and_nothing_is_drawn(

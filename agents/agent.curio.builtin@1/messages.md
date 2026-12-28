@@ -3748,6 +3748,10 @@ index must be a whole number from 0, naming one item of a cell that holds a list
 
 at must be a number of seconds from 0, naming a frame of a video; leave it out for the frame its poster shows
 
+## output-picture.area-invalid
+
+area must be the left, top, right and bottom sides of a part of the picture, each a fraction from 0 to 1 of its width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half; leave it out for the whole picture
+
 ## output-picture.name-not-text
 
 column must be the name of one column of the output, as text
@@ -3836,6 +3840,10 @@ item {index} of row {row}'s {column}
 ## output-picture.at-a-time
 
 {file}, its frame at {at} seconds
+
+## output-picture.a-part
+
+the part at {area} (left, top, right, bottom) of {file}
 
 ## output-picture.the-raster
 

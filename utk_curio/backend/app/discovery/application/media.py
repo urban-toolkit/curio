@@ -694,12 +694,14 @@ def _draw(found: Located, variant: str, *, account) -> bytes:
     )
 
 
-def picture(service, found: Located, *, at: float | None = None, max_side: int, max_bytes: int) -> bytes:
+def picture(service, found: Located, *, at: float | None = None, area: tuple | None = None, max_side: int,
+            max_bytes: int) -> bytes:
     """The picture an agent sees of *found*'s file, a JPEG, which the read
     ``media.picture`` draws (:func:`_drawn_by`) as a thumbnail is drawn but
     larger: an image itself, a raster's bands, a video's frame, the one
     shown *at* seconds from its start or with no *at* its poster's, or a
-    recording's spectrogram, made for the account its thumbnail is
+    recording's spectrogram, or with *area* the part of it that bounds, drawn
+    as large (``sandbox/reads/media.is_area``), made for the account its thumbnail is
     (:func:`_drawn_for`). A file with no picture is refused before it is
     opened (:func:`_drawn_kind`), and so is a time that is no number of
     seconds from 0, or that names a file that is no video; a file that is
@@ -716,7 +718,7 @@ def picture(service, found: Located, *, at: float | None = None, max_side: int, 
             "a time, a number of seconds from 0, names a frame of a video"
         )
     on_this_machine(found)
-    options = {"kind": kind} if at is None else {"kind": kind, "at": at}
+    options = {"kind": kind, **({} if at is None else {"at": at}), **({} if area is None else {"area": list(area)})}
     try:
         drawn = _drawn_by(
             found, "media.picture", options, account=_drawn_for(service, found), copy=PICTURE_COPY,

@@ -108,6 +108,28 @@ def test_with_isolation_on_an_agents_picture_is_drawn_by_the_sandbox(app, monkey
 
 
 @pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_closer_look_is_of_the_part_an_agent_names_drawn_as_large(app, monkeypatch, tmp_path, isolation):
+    """The part of a photo an agent names is drawn as large as a whole
+    picture may be, with isolation on, by the sandbox's read, as off."""
+    from PIL import Image
+
+    from utk_curio.backend.app.discovery.application import media
+
+    photo = Image.new("RGB", (1024, 512), (30, 200, 30))
+    photo.paste((200, 30, 30), (512, 0, 640, 64))
+    photo.save(tmp_path / "photo.png", "PNG")
+    _isolation(monkeypatch, isolation)
+
+    made = media.picture(_reader(), _found("image", tmp_path / "photo.png"), area=(0.5, 0, 0.625, 0.125),
+                         max_side=MAX_SIDE, max_bytes=MAX_BYTES)
+
+    assert media.jpeg_size(made) == (1600, 800)
+    with Image.open(io.BytesIO(made)) as picture:
+        red, green, _blue = picture.convert("RGB").getpixel((800, 400))
+    assert red > 150 and green < 90, "the picture drawn is not the part named"
+
+
+@pytest.mark.parametrize("isolation", ["on", "off"])
 def test_an_agents_picture_larger_than_its_bytes_is_refused_before_it_is_read(app, monkeypatch, tmp_path, isolation):
     """A picture whose read drew more bytes than the agent's bound is
     refused, in words that say so, with isolation on as with it off: the

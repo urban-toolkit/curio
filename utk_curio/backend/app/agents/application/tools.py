@@ -573,6 +573,7 @@ REGISTRY: dict[str, ToolContract] = {
             "column": _text(say("column")),
             "index": {"type": "integer", "description": say("index")},
             "at": {"type": "number", "description": say("at")},
+            "area": {"type": "array", "items": {"type": "number"}, "description": say("area")},
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
