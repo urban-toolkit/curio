@@ -21,8 +21,9 @@ gives, per skill and over every case:
   queries that should load the skill and of those that should not;
 - reliability, counted from each run's record: **errors** (runs left in an
   error, of all runs), **cut_calls** and **refused_calls** (model calls the
-  output cap cut, and tool calls Curio refused, of all calls), and
-  **native_turns** (agent turns on native tools, of all turns);
+  output cap cut, and tool calls Curio refused, of all calls, the picks of
+  messages' skills in neither count), and **native_turns** (agent turns on
+  native tools, of all turns);
 - cost: tokens and seconds a run, and dollars a run where a price is given.
 
 Each rate carries how many cases (or queries) and runs it stands on, and a 95%
@@ -235,7 +236,7 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
         mine = per_skill_tally.setdefault(skill, {key: 0 for key in tally})
         run_folder = path.parent
         here = run_folder.relative_to(folder).as_posix()
-        calls = [call for call in record.get("modelCalls") or [] if isinstance(call, Mapping)]
+        calls = [call for call in record.get("modelCalls") or [] if isinstance(call, Mapping) and not call.get("pick")]
         tools = _json(run_folder / "outputs" / "calls.json") or []
         protocols = _protocols(_json(run_folder / "transcript.json"))
         timing = record.get("timing") if isinstance(record.get("timing"), Mapping) else {}

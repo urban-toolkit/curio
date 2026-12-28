@@ -19,7 +19,8 @@ run's own record and transcript, and shows, per model and skill:
 - of each model, how long its runs waited for the pick of their message's
   skills (``pickSeconds`` in each run's record) and how many got no answer;
 - reliability, counted from each run's record: its turns on native tools and
-  on fenced blocks, calls the output cap cut, and runs left in an error;
+  on fenced blocks, calls the output cap cut, of all calls but the picks, and
+  runs left in an error;
 - tokens, time and, for a model ``skill_eval_prices.json`` prices, dollars at
   list price.
 
@@ -250,7 +251,7 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dic
     protocols, fell_back = _protocols(transcript)
     row.turns.update(protocols)
     row.fallbacks += fell_back
-    calls = [call for call in record.get("modelCalls") or [] if isinstance(call, dict)]
+    calls = [call for call in record.get("modelCalls") or [] if isinstance(call, dict) and not call.get("pick")]
     row.model_calls += len(calls)
     row.cut_calls += sum(1 for call in calls if call.get("cut"))
     timing = record.get("timing") if isinstance(record.get("timing"), dict) else {}
@@ -954,8 +955,8 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
     passed = "that passed, by its checks or else its grader" if scope.get("set") == VISUAL else "its grader passed"
     parts.append(f'<p class="muted">Pass rates are the share of a test case\'s assertions {passed}, '
                  "averaged over the runs. Native turns: agent turns that called tools natively, of all turns. "
-                 "Cut calls: model calls the output cap cut, of all calls. Cost: tokens at the list prices of "
-                 "scripts/skill_eval_prices.json, the grader's among them.</p>")
+                 "Cut calls: model calls the output cap cut, of all calls but the picks. Cost: tokens at the list "
+                 "prices of scripts/skill_eval_prices.json, the grader's among them.</p>")
     if any("<figcaption>" in part and "photo by " in part for part in parts):
         parts.append('<p class="muted">Curio\'s sample photos are from Mapillary, each by the photographer named under '
                      'it, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>')

@@ -28,9 +28,8 @@ Model Catalog's Add adds one, so ``models.search`` lists them (none by
 default). A test case may also hold ``checks``, assertions decided from a
 run's own record, with no model (``checks.py``), and ``search_results``, the
 file of recorded web search results its runs' web.search answers from
-(:func:`recorded_results`), whatever the words they search for, with no
-search made: its rows, those that hold the most words of the query first
-(:func:`ranked`).
+(:func:`recorded_results`), with no search made: its rows that hold a word of
+the query, those that hold the most of them first (:func:`ranked`).
 
 These are the **text set** (:data:`TEXT`), whose dataflows never run. A
 skill's folder may also hold ``evals/visual.json``, its part of the **visual
@@ -366,10 +365,13 @@ def recorded_results(file: Path) -> list[dict]:
 
 
 def ranked(rows: Iterable[Mapping], query: str) -> list[Mapping]:
-    """*rows*, recorded results, those that hold the most of *query*'s words
-    first, in any case; rows that hold as many keep their order."""
+    """The rows of *rows*, recorded results, that hold a word of *query*, in
+    any case: those that hold the most of its words first, and rows that hold
+    as many in their order. So a search for a made-up word alone finds
+    nothing, as on the web."""
     words = set(_WORD.findall(query.casefold()))
-    return sorted(rows, key=lambda row: -len(words & set(_WORD.findall(" ".join(row.values()).casefold()))))
+    held = [(len(words & set(_WORD.findall(" ".join(row.values()).casefold()))), row) for row in rows]
+    return [row for count, row in sorted(held, key=lambda counted: -counted[0]) if count]
 
 
 def _searches(value, folder: Path, where: str, problems: list[str]) -> Path | None:

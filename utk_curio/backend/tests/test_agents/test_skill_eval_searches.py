@@ -3,9 +3,9 @@
 The search engines stop answering the evaluations' machine some way into a
 run, so what a skill whose agents search the web was measured on hung on when
 its runs came. A test case may name a file of recorded results
-(``search_results``): its runs' web.search then answers from it, whatever the
-words, in the form a provider's results take, those that hold the most of the
-query's words first, and asks no search. web.fetch stays live, and so does
+(``search_results``): its runs' web.search then answers from it, in the form
+a provider's results take, with those that hold a word of the query, the most
+of its words first, and asks no search. web.fetch stays live, and so does
 every other run's search: the test cases that ask it run before every other
 run. The records are part of the set's version, and a run's record names the
 test cases they answered. A test case's run keeps the results its searches
@@ -116,12 +116,15 @@ def test_recorded_results_are_a_file_of_the_skills_own_evals(tmp_path, named):
         skill_evals.read(_skill(tmp_path, RECORD, named))
 
 
-def test_the_rows_that_hold_the_most_of_the_querys_words_come_first_and_none_is_left_out():
+def test_the_rows_that_hold_the_most_of_the_querys_words_come_first_and_one_that_holds_none_is_left_out():
     rows = [OAKS, ELMS, PLANS]
-    assert skill_evals.ranked(rows, "Open data of ELMS by street") == [ELMS, OAKS, PLANS]
-    assert skill_evals.ranked(rows, "planting") == [PLANS, OAKS, ELMS]
-    # Rows that hold as many keep their order, those that hold none too.
-    assert skill_evals.ranked(rows, "every street") == skill_evals.ranked(rows, "parking") == rows
+    assert skill_evals.ranked(rows, "Open data of ELMS by street") == [ELMS, OAKS]
+    assert skill_evals.ranked(rows, "planting") == [PLANS]
+    # Rows that hold as many keep their order.
+    assert skill_evals.ranked(rows, "every street") == [OAKS, ELMS]
+    assert skill_evals.ranked(rows, "example.org") == rows
+    # A made-up id alone finds nothing, as on the web.
+    assert skill_evals.ranked(rows, "zz9q-4kfx") == skill_evals.ranked(rows, "parking") == []
 
 
 def test_the_shipped_test_cases_whose_searches_are_recorded_read():
@@ -182,9 +185,10 @@ def _research(**more) -> skill_evals.Task:
 
 def test_a_run_whose_searches_are_recorded_asks_no_search_and_its_fetches_stay_live(
         client, user_and_token, scripted, tmp_path, monkeypatch, fetched):  # noqa: F811 - the fixture above
-    """The Researcher searches twice, each time in its own words, then opens
+    """The Researcher searches three times, each in its own words, then opens
     a page. Each search is answered from the record, in web.search's own
-    form, at most eight rows; the page alone is asked of the web."""
+    form, with the rows that hold a word of it, at most eight, and with none
+    for a made-up id; the page alone is asked of the web."""
     worker = calls._worker(client, user_and_token, tmp_path, monkeypatch)
     live = tools._execute_web_search
     task = _research()
@@ -193,7 +197,8 @@ def test_a_run_whose_searches_are_recorded_asks_no_search_and_its_fetches_stay_l
     testing_provider.script_chat_capabilities(tools=True)
     testing_provider.push_replies(
         calls._call("web.search", {"q": "OpenTrees.org"}), calls._call("web.search", {"q": "Norfolk rights of way"}),
-        calls._call("web.fetch", {"url": page}), "Found them.", calls._grade(task))
+        calls._call("web.search", {"q": "zz9q-4kfx"}), calls._call("web.fetch", {"url": page}), "Found them.",
+        calls._grade(task))
     record = worker.run(task)
     assert "error" not in record, record
     assert fetched == [page]
@@ -201,10 +206,12 @@ def test_a_run_whose_searches_are_recorded_asks_no_search_and_its_fetches_stay_l
 
     kept = json.loads((worker.results / task.path / "outputs" / "searches.json").read_text(encoding="utf-8"))
     assert [(search["q"], search["status"]) for search in kept] == [
-        ("OpenTrees.org", "ok"), ("Norfolk rights of way", "ok")]
-    for search, first in zip(kept, ("OpenTrees.org", "City Tree Inventory, Norfolk Data Portal"), strict=True):
+        ("OpenTrees.org", "ok"), ("Norfolk rights of way", "ok"), ("zz9q-4kfx", "ok")]
+    assert kept.pop()["answer"] == {"results": []}
+    for search, first, given in zip(kept, ("OpenTrees.org", "City Tree Inventory, Norfolk Data Portal"), (4, 8),
+                                    strict=True):
         found = search["answer"]["results"]
-        assert len(found) == 8 < len(rows) and found[0]["title"] == first, found
+        assert len(found) == given < len(rows) and found[0]["title"] == first, found
         for row in found:
             (source,) = [row_ for row_ in rows if row_["url"] == row["url"]]
             assert row == {"title": source["title"], "url": source["url"], "snippet": source["content"]}

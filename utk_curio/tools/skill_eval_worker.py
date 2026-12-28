@@ -100,12 +100,12 @@ runs, so no sandbox either.
   answered try spent: its output tokens (``outputTokens``), and ``thinking``
   when its server streamed the model's thinking apart from its reply.
 - **Each model call** of a run, its delegates' among them, is recorded in
-  its ``run.json`` (``modelCalls``, :func:`_model_call`): its output tokens,
-  the output limit it was asked with when it carried one (an Anthropic
-  model's longest reply, a small request's limit with its room for
-  thinking), whether its model's thinking came apart, whether its server cut
-  it and whether its server refused the room, so how long a model thinks can
-  be read call by call.
+  its ``run.json`` (``modelCalls``, :func:`_model_call`): whether it was the
+  pick's, its output tokens, the output limit it was asked with when it
+  carried one (an Anthropic model's longest reply, a small request's limit
+  with its room for thinking), whether its model's thinking came apart,
+  whether its server cut it and whether its server refused the room, so how
+  long a model thinks can be read call by call.
 
 **The visual set** (``evals/visual.json``) is asked by a :class:`VisualWorker`,
 whose dataflow has run and is open in a Chrome tab when its question is asked.
@@ -480,6 +480,8 @@ class _Seams:
             if messages[0].get("role") == "system":
                 # A turn's call, which the pick's is not: a pick that gave no answer is over.
                 seams.pick_over()
+            # The pick's own, which is out until a turn's call.
+            pick = seams.pick_asked is not None
             try:
                 if seams.script is not None:
                     turn = seams.script.pop(0) if seams.script else providers.ChatTurn("Done.")
@@ -501,7 +503,7 @@ class _Seams:
                 seams.calls += 1
                 seams.input_tokens += int(usage.get("inputTokens") or 0)
                 seams.output_tokens += int(usage.get("outputTokens") or 0)
-                seams.model_calls.append(_model_call(usage, providers.ChatTurn.of(turn)))
+                seams.model_calls.append(_model_call(usage, providers.ChatTurn.of(turn), pick=pick))
                 for message in messages:
                     if message.get("role") == "system":
                         text = str(message.get("content") or "")
@@ -793,16 +795,18 @@ def _json_object(text: str):
     return None
 
 
-def _model_call(usage: dict, turn: "providers.ChatTurn") -> dict:
-    """One model call of a run, for its ``run.json``: its output tokens when
-    the provider reported them (its thinking among them, on a server that
-    counts it, and both tries of a call asked again with room to think), the
-    output limit its answer was asked with when it carried one
-    (``outputLimit``), ``thinking`` when its model's thinking came apart from
-    its reply, ``cut`` when its server cut it, and ``thinkingRoomRefused``
+def _model_call(usage: dict, turn: "providers.ChatTurn", *, pick: bool = False) -> dict:
+    """One model call of a run, for its ``run.json``: ``pick`` when it asked
+    for the pick of the message's skills, a short call of its own limit, which
+    the share of calls cut leaves out (``benchmark.py``); its output tokens
+    when the provider reported them (its thinking among them, on a server
+    that counts it, and both tries of a call asked again with room to think);
+    the output limit its answer was asked with when it carried one
+    (``outputLimit``); ``thinking`` when its model's thinking came apart from
+    its reply; ``cut`` when its server cut it; and ``thinkingRoomRefused``
     when its server refused the room for thinking, so it was asked
     without."""
-    call: dict = {}
+    call: dict = {"pick": True} if pick else {}
     if isinstance(usage.get("outputTokens"), int):
         call["outputTokens"] = usage["outputTokens"]
     if turn.output_limit:
@@ -1079,10 +1083,9 @@ class Worker:
         """The block's web searches (``tools._execute_web_search``) are noted,
         each with the results it gave, and answered from the recorded results
         *task* names (``skill_evals.recorded_results``), when it names them:
-        whatever the query, those that hold the most of its words first, in
+        those that hold a word of the query, the most of its words first, in
         the form a provider's take, and no search is made. Of a search that
-        failed its status alone is noted: its words may quote the search's
-        URL, where a provider's key can ride."""
+        failed its status alone is noted."""
         rows = skill_evals.recorded_results(task.searches) if task.searches else None
         search = agents_tools._execute_web_search
 

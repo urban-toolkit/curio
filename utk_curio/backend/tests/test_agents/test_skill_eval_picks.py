@@ -180,7 +180,9 @@ def test_a_runs_record_says_how_long_it_waited_for_its_pick_whether_it_answered_
 
 def test_a_picks_call_and_its_tokens_are_the_runs(client, user_and_token, tmp_path, monkeypatch, picking):  # noqa: F811
     """On an OpenAI-compatible endpoint: the pick is the first of the run's
-    model calls, with its output limit, and its tokens are among the run's."""
+    model calls, marked as the pick, with its output limit, and its tokens
+    are among the run's. Its limit cut it here, and the run's share of cut
+    calls counts the turn's own call alone."""
     task = calls._task()
     grader = agent_text.section("skill-evals.md", "grader")
 
@@ -188,7 +190,8 @@ def test_a_picks_call_and_its_tokens_are_the_runs(client, user_and_token, tmp_pa
                reply_schema=None, thinking_tokens=None):
         if max_output_tokens == skill_picks.PICK_MAX_OUTPUT_TOKENS:
             usage_out.update(inputTokens=900, outputTokens=5)
-            return providers.ChatTurn(SKILL, output_limit=max_output_tokens + thinking_tokens, thinking=True)
+            return providers.ChatTurn(f"{SKILL}\nwid", stop_reason="length",
+                                      output_limit=max_output_tokens + thinking_tokens, thinking=True)
         if messages[0]["content"] == grader:
             return providers.ChatTurn(calls._grade(task))
         usage_out.update(inputTokens=100, outputTokens=20)
@@ -200,8 +203,10 @@ def test_a_picks_call_and_its_tokens_are_the_runs(client, user_and_token, tmp_pa
     assert _counted(record) == ([SKILL], [SKILL], True, "listed", True)
     assert record["calls"] == 2
     assert record["modelCalls"] == [
-        {"outputTokens": 5, "outputLimit": skill_picks.PICK_MAX_OUTPUT_TOKENS + skill_picks.PICK_THINKING_TOKENS,
-         "thinking": True}, {"outputTokens": 20}]
+        {"pick": True, "outputTokens": 5,
+         "outputLimit": skill_picks.PICK_MAX_OUTPUT_TOKENS + skill_picks.PICK_THINKING_TOKENS,
+         "thinking": True, "cut": True}, {"outputTokens": 20}]
     assert (record["timing"]["input_tokens"], record["timing"]["output_tokens"]) == (1000, 25)
     kept = json.loads((worker.results / task.path / "run.json").read_text(encoding="utf-8"))
     assert kept["pickedSkills"] == [SKILL]
+    assert benchmark.score(worker.results, {})["overall"]["cut_calls"] == {"value": 0.0, "count": 0, "of": 1}

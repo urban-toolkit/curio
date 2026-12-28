@@ -63,7 +63,9 @@ def _results(out: Path) -> Path:
     run = folder / "trees" / "eval-1" / "with_skill" / "run-1"
     _write(run / "run.json", {
         "kind": "task", "skill": "trees", "key": "eval-1/with_skill/run-1", "condition": "with_skill", "run": 1,
-        "case": 1, "seconds": 90.0, "modelCalls": [{"outputTokens": 10, "cut": True}, {"outputTokens": 20}],
+        # The first asked for the pick of the message's skills, which its own small limit cut: no call counts it.
+        "case": 1, "seconds": 90.0, "modelCalls": [
+            {"pick": True, "outputTokens": 96, "cut": True}, {"outputTokens": 10, "cut": True}, {"outputTokens": 20}],
         "timing": {"input_tokens": 1_000_000, "output_tokens": 100_000},
         "grading": {"assertion_results": [
             {"text": "The answer names the <b>oak</b>.", "passed": False, "evidence": "It names elms."},
