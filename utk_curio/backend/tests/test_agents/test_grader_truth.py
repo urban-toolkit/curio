@@ -321,15 +321,16 @@ def _reference_refuses(dataflow: str, node_id: str):
     return refused
 
 
-def _new_code_refuses(circles: tuple[int, ...]):
+def _new_code_refuses(circles: tuple[int, ...], grammar: str | None = None):
     """The reference check a new node's code is held to (``code_references.resolve_references``),
     over the widgets the node declares and the input *circles* an edge reaches, refuses the code
-    of a node the answer added."""
+    of a node the answer added, Python or a document of *grammar*."""
     def refused(answer) -> bool:
         from utk_curio.backend.app.execution.code_references import resolve_references
 
-        widgets = _added_widgets(answer)
-        return any(resolve_references(text, widgets[i], "python", [{"slot": slot} for slot in circles])[1]
+        widgets, language = _added_widgets(answer), "json" if grammar else "python"
+        return any(resolve_references(text, widgets[i], language, [{"slot": slot} for slot in circles],
+                                      grammar=grammar)[1]
                    for i, _, text in _written(answer) if i in widgets)
     return refused
 
@@ -360,6 +361,7 @@ def _refusals() -> dict:
         ("autark-starter", 1, "refused-layer"): _autk_refuses("blocks-map"),
         ("autark-starter", 2, "refused-layer"): _autk_refuses("blocks-parks-map"),
         ("autark", 1, "refused-spec"): _autk_refuses(),
+        ("autark", 1, "refused-chip"): _new_code_refuses(circles=(0,), grammar="autk-grammar"),
         ("autark", 2, "refused-spec"): _autk_refuses("d517325b-266b-575d-ab48-2685bb889536"),
         ("autark", 3, "refused-layer"): _autk_refuses(),
         ("rasterization", 2, "refused-widget"): _new_code_refuses(circles=(0,)),
