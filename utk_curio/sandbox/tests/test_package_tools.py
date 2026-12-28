@@ -388,6 +388,19 @@ def test_rows_that_are_none_are_refused_and_told(folder, rows, why):
     assert refused == (422, "tool-answer", {"why": why})
 
 
+def test_facts_and_rows_take_no_more_together_than_an_answer_holds(folder):
+    """As many rows as the facts leave room for, and the first of them always:
+    one there is no room for is refused, since the agent would read half of it."""
+    def asked(long) -> dict:
+        text = ANSWER % f"'facts': {{'x': 'y' * 20_000}}, 'rows': [{{'kind': 'odd', 'tell': {{'z': 'z' * {long}}}}}] * 3"
+        return _call(folder, _stored(_table()), "returns", takes="lines", rows=ROWS, tool={"parameters": {"text": text}})
+
+    answer = asked(3_000)["answer"]
+    assert ([row["n"] for row in answer["rows"]], answer["next"]) == ([1, 2], 3)
+    assert asked(9_000)["refused"]["meta"] == {
+        "why": "its facts and its rows take 29,045 characters, more than the 28,000 of an answer"}
+
+
 # ── a function that fails ────────────────────────────────────────────────────
 
 LINE = next(number for number, line in enumerate(MODULE.splitlines(), start=1) if line.strip().startswith("exec("))
@@ -553,6 +566,48 @@ def test_a_call_waits_for_no_node_run_and_no_read(read_children):
 
     assert answered(visitors=True, user_key="7") == "Told."
     assert answered(visitors=False, user_key="guest", visitor=True) == "Told."
+
+
+def test_an_account_holds_one_place_at_a_time(read_children, monkeypatch):
+    """Its second call waits for its first, while another account's is
+    answered."""
+    import threading
+
+    from utk_curio.sandbox.isolation import supervisor
+
+    entered, release, run = threading.Semaphore(0), threading.Event(), supervisor.ZygoteClient.run
+
+    def held(self, request, **kwargs):
+        if request["accounts"] == ["7"]:
+            entered.release()
+            release.wait(60)
+        return run(self, request, **kwargs)
+
+    monkeypatch.setattr(supervisor.ZygoteClient, "run", held)
+    name, modules, answers = _stored(1), _modules(read_children.folder), {}
+
+    def calls(which, user_key) -> None:
+        answers[which] = _call(read_children.folder, name, "told", modules=modules, user_key=user_key)
+
+    its = [threading.Thread(target=calls, args=(which, "7"), daemon=True) for which in ("first", "second")]
+    another = threading.Thread(target=calls, args=("another", "8"), daemon=True)
+    try:
+        for thread in its:
+            thread.start()
+        assert entered.acquire(timeout=60), "no call of the account began"
+        both = entered.acquire(timeout=2)
+        another.start()
+        another.join(timeout=30)
+        answered = list(answers)
+    finally:
+        release.set()
+        for thread in (*its, another):
+            if thread.ident is not None:
+                thread.join(timeout=60)
+
+    assert not both, "two calls of one account ran at once"
+    assert answered == ["another"], answers
+    assert [answers[which]["answer"]["summary"] for which in ("first", "second", "another")] == ["Told."] * 3
 
 
 @pytest.mark.parametrize("read_slots, places", [(1, (2, 1)), (4, (2, 1)), (8, (4, 2)), (32, (4, 2))])

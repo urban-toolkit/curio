@@ -77,13 +77,14 @@ def _with_tools(folder: Path, tools: list) -> Path:
     [{key: value for key, value in READ.items() if key not in ("parameters", "rows")}],
     [{**READ, "rows": {"name": "found"}}],
     [{**CHANGE, "takes": "output", "saves": False}],
+    [{**CHANGE, "parameters": {"kinds": {"type": "string"}, "tool": {"type": "string"}}, "required": []}],
     [{**READ, "function": "line_tools.short:short_lines", "label": "A" * 60, "description": "é" * 160}],
     [{**READ, "parameters": {"fixes": FIXES, "deep_down": {"type": "object", "properties": {
         "names": {"type": "array", "uniqueItems": True, "items": {"type": "string", "minLength": 1, "maxLength": 9}},
         "on": {"type": "boolean"}, "sizes": {"type": "array", "items": {"type": "integer", "enum": [1, 2]}}}}}}],
     [{**READ, "id": f"tool-{n}"} for n in range(8)],
 ], ids=["none", "a-read", "a-change", "both", "on-an-output", "the-least", "rows-with-no-kind", "a-change-of-an-output",
-        "the-longest", "every-keyword", "eight"])
+        "kinds-of-a-change", "the-longest", "every-keyword", "eight"])
 def test_a_manifest_that_keeps_the_rules_is_read_and_passes_the_schema(tmp_path, tools):
     manifest = load_package_manifest(_with_tools(tmp_path, tools))
     assert [tool.tool_id for tool in manifest.tools] == [tool["id"] for tool in tools]
@@ -129,6 +130,13 @@ BROKEN = {
     "a-value-of-another-type": ({**READ, "parameters": {"a": {"type": "integer", "enum": [1, "2"]}}}, "a.enum must", True),
     "bounds-the-wrong-way": ({**READ, "parameters": {"a": {"type": "number", "minimum": 2, "maximum": 1}}},
                              "its minimum is above its maximum", False),
+    "a-bound-that-no-number-holds": ({**READ, "parameters": {"a": {"type": "number", "maximum": 10 ** 400}}},
+                                     "a.maximum must be a number", False),
+    "a-value-that-no-number-holds": ({**READ, "parameters": {"a": {"type": "integer", "enum": [10 ** 400]}}}, "a.enum must", False),
+    "a-parameter-a-selection-of-its-rows-takes": ({**READ, "parameters": {"kinds": {"type": "string"}}},
+                                                  "tools[0].parameters declares kinds", True),
+    "another-a-selection-of-its-rows-takes": ({**READ, "parameters": {"tool": {"type": "string"}}},
+                                              "tools[0].parameters declares tool", True),
     "a-list-of-anything": ({**READ, "parameters": {"a": {"type": "array"}}}, "parameters.a.items must be an object", True),
     "an-object-of-anything": ({**READ, "parameters": {"a": {"type": "object"}}}, "a.properties must be an object", True),
     "one-shape": ({**READ, "parameters": {"a": {"oneOf": [FIXES["items"]["oneOf"][0]]}}}, "a.oneOf must list two", True),

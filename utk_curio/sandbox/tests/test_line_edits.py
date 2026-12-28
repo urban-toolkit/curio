@@ -158,6 +158,22 @@ def test_a_line_whose_id_other_rows_hold_is_not_edited(tmp_path):
     assert _refused(tmp_path, point, {"edits": {"changes": [[_remove("s1")]]}}, editor=_editor())[2]["count"] == 2
 
 
+def test_a_change_names_lines_that_are_there_once_it_is_made(tmp_path):
+    """Those its Undo goes by, beside its edits: one of the layer, one an edit
+    so far added, or one whose id others share, and none an edit took out."""
+    cut = [_redraw("s0", (0, 0), (50, 0)), _add("n", (50, 0), (200, 0), **{"from": "s0"})]
+
+    def named(*names):
+        return {"changes": [cut, [_remove("s2")]], "names": [list(its) for its in names]}
+
+    assert _ask(tmp_path, _table(), {"edits": named(["s0", "n", "s2"], ["n", "s1"])}, editor=_editor())["edits"][1] == [
+        _remove("s2")]
+    for names, line in (((["s9"], []), "s9"), (([], ["s2"]), "s2"), (([0], []), 0)):
+        assert _refused(tmp_path, _table(), {"edits": named(*names)}, editor=_editor()) == (
+            422, "outside", {"why": "no-line", "id": line})
+    assert _worked_out(tmp_path, _shared(), [_remove("a7")], ask={"names": [["twice"]]})["edits"] == [[_remove("a7")]]
+
+
 def test_edits_the_nodes_own_function_would_not_make_are_refused(tmp_path):
     """The node knows a line by the id it came with, which an edit renamed."""
     renamed = {"op": "set", "ids": ["s1"], "column": "segment_id", "value": "Elm"}
@@ -376,9 +392,12 @@ def test_what_is_no_change_is_refused_and_told(folder, given, why):  # noqa: F81
 
 
 def test_titles_that_a_later_line_stands_for_may_take_more(folder):  # noqa: F811
-    long = [{**ONE, "title": "t" * 2_000}] * 11
+    """As many as the change and its card hold, and no more."""
+    long = {**ONE, "title": "t" * 2_000}
 
-    assert len(_given(folder, _changes(*long, later="Eleven."))["answer"]["changes"]) == 11
+    assert len(_given(folder, _changes(*[long] * 50, later="Fifty."))["answer"]["changes"]) == 50
+    assert _given(folder, _changes(*[long] * 51, later="All."))["refused"]["meta"] == {
+        "why": "the titles of its changes take 102,000 characters, more than 100,000"}
 
 
 @pytest.mark.parametrize("edit, why", [

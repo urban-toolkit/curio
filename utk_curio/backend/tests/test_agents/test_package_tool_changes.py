@@ -70,7 +70,8 @@ from utk_curio.backend.tests.test_agents.test_package_tool_calls import (  # noq
     answered,
     used,
 )
-from utk_curio.backend.tests.test_agents.test_view_select import _held
+from utk_curio.backend.tests.test_agents.test_skill_runs import _attach
+from utk_curio.backend.tests.test_agents.test_view_select import VA, _held
 
 DROP, SET, PICK = line_tools.DROP_SHORT, line_tools.SET_TO_COUNT, line_tools.PICK_SHORT
 #: The Map Editor's name.
@@ -552,6 +553,38 @@ def test_an_edit_of_an_id_that_several_lines_share_refuses_the_change_whole(app,
     _refused(app, changing, DROP, STUBS, _outside(DROP, agent_text.message("network-fix.shared-id", id="twice", count=2)))
 
 
+@pytest.mark.parametrize("names", [{"on": ["s9"]}, {"on": ["s6"]}, {"cornered": ["s9"]}], ids=["on", "on-one-taken-out", "cornered"])
+def test_a_change_that_names_a_line_that_is_not_there_is_refused_whole(app, client, changing, names):
+    """What its Undo goes by. ``s6`` went with the change before it."""
+    answer = _with_a_good_one({"op": "remove", "ids": ["s5"]})
+    answer["changes"][1].update(names)
+    _as(changing, _gives("drop_short", answer))
+    _played(client, changing, _walks(STUBBED))
+    [[line]] = names.values()
+
+    _refused(app, changing, DROP, STUBS, _outside(DROP, agent_text.message("network-fix.no-line", id=line)))
+
+
+def test_a_function_that_asks_a_list_that_names_its_lines_by_another_column_is_told_which(app, client, changing):
+    """An id for a new line is asked of the Map Editor's list, whose edits
+    name the lines by a column the call does not."""
+    _as(changing, HALVES)
+    _join(changing, content={"edits": editor_code(HERS, key="segment_id")})
+    _played(client, changing, _walks(way=["w0", "w1", "w2", "w3"]))
+
+    _refused(app, changing, DROP, {**STUBS, "key": "way", "keep": ["w0"]}, _words(
+        "network-fix.other-key", editor=NAME, key="way", editor_key="segment_id"))
+
+
+def test_a_change_of_what_a_saved_key_of_an_editors_made_says_that_nothing_changed(app, client, changing, monkeypatch):
+    from utk_curio.backend.app.execution import node_exec
+
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    _played(client, changing, _walks(STUBBED), who="bob")
+
+    _refused(app, changing, DROP, STUBS, _words("network-fix.private-no-saved", name="Bob", owner="Alice"), who="bob")
+
+
 @pytest.mark.parametrize("tool, node, function, answer, why", [
     (DROP, "map", "drop_short", _with_a_good_one({"op": "remove", "ids": ["s4"], "layer": "input_1"}),
      "edit 1 of change 2 holds layer, where it may hold op, ids"),
@@ -668,7 +701,6 @@ def test_a_hosted_guest_has_a_tool_change_their_own_copy_alone(client, db, tmp_c
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.execution.node_exec import VISITOR_OUTPUT_REASON
     from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
-    from utk_curio.backend.tests.test_agents.test_skill_runs import _attach
 
     tokens = {who: f"line-tools-{who}" for who in ("guest", "other")}
     hosted_guests(*tokens.values())
@@ -719,35 +751,233 @@ def test_a_change_an_agent_names_runs_from_the_shipped_package_in_any_dataflow(a
 
 # ── meanwhile ────────────────────────────────────────────────────────────────
 
-def _without_the_map_editor(flow) -> None:  # noqa: F811
+def _once_it_answered(monkeypatch, happens) -> None:
+    """*happens* is called once, as the function of a call has answered: what
+    it read is from before, and nothing it gave is worked out yet."""
+    from flask import g
+
+    from utk_curio.backend.app.projects import output_reads
+
+    call_tool = output_reads.call_tool
+
+    def answered(*args, **kwargs) -> dict:
+        answer = call_tool(*args, **kwargs)
+        monkeypatch.setattr(output_reads, "call_tool", call_tool)
+        # The requests made here share the call's own, and take its user off.
+        asker = g.get("user")
+        happens()
+        g.user = asker
+        return answer
+
+    monkeypatch.setattr(output_reads, "call_tool", answered)
+
+
+#: Where in a call something else happens: once its function answered, and
+#: while what it gave waits for whoever is in the node.
+ANSWERED, WAITS = pytest.param(_once_it_answered, id="answered"), pytest.param(_while_it_waits, id="waits")
+#: A call of each kind of change, the last of Curio's own selection of the rows
+#: a read lists.
+EDITS, SETTINGS, ROWS, LISTED = (DROP, STUBS), (SET, {"nodeId": "sum", "widget": "most"}), (PICK, STUBS), (
+    "view.select", {"nodeId": "map", "problems": {"tool": line_tools.SHORT_LINES, "under": 5}})
+
+
+@pytest.fixture()
+def stubbed(client, changing):
+    """The dataflow with the three stubs on its maps, which the node Sum, with a
+    widget to set, gives too."""
+    _summed(client, changing)
+    _played(client, changing, _walks(STUBBED))
+    return changing
+
+
+def _without(flow, node_id) -> None:  # noqa: F811
+    """The node *node_id* leaves the canvas, with its connections."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
     spec = dataflow_docs.live(flow.key, flow.pid)
-    spec["dataflow"]["nodes"] = [node for node in spec["dataflow"]["nodes"] if node["id"] != "edits"]
-    spec["dataflow"]["edges"] = [edge for edge in spec["dataflow"]["edges"] if "edits" not in (edge["source"], edge["target"])]
+    spec["dataflow"]["nodes"] = [node for node in spec["dataflow"]["nodes"] if node["id"] != node_id]
+    spec["dataflow"]["edges"] = [edge for edge in spec["dataflow"]["edges"] if node_id not in (edge["source"], edge["target"])]
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
 
 
-@pytest.mark.parametrize("happens, message_id, named", [
-    (lambda _client, flow: _join(flow, content={"edits": editor_code(HERS, key="segment_id")}),
-     "network-fix.changed-meanwhile", {"editor": NAME}),
-    (lambda client, flow: _played(client, flow, _walks(STUBBED)), "network-fix.input-changed", {"editor": NAME}),
-    (lambda _client, flow: _without_the_map_editor(flow), "change.node-removed-meanwhile", {"node_id": "'edits'"}),
-], ids=["an-edit", "a-run-of-what-feeds-it", "the-node-removed"])
+def _most(flow, *value) -> None:  # noqa: F811
+    """A person sets the widget of Sum to *value*, or with none takes it out."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    [node] = [node for node in spec["dataflow"]["nodes"] if node["id"] == "sum"]
+    node["metadata"]["widgets"] = [{**MOST, "value": one} for one in value]
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def _redrawn(flow) -> None:  # noqa: F811
+    """A person has the map select its lines by their notes."""
+    _join(flow, content={"map": _node(flow, "map")["content"].replace('["segment_id"]', '["note"]')})
+
+
+#: What a person or a run does meanwhile, and what each refusal says of it.
+AN_EDIT = (lambda _client, flow: _join(flow, content={"edits": editor_code(HERS, key="segment_id")}),
+           "network-fix.changed-meanwhile", {"editor": NAME})
+A_RUN = (lambda client, flow: _played(client, flow, _walks(STUBBED[:5])), "network-fix.input-changed", {"editor": NAME})
+NO_EDITOR = (lambda _client, flow: _without(flow, "edits"), "change.node-removed-meanwhile", {"node_id": "'edits'"})
+NO_MAP = (lambda _client, flow: _without(flow, "map"), "change.node-removed-meanwhile", {"node_id": "'map'"})
+ANOTHER_MAP = (lambda _client, flow: _redrawn(flow), "change.changed-meanwhile", {"node_id": "'map'"})
+SUMMED_AGAIN = (lambda client, flow: _played(client, flow, _walks(STUBBED[:4]), node="sum"),
+                "package-tool.output-changed", {"node": "Sum"})
+NO_WIDGET = (lambda _client, flow: _most(flow), "change.widget-gone-meanwhile", {"node_id": "'sum'", "widget": "most"})
+
+
+@pytest.mark.parametrize("when, call, happens, message_id, named", [
+    *(pytest.param(when.values[0], EDITS, *meanwhile, id=f"edits-{when.id}-{name}") for when in (ANSWERED, WAITS)
+      for name, meanwhile in (("an-edit", AN_EDIT), ("a-run", A_RUN), ("no-node", NO_EDITOR))),
+    *(pytest.param(when.values[0], SETTINGS, *SUMMED_AGAIN, id=f"settings-{when.id}-a-run") for when in (ANSWERED, WAITS)),
+    pytest.param(_while_it_waits, SETTINGS, *NO_WIDGET, id="settings-waits-no-widget"),
+    *(pytest.param(_once_it_answered, call, *meanwhile, id=f"{of}-{name}") for of, call in (("rows", ROWS), ("listed", LISTED))
+      for name, meanwhile in (("an-edit", AN_EDIT), ("a-run", A_RUN), ("no-map-editor", NO_EDITOR), ("no-map", NO_MAP),
+                              ("another-map", ANOTHER_MAP))),
+    pytest.param(_once_it_answered, (PICK, {**STUBS, "nodeId": "plain"}), A_RUN[0], A_RUN[1], {"editor": "Plain map"},
+                 id="rows-with-no-map-editor-a-run"),
+])
 def test_what_others_do_while_a_tool_works_stays_and_its_change_does_not_land(
-    app, client, changing, monkeypatch, happens, message_id, named,
+    app, client, stubbed, monkeypatch, when, call, happens, message_id, named,
 ):
-    _played(client, changing, _walks(STUBBED))
+    """What it gave was worked out on lines, rows or a map that are others by
+    then."""
     after = []
 
     def meanwhile() -> None:
-        happens(client, changing)
-        after.append(_dataflow(changing))
+        happens(client, stubbed)
+        after.append(_dataflow(stubbed))
 
-    _while_it_waits(monkeypatch, meanwhile)
+    when(monkeypatch, meanwhile)
 
-    assert _calls(app, changing, DROP, STUBS) == ("refused", _words(message_id, **named), [])
-    assert [_dataflow(changing)] == after
+    status, text, parts = _calls(app, stubbed, *call)
+
+    assert (status, parts) == ("refused", []) and [_dataflow(stubbed)] == after, text
+    assert text == _words(message_id, **named)
+
+
+def test_rows_picked_of_what_a_node_gave_before_are_not_selected_in_its_view(app, client, charted, monkeypatch):
+    _once_it_answered(monkeypatch, lambda: _played(client, charted))
+
+    status, text, parts = _calls(app, charted, SET, {"nodeId": "chart", "widget": "s1 s3"})
+
+    assert (status, parts, _held(charted)) == ("refused", [], {}), text
+    assert text == _words("package-tool.output-changed", node="Walks chart")
+
+
+@pytest.mark.parametrize("when, call", [
+    pytest.param(when.values[0], call, id=f"{of}-{when.id}") for of, call, when in (
+        ("edits", EDITS, ANSWERED), ("edits", EDITS, WAITS), ("settings", SETTINGS, ANSWERED), ("settings", SETTINGS, WAITS),
+        ("rows", ROWS, ANSWERED), ("listed", LISTED, ANSWERED), ("save", (DROP, {"nodeId": "map", "save": True}), WAITS))])
+def test_what_happens_to_the_agents_chat_while_a_tool_works_stays(app, client, stubbed, monkeypatch, when, call):
+    """alice names the chat, tells its agent what to do and undoes an older
+    change of it. The tool's change lands beside them."""
+    from utk_curio.backend.app.agents.application import attachments
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    older = _landed(app, stubbed, PICK, {**STUBS, "nodeId": "plain"})
+
+    def meanwhile() -> None:
+        named = client.patch(f"/api/agents/projects/{stubbed.pid}/attachments/{stubbed.att}", headers=_signed_in(stubbed),
+                             json={"title": "Stubs", "intent": "Ask before you change a map."})
+        assert named.status_code == 200, named.get_data(as_text=True)
+        assert _undo(client, stubbed, older).get_json()["status"] == "undone"
+
+    when(monkeypatch, meanwhile)
+    card = _landed(app, stubbed, *call)
+
+    record = attachments.get_attachment(dataflow_docs.live(stubbed.key, stubbed.pid), stubbed.att)
+    assert (record["title"], record["intent"]) == ("Stubs", "Ask before you change a map.")
+    assert [(change["changeId"], change["status"]) for change in record["changes"]] == [
+        (older["changeId"], "undone"), (card["changeId"], "applied")]
+    assert _held(stubbed, "plain") == {}
+
+
+@pytest.mark.parametrize("call", [ROWS, LISTED], ids=["rows", "listed"])
+def test_the_undo_of_a_selection_gives_back_what_the_view_held_right_before_it(app, client, stubbed, monkeypatch, call):
+    """Nothing, when the selection there was taken off while the tool worked,
+    and what another agent selected there meanwhile."""
+    def selected(values, turn=None) -> dict:
+        return _landed(app, stubbed, "view.select", {"nodeId": "map", "values": values}, turn=turn)
+
+    first = selected(["s0"])
+    _once_it_answered(monkeypatch, lambda: _undo(client, stubbed, first))
+    assert _undo(client, stubbed, _landed(app, stubbed, *call)).get_json()["status"] == "undone"
+    assert _held(stubbed, "map") == {}
+
+    another = {**_asking(stubbed), "attachment_id": _attach(client, _signed_in(stubbed), stubbed.pid, VA)}
+    _once_it_answered(monkeypatch, lambda: selected(["s1", "s2"], another))
+    card = _landed(app, stubbed, *call)
+    assert _held(stubbed, "map")["*"]["values"] == ["s4", "s5", "s6"]
+    assert _undo(client, stubbed, card).get_json()["status"] == "undone"
+    assert _held(stubbed, "map")["*"]["values"] == ["s1", "s2"]
+
+
+def test_the_undo_of_settings_gives_back_what_the_node_held_right_before_them(app, client, stubbed, monkeypatch):
+    """What alice set as the change waited for her to leave the node."""
+    _while_it_waits(monkeypatch, lambda: _most(stubbed, 3))
+    card = _landed(app, stubbed, *SETTINGS)
+    assert [widget["value"] for widget in _node(stubbed, "sum")["metadata"]["widgets"]] == [7]
+
+    assert _undo(client, stubbed, card).get_json()["status"] == "undone"
+
+    assert [widget["value"] for widget in _node(stubbed, "sum")["metadata"]["widgets"]] == [3]
+
+
+def test_a_save_a_person_turned_on_meanwhile_stays_theirs(app, stubbed, monkeypatch):
+    """The call answers that it is on, and keeps no change whose Undo would
+    turn it off."""
+    def turned_on() -> None:
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        spec = dataflow_docs.live(stubbed.key, stubbed.pid)
+        next(node for node in spec["dataflow"]["nodes"] if node["id"] == "edits")["saveOutputDataset"] = True
+        dataflow_docs.write(stubbed.key, stubbed.pid, spec, dataflow_docs.person(stubbed.key, "edit"))
+
+    _while_it_waits(monkeypatch, turned_on)
+
+    status, text, parts = _calls(app, stubbed, DROP, {"nodeId": "map", "save": True})
+
+    assert (status, parts, _changes(stubbed)) == ("ok", [], []), text
+    assert _calls(app, stubbed, DROP, {"nodeId": "map", "save": True}) == ("ok", text, [])
+    assert _node(stubbed)["saveOutputDataset"] is True
+
+
+@pytest.mark.parametrize("when, call", [
+    pytest.param(_once_it_answered, call, id=of) for of, call in (
+        ("edits", EDITS), ("settings", SETTINGS), ("rows", ROWS), ("listed", LISTED))
+] + [pytest.param(_while_it_waits, (DROP, {"nodeId": "map", "save": True}), id="save")])
+def test_nothing_lands_once_its_turn_was_stopped(app, stubbed, monkeypatch, when, call):
+    stopped: list = []
+    when(monkeypatch, lambda: stopped.append(True))
+    before = _dataflow(stubbed)
+
+    status, text, parts = _calls(app, stubbed, *call, turn={**_asking(stubbed), "stopping": lambda: bool(stopped)})
+
+    assert (status, parts) == ("refused", []) and _dataflow(stubbed) == before, text
+    assert text == agent_text.message("change.turn-stopped")
+
+
+def test_the_chat_says_that_a_stopped_tool_changed_nothing(client, stubbed, script, monkeypatch):  # noqa: F811
+    """alice stops the turn while the function works. Its model is asked
+    nothing more, and the reply names the tool and why it changed nothing."""
+    from utk_curio.backend.app.agents.application.turns import turn_jobs
+
+    def stops() -> None:
+        [ask] = turn_jobs.asks_of(stubbed.key, stubbed.pid, stubbed.att)
+        turn_jobs.stop(stubbed.key, stubbed.pid, stubbed.att, ask["askId"])
+
+    _once_it_answered(monkeypatch, stops)
+
+    body = _turn(client, stubbed, script, stubbed.att, EDITS, "They are out.")
+
+    assert (body["stopped"]["by"]["name"], len(script.calls)) == ("Alice", 1)
+    assert ([part for part in body["content"] if part["type"] == "change"], _edits(stubbed), _changes(stubbed)) == ([], [], [])
+    session = client.get(f"/api/agents/projects/{stubbed.pid}/attachments/{stubbed.att}/session", headers=_signed_in(stubbed))
+    [call] = session.get_json()["turns"][-1]["execution"]["toolCalls"]
+    assert (call["label"], call["status"], call["reason"]) == (
+        "Take out short lines", "refused", agent_text.message("change.turn-stopped"))
 
 
 def test_a_change_waits_for_whoever_is_in_the_node_and_says_who_still_is(app, client, changing, monkeypatch):
@@ -840,6 +1070,34 @@ def test_a_call_that_takes_out_the_most_says_there_are_more(app, client, changin
     told = json.loads(text)
     assert (status, len(card["network"]["fixes"])) == ("applied", 250)
     assert told["summary"].startswith("250 of 260 lines ") and told["next"] == "Call this tool again for the rest."
+
+
+def test_the_same_call_goes_on_until_it_takes_out_none(client, changing, script):  # noqa: F811
+    """The agent does as it is told. Its second call takes out the ten the
+    first left, its third none, and a fourth is not run, since nothing changed
+    since the third."""
+    _played(client, changing, _walks([[(at * 10, 0), (at * 10, 3)] for at in range(260)]))
+
+    body = _turn(client, changing, script, changing.att, *[EDITS] * 4, "All 260 are out.")
+
+    cards = [part for part in body["content"] if part["type"] == "change"]
+    assert [len(card["network"]["fixes"]) for card in cards] == [250, 10], script.calls[-1][1][-1]
+    assert (len(_edits(changing)), len(changing.sandbox["calls"])) == (260, 3)
+    _config, messages = script.calls[-1]
+    assert messages[-1]["content"] == f"[tool result] {DROP}: error\n{agent_text.message('tool-round.made-again')}"
+
+
+def test_the_same_settings_and_the_same_selection_land_once(client, stubbed, script):  # noqa: F811
+    """What a node gives may be other rows once its settings changed, so the
+    call that set them runs again, and is refused when they are the same. A
+    selection changes nothing a tool reads."""
+    body = _turn(client, stubbed, script, stubbed.att, SETTINGS, SETTINGS, ROWS, ROWS, "Set and selected.")
+
+    assert [part["tool"] for part in body["content"] if part["type"] == "change"] == [SET, PICK]
+    assert [call["tool"]["function"] for call in stubbed.sandbox["calls"]] == ["set_to_count", "set_to_count", "pick_short"]
+    _config, messages = script.calls[-1]
+    said = [message["content"] for message in messages if message["content"].startswith("[tool result] ")]
+    assert said[1].startswith(f"[tool result] {SET}: refused\n") and said[3].endswith(agent_text.message("tool-round.made-again"))
 
 
 # ── the save ─────────────────────────────────────────────────────────────────
