@@ -15,7 +15,7 @@ what its walkthrough says:
   references too, and share one row of Similarity; undone and committed, the
   views are as they were;
 - opens the dashboard as a visitor, with no sign-in, and asks about another place
-  there, and another time;
+  there, and another time, and keeps the places that stand out at an hour;
 - runs it as a hosted guest, in a copy of their own.
 
 The scenes share one dataflow of one account, run once. The numbers are held by
@@ -231,7 +231,7 @@ class TestUrbanPulse:
         _until(page, lambda: _rows(page), OPENS_ON, "Beats is as it opened")
         _until(page, edit.get_by_test_id("interaction-commit").count, 0, "the Map Editor has nothing to commit")
 
-    def test_a_visitor_asks_about_another_place_and_another_time(self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch):
+    def test_a_visitor_asks_about_another_place_another_time_and_an_hour_that_places_stand_out_at(self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch):
         page, project = workflow_page, opened["project"]["id"]
         save_dataflow(page)
         # Off the canvas first: it can still save on its way out.
@@ -255,6 +255,14 @@ class TestUrbanPulse:
                 visitor.waits_for_runs(2, timeout_ms=RUN_MS)
                 steps = lambda: len({mark["datum"].get("label") for mark in _marks(visitor.page, BEATS) if "pulse_id" in mark["datum"]})  # noqa: E731
                 visitor.waits_for("the weekdays", lambda: _until(visitor.page, steps, 7, "Beats turns to the weekdays"))
+                # The filter asks about an hour while Beats draws the weekdays, and nothing runs.
+                filtered = node_locator(visitor.page, BEATS).locator('[data-widget-row="times"]').get_by_role("combobox")
+                filtered.select_option("hour 06")
+                visitor.waits_for("the filter", lambda: _until(
+                    visitor.page, lambda: _rows(visitor.page), ["Times Square", "Oracle Park", "Ferry Building"], "Beats keeps the places that stand out at 6:00"))
+                filtered.select_option("hour 05")
+                visitor.waits_for("a filter none meets", lambda: _until(visitor.page, lambda: _rows(visitor.page), [], "Beats shows none, since none stands out at 5:00"))
+                assert len(_runs_started(visitor.asked)) == 2, "a filter of the chart started a run" + visitor.story()
         finally:
             visitor.close()
 
