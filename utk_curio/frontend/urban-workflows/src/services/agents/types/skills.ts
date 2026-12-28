@@ -193,4 +193,6 @@ export interface AgentRunSkillPins {
   named?: string[];
   /** Asked for in its message, in words the skill names (`curio-asks`). */
   asked?: string[];
+  /** Picked for its message by the chat's own model, before it answered. */
+  picked?: string[];
 }

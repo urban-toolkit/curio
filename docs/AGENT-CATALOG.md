@@ -75,7 +75,7 @@ Each of the nine is a folder in Curio's [`agents/`](../agents/), `agents/<agentI
 
 ### Skills
 
-A skill is a folder in the [Agent Skills format](https://agentskills.io/specification), which an agent reads when a task needs it. The [Skill Catalog](SKILL-CATALOG.md) lists every skill you see, Curio's, your own, the published ones and those of node packages, and is where you import, publish and remove your own, and export a skill to use elsewhere. How a call comes to hold a skill, in chat, in a mode or from your message, is in [Using a skill](SKILL-CATALOG.md#3-using-a-skill).
+A skill is a folder in the [Agent Skills format](https://agentskills.io/specification), which an agent reads when a task needs it. The [Skill Catalog](SKILL-CATALOG.md) lists every skill you see, Curio's, your own, the published ones and those of node packages, and is where you import, publish and remove your own, and export a skill to use elsewhere. Before an agent answers a message you send, its model picks the skills the message needs, and its chat loads any other its work turns out to need. How a call comes to hold a skill, in chat, in a mode or from your message, is in [Using a skill](SKILL-CATALOG.md#3-using-a-skill).
 
 An agent's manifest names its skills ([`skills`](#6-the-manifest)). An agent of yours that names none lists every skill Curio ships but those its preamble holds. Every agent on a dataflow that uses a node package also lists the package's skills, after its own ([Skills from packages](SKILL-CATALOG.md#skills-from-packages)).
 
@@ -530,7 +530,7 @@ Write a skill and an agent, import both, and connect them: the agent holds the s
 2. **Import the skill.** On the **Skill Catalog** page, **Import skill** takes its folder or a `.zip` of it ([Importing a skill](SKILL-CATALOG.md#importing-a-skill)). In the review, untick each agent that should not hold it, then **Import**.
 3. **Write the agent.** A folder named `<agentId>@<major>` holds its `manifest.json` and, in `prompts/`, its prompt files ([The manifest](#6-the-manifest)). Its id is `agent.`, you as its publisher and its name. The manifest names its instruction, the tools it uses and, in `skills`, your skill.
 4. **Import the agent.** **Import agent** takes its `manifest.json` and its prompt files.
-5. **Chat with it.** Add the agent to a dataflow and attach it to the canvas. Its chat lists the skill and loads it with **skill.read** when your message asks for its task, and the line under the reply names it.
+5. **Chat with it.** Add the agent to a dataflow and attach it to the canvas. Its chat lists the skill, its model picks it when your message asks for its task, and the line under the reply names it.
 
 An agent holds a skill in three ways: its manifest names the skill in `skills`, as Tree Counter's names `street-trees`; the skill's import review left the agent ticked; or **Add skill** in the agent's details gave it the skill. An agent of yours whose manifest has no `skills` holds every skill Curio ships and none of yours until you give it one. A skill the instruction names in its own `skills` (`prompts.instruction.skills`) is in the chat from its first message, with no **skill.read**.
 
@@ -584,7 +584,7 @@ A minimal, complete manifest:
 | `runtime` | | `execution` (`foreground` or `background`) and `reviewPolicy` (`report-only` or `review-before-apply`). |
 | `providerRequirements` | | Provider *capability* requirements such as `structured-output`, as a preference: an agent runs on the configuration chosen for it whatever these say. Credentials and configurations are never in a manifest. |
 | `tools` | | Typed, allowlisted tool **requirements**, not a permission grant, by the ids [Agent tools](AGENT-TOOLS.md) lists. A chat that lists skills holds **skill.read** whatever this names. |
-| `skills` | | The [skills](SKILL-CATALOG.md#what-ships-with-curio) the agent's calls may hold, by name: skills Curio ships and [your own](#add-skills-and-agents). Its chat lists those its preamble does not hold and loads one when a task needs it; its modes are handed the ones their task needs. Without this field, every skill Curio ships; an empty list, none, and then its chat lists no skills and holds no skill.read. |
+| `skills` | | The [skills](SKILL-CATALOG.md#what-ships-with-curio) the agent's calls may hold, by name: skills Curio ships and [your own](#add-skills-and-agents). Its chat lists those its preamble does not hold, of which its model picks the ones a message needs and loads any other a task needs; its modes are handed the ones their task needs. Without this field, every skill Curio ships; an empty list, none, and then its chat lists no skills and holds no skill.read. |
 | `settingsDefaults` | | Non-secret seed suggestions. |
 | `catalog` | | `{ listed, order }`, set by the agents Curio ships only: `listed` is `true` for a catalog agent and `false` for a helper, and `order` is the agent's place in the order the lists of who asks follow. A catalog agent is also in every account's projects by default. No other key is accepted, and an import that sets it is refused. |
 | `workedExamples` | | `true` gives a run of the agent's instruction worked examples, the shipped dataflows closest to its task. A mode says so for itself, with `workedExamples` on its capability. Read for the agents Curio ships. |

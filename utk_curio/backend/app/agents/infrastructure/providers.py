@@ -140,7 +140,7 @@ last piece, as an OpenAI-compatible one does.
 (``ChatTurn.stop_reason``), on both paths: :func:`stream_chat_turn` writes it,
 once the stream has ended, into the ``finish`` dict its caller hands it, as
 :func:`run_chat_turn` reads it into its turn. A run's turn asks for no output
-limit of its own (only the three small requests below do), so its reply ends
+limit of its own (only the four small requests below do), so its reply ends
 where the model ends it, or where the model's server stops it at its own
 limit: the model's longest reply, or the end of its context window. A reply
 its server stopped says so by that reason: an OpenAI-compatible server's
@@ -170,9 +170,10 @@ streamed, and a whole turn is read from its stream's final message.
 output limit: vLLM counts gemma4's, Gemini 2.5 and later count their
 thoughts, and Anthropic counts Claude's, which is on by default from Claude
 5. Such a model can spend a small limit thinking before it writes a word of
-its reply. Three requests still carry a small limit of their own: the
-conversation's title (``turns/titles.py``), the native-tools trial and
-/monitor's check of a model (below). The title and the trial offer
+its reply. Four requests still carry a small limit of their own: the
+conversation's title (``turns/titles.py``), the pick of a message's skills
+(``skill_picks.py``), the native-tools trial and /monitor's check of a model
+(below). The title, the pick and the trial offer
 ``thinking_tokens``, the room a model that thinks gets on top of the limit.
 An endpoint whose model was seen thinking is asked for ``max_output_tokens +
 thinking_tokens`` from then on in this process (:func:`_room_for`). It is
@@ -1801,7 +1802,8 @@ def run_chat_turn(
     ``messages`` is the OpenAI-style ``[{"role", "content"}, ...]`` list, whose
     system message may carry ``slots`` (see the module docstring).
     ``max_output_tokens`` is the request's output limit, which only a small
-    request gives (the conversation's title, the native-tools trial); unset,
+    request gives (the conversation's title, the pick of a message's skills,
+    the native-tools trial); unset,
     the request carries none, and an Anthropic one its model's longest reply
     (see the module docstring). ``thinking_tokens`` is the room a model that
     thinks gets on top of a limit (see the module docstring); none when

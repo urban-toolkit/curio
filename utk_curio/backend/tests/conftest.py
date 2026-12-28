@@ -265,6 +265,24 @@ def _a_turn_clock_of_seconds(monkeypatch):
         )
 
 
+@pytest.fixture(autouse=True)
+def _no_skill_picked(monkeypatch):
+    """No model is asked which skills a person's message needs, and every
+    chat turn goes on as one whose pick did not answer.
+
+    A chat turn asks its model that before its first round
+    (``agents/application/skill_picks.py``), so a fake of
+    ``providers.run_chat_turn``, or a stand-in for a model's server, would
+    spend its first scripted reply on it. A test of the pick puts the real
+    one back (``test_agents/test_skill_picks.py``'s ``picking``).
+    """
+    try:
+        from utk_curio.backend.app.agents.application import skill_picks
+    except ImportError:  # a checkout whose turns ask for no pick
+        return
+    monkeypatch.setattr(skill_picks, "pick", lambda config, message, run, *, usage_out=None: None)
+
+
 @pytest.fixture()
 def node_code_runs_as(monkeypatch):
     """``node_code_runs_as(uid)``: from then on, node code runs confined

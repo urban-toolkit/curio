@@ -96,6 +96,8 @@ REASONS = {
         "unpacks a skill zip a person uploads, to read it; no agent or model text",
     ('agents/application/skill_lifecycle.py', '_staged', 'target.write_bytes(data)'):
         "stages the files of a skill a person uploads, for its review",
+    ('agents/application/skill_picks.py', '_asked', 'agents_providers.run_chat_turn( config, messages, max_output_tokens=PICK_MAX_OUTPUT_TOKENS, usage_out=usage_out, thinking_tokens=PICK_THINKING_TOKENS, )'):
+        "sent through providers.run_chat_turn, a choke",
     ('agents/application/solve/batch.py', 'SolveBatch.schema_of_artifact', 'agents_grounding._saved_key_values( agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user), )'):
         "values used only to take saved keys out of an artifact's summary",
     ('agents/application/solve/batch.py', 'SolveBatch._run_verified_worker', 'agents_grounding._exec_secrets_resolver( agents_grounding._keys_of(self.solve_ground, self.user_key, self.acting_user))'):
