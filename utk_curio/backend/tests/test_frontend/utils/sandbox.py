@@ -669,7 +669,9 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         headers={"Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urlopen(req, timeout=15) as resp:  # noqa: S310
+        # The answer first puts the map tiles a node reads of a photo in place, up to 960 files: past 15 s on a busy
+        # machine, where examples 41 and 42 failed for it (run 52194265123).
+        with urlopen(req, timeout=120) as resp:  # noqa: S310
             answer = json.loads(resp.read().decode("utf-8")) or {}
             resolved = answer.get("paths") or {}
     except HTTPError as exc:
