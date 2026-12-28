@@ -163,17 +163,12 @@ def _no_endpoint_seen_thinking():
 
 
 @pytest.fixture(autouse=True)
-def _each_portals_whole_pace():
-    """Every test's accounts start with the whole of each portal's requests a
-    minute.
-
-    The process counts them by the account's number (``discovery``'s
-    ``ratelimit``), and every test's accounts have the same numbers. So the
-    searches a Dataset Finder is handed, over the tests of a minute, spent
-    one allowance: past the twentieth, a portal that had ``failed`` was
-    ``rate-limited``, and two builds that one test compares could be told
-    otherwise.
-    """
+def _every_portals_requests_unspent():
+    """Every test starts with each portal's requests of the minute unspent, as
+    the Discovery Catalog's tests do. The limiter counts them for the process,
+    by account and portal, and every test's accounts have the same ids, so
+    what the tests before searched decided whether a portal answered a test's
+    search or was rate limited in the middle of it."""
     from utk_curio.backend.app.discovery.infrastructure import ratelimit
 
     ratelimit.limiter.reset()
