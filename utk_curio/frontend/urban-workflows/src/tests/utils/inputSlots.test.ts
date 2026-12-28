@@ -7,6 +7,7 @@ import {
   inputCapacity,
   inputCircleCount,
   inputSlotOf,
+  isCirclesBundle,
   isDataEdge,
   nodeInputFromPorts,
   nodeInputFromSlots,
@@ -121,6 +122,17 @@ describe('the value a growing node reads', () => {
     expect(nodeInputFromSlots([a, ''], [0, 1])).toBe('');
     expect(nodeInputFromSlots([], [])).toBe('');
     expect(emptyWiredSlots([a, undefined, b], [0, 1, 2])).toEqual([1]);
+  });
+
+  test("a bundle is the circles' own when each of them is in it, and not when one circle brought it whole", () => {
+    const own = nodeInputFromSlots([a, b], [0, 1]);
+    expect(isCirclesBundle(own, 2)).toBe(true);
+    // A Data Pool's tabs through one connection, and a node wired again since.
+    expect(isCirclesBundle(nodeInputFromSlots([own], [0]), 1)).toBe(false);
+    expect(isCirclesBundle(own, 3)).toBe(false);
+    for (const other of [a, '', undefined, null, { dataType: 'outputs', path: 'pair' }]) {
+      expect(isCirclesBundle(other, 2)).toBe(false);
+    }
   });
 });
 

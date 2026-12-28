@@ -59,7 +59,7 @@ import { isTileSelect } from '../../utils/references/tileSelections';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
-import { circlesOf, echoedCircles, isSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
+import { echoedCircles, isSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
 import {
     SANDBOX_BACKEND_URL_TOKEN,
     autkTableKey,
@@ -84,7 +84,7 @@ import {
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
 import { executionInputRef, storedInputRef } from '../../utils/flowOutputRef';
-import { wiredInputSlots } from '../../utils/inputSlots';
+import { isCirclesBundle, wiredInputSlots } from '../../utils/inputSlots';
 import { restoredLine } from '../../utils/restoredOutputs';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
@@ -859,6 +859,9 @@ export const useAutkGrammarBehavior = (
     // The canvas's nodes as they are now, whose tags on this node a draw reads.
     const flowNodesRef = useRef(flowNodes);
     flowNodesRef.current = flowNodes;
+    // How many of the node's circles are connected now.
+    const wiredRef = useRef(0);
+    wiredRef.current = wiredInputSlots(flowEdges ?? [], data.nodeId).length;
     // Without WebGPU a dashboard raises no toast: a pinned map's tile says so
     // in its panel, and the tiles below a step the visitor cannot see name
     // that step (useDashboardRun). The canvas toasts, as the node is there.
@@ -3591,7 +3594,7 @@ export const useAutkGrammarBehavior = (
                 const fc = source.geojsonObject as { features?: any[] };
                 const first = (fc.features ?? []).find((f) => f?.properties);
                 // A table the document loads itself came on none of them.
-                const came = own && circlesOf(input).length > 1 ? circleOfTable(read.frames, tableKeyOf(own)) : undefined;
+                const came = own && isCirclesBundle(input, wiredRef.current) ? circleOfTable(read.frames, tableKeyOf(own)) : undefined;
                 return {
                     rows: featureRows(fc), columns: Object.keys(first?.properties ?? {}),
                     ...(came === undefined ? {} : { input: came }),

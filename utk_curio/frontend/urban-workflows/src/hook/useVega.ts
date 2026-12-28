@@ -45,7 +45,8 @@ import {
   type SelectType,
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
-import { circlesOf, echoedCircles, isSelectionEcho, onCircle, selectionEchoSource } from "../utils/selectionEcho";
+import { echoedCircles, isSelectionEcho, onCircle, selectionEchoSource } from "../utils/selectionEcho";
+import { isCirclesBundle } from "../utils/inputSlots";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -523,7 +524,7 @@ export const useVega = ({
         return Array.isArray(values) && values.length > 0
           ? { rows: objectRows(values), columns: columnsOfRows(values) }
           : null;
-      }, (name, select) => (circlesOf(heldInputRef.current).length > 1
+      }, (name, select) => (isCirclesBundle(heldInputRef.current, inputLabelsRef.current.length)
         ? picksByInput(lastSpecRef.current, heldDatasetsRef.current, name, select)
         : null)),
     [data.nodeId],

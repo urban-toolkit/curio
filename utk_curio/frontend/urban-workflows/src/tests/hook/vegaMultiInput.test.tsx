@@ -73,6 +73,7 @@ jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData:
 import { useVega } from "../../hook/useVega";
 import { fetchData } from "../../services/api";
 import { liveSelections, recordViewSelection, resetViewSelections } from "../../utils/references/viewSelections";
+import type { ScenarioLabel } from "../../utils/scenarios/scenarioColors";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 import { objectRows, selectIndices } from "../../utils/selectionMatch";
 
@@ -94,13 +95,13 @@ const POP = frame({ label: ["a", "b"], value: [1, 2] });
 const INCOME = frame({ label: ["a", "b"], income: [10, 20] });
 const both = (first: any, second: any) => ({ dataType: "outputs", data: [first, second] });
 
-async function drawn(input: any, spec: string) {
+async function drawn(input: any, spec: string, inputLabels: ScenarioLabel[] = []) {
   document.body.innerHTML = '<div id="vegan1"></div>';
   const interactionsCallback = jest.fn();
   const outputCallback = jest.fn();
   const base = { nodeId: "n1", interactionsCallback, outputCallback };
   const hook = renderHook(
-    ({ input: current }: { input: any }) => useVega({ data: { ...base, input: current }, code: spec }),
+    ({ input: current }: { input: any }) => useVega({ data: { ...base, input: current }, code: spec, inputLabels }),
     { initialProps: { input } },
   );
   await act(async () => {
@@ -309,10 +310,11 @@ test("a pick on a mark of the second input is not sent on as a row of the first"
 });
 
 describe("what a message to an agent says of a click in it (`liveSelections`)", () => {
-  /** What the chart of *spec*, fed *input*, reports of *value*, its select's, as the flow records it. */
-  async function said(input: any, spec: string, value: Record<string, unknown>) {
+  /** What the chart of *spec*, fed *input* on *wired* connections, reports of *value*, its select's, as the flow records it. */
+  async function said(input: any, spec: string, value: Record<string, unknown>, wired = 2) {
     resetViewSelections();
-    const { view, interactionsCallback } = await drawn(input, spec);
+    const labels = ["input_0", "input_1"].slice(0, wired).map((name) => ({ name, color: "#8a8f98" }));
+    const { view, interactionsCallback } = await drawn(input, spec, labels);
     await act(async () => { view.listeners.pick("pick", value); });
     recordViewSelection("n1", lastReported(interactionsCallback));
     return liveSelections();
@@ -338,13 +340,15 @@ describe("what a message to an agent says of a click in it (`liveSelections`)", 
     ]);
   });
 
-  test("a chart fed by one output names no input", async () => {
+  test("a chart with one connection names no input", async () => {
     const line = [{ node: "n1", field: "label", rows: 1, keys: ["b"] }];
     const click = { vlPoint: { or: [{ label: "b" }] } };
-    expect(await said(POP, barsWith(select(["label"])), click)).toEqual(line);
+    expect(await said(POP, barsWith(select(["label"])), click, 1)).toEqual(line);
     // One output of two tables, as a tuple a node returned: the chart draws the first.
     (fetchData as jest.Mock).mockResolvedValue(both(POP, INCOME));
-    expect(await said({ path: "pair", dataType: "outputs" }, barsWith(select(["label"])), click)).toEqual(line);
+    expect(await said({ path: "pair", dataType: "outputs" }, barsWith(select(["label"])), click, 1)).toEqual(line);
+    // The tabs of a Data Pool, which need not be one to an input the pool takes.
+    expect(await said(both(POP, INCOME), barsWith(select(["label"])), click, 1)).toEqual(line);
   });
 });
 

@@ -42,8 +42,7 @@ export function isSelectionEcho(input: unknown): boolean {
 const isBundle = (value: unknown): value is { data: unknown[] } =>
   !!value && typeof value === "object" && (value as any).dataType === "outputs" && Array.isArray((value as any).data);
 
-/** The circles *input*, what reaches a node, holds in hand, from 0: one output, whatever tables it holds, is circle 0. */
-export const circlesOf = (input: unknown): number[] => (isBundle(input) ? input.data.map((_table, circle) => circle) : [0]);
+const circlesOf = (input: unknown): number[] => (isBundle(input) ? input.data.map((_table, circle) => circle) : [0]);
 
 /**
  * Which of a node's inputs *input* brings a selection back on, by circle, none

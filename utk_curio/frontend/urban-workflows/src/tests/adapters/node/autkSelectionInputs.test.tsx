@@ -5,7 +5,8 @@
  * layer of its own name. The line names that input by its place, whichever
  * layer of the map names key columns, so the server reads the rows there and
  * not in the input an agent's selection would go into. A node of one input
- * names none, and neither does a table no input brought.
+ * names none, whatever tables it brings, and neither does a table no input
+ * brought.
  *
  * The grammar is the stand-in of _support/autkNodeMocks.
  */
@@ -26,7 +27,7 @@ jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { 
 
 import { circleOfTable } from '../../../utils/autkInput';
 import { liveSelections, recordViewSelection, resetViewSelections } from '../../../utils/references/viewSelections';
-import { grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
+import { flowEdges, grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 
 const NODE = 'map-1';
@@ -48,6 +49,10 @@ const PICKS_THE_SECOND = {
 
 type Run = (typeof mockRuns)[number];
 
+/** The node's first *count* circles, each connected. */
+const wired = (count: number) => Array.from({ length: count }, (_, circle) => (
+  { id: `e${circle}`, source: `n${circle}`, target: NODE, targetHandle: circle ? `in_${circle}` : 'in' }));
+
 /** What a message says is selected once *select* selected in the node, fed *input* and drawing *spec*. */
 async function selected(input: unknown, spec: object, select: (run: Run) => void) {
   const node = mountAutkNode(NODE, undefined, { input });
@@ -62,6 +67,7 @@ async function selected(input: unknown, spec: object, select: (run: Run) => void
 beforeEach(() => {
   resetAutkNodeMocks();
   resetViewSelections();
+  flowEdges.current = wired(2);
   inputsByPath.current = {
     buildings: frame(BUILDINGS),
     trees: frame(TREES),
@@ -115,7 +121,10 @@ test.each([
   ['one table', { path: 'trees', dataType: 'geodataframe' }, 'input_0'],
   // One output that holds two tables, as a tuple a node returned does.
   ['a tuple', { path: 'pair', dataType: 'outputs' }, 'input_1'],
-])('a node fed by one output names no input: %s', async (_name, input, dataRef) => {
+  // Its tabs, which need not be one to an input the pool takes.
+  ['the tabs of a Data Pool', { dataType: 'outputs', data: [frame(BUILDINGS), frame(TREES)] }, 'input_1'],
+])('a node with one connection names no input: %s', async (_name, input, dataRef) => {
+  flowEdges.current = wired(1);
   const spec = { map: { layerRefs: [{ dataRef, isPick: true }] } };
   expect(await selected(input, spec, (run) => run.pickOn(0, dataRef, [1]))).toEqual([
     { node: NODE, field: 'id', rows: 1, keys: [1] },
