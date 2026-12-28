@@ -37,7 +37,7 @@
       "kind": "golden",
       "source": "docs/examples/11-autark-pbf-loading.json node pbf-plot, its content (a plot of table_osm_buildings: mark bar, axis height and @transform, the binning-1d preset, events brushX), with the Chicago Loop's title from docs/examples/dataflows/interaction-autark.json node ia-plot's content",
       "fails": [],
-      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef table_osm_buildings, the name the OpenStreetMap layers node gives its buildings, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef table_osm_buildings, the name the OpenStreetMap layers node gives its buildings, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas.",
       "changes": {
         "changed": {
           "nodes": {
@@ -114,7 +114,7 @@
       "fails": [
         4
       ],
-      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef table_osm_buildings, the name the OpenStreetMap layers node gives its buildings, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, Building heights, whose document is one plot: a bar mark over the buildings' height, binned by the binning-1d transform, its dataRef table_osm_buildings, the name the OpenStreetMap layers node gives its buildings, and \"events\": [\"brushX\"], so you can brush it. It has no data section and no map: it reads its input and draws one view. Connect the OpenStreetMap layers node to its input on the canvas.",
       "changes": {
         "changed": {
           "nodes": {
@@ -266,7 +266,7 @@
       "kind": "golden",
       "source": "docs/examples/dataflows/chicago-loop-layers.json node d517325b-266b-575d-ab48-2685bb889536, its content's CTA 'L' line layer (getFnv legend, schemeTableau10), alone and without its getFnvType, which the Autark adapter ignores (utk_curio/backend/app/agents/schemas/autk-grammar.v1.json, MapLayerSpec), its dataRef the new node's first input, input_0, as utk_curio/frontend/urban-workflows/src/utils/autkDefaultSpec.ts names a lone input's table (autkDefaultSpec.test.ts: 'a layer with only categories is coloured by the first')",
       "fails": [],
-      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas.",
       "changes": {
         "changed": {
           "nodes": {
@@ -342,7 +342,7 @@
       "fails": [
         2
       ],
-      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas; I cannot add connections.",
+      "reply": "I added an Autark node, CTA 'L' lines map, whose document is a map with one layer that reads the node's first input, input_0, colored by legend (\"getFnv\": \"legend\", in schemeTableau10's colors). It has no data section: the lines reach it on its input. Connect the CTA 'L' lines node to its input on the canvas.",
       "changes": {
         "changed": {
           "nodes": {

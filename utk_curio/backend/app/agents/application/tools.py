@@ -573,6 +573,7 @@ REGISTRY: dict[str, ToolContract] = {
             "column": _text(say("column")),
             "index": {"type": "integer", "description": say("index")},
             "at": {"type": "number", "description": say("at")},
+            "area": {"type": "array", "items": {"type": "number"}, "description": say("area")},
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
@@ -866,6 +867,9 @@ REGISTRY: dict[str, ToolContract] = {
             {
                 "nodeType": _text(say("nodeType")),
                 "content": _text(say("content")),
+                # The nodes that feed it, judged and drawn as a plan's
+                # connections are (``proposals/node_inputs.py``).
+                "inputs": _texts(say("inputs")),
                 "title": _text(say("title")),
                 "goal": _text(say("goal")),
                 "appearance": _appearance(say),
@@ -873,7 +877,7 @@ REGISTRY: dict[str, ToolContract] = {
                 "dataPool": _data_pool(say),
                 "simpleVis": _simple_vis(say),
             },
-            "nodeType", "content",
+            "nodeType",
         ),
     ),
     # dev/89, consumers: the Node Builder (its package-writing mode's drafts),

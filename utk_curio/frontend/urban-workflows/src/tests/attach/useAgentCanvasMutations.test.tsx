@@ -309,6 +309,38 @@ describe("useAgentCanvasMutations (the apply→canvas bridge, dev/48 §3.3 + dev
     expect(mockSetCenter).toHaveBeenCalledWith(675, 160, { zoom: 0.8, duration: 400 });
   });
 
+  it("a node that arrives connected brings its connections, as a plan's nodes do, and is centered", () => {
+    mockGetNodes.mockReturnValue([{ id: "parks" }, { id: "trees" }]);
+    render(<Host />);
+    act(() =>
+      notifyAgentCanvasMutation({
+        kind: "node-created",
+        node: NODE,
+        edges: [
+          { id: "e-parks", source: "parks", target: "server-minted-id", sourceHandle: "out", targetHandle: "in" },
+          { id: "e-trees", source: "trees", target: "server-minted-id", sourceHandle: "out", targetHandle: "in_1" },
+        ],
+      }),
+    );
+    expect(mockCreateCodeNode).toHaveBeenCalledTimes(1);
+    const added = mockOnEdgesChange.mock.calls[0][0].map((change: any) => change.item);
+    expect(added).toMatchObject([
+      { id: "e-parks", source: "parks", target: "server-minted-id", sourceHandle: "out", targetHandle: "in", data: {} },
+      { id: "e-trees", source: "trees", target: "server-minted-id", sourceHandle: "out", targetHandle: "in_1", data: {} },
+    ]);
+    // Each hands over what its source holds, as a drawn connection does.
+    expect(mockHandOverAlongEdges).toHaveBeenCalledTimes(1);
+    expect(mockHandOverAlongEdges.mock.calls[0][0]).toEqual(added);
+    expect(mockSetCenter).toHaveBeenCalledTimes(1);
+  });
+
+  it("a node nothing feeds draws no connection", () => {
+    render(<Host />);
+    act(() => notifyAgentCanvasMutation({ kind: "node-created", node: NODE }));
+    expect(mockOnEdgesChange).not.toHaveBeenCalled();
+    expect(mockHandOverAlongEdges).not.toHaveBeenCalled();
+  });
+
   it("a double event is a no-op when the node already exists live", () => {
     mockGetNodes.mockReturnValue([{ id: "server-minted-id" }]);
     render(<Host />);

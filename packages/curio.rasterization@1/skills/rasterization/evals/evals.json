@@ -6,13 +6,13 @@
     {
       "id": 1,
       "prompt": "Add a node that gives, cell by cell, how much the accumulated shadow changed when the towers come out, whichever way it went. I only want the size of the change.",
-      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_calculate from scout_rasters.raster_algebra and returns raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file), with the answer saying which Accumulated Shadow node goes on input_0 and which on input_1.",
+      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_calculate from scout_rasters.raster_algebra and returns raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file), with each scenario's Accumulated Shadow node connected to an input circle of its own, or the answer saying which goes on input_0 and which on input_1.",
       "assertions": [
         "The answer makes one node.create of type curio.rasterization/raster-calculator, not a node of another template.",
         "The code it writes imports raster_calculate from scout_rasters.raster_algebra and returns one raster_calculate(\"subtract\", ...) call over input_0 and input_1.",
         "The call passes absolute=True.",
         "The call passes output_file=curio_output_file.",
-        "The answer says which Accumulated Shadow node to connect to input_0 and which to input_1."
+        "The answer connects Existing's Accumulated Shadow node (f7786d1f-9f64-5bbe-b007-dff18db386c6) and Towers removed's (a2c5b8ed-658d-52ea-8e5b-18041d9385de) to the new node, each to an input circle of its own, or says which of the two to connect to input_0 and which to input_1."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "curio.rasterization/raster-calculator", "count": 1},
@@ -23,12 +23,12 @@
     {
       "id": 2,
       "prompt": "Add a node that gives the towers removed scenario's shadow statistics over only the cells in shadow less than an hour.",
-      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < 60), the 60 typed or read from a widget whose value is 60, with the answer saying that the towers removed scenario's Accumulated Shadow goes on input_0.",
+      "expected_output": "One node.create of Rasterization's Raster Calculator whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < 60), the 60 typed or read from a widget whose value is 60, with the towers removed scenario's Accumulated Shadow node connected to it, or the answer saying to connect it.",
       "assertions": [
         "The answer makes one node.create of type curio.rasterization/raster-calculator, not a node of another template.",
         "The code it writes imports raster_statistics from scout_rasters.raster_algebra and returns one raster_statistics call over input_0.",
         "The call keeps only the cells under 60 minutes of shadow, through where=, the 60 typed in the code or read from a widget of the node whose value is 60.",
-        "The answer says to connect the towers removed scenario's Accumulated Shadow node, under any name that tells it, such as its goal or its id, to the new node; it need not name input_0, the one input the call reads."
+        "The answer connects the towers removed scenario's Accumulated Shadow node (a2c5b8ed-658d-52ea-8e5b-18041d9385de) to the new node, or says to connect that node, under any name that tells it, such as its goal or its id; it need not name input_0, the one input the call reads."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "curio.rasterization/raster-calculator", "count": 1}

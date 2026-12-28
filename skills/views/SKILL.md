@@ -16,7 +16,7 @@ metadata:
 ---
 ## Views
 
-A view is what a node draws: a chart, a map or a plot. Each kind of node that draws one has a skill of its own, handed when you work on such a node: how it names its views and layers, what it hands on, which of its selections take rows by key values, what its picture shows and how its interaction edges carry a selection. What follows holds for every view.
+A view is what a node draws: a chart, a map or a plot. Each kind of node that draws one has a skill of its own, handed when you work on such a node: how it names its views and layers, what it hands on, which of its selections take rows by key values, what its picture shows and how its interaction edges carry a selection.
 
 ### Reading what a node made
 
@@ -27,15 +27,15 @@ To read rows past the first ones, name them one way:
 - where: one condition on one column, with one of =, !=, <, <=, >, >= and in;
 - top: the n rows with the largest or the smallest values of a column;
 - values: the rows that hold any of a list of values in one column, named by column; on a view, its key field when column is left out;
-- selected: true, the rows an agent selected in the node's view, named by view on a node of several views.
+- selected: true, the rows selected in the node's view, by an agent or else by the user, named by view on a node of several views; selection says when they are not exactly the ones the user selected.
 
 It answers how many rows match and at most 50 of them, each with its position in the output and its cells, long texts cut; notShown names the positions of the rows it left out. For one of the inputs a node of several hands on, as a chart or a pool does, add part, from 0; a list, a tuple or a dict a node returned is one output. Quote counts and values from these rows, never from the first rows alone.
 
 ### Seeing a view
 
-view.picture shows you one view as the user's open tab draws it now: the node's view, or in a node of several views the one view names. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the user's tab, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the user's open, a view not drawn yet, a view its node draws no picture of, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
+view.picture shows you one view as the user's open tab draws it now: the node's view, or in a node of several views the one view names. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Amounts come from the rows, with node.output.read. What is written in the picture, such as an axis label or a title, and where it stands, is read off the picture. The picture is of the user's tab, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the user's open, a view not drawn yet, a view its node draws no picture of, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
 
-view.picture sees a view as the user's tab draws it. A photo, a video's frame, a recording or a raster that a node's output holds is node.output.picture's: Curio's server draws it from the row node.output.read gives its position, with no tab, and the images skill says how to name it.
+A photo, a video's frame, a recording or a raster that a node's output holds is node.output.picture's: Curio's server draws it from the row node.output.read gives its position, with no tab, and the images skill says how to name it.
 
 ### The user's selections
 

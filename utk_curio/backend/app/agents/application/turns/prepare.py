@@ -125,6 +125,7 @@ def _prepare_run(
     dataflow_block = agents_dataflow_block.for_chat_run(
         user_key, project_id, spec, record.get("target"), granted, manifest=manifest, datasets=dataflow_datasets,
     )
+    selections = agents_canvas_context.selections(manifest, run_context)
     # The dataflow's graph joins the context for the reads that take it,
     # read on the server from the dataflow as it is now (canvas_context).
     run_context = agents_canvas_context.compose(user_key, project_id, manifest, record.get("target"), run_context)
@@ -161,6 +162,9 @@ def _prepare_run(
         # The dataflow's datasets the block was composed with, which the
         # dataflow blocks of this turn's delegated runs reuse (None: not read).
         "dataflow_datasets": dataflow_datasets,
+        # What the asker selected in charts and maps, by their message, whose
+        # rows node.output.read reads (output_rows; None: told of none).
+        "selections": selections,
         # The run's skills: what skill.read loads from and records loading.
         "skills": run_skills,
         # The run's system turn, composed again once the pick for its message

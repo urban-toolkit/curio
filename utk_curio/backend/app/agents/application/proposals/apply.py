@@ -32,6 +32,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.proposals import acquire as agents_acquire
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
+from utk_curio.backend.app.agents.application.proposals import node_inputs as agents_node_inputs
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
 from utk_curio.backend.app.agents.application.solve import simulation as agents_simulation
@@ -842,12 +843,18 @@ def _insert_node(
 def land_node(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict, *,
               peer=None):
     """``node.create``, landed: ONE new node of the template the mint checked,
-    its id server-minted here (never from a param), as the agent's change. A
-    note is one. The node is placed first, then *peer*, the agent at work,
-    drags it in from its template's tile to that place, and it lands as the
-    drop ends (``in_the_room.act``)."""
+    its id server-minted here (never from a param), with the connections from
+    the nodes that feed it (``inputs``, ``node_inputs.draw``), in one write,
+    as the agent's change. A note is one. The node is placed first, then
+    *peer*, the agent at work, drags it in from its template's tile to that
+    place, and it lands as the drop ends (``in_the_room.act``), while every
+    node that feeds it is still there: else nothing lands. One removed just
+    before the write takes its connection along (``Written.dropped``), and
+    the card and the result name the connections that landed."""
     attachment_id = loop_ctx.get("attachment_id")
     node_type = proposal["nodeType"]
+    inputs = proposal.get("inputs") or []
+    names = agents_node_inputs.names_of(user_key, project_id, spec) if inputs else {}
     created = _insert_node(
         spec, node_type, proposal.get("content", ""), proposal.get("goal"),
         appearance=proposal.get("appearance"),  # dev/89: typed round-trip
@@ -855,26 +862,55 @@ def land_node(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propos
         widgets=proposal.get("widgets"),  # #662: what its code's references name
         settings=node_settings.of(proposal),  # a pool's modes, a view's image column
     )
+    edges = agents_node_inputs.draw(user_key, project_id, spec, created, inputs)
     change = agents_changes.new_change(
         "node.create", proposal["summary"], nodeId=created["id"],
         created=[{"id": created["id"], "type": node_type, "content": created.get("content") or ""}],
+        **({"edgeIds": [edge["id"] for edge in edges]} if edges else {}),
     )
     agents_changes.keep(spec, attachment_id, change)
     label = proposal.get("label") or node_type
+    lost: list[dict] = []
+
+    def dropped(edge_ids: tuple) -> None:
+        # A node that feeds it went after the check: that connection did not land.
+        lost.extend(edge for edge in edges if edge["id"] in edge_ids)
+        edges[:] = [edge for edge in edges if edge["id"] not in edge_ids]
+        change["edgeIds"] = [edge["id"] for edge in edges]
+        agents_changes.keep(spec, attachment_id, change)
+
     acted = agents_room.act(peer, agent_peers.Action(
         what=f"node.create {created['id']}",
         write=lambda: dataflow_docs.write(user_key, project_id, spec,
-                                          agents_changes.actor(user_key, spec, loop_ctx, "apply")),
+                                          agents_changes.actor(user_key, spec, loop_ctx, "apply"), on_dropped=dropped),
         drag=agents_room.drag_in(node_type, created, proposal.get("title") or label),
+        targets=tuple(dict.fromkeys(inputs)),
         did=(("added", "node", created["id"]),),
     ), user_key=user_key, project_id=project_id)
-    canvas = {"kind": "node-created", "node": _created_for_canvas(created, _writer(user_key, spec, loop_ctx))}
+    if not acted.landed:
+        return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(acted.gone[0])), None
+    if peer is not None and edges:
+        peer.note([("added", "connection", edge["id"]) for edge in edges])
+    canvas = {"kind": "node-created", "node": _created_for_canvas(created, _writer(user_key, spec, loop_ctx)),
+              **({"edges": copy.deepcopy(edges)} if edges else {})}
     agents_changes.landed(loop_ctx, change, canvas,
                           steps=[{"canvas": canvas, "dragged": agents_room.dragged(peer, acted)}])
     lines = [f"{label} · {node_type}", f"node {created['id']}"]
-    return (agents_changes.LANDED,
-            agent_text.message("change.node-added", node_id=repr(created["id"]), label=label),
-            agents_changes.card(part, change, lines))
+    said = [agent_text.message("change.node-added", node_id=repr(created["id"]), label=label)]
+    if edges:
+        connected = agents_node_inputs.card_line(edges, names)
+        part = {**part, "connectedTo": connected}
+        lines.append(connected)
+        said.append(agents_node_inputs.result_said(edges, names))
+    said += [agent_text.message("change.node-input-lost", gone=repr(names.get(edge["source"]) or edge["source"]))
+             for edge in lost]
+    if proposal.get("unfed"):
+        said.append(agent_text.message("change.node-not-fed", circles=", ".join(proposal["unfed"])))
+    if proposal.get("emptyData"):
+        said.append(agent_text.message("change.node-empty-data", widgets=", ".join(proposal["emptyData"])))
+    if proposal.get("ownCode"):
+        said.append(agent_text.message("change.node-own-code", code=proposal["content"]))
+    return agents_changes.LANDED, ". ".join(said), agents_changes.card(part, change, lines)
 
 
 def dismiss_proposal(

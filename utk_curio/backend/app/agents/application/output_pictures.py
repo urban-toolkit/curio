@@ -27,7 +27,9 @@ starts counts toward the turn's pictures, with ``view.picture``'s
 A picture is kept as ``view.picture``'s are (``repositories/view_pictures.py``),
 a JPEG for the asker alone, and shown on the chat's picture card; the turn's
 events, its chat and its ask carry its id, never its bytes. A turn's request
-keeps only the latest picture of each file (``pictures.output_key``).
+keeps only the latest picture of each file (``pictures.output_key``). A closer
+look, a call that names an ``area`` of the picture, is drawn from the file's
+own pixels as large as the whole one, and stays in the request beside it.
 """
 
 from __future__ import annotations
@@ -67,13 +69,15 @@ NOT_DRAWN = "outputPictureNotDrawn"
 class _Asked:
     """The file a call names: the row's position, its column, the item of a
     cell that holds a list, a video's time, and the part of an output of
-    several."""
+    several; and the area of its picture to look closer at, four fractions
+    (``sandbox/reads/media.is_area``), None for the whole of it."""
 
     row: Optional[int] = None
     column: Optional[str] = None
     index: Optional[int] = None
     at: Optional[float] = None
     part: Optional[int] = None
+    area: Optional[tuple] = None
 
 
 @dataclass
@@ -178,7 +182,21 @@ def _asked(params: dict) -> _Asked:
     if column is not None and not isinstance(column, str):
         raise _refused(agent_text.message("output-picture.name-not-text"))
     # An empty column, as a model fills an optional text, is none.
-    return _Asked(row=row, column=(column or "").strip() or None, index=index, at=at, part=part)
+    return _Asked(row=row, column=(column or "").strip() or None, index=index, at=at, part=part, area=_area(params))
+
+
+def _area(params: dict) -> Optional[tuple]:
+    """The part of the picture *params* names (``area``), by the rule of the
+    read that cuts it, or None for the whole of it, named or not."""
+    from utk_curio.sandbox.reads import media as media_reads
+
+    area = params.get("area")
+    # An empty list, as a model fills an optional one, is none.
+    if area is None or area == []:
+        return None
+    if not media_reads.is_area(area):
+        raise _refused(agent_text.message("output-picture.area-invalid"))
+    return None if list(area) == [0, 0, 1, 1] else tuple(area)
 
 
 def _withheld(loop_ctx: dict) -> str:
@@ -272,12 +290,17 @@ def _raster(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source,
         jpeg, _meta = api_routes.raster_picture(
             read.file_name, read.session, read.saved_path, account=account, owners=read.owners,
             max_cells=pictures.RASTER_MAX_CELLS, max_side=pictures.RASTER_MAX_SIDE,
-            picture_side=pictures.MAX_SIDE, picture_bytes=pictures.MAX_BYTES,
+            picture_side=pictures.MAX_SIDE, picture_bytes=pictures.MAX_BYTES, **_of(plan.asked),
         )
     except api_routes.PictureNotDrawn as refused:
         raise _NotDrawn(refused) from None
-    key = pictures.output_key(node_id, source.part, None, None, None)
+    key = pictures.output_key(node_id, source.part, None, None, None, plan.asked.area)
     return _keep(user_key, project_id, loop_ctx, plan, jpeg, key, (what, whose), minted)
+
+
+def _of(asked: _Asked) -> dict:
+    """The part of a picture a read is asked for, when the call names one."""
+    return {} if asked.area is None else {"area": asked.area}
 
 
 def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, source, whose: str,
@@ -308,13 +331,13 @@ def _row_file(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, sourc
                                             details=json.dumps(said, ensure_ascii=False, default=str))
         _count(loop_ctx)
         jpeg = media.picture(named.service, named.found, at=asked.at, max_side=pictures.MAX_SIDE,
-                             max_bytes=pictures.MAX_BYTES)
+                             max_bytes=pictures.MAX_BYTES, **_of(asked))
     except (DiscoveryError, EgressRefused) as refused:
         if asked.at is not None and named.kind != "video":
             # Only a video takes a time: the call's own mistake, refused before any draw.
             raise _Answer("error", agent_text.message("output-picture.not-drawn", why=str(refused))) from None
         raise _NotDrawn(refused) from None
-    key = pictures.output_key(node_id, source.part, asked.row, column, asked.index)
+    key = pictures.output_key(node_id, source.part, asked.row, column, asked.index, asked.area)
     return _keep(user_key, project_id, loop_ctx, plan, jpeg, key, (what, whose), minted, row=asked.row, at=asked.at)
 
 
@@ -417,10 +440,14 @@ def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, jpeg: byt
     and leave it on *loop_ctx* for the model (``view_pictures.seen``), as
     the picture of *key*, the file it shows; *said* is what it shows and
     whose results it was drawn from, in a call's words, and *row* and *at*
-    the row and the time its card names."""
+    the row and the time its card names, with the area it is a part of the
+    file at when the call looked closer."""
     from utk_curio.backend.app.discovery.application import media
 
     what, whose = said
+    area = plan.asked.area
+    if area is not None:
+        what = agent_text.message("output-picture.a-part", file=what, area=", ".join(f"{side:g}" for side in area))
     who = agents_room.asker_of(loop_ctx)
     node_id = str(plan.node.get("id"))
     width, height = media.jpeg_size(jpeg) or (0, 0)
@@ -436,6 +463,7 @@ def _keep(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, jpeg: byt
         "tool": TOOL,
         **({"row": row} if row is not None else {}),
         **({"at": at} if at is not None else {}),
+        **({"area": list(area)} if area is not None else {}),
         "title": str(plan.node.get("title") or ""),
         "width": width,
         "height": height,

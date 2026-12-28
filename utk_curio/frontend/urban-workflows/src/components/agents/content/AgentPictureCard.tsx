@@ -16,23 +16,24 @@ function drawnOnTheServer(part: Pick<AgentPicturePart, "tool">): boolean {
   return part.tool === OUTPUT_PICTURE_TOOL;
 }
 
-/** Which of the node's images a picture shows: the row of its output that
- * names the file, and a video's time; nothing for a chart, a map or a raster. */
-function whichImage(part: Pick<AgentPicturePart, "row" | "at">): string {
+/** Which of the node's images a picture shows, after the node's name: the row
+ * of its output that names the file, and a video's time, with "part of" first
+ * for a closer look at one; the name alone for a chart, a map or a raster. */
+function whichImage(name: string, part: Pick<AgentPicturePart, "row" | "at" | "area">): string {
   const row = typeof part.row === "number" ? `, row ${part.row}` : "";
   const at = typeof part.at === "number" ? ` at ${part.at} s` : "";
-  return `${row}${at}`;
+  return `${part.area ? "part of " : ""}${name}${row}${at}`;
 }
 
 /** The card's title: the node, and which of its images the picture shows. */
-export function pictureTitle(name: string, part: Pick<AgentPicturePart, "row" | "at">): string {
-  return `Looked at ${name}${whichImage(part)}`;
+export function pictureTitle(name: string, part: Pick<AgentPicturePart, "row" | "at" | "area">): string {
+  return `Looked at ${whichImage(name, part)}`;
 }
 
 /** What a picture is, for a reader that cannot see it: the node, and how it was drawn. */
-export function pictureAlt(name: string, part: Pick<AgentPicturePart, "tool" | "row" | "at">): string {
+export function pictureAlt(name: string, part: Pick<AgentPicturePart, "tool" | "row" | "at" | "area">): string {
   return drawnOnTheServer(part)
-    ? `Picture of ${name}${whichImage(part)} as the server drew it`
+    ? `Picture of ${whichImage(name, part)} as the server drew it`
     : `Picture of ${name} as your tab showed it`;
 }
 

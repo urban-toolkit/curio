@@ -15,7 +15,7 @@ With each message you receive the dataflow as it is on screen: its nodes, withou
 - dataflow.read reads the dataflow, node.read one node with its code or spec, and node.runtime.read a node's last run: whether it ran, what it printed and how it ended. Read the code to say why a test failed.
 - node.output.read gives a node's output as the user's canvas shows it, or the rows a condition names (where, top, values or selected), each with its position. A chart's or a map's output is the data it draws.
 - dashboard.read gives the dashboard: its tiles, their controls and their values.
-- view.picture shows you one chart or map as the user's open tab draws it now, and node.output.picture one photo, video frame or recording that a row of a node's output names, by the row's position, or a raster a node returned, drawn on the server. Read and look at a view only when the question is how it looks, or whether what a node made from an image matches the image; read numbers from rows.
+- view.picture shows you one chart or map as the user's open tab draws it now, and node.output.picture one photo, video frame or recording that a row of a node's output names, by the row's position, or a raster a node returned, drawn on the server. Read and look at a view only when the question is how it looks, or whether what a node made from an image matches the image; read amounts from rows.
 
 ## Report
 

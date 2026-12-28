@@ -7,6 +7,7 @@ import { useNotebookViewContext } from "../../../providers/flow/notebookViewCont
 import { fitViewWithMenuOffset } from "../../../utils/fitViewWithMenuOffset";
 import {
   AgentCanvasMutation,
+  AgentCreatedEdge,
   AgentCreatedNode,
   AgentDashboardTile,
   subscribeAgentCanvasMutations,
@@ -49,7 +50,8 @@ const PINS_SHOWN_LOOKS = 50;
  * only files its history entry and frames the view.
  * - ``node-created`` → insert the applied node into the LIVE graph through
  *   the existing `useCode.createCodeNode` factory (same interpreters and
- *   callbacks as a palette drop) with the SERVER-minted id, then **center the
+ *   callbacks as a palette drop) with the SERVER-minted id, and the
+ *   connections it arrives with, as a plan's are inserted, then **center the
  *   viewport on it** — the backend places new nodes right of the whole graph
  *   extent, which is usually off-screen (dev/51 defect 1: the node existed
  *   but out of view, and only the load-time fitView made it visible). A node
@@ -85,14 +87,7 @@ const PINS_SHOWN_LOOKS = 50;
  * bidirectional with arrows both ends, on the interaction handles it names (a
  * view's among them), else a node's own (contracts/interactionEdges); a data
  * edge keeps the explicit handles the plan assigned (input circles, dev/67-3). */
-function appliedEdgeToCanvasEdge(edge: {
-  id: string;
-  source: string;
-  target: string;
-  sourceHandle?: string;
-  targetHandle?: string;
-  type?: string;
-}) {
+function appliedEdgeToCanvasEdge(edge: AgentCreatedEdge) {
   const interaction = edge.type === "Interaction";
   return {
     id: edge.id,
@@ -166,6 +161,18 @@ export function useAgentCanvasMutations(): void {
     if (node.agent && typeof node.content === "string" && node.content.trim()) {
       agentEditProv(node.id, node.content, node.agent);
     }
+  };
+
+  // The connections a change drew, a plan's or a new node's. dev/67-3: the
+  // apply assigns real handles (input circles in_N), passed through; dev/112:
+  // interaction edges become bidirectional. A new node wired to a node that
+  // already ran gets its result, as along a drawn connection: a plot added to
+  // a run dataflow draws. (A canvas the doc binds connects the doc's new edges
+  // through onConnect, which hands it over there.)
+  const insertEdges = (edges: AgentCreatedEdge[]) => {
+    const added = notOnCanvas(edges).map(appliedEdgeToCanvasEdge);
+    onEdgesChange(added.map((edge) => ({ type: "add" as const, item: edge as never })));
+    handOverAlongEdges(added as never);
   };
 
   // #662: scenarios the apply saved join the canvas's, which a save writes;
@@ -355,15 +362,7 @@ export function useAgentCanvasMutations(): void {
       for (const node of mutation.nodes) {
         if (!live.has(node.id)) insertNode(node);
       }
-      // dev/67-3: the apply assigns real handles (input circles in_N),
-      // passed through; dev/112: interaction edges become bidirectional.
-      const added = notOnCanvas(mutation.edges).map(appliedEdgeToCanvasEdge);
-      onEdgesChange(added.map((edge) => ({ type: "add" as const, item: edge as never })));
-      // A planned node wired to a node that already ran gets its result, as
-      // along a drawn connection: a plot added to a run dataflow draws. (A
-      // canvas the doc binds connects the doc's new edges through onConnect,
-      // which hands it over there.)
-      handOverAlongEdges(added as never);
+      insertEdges(mutation.edges);
       // A node on the canvas the plan took into a scenario's box moves to its
       // place there, and its Undo moves it back, as a drag moves one.
       const moved = (mutation.movedNodes ?? []).filter((m) => live.has(m.id));
@@ -410,6 +409,7 @@ export function useAgentCanvasMutations(): void {
     if (getNodes().some((n) => n.id === node.id)) return; // already live: no-op
     processedRef.current.add(node.id);
     insertNode(node);
+    if (mutation.edges?.length) insertEdges(mutation.edges);
     // The backend placement is right of the whole graph extent: bring the
     // node into view so "created" is visible, not off-screen (dev/51). In the
     // notebook view that is its cell, scrolled into view.

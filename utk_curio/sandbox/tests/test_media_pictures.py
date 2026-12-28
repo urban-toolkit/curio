@@ -290,6 +290,116 @@ def test_a_time_that_names_no_videos_frame_is_refused(tmp_path, kind, at):
     assert (refused.value.status, refused.value.code) == (400, "bad-read"), str(refused.value)
 
 
+#: The colour of the part of a picture the closer looks below are at.
+RED = (200, 30, 30)
+
+
+def _colour(made, at=(0.5, 0.5)) -> tuple:
+    """The colour of the JPEG *made* at *at*, fractions of its size."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(made)) as picture:
+        return picture.convert("RGB").getpixel((int(at[0] * (picture.width - 1)), int(at[1] * (picture.height - 1))))
+
+
+def _is_red(colour) -> bool:
+    return colour[0] > 150 and colour[1] < 90
+
+
+def test_a_closer_look_is_cut_from_the_files_own_pixels_and_drawn_as_large_as_the_whole(tmp_path):
+    """Of a photo 3,200 pixels wide, columns one pixel wide each, black and
+    white by turns, fill a square of 100: in the whole picture, drawn at half
+    the size, they are one grey. The closer look at that square is drawn
+    1,600 pixels on a side from the file's own pixels, where each column
+    still shows."""
+    from PIL import Image
+
+    photo = Image.new("RGB", (3200, 2400), GREEN)
+    for column in range(100):
+        photo.paste((0, 0, 0) if column % 2 else (255, 255, 255), (1600 + column, 600, 1601 + column, 700))
+    photo.save(tmp_path / "photo.png", "PNG")
+
+    whole = _picture("image", tmp_path / "photo.png")
+    closer = _picture("image", tmp_path / "photo.png", area=[0.5, 0.25, 0.53125, 1 / 4 + 100 / 2400])
+
+    assert _size(whole) == (1600, 1200) and _size(closer) == (1600, 1600)
+    with Image.open(io.BytesIO(closer)) as picture:
+        row = [picture.convert("L").getpixel((x, 800)) for x in range(8, 1600, 16)]
+    assert min(row) < 60 and max(row) > 195, (min(row), max(row))
+    assert all((one > 128) != (after > 128) for one, after in zip(row, row[1:])), row
+
+
+def test_a_closer_look_is_at_the_picture_as_it_is_seen_when_a_camera_was_held_on_its_side(tmp_path):
+    """The file's pixels lie on their side and its EXIF says so: the area
+    names a part of the upright picture."""
+    from PIL import Image
+
+    upright = Image.new("RGB", (200, 400), GREEN)
+    upright.paste(RED, (0, 0, 100, 100))
+    exif = Image.Exif()
+    exif[0x0112] = 6  # turned a quarter clockwise to be seen
+    upright.transpose(Image.Transpose.ROTATE_90).save(tmp_path / "photo.jpg", "JPEG", quality=95, exif=exif)
+
+    whole = _picture("image", tmp_path / "photo.jpg")
+    closer = _picture("image", tmp_path / "photo.jpg", area=[0, 0, 0.5, 0.25])
+
+    assert _size(whole) == (200, 400) and _is_red(_colour(whole, (0.2, 0.1)))
+    assert _size(closer) == (1600, 1600)
+    assert all(_is_red(_colour(closer, at)) for at in ((0.05, 0.05), (0.5, 0.5), (0.95, 0.95)))
+
+
+def test_a_closer_look_at_a_jpeg_of_more_pixels_than_a_picture_is_drawn_from_is_decoded_smaller(tmp_path, monkeypatch):
+    """JPEG decodes at a half or a quarter of its size, which keeps a large
+    photo's closer look within the bound its whole picture keeps."""
+    from PIL import Image
+
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    photo = Image.new("RGB", (800, 600), GREEN)
+    photo.paste(RED, (0, 0, 200, 150))
+    photo.save(tmp_path / "photo.jpg", "JPEG", quality=95)
+    photo.save(tmp_path / "photo.png", "PNG")
+    monkeypatch.setattr(media, "MAX_THUMB_SOURCE_PIXELS", 300_000)
+
+    assert _is_red(_colour(_picture("image", tmp_path / "photo.jpg", area=[0, 0, 0.25, 0.25])))
+    with pytest.raises(ReadRefused) as refused:
+        _picture("image", tmp_path / "photo.png", area=[0, 0, 0.25, 0.25])
+    assert (refused.value.status, refused.value.code) == (415, "no-picture"), str(refused.value)
+
+
+def test_a_closer_look_at_a_raster_a_video_and_a_recording(tmp_path):
+    """The cells of a raster's part alone are read and stretched; a video's
+    part is of the frame asked; a recording's, of its spectrogram."""
+    raster = _picture("raster", _a_raster(tmp_path / "cells.tif"), area=[0.5, 0.5, 1, 1])
+    # The four cells of its last quarter, 10, 11, 14 and 15, from dark to bright.
+    assert _size(raster) == (1600, 1600)
+    corners = [_colour(raster, at)[0] for at in ((0, 0), (1, 0), (0, 1), (1, 1))]
+    assert corners == sorted(corners) and corners[0] < 30 and corners[-1] > 225, corners
+
+    frame = _picture("video", _a_clip(tmp_path / "clip.mp4"), at=1.25, area=[0, 0, 0.5, 0.5])
+    assert (_size(frame), _frame_shown(frame)) == ((1600, 1200), 12)
+
+    kind, relpath = DRAWN["a-recording"]
+    whole, start = (_picture(kind, STORAGE / relpath, **area) for area in ({}, {"area": [0, 0, 0.25, 1]}))
+    assert _size(whole) == _size(start) == (1600, 533)
+    assert whole != start, "the part drawn is the whole recording"
+
+
+@pytest.mark.parametrize("area", [
+    [0, 0, 1], [0, 0, 1, 1, 1], [0, 0, 1.2, 1], [-0.1, 0, 1, 1], [0.5, 0, 0.5, 1], [0, 0.8, 1, 0.2], ["0", 0, 1, 1],
+    [0, 0, float("nan"), 1], [True, 0, 1, 1], "0,0,1,1", {"left": 0}, 0.5,
+])
+def test_an_area_that_bounds_no_part_of_a_picture_is_refused(tmp_path, area):
+    """An area is four fractions from 0 to 1, the left before the right and
+    the top before the bottom: any other is refused, 400 ``bad-read``."""
+    from utk_curio.sandbox.reads import ReadRefused
+
+    with pytest.raises(ReadRefused) as refused:
+        _picture("image", _a_picture(tmp_path / "green.png"), area=area)
+
+    assert (refused.value.status, refused.value.code) == (400, "bad-read"), str(refused.value)
+
+
 def test_a_video_whose_header_gives_more_pixels_than_the_bound_is_refused_before_a_frame_is_decoded(
     tmp_path, monkeypatch,
 ):
@@ -543,6 +653,25 @@ def test_an_agent_sees_a_raster_a_node_returned_as_a_jpeg_with_its_description(c
     meta = json.loads(headers["X-Curio-Raster"])
     assert (meta["width"], meta["height"], meta["crs"]) == (2000, 10, "EPSG:32616"), meta
     assert _size(body) == (1600, 8)
+
+
+def test_a_closer_look_at_a_raster_a_node_returned_reads_the_part_of_it_alone(client, tmp_path):
+    """``area`` names the part ``/raster-picture`` draws, as large as the
+    whole, with the whole raster's description; one that bounds no part is
+    refused, 400."""
+    import json
+
+    art_id = _stored_raster("owner", tmp_path, size=(400, 200))
+
+    status, headers, body = _asked(client, art_id, maxCells=100_000, maxSide=4096, area="0.0,0.0,0.25,0.5")
+    assert status == 200, body[:300]
+    assert _size(body) == (1600, 1600)
+    meta = json.loads(headers["X-Curio-Raster"])
+    assert (meta["width"], meta["height"]) == (400, 200), meta
+
+    for wrong in ("0,0,2,1", "0,0,1", "left", ""):
+        status, _headers, body = _asked(client, art_id, maxCells=100_000, maxSide=4096, area=wrong)
+        assert status == 400, (wrong, body[:300])
 
 
 def test_a_raster_is_drawn_only_under_the_session_that_made_it(client, tmp_path):

@@ -243,6 +243,19 @@ describe("AgentChangeCard: a new node", () => {
     expect(screen.getByText("Load · curio.builtin/data-loading")).toHaveAttribute("data-curio-run-details");
     expect(screen.getByText("node n9")).toHaveAttribute("data-curio-run-details");
   });
+
+  it("says in a line what it arrived connected to, once, with run details on or off", () => {
+    const connectedTo = "Connected to Shade (Existing) on input_0 and Shade (Towers removed) on input_1";
+    const part = created({ connectedTo, lines: ["Load · curio.builtin/data-loading", "node n9", connectedTo] });
+    const { unmount } = render(<AgentChangeCard part={part} />);
+    expect(screen.getByText(connectedTo)).toBeInTheDocument();
+    expect(screen.queryByText("node n9")).toBeNull();
+    unmount();
+    render(<AgentChangeCard part={part} runDetails />);
+    expect(screen.getAllByText(connectedTo)).toHaveLength(1);
+    expect(screen.getByText(connectedTo)).not.toHaveAttribute("data-curio-run-details");
+    expect(screen.getByText("node n9")).toHaveAttribute("data-curio-run-details");
+  });
 });
 
 describe("AgentChangeCard: dev/114 (DEC-072) the source, on one line", () => {

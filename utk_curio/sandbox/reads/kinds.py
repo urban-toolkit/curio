@@ -728,19 +728,34 @@ def media_picture(values, options, folder):
     video's frame is the one shown ``at`` seconds from its start, a number
     from 0 to its duration, or with no ``at`` its poster's. An ``at`` that
     is no such number, or that names a file of another kind, is refused,
-    400 ``bad-read``. A raster or a video whose header gives more pixels
+    400 ``bad-read``. With ``area`` (:func:`_area`), the picture is of the
+    part of it that bounds, drawn as large. A raster or a video whose header
+    gives more pixels
     than ``media.MAX_THUMB_SOURCE_PIXELS`` is refused before any of it is
     read, as an image larger than that is, and so is a time past the
     video's end, 415 ``no-picture``; any other refusal is a thumbnail's
     (:func:`media_thumbnail`)."""
     from utk_curio.sandbox.reads import ReadRefused, media
 
-    kind, at = str(options.get("kind") or ""), options.get("at")
+    kind, at, area = str(options.get("kind") or ""), options.get("at"), _area(options)
     if at is not None and (kind != "video" or not _seconds(at)):
         raise ReadRefused(400, "bad-read", "a time, in seconds from 0, names a video's frame and no other picture")
     with _a_pictures_refusal():
-        media.write_picture(kind, values[0], os.path.join(folder, media.PICTURE_FILE), at=at)
+        media.write_picture(kind, values[0], os.path.join(folder, media.PICTURE_FILE), at=at, area=area)
     return {}, [(media.PICTURE_FILE, "image/jpeg")]
+
+
+def _area(options) -> tuple | None:
+    """The part of a picture *options* names (``area``), four fractions from
+    0 to 1: its left, top, right and bottom sides (``media.is_area``), or
+    None for the whole. Refused, 400 ``bad-read``, for anything else."""
+    from utk_curio.sandbox.reads import ReadRefused, media
+
+    area = options.get("area")
+    if area is not None and not media.is_area(area):
+        raise ReadRefused(400, "bad-read", "a part of a picture is its left, top, right and bottom sides, each a "
+                                           "fraction from 0 to 1, the left before the right and the top before the bottom")
+    return None if area is None else tuple(area)
 
 
 def _seconds(value) -> bool:
@@ -756,7 +771,8 @@ def artifact_raster_picture(values, options, folder):
     (``rasters.raster_meta``): its bands stretched as a raster's thumbnail
     is (``media.stretched``), at most ``media.PICTURE_EDGE`` pixels on a
     side, written as a JPEG of at most ``media.PICTURE_BYTES``
-    (``media.fitted_jpeg``). The caller sets ``maxCells`` and ``maxSide``,
+    (``media.fitted_jpeg``); with ``area`` (:func:`_area`), the part of it
+    that bounds, drawn as large. The caller sets ``maxCells`` and ``maxSide``,
     whole numbers from 1, else the read is refused, 400 ``bad-read``: a
     raster larger than either is refused with its description before any
     of it is read, 413 ``too-large``, as ``artifact.raster`` refuses one,
@@ -771,12 +787,14 @@ def artifact_raster_picture(values, options, folder):
     bounds = (options.get("maxCells"), options.get("maxSide"))
     if not all(type(bound) is int and bound > 0 for bound in bounds):
         raise ReadRefused(400, "bad-read", "a raster's picture names the most cells and the longest side it draws")
+    area = _area(options)
     dataset = rasters.raster_part(values[0], options.get("part"), options.get("name"))
     try:
         meta = rasters.checked_meta(dataset, max_cells=bounds[0], max_side=bounds[1])
         with _a_pictures_refusal():
             made = media.fitted_jpeg(
-                media.stretched(dataset, edge=media.PICTURE_EDGE, max_pixels=media.MAX_THUMB_SOURCE_PIXELS)
+                media.stretched(dataset, edge=media.PICTURE_EDGE, max_pixels=media.MAX_THUMB_SOURCE_PIXELS, area=area),
+                closer=area is not None,
             )
     finally:
         dataset.close()

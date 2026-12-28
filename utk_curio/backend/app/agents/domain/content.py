@@ -289,7 +289,7 @@ _CONTENT_PARAM_PATHS = {
     "node.create": ("content",),
     "node.content.write": ("content",),
 }
-# Everything BESIDE the content field (nodeType, nodeId, title, goal,
+# Everything BESIDE the content field (nodeType, nodeId, inputs, title, goal,
 # appearance, widgets) keeps a classic-tail budget, never the plan budget.
 _CONTENT_PARAM_REST_MAX_BYTES = TAIL_MAX_BYTES
 

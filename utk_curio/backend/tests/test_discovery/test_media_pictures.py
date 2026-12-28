@@ -108,6 +108,28 @@ def test_with_isolation_on_an_agents_picture_is_drawn_by_the_sandbox(app, monkey
 
 
 @pytest.mark.parametrize("isolation", ["on", "off"])
+def test_a_closer_look_is_of_the_part_an_agent_names_drawn_as_large(app, monkeypatch, tmp_path, isolation):
+    """The part of a photo an agent names is drawn as large as a whole
+    picture may be, with isolation on, by the sandbox's read, as off."""
+    from PIL import Image
+
+    from utk_curio.backend.app.discovery.application import media
+
+    photo = Image.new("RGB", (1024, 512), (30, 200, 30))
+    photo.paste((200, 30, 30), (512, 0, 640, 64))
+    photo.save(tmp_path / "photo.png", "PNG")
+    _isolation(monkeypatch, isolation)
+
+    made = media.picture(_reader(), _found("image", tmp_path / "photo.png"), area=(0.5, 0, 0.625, 0.125),
+                         max_side=MAX_SIDE, max_bytes=MAX_BYTES)
+
+    assert media.jpeg_size(made) == (1600, 800)
+    with Image.open(io.BytesIO(made)) as picture:
+        red, green, _blue = picture.convert("RGB").getpixel((800, 400))
+    assert red > 150 and green < 90, "the picture drawn is not the part named"
+
+
+@pytest.mark.parametrize("isolation", ["on", "off"])
 def test_an_agents_picture_larger_than_its_bytes_is_refused_before_it_is_read(app, monkeypatch, tmp_path, isolation):
     """A picture whose read drew more bytes than the agent's bound is
     refused, in words that say so, with isolation on as with it off: the
@@ -218,19 +240,19 @@ def test_an_agent_sees_a_videos_frame_at_the_time_it_names(app, monkeypatch):
     from utk_curio.sandbox.reads import media as sandbox_media
 
     _isolation(monkeypatch, "off")
-    asked_at = []
+    asked = []
     real = sandbox_media.write_picture
 
-    def noted(kind, source, path, *, at=None):
-        asked_at.append(at)
-        return real(kind, source, path, at=at)
+    def noted(kind, source, path, *, at=None, area=None):
+        asked.append((at, area))
+        return real(kind, source, path, at=at, area=area)
 
     monkeypatch.setattr(sandbox_media, "write_picture", noted)
 
     made = media.picture(_reader(), _found("video", STORAGE / DRAWN["a-video"][1]), at=0.5,
                          max_side=MAX_SIDE, max_bytes=MAX_BYTES)
 
-    assert asked_at == [0.5] and made.startswith(media.JPEG_START)
+    assert asked == [(0.5, None)] and made.startswith(media.JPEG_START)
 
 
 def test_an_agents_picture_of_a_bucket_file_not_on_this_machine_fetches_nothing(app, monkeypatch):

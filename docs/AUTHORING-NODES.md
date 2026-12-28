@@ -173,7 +173,9 @@ one use to the next, add `"starterIsContent": true` beside `source`. A node the
 starter and the template's widgets, each widget the plan declares set over the
 one of its name, and **Solve** leaves its content as it is. Without it, a planned
 node is created with the template's widgets and no content, and Solve writes its
-content.
+content. Either way, an agent that adds one node of the template, as the **Node
+Builder** does, may start it from the starter, with the template's widgets set as
+it asks, unless the starter is only comments: a place to start writing.
 
 A starter that each use edits leaves the flag out, as Rasterization's Raster
 Calculator does: its starter,
