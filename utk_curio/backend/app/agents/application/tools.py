@@ -364,6 +364,15 @@ class ToolContract:
     #: window lists an agent's tools. An install's starts "Propose"; a
     #: change's says what it does.
     label: str = ""
+    #: The kind of change a call lands at once as the agent's
+    #: (``proposals/changes.py``); None for a read, and for a tool that
+    #: proposes an install, which a person reviews.
+    change: str | None = None
+
+    @property
+    def lands(self) -> bool:
+        """Whether a call lands a change of the dataflow."""
+        return self.change is not None
 
     def __post_init__(self):
         if self.effect not in _EFFECTS:
@@ -399,6 +408,12 @@ class PackageTool(ToolContract):
     package: PackageTools = field(compare=False)
 
     @property
+    def lands(self) -> bool:
+        """Whether a call lands a change: of which kind, what its function
+        gives says (``proposals/package_changes.py``)."""
+        return self.tool.changes
+
+    @property
     def text(self) -> ToolText:
         """The tool's section of the package's page."""
         return self.package.texts[self.tool.tool_id]
@@ -419,7 +434,8 @@ class PackageTool(ToolContract):
         added = {name: {**schema, "description": say(name)} for name, schema in self.tool.offered_curios.items()}
         where = {name: added.pop(name) for name in ("nodeId", "view", "layer", "key") if name in added}
         own = {name: tool_pages.described(schema, name, page) for name, schema in self.tool.offered.items()}
-        return _object({**where, **own, **added}, *self.tool.required)
+        # A call that saves gives none of the tool's own.
+        return _object({**where, **own, **added}, *(() if self.tool.saves else self.tool.required))
 
 
 #: The text of :data:`PACKAGE_TOOL`'s section that says what the ``problems``
@@ -542,6 +558,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="dashboard.write",
         contract_version="1",
         effect="mutate",
+        change="dashboard",
         label="Change the dashboard",
         parameter_schema=lambda say: _object({
             "pin": _texts(say("pin")),
@@ -619,6 +636,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="view.select",
         contract_version="1",
         effect="mutate",
+        change="selection",
         label="Select in a chart or map",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
@@ -647,6 +665,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.content.write",
         contract_version="1",
         effect="mutate",
+        change="content",
         label="Write a node's content",
         parameter_schema=lambda say: _object(
             {"nodeId": _node_id(say), "content": _text(say("content"))},
@@ -662,6 +681,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.settings.write",
         contract_version="1",
         effect="mutate",
+        change="settings",
         label="Change a node's settings",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),
@@ -679,6 +699,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="scenario.duplicate",
         contract_version="1",
         effect="mutate",
+        change="scenario",
         label="Duplicate a scenario",
         parameter_schema=lambda say: _object(
             {
@@ -810,6 +831,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="dataflow.plan.write",
         contract_version="1",
         effect="mutate",
+        change="plan",
         label="Write a plan",
         parameter_schema=lambda say: _object(
             {
@@ -897,6 +919,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="node.create",
         contract_version="1",
         effect="mutate",
+        change="node",
         label="Add a node",
         parameter_schema=lambda say: _object(
             {
@@ -1022,6 +1045,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="network.fix",
         contract_version="1",
         effect="mutate",
+        change="network",
         label="Fix a network of lines",
         parameter_schema=lambda say: _object({
             "nodeId": _node_id(say),

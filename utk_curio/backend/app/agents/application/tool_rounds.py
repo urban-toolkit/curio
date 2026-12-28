@@ -22,7 +22,6 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.infrastructure.providers import ProviderConfig
 from utk_curio.backend.app.agents.infrastructure.providers import ToolCall
-from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import mint as agents_mint
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application import dataflow_tries as agents_dataflow_tries
@@ -139,7 +138,7 @@ def _mint_marks(user_key: str, project_id: str, loop_ctx: dict, tool_id: str) ->
       every write of it replaces: an editor's write of a loader files one
       (``loader_datasets.before_a_write``), and the owner's settles or files
       one (``loader_datasets.after_a_write``);
-    * for a tool whose work is a proposal, any but ``changes.CHANGE_TOOLS``,
+    * for a tool whose work is a proposal, any whose contract lands no change,
       the statuses of the proposals in the chat's transcript, where a later
       reply's proposal supersedes those before it (``store._store_proposal``).
       A change stores no proposal, so its marks never read the transcript.
@@ -154,7 +153,7 @@ def _mint_marks(user_key: str, project_id: str, loop_ctx: dict, tool_id: str) ->
             projects_storage.spec_revision(user_key, project_id),
             _file_mark(folder / projects_storage.SPEC_FILE),
             _file_mark(folder / projects_editor_requests.REQUESTS_FILE),
-            () if tool_id in agents_changes.CHANGE_TOOLS
+            () if (contract := agents_run_tools.of_run(loop_ctx).get(tool_id)) is not None and contract.lands
             else _proposal_statuses(user_key, project_id, loop_ctx.get("session_id")),
         )
     except Exception:  # noqa: BLE001 - a mark that could not be read rules no change out
@@ -701,6 +700,10 @@ def _execute_tool_request(
                 loop_ctx["egressCalls"] = loop_ctx.get("egressCalls", 0) + _egress_cost(
                     tool_id, req.get("params") or {}
                 )
+            if contract is not None and contract.effect == "mutate":
+                # What the call can change, read before it runs: one that
+                # raises answers with its failure only when none of it moved.
+                marks = _mint_marks(user_key, project_id, loop_ctx, tool_id)
             if contract is None:
                 status, text = "refused", agent_text.message("tool-round.not-available", tool=repr(tool_id))
             elif tool_id == agents_skill_runs.TOOL and loop_ctx.get("skills") is not None:
@@ -718,9 +721,6 @@ def _execute_tool_request(
                 # condition, each run by its own executor (:func:`_own_tool_result`).
                 status, text = own
             elif contract.effect == "mutate":
-                # What its mint can change, read before it runs: one that
-                # raises answers with its failure only when none of it moved.
-                marks = _mint_marks(user_key, project_id, loop_ctx, tool_id)
                 status, text, part = agents_mint._mint_proposal(user_key, project_id, loop_ctx, req)
                 if part is not None:
                     minted.append(part)

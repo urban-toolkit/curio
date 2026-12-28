@@ -3,6 +3,7 @@ import React from "react";
 import type { AgentPackageToolPart } from "../../../services/agents";
 import { agentCategoryKey } from "../../menus/nodes/agentsPalette/agentCategoryStyle";
 import styles from "./AgentPackageToolCard.module.css";
+import { TitleFrom } from "./TitleFrom";
 
 /** What a call of a tool a node package defines found, in the reply of the turn
  * that made it: the title and the rows the tool gave, as plain text, and the
@@ -21,10 +22,7 @@ export const AgentPackageToolCard: React.FC<{
     <div className={styles.card} data-curio-package-tool={part.tool}>
       <div className={`${styles.header} ${tintClassName}`}>
         <span className={styles.dot} aria-hidden="true" />
-        <div className={styles.titles}>
-          <div className={styles.title}>{part.title}</div>
-          <div className={styles.from}>from {part.package}</div>
-        </div>
+        <TitleFrom title={part.title ?? ""} packageName={part.package} />
       </div>
       {rows.length > 0 ? (
         <ul className={styles.rows}>

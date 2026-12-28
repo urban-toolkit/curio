@@ -273,9 +273,9 @@ def _created_for_canvas(created: dict, writer: str | None) -> dict:
 
 
 def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """``node.settings.write``, landed: the settings it names, each written
-    into the saved node as the node stores it once picked, as the agent's
-    change, with a point of the history of its own. The canvas makes the same
+    """A change of settings, landed: those it names, each written into the
+    saved node as the node stores it once picked, as the agent's change, with
+    a point of the history of its own. The canvas makes the same
     change through the node's own setters. The node must still stand
     (``dataflow_docs.write``'s ``standing``): one removed after the mint read
     it is refused, nothing lands, the change is not kept, and the model is
@@ -290,8 +290,8 @@ def land_settings(user_key: str, project_id: str, loop_ctx: dict, spec: dict, pr
     undo_steps = agents_changes.settings_undone(node, settings)
     agents_changes.write_settings(node, settings)
     change = agents_changes.new_change(
-        "node.settings.write", proposal["summary"], nodeId=node_id, settings=settings, undo=undo_steps,
-        basisAfter=agents_changes.settings_basis(node, settings),
+        proposal["tool"], proposal["summary"], agents_changes.SETTINGS, nodeId=node_id, settings=settings,
+        undo=undo_steps, basisAfter=agents_changes.settings_basis(node, settings),
     )
     put_back = agents_changes.keep(spec, attachment_id, change)
 

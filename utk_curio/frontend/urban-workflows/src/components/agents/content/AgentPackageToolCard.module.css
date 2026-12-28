@@ -30,25 +30,12 @@
   background: currentColor;
 }
 
-.titles,
 .what {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.title {
-  font-size: 13.6px;
-  font-weight: 600;
-  line-height: 1.45;
-}
-
-.from {
-  font-size: var(--curio-font-size-sm);
-  line-height: 18px;
-  color: var(--curio-text-secondary);
 }
 
 .rows {

@@ -94,6 +94,7 @@ from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
+from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
@@ -110,28 +111,18 @@ from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.execution.code_references import normalize_widgets
 from utk_curio.backend.app.projects import saved_joins
-from utk_curio.common import shared_constants
 
-#: The kinds of change, by the tool that makes each.
+#: The kinds of change. ``network`` is that of edits of the lines a map draws,
+#: in the list of the Map Editor that feeds it, and of its save.
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 DASHBOARD = "dashboard"
 SELECTION = "selection"
 NETWORK = "network"
-KIND_OF_TOOL = {
-    "dashboard.write": DASHBOARD,
-    "node.content.write": CONTENT,
-    "node.settings.write": SETTINGS,
-    "node.create": NODE,
-    "dataflow.plan.write": PLAN,
-    "scenario.duplicate": SCENARIO,
-    "view.select": SELECTION,
-    "network.fix": NETWORK,
-}
-#: The tools whose work lands as the agent's change, as
-#: ``src/contracts/agentChanges.json`` names them, which the review card reads
-#: too: a review of one saved before agents changed the dataflow directly can
-#: no longer be applied (``apply.apply_proposal``), only dismissed.
-CHANGE_TOOLS = frozenset(shared_constants.read("agentChanges")["tools"])
+#: The kind each tool of Curio's lands, as its contract says: a package's tool
+#: says it with each change (:func:`_kind_of`).
+KIND_OF_TOOL = {tool_id: contract.change for tool_id, contract in agents_tools.REGISTRY.items() if contract.lands}
+#: Curio's tools whose work lands as the agent's change.
+CHANGE_TOOLS = frozenset(KIND_OF_TOOL)
 #: The status a landed change has, and the one its Undo gives it.
 APPLIED, UNDONE = "applied", "undone"
 #: The tool status a landed change answers the model with.
@@ -514,7 +505,8 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
     if "fixes" in change:
-        return agents_network_fixes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
+        undone = agents_network_fixes.undo if change["tool"] == agents_network_fixes.TOOL else agents_map_changes.undo
+        return undone(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
         try:

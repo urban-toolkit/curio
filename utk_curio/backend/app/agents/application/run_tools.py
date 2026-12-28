@@ -32,7 +32,6 @@ from collections.abc import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import tools
-from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.domain import tool_names
 from utk_curio.backend.app.packages import service as packages_services
 
@@ -75,15 +74,21 @@ def held_by_agent(manifest) -> tools.Contracts:
 
 def changes_dataflows(manifest, held: tools.Contracts | None = None) -> bool:
     """Whether the agent *manifest* defines changes dataflows: its manifest
-    names a tool of Curio's that lands a change (``changes.CHANGE_TOOLS``), or
-    a package's that does (*held*, else :func:`held_by_agent`). A tool that
-    proposes an install changes no dataflow."""
+    names a tool, of Curio's or of a package, that lands a change (*held*, else
+    :func:`held_by_agent`). A tool that proposes an install changes no
+    dataflow."""
     held = held_by_agent(manifest) if held is None else held
-    return any(
-        tool_id in agents_changes.CHANGE_TOOLS
-        or (isinstance(held[tool_id], tools.PackageTool) and held[tool_id].effect == "mutate")
-        for tool_id in tools.resolve_grants(getattr(manifest, "tools", None) or (), held)
-    )
+    return any(held[tool_id].lands for tool_id in tools.resolve_grants(getattr(manifest, "tools", None) or (), held))
+
+
+def shipped(tool_id: str) -> tools.ToolContract | None:
+    """The contract of the tool *tool_id* where no run holds one: Curio's own,
+    or a package's as the package ships with Curio. None for any other."""
+    ref = tool_names.of_package(tool_id)
+    if ref is None:
+        return tools.REGISTRY.get(tool_id)
+    package = packages_services.shipped_tools(ref[0])
+    return _contracts([package]).get(tool_id) if package is not None else None
 
 
 def for_chat(user_key: str, project_id: str, manifest, spec, *, asker=None) -> tuple[tools.Contracts, list[str]]:

@@ -465,15 +465,10 @@ def _calls(raw, here: str, problems: list[str]) -> None:
     _long(raw, "calls", here, problems)
 
 
-#: The tools whose call lands a change, each with its card.
-CHANGE_TOOLS = ("dashboard.write", "node.create", "node.content.write", "node.settings.write",
-                "dataflow.plan.write", "network.fix", "scenario.duplicate", "view.select")
-
-
 def _agree(changes: Mapping, calls: list, here: str, problems: list[str]) -> None:
-    """Each applied call of a tool that changes the dataflow has its card. (A
+    """Each applied call, one that changed the dataflow, has its card. (A
     delegated run's change has a card and no call of its own.)"""
-    for tool in CHANGE_TOOLS:
+    for tool in dict.fromkeys(call.get("tool") for call in calls if call.get("status") == APPLIED):
         applied = sum(1 for call in calls if call.get("tool") == tool and call.get("status") == APPLIED)
         carded = sum(1 for card in changes["cards"] if card.get("tool") == tool)
         if applied > carded:

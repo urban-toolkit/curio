@@ -345,9 +345,9 @@ def layers_of(workflow, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.
 
 
 def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
-    """What the sandbox answers *asked*, one ``check``, one ``problems``, one
-    ``fix`` or one ``match``, of the layers *tables* names that *feed* brings
-    the map *drawn*, or of every one it brings with None, read from *held*
+    """What the sandbox answers *asked*, one ask of ``sandbox/reads/networks.py``,
+    of the layers *tables* names that *feed* brings the map *drawn*, or of
+    every one it brings with None, read from *held*
     (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
     it refuses."""
     from utk_curio.backend.app.projects import output_reads
@@ -645,6 +645,23 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
             continue
         return Found(feed, editor, who, results, answer, keys)
     raise _not_brought(named.name, named.layer, layers)
+
+
+def again(named: Named, found: Found, asked: dict, words: Optional[Callable] = None) -> dict:
+    """What the sandbox answers *asked*, an ask of its own (:func:`ask`), of
+    the lines *named* names, on the stored outputs *found* read them from.
+    Raises :class:`Refused` when it refuses, in *words* as :func:`find` does."""
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.common import redaction
+
+    feed = found.feed
+    try:
+        return ask(named.workflow, found.who, named.drawn, feed, named.drawn.tables, found.results.held, asked)
+    except output_reads.MatchRefused as refused:
+        meta = redaction.redact_tree(refused.meta if isinstance(refused.meta, dict) else {}, found.keys)
+        text = words(feed, refused.code, meta) if words is not None else None
+        raise (Refused(text) if text is not None
+               else _refusal(refused, meta, named.name, found.editor, named.above(feed))) from None
 
 
 def _draws_at_once(user_key: str, workflow, node, editor_id: str) -> bool:

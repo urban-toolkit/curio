@@ -19,12 +19,11 @@ from __future__ import annotations
 import json
 import sys
 
-from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import networks
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import map_changes as agents_map_changes
-from utk_curio.backend.app.agents.domain import agent_text, content, network_fixes
+from utk_curio.backend.app.agents.domain import agent_text, network_fixes
 from utk_curio.backend.app.agents.domain import networks as domain_networks
 from utk_curio.backend.app.collaboration import dataflow_docs
 
@@ -162,16 +161,12 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     of each. The ``answer`` alone when it asks for kinds of problem and none of
     their places was mended."""
     from utk_curio.common import redaction
-    from utk_curio.sandbox.util import js_values
-    from utk_curio.sandbox.util.feature_edits_code import EDIT_CODE_NOTE
 
-    record, kinds = attachments.get_attachment(spec, loop_ctx.get("attachment_id")) or {}, asked.get("kinds")
-    by = js_values.trim(agents_changes._agent_name(user_key, record))
+    by, kinds = agents_map_changes.writer(user_key, spec, loop_ctx), asked.get("kinds")
     if kinds:
-        # As many fixes as the node's code has room for, beside its comment lines.
-        notes = [feed.reading.get("comments") or EDIT_CODE_NOTE for feed in named.feeds if feed.reading is not None]
+        # As many fixes as the node's code has room for.
         asked = {**asked, "labels": {kind: network_fixes.label(kind, by) for kind in network_fixes.KINDS},
-                 "most": content.PLAN_TAIL_MAX_BYTES - max(sum(len(line) + 1 for line in lines) for lines in notes)}
+                 "most": min(agents_map_changes.room_in(feed) for feed in named.feeds if feed.reading is not None)}
     found = networks.find(user_key, project_id, loop_ctx, spec, named, {"fix": {"by": by, **asked}},
                           _words(project_id, loop_ctx, named))
     # A line an edit adds carries the values of the one it was cut from: the

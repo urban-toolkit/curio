@@ -7,7 +7,8 @@ or remove lines by their ids, which go after those the node's code holds
 that node: which column its edits name the lines by, the ids new lines take,
 the values a part of a line keeps, the characters edits take in its code, the
 lines without what an agent took out before, and whether its own function
-makes of the edits the lines they were worked out as.
+makes of the edits the lines they were worked out as. :func:`worked_out` makes
+of the edits a package's tool gives those the node's code takes.
 """
 from __future__ import annotations
 
@@ -16,11 +17,31 @@ import functools
 import itertools
 from collections import Counter
 
-from utk_curio.sandbox.util.map_layers import _column, _lines_in, _refused
+from utk_curio.sandbox.util.map_layers import (
+    _LINES,
+    _column,
+    _lines_in,
+    _refused,
+    _with_a_length,
+    answered_as,
+    layer_of_lines,
+)
 
 #: How many ids the lines a call adds leave free, for those a person's split
 #: made on the code before it takes.
 IDS_LEFT = 10
+
+
+def new_ids(taken):
+    """The ids the lines a call adds take where *taken* are: those the mouse's
+    tools would give one after the other (``network_tools.next_id``), but for
+    the first :data:`IDS_LEFT`."""
+    from utk_curio.sandbox.util import network_tools
+
+    first, used = network_tools.next_id(taken, []), {value for value in taken if isinstance(value, str)}
+    free = itertools.count(first) if not isinstance(first, str) else (
+        name for name in map("new-{}".format, itertools.count(1)) if name not in used)
+    return itertools.islice(free, IDS_LEFT, None)
 
 
 class LineEdits:
@@ -50,19 +71,12 @@ class LineEdits:
 
         return Counter(map(_id_key, _column(self._lines.table, self._lines.key).tolist()))
 
-    def new_ids(self):
-        """The ids the lines a call adds take, one after the other: those the
-        mouse's tools would give (``network_tools.next_id``) where the lines,
-        what feeds the node and the edits there have theirs, but for the first
-        :data:`IDS_LEFT`."""
-        from utk_curio.sandbox.util import network_tools
-
-        taken = [*self._lines.ids, *self._layers.ids_brought(self._held, self._lines.key),
-                 *(edit["id"] for edit in self.there if edit["op"] == "add")]
-        first, used = network_tools.next_id(taken, []), {value for value in taken if isinstance(value, str)}
-        free = itertools.count(first) if not isinstance(first, str) else (
-            name for name in map("new-{}".format, itertools.count(1)) if name not in used)
-        return itertools.islice(free, IDS_LEFT, None)
+    @functools.cached_property
+    def taken(self) -> list:
+        """The ids no new line takes: those of the lines, those what feeds the
+        node brings, and those of the lines the edits there add."""
+        return [*self._lines.ids, *self._layers.ids_brought(self._held, self._lines.key),
+                *(edit["id"] for edit in self.there if edit["op"] == "add")]
 
     def values_of(self, places) -> tuple:
         """``(values, left)``: what a part of each line in *places*, added as a
@@ -93,6 +107,17 @@ class LineEdits:
             if carried:
                 edit["values"] = carried
         return left
+
+    def completed(self, edits, place_of) -> tuple:
+        """``(edits, left)``: *edits*, as a package's tool gives them, as the
+        node's list takes them. A line that is a part of another, ``from``,
+        has that one's values, whose place in the layer ``place_of`` gives by
+        its id, None for no line's. *left* are the columns an edit cannot
+        hold."""
+        part_of = {edit["id"]: place for edit in edits if edit.get("from") is not None
+                   and (place := place_of(edit["from"])) is not None}
+        edits = [{name: value for name, value in edit.items() if name != "from"} for edit in edits]
+        return edits, self.give_values(edits, part_of)
 
     # ── the node's code ──────────────────────────────────────────────────────
 
@@ -153,3 +178,78 @@ def _same_lines(ids, shapes) -> Counter:
     from utk_curio.sandbox.util.feature_edits import _id_key
 
     return Counter(zip(map(_id_key, ids), shapely.to_wkb(list(shapes)).tolist()))
+
+
+# ── the edits a package's tool gives ─────────────────────────────────────────
+
+def worked_out(layers, ask) -> dict:
+    """The answer of the ask ``edits`` of ``map.network``
+    (``reads/networks.py``): the edits a package's tool gave of the lines its
+    call means by ``layer`` and ``key``, as the node's code takes them
+    (:meth:`LineEdits.completed`). ``changes`` holds those of each change, in
+    their order, and each edit is of the lines as those before it leave them.
+
+    ``editor`` is what the node calls the layer, and ``columnsLeft`` names the
+    columns a part of a line loses. An edit of anything but a line of the
+    layer refuses the call, ``outside``, with ``why``: an ``id`` that no line
+    has by then (``no-line``) or that several rows hold (``shared-id``), a new
+    line's that another has (``taken``), and a shape that is no line with a
+    length (``no-shape``)."""
+    from utk_curio.sandbox.util.feature_edits import _id_key
+
+    lines, changes = layer_of_lines(layers, ask.get("layer"), ask.get("key")), ask.get("changes")
+    if not isinstance(changes, list) or not all(isinstance(its, list) for its in changes):
+        raise _refused(400, "bad-read", "changes gives the edits of each change, a list each")
+    into = LineEdits(layers, lines)
+    each = list(zip(lines.ids, lines.shapes))
+    # The lines an edit can name, by their ids: their places, and as the edits so far leave them.
+    places = {_id_key(line_id): at for at, (line_id, _shape) in enumerate(each) if into.rows[_id_key(line_id)] == 1}
+    there, taken = {key: each[at] for key, at in places.items()}, {*map(_id_key, into.taken), *into.rows}
+
+    def named(line_id, among):
+        """The key of the line *line_id* names *among* those of an id each."""
+        key = _id_key(line_id)
+        if into.rows[key] > 1:
+            raise _outside("shared-id", line_id, count=into.rows[key])
+        if key not in among:
+            raise _outside("no-line", line_id)
+        return key
+
+    for edit in (edit for its in changes for edit in its):
+        if edit["op"] == "remove":
+            for line_id in edit["ids"]:
+                del there[named(line_id, there)]
+        elif edit["op"] == "geometry":
+            [line_id] = edit["ids"]
+            there[named(line_id, there)] = line_id, _line_of(edit["geometry"], line_id)
+        else:
+            key = _id_key(edit["id"])
+            if key in taken:
+                raise _outside("taken", edit["id"])
+            taken.add(key)
+            there[key] = edit["id"], _line_of(edit["geometry"], edit["id"])
+    edits, left = into.completed(
+        [edit for its in changes for edit in its], lambda line_id: places[named(line_id, places)])
+    into.check(edits, [*there.values(), *(one for one in each if into.rows[_id_key(one[0])] > 1)])
+    done = iter(edits)
+    return {**answered_as(lines.name, lines.layer), "key": lines.key, "editor": into.editor,
+            "edits": [[next(done) for _edit in its] for its in changes], "columnsLeft": left}
+
+
+def _outside(why, line_id, **meta):
+    return _refused(422, "outside", "an edit is of something else than a line of the layer", why=why, id=line_id, **meta)
+
+
+def _line_of(geometry, line_id):
+    """The line the GeoJSON *geometry* an edit gives the line *line_id* draws."""
+    import numpy as np
+    from shapely.errors import ShapelyError
+    from shapely.geometry import shape
+
+    try:
+        drawn = shape(geometry)
+        if drawn.geom_type in _LINES and _with_a_length(np.array([drawn], dtype=object))[0]:
+            return drawn
+    except (ShapelyError, ValueError, TypeError, AttributeError, KeyError, IndexError):
+        pass  # What it holds is no shape: refused below as one that is no line.
+    raise _outside("no-shape", line_id)

@@ -88,11 +88,6 @@ not made again: this turn made this same call already, and nothing has changed s
 
 not run again: this turn ran this same check already, and nothing has changed since, so its result above still holds. Answer the user, or make another call
 
-## package-tool.cannot-run-yet
-
-Curio cannot make the change of a package's tool yet.
-Go on without it, and tell the user that it did not run.
-
 ## package-tool.unknown-params
 
 not run: {tool} takes {keys}, not {unknown}
@@ -115,31 +110,55 @@ only a browser runs {node}, so the server holds no output of it that {tool} can 
 
 ## package-tool.raised
 
-{tool}, of the package {package}, stopped on an error of its own, so it gave no answer. The error: {why}. Go on without this tool, and tell the user what its error says.
+{tool}, of the package {package}, stopped on an error of its own, so it gave no answer and changed nothing. The error: {why}. Go on without this tool, and tell the user what its error says.
 
 ## package-tool.no-answer
 
-{tool}, of the package {package}, gave what is no answer of a tool: {why}. Go on without this tool, and tell the user what is wrong with what it gave.
+{tool}, of the package {package}, gave what is no answer of a tool, so nothing changed: {why}. Go on without this tool, and tell the user what is wrong with what it gave.
 
 ## package-tool.too-much
 
-{tool}, of the package {package}, answered more than the {megabytes} MB an answer may hold. Go on without this tool, and tell the user.
+{tool}, of the package {package}, answered more than the {megabytes} MB an answer may hold, so nothing changed. Go on without this tool, and tell the user.
 
 ## package-tool.out-of-time
 
-{tool} took more than the {seconds} s a tool may run, so it was stopped. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
+{tool} took more than the {seconds} s a tool may run, so it was stopped and nothing changed. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
 
 ## package-tool.out-of-memory
 
-{tool} needed more memory than a tool may use, so it was stopped. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
+{tool} needed more memory than a tool may use, so it was stopped and nothing changed. Tell the user, who can give it fewer rows, such as those of a smaller area, in the node that makes them.
 
 ## package-tool.ended
 
-{tool}, of the package {package}, ended without an answer. Go on without this tool, and tell the user.
+{tool}, of the package {package}, ended without an answer, so nothing changed. Go on without this tool, and tell the user.
 
 ## package-tool.not-run
 
 {tool} could not run just now (status {status}); try again in a moment
+
+## package-tool.save-alone
+
+not run: save goes with nothing but where the call works, and this call gives {others} too. Call {tool} with save alone, or without it.
+
+## package-tool.outside
+
+nothing changed: {tool}, of the package {package}, gave a change of something else than this call names: {why}. Go on without this tool, and tell the user.
+
+## package-tool.id-taken
+
+a line it adds takes the id {id}, which another line has
+
+## package-tool.no-shape
+
+the shape it gives {id} is no line with a length
+
+## package-tool.other-settings
+
+its settings hold {others}, and the settings of a node are {settings}
+
+## package-tool.settings-not-taken
+
+nothing changed: {node} does not take the settings that {tool} gave it. {why}
 
 ## package-tool.called-in-an-earlier-turn
 
@@ -2473,6 +2492,14 @@ Lines in problems: {count}, as a check at {tolerance} metres finds them in {sour
 ## view-select.picked-rows-of-a-tool
 
 Lines in the rows {tool} lists ({kinds}): {count}, in {source}, by {field}: {values}.
+
+## view-select.picked-by-a-tool
+
+Rows picked: {count}, in {source}, by {field}: {values}.
+
+## view-select.draws-other-rows
+
+{view} draws other rows than those this tool read, so nothing changed. Tell the user to run the node, then call this tool again.
 
 ## view-select.problems-values
 

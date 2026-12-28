@@ -12,6 +12,27 @@ A tool a node package defines for Curio's agents is one function of its modules
 - ``later``: the line a later turn of the chat reads in the answer's place;
 - ``card``: what the chat shows, ``{"title", "rows": [{"name", "text", "value"}]}``.
 
+A tool that changes returns a dict too, with one of these:
+
+- ``changes``, for a tool on lines: what it changes of them, in order, each
+  ``{"title", "label", "edits"}``: what a person reads of it, the few words
+  its edits go by in the Map Editor's list, and those edits, each of which
+  redraws a line, ``{"op": "geometry", "ids": [id], "geometry"}``, adds one,
+  ``{"op": "add", "id", "geometry"}``, with ``from`` when it is a part of
+  another, whose values it keeps, or removes some, ``{"op": "remove", "ids"}``.
+  ``on`` has the lines it ends another on, ``cornered`` those it redraws only
+  to give them a corner, and ``n`` its number, its place in the list without
+  it: an Undo goes by them;
+- ``settings``: what ``node.settings.write`` takes of the node the call names;
+- ``select``: rows of the table it was handed, to select in the view the call
+  names.
+
+Beside it, ``summary`` as a read's; ``title``, the card's, ``{node}`` in it the
+name of the node that changed, which ``changes`` need; and ``next``, what the
+agent does then. Beside ``changes`` too: ``left``, places it left as they are,
+each ``{"lines", "why"}``; ``later``, what a later turn reads in place of the
+title of each; and ``soFar``, a sentence that comes last.
+
 For a call it does not answer it returns ``{"refused": why}``, with
 ``"parameters": True`` when another call, with other parameters, would do.
 
@@ -46,10 +67,33 @@ MOST_TITLE = 120
 MOST_NAME = 60
 MOST_TEXT = 200
 MOST_VALUE = 40
+#: The most changes one call makes, and the most characters of the title of one
+#: and of its label.
+MOST_CHANGES = 250
+MOST_CHANGE_TITLE = 2_000
+MOST_LABEL = 60
+#: The most characters of a change's summary, of what the agent does next and
+#: of the sentence that comes last.
+MOST_CHANGE_SUMMARY = 8_000
+MOST_NEXT = 2_000
+MOST_SO_FAR = 1_000
+#: The most places a change says it left, the most lines of one, and the most
+#: characters of why.
+MOST_LEFT = 20
+MOST_LEFT_LINES = 100
+MOST_LEFT_WHY = 120
 
 #: What a read returns, and what a row of it holds.
 _READ = ("summary", "facts", "rows", "later", "card")
 _ROW = ("kind", "places", "tell")
+#: The ways a change says what it changes, what it says beside any of them, and
+#: what one of its ``changes`` holds.
+CHANGES, SETTINGS, SELECT = WAYS = ("changes", "settings", "select")
+_CHANGE = ("title", "summary", "next")
+_BESIDE_CHANGES = ("left", "later", "soFar")
+_ONE_CHANGE = ("n", "title", "label", "edits", "on", "cornered")
+#: What an edit of each operation holds.
+_EDITS = {"geometry": ("op", "ids", "geometry"), "add": ("op", "id", "from", "geometry"), "remove": ("op", "ids")}
 #: What Curio says of a row it lists: its number and its kind.
 _NUMBERED = ("n", "kind")
 
@@ -139,14 +183,19 @@ def _key(key) -> str:
 
 
 def shaped(returned, call: Mapping, count: int) -> dict:
-    """What a read *returned* as the JSON its process writes, for the call
-    *call*: the ``kind`` of row it asks for and the number it goes on ``from``,
-    or the kinds whose rows' places it ``picks``. *count* is how many rows the
-    table the function was handed has."""
+    """What a function *returned* as the JSON its process writes, for the call
+    *call*: of a read, the ``kind`` of row it asks for and the number it goes
+    on ``from``, or the kinds whose rows' places it ``picks``. *count* is how
+    many rows the table the function was handed has."""
     if not isinstance(returned, Mapping):
         raise BadAnswer(f"its type is {type(returned).__name__}, not dict")
     if "refused" in returned:
         return plain(dict(returned))
+    if call.get("change") is not None:
+        answer = plain(dict(returned))
+        if answer.get(SELECT) is not None:
+            answer[SELECT] = _places(answer[SELECT], count, "its selection")
+        return answer
     _only(returned, _READ, "it")
     answer = {name: plain(returned[name]) for name in _READ if name != "rows" and returned.get(name) is not None}
     listing = call.get("rows")
@@ -215,9 +264,9 @@ def _only(raw: Mapping, names, where) -> None:
 
 def checked(answer, call: Mapping) -> dict:
     """*answer*, the JSON the process of the call *call* wrote of what its
-    function returned (:func:`shaped`), once each field of it is one a read
-    answers with, of its kind and within its length. The names ``taken`` are
-    what Curio's own answer says, so no fact has one."""
+    function returned (:func:`shaped`), once each field of it is one a read, or
+    a change, answers with, of its kind and within its length. The names
+    ``taken`` are what Curio's own answer says, so no fact has one."""
     if not isinstance(answer, dict):
         raise BadAnswer("it is no object")
     answer = plain(answer)
@@ -225,6 +274,8 @@ def checked(answer, call: Mapping) -> dict:
         _only(answer, ("refused", "parameters"), "it")
         return {"refused": _text(answer["refused"], MOST_SUMMARY, "why it refused"),
                 "parameters": answer.get("parameters") is True}
+    if call.get("change") is not None:
+        return _changed(answer, call)
     listing, picks = call.get("rows"), call.get("picks") is not None
     _only(answer, (*_READ, "next", "places", "picked"), "it")
     found = {"summary": _text(answer.get("summary"), MOST_SUMMARY, "its summary")}
@@ -266,6 +317,98 @@ def _listed(answer, listing, wanted) -> tuple:
     if len(json.dumps(rows, ensure_ascii=False)) > MOST_CHARS:
         raise BadAnswer(f"its rows take more than {MOST_CHARS:,} characters")
     return rows, further
+
+
+def _changed(answer, call) -> dict:
+    """What a change answers: the one way it says what it changes, checked,
+    and what it says beside it."""
+    _only(answer, (*_CHANGE, *WAYS, *(_BESIDE_CHANGES if answer.get(CHANGES) is not None else ())), "it")
+    ways = [name for name in WAYS if answer.get(name) is not None]
+    if len(ways) != 1:
+        raise BadAnswer(f"it gives {' and '.join(ways) or 'none'} of {', '.join(WAYS)}, where a change gives one")
+    [way], found = ways, {"summary": _text(answer.get("summary"), MOST_CHANGE_SUMMARY, "its summary")}
+    for name, most, what in (("title", MOST_TITLE, "its title"), ("next", MOST_NEXT, "what the agent does next"),
+                             ("later", MOST_LATER, "what a later turn reads of it"),
+                             ("soFar", MOST_SO_FAR, "what was made so far")):
+        if answer.get(name) is not None or (name == "title" and way == CHANGES):
+            found[name] = _text(answer.get(name), most, what)
+    if way == SETTINGS:
+        if not isinstance(answer[way], dict):
+            raise BadAnswer("its settings are no object")
+        return {**found, way: answer[way]}
+    if way == SELECT:
+        if not isinstance(answer[way], list) or not all(map(_is_count, answer[way])):
+            raise BadAnswer("its selection is no list of rows")
+        return {**found, way: answer[way]}
+    if call.get("takes") != "lines":
+        raise BadAnswer("it gives changes, which only a tool on lines makes")
+    return {**found, way: _changes(answer[way]), "left": _left(answer.get("left") or [])}
+
+
+def _changes(raw) -> list:
+    """The changes a function gave, each numbered, with its edits."""
+    if not isinstance(raw, list) or len(raw) > MOST_CHANGES or not all(isinstance(one, dict) for one in raw):
+        raise BadAnswer(f"its changes are no list of at most {MOST_CHANGES}")
+    changes, last = [], 0
+    for at, one in enumerate(raw, start=1):
+        where = f"change {at}"
+        _only(one, _ONE_CHANGE, where)
+        number, edits = one.get("n", last + 1), one.get("edits")
+        if not _is_count(number) or number <= last:
+            raise BadAnswer("its changes are not numbered in their order")
+        if not isinstance(edits, list) or not edits:
+            raise BadAnswer(f"{where} has no edits")
+        last = number
+        changes.append({
+            "n": number, "title": _text(one.get("title"), MOST_CHANGE_TITLE, f"the title of {where}"),
+            "label": _text(one.get("label"), MOST_LABEL, f"the label of {where}"),
+            "edits": [_edit(edit, f"edit {place} of {where}") for place, edit in enumerate(edits, start=1)],
+            **{name: _ids(one.get(name) or [], f"{name} of {where}") for name in ("on", "cornered")},
+        })
+    return changes
+
+
+def _edit(raw, where) -> dict:
+    """An edit of the lines a tool was handed: one it redraws, one it adds or
+    some it removes, each by its id."""
+    fields = _EDITS.get(raw.get("op")) if isinstance(raw, dict) and isinstance(raw.get("op"), str) else None
+    if fields is None:
+        raise BadAnswer(f"{where} is none of {', '.join(_EDITS)}")
+    _only(raw, fields, where)
+    if missing := [name for name in fields if name != "from" and raw.get(name) is None]:
+        raise BadAnswer(f"{where} gives no {missing[0]}")
+    if "ids" in fields and (not _ids(raw["ids"], where) or (raw["op"] == "geometry" and len(raw["ids"]) != 1)):
+        raise BadAnswer(f"{where} names {len(raw['ids'])} lines")
+    _ids([raw[name] for name in ("id", "from") if raw.get(name) is not None], where)
+    if "geometry" in fields and not isinstance(raw["geometry"], dict):
+        raise BadAnswer(f"the geometry of {where} is no GeoJSON")
+    return {name: value for name, value in raw.items() if value is not None}
+
+
+def _ids(raw, where) -> list:
+    """*raw*, a list of lines' ids: a number or a text each."""
+    from utk_curio.sandbox.util.map_layers import MAX_ID_CHARS
+
+    if not isinstance(raw, list) or not all(
+            0 < len(one) <= MAX_ID_CHARS if isinstance(one, str)
+            else isinstance(one, (int, float)) and not isinstance(one, bool) for one in raw):
+        raise BadAnswer(f"{where} holds what is no line's id")
+    return raw
+
+
+def _left(raw) -> list:
+    """The places a change left as they are."""
+    if not isinstance(raw, list) or len(raw) > MOST_LEFT or not all(isinstance(one, dict) for one in raw):
+        raise BadAnswer(f"the places it left are no list of at most {MOST_LEFT}")
+    left = []
+    for at, one in enumerate(raw, start=1):
+        where = f"place {at} it left"
+        _only(one, ("lines", "why"), where)
+        lines = _ids(one.get("lines"), where)
+        if not 0 < len(lines) <= MOST_LEFT_LINES:
+            raise BadAnswer(f"{where} names {len(lines)} lines")
+        left.append({"lines": lines, "why": _text(one.get("why"), MOST_LEFT_WHY, f"why {where}")})
+    return left
 
 
 def _text(value, most, what) -> str:

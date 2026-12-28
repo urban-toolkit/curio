@@ -7,8 +7,8 @@ is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). T
 `parameters` holds the texts of the parameters several tools take. A tool a node package defines is
 told in the `tools.md` of its package, in this same form, and the section `package-tool` holds the
 texts of the parameters Curio adds to it. `### Messages` gives a tool's own words for messages of
-`messages.md`, by their ids. A message that speaks of a check of a network is said in those of
-`package-tool` for a package's tool that has no words of its own for it.
+`messages.md`, by their ids. A message that speaks of a check of a network or of its fixes is said in
+those of `package-tool` for a package's tool that has no words of its own for it.
 
 ## dataflow.read
 
@@ -426,6 +426,22 @@ Delegate one specialized capability to the agent that handles it, and receive it
 - network.too-large: {node} draws {lines} lines of {corners} corners, and a tool takes at most {most_lines} lines and {most_corners} corners. Tell the user to keep a smaller area in the node that makes them.
 - network.summary-results: Read from {results}.
 - network.summary-with-edits: Read from {results}, with the edits switched on in {editor} ({edits}).
+- network-fix.no-editor: nothing changed. The lines go from {above} straight into {node}, and this tool writes its changes only into a {{template.label:curio.builtin/edit-features}} between the two. The chat shows the user how to put one there: say so in a sentence, and that they can ask you again then.
+- network-fix.other-key: nothing changed: the edits {editor} holds of this layer name its lines by {editor_key}, not by {key}. Call this tool again with key {editor_key}, and with ids of that column. When it does not take {editor_key} as the key, tell the user that those edits have to leave the list before you can write here.
+- network-fix.not-applied: nothing changed: after the edits {editor} holds already, what this tool gave does not come out as it was worked out, as after an edit that changes a line's id. Tell the user to look for such an edit in its list.
+- network-fix.not-composed: nothing changed: {editor} does not take the edits this tool gave. Tell the user that they cannot be written there.
+- network-fix.changed-meanwhile: {editor} took other edits while you worked, so it keeps them and nothing changed: call this tool again
+- network-fix.input-changed: what feeds {editor} changed while you worked, so nothing changed: call this tool again
+- network-fix.private-no-saved: a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads what this tool writes, so nothing changed. The dataflow has no other output to work on instead. Tell {name} that once {owner} runs and saves the dataflow, you can call this tool on its saved output.
+- network-fix.landed: Everyone in the dataflow sees the changes, and each can be undone from this chat, or all at once.
+- network-fix.drawn-already: The changes are drawn already in {nodes}.
+- network-fix.saves: each run of the node by the user keeps its lines in the user's Data Catalog, under Saved outputs, by the node's name. {run}
+- network-fix.saves-for-owner: each run of the node by {owner}, who owns this dataflow, keeps its lines in {owner}'s Data Catalog, under Saved outputs, by the node's name. A run of {name}'s own saves nothing. {file}
+- network-fix.file: Each run of {node} writes the lines to a file, which its Download button saves.
+- change.settings-written: The settings of node {node_id} changed, for everyone in the dataflow; the user can undo it from this chat
+- view-select.not-a-view: {node} draws no view, so nothing changed: this tool selects rows in a node that draws them, such as a Vega-Lite chart. Give nodeId, one that does.
+- view-select.no-point-selection: {view} has no point selection, so it takes no selection and nothing changed. Tell the user to add a point selection over the column that names each row to its params, such as {"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}.
+- view-select.problems-values: Values of {field} the rows hold: {count}. A row that holds none is not selected, and rows that share one are selected together.
 
 ## parameters
 

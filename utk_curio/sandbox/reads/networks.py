@@ -2,7 +2,7 @@
 stored input (``util/map_layers.py``), and one ask of them (:func:`answered`).
 
 The input is a Map Editor's, with the edits its code holds now, or the map's
-own, for a map no Map Editor feeds. The four asks:
+own, for a map no Map Editor feeds. The asks:
 
 - ``check`` (:func:`check`): the places where the lines of one layer do not
   join (``util/network_check.py``), each line named by its id in the layer's
@@ -15,6 +15,11 @@ own, for a map no Map Editor feeds. The four asks:
   its lines' ids or by the kinds of problem (``util/network_fix.py``), for the
   code of the Map Editor that holds it. ``network.fix`` asks it, and writes
   them.
+- ``edits`` (``line_edits.worked_out``): the edits a package's tool gave of
+  the lines of such a layer, as that code takes them.
+- ``rows`` (:func:`at_rows`): the lines a package's tool names by their places
+  in such a layer, by the values the map selects them by. ``view.select`` asks
+  it, and a tool that selects.
 - ``match`` (:func:`match`): the key values of the features of one layer a
   selection names, as ``output.match`` finds a stored table's
   (``matches.matched``). ``view.select`` asks it.
@@ -262,9 +267,6 @@ def in_problems(layers: MapLayers, ask) -> dict:
     ``values`` are what the lines hold in the field the map selects them by,
     None for a layer that takes no selection, and ``picked`` is how many lines
     there are. Every other number is the check's, of the whole network."""
-    import numpy as np
-
-    from utk_curio.sandbox.reads import matches
     from utk_curio.sandbox.util import network_check
 
     kinds = ask.get("kinds", list(network_check.KINDS))
@@ -272,11 +274,34 @@ def in_problems(layers: MapLayers, ask) -> dict:
         raise _refused(400, "bad-read", f"kinds is a list of {', '.join(network_check.KINDS)}")
     lines, network = _network(layers, ask)
     found = lines.found(network)
-    picked = sorted(network_check.lines_in(one for one in found["problems"] if one["kind"] in kinds))
-    values = None if lines.selects is None else matches.values_at(
-        lines.table, lines.selects, np.flatnonzero(lines.kept)[picked])
+    picked = network_check.lines_in(one for one in found["problems"] if one["kind"] in kinds)
     return {**lines.named(), "tolerance": lines.tolerance, **lines.counted(found, len(lines.ids)),
-            "picked": len(picked), "values": values}
+            **_picked(lines, picked)}
+
+
+def at_rows(layers: MapLayers, ask) -> dict:
+    """What a selection of lines takes, by their ``rows``, the places among the
+    lines of the layer a call means by ``layer`` and ``key`` that a package's
+    tool gave (``util/tool_calls.py``'s ``Lines.table``): that layer's name and
+    key, and the rest as :func:`in_problems` says it."""
+    lines, rows = layer_of_lines(layers, ask.get("layer"), ask.get("key"), MOST_LINES, MOST_CORNERS), ask.get("rows")
+    if not isinstance(rows, list) or not all(
+            isinstance(at, int) and not isinstance(at, bool) and 0 <= at < len(lines.ids) for at in rows):
+        raise _refused(400, "bad-read", "rows are places among the layer's lines, whole numbers from 0")
+    return {**answered_as(lines.name, lines.layer), "key": lines.key, **_picked(lines, rows)}
+
+
+def _picked(lines, places) -> dict:
+    """How many the lines at *places* of *lines* are, ``picked``, and what they
+    hold in the field the map selects them by, ``values``, None for a layer
+    that takes no selection."""
+    import numpy as np
+
+    from utk_curio.sandbox.reads import matches
+
+    picked = sorted({*places})
+    return {"picked": len(picked), "values": None if lines.selects is None else matches.values_at(
+        lines.table, lines.selects, np.flatnonzero(lines.kept)[picked])}
 
 
 def _metres(value) -> float:
@@ -354,7 +379,7 @@ def fix(layers: MapLayers, ask) -> dict:
 
     before = lines.found(network)
     mending_of = functools.partial(
-        network_fix.Mending, held=into.rows, tolerance=lines.tolerance, new_ids=into.new_ids())
+        network_fix.Mending, held=into.rows, tolerance=lines.tolerance, new_ids=line_edits.new_ids(into.taken))
     removed = functools.cache(lambda: _removed_before(network, into.before_removals_of(by)))
     if by_kinds:
         mending = _ByKinds(ask, lines, network, before, mending_of, removed, into)
@@ -746,12 +771,12 @@ def match(layers: MapLayers, ask, folder) -> dict:
 def answered(value, options, folder) -> dict:
     """The answer of the read ``map.network`` of a node's input *value*:
     *options* says which layers a map draws from it (:class:`MapLayers`) and
-    holds one ask, ``check``, ``problems``, ``fix`` or ``match``. DuckDB spills
-    in *folder*."""
-    asks = [name for name in ("check", "problems", "fix", "match") if isinstance(options.get(name), dict)]
+    holds one ask of those the module names. DuckDB spills in *folder*."""
+    from utk_curio.sandbox.util import line_edits
+
+    ways = {"check": check, "problems": in_problems, "fix": fix, "edits": line_edits.worked_out, "rows": at_rows,
+            "match": functools.partial(match, folder=folder)}
+    asks = [name for name in ways if isinstance(options.get(name), dict)]
     if len(asks) != 1:
-        raise _refused(400, "bad-read", "a read of a network names a check, its problems, a fix or a match")
-    layers, ask = MapLayers(value, options), options[asks[0]]
-    if asks == ["match"]:
-        return match(layers, ask, folder)
-    return {"check": check, "problems": in_problems, "fix": fix}[asks[0]](layers, ask)
+        raise _refused(400, "bad-read", f"a read of a network names one of {', '.join(ways)}")
+    return ways[asks[0]](MapLayers(value, options), options[asks[0]])

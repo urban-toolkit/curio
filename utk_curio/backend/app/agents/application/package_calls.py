@@ -15,7 +15,8 @@ A call goes three ways, one after the other:
 3. What it returns becomes the answer: its summary and, after it, what was
    read; where the call worked; its facts; and one page of its rows, which the
    sandbox numbered. Its card and the line a later turn reads join the turn's
-   parts (``domain/package_tools.py``).
+   parts (``domain/package_tools.py``). Of a tool that changes, it becomes the
+   change it asks for (``proposals/package_changes.py``).
 
 What Curio refuses along the way it says in the tool's own words where its
 page has some, then in those of every package's tool (``### Messages`` of
@@ -26,10 +27,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import askers, networks, node_outputs, tools
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
+from utk_curio.backend.app.agents.application.proposals import package_changes as agents_package_changes
 from utk_curio.backend.app.agents.domain import agent_text, labels, package_tools
 from utk_curio.backend.app.agents.domain import networks as domain_networks
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -37,6 +39,8 @@ from utk_curio.backend.app.packages import service as packages_services
 
 #: What a tool's function is handed first (``packages/domain/tools.py``'s ``TAKES``).
 LINES = "lines"
+#: The parameters Curio adds that say where a call works.
+PLACE = ("nodeId", "view", "layer", "key")
 
 
 def run(
@@ -49,7 +53,7 @@ def run(
     do not fit reads nothing."""
     with in_its_words(contract):
         if contract.tool.changes:
-            return "refused", agent_text.message("package-tool.cannot-run-yet")
+            return agents_package_changes.run(user_key, project_id, loop_ctx, contract, params, minted)
         try:
             asked = asked_of(contract, params)
             call = _Call(user_key, project_id, loop_ctx, contract, asked)
@@ -72,14 +76,27 @@ def asked_of(contract: tools.PackageTool, params: dict, curios: Optional[tuple] 
     left out, each checked by the tool's manifest: its own, and those Curio
     adds, or only those of them *curios* names (``view.select``). Raises
     ``networks.Refused``, naming all that do not fit."""
+    tool = contract.tool
+    return _checked(contract, params, {
+        **{name: schema for name, schema in tool.curios.items() if curios is None or name in curios}, **tool.parameters,
+    }, tool.required)
+
+
+def place_of(contract: tools.PackageTool, params: dict) -> dict:
+    """Where a call of *contract*'s tool works, the parameters :data:`PLACE`
+    names, checked as :func:`asked_of` checks them. A change finds its place
+    before the others are judged."""
+    takes = {name: schema for name, schema in contract.tool.curios.items() if name in PLACE}
+    return _checked(contract, {name: value for name, value in params.items() if name in takes}, takes, ())
+
+
+def _checked(contract: tools.PackageTool, params: dict, takes: dict, required: tuple) -> dict:
     tool, given = contract.tool, {name: value for name, value in params.items() if value is not None}
-    takes = {**{name: schema for name, schema in tool.curios.items() if curios is None or name in curios},
-             **tool.parameters}
     problems = []
     if unknown := sorted(str(name) for name in given if name not in takes):
         problems.append(agent_text.message("package-tool.unknown-params", tool=contract.id, keys=", ".join(takes),
                                            unknown=", ".join(unknown)))
-    if missing := [name for name in tool.required if name not in given]:
+    if missing := [name for name in required if name not in given]:
         problems.append(agent_text.message("package-tool.missing-params", tool=contract.id, missing=", ".join(missing)))
     asked = {name: _whole_numbers(value) for name, value in given.items() if name in takes}
     for name, value in asked.items():
@@ -154,16 +171,19 @@ def _read(call: _Call, function: dict) -> _Answer:
 
 
 def find_lines(user_key: str, project_id: str, loop_ctx: dict, contract: tools.PackageTool, spec, named: networks.Named,
-               asked: dict, function: dict) -> networks.Found:
+               asked: dict, function: dict, change: Optional[Callable[[networks.Feed], dict]] = None) -> networks.Found:
     """The lines *named* names, with what *function* of *contract*'s tool
     answers of them, read as every tool on a map's lines reads them
-    (``networks.find``). *asked* is the call, whose ``key`` names each line."""
+    (``networks.find``). *asked* is the call, whose ``key`` names each line,
+    and *change*, for a tool that changes them, gives what its function is
+    handed of the Map Editor of a feed (``tool_calls.Lines``)."""
     def asks(workflow, who, drawn, feed, tables, held, _asked) -> dict:
         reads = networks.reads_of(who, held)
         editor = named.name_of(feed.node_id) if feed.reading is not None else None
         return _ask(contract, who, project_id, held, reads, workflow.input_slots(feed.node_id), {
             **function, "map": networks.layers_of(workflow, drawn, feed, tables, held),
-            "layer": named.layer, "key": asked.get("key"), "node": named.name, "editor": editor})
+            "layer": named.layer, "key": asked.get("key"), "node": named.name, "editor": editor,
+            **({"change": change(feed)} if change is not None else {})})
 
     return networks.find(user_key, project_id, loop_ctx, spec, named, {},
                          lambda _feed, code, meta: _failed(contract, code, meta), asks)
@@ -190,16 +210,36 @@ def _on_lines(call: _Call, function: dict, spec) -> _Answer:
 
 
 def _on_an_output(call: _Call, function: dict, spec) -> _Answer:
-    """What *function* answers on what the node *call* names gave, as a node
-    below it gets it: its last result, whoever ran it, else the dataflow's
-    saved output."""
-    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
-    from utk_curio.backend.app.execution.node_names import template_labels
-    from utk_curio.backend.app.projects import output_reads
-    from utk_curio.backend.app.projects.repositories import NotFoundError
+    """What *function* answers on what the node *call* names gave."""
     from utk_curio.common import redaction
 
-    contract, node_id = call.contract, tools._resolve_node_id(call.loop_ctx.get("target"), call.asked)
+    node = node_named(call.loop_ctx, spec, call.asked)
+    gave = find_output(call.user_key, call.project_id, call.loop_ctx, call.contract, spec, node, function)
+    source = (agent_text.message("view-select.source-last") if gave.results.kind == "last"
+              else agent_text.message("view-select.source-saved"))
+    return _Answer(redaction.redact_tree(gave.answer, gave.keys), node["id"],
+                   {"nodeId": node["id"], "source": gave.results.kind},
+                   [agent_text.message("network.summary-results", results=source)], {})
+
+
+@dataclass(frozen=True)
+class Gave:
+    """What the sandbox answered a call on what the node *name* gave, *answer*
+    as it came: *who* asked, whose *results* it was handed
+    (``node_outputs.ForEveryone``), and the saved *keys* to take out of
+    whatever is said of it."""
+
+    name: str
+    who: dict
+    results: node_outputs.ForEveryone
+    answer: dict
+    keys: list
+
+
+def node_named(loop_ctx: dict, spec, asked: dict) -> dict:
+    """The node of *spec* the call *asked* names, else the one its agent is
+    attached to."""
+    node_id = tools._resolve_node_id(loop_ctx.get("target"), asked)
     if not node_id:
         raise networks.Refused(agent_text.message("tools.no-node-id"), params=True)
     if spec is None:
@@ -207,19 +247,33 @@ def _on_an_output(call: _Call, function: dict, spec) -> _Answer:
     node = next((one for one in spec["dataflow"]["nodes"] if isinstance(one, dict) and one.get("id") == node_id), None)
     if node is None:
         raise networks.Refused(agent_text.message("tools.node-not-in-spec", node_id=repr(node_id)), params=True)
-    name = labels.node_label(node, templates=template_labels(call.user_key, call.project_id))
-    who = node_outputs.who_asks(call.loop_ctx, call.project_id)
-    keys = askers.saved_key_values(askers.keys_account(call.user_key, who["asker"]))
+    return node
+
+
+def find_output(user_key: str, project_id: str, loop_ctx: dict, contract: tools.PackageTool, spec, node: dict,
+                function: dict) -> Gave:
+    """What *function* of *contract*'s tool answers on what *node* of *spec*
+    gave, as a node below it gets it: its last result, whoever ran it, else the
+    dataflow's saved output."""
+    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.execution.node_names import template_labels
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+    from utk_curio.common import redaction
+
+    name = labels.node_label(node, templates=template_labels(user_key, project_id))
+    who = node_outputs.who_asks(loop_ctx, project_id)
+    keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
 
     def gave(person):
-        return output_reads.node_output(person, call.user_key, call.project_id, spec, node_id)
+        return output_reads.node_output(person, user_key, project_id, spec, node["id"])
 
     try:
         results = node_outputs.for_everyone(who, gave, lambda ref: input_names(parse_input_ref(ref)))
         if results.held is None:
             raise _nothing_given(contract, who, results, gave(who["asker"]), name)
         reads = networks.reads_of(who, results.held)
-        told = redaction.redact_tree(_ask(contract, who, call.project_id, results.held, reads, [0], function), keys)
+        return Gave(name, who, results, _ask(contract, who, project_id, results.held, reads, [0], function)["answer"], keys)
     except NotFoundError:
         raise networks.Refused(agent_text.message("mint.no-saved-spec")) from None
     except output_reads.MatchRefused as refused:
@@ -227,10 +281,6 @@ def _on_an_output(call: _Call, function: dict, spec) -> _Answer:
         raise networks.Refused(
             _failed(contract, refused.code, meta)
             or agent_text.message("package-tool.not-run", tool=contract.id, status=refused.status)) from None
-    source = (agent_text.message("view-select.source-last") if results.kind == "last"
-              else agent_text.message("view-select.source-saved"))
-    return _Answer(told["answer"], node_id, {"nodeId": node_id, "source": results.kind},
-                   [agent_text.message("network.summary-results", results=source)], {})
 
 
 def _nothing_given(contract, who: dict, results: node_outputs.ForEveryone, given, name: str) -> networks.Refused:

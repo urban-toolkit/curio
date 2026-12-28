@@ -139,6 +139,25 @@ def once_a_turn(loop_ctx: dict, card: dict | None) -> dict | None:
 
 # ── the edits, as the node's code ────────────────────────────────────────────
 
+def writer(user_key: str, spec: dict, loop_ctx: dict) -> str:
+    """The name of the agent at work, which the label of each edit it writes
+    begins with, and a comma: by it the sandbox finds the edits it wrote
+    before."""
+    from utk_curio.sandbox.util import js_values
+
+    record = attachments.get_attachment(spec, loop_ctx.get("attachment_id")) or {}
+    return js_values.trim(agents_changes._agent_name(user_key, record))
+
+
+def room_in(feed: networks.Feed) -> int:
+    """The most characters the code of the Map Editor of *feed* takes beside
+    its comment lines (:func:`composed`)."""
+    from utk_curio.sandbox.util.feature_edits_code import EDIT_CODE_NOTE
+
+    notes = (feed.reading or {}).get("comments") or EDIT_CODE_NOTE
+    return content.PLAN_TAIL_MAX_BYTES - sum(len(line) + 1 for line in notes)
+
+
 def refusal_of(project_id: str, loop_ctx: dict, named: networks.Named, feed: networks.Feed, code: str,
                meta: dict) -> str | None:
     """The sandbox's refusal *code* of edits of the lines *named* names, in the
