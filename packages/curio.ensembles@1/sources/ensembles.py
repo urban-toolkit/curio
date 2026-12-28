@@ -46,7 +46,7 @@ this differs from the paper's own code.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 import geopandas as gpd
 import numpy as np
@@ -408,6 +408,13 @@ def _at(clock: pd.Timestamp) -> str:
     return f"{clock:%Y-%m-%d %H:%M}"
 
 
+def _written(instant: pd.Timestamp | None, clock: pd.Timestamp | None) -> str | None:
+    """A time in full, with its distance from GMT when it has one: a clock put back shows an hour twice."""
+    if instant is None or instant.tzinfo is None:
+        return None if clock is None else str(clock)
+    return clock.tz_localize(timezone(clock - instant.tz_localize(None))).isoformat(sep=" ")
+
+
 def _clocks(bands: list[_Band]) -> dict:
     """What the bands' own clock says at each of their times, in order."""
     clocks = {}
@@ -603,9 +610,11 @@ def _variables(runs: _Runs, how: _Measure, *, variable, variables, unit, limit, 
     names = {key: str(_said(variable, "") or "") if key is None else str(key) for key in runs.bands}
     for what, setting in (("unit", unit), ("limit", limit), ("lowest", lowest), ("intervals", intervals)):
         by_name = list(setting.keys()) if isinstance(setting, (dict, pd.Series)) else []
-        if by_name and not set(by_name) & set(names.values()):
+        unknown = [name for name in by_name if name not in names.values()]
+        # A dict may be of more variables than these runs hold, as long as each of theirs is in it.
+        if unknown and not set(names.values()) <= set(by_name):
             held = _listed(name for name in names.values() if name) or "one with no name: name it in variable"
-            raise EnsembleError(f"{what} is given for {_listed(by_name)}, and the runs hold {held}.")
+            raise EnsembleError(f"{what} is given for {_listed(unknown)}, and the runs hold {held}.")
     found = {}
     for key, bands in runs.bands.items():
         name = names[key]
@@ -667,7 +676,7 @@ def ensemble_map(runs, table=None, area=None, condition=None, *, group_by=None, 
     """
     if output_file is None:
         raise EnsembleError("ensemble_map writes the raster it returns: give it output_file=curio_output_file.")
-    group_by, group, time, measure = map(_cell, (group_by, group, time, measure))
+    group_by, group, time, measure, spread = map(_cell, (group_by, group, time, measure, spread))
     given, how = _runs_of(runs, "The runs"), _measure(measure, quantile)
     counted = _group(_table_of(table, given), group_by, group)
     known = _variables(given, how, variable=variable, variables=variables, limit=limit, unit=unit)
@@ -798,7 +807,8 @@ def _over_time(one: _Variable, rows: pd.DataFrame, groups: dict, cells: _Cells, 
     for band in one.bands:
         at_time[band.time][band.run] = band
     for instant, clock in clocks.items():
-        when = {"time": clock, "hour": None if instant is None else (instant - first) / pd.Timedelta(hours=1)}
+        hour = None if instant is None else (instant - first) / pd.Timedelta(hours=1)
+        when = {"time": clock, "hour": hour, "at": _written(instant, clock)}
         bands = [at_time[instant][run] for run in rows.index if run in at_time[instant]]
         values = _values(bands, cells)
         reached = None if one.limit is None else _reached(values, bands, one.limit)
@@ -836,9 +846,9 @@ def _over_time(one: _Variable, rows: pd.DataFrame, groups: dict, cells: _Cells, 
     of_groups.sort(key=lambda row: group_at[row["group"]])
     of_intervals.sort(key=lambda row: group_at[row["group"]])
     return {
-        "runs": _framed(of_runs, "run group about time hour value spread cells reached", said, "run time"),
-        "groups": _framed(of_groups, "group time hour value spread low high runs cells runs_reached", said, "group time"),
-        "intervals": _framed(of_intervals, "group time hour interval from to share", said, "group time interval"),
+        "runs": _framed(of_runs, "run group about time hour value spread cells reached", said, "run at"),
+        "groups": _framed(of_groups, "group time hour value spread low high runs cells runs_reached", said, "group at"),
+        "intervals": _framed(of_intervals, "group time hour interval from to share", said, "group at interval"),
     }
 
 
@@ -860,7 +870,7 @@ def _interval_of(values: np.ndarray, bands: list[_Band], ends: list[float]) -> n
 
 def _framed(rows: list[dict], columns: str, said: dict, named_by: str) -> pd.DataFrame:
     """The rows as a table, and what is *said* of all of them. Each column is of one kind, however many of its cells
-    are empty. A row's ``id`` is the variable and what its columns *named_by* hold, which no other row has."""
+    are empty. A row's ``id`` is the variable and what its fields *named_by* hold, which no other row has."""
     for row in rows:
         names = [said["variable"], *map(row.get, named_by.split())]
         row["id"] = ", ".join(str(name) for name in names if not _missing(name))

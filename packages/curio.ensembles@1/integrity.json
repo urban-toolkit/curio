@@ -1,6 +1,6 @@
 {
   "sha256": {
-    "README.md": "d97f65e870fbfdae1dd3588f6dc9623270654743fefaa7800c7ca966dabe5880",
+    "README.md": "edb22b18b92498818662f0d4602610a1b745ad5b63f19d9f91dcb77ef390983f",
     "manifest.json": "4082a15226e9e63de47b5e6481f7a2377c29dcedeb6ab2b8ef5333f7e07adb59",
     "skills/ensembles/SKILL.md": "8643bf1bdd712c7cb1df2a0a6336a9e8d1477b0487d815c7a93a017b6e3c2e5a",
     "skills/ensembles/evals/evals.json": "7743de08494aac80f4cf11a26d046ea5276dac107ec4e2151de8c313374a8e3a",
@@ -9,6 +9,6 @@
     "skills/ensembles/evals/truth.json": "5f9103cffd2f1a63542d694c0632847b34658b9c4784fdd6ab34519d45630f78",
     "sources/ensemble-map.py": "c62af676b37aa717f740c38162467043768a665d8875c1f4672352908101677e",
     "sources/ensemble-over-time.py": "2bf25abb4a1807f6f44dcaff0dad135b1e114da2ecf301a79f3efe721349537b",
-    "sources/ensembles.py": "09994def31cfe34ba72d224537675c75bc43612c55adc6eabb6239508648390e"
+    "sources/ensembles.py": "e0713444dacb1b39fc3c8d9a7efb822c60d0d8406a7188473574720b3fa0a809"
   }
 }

@@ -451,6 +451,15 @@ def test_groups_keep_the_tables_order_and_a_run_with_no_group_counts_in_all_alon
     assert [at(made["groups"], group=group)["runs"] for group in ("thin", "All")] == [1, 3]
 
 
+def test_an_hour_a_clock_shows_twice_has_an_id_for_each_time(ensembles, raster):
+    twice = ("2001-02-18T23:00:00-02:00", "2001-02-18T23:00:00-03:00")
+    made = ensembles.ensemble_over_time(raster(times=twice), table(), group_by="ice", intervals=[5], variable="Rain")
+    for name, one in made.items():
+        assert one["time"].nunique() == 1 and one["id"].is_unique, name
+    assert made["runs"]["id"].tolist()[:2] == [
+        "Rain, a, 2001-02-18 23:00:00-02:00", "Rain, a, 2001-02-18 23:00:00-03:00"]
+
+
 def test_a_setting_may_be_the_column_of_a_table_of_one_row(ensembles, map_of, raster):
     """A node of settings hands on a table, since a chart reads it too."""
     given = {"limit": 5, "group_by": "ice", "measure": "mean", "variable": "Rain", "unit": "mm", "lowest": 0}
@@ -460,9 +469,10 @@ def test_a_setting_may_be_the_column_of_a_table_of_one_row(ensembles, map_of, ra
     for name, one in plain.items():
         pd.testing.assert_frame_equal(from_a_table[name], one)
     assert plain["groups"]["runs_reached"].notna().all()
-    row = pd.DataFrame([{"time": FIRST, "group_by": "ice", "group": "thin"}])
-    assert cells(map_of(raster(), table(), time=row["time"], group_by=row["group_by"], group=row["group"])) == cells(
-        map_of(raster(), table(), time=FIRST, group_by="ice", group="thin"))
+    given = {"time": FIRST, "group_by": "ice", "group": "thick", "spread": True}
+    row = pd.DataFrame([given])
+    assert cells(map_of(raster(), table(), **{name: row[name] for name in row})) == cells(
+        map_of(raster(), table(), **given)) == [0, 0, 0, 0]
 
 
 @pytest.mark.parametrize("name, wrong", [
@@ -471,6 +481,14 @@ def test_a_setting_may_be_the_column_of_a_table_of_one_row(ensembles, map_of, ra
 def test_a_setting_by_variable_that_names_none_of_them_stops(ensembles, raster, name, wrong):
     with pytest.raises(ValueError, match=f"{name} is given for Rian, and the runs hold Rain"):
         ensembles.ensemble_over_time(raster(), table(), variable="Rain", **{name: wrong})
+
+
+def test_a_setting_for_two_variables_with_one_name_wrong_stops_and_one_for_more_than_they_are_does_not(ensembles, raster):
+    runs = {"Rain": raster(), "K-index": raster()}
+    with pytest.raises(ValueError, match="limit is given for K index, and the runs hold Rain, K-index"):
+        ensembles.ensemble_over_time(runs, table(), limit={"Rain": 10, "K index": 35})
+    made = ensembles.ensemble_over_time(runs, table(), limit={"Rain": 10, "K-index": 5, "Wind": 3})
+    assert made["groups"]["runs_reached"].notna().all()
 
 
 def test_numbered_runs_are_the_same_by_number_and_by_text(ensembles, map_of, raster):

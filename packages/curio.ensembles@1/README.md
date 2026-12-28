@@ -139,7 +139,7 @@ It returns three tables:
 
 - All three also have `variable`, `measure` and `unit`, the same in every row of
   a variable, so that a chart can say what it shows.
-- All three have an `id`, such as `Rain, Kessler, 2011-01-12 01:00:00`, which no
+- All three have an `id`, such as `Rain, Kessler, 2011-01-12 01:00:00-02:00`, which no
   other row has. A chart is picked from by it, for a selection tag or a linked view.
 - `time` is on the clock of the bands, without its distance from GMT, so a chart
   shows the same hour in a browser anywhere. `hour` counts from the first time.
