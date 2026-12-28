@@ -661,7 +661,7 @@ def test_a_click_in_a_chart_of_two_inputs_is_read_in_the_input_that_holds_it(dat
             part, [{"building_id": building, "height_m": 200}]), found
         assert found["selection"].startswith(says), found
 
-    ask_about(POOLED, 1, 0.15, [0])
+    ask_about(POOLED, 1, 0.25, [0])
     asked = said_after(dataflow, "[tool result] node.output.read: ")
     assert asked.startswith(f"refused\nnode {POOLED!r}'s output has 3 parts: name the one to read with part"), asked
 
