@@ -1,0 +1,39 @@
+{
+  "id": "data.nyc.downtown-brooklyn-lots",
+  "name": "Lots of Downtown Brooklyn, 2011 to 2025",
+  "version": "1.0.0",
+  "format": "parquet",
+  "description": "The tax lots of Downtown Brooklyn with DUMBO, Vinegar Hill and Boerum Hill, and of Brooklyn Heights with Cobble Hill beside it, as New York City's MapPLUTO had them in each year from 2011 to 2025: a row for each lot and year (61,974 rows, 4,411 lots), with the shape it had then. use is what the land is used for, one of nine words; building_kind and special_area are the kind of the main building and the special planning area. land_area, office_area and home_area are the lot and the floors of offices and of homes in square metres, and land_value and total_value the assessed values in the US dollars of that year. area is the city's neighborhood of 2010 that covers most of the lot's block. An unknown value is empty. Made by scripts/build_brooklyn_lots_datasets.py from the files of Autark's Urban Chronicles (urban-toolkit/autark at 12fb678011d, usecases/public/data/chronicles).",
+  "publisher": "NYC Department of City Planning",
+  "license": "NYC Open Data Terms of Use",
+  "tags": [
+    "new-york",
+    "brooklyn",
+    "tax-lots",
+    "parcels",
+    "land-use",
+    "mappluto",
+    "parquet"
+  ],
+  "dataFile": "data/lots.parquet",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "MapPLUTO, NYC Department of City Planning",
+  "rowCount": 61974,
+  "featureCount": null,
+  "schema": null,
+  "createdAt": "2026-11-15T00:00:00Z",
+  "updatedAt": "2026-11-15T00:00:00Z",
+  "sourceUpdatedAt": null,
+  "sourceEncoding": null,
+  "groupId": null,
+  "layerName": null,
+  "producerNodeId": null,
+  "producerNodeType": null,
+  "producerDataflowId": null,
+  "producerDataflowName": null,
+  "upstreamInputs": null,
+  "discoverySource": null,
+  "collection": null
+}
