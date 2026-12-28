@@ -36,7 +36,9 @@ from utk_curio.backend.app.agents.application.proposals import view_selects as a
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
-from utk_curio.backend.app.execution.code_references import REFERENCE_RE, normalize_widgets, parse_reference
+from utk_curio.backend.app.execution.code_references import (
+    REFERENCE_RE, effective_value, is_picked, normalize_widgets, parse_reference,
+)
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_NONE
@@ -898,7 +900,9 @@ def _mint_node_settings_write(
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
 
 
-def _node_create_widgets(entry: dict, raw: object, template_widgets: list) -> tuple[list, list[str]]:
+def _node_create_widgets(
+    entry: dict, raw: object, template_widgets: list, *, places: bool = True,
+) -> tuple[list, list[str]]:
     """#662: the widgets a created node holds, its template's (*template_widgets*)
     with the ones the request declares set over them, or why they are
     refused: one its template declares keeps the template's type, choices and
@@ -907,7 +911,8 @@ def _node_create_widgets(entry: dict, raw: object, template_widgets: list) -> tu
     a node's code or spec, so a node with neither, a Simple View, takes only
     its template's (``widget_grammar.PLACES_WIDGETS``), and so does a node
     whose template holds no widgets (``hasWidgets``), a Map Editor, which has
-    no Widgets tab."""
+    no Widgets tab, and one whose request writes no content that would place
+    it (not *places*), which starts from its template's own."""
     widgets, problems = widget_grammar.parse_widgets(raw, "params.widgets", template_widgets)
     if problems:
         return [], problems
@@ -915,16 +920,23 @@ def _node_create_widgets(entry: dict, raw: object, template_widgets: list) -> tu
     if (raw and entry.get("contentKind") in widget_grammar.PLACES_WIDGETS and not entry.get("hasWidgets")
             and widget_grammar.undeclared(widgets, template_widgets)):
         return [], [agent_text.message("mint.widgets-not-held", label=label)]
-    if raw and entry.get("contentKind") not in widget_grammar.PLACES_WIDGETS:
-        if not template_widgets:
+    if raw and (not places or entry.get("contentKind") not in widget_grammar.PLACES_WIDGETS):
+        if places and not template_widgets:
             return [], [agent_text.message("mint.widgets-not-placeable", label=label)]
         others = widget_grammar.undeclared(widgets, template_widgets)
         if others:
             return [], [agent_text.message(
                 "mint.widgets-not-declared", label=label,
-                widgets=", ".join(w["name"] for w in template_widgets), others=", ".join(others),
+                widgets=", ".join(w["name"] for w in template_widgets) or "none", others=", ".join(others),
             )]
     return widgets, []
+
+
+def _empty_data(widgets: list) -> list[str]:
+    """The dataset widgets among *widgets*, by their labels, that hold no
+    dataset yet: a node whose code loads what they hold waits for it."""
+    return [w.get("label") or w["name"] for w in widgets
+            if w.get("type") == "dataset" and not is_picked(w) and not effective_value(w)]
 
 
 def _node_create_settings(
@@ -945,14 +957,39 @@ def _node_create_settings(
     return ({}, problems) if problems else (settings, [])
 
 
-def _node_create_starter(user_key: str, project_id: str, entry: dict) -> dict | None:
-    """What a created node starts with when its template's starter is its
-    whole content (``starterIsContent``): the starter and the template's
-    widgets, as a planned node of it starts (``plans._content_starters``), or
-    None for any other template, whose content the request gives."""
+def _node_create_content(
+    user_key: str, project_id: str, entry: dict, raw: object,
+) -> tuple[str, dict | None, bool, str | None]:
+    """A created node's content; what of its template it starts from in place
+    of content of the request's, the starter and the template's widgets, or
+    None; whether that starter is its whole content; and why its content is
+    refused, or None.
+
+    A node of a template whose starter is its whole content
+    (``starterIsContent``), such as each chart of the Vega-Lite package,
+    starts from it, as a planned node of it does
+    (``plans._content_starters``), and the request gives none. With none
+    given, a node of any other template that comes with working code starts
+    from that code, as one dropped from the palette does
+    (``starters.working_starter``)."""
     from utk_curio.backend.app.packages import service as packages_services
 
-    return packages_services.content_starters(user_key, project_id, [entry["id"]]).get(entry["id"])
+    # A chart's or a map's node takes its document as an object too, as its
+    # text: the document check judges it as it judges the text.
+    given = content.extract_node_content(raw, document=_holds_document(entry, entry["id"]))
+    whole = packages_services.content_starters(user_key, project_id, [entry["id"]]).get(entry["id"])
+    if whole is not None and given:
+        return "", None, True, agent_text.message(
+            "mint.starter-is-content", label=entry.get("label") or entry["id"],
+            widgets=", ".join(w["name"] for w in whole["widgets"]),
+        )
+    starter = whole
+    if whole is None and not given and (raw is None or isinstance(raw, str)):
+        starter = packages_services.working_starter(user_key, project_id, entry["id"])
+    proposed = starter["content"] if starter is not None else given
+    # A node that holds no content, such as a Data Pool, is added without it.
+    holds_none = not proposed and entry.get("contentKind") == CONTENT_KIND_NONE
+    return proposed, starter, whole is not None, None if holds_none else _content_refusal(raw, proposed, entry)
 
 
 def _declared_widgets(user_key: str, project_id: str, entry: dict) -> list:
@@ -1044,24 +1081,7 @@ def _mint_node_create(
     entry, err = agents_roster._available_template(user_key, project_id, params.get("nodeType"))
     if entry is None:
         return agents_tool_rounds._refuse_params(err)
-    # A chart's or a map's node takes its document as an object too, as its
-    # text: the document check below judges it as it judges the text.
-    raw_content = params.get("content")
-    proposed = content.extract_node_content(raw_content, document=_holds_document(entry, entry["id"]))
-    # A template whose starter is its whole content, such as each chart of
-    # the Vega-Lite package, gives the node that starter, as a plan does:
-    # the request gives no content, and sets the template's widgets by name.
-    starter = _node_create_starter(user_key, project_id, entry)
-    if starter is not None and proposed:
-        return agents_tool_rounds._refuse_params(agent_text.message(
-            "mint.starter-is-content", label=entry.get("label") or entry["id"],
-            widgets=", ".join(w["name"] for w in starter["widgets"]),
-        ))
-    if starter is not None:
-        proposed = starter["content"]
-    # A node that holds no content, such as a Data Pool, is added without it.
-    holds_none = not proposed and entry.get("contentKind") == CONTENT_KIND_NONE
-    refusal = None if holds_none else _content_refusal(raw_content, proposed, entry)
+    proposed, starter, whole, refusal = _node_create_content(user_key, project_id, entry, params.get("content"))
     if refusal:
         return agents_tool_rounds._refuse_params(refusal)
     settings, setting_errors = _node_create_settings(user_key, project_id, entry, params)
@@ -1084,7 +1104,8 @@ def _mint_node_create(
     )
     # Read before the gate: a chart's or a map's document is checked with the
     # widgets the node holds.
-    widgets, widget_errors = _node_create_widgets(entry, params.get("widgets"), template_widgets)
+    widgets, widget_errors = _node_create_widgets(entry, params.get("widgets"), template_widgets,
+                                                  places=starter is None)
     if widget_errors:
         return agents_tool_rounds._refuse_params("; ".join(widget_errors))
     # dev/114 (DEC-072): the source-grounding gate — BEFORE any store write.
@@ -1094,20 +1115,22 @@ def _mint_node_create(
         return agents_tool_rounds._refuse_params(agent_text.message("grounding.candidates-pending"))
     engine = source_grounding.code_engine(entry)
     chips, fed = _node_create_chips(now, entry, proposed, widgets, inputs)
-    unresolved = None if starter is not None else _create_references_refusal(
-        proposed, engine, entry, widgets, (chips or {}).get("inputs") if inputs else None,
+    # Code of the template's own may read an input the request does not feed,
+    # which the result then names.
+    unresolved = None if whole else _create_references_refusal(
+        proposed, engine, entry, widgets, (chips or {}).get("inputs") if inputs and starter is None else None,
     )
     if unresolved:
         return agents_tool_rounds._refuse_params(unresolved)
-    # A starter is the template's own content, which a plan does not gate
-    # either; any other content passes the gate.
-    verdict, refusal = (None, None) if starter is not None else agents_grounding._gate_generated_content(
+    # A starter that is the whole content is the template's own, which a plan
+    # does not gate either; any other content passes the gate.
+    verdict, refusal = (None, None) if whole else agents_grounding._gate_generated_content(
         user_key, project_id, loop_ctx,
         code=proposed, engine=engine, node_type=entry["id"], params=params, chips=chips, widgets=widgets, proposed=fed,
     )
     if refusal:
         return agents_tool_rounds._refuse_params(refusal)
-    unreadable = None if starter is not None else map_edits.refusal(user_key, project_id, entry["id"], proposed)
+    unreadable = None if whole else map_edits.refusal(user_key, project_id, entry["id"], proposed)
     if unreadable:
         return agents_tool_rounds._refuse_params(unreadable)
     loader = {"type": entry["id"], "metadata": {"widgets": widgets}}
@@ -1161,8 +1184,12 @@ def _mint_node_create(
         landing["widgets"] = widgets
     if inputs:
         landing["inputs"] = inputs
-    # The inputs it reads that nothing feeds, which the result names.
+    # What the result tells the model of it (``apply.land_node``): the inputs
+    # it reads that nothing feeds and, of code of its template's own, which
+    # the request did not write, that code and the data it waits for.
     landing["unfed"] = agents_node_inputs.circles_unfed(proposed, entry, inputs)
+    if starter is not None and not whole:
+        landing["ownCode"], landing["emptyData"] = True, _empty_data(widgets)
     landing.update(settings)
     outcome = agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
     if outcome[0] == agents_changes.LANDED:

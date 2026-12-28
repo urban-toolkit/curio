@@ -906,6 +906,10 @@ def land_node(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propos
              for edge in lost]
     if proposal.get("unfed"):
         said.append(agent_text.message("change.node-not-fed", circles=", ".join(proposal["unfed"])))
+    if proposal.get("emptyData"):
+        said.append(agent_text.message("change.node-empty-data", widgets=", ".join(proposal["emptyData"])))
+    if proposal.get("ownCode"):
+        said.append(agent_text.message("change.node-own-code", code=proposal["content"]))
     return agents_changes.LANDED, ". ".join(said), agents_changes.card(part, change, lines)
 
 

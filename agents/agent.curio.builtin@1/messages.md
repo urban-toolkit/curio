@@ -477,6 +477,15 @@ It is connected already: {inputs}. Say so in your reply
 
 Nothing feeds its {circles} yet: say in your reply which node the user connects there
 
+## change.node-empty-data
+
+Its {widgets} holds no dataset yet: give it one, or say in your reply that the user picks one there
+
+## change.node-own-code
+
+It starts from the code its template comes with, which you change when the user asked for something else:
+{code}
+
 ## change.node-input-lost
 
 {gone} was removed as the node landed, so that connection was not drawn: tell the user
