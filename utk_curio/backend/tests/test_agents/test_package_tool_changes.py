@@ -142,7 +142,7 @@ def _asking(flow, who="alice") -> dict:  # noqa: F811
     contracts, granted = _contracts(flow, who, builtin.get_builtin_manifest(FIXER))
     person = getattr(flow, who)
     return {"granted": granted, run_tools.CONTRACTS: contracts, "asker": person, "asker_id": person.id,
-            "attachment_id": flow.att, "target": {"kind": "canvas"}}
+            "attachment_id": flow.att, "session_id": "its-chat", "target": {"kind": "canvas"}}
 
 
 def _calls(app, flow, tool, params, who="alice", turn=None, record=None) -> tuple:  # noqa: F811
@@ -503,7 +503,7 @@ def test_rows_are_selected_only_in_a_view_that_draws_them(app, charted, monkeypa
     find, other = package_calls.find_output, SimpleNamespace(held=SimpleNamespace(reads=[SimpleNamespace(file_name="art-other")]))
     monkeypatch.setattr(package_calls, "find_output",
                         lambda *args, **kwargs: dataclasses.replace(find(*args, **kwargs), results=other))
-    _refused(app, charted, SET, {"nodeId": "chart", "widget": "s1"}, _words("view-select.draws-other-rows", view="Walks chart"))
+    _refused(app, charted, SET, {"nodeId": "chart", "widget": "s1"}, _words("package-tool.output-changed", node="Walks chart"))
 
 
 # ── nothing lands ────────────────────────────────────────────────────────────
@@ -888,7 +888,7 @@ def test_what_happens_to_the_agents_chat_while_a_tool_works_stays(app, client, s
     card = _landed(app, stubbed, *call)
 
     record = attachments.get_attachment(dataflow_docs.live(stubbed.key, stubbed.pid), stubbed.att)
-    assert (record["title"], record["intent"]) == ("Stubs", "Ask before you change a map.")
+    assert (record.get("title"), record.get("intent")) == ("Stubs", "Ask before you change a map.")
     assert [(change["changeId"], change["status"]) for change in record["changes"]] == [
         (older["changeId"], "undone"), (card["changeId"], "applied")]
     assert _held(stubbed, "plain") == {}
