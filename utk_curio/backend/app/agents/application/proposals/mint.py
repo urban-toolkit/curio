@@ -742,7 +742,10 @@ def _mint_node_content_write(
         return agents_tool_rounds._refuse_params(refusal)
     # A Map Editor node's code is held to what the node reads; the code it
     # holds already is the user's own.
-    unreadable = map_edits.refusal(user_key, project_id, node.get("type"), proposed, current=node.get("content") or "")
+    unreadable = map_edits.refusal(
+        user_key, project_id, node.get("type"), proposed, current=node.get("content") or "",
+        circles=map_edits.circles_into(node_id, spec["dataflow"].get("edges")),
+    )
     if unreadable:
         return agents_tool_rounds._refuse_params(unreadable)
     # A pinned tile's spec is held to what its dashboard publishes.
@@ -958,7 +961,7 @@ def _node_create_settings(
 
 
 def _node_create_content(
-    user_key: str, project_id: str, entry: dict, raw: object,
+    user_key: str, project_id: str, entry: dict, raw: object, inputs: object,
 ) -> tuple[str, dict | None, bool, str | None]:
     """A created node's content; what of its template it starts from in place
     of content of the request's, the starter and the template's widgets, or
@@ -971,7 +974,9 @@ def _node_create_content(
     (``plans._content_starters``), and the request gives none. With none
     given, a node of any other template that comes with working code starts
     from that code, as one dropped from the palette does
-    (``starters.working_starter``), and the refusal of one that comes with
+    (``starters.working_starter``), a Map Editor from the call with no edits
+    it then writes for itself, over the request's *inputs*
+    (``map_edits.new_node_code``), and the refusal of one that comes with
     none says so."""
     from utk_curio.backend.app.packages import service as packages_services
 
@@ -988,6 +993,8 @@ def _node_create_content(
     gave_none = whole is None and not given and (raw is None or isinstance(raw, str))
     if gave_none:
         starter = packages_services.working_starter(user_key, project_id, entry["id"])
+        if starter is None and map_edits.is_map_edits(user_key, project_id, entry["id"]):
+            starter = {"content": map_edits.new_node_code(len(inputs) if isinstance(inputs, list) else 1), "widgets": []}
     proposed = starter["content"] if starter is not None else given
     refusal = _content_refusal(raw, proposed, entry)
     if not proposed and entry.get("contentKind") == CONTENT_KIND_NONE:
@@ -1086,7 +1093,8 @@ def _mint_node_create(
     entry, err = agents_roster._available_template(user_key, project_id, params.get("nodeType"))
     if entry is None:
         return agents_tool_rounds._refuse_params(err)
-    proposed, starter, whole, refusal = _node_create_content(user_key, project_id, entry, params.get("content"))
+    proposed, starter, whole, refusal = _node_create_content(
+        user_key, project_id, entry, params.get("content"), params.get("inputs"))
     if refusal:
         return agents_tool_rounds._refuse_params(refusal)
     settings, setting_errors = _node_create_settings(user_key, project_id, entry, params)
@@ -1135,7 +1143,7 @@ def _mint_node_create(
     )
     if refusal:
         return agents_tool_rounds._refuse_params(refusal)
-    unreadable = None if whole else map_edits.refusal(user_key, project_id, entry["id"], proposed)
+    unreadable = None if whole else map_edits.refusal(user_key, project_id, entry["id"], proposed, circles=len(inputs))
     if unreadable:
         return agents_tool_rounds._refuse_params(unreadable)
     loader = {"type": entry["id"], "metadata": {"widgets": widgets}}

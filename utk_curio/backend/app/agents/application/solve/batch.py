@@ -533,8 +533,12 @@ class SolveBatch:
             return None
         if not map_edits.is_map_edits(self.user_key, self.project_id, node.get("type")):
             return None
+        return map_edits.new_node_code(self._circles_into(node_id))
+
+    def _circles_into(self, node_id: str) -> int:
+        """How many circles feed *node_id* now (``map_edits.circles_into``)."""
         spec = self.current.get("spec") or self.spec or {}
-        return map_edits.new_node_code(node_id, (spec.get("dataflow") or {}).get("edges"))
+        return map_edits.circles_into(node_id, (spec.get("dataflow") or {}).get("edges"))
 
     def _record_held(self, node_id: str, wait: dict) -> dict:
         """A node the upstream rule held back (:meth:`_held_back_in`): its
@@ -864,6 +868,7 @@ class SolveBatch:
         # A Map Editor node's code is held to what the node reads, unrun too.
         unreadable = map_edits.refusal(
             self.user_key, self.project_id, node.get("type"), text_out, current=str(node.get("content") or ""),
+            circles=self._circles_into(node_id),
         )
         if unreadable:
             unreadable = kept_text.kept(unreadable, None, 300)

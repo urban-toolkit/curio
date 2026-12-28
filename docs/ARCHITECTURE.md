@@ -985,7 +985,9 @@ whose code is its only state: one call of `curio_edit_features`
   code it refuses, and a call whose run would fail (`_would_fail`): an edit
   that names no layer where the call is over several inputs, though a run takes
   it when one layer alone can be drawn, or one whose layer has no key column
-  named. Solve's verified loop fails a round on either before the sandbox
+  named. A call over one input of a node that several feed counts as over them
+  all, since the node writes it so again: the mints and Solve give the check how
+  many feed it. Solve's verified loop fails a round on either before the sandbox
   (`_map_edits_gate`, after `_repeat_check`, so a builder that sends it again is
   told and stopped as one whose run failed is), and on the lines of a run that name ids no feature has or
   areas the map cannot draw (`_skipped_edits_check`, `feature_edits.UNKNOWN_IDS_LINE`
@@ -996,7 +998,8 @@ whose code is its only state: one call of `curio_edit_features`
   Map Editor node only when its goal names them (`goal_names_edits`); otherwise
   a blank one gets the code the node writes for itself when dropped
   (`new_node_code`), persisted with the wave and never handed to the canvas as
-  a change. A node's context carries each Map Editor neighbour's call, capped
+  a change. A `node.create` that gives a Map Editor no content starts it with
+  that code too. A node's context carries each Map Editor neighbour's call, capped
   (`mapEditsCall`).
 - An agent's change to a node whose code is its state goes through the
   node's own writer (`utils/nodeCodeWriters.ts`): `applyNodeContent` hands a Map
@@ -4727,7 +4730,9 @@ today's or the older `return arg` (`starters._only_a_place_to_start`). The code
 then passes the checks code of the request's own passes, a widget it does not
 read is refused (`mint.widgets-not-declared`), and the result gives it to the
 model (`change.node-own-code`), with the data it waits for when its Data holds
-no dataset (`change.node-empty-data`). With no such code, as for Python
+no dataset (`change.node-empty-data`). A Map Editor starts so from the call with
+no edits it writes for itself, over the nodes in `inputs`
+(`map_edits.new_node_code`). With no such code, as for Python
 Computation, or an onnx model's template with no `source`, whose cell is a
 skeleton to fill in, the request gives the content: one that gives none, or an
 empty code fence, is told that the template comes with no code

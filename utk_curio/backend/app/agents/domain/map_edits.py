@@ -74,13 +74,14 @@ def holds_no_edits(code) -> bool:
     return not settings.get("edits") and not settings.get("newLayers")
 
 
-def refusal(user_key, project_id, node_type, code, *, current: str | None = None) -> str | None:
+def refusal(user_key, project_id, node_type, code, *, current: str | None = None, circles: int = 1) -> str | None:
     """Why *code*, written by an agent for a node of *node_type* in *user_key*'s
-    dataflow *project_id*, is refused: Map Editor cannot read it, in the node's
-    own words, or a run of it would fail (:func:`_would_fail`). None for a node
-    of another kind, for any other code the node reads, and for the code the
-    node holds already (*current*), which is the user's own: compared as an
-    agent's code is written into a node (``extract_node_content``)."""
+    dataflow *project_id*, which *circles* circles feed, is refused: Map Editor
+    cannot read it, in the node's own words, or a run of it would fail
+    (:func:`_would_fail`). None for a node of another kind, for any other code
+    the node reads, and for the code the node holds already (*current*), which
+    is the user's own: compared as an agent's code is written into a node
+    (``extract_node_content``)."""
     if not is_map_edits(user_key, project_id, node_type):
         return None
     if current is not None and content.extract_node_content(code) == content.extract_node_content(current):
@@ -88,23 +89,26 @@ def refusal(user_key, project_id, node_type, code, *, current: str | None = None
     reading = read(code)
     if reading.get("problem"):
         return agent_text.message("map-edits.unreadable", problem=reading["problem"])
-    return _would_fail(reading)
+    return _would_fail(reading, circles)
 
 
-def _would_fail(reading: dict) -> str | None:
+def _would_fail(reading: dict, circles: int) -> str | None:
     """Why a run of the call *reading* gives (:func:`read`) would fail: edits
     that name no layer where the call is over several inputs, which a run
     takes only when one layer alone can be drawn, and edits of a layer whose
-    key column nothing names. An edit of a layer the call makes needs neither,
-    and one switched off no layer. None when no edit is one of these."""
+    key column nothing names. A call over fewer inputs than the *circles* that
+    feed its node is one over them all, as the node writes it again
+    (``useEditFeaturesBehavior``). An edit of a layer the call makes needs
+    neither, and one switched off no layer. None when no edit is one of these."""
     settings = reading.get("settings") or {}
     made = {layer["name"] for layer in settings.get("newLayers") or ()}
+    several = max(reading["circles"], circles) > 1
     no_layer, no_key = [], []
     for number, edit in enumerate(settings.get("edits") or (), 1):
         layer = edit.get("layer") or settings.get("layer")
         if layer in made:
             continue
-        if layer is None and reading["circles"] > 1 and edit.get("enabled") is not False:
+        if layer is None and several and edit.get("enabled") is not False:
             no_layer.append(str(number))
         if not (settings.get("key") or (settings.get("keys") or {}).get(layer)):
             no_key.append(str(number))
@@ -191,13 +195,13 @@ def circles_into(node_id, edges) -> int:
     return max(highest, 1)
 
 
-def new_node_code(node_id, edges) -> str:
-    """The code of a Map Editor node *node_id* whose edits are left to the
-    user: the code the node writes for itself when it is dropped, its call
-    with no edits, over the circles that feed it."""
+def new_node_code(circles: int) -> str:
+    """The code of a Map Editor node whose edits are left to the user: the
+    code the node writes for itself when it is dropped, its call with no
+    edits, over the *circles* that feed it."""
     from utk_curio.sandbox.util.feature_edits_code import new_node_code as written
 
-    return written(circles_into(node_id, edges))
+    return written(circles)
 
 
 def context_call(code) -> str:
