@@ -22,8 +22,9 @@ turns on that Map Editor's Save output dataset.
 The dataflow's owner, the editors the owner invited and a hosted guest in a
 copy of their own ask it (``map_changes.may_write``). The call finds the place
 it names before its other parameters are judged. That no Map Editor feeds a map
-is said first for a tool that saves, whose changes go into one, and once the
-function gave some for any other.
+is said first for a tool that saves, whose changes go into one. For any other
+it is said once the function gave some, and beside what has to run before there
+are lines (``networks.no_editor_either``).
 
 The model reads the function's summary, then where the change is and how it is
 undone, then what the function says last. The card names the package.
@@ -118,8 +119,12 @@ def _on_lines(call: _Call, named: networks.Named) -> tuple:
         return {"by": by, "most": agents_map_changes.room_in(feed), "made": [
             {"label": one.kind, "edits": one.edits, "added": one.added, "removed": one.removed} for one in made]}
 
-    found = package_calls.find_lines(*call.about, call.contract, call.spec, named, asked,
-                                     package_calls.function_of(call.contract, asked), change, _refusals(call, named))
+    try:
+        found = package_calls.find_lines(*call.about, call.contract, call.spec, named, asked,
+                                         package_calls.function_of(call.contract, asked), change, _refusals(call, named))
+    except networks.Refused as refused:
+        # Its function may give edits, once it has the lines.
+        raise networks.no_editor_either(refused, named, True) from None
     said = _said(found.answer["answer"], found.keys)
     if "settings" in said:
         return _settings(call, named.node_id, named.name, said,

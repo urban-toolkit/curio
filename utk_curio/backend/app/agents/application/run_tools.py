@@ -32,7 +32,7 @@ from collections.abc import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import tools
-from utk_curio.backend.app.agents.domain import networks, tool_names
+from utk_curio.backend.app.agents.domain import network_fixes, networks, tool_names
 from utk_curio.backend.app.packages import service as packages_services
 
 log = logging.getLogger(__name__)
@@ -133,3 +133,12 @@ def mutating(loop_ctx: Mapping) -> frozenset[str]:
     """The ids of the run's map whose call changes the dataflow or proposes an
     install, a package's change among them."""
     return frozenset(tool_id for tool_id, contract in of_run(loop_ctx).items() if contract.effect == "mutate")
+
+
+def changes_lines(loop_ctx: Mapping) -> bool:
+    """Whether the run is granted a tool that changes the lines a map draws:
+    ``network.fix``, or a package's change on lines, which may also select."""
+    held = of_run(loop_ctx)
+    return any(tool_id == network_fixes.TOOL or (
+        isinstance(contract := held.get(tool_id), tools.PackageTool) and contract.lands and contract.tool.takes == "lines")
+        for tool_id in loop_ctx.get("granted") or ())

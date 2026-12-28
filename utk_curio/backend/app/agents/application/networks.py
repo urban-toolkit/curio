@@ -503,8 +503,8 @@ class Named:
 
     @property
     def edited(self) -> bool:
-        """Whether a Map Editor may bring the lines, into which alone
-        ``network.fix`` writes."""
+        """Whether a Map Editor may bring the lines, into which alone a tool
+        writes a change of them."""
         return any(feed.reading is not None for feed in self.feeds)
 
     def above(self, feed: Feed) -> list:
@@ -539,6 +539,15 @@ def which_editor(name: str, editors, name_of: Callable[[str], str]) -> Refused:
     Map Editors feed: *editors*, their ids."""
     return Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(
         f"{name_of(one)} ({one})" for one in dict.fromkeys(editors))), params=True)
+
+
+def no_editor_either(refused: Refused, named: Named, changes: bool) -> Refused:
+    """*refused*, and that no Map Editor feeds the lines *named* names, when
+    those have to run first, none does and the run *changes* lines: once they
+    ran, its change of them would be refused for that."""
+    if not changes or not refused.unrun or named.edited:
+        return refused
+    return Refused(f"{refused.text}\n{agent_text.message('network.no-editor-either', node=named.name)}")
 
 
 def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict], params: dict) -> Named:
@@ -747,10 +756,7 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
     try:
         found = find(user_key, project_id, loop_ctx, spec, named, {"check": asked})
     except Refused as refused:
-        # Once that ran, an agent that mends would be refused for this.
-        if not refused.unrun or named.edited or network_fixes.TOOL not in (loop_ctx.get("granted") or ()):
-            raise
-        raise Refused(f"{refused.text}\n{agent_text.message('network.no-editor-either', node=named.name)}") from None
+        raise no_editor_either(refused, named, network_fixes.TOOL in (loop_ctx.get("granted") or ())) from None
 
     drawn, answer = named.drawn, redaction.redact_tree(found.answer, found.keys)
     if asked.get("from") is None:

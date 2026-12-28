@@ -522,6 +522,24 @@ def test_rows_are_selected_only_in_a_view_that_draws_them(app, charted):
     assert _landed(app, charted, SET, {"nodeId": "plain", "widget": "s1", "layer": "Sidewalks"})["count"] == 1
 
 
+def test_a_view_with_no_key_field_says_too_that_it_never_drew_the_rows(app, client, charted, monkeypatch):
+    """A key field alone would not do: the layer the call names draws an input
+    no node feeds. A layer that draws what the function was handed has the
+    first reason alone, and so has any once the node gave something else
+    meanwhile, which the call made again would read."""
+    layers = [{"dataRef": table, "title": title} for table, title in ((CHIP, "Sidewalks"), ("input_1", "Parks"))]
+    _join(charted, content={"plain": json.dumps({"map": {"layerRefs": layers}})})
+    picks, first = {"nodeId": "plain", "widget": "s1"}, _words("view-select.no-select-fields", view="Plain map")
+    then = _words("view-select.draws-other-rows", view="Plain map", node="Plain map")
+
+    _refused(app, charted, SET, {**picks, "layer": "Parks"}, _words("view-select.refused-again", first=first, then=then))
+    for layer in ({}, {"layer": "Sidewalks"}):
+        _refused(app, charted, SET, {**picks, **layer}, first)
+
+    _once_it_answered(monkeypatch, lambda: _played(client, charted))
+    assert _calls(app, charted, SET, {**picks, "layer": "Parks"}) == ("refused", first, [])
+
+
 # ── nothing lands ────────────────────────────────────────────────────────────
 
 def test_a_change_of_nothing_answers_and_leaves_the_dataflow_as_it_was(app, client, changing):
@@ -685,6 +703,28 @@ def test_a_change_with_no_lines_on_the_server_says_what_to_run(app, changing):
     _refused(app, changing, DROP, STUBS, _words("network.no-input", node=NAME, above="Sidewalks"))
     _refused(app, changing, SET, {"nodeId": "walks", "widget": "most"},
              _words("package-tool.no-output", node="Sidewalks", tool=SET))
+
+
+def test_lines_that_never_ran_and_that_no_map_editor_feeds_say_both_to_an_agent_that_changes_lines(app, changing):
+    """As a check of a network says both to an agent that mends. Told only to
+    have the sidewalks run, it would promise a change that is refused then.
+    Below a Map Editor they need the run alone, and an agent that changes no
+    lines is told of the run alone."""
+    read = line_tools.SHORT_LINES
+    run = _words("network.no-input", node="Plain map", above="Sidewalks")
+    both = f"{run}\n{_words('network.no-editor-either', node='Plain map')}"
+
+    def told(tool, *others, node="plain") -> tuple:
+        turn = {**_asking(changing), "granted": [tool, *others]}
+        return _calls(app, changing, tool, {"nodeId": node, "under": 5}, turn=turn)
+
+    assert "Map Editor" in both and "network.fix" not in both, both
+    for change in ("network.fix", DROP, PICK):
+        assert told(read, change) == ("error", both, []), change
+    assert told(PICK) == ("refused", both, [])
+    assert told(read, line_tools.COUNT, SET) == ("error", run, [])
+    for tool, status in ((read, "error"), (PICK, "refused")):
+        assert told(tool, DROP, node="map") == (status, _words("network.no-input", node=NAME, above="Sidewalks"), [])
 
 
 # ── who asks ─────────────────────────────────────────────────────────────────

@@ -909,18 +909,31 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
     (``package_calls.Gave``), selected in the view of it *params* name, as
     :func:`select_lines` selects lines. Refused when the view draws other
     rows than those the tool was handed: once the node gave something else,
-    and in a layer that never drew them."""
+    and in a layer that never drew them, which the refusal of a view that
+    names no key field says too (:func:`_and_then`)."""
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.common import redaction
 
     workflow = parse_workflow_dict(spec)
-    view, source = _stored(user_key, project_id, spec, workflow, node["id"],
-                           _view(user_key, workflow, node, name, params), gave.who)
     changed = package_calls.changed_since(user_key, project_id, node["id"], gave)
-    if node_outputs.files_of(source.found) != node_outputs.files_of(gave.results):
-        why = changed(spec)
-        raise _Refused(why or agent_text.message("view-select.draws-other-rows", view=view.name, node=name), params=why is None)
+
+    def drawing(view: _View) -> tuple:
+        """``(view, source, why)``: *view* with its rows, and *why* they are
+        others by now. Refused when it never drew those the tool was handed."""
+        view, source = _stored(user_key, project_id, spec, workflow, node["id"], view, gave.who)
+        same = node_outputs.files_of(source.found) == node_outputs.files_of(gave.results)
+        why = None if same else changed(spec)
+        if not same and why is None:
+            raise _Refused(agent_text.message("view-select.draws-other-rows", view=view.name, node=name), params=True)
+        return view, source, why
+
+    try:
+        view, source, why = drawing(_view(user_key, workflow, node, name, params))
+    except _Refused as refused:
+        raise _and_then(refused, drawing) from None
+    if why is not None:
+        raise _Refused(why)
     try:
         values, shown, _tie, _layer = _matched(_Way("places", rows), view, source)
     except output_reads.MatchRefused as refused:

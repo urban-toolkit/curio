@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import askers, networks, node_outputs, tools
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application.proposals import package_changes as agents_package_changes
 from utk_curio.backend.app.agents.domain import agent_text, labels, package_tools
@@ -204,7 +205,10 @@ def _on_lines(call: _Call, function: dict, spec) -> _Answer:
 
     asked = call.asked
     named = networks.named_by(call.user_key, call.project_id, call.loop_ctx, spec, asked)
-    found = find_lines(call.user_key, call.project_id, call.loop_ctx, call.contract, spec, named, asked, function)
+    try:
+        found = find_lines(call.user_key, call.project_id, call.loop_ctx, call.contract, spec, named, asked, function)
+    except networks.Refused as refused:
+        raise networks.no_editor_either(refused, named, agents_run_tools.changes_lines(call.loop_ctx)) from None
     told = redaction.redact_tree(found.answer, found.keys)
     read, drawn = told["read"], named.drawn
     shown = drawn.table_of(read["layer"], read.get("workspace"))

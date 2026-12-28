@@ -391,6 +391,35 @@ def test_an_agent_that_names_a_packages_tool_holds_it_in_every_dataflow_from_the
                 assert contracts[tool_id].package.store_key == _user_dir_key(account)
 
 
+@pytest.mark.parametrize("named, there", [
+    (["node.read", line_tools.DROP_SHORT], True), (["node.settings.write"], True), (["dataset.install"], True),
+    (["node.read", line_tools.COUNT], False),
+], ids=["a-packages-change", "a-change-of-curios", "an-install", "reads"])
+def test_an_agent_that_only_wrote_of_a_change_is_named_when_its_own_chat_makes_one(
+    client, account, shipped, scripted, named, there,
+):
+    """The Node Builder hands the helper a task and gets words back, which say
+    that nothing changed. They send the user to the helper's own chat when it
+    holds a tool there that changes the dataflow, one of a package its manifest
+    names as one of Curio's, or that proposes an install."""
+    _user_agent(account, HELPER, tools=named)
+    pid = _project(client, scripted)
+    client.post(f"/api/agents/projects/{pid}/install", json={"coord": HELPER}, headers=scripted)
+    att = _attach(client, scripted, pid, NB)
+    testing_provider.route_by_intent({"tidy the lines": "Take the three stubs out."})
+    testing_provider.push_replies(_tail({"delegateRequest": {
+        "capability": "conversation.respond", "inputs": {"intent": "tidy the lines"}}}, prose=""),
+        "It proposes to take them out.", attachment=att)
+
+    answer = _run(client, scripted, pid, att)
+
+    assert answer["reply"] == "It proposes to take them out."
+    ask_there = agent_text.message("delegate.ask-there", agent="My Helper")
+    alone = agent_text.message("delegate.in-words-alone", there=f" {ask_there}" if there else "")
+    said = _run_calls()[-1][-1]["content"]
+    assert said.endswith(f"\nTake the three stubs out.\n{alone}"), said
+
+
 def test_a_named_tool_is_the_one_of_the_package_the_list_names(client, account, shipped, scripted):
     """At the major the list of the packages that ship names, beside a later
     one of the folder and a package the list does not name, and with another
