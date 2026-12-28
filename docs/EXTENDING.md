@@ -1014,7 +1014,7 @@ A layer has at most 10,000 lines with 185,000 corners.
 - `summary`: the sentence the agent writes to the user, at most 2,000 characters. Curio adds which results were read.
 - `facts`: what the answer says beside it, each by a name of its own: none of `nodeId`, `view`, `editor`, `layer`, `key`, `selects`, `source`, `note` and `next`, which Curio answers.
 - `rows`: all it found, each `{"kind", "places", "tell"}`: its kind, the rows of `lines.table` it is of, and a dict of what the answer says of it, or a function that gives that dict. Curio numbers them and answers 100 at a time, and `view.select` selects their lines on the map, however many.
-- `card`: what the chat shows: a `title`, at most 120 characters, and up to 8 `rows`, each a `name`, a `text` and a `value`.
+- `card`: what the chat shows: a `title`, at most 120 characters, and up to 8 `rows`, each a `name` of at most 60 characters, a `text` of at most 200 and a `value`, a number or a text of at most 40.
 - `later`: what a later turn of the chat reads in the answer's place, at most 500 characters.
 
 The facts and the rows of one answer take at most 28,000 characters.
@@ -1027,11 +1027,11 @@ The facts and the rows of one answer take at most 28,000 characters.
   {"title": f"Took out {line}", "label": "short", "edits": [{"op": "remove", "ids": [line]}]}
   ```
 
-  `title` is the row, and `label`, at most 60 characters, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A shape is in the coordinate system of `lines.table`. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and asks a person to undo the later one first.
+  `title`, at most 2,000 characters, is the row, and `label`, at most 60, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A shape is in the coordinate system of `lines.table`. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and asks a person to undo the later one first.
 - `settings`: settings of the node the call names, as `node.settings.write` takes them: `{"widgets": {"threshold": 4}}`.
 - `select`: rows of the table the function got, to select in the view the call names.
 
-Beside it, `summary`, at most 8,000 characters; `title`, the card's, at most 120 characters, with `{node}` where the node's name goes, which `changes` need; and `next`, what the agent does then, at most 2,000. Beside `changes` also `left`, up to 100 places left as they are, each `{"lines": [ids], "why": "..."}`, `later`, and `soFar`, a sentence of at most 1,000 characters that comes last.
+Beside it, `summary`, at most 8,000 characters; `title`, the card's, at most 120 characters, with `{node}` where the node's name goes, which `changes` need; and `next`, what the agent does then, at most 2,000. Beside `changes` also `later`, which a later turn reads in place of the titles, `soFar`, a sentence of at most 1,000 characters that comes last, and `left`, up to 100 places left as they are, each `{"lines": [ids], "why": "..."}` with at most 100 lines and a reason of at most 120 characters. The places left take at most 16,000 characters in all, and the titles 20,000 when there is no `later`.
 
 Curio makes a change whole or not at all. One of something else than a line of that layer, a setting that node takes or a row that view draws is refused, and the agent reads which it was.
 

@@ -313,6 +313,26 @@ def test_where_top_and_values_select_key_values_of_the_last_results(client, flow
     assert _held(flow)["*"]["values"] == [3, 4]
 
 
+def test_a_selections_values_are_named_as_a_read_names_them(client, flow, script):
+    """Without the asker's saved keys, in the answer, the card and the
+    selection."""
+    import pandas as pd
+
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    name, host, value = "heights-key", "heights.example", "not-a-real-key-heights-0042"
+    default_store().put(storage_key_for(flow.alice), name, host, value, "query:key")
+    flow.sandbox["frames"][_alices_result(client, flow)] = pd.DataFrame(
+        {"building_id": [f"https://{host}/b{n}?key={value}" for n in range(3)], "height_m": [250.0, 250.0, 90.0]})
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 1}}))
+
+    first, tied = (f"https://{host}/b{n}?key=«redacted:{name}»" for n in range(2))
+    assert _held(flow)["*"]["values"] == [first]
+    assert first in card["lines"][0] and tied in card["lines"][1]
+    assert value not in _said(script) + json.dumps([card, _held(flow)])
+
+
 def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(client, flow, script):
     """alice's 21 tall buildings are all 250 m high, so the 3 tallest are 3
     of them, taken by their order in the data alone: the card, and what the

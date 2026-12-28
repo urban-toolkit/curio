@@ -34,6 +34,7 @@ from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
+from utk_curio.backend.app.agents.application.errors import Refused
 from utk_curio.backend.app.agents.domain import agent_text, contracts, labels, map_edits, networks
 from utk_curio.backend.app.collaboration import dataflow_docs
 
@@ -44,18 +45,6 @@ PARAMS = ("nodeId", "layer", "key", "tolerance", "kind", "from")
 LEAST_TOLERANCE, MOST_TOLERANCE = 0.5, 10
 #: The sandbox's refusals of an input whose stored output is not there.
 _NO_OUTPUT = ("no-input", "not-found")
-
-
-class Refused(Exception):
-    """Nothing is read, or written: *text* says why, a refusal of the call's
-    parameters when *params*, and *card* is what the chat shows of it, None
-    for nothing."""
-
-    def __init__(self, text: str, *, params: bool = False, card: Optional[dict] = None):
-        super().__init__(text)
-        self.text = text
-        self.params = params
-        self.card = card
 
 
 # ── what a document draws ────────────────────────────────────────────────────

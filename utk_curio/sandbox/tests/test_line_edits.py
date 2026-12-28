@@ -362,13 +362,23 @@ def test_a_change_answers_what_it_changes_and_what_is_said_of_it(folder, given, 
     (_changes(ONE, left=[{"lines": [], "why": "w"}]), "place 1 it left names 0 lines"),
     (_changes(ONE, left=[{"lines": ["s1"], "why": "w" * 121}]), "why place 1 it left takes 121 characters, more than 120"),
     (_changes(ONE, left=[{"lines": ["s1"], "why": "w"}] * 101), "the places it left are no list of at most 100"),
+    (_changes(ONE, left=[{"lines": ["x" * 200], "why": "w"}] * 100), "the places it left take 22,900 characters, more than 16,000"),
+    (_changes(*[{**ONE, "title": "t" * 1_001}] * 20),
+     "the titles of its changes take 20,020 characters, more than the 20,000 they may with no later"),
     ({"refused": "w" * 8_001}, "why it refused takes 8,001 characters, more than 8,000"),
 ], ids=["nothing", "two-kinds", "facts", "a-later-line-of-rows", "no-summary", "no-title", "settings-in-a-list", "no-row",
         "a-word-for-rows", "a-text", "too-many", "a-number-twice", "another-field", "a-blank-title", "a-long-label",
-        "no-edits", "no-id", "no-line-left", "a-long-reason", "too-many-places-left", "a-long-refusal"])
+        "no-edits", "no-id", "no-line-left", "a-long-reason", "too-many-places-left",
+        "places-left-that-take-too-much", "titles-that-take-too-much", "a-long-refusal"])
 def test_what_is_no_change_is_refused_and_told(folder, given, why):  # noqa: F811
     assert _given(folder, given)["refused"] == {
         "status": 422, "code": "tool-answer", "message": why, "meta": {"why": why}}
+
+
+def test_titles_that_a_later_line_stands_for_may_take_more(folder):  # noqa: F811
+    long = [{**ONE, "title": "t" * 2_000}] * 11
+
+    assert len(_given(folder, _changes(*long, later="Eleven."))["answer"]["changes"]) == 11
 
 
 @pytest.mark.parametrize("edit, why", [

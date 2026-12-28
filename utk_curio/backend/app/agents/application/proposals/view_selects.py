@@ -49,6 +49,7 @@ import json
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import networks
@@ -59,6 +60,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.application.errors import Refused as _Refused
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import view_tiles
 from utk_curio.backend.app.agents.domain import agent_text, labels
@@ -91,10 +93,6 @@ MUTATION = "node-selection-applied"
 #: The sandbox's refusals of a match that name the call or the view's key
 #: field: any other says that the data could not be read.
 _OF_THE_CALL = ("no-column", "two-columns", "not-comparable", "key-not-comparable", "too-many", "key-too-long")
-
-
-#: Nothing changes: its text says why, a refusal of the call's parameters or not.
-_Refused = networks.Refused
 
 
 @dataclass(frozen=True)
@@ -703,6 +701,7 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
 def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.common import redaction
 
     params = req.get("params") or {}
     way = _way(params, loop_ctx)
@@ -731,6 +730,8 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
     who = node_outputs.who_asks(loop_ctx, project_id)
     view, source, values, shown, tie = _read(user_key, project_id, spec, workflow, node_id, view, way, who)
+    keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
+    values, tie = redaction.redact_tree(values, keys), redaction.redact_tree(tie, keys)
     lines = [_picked(way, view, values, source)]
     tied = _tied(way, view, values, tie) if tie else None
     if tied:
@@ -870,6 +871,7 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
     rows than those the tool was handed."""
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
     from utk_curio.backend.app.projects import output_reads
+    from utk_curio.common import redaction
 
     def files(found) -> list:
         return [read.file_name for read in found.held.reads] if found is not None and found.held is not None else []
@@ -883,6 +885,7 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
         values, shown, _tie, _layer = _matched(_Way("places", rows), view, source)
     except output_reads.MatchRefused as refused:
         raise _Refused(_refusal_of(refused, view, _source_words(source))) from None
+    values = redaction.redact_tree(values, gave.keys)
     return _mint_picked(user_key, project_id, loop_ctx, spec, node["id"], view, source, values, len({*rows}), says,
                         gave.who, shown, of)
 

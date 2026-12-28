@@ -100,7 +100,7 @@ def _made(call: _Call, place: dict) -> tuple:
                                      package_calls.function_of(call.contract, asked, change={}))
     said = _said(gave.answer, gave.keys)
     if "settings" in said:
-        return _settings(call, node["id"], gave.name, gave.answer["settings"], said)
+        return _settings(call, node["id"], gave.name, said)
     return _selected(call, said, lambda rows, says: agents_view_selects.select_rows(
         *call.about, call.spec, node, gave.name, asked, gave, rows, says, card_of(call.contract, said, gave.name)))
 
@@ -117,13 +117,13 @@ def _on_lines(call: _Call, named: networks.Named) -> tuple:
 
     found = package_calls.find_lines(*call.about, call.contract, call.spec, named, asked,
                                      package_calls.function_of(call.contract, asked), change)
-    answer, said = found.answer["answer"], _said(found.answer["answer"], found.keys)
+    said = _said(found.answer["answer"], found.keys)
     if "settings" in said:
-        return _settings(call, named.node_id, named.name, answer["settings"], said)
+        return _settings(call, named.node_id, named.name, said)
     if "select" in said:
         return _selected(call, said, lambda rows, says: agents_view_selects.select_lines(
             *call.about, call.spec, named, found, asked, rows, says, card_of(call.contract, said, named.name)))
-    return _edited(call, named, found, asked, by, answer["changes"], said)
+    return _edited(call, named, found, asked, by, found.answer["answer"]["changes"], said)
 
 
 def _said(answer: dict, keys: list) -> dict:
@@ -174,9 +174,10 @@ def _saved(call: _Call, named: networks.Named) -> tuple:
     return agents_map_changes.save(*call.about, call.spec, named, card_of(call.contract, {}, named.name))
 
 
-def _settings(call: _Call, node_id: str, name: str, settings: dict, said: dict) -> tuple:
-    """The *settings* a function gave of the node *node_id*, which the call
-    names *name*, set as ``node.settings.write`` sets them."""
+def _settings(call: _Call, node_id: str, name: str, said: dict) -> tuple:
+    """The settings a function gave (*said*) of the node *node_id*, which the
+    call names *name*, set as ``node.settings.write`` sets them."""
+    settings = said["settings"]
     others = [key for key in settings if key not in agents_mint._SETTING_PARAMS]
     if others:
         raise networks.Refused(_outside(call, agent_text.message(

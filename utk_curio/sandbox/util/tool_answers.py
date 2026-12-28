@@ -83,6 +83,12 @@ MOST_SO_FAR = 1_000
 MOST_LEFT = 100
 MOST_LEFT_LINES = 100
 MOST_LEFT_WHY = 120
+#: The most characters all of those places take, as JSON, in an answer that
+#: holds the summary, what the agent does next and the last sentence too; and
+#: the titles of all the changes, which every later turn reads when no
+#: ``later`` stands for them.
+MOST_LEFT_CHARS = 16_000
+MOST_TITLES_CHARS = 20_000
 
 #: What a read returns, and what a row of it holds.
 _READ = ("summary", "facts", "rows", "later", "card")
@@ -344,7 +350,12 @@ def _changed(answer, call) -> dict:
         return {**found, way: answer[way]}
     if call.get("takes") != "lines":
         raise BadAnswer("it gives changes, which only a tool on lines makes")
-    return {**found, way: _changes(answer[way]), "left": _left(answer.get("left") or [])}
+    changes = _changes(answer[way])
+    chars = sum(len(one["title"]) for one in changes)
+    if chars > MOST_TITLES_CHARS and "later" not in found:
+        raise BadAnswer(f"the titles of its changes take {chars:,} characters, more than the {MOST_TITLES_CHARS:,} "
+                        "they may with no later")
+    return {**found, way: changes, "left": _left(answer.get("left") or [])}
 
 
 def _changes(raw) -> list:
@@ -410,6 +421,9 @@ def _left(raw) -> list:
         if not 0 < len(lines) <= MOST_LEFT_LINES:
             raise BadAnswer(f"{where} names {len(lines)} lines")
         left.append({"lines": lines, "why": _text(one.get("why"), MOST_LEFT_WHY, f"why {where}")})
+    chars = len(json.dumps(left, ensure_ascii=False))
+    if chars > MOST_LEFT_CHARS:
+        raise BadAnswer(f"the places it left take {chars:,} characters, more than {MOST_LEFT_CHARS:,}")
     return left
 
 

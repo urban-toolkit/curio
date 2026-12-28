@@ -209,12 +209,23 @@ def _outside(tool, why) -> str:
     return _words("package-tool.outside", tool=tool, package="Line Tools", why=why)
 
 
-def _summed(client, flow) -> None:  # noqa: F811
-    """A node with a widget joins alice's dataflow and hands the seven
+def _summed(client, flow, widget=MOST, **columns) -> None:  # noqa: F811
+    """A node with a *widget* joins alice's dataflow and hands the seven
     sidewalks on."""
-    _join(flow, {"id": "sum", "type": CODE, "content": _content("sum"), "title": "Sum", "metadata": {"widgets": [MOST]}},
+    _join(flow, {"id": "sum", "type": CODE, "content": _content("sum"), "title": "Sum", "metadata": {"widgets": [widget]}},
           edges=[("walks", "sum")])
-    _played(client, flow, _walks(STUBBED), node="sum")
+    _played(client, flow, _walks(STUBBED, **columns), node="sum")
+
+
+def _keyed(flow) -> tuple:  # noqa: F811
+    """``(ids, shown, value)``: the seven sidewalks' ids, whose fifth holds a
+    key alice saved, that id as people read it, and the key."""
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    name, host, value = ALICE_KEY
+    default_store().put(storage_key_for(flow.alice), name, host, value, "query:key")
+    return (["s0", "s1", "s2", "s3", f"https://{host}/s4?key={value}", "s5", "s6"],
+            f"https://{host}/s4?key=«redacted:{name}»", value)
 
 
 # ── edits of a map's lines ───────────────────────────────────────────────────
@@ -650,7 +661,7 @@ def test_the_owner_and_her_editors_have_a_tool_change_the_dataflow(app, client, 
     assert call["user_key"] == _user_dir_key(changing.bob)
 
 
-def test_a_hosted_guest_has_a_tool_change_their_own_copy_alone(client, tmp_curio, answered, script, monkeypatch):  # noqa: F811
+def test_a_hosted_guest_has_a_tool_change_their_own_copy_alone(client, db, tmp_curio, answered, script, monkeypatch):  # noqa: F811
     """The change lands in the guest's copy of an example, and the guest alone
     undoes it. What another guest opens stays as Curio ships it. A guest's
     runs keep nothing, so a save is refused with the way to a file."""
@@ -685,7 +696,7 @@ def test_a_hosted_guest_has_a_tool_change_their_own_copy_alone(client, tmp_curio
             "network-fix.file", node=_words("network-fix.file-to-connect", editor=NAME)))
     assert _undo(client, example, card, who="other").status_code == 404
     assert _undo(client, example, card, who="guest").get_json()["status"] == "undone"
-    assert _opened(client, example, "guest", "edits")["content"].count("'op'") == 0
+    assert "Network Fixer" not in _opened(client, example, "guest", "edits")["content"]
 
 
 def test_a_change_an_agent_names_runs_from_the_shipped_package_in_any_dataflow(app, client, changing, tmp_path, monkeypatch):
@@ -867,18 +878,45 @@ def test_a_save_that_is_false_is_no_save(app, client, changing):
 def test_a_saved_key_in_the_data_comes_back_redacted_and_is_not_written(app, client, changing):
     """A line whose id holds one is left as it is, and the user is told where
     the key stands."""
-    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
-
-    name, host, value = ALICE_KEY
-    default_store().put(storage_key_for(changing.alice), name, host, value, "query:key")
-    keyed = f"https://{host}/s4?key={value}"
-    _played(client, changing, _walks(STUBBED, segment_id=["s0", "s1", "s2", "s3", keyed, "s5", "s6"]))
+    ids, shown, value = _keyed(changing)
+    _played(client, changing, _walks(STUBBED, segment_id=ids))
     record: list = []
 
-    status, text, parts = _calls(app, changing, DROP, {**STUBS, "keep": [keyed]}, record=record)
+    status, text, parts = _calls(app, changing, DROP, {**STUBS, "keep": [ids[4]]}, record=record)
 
     assert status == "applied", text
-    assert json.loads(text)["left"] == [{"lines": [f"https://{host}/s4?key=«redacted:{name}»"], "why": "kept, as asked"}]
+    assert json.loads(text)["left"] == [{"lines": [shown], "why": "kept, as asked"}]
     assert value not in json.dumps([text, parts, record, _dataflow(changing)])
     _refused(app, changing, DROP, STUBS, _words("network-fix.holds-a-key", editor=NAME), record=record)
     assert value not in json.dumps(record)
+
+
+def test_a_setting_a_tool_takes_from_the_data_is_set_without_a_saved_key_and_undone(app, client, changing):
+    ids, shown, value = _keyed(changing)
+    _summed(client, changing, {"name": "longest", "type": "text", "label": "Longest", "default": "none"}, segment_id=ids)
+    _as(changing, """
+        def set_to_count(value, widget):
+            return {"summary": "Named.", "settings": {"widgets": {widget: value["segment_id"].iloc[4]}}}
+    """)
+
+    status, text, parts = _calls(app, changing, SET, {"nodeId": "sum", "widget": "longest"})
+
+    assert status == "applied", text
+    [card] = parts
+    assert card["settingLines"] == [f"Longest: {shown}"]
+    assert value not in json.dumps([text, parts, _dataflow(changing)])
+    assert _undo(client, changing, card).get_json()["status"] == "undone"
+    [widget] = _node(changing, "sum")["metadata"]["widgets"]
+    assert widget.get("value", widget["default"]) == "none"
+
+
+def test_the_rows_a_tool_picks_are_selected_by_values_without_a_saved_key(app, client, charted):
+    ids, shown, value = _keyed(charted)
+    _played(client, charted, _walks(STUBBED, segment_id=ids))
+    _as(charted, _gives("set_to_count", {"summary": "Picked.", "select": [4, 5]}))
+
+    status, text, parts = _calls(app, charted, SET, {"nodeId": "chart", "widget": "any"})
+
+    assert status == "applied", text
+    assert _held(charted)["*"]["values"] == [shown, "s5"] and shown in text
+    assert value not in json.dumps([text, parts, _dataflow(charted)])
