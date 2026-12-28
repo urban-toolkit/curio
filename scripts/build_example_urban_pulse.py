@@ -187,13 +187,14 @@ def lit(*params: str, on, off) -> dict:
 
 
 def pane(kind: str, first: bool = False) -> dict:
-    """The pulses by their rank over one kind of time and over all. A rank over one is at most the root of 3, and over all four, that of 12."""
+    """The pulses by their rank over one kind of time and over all. A rank over one is at most the root of 3, and over all four, that of 12,
+    so each axis leaves room for a picked point, which is larger, at its end: one past the pane's edge would move the panes beside it."""
     return {
         "name": f"by_{kind}", "width": 190, "height": 190,
         "mark": {"type": "point", "filled": True, "cursor": "pointer"},
         "encoding": {
-            "x": {"field": f"rank_{kind}", "type": "quantitative", "title": f"Rank by {kind}", "scale": {"domain": [0, 1.75]}, "axis": {"grid": False, "tickCount": 4}},
-            "y": {"field": "rank", "type": "quantitative", "title": "Rank over all" if first else None, "scale": {"domain": [0, 3.5]}, "axis": {"grid": False, "tickCount": 4, "labels": first}},
+            "x": {"field": f"rank_{kind}", "type": "quantitative", "title": f"Rank by {kind}", "scale": {"domain": [0, 1.85]}, "axis": {"grid": False, "tickCount": 4}},
+            "y": {"field": "rank", "type": "quantitative", "title": "Rank over all" if first else None, "scale": {"domain": [0, 3.7]}, "axis": {"grid": False, "tickCount": 4, "labels": first}},
             "color": AREA,
             "opacity": lit("brush", "pick", on=1, off=0.45),
             "size": lit("pick", on=140, off=45),
