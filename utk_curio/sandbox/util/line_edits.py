@@ -188,6 +188,8 @@ def worked_out(layers, ask) -> dict:
     call means by ``layer`` and ``key``, as the node's code takes them
     (:meth:`LineEdits.completed`). ``changes`` holds those of each change, in
     their order, and each edit is of the lines as those before it leave them.
+    ``names`` holds the ids of the lines each change says besides that its
+    Undo goes by, which are there once its edits are made.
 
     ``editor`` is what the node calls the layer, and ``columnsLeft`` names the
     columns a part of a line loses. An edit of anything but a line of the
@@ -200,6 +202,7 @@ def worked_out(layers, ask) -> dict:
     lines, changes = layer_of_lines(layers, ask.get("layer"), ask.get("key")), ask.get("changes")
     if not isinstance(changes, list) or not all(isinstance(its, list) for its in changes):
         raise _refused(400, "bad-read", "changes gives the edits of each change, a list each")
+    names = ask.get("names") or [[]] * len(changes)
     into = LineEdits(layers, lines)
     each = list(zip(lines.ids, lines.shapes))
     # The lines an edit can name, by their ids: their places, and as the edits so far leave them.
@@ -215,19 +218,23 @@ def worked_out(layers, ask) -> dict:
             raise _outside("no-line", line_id)
         return key
 
-    for edit in (edit for its in changes for edit in its):
-        if edit["op"] == "remove":
-            for line_id in edit["ids"]:
-                del there[named(line_id, there)]
-        elif edit["op"] == "geometry":
-            [line_id] = edit["ids"]
-            there[named(line_id, there)] = line_id, _line_of(edit["geometry"], line_id)
-        else:
-            key = _id_key(edit["id"])
-            if key in taken:
-                raise _outside("taken", edit["id"])
-            taken.add(key)
-            there[key] = edit["id"], _line_of(edit["geometry"], edit["id"])
+    for its, named_beside in zip(changes, names, strict=True):
+        for edit in its:
+            if edit["op"] == "remove":
+                for line_id in edit["ids"]:
+                    del there[named(line_id, there)]
+            elif edit["op"] == "geometry":
+                [line_id] = edit["ids"]
+                there[named(line_id, there)] = line_id, _line_of(edit["geometry"], line_id)
+            else:
+                key = _id_key(edit["id"])
+                if key in taken:
+                    raise _outside("taken", edit["id"])
+                taken.add(key)
+                there[key] = edit["id"], _line_of(edit["geometry"], edit["id"])
+        for line_id in named_beside:
+            if _id_key(line_id) not in there and into.rows[_id_key(line_id)] < 2:
+                raise _outside("no-line", line_id)
     edits, left = into.completed(
         [edit for its in changes for edit in its], lambda line_id: places[named(line_id, places)])
     into.check(edits, [*there.values(), *(one for one in each if into.rows[_id_key(one[0])] > 1)])

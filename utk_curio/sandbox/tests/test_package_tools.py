@@ -379,7 +379,8 @@ def test_what_is_no_answer_is_refused_and_told(folder, returned, why):
     ("[{'kind': 'odd', 'tell': {'n': 3}}]", "what row 1 tells holds n, which Curio gives a row itself"),
     ("[{'kind': 'odd', 'places': [4]}]", "the places of row 1 are no rows of the table it was handed"),
     ("[{'kind': 'odd', 'places': [-1]}]", "the places of row 1 are no rows of the table it was handed"),
-    ("[{'kind': 'odd', 'tell': {'x': 'y' * 30_000}}]", "its rows take more than 28,000 characters"),
+    ("[{'kind': 'odd', 'tell': {'x': 'y' * 30_000}}]",
+     "its facts and its rows take 30,036 characters, more than the 28,000 of an answer"),
 ])
 def test_rows_that_are_none_are_refused_and_told(folder, rows, why):
     refused = _refusal(folder, _stored(_table()), "returns", takes="lines", rows=ROWS,
@@ -398,7 +399,7 @@ def test_facts_and_rows_take_no_more_together_than_an_answer_holds(folder):
     answer = asked(3_000)["answer"]
     assert ([row["n"] for row in answer["rows"]], answer["next"]) == ([1, 2], 3)
     assert asked(9_000)["refused"]["meta"] == {
-        "why": "its facts and its rows take 29,045 characters, more than the 28,000 of an answer"}
+        "why": "its facts and its rows take 29,043 characters, more than the 28,000 of an answer"}
 
 
 # ── a function that fails ────────────────────────────────────────────────────

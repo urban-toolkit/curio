@@ -20,9 +20,9 @@ A tool that changes returns a dict too, with one of these:
   redraws a line, ``{"op": "geometry", "ids": [id], "geometry"}``, adds one,
   ``{"op": "add", "id", "geometry"}``, with ``from`` when it is a part of
   another, whose values it keeps, or removes some, ``{"op": "remove", "ids"}``.
-  ``on`` has the lines it ends another on, ``cornered`` those it redraws only
-  to give them a corner, and ``n`` its number, its place in the list without
-  it: an Undo goes by them;
+  ``on`` lists the ids of the lines it ends another on, ``cornered`` of those
+  it redraws only to give them a corner, and ``n`` is its number, its place in
+  the list without it: an Undo goes by them;
 - ``settings``: what ``node.settings.write`` takes of the node the call names;
 - ``select``: rows of the table it was handed, to select in the view the call
   names.
@@ -84,11 +84,14 @@ MOST_LEFT = 100
 MOST_LEFT_LINES = 100
 MOST_LEFT_WHY = 120
 #: The most characters all of those places take, as JSON, in an answer that
-#: holds the summary, what the agent does next and the last sentence too; and
-#: the titles of all the changes, which every later turn reads when no
-#: ``later`` stands for them.
+#: holds the summary, what the agent does next and the last sentence too; the
+#: titles of all the changes, which every later turn reads when no ``later``
+#: stands for them; and those titles when one does, which the dataflow and the
+#: card keep: room for as many as a call makes, each with two of the longest
+#: ids.
 MOST_LEFT_CHARS = 16_000
 MOST_TITLES_CHARS = 20_000
+MOST_TITLES_KEPT = 150_000
 
 #: What a read returns, and what a row of it holds.
 _READ = ("summary", "facts", "rows", "later", "card")
@@ -305,12 +308,13 @@ def checked(answer, call: Mapping) -> dict:
         if not isinstance(places, list) or not all(map(_is_count, places)) or not _is_count(answer.get("picked")):
             raise BadAnswer("its places are no rows")
         return {**found, "places": places, "picked": answer["picked"]}
-    found["rows"], found["next"] = _listed(answer, listing, call.get("kind"))
+    found["rows"], found["next"] = _listed(answer, listing, call.get("kind"), chars)
     return found
 
 
-def _listed(answer, listing, wanted) -> tuple:
-    """The rows *answer* lists and the number the next one goes on from."""
+def _listed(answer, listing, wanted, taken) -> tuple:
+    """The rows *answer* lists and the number the next one goes on from, its
+    facts having *taken* so many characters."""
     rows, further, kinds = answer.get("rows"), answer.get("next"), listing.get("kinds") or ()
     if not isinstance(rows, list) or len(rows) > MOST_ROWS or not all(isinstance(row, dict) for row in rows):
         raise BadAnswer(f"its rows are no list of at most {MOST_ROWS}")
@@ -321,8 +325,9 @@ def _listed(answer, listing, wanted) -> tuple:
         raise BadAnswer("its rows are not numbered in their order")
     if any(row.get("kind") not in (([wanted] if wanted is not None else kinds) or (None,)) for row in rows):
         raise BadAnswer("a row it lists is of no kind the call asks for")
-    if len(json.dumps(rows, ensure_ascii=False)) > MOST_CHARS:
-        raise BadAnswer(f"its rows take more than {MOST_CHARS:,} characters")
+    chars = taken + len(json.dumps(rows, ensure_ascii=False))
+    if chars > MOST_CHARS:
+        raise BadAnswer(f"its facts and its rows take {chars:,} characters, more than the {MOST_CHARS:,} of an answer")
     return rows, further
 
 
@@ -351,9 +356,9 @@ def _changed(answer, call) -> dict:
         raise BadAnswer("it gives changes, which only a tool on lines makes")
     changes = _changes(answer[way])
     chars = sum(len(one["title"]) for one in changes)
-    if chars > MOST_TITLES_CHARS and "later" not in found:
-        raise BadAnswer(f"the titles of its changes take {chars:,} characters, more than the {MOST_TITLES_CHARS:,} "
-                        "they may with no later")
+    most, when = (MOST_TITLES_KEPT, "") if "later" in found else (MOST_TITLES_CHARS, " with no later")
+    if chars > most:
+        raise BadAnswer(f"the titles of its changes take {chars:,} characters, more than the {most:,} they may{when}")
     return {**found, way: changes, "left": _left(answer.get("left") or [])}
 
 
@@ -401,9 +406,10 @@ def _ids(raw, where) -> list:
     """*raw*, a list of lines' ids: a number or a text each."""
     from utk_curio.sandbox.util.map_layers import MAX_ID_CHARS
 
-    if not isinstance(raw, list) or not all(
-            0 < len(one) <= MAX_ID_CHARS if isinstance(one, str)
-            else isinstance(one, (int, float)) and not isinstance(one, bool) for one in raw):
+    if not isinstance(raw, list):
+        raise BadAnswer(f"{where} gives no list of lines' ids")
+    if not all(0 < len(one) <= MAX_ID_CHARS if isinstance(one, str)
+               else isinstance(one, (int, float)) and not isinstance(one, bool) for one in raw):
         raise BadAnswer(f"{where} holds what is no line's id")
     return raw
 

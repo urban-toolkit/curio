@@ -375,6 +375,7 @@ def test_a_change_answers_what_it_changes_and_what_is_said_of_it(folder, given, 
     (_changes({**ONE, "label": "x" * 61}), "the label of change 1 takes 61 characters, more than 60"),
     (_changes({**ONE, "edits": []}), "change 1 has no edits"),
     (_changes({**ONE, "on": [None]}), "on of change 1 holds what is no line's id"),
+    (_changes({**ONE, "on": "s0"}), "on of change 1 gives no list of lines' ids"),
     (_changes(ONE, left=[{"lines": [], "why": "w"}]), "place 1 it left names 0 lines"),
     (_changes(ONE, left=[{"lines": ["s1"], "why": "w" * 121}]), "why place 1 it left takes 121 characters, more than 120"),
     (_changes(ONE, left=[{"lines": ["s1"], "why": "w"}] * 101), "the places it left are no list of at most 100"),
@@ -384,7 +385,7 @@ def test_a_change_answers_what_it_changes_and_what_is_said_of_it(folder, given, 
     ({"refused": "w" * 8_001}, "why it refused takes 8,001 characters, more than 8,000"),
 ], ids=["nothing", "two-kinds", "facts", "a-later-line-of-rows", "no-summary", "no-title", "settings-in-a-list", "no-row",
         "a-word-for-rows", "a-text", "too-many", "a-number-twice", "another-field", "a-blank-title", "a-long-label",
-        "no-edits", "no-id", "no-line-left", "a-long-reason", "too-many-places-left",
+        "no-edits", "no-id", "an-id-alone", "no-line-left", "a-long-reason", "too-many-places-left",
         "places-left-that-take-too-much", "titles-that-take-too-much", "a-long-refusal"])
 def test_what_is_no_change_is_refused_and_told(folder, given, why):  # noqa: F811
     assert _given(folder, given)["refused"] == {
@@ -392,12 +393,12 @@ def test_what_is_no_change_is_refused_and_told(folder, given, why):  # noqa: F81
 
 
 def test_titles_that_a_later_line_stands_for_may_take_more(folder):  # noqa: F811
-    """As many as the change and its card hold, and no more."""
+    """As much as the change and its card keep, and no more."""
     long = {**ONE, "title": "t" * 2_000}
 
-    assert len(_given(folder, _changes(*[long] * 50, later="Fifty."))["answer"]["changes"]) == 50
-    assert _given(folder, _changes(*[long] * 51, later="All."))["refused"]["meta"] == {
-        "why": "the titles of its changes take 102,000 characters, more than 100,000"}
+    assert len(_given(folder, _changes(*[long] * 75, later="Many."))["answer"]["changes"]) == 75
+    assert _given(folder, _changes(*[long] * 76, later="Many."))["refused"]["meta"] == {
+        "why": "the titles of its changes take 152,000 characters, more than the 150,000 they may"}
 
 
 @pytest.mark.parametrize("edit, why", [
@@ -411,9 +412,10 @@ def test_titles_that_a_later_line_stands_for_may_take_more(folder):  # noqa: F81
     (_remove(), "names 0 lines"),
     (_remove("x" * 257), "holds what is no line's id"),
     (_remove(True), "holds what is no line's id"),
+    ({"op": "remove", "ids": "s1"}, "gives no list of lines' ids"),
     ({**_add("n", (0, 0), (9, 9)), "values": {"width": 3}}, "holds values, where it may hold op, id, from, geometry"),
 ], ids=["a-text", "a-value", "another-layer", "a-condition", "another-system", "no-shape", "two-lines-at-once", "no-line",
-        "a-long-id", "no-id", "values-of-its-own"])
+        "a-long-id", "no-id", "an-id-alone", "values-of-its-own"])
 def test_an_edit_that_is_none_of_a_line_is_refused_and_told(folder, edit, why):  # noqa: F811
     refused = _given(folder, _changes(ONE, {**ONE, "edits": [_remove("s2"), edit]}))["refused"]
 
