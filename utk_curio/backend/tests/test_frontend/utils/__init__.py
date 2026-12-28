@@ -360,6 +360,7 @@ from .scripted_llm import (  # noqa: F401
     held_agent_calls,
     release_agent_hold,
     captured_agent_prompts,
+    captured_agent_picks,
     captured_agent_calls,
     captured_agent_offers,
     captured_system_prompt,

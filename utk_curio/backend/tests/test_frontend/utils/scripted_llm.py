@@ -53,7 +53,7 @@ def script_agent_replies(
     backend_url: str, *replies: str | dict, dataflow: str | None, reset: bool = True,
     by_intent: dict | None = None, native_tools: bool = False,
     structured_output: bool = False, node_ids: tuple = (),
-    attachment: str | None = None, pictures: bool = False,
+    attachment: str | None = None, pictures: bool = False, picks: tuple = (),
 ) -> int:
     """Queue *replies* for the next agent turns of *dataflow*, one per
     provider call.
@@ -83,6 +83,11 @@ def script_agent_replies(
     order, for a capture that shows the id: the applied turn prints it, and a
     random one wraps that line or not by its width.
 
+    *picks* are the answers to the next picks of a message's skills, a skill's
+    name a line: each person's message asks the model for one before its
+    turn's first call, which takes none of *replies* and is answered ``none``
+    when no pick is scripted (``captured_agent_picks`` reads what it asked).
+
     *attachment* gives the replies to that attachment's runs alone: two agents
     working at once each take their own, before the shared queue. Script the
     second agent with ``reset=False``, or the first one's replies go.
@@ -97,6 +102,8 @@ def script_agent_replies(
                                        "pictures": pictures}
     if node_ids:
         payload["nodeIds"] = list(node_ids)
+    if picks:
+        payload["picks"] = list(picks)
     if attachment:
         payload["attachmentId"] = attachment
     body = _post_json(f"{backend_url}/api/testing/agent-script", payload, dataflow=dataflow)
@@ -128,6 +135,13 @@ def captured_agent_prompts(backend_url: str, *, dataflow: str | None) -> list:
     agent's own preamble and instruction bytes.
     """
     return _get_json(f"{backend_url}/api/testing/agent-script", dataflow=dataflow)["captured"]
+
+
+def captured_agent_picks(backend_url: str, *, dataflow: str | None) -> list:
+    """The message list of every pick of a message's skills *dataflow*'s turns
+    asked since the last reset, oldest first. No other reader here gives
+    them."""
+    return _get_json(f"{backend_url}/api/testing/agent-script", dataflow=dataflow).get("picks", [])
 
 
 def captured_agent_calls(backend_url: str, *, dataflow: str | None) -> list:

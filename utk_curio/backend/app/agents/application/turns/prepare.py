@@ -108,13 +108,13 @@ def _prepare_run(
         )
     native_tools = _native_tools_for(config, user_key, granted, entries, run_skills.names)
 
-    fenced_system = _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
-                                    native=False, run_skills=run_skills)
-    system = (
-        _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
-                        native=True, run_skills=run_skills)
-        if native_tools else fenced_system
-    )
+    def compose(*, native: bool) -> dict:
+        """The run's system turn for one protocol, its skills as they are now."""
+        return _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
+                               native=native, run_skills=run_skills)
+
+    fenced_system = compose(native=False)
+    system = compose(native=True) if native_tools else fenced_system
     # What the dataflow can use, for a run that can write a node's code: data
     # the run reads beside the canvas context, never a runtime-owned slot. Its
     # datasets are read once a turn, and the turn's delegated runs reuse them.
@@ -161,8 +161,11 @@ def _prepare_run(
         # The dataflow's datasets the block was composed with, which the
         # dataflow blocks of this turn's delegated runs reuse (None: not read).
         "dataflow_datasets": dataflow_datasets,
-        # The run's skills: what skill.read loads from and records loading.
+        # The run's skills: what skill.read loads from and records loading,
+        # and what the pick for its message adds to (skill_picks), once the
+        # turn is admitted, whose system turn is then composed again.
         "skills": run_skills,
+        "compose": compose,
         # Who wrote the message, which its turn names (askers.writer).
         "writer": agents_askers.writer(),
     }

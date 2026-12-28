@@ -44,9 +44,10 @@ it: its frontmatter written anew in the format, from what a lenient read
 gives, and its body as written.
 
 A person's chat message hands a chat the skills it names as ``/<name>``
-before its first other word (:func:`named_in`), and those whose
+before its first other word (:func:`named_in`), those whose
 ``curio-asks`` words or phrases it holds (:data:`ASKS_KEY`,
-:func:`asks_held`, :func:`asked_in`).
+:func:`asks_held`, :func:`asked_in`), and those the chat's model picks for it
+(``application/skill_picks.py``, whose answer :func:`picked_in` reads).
 
 A skill whose ``curio-categories`` names agent categories is handed only to
 runs of agents of those categories (:func:`categories_of`,
@@ -101,6 +102,13 @@ ASKS_KEY = "curio-asks"
 #: whose runs are handed the skill, a space between each: each one of
 #: :data:`AGENT_CATEGORIES` (:func:`categories_of`).
 CATEGORIES_KEY = "curio-categories"
+#: The most skills a pick for a person's message gives (:func:`picked_in`),
+#: which ``frames.md``'s ``skill-pick`` asks for (``skills.picked_most``).
+PICKED_MOST = 4
+#: One word of a line of a pick's answer that holds nothing but words: a name,
+#: or ``none``, as a list's item or in quotes, backticks or stars, as a model
+#: may write it.
+_PICKED_WORD_RE = re.compile(r"\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?[`'\"*]*([A-Za-z0-9-]+)[`'\"*]*\s*")
 #: The categories an agent's manifest names (``contracts/agentCategories.json``).
 AGENT_CATEGORIES: tuple[str, ...] = tuple(shared_constants.read("agentCategories")["categories"])
 
@@ -683,3 +691,22 @@ def asked_in(message: str | None, skills: Iterable[Skill]) -> list[str]:
     is in the message whole (:func:`asks_held`), as a person's message hands
     Curio the skills its ask needs. None for no message."""
     return [skill.name for skill in skills if asks_held(message, skill)]
+
+
+def picked_in(answer: str | None, offered: Iterable[str]) -> list[str] | None:
+    """The skills *answer* picks, a model's answer to which of *offered* a
+    message needs: those names alone, exactly, on a line of their own or
+    several on one with a comma between (:data:`_PICKED_WORD_RE`), in the
+    answer's order, once, the first :data:`PICKED_MOST`. Any other line is
+    left out, so a name in a sentence picks nothing. Empty for an answer of
+    ``none``, and None for one that says neither, which is no answer."""
+    offered = set(offered)
+    names: list[str] = []
+    none = False
+    for line in (answer or "").splitlines():
+        words = [_PICKED_WORD_RE.fullmatch(part) for part in line.rstrip(" .,;").split(",")]
+        for word in (found.group(1) for found in words) if all(words) else ():
+            if word in offered and word not in names:
+                names.append(word)
+            none = none or word.lower() == "none"
+    return names[:PICKED_MOST] if names or none else None

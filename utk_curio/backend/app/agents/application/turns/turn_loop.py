@@ -10,7 +10,8 @@ shape: a streamed one (:meth:`_streaming_round`), whose deltas are the reply as
 it is written, and a blocking one (:meth:`_blocking_round`) for an ask whose
 answer waits for the whole turn, whose reply arrives with its ``done``.
 
-What a turn does: admission before dispatch (dev/40), the native-tools
+What a turn does: admission before dispatch (dev/40), the pick of the skills
+its message needs (:meth:`_pick_skills`), the native-tools
 fallback to the fenced protocol, the plan and tool correction rounds (dev/54,
 #245), delegate rounds with what the runtime makes of their success: code written, drafts,
 candidates, notes (dev/73/90/95/114), each change that lands as a ``change``
@@ -82,8 +83,9 @@ rounds that changed nothing.
   is asked once more. A call made again brings what its result held, a
   skill or a skill's file too. A change's, a proposal's and a delegation's
   results stay whole, and nothing is left out before such a refusal.
-  Refused again, or with nothing left to leave out, the turn ends with
-  ``turn.ended-context-full``.
+  Refused again, or with nothing left to leave out, the request is asked
+  without the skills picked for the message (:meth:`_pick_skills`), and with
+  none of those the turn ends with ``turn.ended-context-full``.
 - The server's limit: a round whose server stopped the reply at its own
   limit (``ChatTurn.cut_at_output_cap``). What the model wrote stays, all but
   a block it began and did not close, and nothing that round asked for runs,
@@ -115,6 +117,7 @@ after a line that says its reply was empty (``tool-round.empty-reply``).
 from __future__ import annotations
 
 import dataclasses
+import logging
 import re
 import threading
 import time
@@ -140,6 +143,8 @@ from utk_curio.backend.app.agents.application import dataflow_block as agents_da
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import reports as agents_reports
+from utk_curio.backend.app.agents.application import skill_picks as agents_skill_picks
+from utk_curio.backend.app.agents.application import skill_runs as agents_skill_runs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import view_pictures as agents_view_pictures
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
@@ -150,6 +155,8 @@ from utk_curio.backend.app.agents.application.turns import policy as agents_poli
 from utk_curio.backend.app.agents.application.turns import prepare as agents_prepare
 from utk_curio.backend.app.agents.application.turns import titles as agents_titles
 from utk_curio.backend.app.agents.infrastructure import providers as agents_providers
+
+log = logging.getLogger(__name__)
 
 CONTINUE = "continue"
 BREAK = "break"
@@ -449,10 +456,42 @@ class AttachmentTurn:
             skills=agents_room.held_skills(self.loop_ctx.get("skills")),
         )
 
+    # ── the skills of the message ───────────────────────────────────────────
+
+    def _pick_skills(self) -> None:
+        """Before the first round, have the turn's model pick the skills its
+        message needs (``skill_picks.pick``), which the turn then holds whole
+        and the room is shown. No pick, or one that cannot be handed over,
+        leaves the turn as it was. What the request spent is the turn's,
+        whatever it answered; it is no reply of the turn's
+        (:attr:`replies`)."""
+        run_skills, spent = self.loop_ctx.get("skills"), {}
+        picked = agents_skill_picks.pick(self.config, self.message, run_skills, usage_out=spent)
+        agents_policy._add_usage(self.usage_total, spent)
+        if picked is None:
+            return
+        try:
+            self._hold_picked(picked)
+        except Exception:  # noqa: BLE001 - a turn never fails for its pick
+            log.warning("the skills picked for attachment %s could not be handed over", self.attachment_id,
+                        exc_info=True)
+            agents_skill_runs.hold_picked(run_skills, None)
+            return
+        agents_tool_rounds._show_the_room_its_skills(self.project_id, self.loop_ctx)
+
+    def _hold_picked(self, names: list[str] | None) -> None:
+        """The run holds the skills *names* picked for its message, or none
+        and no pick for None (``skill_runs.hold_picked``): its system turn is
+        composed again on each protocol, and its pins say so."""
+        agents_skill_runs.hold_picked(self.loop_ctx["skills"], names)
+        self.conversation.compose_again(self.loop_ctx["compose"])
+        self.pins["skills"] = self.loop_ctx["skills"].pins()
+
     # ── the loop ────────────────────────────────────────────────────────────
 
     def rounds(self):
-        """The tool loop (memos dev/41/48): parse → execute granted read tool
+        """The tool loop (memos dev/41/48), after the pick of the message's
+        skills (:meth:`_pick_skills`): parse → execute granted read tool
         / mint proposal / run depth-1 delegate → re-prompt, until the model
         answers with no call or the turn ends otherwise (the module
         docstring's "What ends a turn"). Each streamed round streams its own
@@ -463,6 +502,7 @@ class AttachmentTurn:
         (``providers.CallEnded``): what the model showed stays, and nothing
         it asked for in that round runs. A round its server cut ends it too
         (:meth:`_cut`)."""
+        self._pick_skills()
         while True:
             if self._stopping():
                 self._stop_here()
@@ -491,13 +531,17 @@ class AttachmentTurn:
                 continue
             except ContextWindowExceeded:
                 # Too long for the model's context window: the same round once
-                # more, the results before the last round left out.
+                # more, the results before the last round left out, then once
+                # more without the skills picked for the message.
                 left_out = [] if self.context_refused else self.conversation.shrink()
-                if not left_out:
+                if left_out:
+                    self._forget(left_out)
+                    self.context_refused = True
+                elif self.pins.get("skills", {}).get("picked"):
+                    self._hold_picked(None)
+                else:
                     self._end("context", agent_text.message("turn.ended-context-full"))
                     break
-                self._forget(left_out)
-                self.context_refused = True
                 continue
             self.context_refused = False
             self.replies += 1

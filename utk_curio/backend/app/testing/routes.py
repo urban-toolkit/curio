@@ -1350,6 +1350,10 @@ def agent_script_push():
         without it they get text.
       * ``nodeIds`` - optional list of uuids: the ids the next nodes an apply
         creates are given, in order (``testing_provider.push_node_ids``).
+      * ``picks`` - optional list of replies: the answers to the next picks of
+        a message's skills, a skill's name a line, which no entry of
+        ``replies`` answers (``testing_provider.push_picks``). A pick with none
+        left is answered ``none``.
       * ``attachmentId`` - optional: the replies answer only the runs of this
         attachment, before the shared queue, so two agents working at once
         each take their own (``testing_provider.push_replies``).
@@ -1371,9 +1375,10 @@ def agent_script_push():
     replies = body.get("replies")
     if replies is None:
         replies = []
-    if not isinstance(replies, list):
-        return jsonify({"error": "'replies' must be a list"}), 400
-    for entry in replies:
+    picks = body.get("picks") or []
+    if not isinstance(replies, list) or not isinstance(picks, list):
+        return jsonify({"error": "'replies' and 'picks' must be lists"}), 400
+    for entry in [*replies, *picks]:
         problem = _reply_entry_error(entry)
         if problem:
             return jsonify({"error": problem}), 400
@@ -1405,6 +1410,7 @@ def agent_script_push():
     if body.get("reset", True):
         testing_provider.reset()
     testing_provider.push_replies(*replies, attachment=attachment)
+    testing_provider.push_picks(*picks)
     testing_provider.push_node_ids(*node_ids)
     if by_intent:
         testing_provider.route_by_intent(by_intent)
@@ -1462,11 +1468,13 @@ def agent_script_read():
     configuration answered it. ``offered`` holds ``{tools, toolChoice}`` for
     each: the native tools it offered, none on the fenced protocol. ``held``,
     there only while calls wait on a hold, names each such hold with how many
-    wait on it.
+    wait on it. ``picks``, there only once a pick of a message's skills was
+    asked, holds the messages of each, which none of the others does.
 
     Response: ``{"pending": n, "captured": [[{role, content}, ...], ...],
     "calls": [{configId, model}, ...], "offered": [{tools, toolChoice}, ...]}``,
-    and ``"held": {name: n}`` while a call is held: the process's that owns
+    ``"held": {name: n}`` while a call is held and ``"picks": [[{role,
+    content}, ...], ...]`` once one was asked: the process's that owns
     the dataflow the ``X-Curio-Dataflow`` header names.
     """
     denied = _scripted_guard() or _misrouted_script()
@@ -1478,9 +1486,9 @@ def agent_script_read():
         "calls": testing_provider.calls(),
         "offered": testing_provider.offered(),
     }
-    held = testing_provider.held()
-    if held:
-        body["held"] = held
+    for name, found in (("held", testing_provider.held()), ("picks", testing_provider.picks())):
+        if found:
+            body[name] = found
     return jsonify(body), 200
 
 

@@ -1933,6 +1933,14 @@ def _pictures_per_turn(_src: _Sources) -> str:
     return str(pictures.MAX_PER_TURN)
 
 
+def _skills_picked_most(_src: _Sources) -> str:
+    """How many skills a pick for a message gives at most, in words
+    (``skills.PICKED_MOST``)."""
+    from utk_curio.backend.app.agents.domain import skills
+
+    return _number(skills.PICKED_MOST)
+
+
 def _report_findings(_src: _Sources) -> str:
     """How many findings a report holds (``reports.MAX_FINDINGS``)."""
     from utk_curio.backend.app.agents.domain import reports
@@ -2289,6 +2297,7 @@ PROMPT_FIELDS: dict[str, PromptField] = {
     "note.palette": PromptField(_note_palette),
     "egress.calls_per_run": PromptField(_web_calls_per_run),
     "pictures.per_turn": PromptField(_pictures_per_turn),
+    "skills.picked_most": PromptField(_skills_picked_most),
     "report.findings": PromptField(_report_findings),
     "report.verdict_chars": PromptField(_report_verdict_chars),
     "report.title_chars": PromptField(_report_title_chars),

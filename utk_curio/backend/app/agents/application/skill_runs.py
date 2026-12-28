@@ -68,14 +68,21 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
   wrote counts, for both hand-offs (``sessions.a_persons_message``): never the
   task the runtime records for a delegate, and never a delegated run's inputs,
   which :func:`for_delegated` reads for no word.
+- **Picked skills.** Once the turn of a person's message is admitted, the
+  chat's model is asked which skills of the catalog, of those the run does
+  not hold (:func:`to_pick`), the message needs (``skill_picks.py``), and the
+  run holds them after the asked-for ones (``picked``, :func:`hold_picked`).
+  Its catalog then reads under the section ``skill-catalog-picked``, which
+  has the chat load another only for what its work turns out to need. When
+  that request did not answer, the run is as it was.
 - **Loaded skills.** What ``skill.read`` loads in a chat turn is recorded on
   the turn (``skillsLoaded`` in its execution record), and every later run of
   the conversation is handed it again (``kept``), so it outlives the trimming
-  of older turns. One the conversation holds is not loaded again. A named or
-  asked-for skill is kept the same way. A result left out of a turn too long
-  for its model's context window (``_RunConversation.shrink``) takes the
-  skills and files it brought with it, and each can be read, or handed, again
-  (:meth:`RunSkills.let_go`).
+  of older turns. One the conversation holds is not loaded again. A named, an
+  asked-for or a picked skill is kept the same way. A result left out of a
+  turn too long for its model's context window (``_RunConversation.shrink``)
+  takes the skills and files it brought with it, and each can be read, or
+  handed, again (:meth:`RunSkills.let_go`).
 - **Skills a view hands.** A chat attached to the canvas, not to a node or a
   connection, that gets a view tool's result on a node whose template declares a view
   (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
@@ -142,9 +149,11 @@ DATAFLOW_CONTEXT = "dataflowContext"
 #: The tools whose result on a node hands a chat on the canvas the skills of
 #: that node's view it does not hold yet (:func:`handed_on_touch`).
 VIEW_TOOLS = ("node.output.read", "node.output.picture", "view.picture", "view.select")
-#: The sections of ``frames.md`` that hold the catalog's instruction and the
-#: line before a skill's list of files.
+#: The sections of ``frames.md`` that hold the catalog's instruction, the one
+#: it has once the pick of the run's message answered, and the line before a
+#: skill's list of files.
 CATALOG_SECTION = "skill-catalog"
+PICKED_SECTION = "skill-catalog-picked"
 FILES_SECTION = "skill-files"
 
 
@@ -163,6 +172,10 @@ class RunSkills:
     #: What its message asked for in words a skill names (``curio-asks``),
     #: handed in its system turn.
     asked: tuple[skill_format.Skill, ...] = ()
+    #: What the chat's model picked for its message (:func:`hold_picked`),
+    #: handed in its system turn, and whether it answered at all.
+    picked: tuple[skill_format.Skill, ...] = ()
+    pick_answered: bool = False
     #: The skills its preamble holds already, by name.
     placed: frozenset[str] = frozenset()
     #: What ``skill.read`` loaded this turn, by name, in order, each once:
@@ -193,12 +206,18 @@ class RunSkills:
 
     def holds(self, name: str) -> bool:
         """Whether the run's conversation holds the skill *name* already: in
-        its preamble, handed, kept, named, asked for, or loaded this turn and
-        not left out of it since."""
+        its preamble, handed, kept, named, asked for, picked, or loaded this
+        turn and not left out of it since."""
         return (
             name in self.placed or (name in self.loaded and name not in self.left_out)
-            or any(skill.name == name for skill in (*self.handed, *self.kept, *self.named, *self.asked))
+            or any(skill.name == name for skill in self.in_its_system_turn())
         )
+
+    def in_its_system_turn(self) -> tuple[skill_format.Skill, ...]:
+        """The skills its system turn holds beyond its preamble's, in order:
+        those it is handed, those it kept, those its message named, those its
+        message asked for, then those picked for its message."""
+        return (*self.handed, *self.kept, *self.named, *self.asked, *self.picked)
 
     def take_in(self, name: str, path: str | None = None) -> None:
         """The result of the call that runs now brings the skill *name* into
@@ -230,14 +249,15 @@ class RunSkills:
     def pins(self) -> dict:
         """What the run's system turn held of its skills, for its record:
         the catalog's names, the skills it was handed, those it kept from
-        earlier turns, those its message named and those its message asked
-        for, each only when there is one."""
+        earlier turns, those its message named, those its message asked for
+        and those picked for it, each only when there is one."""
         found = {
             "catalog": self.names,
             "handed": [skill.name for skill in self.handed],
             "kept": [skill.name for skill in self.kept],
             "named": [skill.name for skill in self.named],
             "asked": [skill.name for skill in self.asked],
+            "picked": [skill.name for skill in self.picked],
         }
         return {key: names for key, names in found.items() if names}
 
@@ -627,11 +647,12 @@ def for_chat(user_key: str, project_id: str, manifest, spec, target, preamble: s
     asks, *asker* else the request's account, those the owner added,
     :func:`package_skills`), the ones serving the behavior and the template of
     the node it is attached to, then its instruction's own, those its
-    conversation loaded, named or asked for before, those *message* names
+    conversation took in before (:func:`loaded_before`), those *message* names
     (``skill_format.named_in``), then those it asks for in words a skill names
     (``skill_format.asked_in``), that it does not hold already. *message*
     counts only as a message a person wrote (``sessions.a_persons_message``):
-    the task the runtime records for a delegate names and asks for none."""
+    the task the runtime records for a delegate names and asks for none. The
+    pick asks a model, so it comes later (:func:`hold_picked`)."""
     usable, placed, pool, packages = _pool(user_key, manifest, preamble, spec, project_id=project_id, asker=asker)
     category = getattr(manifest, "category", None)
     node_id = target.get("targetId") if isinstance(target, dict) and target.get("kind") == "node" else None
@@ -701,11 +722,27 @@ def for_delegated(user_key: str, project_id: str, manifest, capability: str, inp
     return RunSkills(handed=tuple(handed), placed=placed)
 
 
+def to_pick(run: RunSkills) -> tuple[skill_format.Skill, ...]:
+    """The skills a pick for the run's message chooses from
+    (``skill_picks.py``): those of its catalog the run does not hold."""
+    return tuple(skill for skill in run.catalog if not run.holds(skill.name))
+
+
+def hold_picked(run: RunSkills, names: Iterable[str] | None) -> None:
+    """The chat's model picked the skills *names* of the run's catalog for
+    its message: the run holds them, in that order. No names is an answer
+    too; None is no answer, and takes back what an earlier one gave."""
+    by_name = {skill.name: skill for skill in run.catalog}
+    run.picked = tuple(by_name[name] for name in names or ())
+    run.pick_answered = names is not None
+
+
 def loaded_before(turns) -> list[str]:
     """The skills *turns*, a conversation's, took in for the rest of it,
-    oldest first and each once: of each turn, those its message named and
-    those it asked for (``pins.skills.named`` and ``pins.skills.asked`` in its
-    execution record), then those ``skill.read`` loaded (``skillsLoaded``)."""
+    oldest first and each once: of each turn, those its message named, those
+    it asked for and those picked for it (``pins.skills.named``,
+    ``pins.skills.asked`` and ``pins.skills.picked`` in its execution
+    record), then those ``skill.read`` loaded (``skillsLoaded``)."""
     names: list[str] = []
     for turn in turns or ():
         execution = turn.get("execution") if isinstance(turn, dict) else None
@@ -713,13 +750,11 @@ def loaded_before(turns) -> list[str]:
             continue
         pins = execution.get("pins")
         held = pins.get("skills") if isinstance(pins, dict) else None
-        named = held.get("named") if isinstance(held, dict) else None
-        asked = held.get("asked") if isinstance(held, dict) else None
-        loaded = execution.get("skillsLoaded")
-        for name in (*(named if isinstance(named, list) else ()), *(asked if isinstance(asked, list) else ()),
-                     *(loaded if isinstance(loaded, list) else ())):
-            if isinstance(name, str) and name not in names:
-                names.append(name)
+        held = held if isinstance(held, dict) else {}
+        for taken in (held.get("named"), held.get("asked"), held.get("picked"), execution.get("skillsLoaded")):
+            for name in taken if isinstance(taken, list) else ():
+                if isinstance(name, str) and name not in names:
+                    names.append(name)
     return names
 
 
@@ -734,19 +769,25 @@ def grants(granted: Iterable[str], run: RunSkills) -> list[str]:
 # --- What a run reads of them ---------------------------------------------------------
 
 
-def catalog_text(run: RunSkills) -> str | None:
-    """The catalog a chat run's system turn lists: the guide's instruction,
-    then ``<available_skills>`` with each skill's name and description.
-    None for a run that lists none."""
-    if not run.catalog:
-        return None
+def listing(skills: Iterable[skill_format.Skill]) -> str:
+    """*skills* as a model reads a list of them: ``<available_skills>``, with
+    each one's name and description."""
     entries = "\n".join(
         f"  <skill>\n    <name>{escape(skill.name)}</name>\n"
         f"    <description>{escape(skill.description)}</description>\n  </skill>"
-        for skill in run.catalog
+        for skill in skills
     )
-    instruction = agent_text.section(builtin.FRAMES_FILE, CATALOG_SECTION)
-    return f"{instruction}\n\n<available_skills>\n{entries}\n</available_skills>"
+    return f"<available_skills>\n{entries}\n</available_skills>"
+
+
+def catalog_text(run: RunSkills) -> str | None:
+    """The catalog a chat run's system turn lists: the guide's instruction,
+    or the one that follows a pick that answered (:data:`PICKED_SECTION`),
+    then its skills (:func:`listing`). None for a run that lists none."""
+    if not run.catalog:
+        return None
+    instruction = agent_text.section(builtin.FRAMES_FILE, PICKED_SECTION if run.pick_answered else CATALOG_SECTION)
+    return f"{instruction}\n\n{listing(run.catalog)}"
 
 
 def text_of(skill: skill_format.Skill) -> str:
@@ -774,11 +815,10 @@ def content(skill: skill_format.Skill, *, readable: bool) -> str:
 
 
 def skills_text(run: RunSkills) -> str | None:
-    """The skills a run's system turn holds, each wrapped
-    (:func:`content`): those it is handed, then those it kept, then those its
-    message named, then those its message asked for. None when it holds
-    none."""
-    held = (*run.handed, *run.kept, *run.named, *run.asked)
+    """The skills a run's system turn holds
+    (:meth:`RunSkills.in_its_system_turn`), each wrapped (:func:`content`).
+    None when it holds none."""
+    held = run.in_its_system_turn()
     if not held:
         return None
     return "\n\n".join(content(skill, readable=bool(run.catalog)) for skill in held)
