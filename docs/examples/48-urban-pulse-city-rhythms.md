@@ -15,8 +15,8 @@ Paper: Miranda, Doraiswamy, Lage, Zhao, Gonçalves, Wilson, Hsieh, Silva. [Urban
 > Autark relies on WebGPU. Run this example in a Chromium-based browser (Chrome / Edge) on a machine
 > with a working GPU stack.
 
-The photos come with Curio, so nothing is downloaded but the maps' tiles. The dataflow takes about half a
-minute on a laptop. Finding the pulses is the longest step, about ten seconds for each city.
+The photos come with Curio, so nothing is downloaded but the maps' tiles. The dataflow takes about a minute.
+Finding the pulses is the longest step, about ten seconds for each city.
 
 ## Pipeline overview
 

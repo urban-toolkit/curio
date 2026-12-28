@@ -36,7 +36,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 AUTARK = "https://raw.githubusercontent.com/urban-toolkit/autark/12fb678011d/usecases/public/data/pulse"
-STAMP = "2026-12-27T00:00:00Z"
+#: Before the date the catalogs' tests stand on (``CATALOG_CALENDAR``).
+STAMP = "2026-11-14T00:00:00Z"
 #: West, south, east and north of each study, and its places: latitude and longitude.
 CITIES = {
     "new-york": {
