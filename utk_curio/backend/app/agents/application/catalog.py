@@ -9,6 +9,7 @@ and import order between siblings cannot matter.
 from __future__ import annotations
 
 from utk_curio.backend.app.agents.application import delegation
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.domain import builtin
@@ -81,11 +82,33 @@ def _shipped(m: AgentManifest) -> AgentManifest | None:
 def agent_tools(m: AgentManifest) -> list[dict]:
     """The tools *m* uses in a chat, ``{id, label}`` each: its grants, by their
     contracts' labels, what it reads before what it changes and what it
-    proposes to install. A tool Curio does not define is never granted, so it
-    is not listed."""
-    granted = [tools.REGISTRY[tool_id] for tool_id in tools.resolve_grants(m.tools)]
+    proposes to install. A tool of a package its manifest names also has its
+    ``package``, ``{dirName, name}``. A tool neither Curio nor a package that
+    ships with it defines is never granted, so it is not listed."""
+    held = agents_run_tools.held_by_agent(m)
+    granted = [held[tool_id] for tool_id in tools.resolve_grants(m.tools, held)]
     granted.sort(key=lambda contract: contract.effect != "read")
-    return [{"id": contract.id, "label": contract.label or contract.id} for contract in granted]
+    rows = []
+    for contract in granted:
+        row = {"id": contract.id, "label": contract.label or contract.id}
+        if isinstance(contract, tools.PackageTool):
+            row["package"] = {"dirName": contract.package.manifest.dir_name, "name": contract.package.manifest.name}
+        rows.append(row)
+    return rows
+
+
+#: What an agent's chat holds of the tools of its dataflow's packages
+#: (``run_tools``), as its details say it.
+ALL_TOOLS, READ_TOOLS = "all", "reads"
+
+
+def package_tools(m: AgentManifest) -> str | None:
+    """Which tools of the packages its dataflow uses a chat of *m* holds
+    beside its own: all of them, when *m* changes dataflows, else those that
+    read. None for an agent with no chat."""
+    if builtin.is_internal(m.dir_name) or not m.compatible_targets:
+        return None
+    return ALL_TOOLS if agents_run_tools.changes_dataflows(m) else READ_TOOLS
 
 
 def agent_modes(m: AgentManifest) -> list[dict]:
@@ -192,6 +215,7 @@ def _manifest_to_card(
         "capabilities": m.capability_ids,
         # The details window's Tools, Modes (who asks) and Prompts.
         "tools": agent_tools(m),
+        "packageTools": package_tools(m),
         "modes": modes,
         "promptRuns": prompt_runs(m, modes),
         "hooks": [t.kind for t in m.compatible_targets],

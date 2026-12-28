@@ -119,7 +119,6 @@ from utk_curio.backend.app.agents.application.spec_reads import (
     attachment_agent_id,
 )
 from utk_curio.backend.app.agents.application.tool_rounds import (
-    MUTATE_PROPOSAL_TOOLS,
     ParamRefusal,
 )
 from utk_curio.backend.app.agents.application.tools import (
@@ -241,7 +240,6 @@ __all__ = [
     "simulate_stream",
     "validate_node_stream",
     "attachment_agent_id",
-    "MUTATE_PROPOSAL_TOOLS",
     "ParamRefusal",
     "search_provider",
     "web_search_outcome",

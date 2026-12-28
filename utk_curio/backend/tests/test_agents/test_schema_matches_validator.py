@@ -24,7 +24,14 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.app.agents.domain.manifest import AGENT_ID_RE, CAPABILITY_ID_RE, VERSION_RE
+from utk_curio.backend.app.agents.domain.manifest import (
+    AGENT_ID_RE,
+    CAPABILITY_ID_RE,
+    VERSION_RE,
+    AgentManifestError,
+    ToolRequirement,
+)
+from utk_curio.backend.app.agents.domain.tool_names import TOOL_ID_RE
 
 SCHEMA = json.loads(
     (Path(__file__).resolve().parents[4] / "docs/schemas/agent-package.v1.json")
@@ -81,9 +88,13 @@ class TestRequiresAgents:
 
 
 class TestToolIds:
+    """A tool of Curio's has a capability id's form, and a package's tool is
+    ``<packageId>/<toolId>``."""
+
     def test_the_schema_uses_the_validator_grammar(self):
         pattern = PROPS["tools"]["items"]["properties"]["id"].get("pattern")
-        assert pattern == CAPABILITY_ID_RE.pattern
+        assert pattern == TOOL_ID_RE.pattern
+        assert CAPABILITY_ID_RE.pattern.strip("^$") in pattern
 
     @pytest.mark.parametrize("bad", ["web", "Web.Search", "web_search", "web."])
     def test_ids_the_validator_refuses_fail_the_schema_pattern(self, bad):
@@ -91,6 +102,8 @@ class TestToolIds:
 
         assert not re.match(PROPS["tools"]["items"]["properties"]["id"]["pattern"], bad)
         assert not CAPABILITY_ID_RE.match(bad)
+        with pytest.raises(AgentManifestError):
+            ToolRequirement.from_json({"id": bad}, where="tools[0]")
 
     @pytest.mark.parametrize("good", ["web.search", "node.content.write"])
     def test_real_tool_ids_pass_both(self, good):
@@ -98,6 +111,25 @@ class TestToolIds:
 
         assert re.match(PROPS["tools"]["items"]["properties"]["id"]["pattern"], good)
         assert CAPABILITY_ID_RE.match(good)
+        assert ToolRequirement.from_json({"id": good}, where="tools[0]").id == good
+
+    @pytest.mark.parametrize("bad", [
+        "trees/count", "city.trees/", "/count", "city.trees/count/all", "city.trees/Count", "city.trees/tree_count",
+        "city.trees@1/count", "city_parks.trees/count", "city.trees/count@1", "../city.trees/count",
+    ])
+    def test_a_packages_tool_named_wrongly_fails_both(self, bad):
+        import re
+
+        assert not re.match(PROPS["tools"]["items"]["properties"]["id"]["pattern"], bad)
+        with pytest.raises(AgentManifestError, match="<packageId>/<toolId>"):
+            ToolRequirement.from_json({"id": bad}, where="tools[0]")
+
+    @pytest.mark.parametrize("good", ["city.trees/count", "ai.utk.street-trees/count-2", "com.mdlab.trees/a"])
+    def test_a_packages_tool_passes_both(self, good):
+        import re
+
+        assert re.match(PROPS["tools"]["items"]["properties"]["id"]["pattern"], good)
+        assert ToolRequirement.from_json({"id": good, "required": True}, where="tools[0]").id == good
 
 
 class TestPromptPaths:

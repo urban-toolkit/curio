@@ -476,7 +476,12 @@ def test_the_shapes_an_answer_is_held_to_are_the_ones_the_worker_writes():
     assert grader_truth.CLIP == worker.PREVIEW_MAX_CHARS
     assert grader_truth.APPLIED == agents_changes.LANDED
     assert grader_truth.SKILL_READ == skill_runs.TOOL
-    assert set(grader_truth.CHANGE_TOOLS) == set(agents_changes.KIND_OF_TOOL)
+    for tool in (*agents_changes.KIND_OF_TOOL, "test.line-tools/drop-short"):
+        landed = [{"tool": tool, "status": agents_changes.LANDED, "arguments": {}}] * 2
+        for cards, said in ((0, 1), (1, 1), (2, 0)):
+            problems: list = []
+            grader_truth._agree({"cards": [{"tool": tool}] * cards}, landed, "here", problems)
+            assert len(problems) == said, (tool, cards, problems)
     before = {"dataflow": {"nodes": [{"id": "a", "type": "t", "title": "A", "content": "1", "x": 0},
                                      {"id": "b", "type": "t", "name": "B", "content": "2"}],
                            "edges": [{"id": "e", "source": "a", "target": "b", "sourceHandle": "out"}]}}

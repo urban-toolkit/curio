@@ -14,6 +14,7 @@ export * from "./packageListUtils";
 export * from "./forkPackageLineage";
 export * from "./packageDependencyNotice";
 export * from "./packageRestartCopy";
+export * from "./forAgents";
 export * from "./factoryDraft";
 export * from "./usePackageCatalog";
 export * from "./modelPackages";

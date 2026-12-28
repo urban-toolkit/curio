@@ -743,12 +743,27 @@ def _row_of(value, options) -> dict:
     return {"count": len(frame), **_rows_at(frame, [at], cut=False)[0]}
 
 
+def _at_places(value, options) -> dict:
+    """What a match with ``places``, rows of the table by their positions,
+    answers: the key values they hold (:func:`values_at`) and how many rows
+    they are. Refused 400 for a place that is no row of the table."""
+    if set(options) - {"field", "places", "names"}:
+        raise _refused(400, "bad-read", "a match by places names its field alone beside them")
+    table, places = _table(value), options["places"]
+    if not isinstance(places, list) or not all(
+            isinstance(at, int) and not isinstance(at, bool) and 0 <= at < len(table) for at in places):
+        raise _refused(400, "bad-read", "places are the positions of rows of the table, whole numbers from 0")
+    field = options.get("field")
+    return {"field": field, "values": values_at(value, field, places) if places else [], "rows": len(places)}
+
+
 def matched(value, options, folder) -> dict:
     """The answer of the read ``output.match`` of the stored table *value*,
     as *options* asks it: ``field``, the key column, and one of ``where``,
     ``top`` and ``values`` (the module's docstring). ``{field, values,
     rows}``, for ``top`` a ``tie`` at its cut, and for ``values`` the
-    ``missing`` ones too. With ``rows``, a
+    ``missing`` ones too. With ``places``, the key values of the rows there
+    (:func:`_at_places`). With ``rows``, a
     whole number from 1 to :data:`MAX_ROWS`, the rows themselves
     (:func:`_rows`), ``field`` naming the column ``values`` reads; with
     ``at`` alone, the one row at that position (:func:`_row_of`). DuckDB
@@ -759,6 +774,8 @@ def matched(value, options, folder) -> dict:
         raise _refused(400, "bad-read", "a match is a mapping")
     if "at" in options:
         return _row_of(value, options)
+    if "places" in options:
+        return _at_places(value, options)
     ways = [way for way in ("where", "top", "values") if way in options]
     # ``names`` is what a read in a child adds of the rasters it staged.
     if len(ways) != 1 or set(options) - {"field", "where", "top", "values", "rows", "names"}:

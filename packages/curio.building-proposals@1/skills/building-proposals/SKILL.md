@@ -37,6 +37,7 @@ return curio_edit_features(input_0, [
 ], key="building_id")
 ```
 
+- For a person to draw or pick outlines, the Map Editor needs an Autark map of its own: a data edge from the Map Editor to that map, and an interaction edge between the two. The map after Stack Blocks is not one. Wire it whenever you add a Map Editor for outlines.
 - An outline drawn over a building leaves it standing: remove what is in the way, as building 3 is here.
 - `set` by `building_id` marks every row with that id, and the blocks replace them all. In an OpenStreetMap layer from an Autark node, buildings that touch share one `building_id`, so that is a whole row of houses. To build on one of them, mark it by its `osm_id` too: `{"op": "set", "where": "building_id == 7 and osm_id == 72", "column": "design", "value": 1}`. A row left without the mark stays as it is.
 - Every marked outline gets the same blocks. For another design elsewhere in the city, wire a second Stack Blocks after the first, and mark its outlines in a column of their own, named in its `mark_column`.
@@ -56,7 +57,7 @@ A block is a place in three lists, from the ground up.
 
 - A tower of 60 m on a podium of 15 m: `heights` `[15, 60]`, `widths` `[100, 50]`, `depths` `[100, 50]`.
 - Three more floors on a building as it stands: mark it, `heights` `[0, 10.2]`.
-- A tower of 25 by 40 m on a lot turned against the map: `sizes` `meters`, `widths` `[25]`, `depths` `[40]`. In percent the box runs along the map's axes, so on such a lot it cuts corners off.
+- A tower of 25 by 40 m on a lot turned against the map: `sizes` `meters`, `widths` `[25]`, `depths` `[40]`. In percent the box runs along the map's axes, so on such a lot it cuts corners off. A size above the lot's own side keeps it whole: `widths` `[500, 25]`, `depths` `[500, 40]` is that tower on a base that fills the lot.
 - A wide and a slender tower with the same floor area: the same `floor_area` in both, and other `widths` and `depths`. The heights follow.
 
 A block stands in the middle of the outline's box, cut to the outline, so a courtyard stays open. None is wider or deeper than the one below it: a tower that widens as it rises is not a design it makes.
