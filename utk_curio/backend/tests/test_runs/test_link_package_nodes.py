@@ -294,11 +294,13 @@ def _rain(hours: int) -> str:
 
 
 def _names(input_ref) -> list[str]:
-    """The outputs an input names, one to a circle."""
+    """The outputs an input names, one to a circle, those a pool gathers on
+    one in their place."""
     if not isinstance(input_ref, dict):
         return []
-    parts = input_ref["data"] if input_ref.get("dataType") == "outputs" else [input_ref]
-    return [part["path"] for part in parts if part.get("path")]
+    if input_ref.get("dataType") == "outputs":
+        return [name for part in input_ref["data"] for name in _names(part)]
+    return [input_ref["path"]] if input_ref.get("path") else []
 
 
 class Tab:
@@ -572,6 +574,37 @@ def test_the_runs_of_this_tab_are_followed_through_every_node_between(client, fl
     _shows(answer, hers)
     if between == "two-circles":
         _needs(tab.run("depth", read[::-1]), "changed")
+
+
+@pytest.mark.parametrize("asked", ["run-this-node", "run-all"])
+def test_the_stored_result_shows_below_a_pool_of_two_nodes_on_one_circle_of_two(
+    client, flow, sandbox, monkeypatch, asked,
+):
+    """A pool gathers rain and clean on depth's first circle, and rain is on
+    the second: each is told in its place. A Run All makes both anew, after a
+    new version of Curio. The same outputs in other places are another input."""
+    rain, clean, depth = _nodes()
+    hers = _alices(client, flow, [rain, clean, {"id": "pool", "type": POOL, "content": ""}, depth], [
+        _edge("rain", "clean"), _edge("rain", "pool"), _edge("clean", "pool", "in_1"),
+        _edge("pool", "depth"), _edge("rain", "depth", "in_1"),
+    ])
+    tab, rained, cleaned = Tab(client, flow, sandbox, hers.pid), hers.made["rain"], hers.made["clean"]
+    if asked == "run-all":
+        monkeypatch.setattr("utk_curio.__version__", "99.0.0")
+        rained = tab.run("rain").output
+        cleaned = tab.run("clean", [rained]).output
+        assert not {rained, cleaned} & {hers.made["rain"], hers.made["clean"]}, "nothing ran above it in carol's tab"
+
+    def several(*circles):
+        return {"dataType": "outputs", "data": [
+            several(*each) if isinstance(each, list) else {"path": each, "dataType": "dataframe"} for each in circles
+        ]}
+
+    def played(*circles):
+        return tab.run("depth", input=several(*circles), inputSlots=[0, 1])
+
+    _shows(played([rained, cleaned], rained), hers)
+    _needs(played(rained, [cleaned, rained]), "changed")
 
 
 @pytest.mark.parametrize("since", ["curio-was-updated", "a-shift-click"])

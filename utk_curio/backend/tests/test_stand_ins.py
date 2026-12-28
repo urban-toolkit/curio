@@ -7,8 +7,9 @@ Inside it the model's stand-in, the map tiles the dataflow's nodes read and the
 photo's service are there; after it, whatever happened inside, none of them is.
 The tiles that come with Curio are not put there: a run finds them.
 The tiles are those the nodes' code asks for, however it names them, and the
-comparison run hands them to the sandbox. Browser-free, so it lives in the unit
-sweep, as ``test_photos_in_a_page.py`` does.
+comparison run hands them to the sandbox. The street map under a dataflow's
+maps is answered in the page, with one drawn tile. Browser-free, so it lives in
+the unit sweep, as ``test_photos_in_a_page.py`` does.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from urllib.error import HTTPError
 
 import pytest
 import requests
+from PIL import Image
 
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles
@@ -31,7 +33,17 @@ from utk_curio.backend.tests._support import tile2net_answers
 from utk_curio.backend.tests._support.tile_service import picture_of
 from utk_curio.backend.tests._support.tile_sources import autark_asks
 from utk_curio.backend.tests._unit_fixtures import app, client, db, tmp_curio, user_and_token  # noqa: F401 - fixtures
-from utk_curio.backend.tests.test_frontend.utils import declared_photo, sandbox, stand_ins, tiles_read, tiles_under
+from utk_curio.backend.tests.test_frontend.utils import (
+    STREET_BASEMAPS,
+    declared_photo,
+    drawn_tile,
+    draws_streets,
+    sandbox,
+    stand_ins,
+    street_tiles,
+    tiles_read,
+    tiles_under,
+)
 from utk_curio.backend.tests.test_frontend.utils.photos import PhotoService
 from utk_curio.backend.tests.test_frontend.workflow_spec import parse_workflow_dict
 from utk_curio.backend.tests.test_photos_in_a_page import Page
@@ -229,6 +241,81 @@ def test_a_dataflow_that_lacks_nothing_asks_no_stack_and_leaves_its_page_alone(m
     monkeypatch.setattr(stand_ins, "api_json", None)
     with stand_ins.stand_ins_in_place(None, "http://stack", "a-token", {"dataflow": {"nodes": [], "edges": []}}):
         pass
+
+
+# ---------------------------------------------------------------------------
+# The street map under a map
+# ---------------------------------------------------------------------------
+
+STREETS = "https://tile.openstreetmap.org"
+
+
+def _maps(*basemaps) -> dict:
+    """The JSON of a dataflow with an Autark node for each of *basemaps*, each
+    of one map over it, None for a map with no basemap."""
+    views = [{"layerRefs": [{"dataRef": "input_0"}]} | ({"basemap": base} if base else {}) for base in basemaps]
+    return {"dataflow": {"nodes": [{"id": f"map-{at}", "type": "curio.builtin/autk-grammar", "content": json.dumps({"map": view})}
+                                   for at, view in enumerate(views)], "edges": []}}
+
+
+@pytest.mark.parametrize("basemap, over_streets", [
+    *[({"source": preset}, True) for preset in STREET_BASEMAPS],
+    ({"source": "input", "input": 0}, False), ({"source": "esriWorldImagery"}, False), (None, False),
+])
+def test_a_map_over_openstreetmaps_tiles_is_told_from_the_others(basemap, over_streets):
+    assert draws_streets(_maps(basemap)) is over_streets
+    # One such map is enough, and so is one of the several maps of a node.
+    assert draws_streets(_maps(None, basemap)) is over_streets
+    views = [json.loads(node["content"])["map"] for node in _maps(None, basemap)["dataflow"]["nodes"]]
+    several = {"id": "maps", "type": "curio.builtin/autk-grammar", "content": json.dumps({"map": views})}
+    assert draws_streets({"dataflow": {"nodes": [several], "edges": []}}) is over_streets
+    # A chip for a value, which is no JSON before a run, changes nothing.
+    chipped = _maps(basemap)
+    chipped["dataflow"]["nodes"][0]["content"] = chipped["dataflow"]["nodes"][0]["content"].replace(
+        '"layerRefs": [{', '"layerRefs": [{"opacity": [!! see_through !!], ')
+    assert "[!! see_through !!]" in chipped["dataflow"]["nodes"][0]["content"]
+    assert draws_streets(chipped) is over_streets
+
+
+def test_the_maps_of_every_shipped_dataflow_are_read():
+    shipped = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in (REPO / "docs" / "examples").rglob("*.json")}
+    over_streets = {name for name, held in shipped.items() if isinstance(held, dict) and "dataflow" in held and draws_streets(held)}
+    assert "52-downtown-brooklyn-lots" in over_streets and "06-back-bay-road-sunlight" in set(shipped) - over_streets
+
+
+def test_a_page_gets_the_drawn_tile_for_every_place_and_its_asks_are_kept():
+    page = Page()
+    with street_tiles(page) as asked:
+        there, elsewhere = page.ask(f"{STREETS}/14/4825/6160.png"), page.ask(f"{STREETS}/3/1/2.png")
+        assert (there.status, there.kind, there.headers["access-control-allow-origin"]) == (200, "image/png", "*")
+        assert there.body == elsewhere.body == drawn_tile()
+        # What is no tile of a place gets none, and never the real service's answer.
+        assert page.ask(f"{STREETS}/copyright").status == 404
+    assert asked == ["14/4825/6160", "3/1/2"]
+    # A map still on the page goes on asking after the block.
+    assert page.ask(f"{STREETS}/3/1/3.png").body == drawn_tile()
+
+
+def test_the_drawn_tiles_streets_go_on_into_the_tiles_beside_it_and_pass_for_ground():
+    picture = Image.open(io.BytesIO(drawn_tile())).convert("RGB")
+    assert picture.size == (256, 256)
+    across, down = ([picture.getpixel(at) for at in edge] for edge in ([(x, 0) for x in range(256)], [(0, y) for y in range(256)]))
+    # Four streets cross each edge, and leave it where the next tile's begin.
+    assert across == [picture.getpixel((x, 255)) for x in range(256)] == down
+    assert sum(1 for before, now in zip(across, across[1:]) if before == across[0] != now) == 4
+    # The check of a map's framing takes 8 levels off its corner for the map's ground.
+    ground, street = sorted(color for _count, color in picture.getcolors())
+    assert max(b - a for a, b in zip(ground, street)) <= 8
+
+
+@pytest.mark.parametrize("basemap, asks", [({"source": "osmLight"}, True), (None, False)])
+def test_a_dataflows_page_is_given_the_streets_only_when_a_map_of_it_draws_them(basemap, asks, monkeypatch):
+    monkeypatch.setattr(stand_ins, "api_json", None)
+    page = Page()
+    with stand_ins.stand_ins_in_place(page, "http://stack", "a-token", _maps(basemap)):
+        assert hasattr(page, "_handler") is asks
+        if asks:
+            assert page.ask(f"{STREETS}/14/4825/6160.png").body == drawn_tile()
 
 
 # ---------------------------------------------------------------------------

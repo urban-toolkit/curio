@@ -2,9 +2,9 @@
 
 A Map Editor node (its type id is still ``curio.builtin/edit-features``) keeps
 its edits in its code: one ``curio_edit_features(...)`` call, which the node
-writes and reads back. Code the node cannot read is refused wherever an agent
-writes a node's code: at the mint of ``node.create`` and of
-``node.content.write``, and in Solve, verified or not, before the sandbox
+writes and reads back. Code the node cannot read, or whose run would fail, is
+refused wherever an agent writes a node's code: at the mint of ``node.create``
+and of ``node.content.write``, and in Solve, verified or not, before the sandbox
 runs it. A run's report of ids no feature has is a made-up id, read from the
 run's whole output, past the tail a record keeps too. And Solve's context
 gives a node the Map Editor calls of its neighbours.
@@ -17,7 +17,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import shutil
+import textwrap
+
+import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_source_grounding_routes import (
@@ -61,6 +65,8 @@ PROBLEM = (
 #: lands in the node: without the blank lines around it.
 REMOVE_TWO = NOTE + 'return curio_edit_features(input_0, [\n    {"op": "remove", "ids": [2]},\n], key="building_id")\n'
 REMOVE_TWO_LANDED = REMOVE_TWO.strip()
+#: The same call with no key column, which every run raises on.
+KEYLESS = REMOVE_TWO.replace(', key="building_id"', "")
 LOADER = "return 1\n"
 
 
@@ -169,6 +175,118 @@ class TestTheMintsHoldAnAgentsCodeToTheNodesReader:
         assert _changes(_run(client, token, project, att, "keep it")), _tool_results(calls[-1], "node.content.write")
 
 
+#: An edit of a whole layer: the property it adds tells which layer it went to.
+MARK = {"op": "add_column", "column": "marked", "value": True}
+
+
+def _over_two(*edits, named: str = "") -> str:
+    """The code of a Map Editor node that two inputs feed: a call with *edits*
+    and the keywords *named*."""
+    listed = "".join(f"    {edit!r},\n" for edit in edits)
+    return f"return curio_edit_features([input_0, input_1], [\n{listed}], {named}by_input=True)\n"
+
+
+def _layer(name: str, place: int) -> dict:
+    """A layer of one point, *name*, as an Autark node hands it on."""
+    feature = {"type": "Feature", "geometry": {"type": "Point", "coordinates": [place, place]},
+               "properties": {"osm_id": place, "building_id": place}}
+    return {"dataType": "geodataframe", "layerName": name, "layerType": "points",
+            "data": {"type": "FeatureCollection", "features": [feature]}}
+
+
+def _marked(code: str) -> list[str]:
+    """The layers a run of *code* marks (:data:`MARK`), its first input
+    bringing two layers and its second one. The sandbox's step runs it, and
+    what the step raises is raised."""
+    from utk_curio.sandbox.util.feature_edits import edit_features
+
+    space = {"curio_edit_features": edit_features}
+    exec("def node(input_0, input_1):\n" + textwrap.indent(code, "    "), space)
+    two = {"dataType": "outputs", "data": [_layer("table_osm_roads", 1), _layer("table_osm_buildings", 2)]}
+    with contextlib.redirect_stdout(io.StringIO()):
+        made = space["node"](two, _layer("table_osm_parks", 3))
+    return [layer["layerName"] for layer in made["data"]
+            if any("marked" in feature["properties"] for feature in layer["data"]["features"])]
+
+
+class TestACallNoRunTakesNeverLands:
+    """A run of a call over several inputs, which bring several layers, cannot
+    tell which one an edit that names none is for, nor, for any call, the
+    features of a layer whose key column nothing names. The step raises, so
+    such a call is refused as it is written, naming its edits and names that
+    work."""
+
+    def test_a_write_whose_edit_names_no_layer_lands_nothing_and_says_which_edit(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        project = _project(client, user, token, [
+            {"id": "city", "type": DL, "content": LOADER, "x": 0, "y": 0},
+            {"id": "parks", "type": DL, "content": LOADER, "x": 0, "y": 400},
+            {"id": "edit", "type": EDIT, "content": NEW_NODE_OF_TWO, "goal": "Mark the buildings", "x": 700, "y": 0},
+        ], [
+            {"id": "e0", "source": "city", "target": "edit", "sourceHandle": "out", "targetHandle": "in"},
+            {"id": "e1", "source": "parks", "target": "edit", "sourceHandle": "out", "targetHandle": "in_1"},
+        ])
+        _install(client, token, project, NB)
+        att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "edit"})
+        code = _over_two({**MARK, "enabled": False}, MARK, {**MARK, "layer": "table_osm_parks"}, named='key="osm_id", ')
+        calls = _script(monkeypatch, [_write_tail("edit", code), "I could not write it."])
+        body = _run(client, token, project, att, "mark the buildings")
+        assert not _proposals(body) and not _changes(body), "a call whose run cannot tell the layer of an edit landed"
+        [refusal] = _refusals(calls, "node.content.write")
+        assert "nothing changed" in refusal and re.findall(r"edit (\d+)", refusal) == ["2"], refusal
+
+    def test_a_call_is_refused_when_its_run_raises_and_only_then(self, tmp_curio):
+        from utk_curio.backend.app.agents.domain import map_edits
+
+        on_buildings, off = {**MARK, "layer": "table_osm_buildings"}, {**MARK, "enabled": False}
+        drawn = {"op": "add", "layer": "sketch", "id": "a", "geometry": {"type": "Point", "coordinates": [4, 4]}}
+        wrong = []
+        for edits, named in (
+            ((MARK,), 'key="osm_id", '),
+            ((on_buildings, MARK), 'key="osm_id", '),
+            ((MARK,), 'key="osm_id", layer="input_1", '),
+            ((on_buildings,), 'key="osm_id", '),
+            ((off, on_buildings), 'key="osm_id", '),
+            ((off,), 'key="osm_id", '),
+            ((off,), ""),
+            ((on_buildings,), ""),
+            ((on_buildings,), 'keys={"table_osm_roads": "osm_id"}, '),
+            ((on_buildings,), 'keys={"table_osm_buildings": "osm_id"}, '),
+            ((drawn,), 'new_layers=[{"name": "sketch", "geometry": "Point"}], '),
+            ((), ""),
+        ):
+            code, raised = _over_two(*edits, named=named), None
+            try:
+                _marked(code)
+            except ValueError as error:
+                raised = str(error)
+            refusal = map_edits.refusal(None, None, EDIT, code)
+            if (refusal is None) != (raised is None):
+                wrong.append({"code": code, "the run raised": raised, "refused for": refusal})
+        assert not wrong, wrong
+
+    def test_the_names_a_refusal_gives_are_names_a_run_takes(self, tmp_curio):
+        """A call with neither a layer nor a key is told of both at once, its
+        three edits by their numbers, in what a Solve keeps of a failure.
+        ``input_1`` is the one layer that input brings, whatever its own name,
+        and a layer of an input that brings several goes by its own. The page
+        the agents read names the same two."""
+        from utk_curio.backend.app.agents.application.solve import budgets
+        from utk_curio.backend.app.agents.domain import kept_text, map_edits
+        from utk_curio.backend.tests.test_agents.test_map_edits_page import _page
+
+        refusal = map_edits.refusal(None, None, EDIT, _over_two(MARK, MARK, MARK))
+        assert refusal, "a call no run takes is not refused"
+        assert refusal.count("edit 1, 2, 3") == 2, refusal
+        assert kept_text.kept(refusal, None, budgets.ATTEMPT_DETAIL_CHARS) == refusal, len(refusal)
+        names, [key] = re.findall(r'layer="(\w+)"', refusal), re.findall(r'key="(\w+)"', refusal)
+        marked = {name: _marked(_over_two({**MARK, "layer": name}, named=f'key="{key}", ')) for name in names}
+        assert marked == {"input_1": ["table_osm_parks"], "table_osm_buildings": ["table_osm_buildings"]}, refusal
+        assert [name for name in names if f'"{name}"' not in _page()] == []
+
+
 #: The two buildings a Map Editor node edits in the Solve tests.
 BUILDINGS = {"type": "FeatureCollection", "features": [
     {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}, "properties": {"building_id": 1}},
@@ -244,6 +362,26 @@ class TestSolveHoldsAnAgentsCodeToTheNodesReader:
         assert not any('"delete"' in call["code"] for call in sandbox.calls), sandbox.calls
         # The correction was told why, in the node's own words.
         assert "Map Editor" in inputs[1]["validationError"] and PROBLEM in inputs[1]["validationError"]
+
+    @pytest.mark.parametrize("refused", [UNREADABLE, KEYLESS], ids=["not-read", "no-run-takes-it"])
+    def test_a_builder_that_sends_a_refused_call_again_is_told_so_and_stopped(
+        self, app, tmp_curio, monkeypatch, refused,
+    ):
+        """As one that sends code again whose run failed is: told that it
+        repeats itself, and stopped after as many repeats, the call never run."""
+        from utk_curio.backend.app.agents.application.solve import budgets
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        monkeypatch.setenv("CURIO_SOLVE_MAX_ATTEMPTS", "20")
+        sandbox = _Sandbox({})
+        _events, outcome, inputs = _solve_rounds(app, [refused] * 20, sandbox)
+        kinds = [attempt["kind"] for attempt in outcome["attempts"]]
+        repeats = budgets.MAX_REPEATED_ATTEMPTS_HARD
+        assert kinds == ["map-edits"] + ["repeated-attempt"] * repeats, (len(kinds), kinds[:3])
+        assert outcome["stoppedBy"] == "repeat", outcome["stoppedBy"]
+        assert not [call for call in sandbox.calls if str(call.get("nodeType")).startswith(EDIT)], sandbox.calls
+        first, again = inputs[1]["validationError"], inputs[2]["validationError"]
+        assert again == agent_text.message("solve.repeated-attempt", previous_error=first), again
 
     def test_an_unverified_solve_never_writes_code_the_node_cannot_read(
         self, client, user_and_token, tmp_curio, monkeypatch,

@@ -591,13 +591,14 @@ _MAP_LIT_KEYS_JS = """async ([id, key]) => {
     return { lit: picks[0].lit.map((p) => p[key]) };
 }"""
 
-# The middle of the bar of a Vega-Lite chart whose row holds *value* in *key*,
-# in window coordinates, from the chart's view as it lays the chart out now,
+# The middle of the mark of a Vega-Lite chart whose row holds *value* in *key*,
+# a bar or a cell unless *type* names another mark, such as a "symbol", in
+# window coordinates, from the chart's view as it lays the chart out now,
 # as _VEGA_POINTER_PATH_JS (utils/node_drawings.py) places a mark: an item's
 # bounds are in its group's coordinates, and the canvas draws the root group
 # at the view's origin plus its padding, scaled as the canvas is. Null while
-# the chart draws no such bar.
-_VEGA_BAR_MIDDLE_JS = """([id, key, value]) => {
+# the chart draws no such mark.
+_VEGA_MARK_MIDDLE_JS = """([id, key, value, type = "rect"]) => {
     const view = (window.__curioVegaViews || {})["vega" + id];
     const canvas = document.querySelector(`#vega${id} canvas`);
     if (!view || !canvas || !canvas.offsetWidth || !canvas.offsetHeight) return null;
@@ -607,7 +608,7 @@ _VEGA_BAR_MIDDLE_JS = """([id, key, value]) => {
     let middle = null;
     const visit = (mark, dx, dy) => {
         if (!mark || middle) return;
-        if (mark.marktype === "rect" && mark.role === "mark") {
+        if (mark.marktype === type && mark.role === "mark") {
             const item = (mark.items || []).find((it) => it.datum && String(it.datum[key]) === String(value));
             const b = item && item.bounds;
             if (b && b.x2 > b.x1 && b.y2 > b.y1) {
@@ -2433,7 +2434,7 @@ class TestWorkflowCanvas:
         chart = f"#vega{EXAMPLE_40_CHART} canvas"
         frame_node(page, EXAMPLE_40_CHART)
         dismiss_toasts(page)
-        middle = page.evaluate(_VEGA_BAR_MIDDLE_JS, [EXAMPLE_40_CHART, BUILDING_ID, tallest])
+        middle = page.evaluate(_VEGA_MARK_MIDDLE_JS, [EXAMPLE_40_CHART, BUILDING_ID, tallest])
         assert middle, f"the chart draws no bar for building {tallest}"
         x, y = assert_in_view(page, *middle, f"building {tallest}'s bar")
         assert page.evaluate(_ON_TOP_JS, [chart, x, y]), f"something covers building {tallest}'s bar"

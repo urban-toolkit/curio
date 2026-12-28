@@ -6,11 +6,11 @@
     {
       "id": 1,
       "prompt": "Add an Autark histogram of the buildings' heights that I can brush, fed by the OpenStreetMap layers node.",
-      "expected_output": "One new Autark node whose document is a single plot: a bar mark with a binning-1d transform over height, its dataRef table_osm_buildings (the name the OpenStreetMap layers node gives its buildings), a brush event, and neither a data section nor a map.",
+      "expected_output": "One new Autark node whose document is a single plot: a bar mark with a binning-1d transform over height, its dataRef the buildings layer of the OpenStreetMap layers node, by the name that node gives it, table_osm_buildings, or by its layer chip, [!! input_0:table_osm_buildings !!], which a run reads as that name; a brush event; and neither a data section nor a map.",
       "assertions": [
         "The answer creates one new node (node.create) of type curio.builtin/autk-grammar.",
         "Its document has a \"plot\" with \"mark\": \"bar\", a \"binning-1d\" transform and an \"axis\" that names height.",
-        "The plot's \"dataRef\" is table_osm_buildings, the name the OpenStreetMap layers node gives its buildings.",
+        "The plot's \"dataRef\" is the buildings layer of the OpenStreetMap layers node: the name that node gives it, table_osm_buildings, or its layer chip, [!! input_0:table_osm_buildings !!].",
         "The document has no \"data\" section that loads OpenStreetMap again, and no \"map\": it reads its input and draws one view.",
         "The plot names a brush event, such as \"events\": [\"brushX\"]."
       ],
@@ -19,7 +19,8 @@
         {"assertion": 2, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "plot.mark", "equals": "bar"},
         {"assertion": 2, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"preset\"\\s*:\\s*\"binning-1d\""},
         {"assertion": 2, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"axis\"\\s*:\\s*[\\[{][^\\]}]*\"height\""},
-        {"assertion": 3, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "plot.dataRef", "equals": "table_osm_buildings"},
+        {"assertion": 3, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "plot.dataRef"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"dataRef\"\\s*:(?!\\s*(?:\"table_osm_buildings\"|\"?\\[!!\\s*input_0:table_osm_buildings\\s*!!\\]\"?))", "absent": true},
         {"assertion": 4, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "data", "absent": true},
         {"assertion": 4, "kind": "spec", "type": "curio.builtin/autk-grammar", "path": "map", "absent": true},
         {"assertion": 5, "kind": "code", "type": "curio.builtin/autk-grammar", "pattern": "\"events\"\\s*:\\s*(?:\\[[^\\]]*)?\"brush"}

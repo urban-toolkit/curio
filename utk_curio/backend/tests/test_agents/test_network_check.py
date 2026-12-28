@@ -1019,6 +1019,32 @@ def test_the_network_fixers_turn_keeps_the_card_and_its_next_turn_reads_it_as_on
     assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
 
 
+def test_a_map_no_map_editor_feeds_says_so_beside_what_never_ran_to_an_agent_that_mends(client, flow, script):
+    """Told only to have the sidewalks run, the Network Fixer promised to mend
+    them then, which network.fix refuses: no Map Editor feeds the plain map. It
+    is told both. The map below a Map Editor needs the run alone, and a map of
+    areas, once they ran, has no lines to mend. An agent that does not hold
+    network.fix is told of the run alone too
+    (:func:`test_with_nothing_on_the_server_to_read_it_says_what_to_run`)."""
+    attached = _attached(client, flow)
+
+    def told(node_id: str) -> str:
+        _turn(client, flow, script, attached, ("network.check", {"nodeId": node_id}), "Run the sidewalks first.")
+        _config, messages = script.calls[-1]
+        [said] = [message["content"] for message in messages
+                  if str(message.get("content") or "").startswith("[tool result] network.check: error\n")]
+        return said.split("\n", 1)[1]
+
+    run_first = _message("network.no-input", node="Plain map", above="Sidewalks")
+    plain = told("plain")
+    assert plain.startswith(run_first), plain
+    also = plain[len(run_first):]
+    assert "network.fix" in also and "Map Editor" in also and "Plain map" in also, plain
+    assert told("map") == _message("network.no-input", node="Mend the walks", above="Sidewalks")
+    _played(client, flow, _areas())
+    assert told("plain") == _message("network.no-lines", node="Plain map")
+
+
 def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, client, flow, script):
     """The first evaluation of the skill network-fixes, made with the tools.
     Before Walks runs, the check says to run it. After it, the golden answer
