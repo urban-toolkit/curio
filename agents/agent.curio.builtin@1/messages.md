@@ -361,6 +361,10 @@ your dataflowPlan was invalid: fix exactly these problems and resend the complet
 
 params.content must be a non-empty string
 
+## mint.no-code-to-start-from
+
+the {label} template comes with no code of its own to start from: give the node's whole content in params.content
+
 ## mint.content-object-for-code
 
 params.content is a JSON {json_type}, but a {label} node holds {engine} code: send the code itself in params.content, as one string. Only a chart's or a map's node takes a JSON document as its content.
@@ -3230,7 +3234,7 @@ What you can do
 
 ## network-fix.card-line
 
-Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add the node, and you connect it.
+Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add it, connected to {above}, and you connect it to {node}.
 
 ## network-fix.misfits
 
@@ -3928,6 +3932,10 @@ The person you work for selected these.
 ## output-rows.own-selection-not-exact
 
 The person you work for selected {rows} rows here, and their message names them by {values} values of {field}, which {count} rows of this output hold: these are not exactly the rows they selected, so say so.
+
+## output-rows.own-selection-in-a-part
+
+The person you work for selected {rows} rows here, and their message names them by {values} values of {field}. These are the {count} rows of part {part} alone that hold one of those values. The node's other inputs may hold some too: read each with part. Never say that these are the rows they selected.
 
 ## output-rows.agents-and-own
 

@@ -27,7 +27,7 @@ A node that only draws its input hands on what it was fed. A node whose document
 
 ### Its selections
 
-A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, its layer, the field that identifies its rows, how many rows and their keys.
+A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, the field that identifies its rows, the input they came on when the node has several, how many and their keys.
 
 On a map whose "basemap" has "isPick": true, such as one of an aerial photo, and no layer that picks, a person selects the basemap's tiles instead: a double-click selects every tile of its "pickZoom" inside the tile shown there, or drops them when all are selected. Their field is tile_id, a tile's zoom/column/row, such as 17/33632/48716, and the message says how many tiles in place of rows.
 

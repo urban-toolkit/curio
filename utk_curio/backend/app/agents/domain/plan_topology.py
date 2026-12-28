@@ -309,7 +309,8 @@ NOT_READ = "not-read"
 
 def data_edge_problems(plan: dict, type_of_endpoint, templates: dict) -> list[dict]:
     """The plan's data edges the canvas would not draw for a person, by its
-    own rule (``ConnectionValidator.checkBoxCompatibility``): the types of the
+    own rule (``ConnectionValidator.checkBoxCompatibility``, whose cases in
+    ``ConnectionValidator.cases.json`` both sides run): the types of the
     source's output ports, all together, hold one the target's input ports
     take. Each as ``{index, why, source, target, hands, reads}``: *why* is
     :data:`HANDS_NOTHING_ON` for a source with no output port, a file's

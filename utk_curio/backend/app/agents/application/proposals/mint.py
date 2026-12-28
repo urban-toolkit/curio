@@ -971,7 +971,8 @@ def _node_create_content(
     (``plans._content_starters``), and the request gives none. With none
     given, a node of any other template that comes with working code starts
     from that code, as one dropped from the palette does
-    (``starters.working_starter``)."""
+    (``starters.working_starter``), and the refusal of one that comes with
+    none says so."""
     from utk_curio.backend.app.packages import service as packages_services
 
     # A chart's or a map's node takes its document as an object too, as its
@@ -984,12 +985,16 @@ def _node_create_content(
             widgets=", ".join(w["name"] for w in whole["widgets"]),
         )
     starter = whole
-    if whole is None and not given and (raw is None or isinstance(raw, str)):
+    gave_none = whole is None and not given and (raw is None or isinstance(raw, str))
+    if gave_none:
         starter = packages_services.working_starter(user_key, project_id, entry["id"])
     proposed = starter["content"] if starter is not None else given
-    # A node that holds no content, such as a Data Pool, is added without it.
-    holds_none = not proposed and entry.get("contentKind") == CONTENT_KIND_NONE
-    return proposed, starter, whole is not None, None if holds_none else _content_refusal(raw, proposed, entry)
+    refusal = _content_refusal(raw, proposed, entry)
+    if not proposed and entry.get("contentKind") == CONTENT_KIND_NONE:
+        refusal = None  # A node that holds no content, such as a Data Pool, is added without it.
+    elif not proposed and gave_none:
+        refusal = agent_text.message("mint.no-code-to-start-from", label=entry.get("label") or entry["id"])
+    return proposed, starter, whole is not None, refusal
 
 
 def _declared_widgets(user_key: str, project_id: str, entry: dict) -> list:

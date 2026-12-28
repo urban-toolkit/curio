@@ -1,7 +1,18 @@
 """dev/112 (DEC-070) — the one plan-topology helper: acyclicity over DATA
-edges of the NET graph, and the preamble's interaction-edge rule made
-executable from the roster."""
+edges of the NET graph, the preamble's interaction-edge rule made
+executable from the roster, and the canvas's rule of what a data edge
+carries, on the cases both sides run (``ConnectionValidator.cases.json``)."""
+import json
+from pathlib import Path
+
+import pytest
+
 from utk_curio.backend.app.agents.domain import plan_topology as pt
+
+#: The cases the canvas's ``ConnectionValidator`` runs too.
+CONNECTIONS = json.loads((
+    Path(__file__).resolve().parents[3] / "frontend" / "urban-workflows" / "src" / "ConnectionValidator.cases.json"
+).read_text(encoding="utf-8"))["cases"]
 
 
 def _edge(eid, src, dst, **over):
@@ -269,6 +280,24 @@ class TestInteractionEdgeErrors:
             "curio.builtin/vis-vega", "curio.builtin/vis-simple", "curio.builtin/autk-grammar",
         }
         assert packages_services  # the roster rows are the packages layer's own
+
+
+class TestDataEdgeProblems:
+    @pytest.mark.parametrize("case", CONNECTIONS, ids=[case["name"] for case in CONNECTIONS])
+    def test_a_plan_is_refused_what_the_canvas_does_not_draw(self, case):
+        templates = {"test.ports/source": {"outputs": [{"types": port} for port in case["hands"]]},
+                     "test.ports/target": {"inputs": [{"types": port} for port in case["reads"]]}}
+        types = {"a": "test.ports/source@1", "b": "test.ports/target"}
+        problems = pt.data_edge_problems({"edges": [{"from": "a", "to": "b"}]}, types.get, templates)
+        assert [problem["why"] for problem in problems] == ([case["why"]] if case["why"] else [])
+
+    def test_what_it_does_not_know_and_a_target_of_no_input_are_refused_nothing(self):
+        """The page draws none of these; a plan's fan-in check refuses the last."""
+        table = {"inputs": [{"types": ["DATAFRAME"]}], "outputs": [{"types": ["RASTER"]}]}
+        templates = {"test.ports/table": table, "test.ports/note": {"inputs": [], "outputs": []}, "test.ports/bare": {}}
+        for ends in (("gone", "table"), ("table", "gone"), ("bare", "table"), ("table", "note")):
+            types = dict(zip("ab", (f"test.ports/{end}" for end in ends)))
+            assert pt.data_edge_problems({"edges": [{"from": "a", "to": "b"}]}, types.get, templates) == [], ends
 
 
 class TestHelpers:

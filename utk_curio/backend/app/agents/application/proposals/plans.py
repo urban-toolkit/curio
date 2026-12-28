@@ -209,7 +209,8 @@ def _overfed(
     """dev/67-3 (DEC-051): each edge target the plan gives more connections
     than its template takes: its NET incoming degree, plan edges plus the
     SURVIVING existing edges (dev/59 victims excluded), against the template
-    registry's capacity. Each as ``{target, nodeType, sources, existing,
+    registry's capacity; a plan edge the dataflow holds already is that one
+    (:func:`_what_it_draws`). Each as ``{target, nodeType, sources, existing,
     total, most}``; unknown or out-of-scope templates fail open (no arity
     metadata → no refusal). ``node.create``'s ``inputs`` are judged by it
     too (``node_inputs.read``)."""
@@ -226,7 +227,7 @@ def _overfed(
         target = edge.get("target")
         surviving_in[target] = surviving_in.get(target, 0) + 1
     incoming: dict[str, list[str]] = {}
-    for edge in plan.get("edges", []):
+    for edge in _what_it_draws(plan, existing_edges, remove_node_set, remove_edge_set)["edges"]:
         if plan_topology.is_interaction_edge(edge):
             continue  # dev/112
         incoming.setdefault(edge["to"], []).append(edge["from"])
@@ -656,12 +657,9 @@ def _closes_a_cycle_now(user_key: str, project_id: str, plan: dict) -> str | Non
     fresh = dataflow_docs.live(user_key, project_id) or {}
     dataflow = fresh.get("dataflow") or {}
     edges = [e for e in dataflow.get("edges") or [] if isinstance(e, dict)]
-    closing = plan_topology.closing_plan_edges(
-        plan_topology.net_data_edges(
-            edges, plan, set(plan.get("removeNodes", [])), set(plan.get("removeEdges", [])),
-        ),
-        plan,
-    )
+    removed = set(plan.get("removeNodes", [])), set(plan.get("removeEdges", []))
+    drawn = _what_it_draws(plan, edges, *removed)
+    closing = plan_topology.closing_plan_edges(plan_topology.net_data_edges(edges, drawn, *removed), drawn)
     if not closing:
         return None
     _u, _v, path = closing[0]
@@ -1786,7 +1784,8 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
     """dev/112 (DEC-070): the topology refusal, or None: an interaction edge must reach a node that
     shows the selection it carries, a plan DATA edge must carry something its target reads, as the
     canvas asks of one a person draws, and none may close a cycle in the NET graph; validated
-    BEFORE anything materializes."""
+    BEFORE anything materializes. A data edge the dataflow holds already is not judged: the plan
+    draws nothing for it (:func:`_what_it_draws`)."""
     # dev/112 (DEC-070): topology validated BEFORE anything materializes, like
     # fan-in. (1) An interaction edge must reach a node that shows the
     # selection it carries (plan_topology.interaction_edge_errors): an
@@ -1805,8 +1804,9 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
         node = existing_nodes.get(endpoint)
         return node.get("type") if node else None
 
+    drawn = _what_it_draws(plan, existing_edges, remove_node_set, set(remove_edges))
     net_pairs = plan_topology.net_data_edges(
-        existing_edges, plan, remove_node_set, set(remove_edges)
+        existing_edges, drawn, remove_node_set, set(remove_edges)
     )
     # A Map Editor node's link is to a map it feeds once the plan applies.
     kind_errors = plan_topology.interaction_edge_errors(plan, _type_of_endpoint, available, net_pairs)
@@ -1823,7 +1823,7 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
     def _label(node_id: str) -> str:
         return _plan_endpoint_label(node_id, plan, existing_nodes, names=names)
 
-    closing = plan_topology.closing_plan_edges(net_pairs, plan)
+    closing = plan_topology.closing_plan_edges(net_pairs, drawn)
     if closing:
         cycle_errors = [
             agent_text.message(
@@ -1839,7 +1839,8 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
                     agent_text.message("plan.cycle-remedy")
                 ]
         )
-    empty = plan_topology.data_edge_problems(plan, _type_of_endpoint, available)
+    empty = [problem for problem in plan_topology.data_edge_problems(plan, _type_of_endpoint, available)
+             if plan["edges"][problem["index"]] in drawn["edges"]]
     if empty:
         return "\n- ".join([agent_text.message("plan.data-edges-invalid")]
                            + [_empty_edge_error(problem, plan["edges"][problem["index"]], _label) for problem in empty])
@@ -2331,6 +2332,15 @@ def _existing_plan_edge(edges: list, plan_edges: list, index: int, source: str, 
         if circle == named if named else circle not in taken:
             return e
     return None
+
+
+def _what_it_draws(plan: dict, existing_edges: list, remove_node_set: set, remove_edge_set: set) -> dict:
+    """*plan* without the edges that are connections the dataflow holds and
+    the plan keeps (:func:`_existing_plan_edge`), for which it draws nothing."""
+    doomed = plan_topology.removal_cascade(existing_edges, remove_node_set, remove_edge_set)
+    edges = plan.get("edges", [])
+    return {**plan, "edges": [edge for i, edge in enumerate(edges) if _existing_plan_edge(
+        existing_edges, edges, i, edge["from"], edge["to"], doomed) is None]}
 
 
 # A node's box as the canvas draws it when the node sets no size of its own

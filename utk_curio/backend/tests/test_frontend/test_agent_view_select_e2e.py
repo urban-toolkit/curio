@@ -28,16 +28,21 @@ with its card and Undo in Ana's chat:
    tag once, from what her chart shows. Selected again, Clear takes it off
    for everyone, and Ctrl+Z on the canvas leaves it cleared.
 
-A second test, with no agent, shares another dataflow the same way: Ana
+In another dataflow one chart stacks two tables, each on an input of its own.
+Ana clicks a building only the second holds, then one both hold, and asks the
+View Analyst each time: her message says which inputs hold what she clicked,
+and the agent reads it there.
+
+A third test, with no agent, shares another dataflow the same way: Ana
 brushes a scatterplot, and a tag on it takes the ids. Bob runs the dataflow,
 which draws his chart with no brush: the tag stays as Ana's brush wrote it,
 while her tab is in the room. Ana runs it, and her own chart drawn again
 empties it (#884).
 
-The last test checks the watcher both tests read the tag's changes with, on a
-stand-in for the canvas in a blank page whose clock is paused: the record
-holds a change the watcher's timer has not read yet, as a read of the tag
-finds it.
+The last test checks the watcher the first and the third read the tag's
+changes with, on a stand-in for the canvas in a blank page whose clock is
+paused: the record holds a change the watcher's timer has not read yet, as a
+read of the tag finds it.
 """
 
 from __future__ import annotations
@@ -68,6 +73,7 @@ from .utils import (
     assert_in_view,
     assert_vega_canvas_rendered,
     at_fraction,
+    captured_agent_prompts,
     drawing_selector,
     frame_node,
     mark_point,
@@ -187,9 +193,9 @@ def _spec() -> dict:
     }}
 
 
-def select_tail(params: dict) -> str:
-    """The model's reply that calls view.select with *params*, as the fenced protocol carries it."""
-    return "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "view.select", "params": params}}) + "\n```"
+def select_tail(params: dict, tool: str = "view.select") -> str:
+    """The model's reply that calls view.select, or *tool*, with *params*, as the fenced protocol carries it."""
+    return "```curio.v1\n" + json.dumps({"toolRequest": {"tool": tool, "params": params}}) + "\n```"
 
 
 class Dataflow:
@@ -294,6 +300,17 @@ def wait_for_lit(page, node_id: str, ids: list[int], expected: list[int], what: 
         page.wait_for_timeout(250)
         now = lit(page, node_id, ids)
     assert now == sorted(expected), f"{what}: {node_id} lights {now!r}, not {sorted(expected)!r}"
+
+
+def click_a_bar(page, node_id: str, across: float, what: str) -> None:
+    """Click the bar of the chart *node_id* nearest the fraction *across* of its width."""
+    page.evaluate(_UNSCROLL_JS, node_id)
+    frame_node(page, node_id)
+    selector = drawing_selector(page, node_id)
+    assert selector, f"{what} drew nothing"
+    mark = mark_point(page, selector, (across, 0.9))
+    assert mark, f"{what} has no bar {across:.0%} across"
+    page.mouse.click(*assert_in_view(page, mark["x"], mark["y"], f"a bar {across:.0%} across {what}"))
 
 
 #: Keeps every change of the tag's ids in this tab, from now on: it reads the
@@ -455,13 +472,7 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     # 3. Bob's click replaces it in his tab alone, and the tag takes his click,
     # as it takes any click. Show brings the agent's back in his tab alone,
     # and writes no tag.
-    bob.evaluate(_UNSCROLL_JS, CHART)
-    frame_node(bob, CHART)
-    selector = drawing_selector(bob, CHART)
-    assert selector, "Bob's chart drew nothing"
-    mark = mark_point(bob, selector, (0.5, 0.9))
-    assert mark, "Bob's chart has no bar halfway across"
-    bob.mouse.click(*assert_in_view(bob, mark["x"], mark["y"], "a bar halfway across Bob's chart"))
+    click_a_bar(bob, CHART, 0.5, "Bob's chart")
     deadline = time.monotonic() + 20
     while len(lit(bob, CHART, BOBS) or []) != 1 and time.monotonic() < deadline:
         bob.wait_for_timeout(250)
@@ -564,6 +575,61 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
     ana.wait_for_timeout(1500)
     expect(badge_of(ana, CHART)).to_have_count(0)
     wait_for_lit(ana, CHART, every, [], "Ana's chart, after Ctrl+Z on the canvas", timeout=3)
+
+
+#: Buildings 1 and 2 as they stand and 2 and 3 as planned, each table on an input of its own of one chart.
+STANDING, PLANNED, STACKED = "vs-standing", "vs-planned", "vs-stacked"
+
+
+def _stacked_spec() -> dict:
+    """The two tables and the chart that stacks them: a bar for building 1, 2 and 3, left to right."""
+    code = 'import pandas as pd\n\nreturn pd.DataFrame({"building_id": %s, "height_m": [100, 200]})\n'
+    return {"dataflow": {
+        "name": "Two tables in one chart", "task": "", "description": "", "packages": [], "datasets": [],
+        "nodes": [
+            _node(STANDING, "curio.builtin/data-loading", 0, 0, code % [1, 2]),
+            _node(PLANNED, "curio.builtin/data-loading", 0, 560, code % [2, 3]),
+            _node(STACKED, VEGA, 700, 0, json.dumps({**json.loads(CHART_SPEC), "data": {"name": "inputs"}})),
+        ],
+        "edges": [
+            _edge(STANDING, STACKED),
+            {**_edge(PLANNED, STACKED), "id": f"reactflow__edge-{PLANNED}out-{STACKED}in_1",
+             "sourceHandle": "out", "targetHandle": "in_1"},
+        ],
+    }}
+
+
+def told_after(dataflow, words: str) -> object:
+    """The JSON right after *words* in the last message that holds them, of all the model was sent since the last ask."""
+    sent = [str(message.get("content")) for messages in
+            captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id) for message in messages]
+    held = [content.partition(words)[2] for content in sent if words in content]
+    assert held, f"the model was never told {words!r}"
+    return json.JSONDecoder().raw_decode(held[-1])[0]
+
+
+def test_a_click_in_a_chart_of_two_inputs_is_read_in_the_input_that_holds_it(dataflow):
+    ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_stacked_spec())
+    dataflow.attach_agent()
+    dataflow.open(ana, "owner", (STANDING, PLANNED, STACKED))
+    run_all_and_wait(ana, timeout_ms=180000)
+    wait_for_lit(ana, STACKED, [1, 2, 3], [], "the chart, before a click")
+    read = select_tail({"nodeId": STACKED, "selected": True}, "node.output.read")
+    for building, across, inputs, part, says in (
+        (3, 0.85, [1], 1, "The person you work for selected these."),
+        (2, 0.5, [0, 1], 0, "The person you work for selected 2 rows here"),
+    ):
+        click_a_bar(ana, STACKED, across, "the chart")
+        wait_for_lit(ana, STACKED, [1, 2, 3], [building], f"the chart, after a click on building {building}")
+        panel = dataflow.ask(ana, "How tall is the one I picked?", read, f"I read building {building}.")
+        expect(panel.get_by_text(f"I read building {building}.", exact=True)).to_be_visible(timeout=60000)
+        assert told_after(dataflow, "Selections in the user's views: ") == [
+            {"node": STACKED, "field": "building_id", "inputs": inputs, "rows": len(inputs), "keys": [building]}]
+        found = told_after(dataflow, "[tool result] node.output.read: ok\n")
+        assert (found["part"], [row["cells"] for row in found["rows"]]) == (
+            part, [{"building_id": building, "height_m": 200}]), found
+        assert found["selection"].startswith(says), found
+        panel.get_by_role("button", name="Close chat").click()
 
 
 #: What Ana's brush picks on test_selection_tags_e2e's scatterplot: Bob (10, 9)

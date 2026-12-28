@@ -283,7 +283,7 @@ Read what one node made, as the canvas of the person you work for shows it: its 
 
 ## node.output.picture
 
-See one image a node made: a photo, a video's frame or a recording's spectrogram that a row of its output names, or a raster the node returned, drawn on the server at most 1,600 pixels on a side; its picture comes with the result. The output is the one node.output.read reads. Params: {"nodeId": "...", "row": <position>} (nodeId defaults to the node this agent is attached to), row being the position node.output.read gives each row, from 0. Add "column" when the row names more than one file, "index" for an item of a cell that holds a list, "at": <seconds> for a video's frame shown at that time (else the frame its poster shows), "area": [<left>, <top>, <right>, <bottom>], each a fraction from 0 to 1, for a closer look at a part of the picture, "part" for one of the inputs a node of several hands on; a raster takes none of them but area and part. Only a collection's media link names a file, and a file not cached on this machine is not fetched. At most {{pictures.per_turn}} pictures a turn, with view.picture's. A model that takes no pictures gets what the file says of itself instead, and a result that brings no picture says why.
+See one image a node made: a photo, a video's frame or a recording's spectrogram that a row of its output names, or a raster the node returned, drawn on the server at most 1,600 pixels on a side; its picture comes with the result. The output is the one node.output.read reads. Params: {"nodeId": "...", "row": <position>} (nodeId defaults to the node this agent is attached to), row being the position node.output.read gives each row, from 0. Add "column" when the row names more than one file, "index" for an item of a cell that holds a list, "at": <seconds> for a video's frame shown at that time (else the frame its poster shows), "area": [<left>, <top>, <right>, <bottom>], each a fraction from 0 to 1, for a closer look at a part of the picture (a raster's in shades of its own, which do not compare with the whole's), "part" for one of the inputs a node of several hands on; a raster takes area and part alone. Only a collection's media link names a file, and a file not cached on this machine is not fetched. At most {{pictures.per_turn}} pictures a turn, with view.picture's. A model that takes no pictures gets what the file says of itself instead, and a result that brings no picture says why.
 
 ### Native
 
@@ -291,12 +291,12 @@ See one image a node made: a photo, a video's frame or a recording's spectrogram
 
 ### Parameters
 
-- area: A closer look at a part of the picture, drawn as large as the whole: its left, top, right and bottom sides, each a fraction from 0 to 1 of the picture's width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half. Leave it out for the whole.
-- row: The row's position in the output, from 0, as node.output.read gives it. A raster takes none.
+- area: A closer look at a part of the picture, drawn as large as the whole: its left, top, right and bottom sides, each a fraction from 0 to 1 of the picture's width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half. A raster's part has shades of its own, which do not compare with the whole's. Leave it out for the whole.
+- row: The row's position in the output, from 0, as node.output.read gives it.
 - column: The column whose file to see, when the row names more than one.
 - index: One item of a cell that holds a list, from 0.
 - at: A video's time in seconds, from 0, for the frame shown at that time. Leave it out for the frame its poster shows.
-- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order; a raster that is one of them takes it too. A list, a tuple or a dict a node returned is one output.
+- part: One of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output.
 
 ## view.select
 

@@ -20,7 +20,7 @@ A view is what a node draws: a chart, a map or a plot. Each kind of node that dr
 
 ### Reading what a node made
 
-node.output.read gives a node's output as the user's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the node's last result, whoever in the dataflow ran it, and the dataflow's saved output when there is none, and its source says which: "last" or "saved". Say which one your answer reads when it matters. A view's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as a map that loads its own data, has no output on the server, and the tool says so.
+node.output.read gives a node's output as the user's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the node's last result, whoever in the dataflow ran it, else the dataflow's saved output, and its source says which: "last" or "saved". Say which one you read when it matters. A view's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as a map that loads its own data, has no output on the server, and the tool says so.
 
 To read rows past the first ones, name them one way:
 
@@ -39,7 +39,7 @@ A photo, a video's frame, a recording or a raster that a node's output holds is 
 
 ### The user's selections
 
-A message carries what the user selected in charts and maps: for each view that holds a selection, its node, the view, the field that identifies its rows, how many rows, or tiles of a map's photo, and up to 200 of their keys. Read it as what they mean by "these", "the selected buildings" or "my selection". A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
+A message carries what the user selected in charts and maps, view by view: its node, the view, the field that identifies its rows, the inputs they came on when the node has several, how many rows, or tiles of a map's photo, and up to 200 of their keys. Read it as what they mean by "these", "the selected buildings" or "my selection". A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
 
 ### Selecting in a chart or a map
 

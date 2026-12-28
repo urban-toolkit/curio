@@ -223,6 +223,17 @@ export function nodeInputFromPorts(portInputs: unknown, wired: number[]): unknow
     return nodeInputFromSlots(slots, wired);
 }
 
+/**
+ * Whether *input*, the one value a node reads, is the bundle of its *wired*
+ * circles' values, whose places are the circles' order (`nodeInputFromSlots`).
+ * The bundle one circle brings is not: a Data Pool's holds its tabs, which can
+ * be more or fewer than the inputs it takes.
+ */
+export function isCirclesBundle(input: unknown, wired: number): boolean {
+    const bundle = input as { dataType?: unknown; data?: unknown } | null | undefined;
+    return wired > 1 && bundle?.dataType === "outputs" && Array.isArray(bundle.data) && bundle.data.length === wired;
+}
+
 /** What a node holds of its inputs: one value, or a value per circle. */
 type CircleData = { input?: unknown; inputSlots?: unknown; portInputs?: unknown };
 
