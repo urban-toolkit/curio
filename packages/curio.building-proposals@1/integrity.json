@@ -1,8 +1,8 @@
 {
   "sha256": {
-    "README.md": "7bd9b1d13a29187e28095f415600891cac45a2bf97f5b6a8a9f9b191aebf28e4",
+    "README.md": "e081fd8f7405c3872c0796d014d3737524190b9f20365b569e1d507f15d132eb",
     "manifest.json": "fa5c1233c66e2db1fa1f03eb9b3d936dc7d63bf21eb1fb212bbb8ec77433994f",
-    "skills/building-proposals/SKILL.md": "6fad284bd718c132cc099dc65d849c99b62bb3a1aba7a41b4a4145d8769600a0",
+    "skills/building-proposals/SKILL.md": "3d35d9fe15ddf691e92f151a8aa6bf6b52021c9917cf81e71184875de184ce0f",
     "skills/building-proposals/evals/evals.json": "5c37a394d24b2b1cdaa07cb82232c260f6e322bb2790fd4e0a9033a5f0e905ff",
     "skills/building-proposals/evals/files/new-tower.json": "9995f0ccf2560322ccf90295bb0eb099a56b27ddfe637c350df317597ce966d7",
     "skills/building-proposals/evals/truth.json": "8228fb50d7b7739bd0f87e8f41fc667f25722add2e7a351a4ed0cb42763b245a",

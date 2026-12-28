@@ -57,6 +57,9 @@ percent as deep.
 | Height column (`height_column`) | `height` | The top of a part above the ground, in meters |
 | Base column (`base_column`) | `min_height` | The bottom of a part above the ground, in meters. Missing is 0, unless `min_level` or `building:min_level` says the part starts some levels up |
 
+In meters, a size above the outline's own side keeps it whole: 500 for both is a
+base that fills the lot.
+
 A visitor of a dashboard can change the lists, the choice and the numbers.
 
 ### The blocks

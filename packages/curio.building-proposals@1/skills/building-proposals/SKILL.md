@@ -57,7 +57,7 @@ A block is a place in three lists, from the ground up.
 
 - A tower of 60 m on a podium of 15 m: `heights` `[15, 60]`, `widths` `[100, 50]`, `depths` `[100, 50]`.
 - Three more floors on a building as it stands: mark it, `heights` `[0, 10.2]`.
-- A tower of 25 by 40 m on a lot turned against the map: `sizes` `meters`, `widths` `[25]`, `depths` `[40]`. In percent the box runs along the map's axes, so on such a lot it cuts corners off.
+- A tower of 25 by 40 m on a lot turned against the map: `sizes` `meters`, `widths` `[25]`, `depths` `[40]`. In percent the box runs along the map's axes, so on such a lot it cuts corners off. A size above the lot's own side keeps it whole: `widths` `[500, 25]`, `depths` `[500, 40]` is that tower on a base that fills the lot.
 - A wide and a slender tower with the same floor area: the same `floor_area` in both, and other `widths` and `depths`. The heights follow.
 
 A block stands in the middle of the outline's box, cut to the outline, so a courtyard stays open. None is wider or deeper than the one below it: a tower that widens as it rises is not a design it makes.
