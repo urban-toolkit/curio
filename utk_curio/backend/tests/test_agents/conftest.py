@@ -163,6 +163,23 @@ def _no_endpoint_seen_thinking():
 
 
 @pytest.fixture(autouse=True)
+def _each_portals_whole_pace():
+    """Every test's accounts start with the whole of each portal's requests a
+    minute.
+
+    The process counts them by the account's number (``discovery``'s
+    ``ratelimit``), and every test's accounts have the same numbers. So the
+    searches a Dataset Finder is handed, over the tests of a minute, spent
+    one allowance: past the twentieth, a portal that had ``failed`` was
+    ``rate-limited``, and two builds that one test compares could be told
+    otherwise.
+    """
+    from utk_curio.backend.app.discovery.infrastructure import ratelimit
+
+    ratelimit.limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def _pinned_repair_budget(monkeypatch):
     """dev/127: pin the repair loop to the historical THREE attempts.
 
