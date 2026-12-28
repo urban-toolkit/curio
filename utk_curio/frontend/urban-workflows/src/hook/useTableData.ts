@@ -3,7 +3,7 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { sandboxArtifactId } from "../utils/flowOutputRef";
+import { sandboxArtifactId, storedInputRef, tabsAlone } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags } from "../utils/poolFlagCopy";
 import { inputsOf, readInputTabs } from "../utils/inputTabs";
@@ -80,12 +80,14 @@ const useTableData = ({ data }: { data: INodeData }) => {
       }
 
       // Each input's tabs (utils/inputTabs), but its layers with no rows.
-      let tabd: any[] = (await readInputTabs(wrappers)).flatMap((read) => read.tabs);
+      const reads = await readInputTabs(wrappers);
+      let tabd: any[] = reads.flatMap((read) => read.tabs);
 
       tabd = tabd.map ((item) => {
         // The flags go on a copy: an inline input is the upstream node's own
-        // object (utils/poolFlagCopy).
-        const parsedInput = copyForFlags(item);
+        // object (utils/poolFlagCopy). A tab of a pool before this one comes
+        // without the inputs that pool names: this one names its own.
+        const parsedInput = copyForFlags(tabsAlone(item));
         if(parsedInput.dataType == "dataframe") {
           let columns = Object.keys(parsedInput.data);
           let dfIndices = Object.keys(parsedInput.data[columns[0]]);
@@ -158,18 +160,30 @@ const useTableData = ({ data }: { data: INodeData }) => {
       // code node is sent that artifact (utils/flowOutputRef
       // `executionInputRef`), the one a run on the server hands it through the
       // pool. One layer an Autark node's list holds is built here, without it.
+      // Several inputs are named beside the tabs too, in circle order, each by
+      // the output it is read from, whatever tabs it gave (`gathered`): a code
+      // node is sent the list of them. Not when one names no stored output, nor
+      // when what one holds names another output, as a Python node's raster an
+      // Autark node hands on does: a run reads that one among the tabs alone.
       const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
       const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
         && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
       const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
+      const namesAnother = reads.some(({ tabs }, at) => tabs.some((tab) =>
+        tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
+      const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
+      const gathered = Array.isArray(given?.data) ? given.data : null;
+      const names = { ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}) };
       if (tabd.length === 1) {
-        callbackOutput = source ? { ...tabd[0], filename: source } : tabd[0];
+        callbackOutput = source || gathered ? { ...tabd[0], ...names } : tabd[0];
         contentOutput  = callbackOutput;    // object stored in output.content
       } else if (tabd.length > 1) {
-        callbackOutput = { data: tabd, dataType: "outputs", ...(source ? { filename: source } : {}) };
-        contentOutput  = { data: tabd, dataType: "outputs", ...(source ? { filename: source } : {}) };
+        callbackOutput = { data: tabd, dataType: "outputs", ...names };
+        contentOutput  = { data: tabd, dataType: "outputs", ...names };
       } else {
-        callbackOutput = null;
+        // None has a row. Several go on all the same, as they were read.
+        const held = reads.flatMap(({ read }) => (read == null ? [] : [read]));
+        callbackOutput = gathered ? { data: held, dataType: "outputs", ...names } : null;
         contentOutput  = '';
       }
 

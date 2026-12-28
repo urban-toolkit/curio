@@ -91,12 +91,14 @@ _OF_THE_CALL = ("no-column", "two-columns", "not-comparable", "key-not-comparabl
 
 class _Refused(Exception):
     """Nothing changes: *text* says why, a refusal of the call's parameters
-    when *params*."""
+    when *params*, and *keyless* are the views the call may mean when all
+    they lack is a key field (:func:`_and_then`)."""
 
-    def __init__(self, text: str, *, params: bool = False):
+    def __init__(self, text: str, *, params: bool = False, keyless: tuple = ()):
         super().__init__(text)
         self.text = text
         self.params = params
+        self.keyless = keyless
 
 
 @dataclass(frozen=True)
@@ -111,16 +113,17 @@ class _Way:
 @dataclass(frozen=True)
 class _View:
     """The view a selection goes into: its key in the node's selections, its
-    name in words, its key field, the input its rows come from (None when only
-    a browser holds them), a map's layer, by its table, whether its rows
-    are read as what reaches the node's input (a view of another grammar,
-    whose node only a browser may draw), the *table* an Autark view reads, as
-    its document names it (:meth:`on`), and whether its map draws the document
-    Curio starts it with (*starter*, ``dashboard_payload.draws_a_starter``)."""
+    name in words, its key field (None while it names none), the input its
+    rows come from (None when only a browser holds them), a map's layer, by
+    its table, whether its rows are read as what reaches the node's input (a
+    view of another grammar, whose node only a browser may draw), the *table*
+    an Autark view reads, as its document names it (:meth:`on`), and whether
+    its map draws the document Curio starts it with (*starter*,
+    ``dashboard_payload.draws_a_starter``)."""
 
     key: str
     name: str
-    field: str
+    field: Optional[str]
     part: Optional[int]
     layer: Optional[str] = None
     given: bool = False
@@ -297,9 +300,10 @@ def _vega_view(spec: dict, name: str) -> _View:
             value = unit.get(key)
             nested.extend(value if isinstance(value, list) else [value] if isinstance(value, dict) else [])
         stack.extend(reversed(nested))
+    keyless = (_View(shared_selections.NODE_VIEW, name, None, 0),)
     if point:
-        raise _Refused(agent_text.message("view-select.by-position", view=name))
-    raise _Refused(agent_text.message("view-select.no-point-selection", view=name))
+        raise _Refused(agent_text.message("view-select.by-position", view=name), keyless=keyless)
+    raise _Refused(agent_text.message("view-select.no-point-selection", view=name), keyless=keyless)
 
 
 def _one_view(views: list, wanted: Optional[str], name: str) -> tuple:
@@ -329,26 +333,32 @@ def _autark_view(workflow, node: dict, name: str, params: dict, one_tables: Opti
     if not views:
         raise _Refused(agent_text.message("view-select.no-views", node=name))
     key, view_name, view = _one_view(views, params.get("view"), name)
-    tables = [table for table in view.tables if table.fields and (table.name or view.kind == "plot")]
+    drawn = [table for table in view.tables if table.name or view.kind == "plot"]
+    tables = [table for table in drawn if table.fields]
     # A map whose tiles people select takes their ids, but where the call names
     # one of its layers that takes a selection of its rows.
     tiles = view_tiles.on_map(_spec_of(node, name), key)
     if tiles is not None and not (tables and params.get("layer")):
         return _View(key, view_name, view_tiles.FIELD, None, tiles=tiles)
-    if not tables:
-        raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
-    table = tables[0]
-    if len(tables) > 1:
-        def called(one):
-            return one.written if one_tables is None else one.settled(one_tables)
 
-        meant, names = layers_meant(tables, params.get("layer"), called)
-        if len(set(map(called, meant))) != 1:
-            raise _Refused(agent_text.message("view-select.which-layer", view=view_name,
-                                              layers=", ".join(map(repr, names))), params=True)
-        table = meant[0]
-    return _View(key, view_name, table.fields[0], networks.part_of(table.name),
-                 table.name if view.kind == "map" else None, table=table)
+    def called(one):
+        return one.written if one_tables is None else one.settled(one_tables)
+
+    def of(table) -> _View:
+        return _View(key, view_name, next(iter(table.fields), None), networks.part_of(table.name),
+                     table.name if view.kind == "map" else None, table=table)
+
+    if not tables:
+        meant = layers_meant(drawn, params.get("layer"), called)[0] or drawn
+        raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name),
+                       keyless=tuple(map(of, meant)))
+    if len(tables) == 1:
+        return of(tables[0])
+    meant, names = layers_meant(tables, params.get("layer"), called)
+    if len(set(map(called, meant))) != 1:
+        raise _Refused(agent_text.message("view-select.which-layer", view=view_name,
+                                          layers=", ".join(map(repr, names))), params=True)
+    return of(meant[0])
 
 
 def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
@@ -358,9 +368,11 @@ def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
     from utk_curio.backend.app.projects.template_grammars import key_fields_at
 
     found = key_fields_at(spec, paths)
+    view = _View(shared_selections.NODE_VIEW, name, found[0][0] if found else None, 0, given=True)
     if not found:
-        raise _Refused(agent_text.message("view-select.no-declared-field", view=name, paths=", ".join(paths)))
-    return _View(shared_selections.NODE_VIEW, name, found[0][0], 0, given=True)
+        raise _Refused(agent_text.message("view-select.no-declared-field", view=name, paths=", ".join(paths)),
+                       keyless=(view,))
+    return view
 
 
 def _view(user_key: str, workflow, node: dict, name: str, params: dict, one_tables: Optional[list] = None) -> _View:
@@ -582,8 +594,11 @@ def _matched(way: _Way, view: _View, source: _Source) -> tuple:
     *source*'s data; how many of them the asker's view holds, None when that
     could not be read; the tie at a top's cut, the match's ``tie``, empty when
     it names none; and the table a tab reads the layer by, when the read
-    names it. Raises ``output_reads.MatchRefused`` when the sandbox refuses
-    the match."""
+    names it. No values, with nothing read, for a view that names no key field
+    (:func:`_and_then`). Raises ``output_reads.MatchRefused`` when the sandbox
+    refuses the match."""
+    if view.field is None:
+        return [], None, {}, None
     words = _source_words(source)
     found = source.match(source.found.held, {"field": view.field, way.mode: way.given})
     values = [value for value in found.get("values") or [] if shared_selections.is_value(value)]
@@ -658,6 +673,23 @@ def _read(user_key: str, project_id: str, spec: dict, workflow, node_id: str, vi
     return view, source, values, shown, tie
 
 
+def _and_then(refused: _Refused, read) -> _Refused:
+    """*refused*, and what the same call would be refused for next, once the
+    view names its key field: the one refusal *read* gives, with nothing
+    matched, for every view the call may mean. *refused* alone when it is
+    for something else, or when *read* takes one of them."""
+    then = set()
+    for view in refused.keyless:
+        try:
+            read(view)
+            return refused
+        except _Refused as again:
+            then.add(again.text)
+    if len(then) != 1:
+        return refused
+    return _Refused(agent_text.message("view-select.refused-again", first=refused.text, then=then.pop()))
+
+
 # ── mint, land, undo ─────────────────────────────────────────────────────────
 
 def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
@@ -692,13 +724,20 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     if way.mode == "problems":
         return _mint_problems(user_key, project_id, loop_ctx, spec, params, way)
     workflow = parse_workflow_dict(spec)
-    view = _view(user_key, workflow, node, name, params)
+    who = node_outputs.who_asks(loop_ctx, project_id)
+
+    def read(view: _View) -> tuple:
+        return _read(user_key, project_id, spec, workflow, node_id, view, way, who)
+
+    try:
+        view = _view(user_key, workflow, node, name, params)
+    except _Refused as refused:
+        raise _and_then(refused, read) from None
     if view.starter:
         view = replace(view, tiles=_tiles_of_its_photo(user_key, project_id, loop_ctx, spec, node_id, view))
     if view.tiles is not None:
         return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
-    who = node_outputs.who_asks(loop_ctx, project_id)
-    view, source, values, shown, tie = _read(user_key, project_id, spec, workflow, node_id, view, way, who)
+    view, source, values, shown, tie = read(view)
     lines = [_picked(way, view, values, source)]
     tied = _tied(way, view, values, tie) if tie else None
     if tied:

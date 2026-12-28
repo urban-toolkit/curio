@@ -54,12 +54,19 @@ def missing_layer_message(slot, layer: str, names) -> str:
     return f"[!! input_{slot}:{layer} !!]: input_{slot} has no layer {layer}. {has}"
 
 
-def _items(value) -> list:
+def _held(value) -> list:
+    """``(name, item)`` of each thing *value* holds, the name None for one that
+    carries none. In a list, those of an input a Data Pool gathered with others
+    stand in its place: the layers an Autark node handed on, and the frames of
+    a dict, each under its key."""
     if isinstance(value, dict) and value.get("dataType") == "outputs" and isinstance(value.get("data"), list):
-        return list(value["data"])
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return [value]
+        return [(_name_of(item), item) for item in value["data"]]
+    if not isinstance(value, (list, tuple)):
+        return [(_name_of(value), value)]
+    held = []
+    for item in value:
+        held += _held(item) if isinstance(item, (list, tuple)) else _keyed_layers(item) or [(_name_of(item), item)]
+    return held
 
 
 def _is_record(item) -> bool:
@@ -267,8 +274,8 @@ def curio_layer(value, layer: str, slot=0):
             if key == layer:
                 return item
         raise LookupError(missing_layer_message(slot, layer, [key for key, _ in keyed]))
-    items = _items(value)
-    named = [(name, item) for item in items for name in [_name_of(item)] if name is not None]
+    items = _held(value)
+    named = [(name, item) for name, item in items if name is not None]
     for name, item in named:
         if _workspace_key(item, name) == layer:
             return _read(item, name)
@@ -278,6 +285,6 @@ def curio_layer(value, layer: str, slot=0):
         return _read(item, name)
     if len(same) > 1:
         raise LookupError(ambiguous_layer_message(slot, layer, [_workspace_key(item, name) for name, item in same]))
-    if len(items) == 1 and not named and _is_frame(items[0]):
-        return _read_unnamed(items[0])
+    if len(items) == 1 and not named and _is_frame(items[0][1]):
+        return _read_unnamed(items[0][1])
     raise LookupError(missing_layer_message(slot, layer, [_key_of(item, name) for name, item in named]))

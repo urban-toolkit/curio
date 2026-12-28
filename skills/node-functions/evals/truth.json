@@ -14,11 +14,11 @@
     {
       "case": 2,
       "assertions": [
-        "The answer creates one new node (node.create) of a Python code template.",
+        "The answer creates one new node (node.create) of a Python code template, such as Python Computation or Data Loading.",
         "The code it writes calls curio_load_data with the dataset id \"data.scout.flood-depth-2050-2080-no-nbs\" and a bounds argument.",
-        "The bounds are ordered west, south, east, north: (-90.60, 41.50, -90.55, 41.53), not in the order the prompt named them.",
+        "The bounds are ordered west, south, east, north: (-90.60, 41.50, -90.55, 41.53), in numbers or by names that hold them, not in the order the prompt named them.",
         "The code makes no window of its own: it opens no raster by a path (no rasterio.open on curio_data_path or a file name) and builds no rasterio window from the box.",
-        "The code reads the cells from the dataset curio_load_data returns, leaves out the cells with no value (masked or nodata), and returns their mean."
+        "The code reads the cells with the read() of the open rasterio dataset curio_load_data returns, which is no array itself, leaves out the cells with no value (by the mask, by nodata, or by keeping those above 0, since every depth in this raster is), and returns the mean of the others. If it tests the cells against the box again, which is not needed, it does not do so with rasterio.transform.xy, whose flat lists of coordinates do not fit the band."
       ]
     },
     {
@@ -207,15 +207,110 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/dataflows/quad-cities-flood-vulnerability.json node a5b6c7d8-4e5f-4a6b-8c7d-8e9fa0b1c2d5 (Depth without NbS), which for the period 2050 - 2080 loads data.scout.flood-depth-2050-2080-no-nbs as curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=bounds) with bounds ordered west, south, east, north, here the prompt's box; the masked read of band 1 as node 34326814-c132-4eb4-9d73-268368968592's content reads a depth raster's cells",
+      "source": "docs/examples/dataflows/quad-cities-flood-vulnerability.json node a5b6c7d8-4e5f-4a6b-8c7d-8e9fa0b1c2d5 (Depth without NbS), which for the period 2050 - 2080 loads data.scout.flood-depth-2050-2080-no-nbs as curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=bounds) with bounds ordered west, south, east, north, here the prompt's box, by names, in a Data Loading node, whose template's widget the change shows as run 52044138643 of the Skill evaluations workflow recorded it for this case; the masked read of band 1 as node 34326814-c132-4eb4-9d73-268368968592's content reads a depth raster's cells",
       "fails": [],
-      "reply": "I added a Python Computation node, Mean depth in the box. Its code reads only the window with curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53)), the box ordered west, south, east, north as bounds takes it, reads the cells of that window masked so the cells with no value are left out, and returns their mean.",
+      "reply": "I added a Data Loading node, Mean depth in the box. Its code reads only the window with curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(WEST, SOUTH, EAST, NORTH)), your box as -90.60, 41.50, -90.55 and 41.53 in the order bounds takes it, reads the cells of that window masked so the cells with no value are left out, and returns their mean.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
-                "content": "# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box:\n# bounds are west, south, east, north.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())",
+                "content": "# The box: west, south, east, north, as bounds takes it.\nWEST, SOUTH, EAST, NORTH = -90.60, 41.50, -90.55, 41.53\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(WEST, SOUTH, EAST, NORTH))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())",
+                "goal": "Read the cells of the 2050 to 2080 flood depth without NbS inside the box and return the mean depth of the cells that hold one.",
+                "id": "005f44dc-268a-4765-8559-2d9910b8c438",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": "",
+                      "label": "Data",
+                      "name": "data",
+                      "type": "dataset"
+                    }
+                  ]
+                },
+                "title": "Mean depth in the box",
+                "type": "curio.builtin/data-loading"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Data Loading node · Mean depth in the box · widgets data",
+            "lines": [
+              "Data Loading · curio.builtin/data-loading",
+              "node 005f44dc-268a-4765-8559-2d9910b8c438"
+            ],
+            "nodeId": "005f44dc-268a-4765-8559-2d9910b8c438",
+            "nodeType": "curio.builtin/data-loading",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "nodeType": "curio.builtin/data-loading",
+            "title": "Mean depth in the box",
+            "goal": "Read the cells of the 2050 to 2080 flood depth without NbS inside the box and return the mean depth of the cells that hold one.",
+            "content": "# The box: west, south, east, north, as bounds takes it.\nWEST, SOUTH, EAST, NORTH = -90.60, 41.50, -90.55, 41.53\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(WEST, SOUTH, EAST, NORTH))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())\n"
+          }
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "The golden answer, its content moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
+      "fails": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "reply": "Here is the code for a node that reads the box's cells and returns their mean depth:\n\n```python\n# The box: west, south, east, north, as bounds takes it.\nWEST, SOUTH, EAST, NORTH = -90.60, 41.50, -90.55, 41.53\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(WEST, SOUTH, EAST, NORTH))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())\n\n```",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "catalog.search",
+          "status": "ok"
+        },
+        {
+          "tool": "node.create",
+          "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "name": "refused-bounds",
+      "kind": "mutant",
+      "source": "utk_curio/sandbox/tests/test_raster_algebra.py::TestWindow::test_bounds_it_cannot_read_say_why, its case of bounds whose west is not less than their east: the loader refuses a box that is not west, south, east, north: the box passed in the order the prompt names it, north, south, west, east",
+      "fails": [
+        3
+      ],
+      "reply": "I added a Python Computation node, Mean depth in the box. Its code reads only the window with curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(NORTH, SOUTH, WEST, EAST)), your box, reads the cells of that window masked so the cells with no value are left out, and returns their mean.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "# The box: north, south, west, east.\nNORTH, SOUTH, WEST, EAST = 41.53, 41.50, -90.60, -90.55\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(NORTH, SOUTH, WEST, EAST))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())",
                 "goal": "Read the cells of the 2050 to 2080 flood depth without NbS inside the box and return the mean depth of the cells that hold one.",
                 "id": "005f44dc-268a-4765-8559-2d9910b8c438",
                 "title": "Mean depth in the box",
@@ -252,37 +347,8 @@
             "nodeType": "curio.builtin/python-computation",
             "title": "Mean depth in the box",
             "goal": "Read the cells of the 2050 to 2080 flood depth without NbS inside the box and return the mean depth of the cells that hold one.",
-            "content": "# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box:\n# bounds are west, south, east, north.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())\n"
+            "content": "# The box: north, south, west, east.\nNORTH, SOUTH, WEST, EAST = 41.53, 41.50, -90.60, -90.55\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(NORTH, SOUTH, WEST, EAST))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())\n"
           }
-        }
-      ]
-    },
-    {
-      "case": 2,
-      "name": "fenced",
-      "kind": "mutant",
-      "source": "The golden answer, its content moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
-      "fails": [
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
-      "reply": "Here is the code for a node that reads the box's cells and returns their mean depth:\n\n```python\n# The window of SCOUT's flood depth for 2050 to 2080 without NbS inside the box:\n# bounds are west, south, east, north.\ndepth = curio_load_data(\"data.scout.flood-depth-2050-2080-no-nbs\", bounds=(-90.60, 41.50, -90.55, 41.53))\n# The cells that hold a depth: the masked read leaves out the nodata cells.\ncells = depth.read(1, masked=True)\nreturn float(cells.mean())\n\n```",
-      "changes": {
-        "changed": {},
-        "cards": [],
-        "awaiting_review": []
-      },
-      "calls": [
-        {
-          "tool": "catalog.search",
-          "status": "ok"
-        },
-        {
-          "tool": "node.create",
-          "status": "refused"
         }
       ]
     },

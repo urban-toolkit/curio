@@ -67,3 +67,5 @@ export const useAutkViewBehavior: NodeBehaviorHook = (data, nodeState) => {
     },
   };
 };
+// Its document calls a table with no name by its place in the input, among a Data Pool's tabs.
+useAutkViewBehavior.byTabs = true;

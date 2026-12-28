@@ -24,13 +24,16 @@ A wrapper's elements are read one by one: an inline envelope as the value it
 holds, and a reference to another output (``{path}``, or a bare artifact id)
 as that output reads. A wrapper reads the outputs it names only when it is the
 node's one input, whose names the backend checks before the run
-(``node_exec.wrapped_input_names``); on one of several circles, or named by
-another wrapper, a wrapper that names outputs reads as it is stored.
+(``node_exec.wrapped_input_names``); on one of several circles, or named or
+held by another wrapper, a wrapper that names outputs reads as it is stored.
 
-A node's several inputs reach the sandbox as one bundled input, the text of
-the list of their references and inline values (``str()`` of that list), which
+A node's several inputs reach the sandbox as one bundled input, the list of
+their references and inline values, or its text (``str()`` of that list), which
 :func:`read_bundle` reads as the Python literal it is, never as an expression.
-Text that is not a literal fails the node with :data:`NOT_A_LITERAL`.
+Text that is not a literal fails the node with :data:`NOT_A_LITERAL`. An
+element of that list, the request's own, can be inputs gathered on one circle,
+as a Data Pool or a Simple View of several hands them on: it reads as the list
+of them, each as an input of its own, at any depth (:func:`request_list`).
 """
 from __future__ import annotations
 
@@ -65,8 +68,84 @@ def ref_name(item):
 
 
 def names_outputs(value) -> bool:
-    """Whether *value* is a wrapper that names other outputs."""
-    return is_outputs_wrapper(value) and any(is_ref(item) for item in value["data"])
+    """Whether *value* is a wrapper that names other outputs, itself or in a
+    wrapper it holds."""
+    held = [value]
+    while held:
+        wrapper = held.pop()
+        if is_outputs_wrapper(wrapper):
+            if any(is_ref(item) for item in wrapper["data"]):
+                return True
+            held.extend(wrapper["data"])
+    return False
+
+
+#: The most levels that the inputs gathered on a node's circles are gathered
+#: in, a Data Pool's of Data Pools' and so on, and the most inputs they are in
+#: all, with those on circles of their own, for a run to read them
+#: (:func:`gathered_problem`).
+GATHERED_LEVELS = 16
+GATHERED_INPUTS = 1000
+
+
+class Gathered(list):
+    """Inputs gathered on one circle, in circle order: an element of a run's
+    own list (:func:`request_list`), and what was read of it, until the node's
+    code gets it as a plain list."""
+
+
+def _gathers(item) -> bool:
+    """Whether *item*, an element of a run's own list, is inputs gathered on
+    one circle, as a Data Pool or a Simple View of several hands them on: an
+    ``outputs`` envelope that names no stored output that holds them, as
+    ``node_exec._element_ref`` tells it."""
+    return isinstance(item, dict) and item.get("dataType") == "outputs" and not any(
+        isinstance(item.get(key), str) and item[key].strip() for key in ("path", "filename")
+    )
+
+
+def gathered_problem(elements):
+    """Why a run cannot read the inputs gathered on its circles, among
+    *elements*, its own list, in words; None when it can."""
+    pending = [(item, 1) for item in elements if _gathers(item)]
+    inputs = len(elements) - len(pending)
+    while pending:
+        item, level = pending.pop()
+        if not isinstance(item.get("data"), list):
+            return "what is gathered on one of its circles is not a list of inputs"
+        if level > GATHERED_LEVELS:
+            return f"its inputs are gathered in more than {GATHERED_LEVELS} levels, one inside another"
+        inputs += len(item["data"])
+        if inputs > GATHERED_INPUTS:
+            return f"more than {GATHERED_INPUTS} inputs are gathered on its circles"
+        pending.extend((held, level + 1) for held in item["data"] if _gathers(held))
+    return None
+
+
+def request_list(elements) -> list:
+    """*elements*, the list a run's request carries of its inputs, with those
+    gathered on one circle as :class:`Gathered` ones, at any depth. Raises
+    ``KeyError`` with :func:`gathered_problem`'s words when they cannot be
+    read. Only a request's own list is read so: a stored wrapper's elements
+    are read as :func:`read_stored` reads them."""
+    problem = gathered_problem(elements)
+    if problem is not None:
+        raise KeyError(problem)
+
+    def read(items):
+        return [Gathered(read(item["data"])) if _gathers(item) else item for item in items]
+
+    return read(elements)
+
+
+def leaves(elements):
+    """Each input of *elements*, a list :func:`request_list` gave, in order,
+    those gathered on one circle in their place."""
+    for item in elements:
+        if isinstance(item, Gathered):
+            yield from leaves(item)
+        else:
+            yield item
 
 
 def wrapper_refs(value):
@@ -210,6 +289,10 @@ def raster_place(item):
 #: Python node's raster by its name (:func:`refuse_rasters_by_name`).
 STORED_RASTER_BY_NAME = "an output this input reads holds a raster by its name"
 
+#: What an input fails with when an envelope in it, such as a list's, holds an
+#: output's name where a value should be (``parsers.parseInput``).
+NAME_FOR_A_VALUE = "it holds the name of an output where a value should be"
+
 
 def refuse_rasters_by_name(elements) -> None:
     """Raise ``KeyError(STORED_RASTER_BY_NAME)`` when one of *elements*, a
@@ -251,8 +334,9 @@ def read_element(item, *, raster_from=None):
     """An inline element of a wrapper as the value it holds: an envelope
     ``{dataType, data}`` as ``parseInput`` reads it, each Python node's raster
     in it read by *raster_from*, a frame keeping its layer's name, type and
-    coordinate system; anything else as it is."""
-    if isinstance(item, dict) and "dataType" in item and "data" in item:
+    coordinate system; a wrapper that names outputs, and anything else, as it
+    is."""
+    if isinstance(item, dict) and "dataType" in item and "data" in item and not names_outputs(item):
         from utk_curio.sandbox.util.parsers import parseInput
 
         return keep_layer_identity(_in_declared_crs(parseInput(item, raster_from=raster_from), item), item)

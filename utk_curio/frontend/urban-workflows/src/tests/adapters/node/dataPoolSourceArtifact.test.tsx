@@ -2,8 +2,9 @@
  * A Data Pool that reads layers from one artifact, several or one, names it,
  * and a code node it feeds is sent that artifact (#662): the reference an
  * isolated sandbox can stage and a run on the server passes through the pool.
- * A chart it feeds still gets the rows inline, with their flags; a bundle of
- * several inputs is still sent as it is.
+ * A chart it feeds still gets the rows inline, with their flags. A pool of
+ * several inputs names each of them, and the code node is sent the list, as a
+ * run on the server hands it on, whatever rows each of them holds.
  */
 import { renderHook, waitFor } from "@testing-library/react";
 import type { NodeBehaviorData, UseNodeStateReturn } from "../../../registry/types";
@@ -23,7 +24,7 @@ jest.mock("../../../adapters/node/components/DataPoolContent", () => ({
 }));
 
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
-import { executionInputRef } from "../../../utils/flowOutputRef";
+import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
 
 function layer(name: string, type: string, properties: Record<string, unknown>) {
   return {
@@ -111,25 +112,71 @@ test("a pool of an Autark node's one layer names the artifact it read too, and a
   expect(executionInputRef(emitted)).toEqual({ filename: "art_roads", dataType: "geodataframe" });
 });
 
-test("a pool of several inputs names no one artifact, and its bundle is sent as it is", async () => {
+/** A pool's input of two circles, each fed by a node that stored its output. */
+const TWO = { dataType: "outputs", data: [{ path: "art_a", dataType: "geodataframe" }, { path: "art_b", dataType: "geodataframe" }] };
+
+/** What a pool fed *input* hands on, as the node it feeds receives it. Its artifacts hold a feature each, but those of
+ *  *empty*, which hold none. */
+async function handedOn(input: unknown, empty: string[] = []): Promise<any> {
   mockFetchData.mockImplementation((id: string) => Promise.resolve({
     dataType: "geodataframe",
     filename: id,
-    data: { type: "FeatureCollection", features: [{ type: "Feature", geometry: null, properties: { id } }] },
+    data: {
+      type: "FeatureCollection",
+      features: empty.includes(id) ? [] : [{ type: "Feature", geometry: null, properties: { id } }],
+    },
   }));
   const outputCallback = jest.fn();
   const data = {
     nodeId: "pool-2",
     nodeType: "curio.builtin/data-pool@1",
-    input: { dataType: "outputs", data: [{ path: "art_a", dataType: "geodataframe" }, { path: "art_b", dataType: "geodataframe" }] },
+    input,
     outputCallback,
     propagationCallback: jest.fn(),
     interactionsCallback: jest.fn(),
   } as unknown as NodeBehaviorData;
   renderHook(() => useDataPoolBehavior(data, nodeState()));
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
-  const [, emitted] = outputCallback.mock.calls[0];
+  return normalizeFlowInput(outputCallback.mock.calls[0][1]);
+}
+
+test("a pool of several inputs names no one artifact but each of its inputs, and a code node is sent the list of them", async () => {
+  const emitted = await handedOn(TWO);
+
+  // A chart gets the rows of each inline, flagged.
   expect(emitted.dataType).toBe("outputs");
   expect(emitted.filename).toBeUndefined();
+  expect(emitted.data.map((item: any) => item.data.features[0].properties)).toEqual([
+    { id: "art_a", interacted: "0" }, { id: "art_b", interacted: "0" },
+  ]);
+
+  // A code node is sent the pool's inputs, without the rows.
+  expect(executionInputRef(emitted)).toEqual(TWO);
+});
+
+test("one of a pool's two inputs holds no row: a chart gets the other's rows, and a code node both inputs", async () => {
+  const emitted = await handedOn(TWO, ["art_a"]);
+
+  expect(emitted.dataType).toBe("geodataframe");
+  expect(emitted.data.features[0].properties).toEqual({ id: "art_b", interacted: "0" });
+  expect(executionInputRef(emitted)).toEqual(TWO);
+});
+
+test("a pool whose several inputs hold no row hands them on all the same", async () => {
+  const emitted = await handedOn(TWO, ["art_a", "art_b"]);
+
+  expect(emitted.data.map((item: any) => item.data.features)).toEqual([[], []]);
+  expect(executionInputRef(emitted)).toEqual(TWO);
+});
+
+test("a pool one of whose inputs no output stores names none of them, and what it hands on is sent as it is", async () => {
+  // As an Autark step hands a layer on when the page could not store it.
+  const inline = {
+    dataType: "geodataframe", layerName: "roads",
+    data: { type: "FeatureCollection", features: [{ type: "Feature", geometry: null, properties: { id: "road" } }] },
+  };
+  const emitted = await handedOn({ dataType: "outputs", data: [TWO.data[0], inline] });
+
+  expect(emitted.data.map((item: any) => item.data.features[0].properties.id)).toEqual(["art_a", "road"]);
   expect(executionInputRef(emitted)).toBe(emitted);
 });

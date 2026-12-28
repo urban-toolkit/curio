@@ -34,7 +34,7 @@ from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools
-from utk_curio.backend.app.agents.domain import agent_text, contracts, labels, map_edits, networks
+from utk_curio.backend.app.agents.domain import agent_text, contracts, labels, map_edits, network_fixes, networks
 from utk_curio.backend.app.collaboration import dataflow_docs
 
 TOOL = networks.TOOL
@@ -48,13 +48,14 @@ _NO_OUTPUT = ("no-input", "not-found")
 
 class Refused(Exception):
     """Nothing is read, or written: *text* says why, a refusal of the call's
-    parameters when *params*, and *card* is what the chat shows of it, None
-    for nothing."""
+    parameters when *params*, *unrun* when what feeds the map has to run
+    first, and *card* is what the chat shows of it, None for nothing."""
 
-    def __init__(self, text: str, *, params: bool = False, card: Optional[dict] = None):
+    def __init__(self, text: str, *, params: bool = False, unrun: bool = False, card: Optional[dict] = None):
         super().__init__(text)
         self.text = text
         self.params = params
+        self.unrun = unrun
         self.card = card
 
 
@@ -401,7 +402,7 @@ def _unread(who: dict, found: node_outputs.ForEveryone, given, name: str, above:
         return Refused(agent_text.message("network.browser-only", node=name))
     if not above:
         return Refused(agent_text.message("network.nothing-feeds", node=name))
-    return Refused(agent_text.message("network.no-input", node=name, above=", ".join(above)))
+    return Refused(agent_text.message("network.no-input", node=name, above=", ".join(above)), unrun=True)
 
 
 def _columns_said(meta: dict) -> str:
@@ -460,7 +461,7 @@ def _refusal(refused, meta: dict, name: str, editor: Optional[str], above: list)
             "network.too-large", node=name, lines=f"{meta['lines']:,}", corners=f"{meta['corners']:,}",
             most_lines=f"{meta['mostLines']:,}", most_corners=f"{meta['mostCorners']:,}"))
     if code in _NO_OUTPUT:
-        return Refused(agent_text.message("network.no-input", node=editor or name, above=", ".join(above)))
+        return Refused(agent_text.message("network.no-input", node=editor or name, above=", ".join(above)), unrun=True)
     return Refused(agent_text.message("network.read-failed", node=name, status=refused.status))
 
 
@@ -503,6 +504,12 @@ class Named:
             return None
         return Refused(agent_text.message("network.no-such-layer", node=self.name, layer=self.layer,
                                           layers=", ".join(map(repr, self.names))), params=True)
+
+    @property
+    def edited(self) -> bool:
+        """Whether a Map Editor may bring the lines, into which alone
+        ``network.fix`` writes."""
+        return any(feed.reading is not None for feed in self.feeds)
 
     def above(self, feed: Feed) -> list:
         """The names of the nodes that feed what *feed* reads."""
@@ -696,7 +703,13 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
     asked = _check_asked(params)
     spec = dataflow_docs.read(user_key, project_id)
     named = named_by(user_key, project_id, loop_ctx, spec, params)
-    found = find(user_key, project_id, loop_ctx, spec, named, {"check": asked})
+    try:
+        found = find(user_key, project_id, loop_ctx, spec, named, {"check": asked})
+    except Refused as refused:
+        # Once that ran, an agent that mends would be refused for this.
+        if not refused.unrun or named.edited or network_fixes.TOOL not in (loop_ctx.get("granted") or ()):
+            raise
+        raise Refused(f"{refused.text}\n{agent_text.message('network.no-editor-either', node=named.name)}") from None
 
     drawn, answer = named.drawn, redaction.redact_tree(found.answer, found.keys)
     if asked.get("from") is None:

@@ -246,6 +246,21 @@ describe("an input", () => {
     expect(footOf(root)).toEqual(["first 2 of 5 values"]);
   });
 
+  test("of the several inputs of a Data Pool, one that holds several values says how many", () => {
+    const table = (tuplePreview as Extract<InputPreview, { kind: "tuple" }>).parts[0];
+    const root = show({
+      inner: "input_1",
+      scope: scopeOf(JOIN_INPUTS),
+      language: "python",
+      data: { inputs: { 1: state(SUMMARY_SOURCE, { kind: "tuple", size: 2, parts: [{ size: 3 }, table] }) } },
+    });
+    expect(linesOf(root)).toEqual([
+      "A tuple of 2 values. Read them in code as input_1[0] and input_1[1].",
+      "input_1[0] · 3 values",
+    ]);
+    expect(tablesOf(root).map((t) => t.caption)).toEqual(["input_1[1] · 3 rows × 2 columns"]);
+  });
+
   test("a circle with no edge has nothing to read, rather than being read", () => {
     const root = show({ inner: "input_3", scope: scopeOf(JOIN_INPUTS), language: "python", data: { inputs: {} } });
     expect(linesOf(root)).toEqual(["Nothing is connected to input_3."]);

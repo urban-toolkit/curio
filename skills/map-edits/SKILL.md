@@ -30,6 +30,7 @@ return curio_edit_features(input_0, [
 - First the input: `input_0`, or, fed by several nodes, every circle's in order, `[input_0, input_1, ...]`, with `by_input=True`.
 - Then the edits, in the order they are made, each a dict.
 - Then, by name, each at most once: `key`, the column whose values identify a feature (`osm_id` or `building_id` on OpenStreetMap layers); `layer`, the layer the edits apply to; `keys`, the column of each other layer an edit names; `new_layers`; `crs`; `by_input`.
+- An edit of a layer an input brings needs that layer's column, from `key` or `keys`, and, fed by several nodes, a `layer`, its own or the call's: `"input_1"` when input_1 brings one layer, a layer's own name, such as `"table_osm_buildings"`, when it brings several.
 - `new_layers` lists the layers the node makes, each {"name": ..., "geometry": ..., "properties": [...]}: its geometry "Point", "LineString" or "Polygon", and each property {"name": ..., "type": ..., "required": ..., "choices": ..., "default": ...}, its type "text", "number", "boolean", "choice" or "date". A new layer starts empty: its features are the `add` edits whose `layer` names it, each identified by its `id`.
 - Every value is written out: texts in single or double quotes, numbers, True, False, None, lists and dicts. The call is the code's only statement, from the start of its line to the end of the code, with comment lines above it and none inside it. It holds no chip, whose value the node cannot know before a run.
 
