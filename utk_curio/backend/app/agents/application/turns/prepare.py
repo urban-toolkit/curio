@@ -161,10 +161,10 @@ def _prepare_run(
         # The dataflow's datasets the block was composed with, which the
         # dataflow blocks of this turn's delegated runs reuse (None: not read).
         "dataflow_datasets": dataflow_datasets,
-        # The run's skills: what skill.read loads from and records loading,
-        # and what the pick for its message adds to (skill_picks), once the
-        # turn is admitted, whose system turn is then composed again.
+        # The run's skills: what skill.read loads from and records loading.
         "skills": run_skills,
+        # The run's system turn, composed again once the pick for its message
+        # added to those skills (skill_picks), after the turn is admitted.
         "compose": compose,
         # Who wrote the message, which its turn names (askers.writer).
         "writer": agents_askers.writer(),
