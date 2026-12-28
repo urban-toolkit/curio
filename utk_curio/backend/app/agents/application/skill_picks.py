@@ -22,9 +22,9 @@ holds them whole from its first round (``skill_runs.hold_picked``, which
   and an answer that names no skill it was given are no pick: the turn goes
   on with its list as it was, and its chat says nothing of it.
 - **Where it is not asked for a while.** On an endpoint it does not suit
-  (``providers.spared``): one whose server gets too many requests, whose next
-  the turn needs, or whose model gave two picks in a row no answer, but for
-  one its turn's Stop or clock ended.
+  (``providers.spared``): one whose server gets too many requests on the
+  chat's key, whose next the turn needs, or whose model gave two picks in a
+  row on that key no answer, but for one its turn's Stop or clock ended.
 - **What it spends** is the turn's, whatever it answered.
 - **Under test,** the scripted provider answers it apart from its queues
   (``testing_provider.run_scripted_pick``).

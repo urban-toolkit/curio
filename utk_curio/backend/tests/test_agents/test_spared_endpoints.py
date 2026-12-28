@@ -2,10 +2,11 @@
 
 A turn can do without some of its requests, such as the pick of its message's
 skills (``application/skill_picks.py``, whose chats are in
-``test_skill_picks.py``). An endpoint, its API type, base URL and model, is
-spared them (``providers.spared``) from the moment its server answers any
-request there with a 429, one that is sent again and answered among them, or
-once its model left two of them in a row with no answer.
+``test_skill_picks.py``). An endpoint, its API type, base URL and model as one
+key asks it, is spared them (``providers.spared``) from the moment its server
+answers any request there with a 429, one that is sent again and answered among
+them, or once its model left two of them in a row with no answer. Whoever asks
+the same model with another key goes on asking for them.
 
 The 429s are the SDKs' own: a server on 127.0.0.1 answers each request with one,
 or its first request alone.
@@ -150,16 +151,38 @@ def clock(monkeypatch):
     return now
 
 
-def test_an_endpoint_is_spared_for_ten_minutes_by_its_api_type_its_url_and_its_model(clock):
+#: Each part of :data:`CONFIG` that another endpoint, or another person's, differs in.
+OTHERS = [dataclasses.replace(CONFIG, **{name: other}) for name, other in (
+    ("api_type", "anthropic"), ("base_url", "http://another.invalid/v1"), ("model", "another-model"),
+    ("api_key", "another-key"), ("api_key", None))]
+
+
+def test_an_endpoint_is_spared_for_ten_minutes_by_its_api_type_its_url_its_model_and_its_key(clock):
     providers.spare(CONFIG)
-    others = [dataclasses.replace(CONFIG, **{name: other}) for name, other in (
-        ("api_type", "anthropic"), ("base_url", "http://another.invalid/v1"), ("model", "another-model"))]
-    assert [providers.spared(config) for config in (CONFIG, *others)] == [True, False, False, False]
-    assert providers.spared(dataclasses.replace(CONFIG, api_key="another-key"))
+    assert [providers.spared(config) for config in (CONFIG, dataclasses.replace(CONFIG), *OTHERS)] == [
+        True, True, False, False, False, False, False]
     clock[0] += 599
     assert providers.spared(CONFIG)
     clock[0] += 1
     assert not providers.spared(CONFIG)
+
+
+def test_one_persons_busy_key_leaves_the_requests_of_everyone_else_on_that_model(clock):
+    """What each key's requests got is counted apart, and what tells the keys
+    apart holds none of them: a hash that another start gives anew."""
+    another = dataclasses.replace(CONFIG, api_key="another-key")
+    for config in (CONFIG, another, CONFIG):
+        providers.note_optional(config, answered=False)
+    assert (providers.spared(CONFIG), providers.spared(another)) == (True, False)
+    kept = repr((providers._spared_at, providers._missed))
+    assert CONFIG.model in kept and not [config.api_key for config in (CONFIG, another) if config.api_key in kept]
+
+
+def test_what_tells_a_key_apart_is_new_at_each_start(monkeypatch):
+    now = providers._on_its_key(CONFIG)
+    assert providers._on_its_key(CONFIG) == now
+    monkeypatch.setattr(providers, "_KEY_SALT", b"another start's")
+    assert providers._on_its_key(CONFIG)[:3] == now[:3] and providers._on_its_key(CONFIG)[3] != now[3]
 
 
 def test_two_requests_in_a_row_with_no_answer_spare_an_endpoint_and_an_answer_begins_the_count_again(clock):

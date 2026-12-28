@@ -192,13 +192,15 @@ request that answered carried, the room included.
 
 **An endpoint that is spared.** A turn can do without some of its requests,
 such as the pick of its message's skills (``skill_picks.py``), which asks
-:func:`spared` first. An endpoint, its API type, base URL and model, is spared
-them for :data:`SPARED_S` in this process, once its server answered any
-request there with a 429, as each of them takes the place of one the turn
-needs: the one a request ended with (:func:`_note_the_end`), or, of a call
-made under a bound, one its SDK or Curio then waits out and asks again after
-(:func:`_heard_by`). So it is once :data:`SPARED_AFTER` of them in a row got
-no answer (:func:`note_optional`), as each had its turn wait for nothing.
+:func:`spared` first. An endpoint, its API type, base URL and model as one key
+asks it (:func:`_on_its_key`), is spared them for :data:`SPARED_S` in this
+process, once its server answered any request there with a 429, as each of
+them takes the place of one the turn needs: the one a request ended with
+(:func:`_note_the_end`), or, of a call made under a bound, one its SDK or
+Curio then waits out and asks again after (:func:`_heard_by`). So it is once
+:data:`SPARED_AFTER` of them in a row got no answer (:func:`note_optional`),
+as each had its turn wait for nothing. Another key's requests to the same
+model go on.
 
 **The model's context window.** A request too long for its model's context
 window is refused by its server: an OpenAI-compatible server's 400 that names
@@ -265,11 +267,13 @@ from __future__ import annotations
 
 import base64
 import contextvars
+import hashlib
 import itertools
 import json
 import logging
 import queue
 import re
+import secrets
 import socket
 import threading
 import time
@@ -434,11 +438,13 @@ _anthropic_maxima_lock = threading.Lock()
 SPARED_S = 600.0
 SPARED_AFTER = 2
 #: Since when each such endpoint is spared, on :func:`_lookup_clock`, and how
-#: many such requests in a row each endpoint left with no answer, by
-#: ``(api_type, base_url, model)`` (:func:`_endpoint`).
-_spared_at: dict[tuple[str, str, str], float] = {}
-_missed: dict[tuple[str, str, str], int] = {}
+#: many such requests in a row each left with no answer, by
+#: :func:`_on_its_key`.
+_spared_at: dict[tuple[str, str, str, str], float] = {}
+_missed: dict[tuple[str, str, str, str], int] = {}
 _spared_lock = threading.Lock()
+#: What a key's hash is salted with there, new at each start.
+_KEY_SALT = secrets.token_bytes(16)
 
 
 def _lookup_clock() -> float:
@@ -1661,18 +1667,26 @@ def _room_for(config: ProviderConfig, max_output_tokens, thinking_tokens) -> int
 
 # -- an endpoint that is spared (see the module docstring) ----------------------
 
+def _on_its_key(config: ProviderConfig) -> tuple[str, str, str, str]:
+    """*config*'s endpoint as its key asks it: :func:`_endpoint`, and a hash
+    of the key that says nothing outside this process (:data:`_KEY_SALT`) and
+    that nothing writes or logs."""
+    key = (config.api_key or "").encode("utf-8", "surrogatepass")
+    return *_endpoint(config), hashlib.blake2b(key, key=_KEY_SALT, digest_size=16).hexdigest()
+
+
 def spare(config: ProviderConfig) -> None:
     """*config*'s endpoint is asked for nothing a turn can do without from
     now on, for :data:`SPARED_S`."""
     with _spared_lock:
-        _spared_at[_endpoint(config)] = _lookup_clock()
+        _spared_at[_on_its_key(config)] = _lookup_clock()
 
 
 def spared(config: ProviderConfig) -> bool:
     """Whether *config*'s endpoint is asked for nothing a turn can do without
     now."""
     with _spared_lock:
-        since = _spared_at.get(_endpoint(config))
+        since = _spared_at.get(_on_its_key(config))
     return since is not None and _lookup_clock() - since < SPARED_S
 
 
@@ -1680,9 +1694,9 @@ def note_optional(config: ProviderConfig, *, answered: bool) -> None:
     """Keep whether *config*'s model gave a request a turn can do without its
     answer: :data:`SPARED_AFTER` in a row it did not, or one more after the
     endpoint was spared for that, spare it (:func:`spare`)."""
+    asked = _on_its_key(config)
     with _spared_lock:
-        missed = 0 if answered else _missed.get(_endpoint(config), 0) + 1
-        _missed[_endpoint(config)] = missed
+        missed = _missed[asked] = 0 if answered else _missed.get(asked, 0) + 1
     if missed >= SPARED_AFTER:
         spare(config)
 
