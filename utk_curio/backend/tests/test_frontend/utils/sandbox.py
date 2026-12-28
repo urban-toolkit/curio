@@ -12,7 +12,6 @@ from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
 from ..workflow_spec import seed_node_code
-from .db_stubs import HTTP_TIMEOUT_S
 from .environment import REPO_ROOT, _backend_base_url_for_config
 
 
@@ -656,6 +655,10 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
 
     Asked for every node, not only one that names a dataset: ``mediaDir`` is
     where a node downstream of a collection writes the files it derives.
+
+    It waits as long as for the node's run, which begins with the same work: the
+    tiles that come with Curio are written to the disk one by one, each synced,
+    and example 42's 1,216 took 69 s on utk-desktop-01 (run 52213034723).
     """
     url = f"{_backend_base_url_for_config()}/api/testing/dataset-paths"
     body = {
@@ -670,7 +673,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         headers={"Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urlopen(req, timeout=HTTP_TIMEOUT_S) as resp:  # noqa: S310
+        with urlopen(req, timeout=_node_limit_s() + _PAST_THE_NODE_LIMIT_S) as resp:  # noqa: S310
             answer = json.loads(resp.read().decode("utf-8")) or {}
             resolved = answer.get("paths") or {}
     except HTTPError as exc:
