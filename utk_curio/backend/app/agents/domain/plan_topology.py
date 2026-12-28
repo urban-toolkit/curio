@@ -1,6 +1,6 @@
 """Plan topology validation (memo dev/112, DEC-070).
 
-The ONE place that answers two questions about a ``dataflowPlan`` against the
+The ONE place that answers three questions about a ``dataflowPlan`` against the
 saved spec, so the mint, both apply paths, and the applied summary agree:
 
 1. Is the NET data graph — saved nodes minus ``removeNodes`` plus plan refs,
@@ -18,6 +18,9 @@ saved spec, so the mint, both apply paths, and the applied summary agree:
    The package schema allows two categories of visualization, ``vis_grammar``
    and ``vis_simple``, and both highlight, so the canvas draws any interaction
    edge between two nodes that have the handle.
+3. Does each of the plan's data edges carry something its target reads
+   (``data_edge_problems``)? The canvas asks it of a connection a person
+   draws; ``node.create``'s ``inputs`` are asked it too.
 
 Before this module, plan mint validated endpoints and fan-in only; the bulk
 bridge inserts edges without the canvas's connect-time cycle check; and the
@@ -296,6 +299,40 @@ def interaction_edge_errors(plan: dict, type_of_endpoint, templates: dict, data_
             )
         )
     return errors
+
+
+#: Why a data edge cannot carry anything (:func:`data_edge_problems`): its
+#: source hands nothing on, or nothing its target reads.
+HANDS_NOTHING_ON = "hands-nothing-on"
+NOT_READ = "not-read"
+
+
+def data_edge_problems(plan: dict, type_of_endpoint, templates: dict) -> list[dict]:
+    """The plan's data edges the canvas would not draw for a person, by its
+    own rule (``ConnectionValidator.checkBoxCompatibility``): the types of the
+    source's output ports, all together, hold one the target's input ports
+    take. Each as ``{index, why, source, target, hands, reads}``: *why* is
+    :data:`HANDS_NOTHING_ON` for a source with no output port, a file's
+    export among them, else :data:`NOT_READ`; *source* and *target* are the
+    ends' template ids, *hands* and *reads* the types each names.
+    ``type_of_endpoint(endpoint)`` gives an end's (possibly versioned)
+    template id; an end whose row is not in *templates*, or whose row says
+    nothing of its ports, refuses nothing, and a target that takes no input
+    at all is the fan-in check's."""
+    problems: list[dict] = []
+    for index, edge in enumerate(plan.get("edges", []) or []):
+        if is_interaction_edge(edge):
+            continue
+        source, target = (strip_type_version(type_of_endpoint(edge[end])) for end in ("from", "to"))
+        handing, reading = (templates.get(source) or {}).get("outputs"), (templates.get(target) or {}).get("inputs")
+        if handing is None or not reading:
+            continue
+        hands, reads = (list(dict.fromkeys(t for port in ports for t in port.get("types") or []))
+                        for ports in (handing, reading))
+        if not hands or not set(hands) & set(reads):
+            problems.append({"index": index, "why": NOT_READ if hands else HANDS_NOTHING_ON,
+                             "source": source, "target": target, "hands": hands, "reads": reads})
+    return problems
 
 
 def document_views(content: object) -> list[dict] | None:

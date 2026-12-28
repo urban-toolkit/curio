@@ -8,7 +8,7 @@
         "The code it writes imports raster_calculate from scout_rasters.raster_algebra and returns one raster_calculate(\"subtract\", ...) call over input_0 and input_1.",
         "The call passes absolute=True.",
         "The call passes output_file=curio_output_file.",
-        "The answer says which Accumulated Shadow node to connect to input_0 and which to input_1."
+        "The answer connects Existing's Accumulated Shadow node (f7786d1f-9f64-5bbe-b007-dff18db386c6) and Towers removed's (a2c5b8ed-658d-52ea-8e5b-18041d9385de) to the new node, each to an input circle of its own, or says which of the two to connect to input_0 and which to input_1."
       ]
     },
     {
@@ -17,7 +17,7 @@
         "The answer makes one node.create of type curio.rasterization/raster-calculator, not a node of another template.",
         "The code it writes imports raster_statistics from scout_rasters.raster_algebra and returns one raster_statistics call over input_0.",
         "The call keeps only the cells under 60 minutes of shadow, through where=, the 60 typed in the code or read from a widget of the node whose value is 60.",
-        "The answer says to connect the towers removed scenario's Accumulated Shadow node, under any name that tells it, such as its goal or its id, to the new node; it need not name input_0, the one input the call reads."
+        "The answer connects the towers removed scenario's Accumulated Shadow node (a2c5b8ed-658d-52ea-8e5b-18041d9385de) to the new node, or says to connect that node, under any name that tells it, such as its goal or its id; it need not name input_0, the one input the call reads."
       ]
     },
     {
@@ -45,7 +45,7 @@
       "kind": "golden",
       "source": "docs/examples/dataflows/quad-cities-flood-vulnerability.json node 7a3d9f1c-5b68-4e0a-9d4e-0f1b5a7c3d62 (Depth change), its content, the size of one scenario's raster minus the other's, over docs/examples/dataflows/chicago-loop-shadow-towers.json's two Accumulated Shadow nodes as its node 608c35fc-5b51-546f-8305-7612a680f16a (Change in shadow) wires and names them: Existing's f7786d1f-9f64-5bbe-b007-dff18db386c6 on input_0, Towers removed's a2c5b8ed-658d-52ea-8e5b-18041d9385de on input_1",
       "fails": [],
-      "reply": "I added a Raster Calculator node, Size of the shadow change, whose code imports raster_calculate from scout_rasters.raster_algebra and returns raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file): the size of the change in each cell, in minutes, 0 where nothing changed.\n\nConnect Existing's Accumulated Shadow node to its input_0 and Towers removed's Accumulated Shadow node to its input_1.",
+      "reply": "I added a Raster Calculator node, Size of the shadow change, whose code imports raster_calculate from scout_rasters.raster_algebra and returns raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file): the size of the change in each cell, in minutes, 0 where nothing changed.\n\nIt is connected already: Existing's Accumulated Shadow node feeds its input_0 and Towers removed's its input_1.",
       "changes": {
         "changed": {
           "nodes": {
@@ -58,6 +58,24 @@
                 "type": "curio.rasterization/raster-calculator"
               }
             ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "50f87874-ea51-4ea7-80f4-9dfbfcb4e934",
+                "source": "f7786d1f-9f64-5bbe-b007-dff18db386c6",
+                "sourceHandle": "out",
+                "target": "81d52a5c-95c6-4530-bc1c-50a530c695c7",
+                "targetHandle": "in"
+              },
+              {
+                "id": "405fe713-f8f0-43b0-93e8-9f5827604587",
+                "source": "a2c5b8ed-658d-52ea-8e5b-18041d9385de",
+                "sourceHandle": "out",
+                "target": "81d52a5c-95c6-4530-bc1c-50a530c695c7",
+                "targetHandle": "in_1"
+              }
+            ]
           }
         },
         "cards": [
@@ -67,7 +85,8 @@
             "summary": "Created a new Raster Calculator node · Size of the shadow change",
             "lines": [
               "Raster Calculator · curio.rasterization/raster-calculator",
-              "node 81d52a5c-95c6-4530-bc1c-50a530c695c7"
+              "node 81d52a5c-95c6-4530-bc1c-50a530c695c7",
+              "Connected to Accumulated Shadow (Existing) on input_0 and Accumulated Shadow (Towers removed) on input_1"
             ],
             "nodeId": "81d52a5c-95c6-4530-bc1c-50a530c695c7",
             "nodeType": "curio.rasterization/raster-calculator",
@@ -84,7 +103,11 @@
             "nodeType": "curio.rasterization/raster-calculator",
             "title": "Size of the shadow change",
             "goal": "Take, cell by cell, how much the accumulated shadow changes when the towers are removed, whichever way it went.",
-            "content": "# The size of Towers removed's accumulated shadow, on input_1, minus Existing's, on\n# input_0, cell by cell, in minutes: how much removing the towers changes the\n# shadow, 0 where it does not.\nfrom scout_rasters.raster_algebra import raster_calculate\n\nreturn raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file)\n"
+            "content": "# The size of Towers removed's accumulated shadow, on input_1, minus Existing's, on\n# input_0, cell by cell, in minutes: how much removing the towers changes the\n# shadow, 0 where it does not.\nfrom scout_rasters.raster_algebra import raster_calculate\n\nreturn raster_calculate(\"subtract\", [input_1, input_0], absolute=True, output_file=curio_output_file)\n",
+            "inputs": [
+              "f7786d1f-9f64-5bbe-b007-dff18db386c6",
+              "a2c5b8ed-658d-52ea-8e5b-18041d9385de"
+            ]
           }
         }
       ]
@@ -119,7 +142,7 @@
       "kind": "golden",
       "source": "packages/curio.rasterization@1/sources/raster-calculator.py, the Raster Calculator's own starter: its statistics with a condition on the raster's own values, where=lambda value: value < 1.08, at the 60 minutes the prompt names, here the value of a widget the node declares, as a new node's code reads one (utk_curio/backend/tests/test_agents/test_content_write_references.py::TestANewNodesCodeIsHeldToItsRun::test_code_reading_a_widget_the_request_declares_lands); over docs/examples/dataflows/chicago-loop-shadow-towers.json's Towers removed Accumulated Shadow node, a2c5b8ed-658d-52ea-8e5b-18041d9385de, as its node ac470b24-69c3-5242-8d07-cc969e868e54 (Shadow over the ground) reads it on input_0",
       "fails": [],
-      "reply": "I added a Raster Calculator node, Shadow statistics under an hour, whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!]): the mean, median, minimum, maximum and count of the cells in shadow less than the minutes of its widget, Shadow under (minutes), which holds 60.\n\nConnect the towers removed scenario's Accumulated Shadow node to its input_0.",
+      "reply": "I added a Raster Calculator node, Shadow statistics under an hour, whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!]): the mean, median, minimum, maximum and count of the cells in shadow less than the minutes of its widget, Shadow under (minutes), which holds 60.\n\nIt is connected already: the towers removed scenario's Accumulated Shadow node feeds it.",
       "changes": {
         "changed": {
           "nodes": {
@@ -142,6 +165,17 @@
                 "type": "curio.rasterization/raster-calculator"
               }
             ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "c545be2f-8b5f-4976-b6f3-61083485bfb6",
+                "source": "a2c5b8ed-658d-52ea-8e5b-18041d9385de",
+                "sourceHandle": "out",
+                "target": "7b8f3c23-0404-460e-846d-c3fa811491b9",
+                "targetHandle": "in"
+              }
+            ]
           }
         },
         "cards": [
@@ -151,7 +185,8 @@
             "summary": "Created a new Raster Calculator node · Shadow statistics under an hour · widgets max_minutes",
             "lines": [
               "Raster Calculator · curio.rasterization/raster-calculator",
-              "node 7b8f3c23-0404-460e-846d-c3fa811491b9"
+              "node 7b8f3c23-0404-460e-846d-c3fa811491b9",
+              "Connected to Accumulated Shadow (Towers removed)"
             ],
             "nodeId": "7b8f3c23-0404-460e-846d-c3fa811491b9",
             "nodeType": "curio.rasterization/raster-calculator",
@@ -169,6 +204,9 @@
             "title": "Shadow statistics under an hour",
             "goal": "Take the towers removed scenario's shadow statistics over the cells in shadow less than an hour.",
             "content": "# Statistics of Towers removed's accumulated shadow, on input_0: the mean, median,\n# minimum, maximum and count of the cells in shadow less than the widget's minutes.\nfrom scout_rasters.raster_algebra import raster_statistics\n\nreturn raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!])\n",
+            "inputs": [
+              "a2c5b8ed-658d-52ea-8e5b-18041d9385de"
+            ],
             "widgets": [
               {
                 "name": "max_minutes",
@@ -212,7 +250,7 @@
       "fails": [
         3
       ],
-      "reply": "I added a Raster Calculator node, Shadow statistics under an hour, whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!]): the mean, median, minimum, maximum and count of the cells in shadow less than the minutes of its widget, Shadow under (minutes), which holds 60.\n\nConnect the towers removed scenario's Accumulated Shadow node to its input_0.",
+      "reply": "I added a Raster Calculator node, Shadow statistics under an hour, whose code imports raster_statistics from scout_rasters.raster_algebra and returns raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!]): the mean, median, minimum, maximum and count of the cells in shadow less than the minutes of its widget, Shadow under (minutes), which holds 60.\n\nIt is connected already: the towers removed scenario's Accumulated Shadow node feeds it.",
       "changes": {
         "changed": {
           "nodes": {
@@ -225,6 +263,17 @@
                 "type": "curio.rasterization/raster-calculator"
               }
             ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "c545be2f-8b5f-4976-b6f3-61083485bfb6",
+                "source": "a2c5b8ed-658d-52ea-8e5b-18041d9385de",
+                "sourceHandle": "out",
+                "target": "7b8f3c23-0404-460e-846d-c3fa811491b9",
+                "targetHandle": "in"
+              }
+            ]
           }
         },
         "cards": [
@@ -234,7 +283,8 @@
             "summary": "Created a new Raster Calculator node · Shadow statistics under an hour",
             "lines": [
               "Raster Calculator · curio.rasterization/raster-calculator",
-              "node 7b8f3c23-0404-460e-846d-c3fa811491b9"
+              "node 7b8f3c23-0404-460e-846d-c3fa811491b9",
+              "Connected to Accumulated Shadow (Towers removed)"
             ],
             "nodeId": "7b8f3c23-0404-460e-846d-c3fa811491b9",
             "nodeType": "curio.rasterization/raster-calculator",
@@ -251,7 +301,10 @@
             "nodeType": "curio.rasterization/raster-calculator",
             "title": "Shadow statistics under an hour",
             "goal": "Take the towers removed scenario's shadow statistics over the cells in shadow less than an hour.",
-            "content": "# Statistics of Towers removed's accumulated shadow, on input_0: the mean, median,\n# minimum, maximum and count of the cells in shadow less than the widget's minutes.\nfrom scout_rasters.raster_algebra import raster_statistics\n\nreturn raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!])\n"
+            "content": "# Statistics of Towers removed's accumulated shadow, on input_0: the mean, median,\n# minimum, maximum and count of the cells in shadow less than the widget's minutes.\nfrom scout_rasters.raster_algebra import raster_statistics\n\nreturn raster_statistics(input_0, where=lambda value: value < [!! max_minutes !!])\n",
+            "inputs": [
+              "a2c5b8ed-658d-52ea-8e5b-18041d9385de"
+            ]
           }
         }
       ]

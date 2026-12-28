@@ -384,6 +384,9 @@ export interface AgentChangePart
    * run it (dev/119, DEC-076): display only. */
   nodeType?: string;
   executable?: boolean;
+  /** What a new node arrived connected to, as one of its `lines` says it:
+   *  "Connected to Load parks". Absent when nothing feeds it. */
+  connectedTo?: string;
   /** What `network.fix` did, which its card draws: the fixes of a call, or a
    *  node's Save output turned on. Its `lines` say the same for the agents. */
   network?: AgentNetworkFixes | AgentNetworkSave;

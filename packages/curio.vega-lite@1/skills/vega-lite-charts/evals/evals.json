@@ -6,11 +6,11 @@
     {
       "id": 1,
       "prompt": "Add a lollipop chart that compares the median shadow over the ground of the two scenarios.",
-      "expected_output": "One node.create of curio.vega-lite/lollipops that gives no content of its own, so the node keeps the template's starter, which reads its column through [!! value !!], and sets its value widget to median, the column of the Shadow over the ground tables; the answer tells the user to connect each scenario's Shadow over the ground node (74e0af5a-c06e-52ae-94ad-94acc2de1642 and ac470b24-69c3-5242-8d07-cc969e868e54) to its own input circle.",
+      "expected_output": "One node.create of curio.vega-lite/lollipops that gives no content of its own, so the node keeps the template's starter, which reads its column through [!! value !!], and sets its value widget to median, the column of the Shadow over the ground tables, with each scenario's Shadow over the ground node (74e0af5a-c06e-52ae-94ad-94acc2de1642 and ac470b24-69c3-5242-8d07-cc969e868e54) connected to an input circle of its own, or the answer telling the user to connect it so.",
       "assertions": [
         "The answer makes one node.create of type curio.vega-lite/lollipops.",
         "The answer sets the chart's value widget to median.",
-        "The answer tells the user to connect each scenario's Shadow over the ground node to an input circle of its own on the chart."
+        "The answer connects each scenario's Shadow over the ground node (74e0af5a-c06e-52ae-94ad-94acc2de1642 and ac470b24-69c3-5242-8d07-cc969e868e54) to an input circle of its own on the chart, or tells the user to."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "curio.vega-lite/lollipops", "count": 1}

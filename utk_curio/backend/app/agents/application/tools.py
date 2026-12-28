@@ -866,6 +866,9 @@ REGISTRY: dict[str, ToolContract] = {
             {
                 "nodeType": _text(say("nodeType")),
                 "content": _text(say("content")),
+                # The nodes that feed it, judged and drawn as a plan's
+                # connections are (``proposals/node_inputs.py``).
+                "inputs": _texts(say("inputs")),
                 "title": _text(say("title")),
                 "goal": _text(say("goal")),
                 "appearance": _appearance(say),

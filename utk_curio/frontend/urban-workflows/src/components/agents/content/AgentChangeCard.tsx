@@ -51,7 +51,8 @@ function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
  * A node's code or new node shows, each on one line, its source and its
  * check, Verification holding every round and its code, then its code's
  * first lines with Show all. A settings change shows each setting in its
- * node's words. A new node's kind and id are run details. A view's
+ * node's words. A new node's card says in a line what it arrived connected
+ * to, "Connected to Load parks"; its kind and id are run details. A view's
  * selection, "Selected 20 buildings in Building heights", shows its lines:
  * the values it picked and the source it picked them from, and why. The fixes
  * of a network of lines, "7 fixes in Sidewalk network, fixed", show a row
@@ -188,14 +189,17 @@ export const AgentChangeCard: React.FC<{
   const fixes = network && "fixes" in network ? network : null;
   const save = network && "save" in network ? network.save : null;
   // The card's lines: a settings change's each setting, in its node's words.
-  // A code change's line names its node, as its title does; a new node's
-  // kind and id are run details; a network's are for the agents.
+  // A code change's line names its node, as its title does; of a new node's,
+  // what it arrived connected to shows, and its kind and id are run details;
+  // a network's are for the agents.
   const lines =
     part.kind === "settings"
       ? part.settingLines ?? (part.lines ?? []).slice(1)
-      : part.kind === "content" || part.kind === "node" || part.kind === "network"
-        ? []
-        : part.lines ?? [];
+      : part.kind === "node" && part.connectedTo
+        ? [part.connectedTo]
+        : part.kind === "content" || part.kind === "node" || part.kind === "network"
+          ? []
+          : part.lines ?? [];
   // What the plan left undone stays in view: the card's own word, or, on a
   // card stored before it had one, its line among those the agents read.
   const leftUndone = isPlan
@@ -288,7 +292,7 @@ export const AgentChangeCard: React.FC<{
           {part.validation ? <ValidationBlock validation={part.validation} /> : null}
           {(part.kind === "content" || part.kind === "node") && part.preview ? <CodePreview text={part.preview} /> : null}
           {runDetails && part.kind === "node"
-            ? (part.lines ?? []).map((line, i) => (
+            ? (part.lines ?? []).filter((line) => line !== part.connectedTo).map((line, i) => (
                 <div key={`detail-${i}`} className={styles.meta} data-curio-run-details="">
                   {line}
                 </div>

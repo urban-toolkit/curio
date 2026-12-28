@@ -167,7 +167,7 @@
         1,
         2
       ],
-      "reply": "I added a Vega-Lite node, Mean shadow per scenario, that draws a lollipop per scenario, a stem from zero and a dot, each in its scenario's color, with no spec for you to write. Its widgets hold the column, shadow_length, and how its rows combine, the mean. Connect each scenario's Shadow lengths step to an input of its own; I cannot add connections.",
+      "reply": "I added a Vega-Lite node, Mean shadow per scenario, that draws a lollipop per scenario, a stem from zero and a dot, each in its scenario's color, with no spec for you to write. Its widgets hold the column, shadow_length, and how its rows combine, the mean. Connect each scenario's Shadow lengths step to an input of its own.",
       "changes": {
         "changed": {
           "nodes": {
