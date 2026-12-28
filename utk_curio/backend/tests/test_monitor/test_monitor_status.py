@@ -16,6 +16,7 @@ import functools
 import json
 import logging
 import shutil
+import socket
 import stat
 import threading
 import types
@@ -1185,6 +1186,15 @@ class TestTheWebSearchCheck:
         monkeypatch.setenv("CURIO_SEARCH_URL", self.SEARXNG)
         outcome, _asked = self._check(failure)
         assert outcome == service_checks.offline(reason)
+
+    def test_a_connection_its_machine_refuses_is_no_answer_and_no_time_ran_out(self, monkeypatch):
+        """Asked over the network's own transport, of a port of this machine
+        that nothing listens at."""
+        with socket.socket() as held:
+            held.bind(("127.0.0.1", 0))
+            monkeypatch.setenv("CURIO_SEARCH_URL", f"http://127.0.0.1:{held.getsockname()[1]}/search?q={{q}}")
+            outcome = agents_service.web_search_outcome(seconds=5, request_fn=None, resolver=None)
+        assert outcome == service_checks.offline(service_checks.NO_ANSWER)
 
 
 class TestTheHuggingFaceCheck:
