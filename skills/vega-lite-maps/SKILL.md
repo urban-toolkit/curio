@@ -35,8 +35,10 @@ Curio fills in two things, and only when the spec does not already have them:
 the `shape` encoding for the frame's active geometry column, and a `projection`
 fitted to the data, on each geoshape unit and on each unit reading its input
 that encodes longitude or latitude (`mercator` for lon/lat, `{"type": "identity",
-"reflectY": true}` for a projected CRS). Do not write these yourself unless you
-want a specific projection; if you do write one, it is respected.
+"reflectY": true}` for a projected CRS). Write no `projection`, and no `shape` for
+the active column. Curio keeps a projection you write, and every one but
+`identity` reads degrees: over a frame in metres, `mercator`, `albersUsa` and the
+others draw no map.
 
 A map of several inputs draws an input's own dataset, such as input_1, never
 `{{inputs.stacked}}`, whose rows carry no geometry.
