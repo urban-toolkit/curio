@@ -122,6 +122,14 @@ describe('normalizeFlowInput', () => {
     expect(normalized).toEqual(bundle);
     expect(normalized).not.toBe(bundle);
   });
+
+  test("keeps the several inputs a Data Pool names, beside a reference as beside rows", () => {
+    const gathered = [{ path: 'a', dataType: 'dataframe' }, { path: 'b', dataType: 'raster' }];
+    const reference = { path: 'b', dataType: 'raster', filename: 'b', gathered };
+    expect(normalizeFlowInput(reference)).toEqual({ path: 'b', dataType: 'raster', gathered });
+    const rows = { dataType: 'dataframe', data: { label: ['a'] }, filename: 'a', gathered };
+    expect(normalizeFlowInput(rows)).toEqual(rows);
+  });
 });
 
 describe('sandboxArtifactId', () => {

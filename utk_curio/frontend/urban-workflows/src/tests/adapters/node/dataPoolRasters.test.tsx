@@ -100,9 +100,10 @@ const READ: Record<string, any> = {
   "art-heatmap": { dataType: "list", data: [{ dataType: "dict", data: HEAT }] },
   "art-envelope": { dataType: "dict", data: HEAT },
   "art-text": { dataType: "str", data: "a note" },
-  // Two tables, a dict of rasters, and one of a raster and a table.
+  // Two tables, one with no rows, a dict of rasters, and one of a raster and a table.
   "art-north": { dataType: "dataframe", data: { station: { 0: "Howard", 1: "Loyola" } } },
   "art-south": { dataType: "dataframe", data: { station: { 0: "Garfield", 1: "Pullman" } } },
+  "art-empty": { dataType: "dataframe", data: { station: {} } },
   "art-dry": {
     dataType: "dict",
     data: {
@@ -295,13 +296,15 @@ type Several = (typeof table.several)[number];
 const SEVERAL: Array<[string, Several]> = table.several.map((c) => [c.name, c]);
 /** The input of a node of two circles, the first fed by *input*, the second with no pool between. */
 const onOneOfTwo = (input: unknown) => ({ dataType: "outputs", data: [input, { path: "art-text", dataType: "str" }] });
+/** The tabs a pool of several inputs hands on: one goes on alone, a raster's or a text's by its reference. */
+const tabsIn = (pooled: any): any[] => (pooled.dataType === "outputs" ? pooled.data : [pooled]);
 
 describe("a node fed through a Data Pool of several inputs receives each of them whole", () => {
   test.each(SEVERAL)("%s: a chart gets their tabs, a code node the list of them", async (_name, c) => {
     const pooled = await throughPool(normalizeFlowInput(c.handedOn));
 
-    expect(pooled.data.map((tab: any) => tab.dataType)).toEqual(c.tabs);
-    for (const tab of pooled.data.filter((one: any) => one.dataType === "dataframe")) {
+    expect(tabsIn(pooled).map((tab) => tab.dataType)).toEqual(c.tabs);
+    for (const tab of tabsIn(pooled).filter((one) => one.dataType === "dataframe")) {
       expect(Object.values(tab.data.interacted)).toEqual(["0", "0"]);
     }
     expect(executionInputRef(pooled)).toEqual(c.sent.pool);
@@ -311,7 +314,7 @@ describe("a node fed through a Data Pool of several inputs receives each of them
   test.each(SEVERAL)("%s, through two pools in a row", async (_name, c) => {
     const twice = await throughPool(await throughPool(normalizeFlowInput(c.handedOn)));
 
-    expect(twice.data.map((tab: any) => tab.dataType)).toEqual(c.tabs);
+    expect(tabsIn(twice).map((tab) => tab.dataType)).toEqual(c.tabs);
     expect(executionInputRef(twice)).toEqual(c.sent.pool);
   });
 

@@ -156,6 +156,8 @@ def _stored(kind: str, folder: Path) -> str:
         value = pd.DataFrame({"station": ["Howard", "Loyola"]})
     elif kind == "south":
         value = pd.DataFrame({"station": ["Garfield", "Pullman"]})
+    elif kind == "empty":
+        value = pd.DataFrame({"station": []})
     elif kind == "dry":
         opened = [raster("dry-rain.tif"), raster("dry-wind.tif")]
         value = dict(zip(("rain", "wind"), opened))

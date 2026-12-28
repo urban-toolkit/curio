@@ -345,8 +345,8 @@ def gathered():
 
 
 class TestInputsGatheredOnOneCircle:
-    """The editor offers the layers of each input a Data Pool gathers, as the
-    pool's tabs, and a chip finds each of them in the list."""
+    """A chip finds, in the list, a layer that carries its name, as an Autark
+    node's do."""
 
     def test_a_layer_of_one_of_them_is_found_by_its_name(self):
         assert _layer(gathered(), "table_osm_buildings")["height"].tolist() == [12.0]

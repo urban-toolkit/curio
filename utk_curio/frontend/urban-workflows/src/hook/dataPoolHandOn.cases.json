@@ -1,5 +1,5 @@
 {
-  "about": "What a node fed through a Data Pool receives, against what it receives fed directly by the node upstream of the pool. Each case names what that node made (artifact, which each side's test makes or answers for: raster, a Python node's rasterio dataset; tuple, a Python node's tuple of a GeoDataFrame and a raster; rasters, a Python node's list of two rasters; tables, an Autark data node's tables, a layer and a heatmap; heatmap, an Autark data node's heatmap alone; envelope, the one raster an Autark compute step hands on, as it stores it; text, a Python node's str), what that node hands on (handedOn, its output as the canvas hands it on), how many rasters a node receives from it (rasters), and what a Python or JavaScript node sends the backend as its input (executionInputRef of the node's input), fed directly (sent.direct) and through a Data Pool (sent.pool). src/tests/adapters/node/dataPoolRasters.test.tsx checks that the pool hands on what makes sent.pool and that an Autark node loads the same rasters both ways; utk_curio/backend/tests/test_execution/test_data_pool_hand_on.py runs sent.direct and sent.pool through the backend and the sandbox and checks that the node receives the same rasters both ways: their bands, size, transform, CRS and name. The cases of a Data Pool of several inputs are under several: what the node above each circle of the pool made (artifacts: north and south, a Python node's tables; dry, a Python node's dict of two rasters; wet, one of a raster and a table), what they hand on (handedOn, the pool's input), the type of each tab the pool hands on to a chart (tabs), and what a Python or JavaScript node sends for the circle the pool feeds, alone or beside its other circles (sent.pool). The first test checks that the pool hands on what makes tabs and sent.pool; the second, that the node receives the list of the pool's inputs, each as the node receives it with no pool between.",
+  "about": "What a node fed through a Data Pool receives, against what it receives fed directly by the node upstream of the pool. Each case names what that node made (artifact, which each side's test makes or answers for: raster, a Python node's rasterio dataset; tuple, a Python node's tuple of a GeoDataFrame and a raster; rasters, a Python node's list of two rasters; tables, an Autark data node's tables, a layer and a heatmap; heatmap, an Autark data node's heatmap alone; envelope, the one raster an Autark compute step hands on, as it stores it; text, a Python node's str), what that node hands on (handedOn, its output as the canvas hands it on), how many rasters a node receives from it (rasters), and what a Python or JavaScript node sends the backend as its input (executionInputRef of the node's input), fed directly (sent.direct) and through a Data Pool (sent.pool). src/tests/adapters/node/dataPoolRasters.test.tsx checks that the pool hands on what makes sent.pool and that an Autark node loads the same rasters both ways; utk_curio/backend/tests/test_execution/test_data_pool_hand_on.py runs sent.direct and sent.pool through the backend and the sandbox and checks that the node receives the same rasters both ways: their bands, size, transform, CRS and name. The cases of a Data Pool of several inputs are under several: what the node above each circle of the pool made (artifacts: north and south, a Python node's tables; empty, one with no rows; dry, a Python node's dict of two rasters; wet, one of a raster and a table; raster and text, as above), what they hand on (handedOn, the pool's input), the type of each tab the pool hands on to a chart (tabs; an input with no rows has none), and what a Python or JavaScript node sends for the circle the pool feeds, alone or beside its other circles (sent.pool). The first test checks that the pool hands on what makes tabs and sent.pool; the second, that the node receives the list of the pool's inputs, each as the node receives it with no pool between.",
   "cases": [
     {
       "name": "a Python node's raster",
@@ -99,6 +99,24 @@
       "tabs": ["raster", "raster", "raster", "dataframe"],
       "sent": {
         "pool": {"dataType": "outputs", "data": [{"path": "art-dry", "dataType": "dict"}, {"path": "art-wet", "dataType": "dict"}]}
+      }
+    },
+    {
+      "name": "a table with no rows and a raster",
+      "artifacts": ["empty", "raster"],
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-empty", "dataType": "dataframe"}, {"path": "art-raster", "dataType": "raster"}]},
+      "tabs": ["raster"],
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-empty", "dataType": "dataframe"}, {"path": "art-raster", "dataType": "raster"}]}
+      }
+    },
+    {
+      "name": "a table with no rows and a text",
+      "artifacts": ["empty", "text"],
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-empty", "dataType": "dataframe"}, {"path": "art-text", "dataType": "str"}]},
+      "tabs": ["str"],
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-empty", "dataType": "dataframe"}, {"path": "art-text", "dataType": "str"}]}
       }
     }
   ]

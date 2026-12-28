@@ -24,7 +24,7 @@ jest.mock("../../../adapters/node/components/DataPoolContent", () => ({
 }));
 
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
-import { executionInputRef } from "../../../utils/flowOutputRef";
+import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
 
 function layer(name: string, type: string, properties: Record<string, unknown>) {
   return {
@@ -115,7 +115,8 @@ test("a pool of an Autark node's one layer names the artifact it read too, and a
 /** A pool's input of two circles, each fed by a node that stored its output. */
 const TWO = { dataType: "outputs", data: [{ path: "art_a", dataType: "geodataframe" }, { path: "art_b", dataType: "geodataframe" }] };
 
-/** What a pool fed *input* hands on, its artifacts holding a feature each, but those of *empty*, which hold none. */
+/** What a pool fed *input* hands on, as the node it feeds receives it. Its artifacts hold a feature each, but those of
+ *  *empty*, which hold none. */
 async function handedOn(input: unknown, empty: string[] = []): Promise<any> {
   mockFetchData.mockImplementation((id: string) => Promise.resolve({
     dataType: "geodataframe",
@@ -136,7 +137,7 @@ async function handedOn(input: unknown, empty: string[] = []): Promise<any> {
   } as unknown as NodeBehaviorData;
   renderHook(() => useDataPoolBehavior(data, nodeState()));
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
-  return outputCallback.mock.calls[0][1];
+  return normalizeFlowInput(outputCallback.mock.calls[0][1]);
 }
 
 test("a pool of several inputs names no one artifact but each of its inputs, and a code node is sent the list of them", async () => {
