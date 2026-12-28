@@ -335,6 +335,37 @@ def _new_code_refuses(circles: tuple[int, ...], grammar: str | None = None):
     return refused
 
 
+def _bounds_refuse(dataset: str):
+    """The loader refuses the box a node's code passes as ``bounds`` to read a window of *dataset*, a
+    raster Curio ships (``rasters.window_of``), each corner a number or a name the code gives one."""
+    def refused(answer) -> bool:
+        import ast
+        import textwrap
+
+        import rasterio
+
+        from utk_curio.sandbox.util.rasters import window_of
+
+        boxes = []
+        for _, _, text in _written(answer):
+            given, tree = {}, ast.parse("def node():\n" + textwrap.indent(text, "    "))
+            for found in ast.walk(tree):
+                if isinstance(found, ast.Assign) and isinstance(found.targets[0], ast.Tuple):
+                    given.update(zip([name.id for name in found.targets[0].elts], found.value.elts))
+            boxes += [[ast.literal_eval(given.get(getattr(corner, "id", None), corner)) for corner in keyword.value.elts]
+                      for found in ast.walk(tree) if isinstance(found, ast.Call)
+                      for keyword in found.keywords if keyword.arg == "bounds"]
+        [box] = boxes
+        [raster] = (REPO_ROOT / "datasets" / f"{dataset}@1").rglob("*.tif")
+        with rasterio.open(raster) as whole:
+            try:
+                window_of(whole, box, dataset)
+            except ValueError:
+                return True
+        return False
+    return refused
+
+
 def _map_edits_refuses(node_id: str):
     """The Map Editor node's reader (``map_edits.read``, which the content write holds code to)
     finds a problem in what the answer wrote into *node_id*."""
@@ -368,6 +399,7 @@ def _refusals() -> dict:
         ("rasterization", 4, "refused-edge"): _plan_refuses(QUAD),
         ("node-functions", 1, "refused-code"): _grounding_refuses(
             datasets=["data.curio.chicago-loop-layers"], data_loading=True),
+        ("node-functions", 2, "refused-bounds"): _bounds_refuse("data.scout.flood-depth-2050-2080-no-nbs"),
         ("node-functions", 3, "refused-code"): _grounding_refuses(
             datasets=["data.curio.mapillary-sample"], models=["model.curio.ddrnet23-slim"]),
         ("interaction-edges", 1, "refused-edge"): _plan_refuses(POOL_VEGA),
