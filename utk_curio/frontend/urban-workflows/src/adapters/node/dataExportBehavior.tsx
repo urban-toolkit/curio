@@ -299,3 +299,5 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   return { controlsComponent, ownWidgets: OWN_WIDGETS };
 };
+// Its Part list, and the zip its run writes, hold each table and raster of a Data Pool's tabs.
+useDataExportBehavior.byTabs = true;

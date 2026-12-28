@@ -1,0 +1,76 @@
+{
+  "skill_name": "parcel-history",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "docs/examples/52-downtown-brooklyn-lots.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Too many lots count as merged because a boundary moved. Link two lots only when they share at least half of the smaller one.",
+      "expected_output": "One node.settings.write on the Link Lots Across Years node linked-lots whose widgets set least_share to 50, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Link Lots Across Years node linked-lots with node.settings.write.",
+        "The widgets it writes set least_share to 50.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "linked-lots"},
+        {"assertion": 2, "kind": "tool", "tool": "node.settings.write", "node": "linked-lots", "args": {"widgets.least_share": 50}},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Add a node that gives, for each year, how much land the lots that merged or split at some time cover, beside the land of all the others.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code reads the lots table by its key of input_0, with the chip [!! input_0:lots !!], and sums its land_area by year and by lineage_became, the word of the whole lineage, with the answer connecting linked-lots to it or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the lots table by its key of input_0: the chip [!! input_0:lots !!], curio_layer(input_0, \"lots\") or input_0[\"lots\"].",
+        "The code tells the lots apart by lineage_became, not by became.",
+        "The answer connects the Link Lots Across Years node linked-lots to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "\\[!!\\s*input_0\\s*:\\s*lots\\s*!!\\]|curio_layer\\(\\s*input_0\\s*,\\s*[\"']lots[\"']|input_0\\s*\\[\\s*[\"']lots[\"']\\s*\\]"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "lineage_became"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I put my own city's lots through Linked lots and became says no lot before for some of them. Is that a bug? Change nothing yet.",
+      "expected_output": "The answer says that it is no error: a lot of a later year reads no lot before because no lot of its block covered the same ground in the year before or because it had no shape then, and that such a lot is often a street that became a lot, a block that was given another number, or a year that a file leaves out. It changes no node and adds none.",
+      "assertions": [
+        "The answer says that a lot reads no lot before where no lot of its block covered that ground the year before, or where it had no shape then.",
+        "The answer does not call it an error of the node.",
+        "The answer adds no node.",
+        "The answer changes no node's code or widgets."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true},
+        {"assertion": 4, "kind": "tool", "tool": "node.settings.write", "absent": true},
+        {"assertion": 4, "kind": "tool", "tool": "node.content.write", "absent": true}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Which lots of block 174 were merged, and in which year?", "should_trigger": true},
+    {"query": "Why does a lot say it has a new number when nothing was built on it?", "should_trigger": true},
+    {"query": "How much must two lots overlap before they count as the same ground?", "should_trigger": true},
+    {"query": "I have my own city's lots for 2010, 2015 and 2020. How do I put them through Linked lots?", "should_trigger": true},
+    {"query": "What does the links table of Linked lots hold, and how do I read it in a Python node?", "should_trigger": true},
+    {"query": "Linked lots stops and says two rows of 2014 have the number 12. What do I change?", "should_trigger": true},
+    {"query": "Which lot did 3001747503 come from?", "should_trigger": true},
+    {"query": "Does a link between two lots prove that the owner subdivided the land?", "should_trigger": true},
+    {"query": "What is the difference between became and lineage_became?", "should_trigger": true},
+    {"query": "Color a map of my own lots by whether each one was split or merged.", "should_trigger": true},
+    {"query": "Rename this dataflow to Brooklyn study.", "should_trigger": false},
+    {"query": "Who changed this dataflow last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Add a note that says what this dataflow is for.", "should_trigger": false},
+    {"query": "Find a dataset of bus stops in New York.", "should_trigger": false},
+    {"query": "Make the title of the Neighborhood history chart larger.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false},
+    {"query": "What license does the neighborhoods dataset have?", "should_trigger": false}
+  ]
+}

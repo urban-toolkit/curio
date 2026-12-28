@@ -38,16 +38,18 @@
     {
       "id": 3,
       "prompt": "Screen the extraction's map tiles for places where the mask and the lines disagree, leaving out tiles 19/134493/194847 and 19/134494/194847, which we reviewed already.",
-      "expected_output": "One node.create of model.curio.tile2net/screen-tiles whose Tiles left out widget, excluded, holds 19/134493/194847 and 19/134494/194847, fed the photo's Data Loading node west-loop-photo on its first circle and the Extract Sidewalks node west-loop-sidewalks on its second, or the answer saying to connect them; no Python Computation node.",
+      "expected_output": "One node.create of model.curio.tile2net/screen-tiles whose Tiles left out widget, excluded, holds 19/134493/194847 and 19/134494/194847, and whose code hands it to the screen, as screen_tiles(..., excluded=[!! excluded !!]). Both ids written in that argument do as well, but code without it screens the two tiles, whatever the widget holds. The node is fed the photo's Data Loading node west-loop-photo on its first circle and the Extract Sidewalks node west-loop-sidewalks on its second, or the answer says to connect them; no Python Computation node.",
       "assertions": [
         "The answer makes one node.create of type model.curio.tile2net/screen-tiles.",
         "The answer adds no Python Computation node.",
-        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847.",
+        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847, or its code names both in the excluded argument of screen_tiles.",
+        "The new node's code leaves the two tiles out of the screen: its call of screen_tiles has excluded=[!! excluded !!], the reference of that widget, or both ids written there.",
         "The answer connects west-loop-photo to the new node's first circle and west-loop-sidewalks to its second, or tells the user to."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "model.curio.tile2net/screen-tiles", "count": 1},
-        {"assertion": 2, "kind": "node-added", "type": "curio.builtin/python-computation", "absent": true}
+        {"assertion": 2, "kind": "node-added", "type": "curio.builtin/python-computation", "absent": true},
+        {"assertion": 4, "kind": "code", "type": "model.curio.tile2net/screen-tiles", "pattern": "^[^#\\n]*\\bscreen_tiles\\((?:[^()#]|#.*\\n|\\((?:[^()#]|\\([^()#]*\\))*\\))*\\bexcluded\\s*=\\s*(?:[^,#\\n]*\\[!!\\s*excluded\\s*!!\\]|(?=[^)\\]#]*[\"'](?:19/134493/|134493_)194847[\"'])[^)\\]#]*[\"'](?:19/134494/|134494_)194847[\"'])|^\\s*(\\w+)\\s*=\\s*(?:[^,#\\n]*\\[!!\\s*excluded\\s*!!\\]|(?=[^)\\]#]*[\"'](?:19/134493/|134493_)194847[\"'])[^)\\]#]*[\"'](?:19/134494/|134494_)194847[\"'])(?s:.*)^[^#\\n]*\\bscreen_tiles\\((?:[^()#]|#.*\\n|\\((?:[^()#]|\\([^()#]*\\))*\\))*\\bexcluded\\s*=\\s*\\1\\b"}
       ]
     }
   ],

@@ -453,8 +453,8 @@ My Node's route is a single handler in [`api/routes.py`](../utk_curio/backend/ap
 
 Deep Umbra and Spatial Join's package are bundled in-repo under [`packages/`](../packages/); a package of your own goes there too. Seeding covers `curio.builtin@1` plus, when Curio starts with `--with-examples`, whatever the shipped example dataflows declare as dependencies (`example_dep_package_ids` in [`backend/app/packages/application/seeding.py`](../utk_curio/backend/app/packages/application/seeding.py)). Example 24 declares `model.scout.deep-umbra@1`, so Deep Umbra is installed with the examples. A package in neither set is one users opt in to by clicking **Add to project** in the catalog. Generally:
 
-- **Bundled-and-auto-installed** → `curio.builtin@1`, which every user must have, and, with `--with-examples`, the packages a shipped dataflow declares (`curio.weather@1`, `curio.media@1`, `curio.rasterization@1`, `curio.segmentation@1`, `curio.vega-lite@1`, and the model packages `model.curio.ddrnet23-slim@1`, `model.curio.sam3@1`, `model.curio.tile2net@1`, `model.scout.deep-umbra@1` and `model.scout.weather-gnn@1`).
-- **Bundled-and-installable** → optional first-party packages like `ai.utk.uhvi@1`. Visible in the catalog without a remote registry roundtrip.
+- **Bundled-and-auto-installed** → `curio.builtin@1`, which every user must have, and, with `--with-examples`, the packages a shipped dataflow declares (`curio.weather@1`, `curio.media@1`, `curio.parcel-history@1`, `curio.rasterization@1`, `curio.segmentation@1`, `curio.vega-lite@1`, and the model packages `model.curio.ddrnet23-slim@1`, `model.curio.sam3@1`, `model.curio.tile2net@1`, `model.scout.deep-umbra@1` and `model.scout.weather-gnn@1`).
+- **Bundled-and-installable** → optional first-party packages like `ai.utk.uhvi@1` and `curio.building-proposals@1`. Visible in the catalog without a remote registry roundtrip.
 - **Remote** → publishing through Curio's catalog endpoint, for third-party packages. Same manifest schema.
 
 ### 4.7 How behavior distribution works (and why)
@@ -836,6 +836,7 @@ Each skill Curio ships holds its evaluations in `evals/evals.json`, as agentskil
     - `node-added`;
     - `edge-added`;
     - `code` and `spec`, what a written node holds;
+    - `tile`, a `node`'s tile placed on the dashboard over no other tile, with every other tile left pinned, where it was and at its size;
     - `unchanged`;
     - `reply`.
   - `"absent": true` turns any of them into "the run did not". For example, `{"assertion": 2, "kind": "tool", "tool": "node.create", "absent": true}` decides "The answer creates no node".

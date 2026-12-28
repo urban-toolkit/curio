@@ -202,6 +202,11 @@ WORKFLOW_FILES = [
     # Tile2Net's mask and its lines disagree in a plot linked to a map, and a
     # Map Editor that holds what the person found. test-gpu runs it as 41.
     "docs/examples/42-west-loop-sidewalk-review.json",
+    # The lots of Downtown Brooklyn that split, merged and changed use: a
+    # package's node links them year by year, and eight charts and three maps
+    # show one block's, all of them, and what was built. test-gpu runs it, over
+    # a street map drawn for the tests (utils/street_tiles.py).
+    "docs/examples/52-downtown-brooklyn-lots.json",
 ]
 
 

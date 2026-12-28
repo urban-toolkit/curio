@@ -1,0 +1,12 @@
+{
+  "sha256": {
+    "README.md": "47622f232a51d088a2d5776b6f363a23e8e9a3966ebd40c88024a06fa7bec034",
+    "manifest.json": "bda7487d2dfba64850a7763c3d443af2f33b70caabf9509274a960f999a12fa2",
+    "skills/parcel-history/SKILL.md": "cb22d7e54c20b8f6f1e0e08a08e8407be5634a61cf7c9ecc68b69048821c2c67",
+    "skills/parcel-history/evals/evals.json": "b66215da9d92eab9a7614c757906a2d092d132a7b605a056d1a8674a80101c9e",
+    "skills/parcel-history/evals/truth.json": "cd1e28db53c80e13e14ffcb38ac5fc1e801f31b8273aabd27c57ff920b7dbdb4",
+    "sources/SOURCE.json": "cae6255918c653c261f04c2abf741461fb241ac596944727c3a8ac2bd7cf7736",
+    "sources/link-lots.py": "196fdde4756768b24e08592a7d52565ff2da8dccbc15456747a63a0f5ecf248e",
+    "sources/parcel_history.py": "08a4da2437e179e43bd367f95b7693a644d4bd01ab2c2beadf5834c82deacfd6"
+  }
+}

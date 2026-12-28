@@ -36,8 +36,9 @@ Example 39, the sidewalk problems in the Loop, is placed by the same rules
 views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with
 Media's Mosaic Map, the Autark map that draws its photos (2026-12-23).
 Example 41, the South Loop's sidewalks from an aerial photo, is placed by the
-same rules (2026-12-23), and so is example 42, a review of the West Loop's
-sidewalks (2026-12-23).
+same rules (2026-12-23), and so are example 42, a review of the West Loop's
+sidewalks (2026-12-23), and example 52, the lots of Downtown Brooklyn, the first
+under the topic Land use (2026-12-27).
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -70,7 +71,7 @@ SHIPPED = {s.key: s for s in shipped_dataflows()}
 
 CITIES = {"Chicago", "Seattle", "Niterói", "Boston", "Milan", "New York"}
 TOPICS = {
-    "Mobility and streets", "Greenery", "Heat and climate", "Building and energy", "Sensors",
+    "Mobility and streets", "Greenery", "Heat and climate", "Building and energy", "Sensors", "Land use",
 }
 LEVELS = {"Beginner", "Intermediate", "Advanced"}
 
@@ -85,7 +86,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 73
+    assert len(SHIPPED) == 74
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -118,6 +119,7 @@ def test_sources():
         "33-sideseeing-frames-segments-blocks",
         "41-tile2net-south-loop-sidewalks",
         "42-west-loop-sidewalk-review",
+        "52-downtown-brooklyn-lots",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 35
     assert len(by_source[SOURCE_TEST]) == 31

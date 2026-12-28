@@ -26,6 +26,7 @@ jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { 
 
 import { JavaScriptInterpreter } from '../../../JavaScriptInterpreter';
 import type { AutkBehaviorOptions } from '../../../adapters/node/autkGrammarBehavior';
+import cases from '../../../hook/dataPoolHandOn.cases.json';
 import { clearCurrentProject, setCurrentProject } from '../../../registry/projectPackagesStore';
 import { runsAbove } from '../../../utils/nodeRunRequest';
 import { resetAutkNodeMocks } from '../../_support/autkNodeMocks';
@@ -110,6 +111,20 @@ test('guard: a map that also loads data asks for its load as ever on a watched c
   await mount(WATCHED).run({ ...WELLS, map: { layerRefs: [{ dataRef: 'wells' }] } });
 
   expect(sent[0]).toEqual(AS_EVER);
+});
+
+test.each<[string, object]>([
+  ['only loads data', {}],
+  ['draws what it loads', { map: { layerRefs: [{ dataRef: 'density' }] } }],
+])('below a Data Pool of several inputs, one that %s posts the tabs, by whose places it names the tables it reads', async (_kind, drawn) => {
+  const [, { sent: { tabs, pool } }] = cases.byTabs;
+  const heatmap = { type: 'heatmap', joinDataRef: 'input_1', outputTableName: 'density', near: { distance: 200 }, grid: { rows: 2, columns: 2 } };
+
+  // As the pool hands them on, its inputs named beside them.
+  await mount({ dataflowId: FLOW }, { ...tabs, gathered: pool!.data }).run({ data: [heatmap], ...drawn });
+
+  expect(sent[0].code).toContain('"name":"input_1"');
+  expect(sent[0].input).toMatchObject(tabs);
 });
 
 test('what it loaded before the room named the tab a watcher is asked for again, then kept', async () => {
