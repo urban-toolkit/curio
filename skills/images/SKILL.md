@@ -35,7 +35,7 @@ A row's file is the one a collection's media link in its cells names: the file t
 - index: one item, from 0, of a cell that holds a list.
 - at: a video's time in seconds, from 0 to its duration, for the frame shown at that time. Without it, the picture is the frame the video's poster shows. To see several moments, call again with another at.
 - part: one of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output, and part reaches no item of it.
-- area: a part of the picture to look closer at: its left, top, right and bottom sides, each a fraction from 0 to 1 of the picture's width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half. That part is drawn from the file's own pixels as large as the whole picture, and both stay in the turn.
+- area: a part of the picture to look closer at: its left, top, right and bottom sides, each a fraction from 0 to 1 of the picture's width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half. That part is drawn from the file's own pixels as large as the whole picture, and both stay in the turn. A raster's part is stretched over its own cells alone, so the same shade stands for another value there than in the whole picture: never compare the two by their shades.
 
 See the whole picture first. Look closer, with area around the thing and a little more, before you read a sign or a banner, name a thing that is small or far away, or say that something cannot be told.
 
