@@ -32,7 +32,7 @@ view.select selects rows in the chart for everyone by its key field: the "fields
 
 ### Its picture
 
-view.picture shows the chart as the open tab of the person you work for draws it now, drawn by the chart's own view: its marks, axes, legend and titles over the results that tab holds, drawn smaller when the chart is large. Read its numbers with node.output.read, never off the picture. A chart that has drawn nothing yet has no picture.
+view.picture shows the chart as the open tab of the person you work for draws it now, drawn by the chart's own view: its marks, axes, legend and titles over the results that tab holds, drawn smaller when the chart is large. Its amounts come from the rows, with node.output.read. What is written in the picture, such as an axis label, a title or a legend, and where it stands, is read off the picture. A chart that has drawn nothing yet has no picture.
 
 ### Its interaction edges
 

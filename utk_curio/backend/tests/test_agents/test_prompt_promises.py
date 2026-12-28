@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 DATAFLOW_BUILDER = "agent.curio.dataflow-builder@1"
 NODE_BUILDER = "agent.curio.node-builder@1"
 DATASET_FINDER = "agent.curio.dataset-finder@1"
@@ -135,6 +137,21 @@ def test_each_try_says_how_many_rows_of_an_output_it_shows():
         text = tools.tool_text(tool_id)
         for told in filter(None, (text.description, text.native_description)):
             assert said in told, (tool_id, told)
+
+
+@pytest.mark.parametrize("skill", ["views", "vega-lite-views", "autark-views", "images"])
+def test_what_is_written_in_a_picture_is_read_off_it_and_amounts_come_from_the_rows(skill):
+    """A picture an agent is sent shows words no column holds in their place,
+    such as an axis's labels: an agent told to take nothing off a picture
+    answered from the rows which label stands below another, and got it
+    wrong. What the marks amount to stays the rows'."""
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    text = prompt_text(f"{skill}/SKILL.md")
+    assert re.search(r"[Aa]mounts come from (the rows|the output's columns), with node\.output\.read", text), text
+    assert re.search(r"What is written in (the|a) picture, such as [^.]*, and where it stands, is read off the picture\.",
+                     text), text
+    assert "never off" not in text, text
 
 
 def test_the_node_builder_names_the_new_nodes_type_when_it_delegates_its_content():

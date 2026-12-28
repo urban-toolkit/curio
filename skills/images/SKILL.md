@@ -41,7 +41,7 @@ A recording's picture is the spectrogram of its first minute: time runs left to 
 ### Saying what a picture shows
 
 - Say only what the picture shows. Say when something is too small, too dark or too blurred to tell, and never guess what lies outside it.
-- Read numbers from the output's columns with node.output.read, never off a picture: a time, a place, a size or a count the row holds.
+- Amounts come from the output's columns, with node.output.read: a time, a place, a size or a count the row holds. What is written in the picture, such as a sign or a number on a door, and where it stands, is read off the picture.
 - Name the row, and the time for a video, of each picture you describe, and say whether it came from the dataflow's last results or from its saved output, as the result says.
 - To compare two images, see each, then say what both show and how they differ, naming each by its row.
 - To check a model's output against its photo, such as a segmentation's mask, a detection's boxes or a count, see the photo and read the model's columns for the same row, then say where they agree and where they do not.
