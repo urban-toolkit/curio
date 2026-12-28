@@ -7,7 +7,7 @@ counts as one it loaded with skill.read: a trigger run triggered, and stops
 there; a run with the skill used it. The half without the skill is offered a
 list that lacks it. A pick that gave no answer, or that a request too long
 for its model left out before any round read it, counts as none. The visual
-set's chats are asked for no pick.
+set's picks are in ``test_visual_skill_evals.py``.
 
 Each run is the worker's own (``Worker.run``, its seams installed as a
 worker's are), on the scripted provider, whose picks a test scripts
@@ -140,17 +140,6 @@ def test_a_picked_skill_left_out_of_a_request_too_long_counts_only_once_a_round_
     record = worker.run(task)
     assert _counted(record) == ([SKILL], [SKILL] if read else [], read, "listed", read)
     assert testing_provider.pending() == 0
-
-
-def test_the_visual_sets_chats_are_asked_for_no_pick(worker, scripted):  # noqa: F811
-    from utk_curio.tools import skill_eval_worker
-
-    assert skill_eval_worker.Worker.picks and not skill_eval_worker.VisualWorker.picks
-    worker.picks = skill_eval_worker.VisualWorker.picks
-    task = calls._task()
-    testing_provider.push_replies("Done.", calls._grade(task))
-    assert _counted(worker.run(task)) == (None, [], False, "listed", False)
-    assert testing_provider.picks() == []
 
 
 def test_a_picks_call_and_its_tokens_are_the_runs(client, user_and_token, tmp_path, monkeypatch, picking):  # noqa: F811

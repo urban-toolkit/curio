@@ -13,9 +13,10 @@ for a map of their own, whose network the worker checks again after the run, on
 the sandbox that ran it. A third loads two street photos of the sample Curio
 ships, which a Simple View shows. The model is a server of this module's
 (:class:`Model`) behind an OpenAI-compatible API: it passes the trial of its
-tools, misreads the trial of pictures once, looks at the chart, at the map and
-at a photo, selects buildings on the map and answers; and it grades, failing
-each assertion that a check decides, so only the checks can pass those.
+tools, misreads the trial of pictures once, picks no skill for a question,
+looks at the chart, at the map and at a photo, selects buildings on the map and
+answers; and it grades, failing each assertion that a check decides, so only
+the checks can pass those.
 
 The second question finds the worker's browser killed as it is asked: the run
 is the test's fault, not a wrong answer. A capture then has a picture taken of
@@ -188,6 +189,8 @@ class Model:
         self.key = uuid.uuid4().hex + uuid.uuid4().hex
         #: The keys it was asked with, each request of a run's turn, and the prompts it graded.
         self.keys, self.turns, self.graded, self.killed = set(), [], [], []
+        #: The question of each pick it was asked for.
+        self.picks: list = []
         #: How many times it was shown the trial's picture, and what the browser of its last run started with.
         self.trials, self.started_with = 0, {}
         model = self
@@ -220,6 +223,9 @@ class Model:
         if not tools and pictures:  # the trial of its sight, which it misreads the first time
             self.trials += 1
             return "47" if self.trials > 1 else "It shows a street.", None
+        if not tools and "<available_skills>" in said:  # which skills its question needs, before its turn
+            self.picks.append(next(prompt for prompt in (ASKED, CLOSED) if prompt in said))
+            return "none", None
         if not tools:
             self.graded.append(next(prompt for prompt in (ASKED, CLOSED) if prompt in said))
             passed = [False, False, False, True, False, False] if ASKED in said else [True]
@@ -326,6 +332,9 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
         assert "error" not in record and (ran.code, record["attempts"]) == (0, 1), record
         # It misread the trial's picture once, was shown it again, and never after that.
         assert (record["takesPictures"], model.trials, record["used"]) == (True, 2, True), record
+        # Each question asked for its pick, the second in both of its tries.
+        assert model.picks == [ASKED, CLOSED, CLOSED]
+        assert record["pickedSkills"] == [], record
 
         # The request after each look carries the picture it gave, and each later one keeps it.
         turns = model.asked(ASKED)
@@ -394,6 +403,7 @@ def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, req
         (path,) = ran.folder.glob(f"{SKILL}/capture/*/run-1/run.json")
         record = _json(path)
         assert ran.code == 0 and "error" not in record, record
+        assert record["pickedSkills"] is None, record
         # Every view, then the photo a check asks for, in the row that names it.
         assert [(look["node"], look.get("row")) for look in record["looks"]] == [
             (CHART, None), (MAP, None), (WALKS_MAP, None), (PHOTO_CARDS, 1)]

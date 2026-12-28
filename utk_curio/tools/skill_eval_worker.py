@@ -35,8 +35,8 @@ runs, so no sandbox either.
   before its first round, as Curio asks it (``skill_picks``). A skill it
   picks is the model's own choice, as one it loads with skill.read is, and
   counts as loaded; the record names what it picked (``pickedSkills``: null
-  when it gave no answer or was asked nothing). The visual set's chats are
-  asked none (:attr:`Worker.picks`).
+  when it gave no answer or was asked nothing). A capture, which asks no
+  model, asks for none.
 - **Used:** a run used the skill when it reached a model: loaded, handed or
   in the preamble, handed to a delegate, or handed to a chat on the canvas
   with a view tool's result (``skill_runs.handed_on_touch``,
@@ -282,13 +282,11 @@ class _Seams:
         self.reset()
 
     def reset(self, *, left_out: str | None = None, left_out_text: str | None = None,
-              watch: str | None = None, stop_at_hand_off: bool = False, picks: bool = True) -> None:
+              watch: str | None = None, stop_at_hand_off: bool = False) -> None:
         self.left_out = left_out
         self.left_out_text = left_out_text
         self.watch = watch
         self.stop_at_hand_off = stop_at_hand_off
-        #: Whether the run's chat is asked which skills its message needs.
-        self.picks = picks
         self.handed_off: str | None = None
         self.capturing = True
         #: What the chat's model picked for its message, or None when it gave
@@ -429,7 +427,8 @@ class _Seams:
             return run
 
         def _to_pick(run):
-            return to_pick(run) if seams.picks else ()
+            # A capture asks no model, so its chat has nothing to pick from.
+            return to_pick(run) if seams.script is None else ()
 
         def _hold_picked(run, names):
             hold_picked(run, names)
@@ -836,8 +835,6 @@ class Worker:
     accounts = 0
     #: Whether its backend is served, to a tab beside its own runs.
     served = False
-    #: Whether its chats are asked which skills their message needs (``skill_picks``).
-    picks = True
     #: What a run's context says beside its dataflow (``run_context.compose``).
     beside: dict = {}
     #: The page whose section :data:`GRADER_SECTION` tells the grader how to judge.
@@ -1152,7 +1149,7 @@ class Worker:
         while True:
             self.seams.reset(left_out=task.skill if without else None, left_out_text=text if without else None,
                              watch=task.skill if trigger and self.stop_early else None,
-                             stop_at_hand_off=trigger and self.stop_early, picks=self.picks)
+                             stop_at_hand_off=trigger and self.stop_early)
             # Each run, and each try of it, on an account of its own.
             self._sign_in()
             attempt_started = time.monotonic()
@@ -1391,7 +1388,6 @@ class VisualWorker(Worker):
     signed in as the run's account (``skill_eval_tab.py``)."""
 
     served = True
-    picks = False
     judged_by = benchmark.VISUAL_GRADER_PAGE
     #: The views each node of the run's dataflow draws (:meth:`_views_of`).
     views: dict = {}

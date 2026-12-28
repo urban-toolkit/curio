@@ -41,6 +41,7 @@ from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents import test_skill_eval_calls as calls
 from utk_curio.backend.tests.test_agents.test_skill_eval_calls import scripted  # noqa: F401 - the workers' fixture
+from utk_curio.backend.tests.test_agents.test_skill_picks import picking  # noqa: F401 - a fixture
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 VIEW_ANALYST = "agent.curio.view-analyst@1"
@@ -959,6 +960,19 @@ def test_a_blind_run_is_sent_no_picture_and_counts(visual, drawn, tmp_path):
     assert json.loads((outputs / "state.json").read_text(encoding="utf-8"))["pictures"] == []
 
 
+def test_a_visual_runs_chat_picks_the_skills_its_question_needs(visual, picking, tmp_path):  # noqa: F811 - a fixture
+    """As the chat of a person who asks the same agent does. The skill it
+    picks is its own choice, though a view would have handed it the same one."""
+    task = _task(tmp_path)
+    testing_provider.push_picks(SKILL)
+    testing_provider.push_replies("The north side.", calls._grade(task))
+    record = visual.run(task)
+    assert "error" not in record and len(testing_provider.picks()) == 1, record
+    assert (record["pickedSkills"], record["loadedSkills"], record["handedWithAView"]) == ([SKILL], [SKILL], []), record
+    assert (record["held"], record["used"]) == ("listed", True), record
+    assert f'<skill_content name="{SKILL}">' in testing_provider.captured()[0][0]["content"]
+
+
 def test_a_capture_looks_at_every_view_and_asks_no_model(visual, drawn, tmp_path):
     from utk_curio.backend.app.agents.evaluation import skill_evals
 
@@ -973,6 +987,18 @@ def test_a_capture_looks_at_every_view_and_asks_no_model(visual, drawn, tmp_path
     outputs = visual.results / task.path / "outputs"
     assert [path.name for path in (outputs / "pictures").iterdir()] == ["01.png"]
     assert testing_provider.captured() == []
+
+
+def test_a_capture_asks_for_no_pick(visual, drawn, picking, tmp_path):  # noqa: F811 - a fixture
+    """No model is asked anything, and each of its looks is a scripted turn,
+    the first of which a pick would take."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, _visual()), skill_evals.VISUAL)])
+    record = visual.run(task)
+    assert "error" not in record and testing_provider.picks() == [], record
+    assert record["pickedSkills"] is None, record
+    assert [path.name for path in (visual.results / task.path / "outputs" / "pictures").iterdir()] == ["01.png"]
 
 
 def test_a_capture_looks_at_each_photo_a_check_asks_for_too(visual, drawn, tmp_path, monkeypatch):
