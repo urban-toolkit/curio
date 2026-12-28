@@ -1102,6 +1102,12 @@ class TestWorkflowCanvas:
             # counter, so this only applies to "code" category nodes (their
             # success is already proven by the status attribute above).
             if node.category == "code":
+                # The output shows under the node's code, and a node with
+                # widgets opens on those: test_node_type_and_content opens its
+                # code, but this test can be asked for alone.
+                code_tab = node_el.locator('.nav-link[data-rr-ui-event-key="code"]').first
+                if code_tab.count() and "active" not in (code_tab.get_attribute("class") or ""):
+                    code_tab.dispatch_event("click")
                 output_area = node_el.locator("[data-curio-node-output]").filter(
                     has_text=re.compile(r"\[\d+\]:")
                 ).first
