@@ -2,10 +2,11 @@
  * What is sent of a Data Pool of several inputs for a node that goes by the
  * tables, layers or tabs its input holds: a Map Editor, whose edits call a
  * layer by its place on the map, a Data Export, whose Part list holds the
- * tabs, an Autark node whose data section reads tables of its input, and a
- * node whose dataset widget the input picks. Each is sent the pool's tabs,
- * played in the page or by the owner's Run this node (`reuseFor`), where a
- * Python or JavaScript node is sent the pool's inputs, each whole.
+ * tabs, a Data Summary, which summarizes the one table there, an Autark node
+ * whose data section reads tables of its input, and a node whose dataset
+ * widget the input picks. Each is sent the pool's tabs, played in the page or
+ * by the owner's Run this node (`reuseFor`), where a Python or JavaScript node
+ * is sent the pool's inputs, each whole.
  *
  * The pool and the nodes are the canvas's own (registry/builtinBehaviors, the
  * shipped templates); the server is a fake behind `fetch`. The cases are the
@@ -143,6 +144,7 @@ type Reader = { type: string; code?: string; widgets?: unknown[]; circle?: strin
 const PYTHON: Reader = { type: "curio.builtin/python-computation@1", code: "return input_0" };
 const MAP_EDITOR: Reader = { type: "curio.builtin/edit-features@1", code: "return curio_edit_features(input_0, [])" };
 const DATA_EXPORT: Reader = { type: "curio.builtin/data-export@1", code: "return curio_export(input_0)" };
+const DATA_SUMMARY: Reader = { type: "curio.builtin/data-summary@1", code: "return input_0.describe()" };
 const HEATMAP = { type: "heatmap", joinDataRef: "input_1", outputTableName: "density", near: { distance: 200 }, grid: { rows: 2, columns: 2 } };
 const AUTARK_LOAD: Reader = { type: "curio.builtin/autk-grammar@1", code: JSON.stringify({ data: [HEATMAP] }) };
 const PASS = { type: "gpgpu", dataRef: "input_0", wgslBody: "return 1.0;", resultField: "seen", attributes: {} };
@@ -178,12 +180,14 @@ function given(held: unknown, reader: Reader, other?: Reader): unknown {
 
 const ONE = cases.byTabs.map((c) => [c.name, c] as const);
 
+const BY_TABS: Array<[string, Reader]> = [["a Map Editor", MAP_EDITOR], ["a Data Export", DATA_EXPORT], ["a Data Summary", DATA_SUMMARY]];
+
 describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
-  test.each([["a Map Editor", MAP_EDITOR], ["a Data Export", DATA_EXPORT]])("%s played in the page is sent the tabs", async (_node, { type }) => {
+  test.each(BY_TABS)("%s played in the page is sent the tabs", async (_node, { type }) => {
     expect(await played(type, normalizeFlowInput(await pooled(c.handedOn)))).toEqual(c.sent.tabs);
   });
 
-  test.each([["a Map Editor", MAP_EDITOR], ["a Data Export", DATA_EXPORT], ["an Autark node that loads data", AUTARK_LOAD]])(
+  test.each([...BY_TABS, ["an Autark node that loads data", AUTARK_LOAD] as [string, Reader]])(
     "%s run by the owner's Run this node is given the tabs", async (_node, reader) => {
       expect(given(await pooled(c.handedOn), reader)).toEqual(c.sent.tabs);
     },
