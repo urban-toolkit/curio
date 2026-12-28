@@ -197,7 +197,7 @@ def _named(user_key: str, project_id: str, loop_ctx: dict, spec: dict | None, pa
     """The network the call names (``networks.named_by``), nothing of it read
     yet; one that no Map Editor holds is refused."""
     named = networks.named_by(user_key, project_id, loop_ctx, spec, params)
-    if not any(feed.reading is not None for feed in named.feeds):
+    if not named.edited:
         if _givers(named):
             raise _no_editor(named)
         raise networks.Refused(agent_text.message("network.nothing-feeds", node=named.name))

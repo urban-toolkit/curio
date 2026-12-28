@@ -2265,6 +2265,10 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 
 {view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"], or, to select the tiles of a map's photo, isPick on its basemap.
 
+## view-select.refused-again
+
+{first} That alone is not enough, so do not promise the selection: once the view names its fields, this same call would still be refused. Tell the user why, too: {then}
+
 ## view-select.which-layer
 
 {view} has more than one layer that takes a selection: name one in layer, by its title or its table: {layers}
@@ -3014,6 +3018,10 @@ no node feeds {node}, so the server holds no lines of it to check. Tell the user
 ## network.no-input
 
 the server holds no output of what feeds {node}, so there are no lines to check. Tell the user to run {above}, then check again.
+
+## network.no-editor-either
+
+If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one before {node}, and the user connects it.
 
 ## network.browser-only
 
