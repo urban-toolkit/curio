@@ -210,10 +210,9 @@ def _outside(tool, why) -> str:
 
 
 def _summed(client, flow, widget=MOST, **columns) -> None:  # noqa: F811
-    """A node with a *widget* joins alice's dataflow and hands the seven
-    sidewalks on."""
-    _join(flow, {"id": "sum", "type": CODE, "content": _content("sum"), "title": "Sum", "metadata": {"widgets": [widget]}},
-          edges=[("walks", "sum")])
+    """A node with a *widget* joins alice's dataflow and gives the seven
+    sidewalks."""
+    _join(flow, {"id": "sum", "type": CODE, "content": _content("sum"), "title": "Sum", "metadata": {"widgets": [widget]}})
     _played(client, flow, _walks(STUBBED, **columns), node="sum")
 
 
