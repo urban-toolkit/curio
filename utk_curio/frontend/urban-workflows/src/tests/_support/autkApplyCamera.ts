@@ -37,16 +37,36 @@ export type AutkCoreAtLoad = {
   ColorMapInterpolator: Record<string, string>;
   EARTH_RADIUS: number;
   crsScaleAt: (crs: string, at: number[]) => { x: number; y: number };
+  valueAtPath: (held: unknown, path: string) => unknown;
 };
 
 /**
  * autk-core's stub for a suite that reads the grammar's build: the real
- * `ColorMapInterpolator`, the one export the build reads as it loads, and the
- * real `EARTH_RADIUS` and `crsScaleAt`, which `applyCamera` reads for a zoom.
+ * `ColorMapInterpolator`, the one export the build reads as it loads, the
+ * real `EARTH_RADIUS` and `crsScaleAt`, which `applyCamera` reads for a zoom,
+ * and the real `valueAtPath`, by which a camera that stands at a row reads the
+ * row's columns.
  */
 export function autkCoreAtLoad(): AutkCoreAtLoad {
-  const { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt } = jest.requireActual(AUTK_CORE_BUILD) as AutkCoreAtLoad;
-  return { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt };
+  const { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath } = jest.requireActual(AUTK_CORE_BUILD) as AutkCoreAtLoad;
+  return { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath };
+}
+
+/**
+ * autk-grammar's `resolveCameraStand(db, map, stand, rows, crs)`: finds the
+ * place a camera's `standAt` names among the *rows* of its table, puts it in
+ * the CRS of the workspace *db* works in, and keeps it with *map* for the
+ * `applyCamera` of the same build, as the grammar's run does.
+ */
+export type ResolveCameraStand = (db: any, map: any, stand: object, rows: object, crs?: string) => Promise<void>;
+
+/** The grammar build's `resolveCameraStand`; fails when the build exports none. Read it inside a test. */
+export function grammarResolveCameraStand(): ResolveCameraStand {
+  const { resolveCameraStand } = jest.requireActual(GRAMMAR_BUILD) as { resolveCameraStand?: ResolveCameraStand };
+  if (typeof resolveCameraStand !== 'function') {
+    throw new Error(`autk-grammar's build at ${GRAMMAR_BUILD} exports no resolveCameraStand`);
+  }
+  return resolveCameraStand;
 }
 
 /** The grammar build's `applyCamera`; fails when the build exports none. */

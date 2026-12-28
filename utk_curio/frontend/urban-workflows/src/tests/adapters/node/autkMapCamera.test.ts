@@ -24,7 +24,7 @@ import {
   attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews,
 } from "../../../adapters/node/autkMapView";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
-import { grammarApplyCamera, grammarResolveCameraCenter } from "../../_support/autkApplyCamera";
+import { grammarApplyCamera, grammarResolveCameraCenter, grammarResolveCameraStand } from "../../_support/autkApplyCamera";
 import { fittedCamera, withFitBounds } from "../../_support/autkMapFit";
 
 const applyCamera = grammarApplyCamera();
@@ -37,19 +37,23 @@ const DEGREE = Math.PI / 180;
 
 type View = { eye: number[]; lookAt: number[]; up: number[] };
 
-/** autk-map's camera: the view `resetCamera` sets, which its getters read. */
+/** autk-map's camera: the view `resetCamera` sets, through its own lens of 45 degrees, which its getters read, and the state it saves. */
 function standingCamera() {
   const camera: any = {
     view: { eye: [0, 0, 10000], lookAt: [0, 0, 0], up: [0, 1, 0] } as View,
+    fovy: FOVY,
     getEye: () => [...camera.view.eye],
     getLookAt: () => [...camera.view.lookAt],
     getUp: () => [...camera.view.up],
-    getFovyRadians: () => FOVY,
+    getFovyRadians: () => camera.fovy,
     getFar: () => FAR,
     resize: jest.fn(),
+    saveState: () => ({ view: camera.view, fovyRadians: camera.fovy }),
+    restoreState: (state: any) => { Object.assign(camera, { view: state.view, fovy: state.fovyRadians }); },
   };
   camera.resetCamera = jest.fn((up: number[], lookAt: number[], eye: number[]) => {
     camera.view = { eye: [...eye], lookAt: [...lookAt], up: [...up] };
+    camera.fovy = FOVY;
   });
   return camera;
 }
@@ -489,6 +493,96 @@ describe("a camera's center", () => {
     await resolveCameraCenter(transformingTo(900, 1800), moved.map, [-87.63, 41.87]);
     keepMapViews(drawn(centered([-87.63, 41.87]), moved.map), views);
     expectView(moved.map.camera.view, turned([-100, -200, 0], HIGH, 30, 0));
+  });
+});
+
+// A camera that stands at a row of a table: the grammar's run finds the place
+// among the rows and keeps it with the map, as `standing` does here.
+describe("a camera's standAt", () => {
+  const MOVED: View = { eye: [250, 120, 160], lookAt: [300, 200, 0], up: [0, 1, 0] };
+  const UTM = "EPSG:32618";
+  /** autk-db, standing in: its workspace is in the system of the places, which it moves none of. */
+  const db = { getWorkspaceConfiguration: () => ({ crs: UTM }) };
+  const place = (view_id: string, x: number, y: number, z: number, bearing: number, pitch: number) =>
+    ({ type: "Feature", geometry: { type: "Point", coordinates: [x, y, z] }, properties: { view_id, bearing, pitch } });
+  // The map's origin is (1000, 2000).
+  const PLACES = { type: "FeatureCollection", features: [place("a", 1010, 2020, 2, 90, 0), place("b", 1300, 1900, 40, 0, -30)] };
+  const stand = (more: object = {}) => ({ dataRef: "found", key: "view_id", direction: { bearing: "bearing", pitch: "pitch" }, fov: 60, ...more });
+
+  /** A map of the zone, drawn by a run of a document whose camera stands as *at* says, not framed yet. */
+  async function standing(at: object) {
+    const { map } = cameraMap(BLOCKS());
+    map.workspaceCrs = UTM;
+    await grammarResolveCameraStand()(db, map, at, PLACES);
+    return { map, grammar: drawn(oneMap({ standAt: at }), map) };
+  }
+  /** The way *view* looks, as a unit vector, and where its eye is. */
+  const looks = ({ eye, lookAt }: View) => {
+    const ahead = lookAt.map((value, axis) => value - eye[axis]);
+    return { eye, ahead: ahead.map((value) => value / Math.hypot(...ahead)) };
+  };
+  const expectLooks = (view: View, eye: number[], ahead: number[]) => {
+    const seen = looks(view);
+    seen.eye.forEach((value, i) => expect(value).toBeCloseTo(eye[i], 6));
+    seen.ahead.forEach((value, i) => expect(value).toBeCloseTo(ahead[i], 6));
+  };
+  const LENS = 60 * DEGREE;
+
+  test("stands at the first row's place, looking its way through its lens, and R stands there again", async () => {
+    const { map, grammar } = await standing(stand());
+    frameMaps(grammar);
+    expectLooks(map.camera.view, [10, 20, 2], [1, 0, 0]);
+    expect(map.camera.fovy).toBeCloseTo(LENS, 9);
+
+    map.camera.resetCamera(MOVED.up, MOVED.lookAt, MOVED.eye);
+    expect(map.camera.fovy).toBe(FOVY);
+    map.resetCamera();
+    expectLooks(map.camera.view, [10, 20, 2], [1, 0, 0]);
+    expect(map.camera.fovy).toBeCloseTo(LENS, 9);
+  });
+
+  test("a redraw keeps the view the person moved to, with its lens, and a new pick stands at the new place", async () => {
+    const before = await standing(stand());
+    frameMaps(before.grammar);
+    before.map.camera.restoreState({ view: MOVED, fovyRadians: LENS });
+    const views = mapViews(before.grammar);
+    expect(views[0]).toMatchObject({ fovy: LENS, crs: UTM });
+
+    const same = await standing(stand());
+    keepMapViews(same.grammar, views);
+    expect(same.map.camera.view).toEqual(MOVED);
+    expect(same.map.camera.fovy).toBeCloseTo(LENS, 9);
+
+    const picked = await standing(stand({ picked: ["b"] }));
+    keepMapViews(picked.grammar, views);
+    expectLooks(picked.map.camera.view, [300, -100, 40], [0, Math.cos(30 * DEGREE), -0.5]);
+
+    // So does another lens, and a view of another system is none of this map.
+    const wider = await standing(stand({ fov: 90 }));
+    keepMapViews(wider.grammar, views);
+    expect(wider.map.camera.fovy).toBeCloseTo(90 * DEGREE, 9);
+    const elsewhere = await standing(stand());
+    elsewhere.map.workspaceCrs = "EPSG:32619";
+    keepMapViews(elsewhere.grammar, views);
+    expectLooks(elsewhere.map.camera.view, [10, 20, 2], [1, 0, 0]);
+  });
+
+  test("the framing check shows the map's framed view, then stands where it stood", async () => {
+    const { map, grammar } = await standing(stand());
+    frameMaps(grammar);
+    const turnBack = showFramedViews(grammar);
+    expectView(map.camera.view, { eye: FRAMED.eye, lookAt: FRAMED.lookAt, up: [0, 1, 0] });
+    turnBack();
+    expectLooks(map.camera.view, [10, 20, 2], [1, 0, 0]);
+    expect(map.camera.fovy).toBeCloseTo(LENS, 9);
+  });
+
+  test("a map with no such camera hands on no lens, and none of autk-db's own system", () => {
+    const { map } = cameraMap(BLOCKS());
+    const grammar = drawn(oneMap({ pitch: 50 }), map);
+    frameMaps(grammar);
+    const [view] = mapViews(grammar);
+    for (const key of ["stand", "fovy", "crs"]) expect(view).not.toHaveProperty(key);
   });
 });
 

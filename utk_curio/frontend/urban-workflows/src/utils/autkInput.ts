@@ -26,7 +26,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { autkMapTiles, inputTableName } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName, seesFromPlaces } from "../contracts/autkGrammar";
 import {
   autkTableKey,
   autkWorkspaceOf,
@@ -313,21 +313,6 @@ export function passKind(pass: any): "gpgpu" | "render" | "impact" | "windows" |
 export function passSource(pass: any): unknown {
   const kind = passKind(pass);
   return kind === "render" || kind === "impact" ? pass.viewpoints?.dataRef : pass?.dataRef;
-}
-
-/**
- * Whether *pass* measures what is seen from places: an impact pass, and a
- * render pass whose viewpoints look their own way (`direction`) or that counts
- * by class (`by`, a layer's `classProperty`). Such a pass never leaves a table
- * out without a word: it runs over every row of the tables it names, or the
- * node says why it cannot.
- */
-export function seesFromPlaces(pass: any): boolean {
-  const kind = passKind(pass);
-  return kind === "impact" || (kind === "render" && (
-    pass.viewpoints?.direction !== undefined || pass.aggregation?.by !== undefined
-    || asList<any>(pass.layers).some((layer) => layer?.classProperty !== undefined)
-  ));
 }
 
 /**

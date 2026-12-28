@@ -53,9 +53,10 @@
  * coordinates autk-db keeps it in. A pass or a source that fails is a failure,
  * named, and the step hands on the layers it was given.
  */
+import { seesFromPlaces } from '../../contracts/autkGrammar';
 import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
-import { heightUses, passLeftOut, passSource, seesFromPlaces, tablesToLoad } from '../../utils/autkInput';
+import { heightUses, passLeftOut, passSource, tablesToLoad } from '../../utils/autkInput';
 import { deriveBuildingHeight, withDefaultHeight } from '../../utils/buildingHeight';
 import {
     GRAMMAR_RASTER_SOURCES,

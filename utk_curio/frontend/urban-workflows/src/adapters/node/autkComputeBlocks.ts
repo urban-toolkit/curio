@@ -2,9 +2,9 @@
 // the node behavior (autkGrammarBehavior.tsx).
 
 import type { FeatureCollection } from 'geojson';
-import { autkKeyProblem } from '../../contracts/autkGrammar';
+import { autkKeyProblem, seesFromPlaces } from '../../contracts/autkGrammar';
 import {
-    documentTableRefs, heightUses, passKind, passLeftOut, passSource, seesFromPlaces, withDefaultHeights, withHeightsAsHeld,
+    documentTableRefs, heightUses, passKind, passLeftOut, passSource, withDefaultHeights, withHeightsAsHeld,
 } from '../../utils/autkInput';
 import { firstCoordinate, systemCode, systemOfLayer, unitOf } from '../../utils/geoCrs';
 import { autkWorkspaceOf } from './autkDataCompile';

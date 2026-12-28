@@ -169,21 +169,42 @@ function workspaceOf(object: unknown): string | undefined {
 }
 
 /**
+ * Whether *pass* measures what is seen from places: an `impact` pass, and a
+ * `render` pass whose viewpoints look their own way (`direction`) or that
+ * counts by class (`by`, a layer's `classProperty`). Such a pass never leaves
+ * a table out without a word: it runs over every row of the tables it names, or
+ * the node says why it cannot.
+ */
+export function seesFromPlaces(pass: any): boolean {
+  if (pass?.type === "impact") return true;
+  return pass?.type === "render" && (
+    pass.viewpoints?.direction !== undefined || pass.aggregation?.by !== undefined
+    || listOf(pass.layers).some((layer: any) => layer?.classProperty !== undefined)
+  );
+}
+
+/** The tables of *pass* that may be no raster: its `dataRef`, and all that a pass sees from places (`seesFromPlaces`). */
+function tablesOfRows(pass: any): unknown[] {
+  if (!seesFromPlaces(pass)) return [pass?.dataRef];
+  return [pass.viewpoints?.dataRef, ...listOf(pass.layers).flatMap((layer: any) => [layer?.dataRef, layer?.afterRef])];
+}
+
+/**
  * What a document is told when one of its compute passes reads a raster, else
  * null: the first pass whose `dataRef`, in the pass's workspace, is one of
- * *rasters*, with where it is written, as a key a node does not run yet is told
+ * *rasters*, or one of the tables a pass sees from places (`tablesOfRows`),
+ * with where it is written, as a key a node does not run yet is told
  * (autkGrammar.json's `rasterPass`). A pass computes one value for each feature
- * of the table it reads, and a raster holds all its cells in one feature.
+ * of the table it reads, and a raster holds all its cells in one feature, of
+ * which nothing is seen.
  */
 export function autkRasterPassProblem(spec: unknown, rasters: Iterable<AutkRasterTable>): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
   const held = [...rasters].map((raster) => ({ name: raster.name, workspace: workspaceOf(raster) }));
   for (const { path, object } of objectsAt(spec as Record<string, unknown>, "compute[]")) {
-    const table = (object as Record<string, unknown> | null)?.dataRef;
     const workspace = workspaceOf(object);
-    if (typeof table === "string" && held.some((raster) => raster.name === table && raster.workspace === workspace)) {
-      return autkNotRunYet(fill(autkGrammar.rasterPass, { table }), path);
-    }
+    const table = tablesOfRows(object).find((name) => held.some((raster) => raster.name === name && raster.workspace === workspace));
+    if (typeof table === "string") return autkNotRunYet(fill(autkGrammar.rasterPass, { table }), path);
   }
   return null;
 }

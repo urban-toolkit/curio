@@ -2972,10 +2972,16 @@ export const useAutkGrammarBehavior = (
                         // The passes run over the layers that have features, as
                         // a map node's do (passesAtHand): one over a dropped
                         // layer does not run, and a render layer of one is left
-                        // out of its pass. Each by key, in its workspace.
-                        const runs = passesAtHand(passes, held, new Set(layers.map(layerKey)), {
-                            leftOut, unusable: new Set(computeInput?.unusable), problem: computeInput?.inputProblem,
-                        });
+                        // out of its pass. Each by key, in its workspace. One
+                        // that sees from places and cannot is a failure.
+                        let runs: any[] = [];
+                        try {
+                            runs = passesAtHand(passes, held, new Set(layers.map(layerKey)), {
+                                leftOut, unusable: new Set(computeInput?.unusable), problem: computeInput?.inputProblem,
+                            });
+                        } catch (err) {
+                            throw new Error(computeFailedMessage([describeError(err)]));
+                        }
                         // Its sources after compute run once its passes have,
                         // on the database the passes kept their results in
                         // (autkComputeBlocks), their file URLs resolved for

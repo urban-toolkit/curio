@@ -5,7 +5,7 @@
  *
  * An `impact` pass, and a render pass whose viewpoints look their own way
  * (`direction`) or that counts by class, measure what each place sees
- * (utils/autkInput `seesFromPlaces`). A map stands at a place (its camera's
+ * (contracts/autkGrammar `seesFromPlaces`). A map stands at a place (its camera's
  * `standAt`) or draws the windows people look out of (`layerType: "windows"`).
  *
  * **Every table whole.** autk-db makes the first table it loads the extent of
@@ -28,7 +28,8 @@
  * measured there.
  */
 import type { Feature, FeatureCollection } from 'geojson';
-import { documentTableRefs, passSource, rowsAsGiven, seesFromPlaces, tableKeyOf, writtenTables } from '../../utils/autkInput';
+import { seesFromPlaces } from '../../contracts/autkGrammar';
+import { documentTableRefs, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
 import { firstCoordinate, unitOf, utmZoneAt } from '../../utils/geoCrs';
 import { GRID_METERS } from '../../utils/geoPrecision';
 import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';

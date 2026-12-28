@@ -330,21 +330,49 @@ def _workspace_of(held: object) -> str | None:
     return workspace if isinstance(workspace, str) and workspace and workspace != AUTK_DEFAULT_WORKSPACE else None
 
 
+def sees_from_places(held: object) -> bool:
+    """Whether the compute pass *held* measures what is seen from places: an
+    ``impact`` pass, and a ``render`` pass whose viewpoints look their own way
+    (``direction``) or that counts by class (``by``, a layer's
+    ``classProperty``). ``seesFromPlaces`` is the node's twin."""
+    if not isinstance(held, dict) or held.get("type") not in ("impact", "render"):
+        return False
+    writes = lambda entry, key: isinstance(entry, dict) and key in entry  # noqa: E731
+    return held["type"] == "impact" or writes(held.get("viewpoints"), "direction") or writes(held.get("aggregation"), "by") or any(
+        writes(layer, "classProperty") for layer in _list_of(held.get("layers")))
+
+
+def _tables_of_rows(held: object) -> list[str]:
+    """The tables of the compute pass *held* that may be no raster: its
+    ``dataRef``, and all that a pass sees from places (``sees_from_places``):
+    its viewpoints and its layers' in either city. ``tablesOfRows`` is the
+    node's twin."""
+    if not isinstance(held, dict):
+        return []
+    tables = [held.get("dataRef")]
+    if sees_from_places(held):
+        tables = [_field_of(held.get("viewpoints"), "dataRef")]
+        tables += [_field_of(layer, key) for layer in _list_of(held.get("layers")) for key in ("dataRef", "afterRef")]
+    return [table for table in tables if isinstance(table, str)]
+
+
 def autk_raster_pass_problem(document: object, rasters) -> str | None:
     """What a document is told when one of its compute passes reads a raster,
     else None: the first pass whose ``dataRef``, in the pass's workspace, is one
     of *rasters* (each ``{"name", "workspace"}``, the workspace left out for the
-    default one), with where it is written, as a key a node does not run yet is
-    told (the file's ``rasterPass``). A pass computes one value for each feature
-    of the table it reads, and a raster holds all its cells in one feature.
-    ``autkRasterPassProblem`` is the node's twin."""
+    default one), or one of the tables a pass sees from places
+    (``_tables_of_rows``), with where it is written, as a key a node does not
+    run yet is told (the file's ``rasterPass``). A pass computes one value for
+    each feature of the table it reads, and a raster holds all its cells in one
+    feature, of which nothing is seen. ``autkRasterPassProblem`` is the node's
+    twin."""
     if not isinstance(document, dict):
         return None
     held_rasters = {(raster.get("name"), _workspace_of(raster)) for raster in rasters}
     for path, held in _objects_at(document, "compute[]"):
-        table = held.get("dataRef") if isinstance(held, dict) else None
-        if isinstance(table, str) and (table, _workspace_of(held)) in held_rasters:
-            return _not_run_yet(_fill(_AUTK_GRAMMAR["rasterPass"], table=table), path)
+        for table in _tables_of_rows(held):
+            if (table, _workspace_of(held)) in held_rasters:
+                return _not_run_yet(_fill(_AUTK_GRAMMAR["rasterPass"], table=table), path)
     return None
 
 
