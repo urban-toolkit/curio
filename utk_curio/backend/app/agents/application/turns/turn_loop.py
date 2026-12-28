@@ -52,8 +52,10 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   builders' check's run of its node among them: the sandbox ends the steps
   that run and nothing they make is kept, and, for the builders' check, the
   delegate is not asked and the record says so (``stoppedNote``,
-  :meth:`AttachmentTurn._check_run`). Its record names who stopped it
-  (``stoppedBy``).
+  :meth:`AttachmentTurn._check_run`). A package's tool ends its work, and
+  settings, a selection or a map's edits that have not landed by then do not
+  land (``changes.as_it_is_now``), which the chat says of the call. Its
+  record names who stopped it (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
   its delegates' runs counted): the turn ends as at Stop, at its next step
   or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
@@ -632,7 +634,9 @@ class AttachmentTurn:
         holds (``tool-round.checked-again``), a call not run
         (``tool_rounds.NotRun``), a round that changed nothing.
         Once another change landed, the same request is made again, as it
-        may change the dataflow back. A delegation that failed is asked again."""
+        may change the dataflow back, and a package's tool goes on from its
+        own edits and settings (:meth:`_note_made`). A delegation that failed
+        is asked again."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
 
     def _note_made(self, req: dict, key: str, landed: int, minted: int) -> None:
@@ -643,9 +647,13 @@ class AttachmentTurn:
         to the turn any part but its own ``delegation`` entry (a package
         draft's proposal, an install's, a card of dataset candidates). One
         that succeeded with neither is a check, whose result is its text
-        alone (:attr:`checks`). *key* is its key, taken before the round ran
-        (``tool_rounds._request_key``); *landed* and *minted* are the counts
-        of the turn's changes and of its parts before the round."""
+        alone (:attr:`checks`). A call of a package's tool that landed edits
+        or settings is not kept: what its function works on is other now, so
+        the same call may go on, as one that changes so many lines a call. A
+        selection changes nothing a tool reads. *key* is its key, taken
+        before the round ran (``tool_rounds._request_key``); *landed* and
+        *minted* are the counts of the turn's changes and of its parts before
+        the round."""
         if req.get("type") == "delegateRequest":
             work = len(self.landed) > landed or any(
                 isinstance(part, dict) and part.get("type") != "delegation" for part in self.minted[minted:])
@@ -655,7 +663,9 @@ class AttachmentTurn:
             elif made:
                 self.checks.discard(key)
         else:
-            made = (req.get("tool") in agents_run_tools.mutating(self.loop_ctx) and bool(self.tool_calls)
+            goes_on = tool_names.of_package(str(req.get("tool"))) is not None and any(
+                part.get("type") == "change" and part["kind"] != agents_changes.SELECTION for part in self.minted[minted:])
+            made = (not goes_on and req.get("tool") in agents_run_tools.mutating(self.loop_ctx) and bool(self.tool_calls)
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
         if made:
             self.made[key] = len(self.landed)
