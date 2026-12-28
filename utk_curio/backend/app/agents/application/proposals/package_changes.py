@@ -100,7 +100,8 @@ def _made(call: _Call, place: dict) -> tuple:
                                      package_calls.function_of(call.contract, asked, change={}))
     said = _said(gave.answer, gave.keys)
     if "settings" in said:
-        return _settings(call, node["id"], gave.name, said)
+        return _settings(call, node["id"], gave.name, said,
+                         package_calls.changed_since(call.user_key, call.project_id, node["id"], gave))
     return _selected(call, said, lambda rows, says: agents_view_selects.select_rows(
         *call.about, call.spec, node, gave.name, asked, gave, rows, says, card_of(call.contract, said, gave.name)))
 
@@ -116,14 +117,26 @@ def _on_lines(call: _Call, named: networks.Named) -> tuple:
             {"label": one.kind, "edits": one.edits, "added": one.added, "removed": one.removed} for one in made]}
 
     found = package_calls.find_lines(*call.about, call.contract, call.spec, named, asked,
-                                     package_calls.function_of(call.contract, asked), change)
+                                     package_calls.function_of(call.contract, asked), change, _refusals(call, named))
     said = _said(found.answer["answer"], found.keys)
     if "settings" in said:
-        return _settings(call, named.node_id, named.name, said)
+        return _settings(call, named.node_id, named.name, said,
+                         networks.changed_since(call.user_key, call.project_id, call.spec, named, found))
     if "select" in said:
         return _selected(call, said, lambda rows, says: agents_view_selects.select_lines(
             *call.about, call.spec, named, found, asked, rows, says, card_of(call.contract, said, named.name)))
     return _edited(call, named, found, asked, by, found.answer["answer"]["changes"], said)
+
+
+def _refusals(call: _Call, named: networks.Named):
+    """What words the sandbox's refusals of a change of the lines *named*
+    names: of its function's call, and of the read that works its edits out."""
+    def words(feed: networks.Feed, code: str, meta: dict) -> str | None:
+        if code == "outside":
+            return _outside(call, _why_outside(meta))
+        return agents_map_changes.refusal_of(call.project_id, call.loop_ctx, named, feed, code, meta)
+
+    return words
 
 
 def _said(answer: dict, keys: list) -> dict:
@@ -174,16 +187,17 @@ def _saved(call: _Call, named: networks.Named) -> tuple:
     return agents_map_changes.save(*call.about, call.spec, named, card_of(call.contract, {}, named.name))
 
 
-def _settings(call: _Call, node_id: str, name: str, said: dict) -> tuple:
+def _settings(call: _Call, node_id: str, name: str, said: dict, unless) -> tuple:
     """The settings a function gave (*said*) of the node *node_id*, which the
-    call names *name*, set as ``node.settings.write`` sets them."""
+    call names *name*, set as ``node.settings.write`` sets them, *unless* what
+    it read is something else by then."""
     settings = said["settings"]
     others = [key for key in settings if key not in agents_mint._SETTING_PARAMS]
     if others:
         raise networks.Refused(_outside(call, agent_text.message(
             "package-tool.other-settings", others=", ".join(others), settings=", ".join(agents_mint._SETTING_PARAMS))))
     status, text, card = agents_mint._mint_node_settings_write(
-        *call.about, {"params": {**settings, "nodeId": node_id}}, of=card_of(call.contract, said, name))
+        *call.about, {"params": {**settings, "nodeId": node_id}}, of=card_of(call.contract, said, name), unless=unless)
     if isinstance(text, agents_tool_rounds.ParamRefusal):
         raise networks.Refused(agent_text.message("package-tool.settings-not-taken", tool=call.contract.id, node=name,
                                                   why=text), params=True)
@@ -214,14 +228,9 @@ def _edited(call: _Call, named: networks.Named, found: networks.Found, asked: di
         return "ok", _answer(said, [], left), None
     if found.feed.reading is None:
         raise agents_map_changes.no_editor(named)
-
-    def words(feed: networks.Feed, code: str, meta: dict) -> str | None:
-        if code == "outside":
-            return _outside(call, _why_outside(meta))
-        return agents_map_changes.refusal_of(call.project_id, call.loop_ctx, named, feed, code, meta)
-
     worked = networks.again(named, found, {"edits": {
-        "layer": named.layer, "key": asked.get("key"), "changes": [one["edits"] for one in changes]}}, words)
+        "layer": named.layer, "key": asked.get("key"), "changes": [one["edits"] for one in changes],
+        "names": [[*one["on"], *one["cornered"]] for one in changes]}}, _refusals(call, named))
     editor, of = found.editor, card_of(call.contract, said, found.editor)
     lost = redaction.redact_tree(worked["columnsLeft"], found.keys)
     sentences = [
@@ -237,7 +246,8 @@ def _edited(call: _Call, named: networks.Named, found: networks.Found, asked: di
         "fixes": [(_touched(one), told["title"], len(one["edits"]))
                   for one, told in zip(changes, said["changes"], strict=True)],
         "left": left, "kept": {"did": said["later"]} if "later" in said else {},
-        "answers": lambda _before, _made: _answer(said, sentences, left), "found": found,
+        "answers": lambda _before, _made: _answer(said, sentences, left),
+        "unless": networks.changed_since(call.user_key, call.project_id, call.spec, named, found),
     }, of)
 
 

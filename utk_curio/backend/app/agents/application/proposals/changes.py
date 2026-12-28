@@ -26,6 +26,9 @@ shows the node's code as it lands. A selection in a view waits for nobody and
 takes no lock, as a click takes none: the agent's state alone names the view's
 node, for the same moment. Its ``change`` event says what the agent's state
 said (``writing``), for a tab no doc binds.
+A node's settings, a selection and the edits of a map's lines land on the
+dataflow read again right before their write (:func:`as_it_is_now`), as the
+dashboard's tiles do, and not at all once their turn stopped.
 
 The attachment keeps its changes (``changes``, the last :data:`CHANGES_KEPT`),
 each with what its Undo needs, and the turn carries each one's card (a part of
@@ -99,7 +102,6 @@ from utk_curio.backend.app.agents.application.proposals import apply as agents_a
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import map_changes as agents_map_changes
-from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
@@ -262,6 +264,25 @@ def _writes_of(spec: dict, proposal: dict) -> str:
     if kind == DASHBOARD:
         return agent_peers.PINS
     return agents_room.settings_writes(proposal.get("settings"))
+
+
+def as_it_is_now(user_key: str, project_id: str, loop_ctx: dict, proposal: dict) -> tuple:
+    """``(spec, None)``: the dataflow read again, for *proposal*, worked out on
+    it as it was before, to land on right after: what others did since stays,
+    and its Undo puts back what was there right before it. ``(None, why)``
+    when it does not land: its turn stopped, the node it changes was removed,
+    or what it was worked out on is something else by now, as its ``unless``
+    says of that dataflow."""
+    stopping = loop_ctx.get("stopping")
+    if stopping is not None and stopping():
+        return None, agent_text.message("change.turn-stopped")
+    spec, node_id = dataflow_docs.live(user_key, project_id), proposal["nodeId"]
+    if spec is None:
+        return None, agent_text.message("mint.no-saved-spec")
+    if _node(spec, node_id) is None:
+        return None, agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id))
+    why = proposal["unless"](spec) if proposal.get("unless") is not None else None
+    return (spec, None) if why is None else (None, why)
 
 
 def _say_what_it_wrote(loop_ctx: dict, before: int, writing: dict) -> None:
@@ -505,8 +526,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
     if "fixes" in change:
-        undone = agents_network_fixes.undo if change["tool"] == agents_network_fixes.TOOL else agents_map_changes.undo
-        return undone(user_key, project_id, spec, attachment_id, change, by, label, fix)
+        return agents_map_changes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
         try:

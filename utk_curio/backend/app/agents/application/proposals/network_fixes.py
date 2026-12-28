@@ -198,11 +198,11 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
         "tool": TOOL, "nodeId": found.feed.node_id, "editor": found.editor, "summary": summary, "by": by,
         "code": agents_map_changes.composed(named, found, labels, edits, held),
         "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left, "kept": kept,
-        "answers": answers, "found": found,
+        "answers": answers, "unless": networks.changed_since(user_key, project_id, spec, named, found),
     }
 
 
-# ── mint, undo ───────────────────────────────────────────────────────────────
+# ── mint ─────────────────────────────────────────────────────────────────────
 
 def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     """``network.fix``'s checks: who asks, the Map Editor it writes in, what
@@ -229,16 +229,3 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     if "code" not in landing:
         return "ok", landing["answer"], None
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, {"tool": TOOL, "summary": landing["summary"]})
-
-
-def _taken_out(*args) -> tuple:
-    """``map_changes.taken_out``, in this tool's words."""
-    return agents_map_changes.taken_out(*args, "these fixes")
-
-
-def undo(user_key: str, project_id: str, spec: dict, attachment_id: str, change: dict, by: dict, label: str,
-         number: int | None) -> dict:
-    """``map_changes.undo`` of the fix *number* of *change*, or of every fix
-    left of it when None, in this tool's words."""
-    return agents_map_changes.undo(user_key, project_id, spec, attachment_id, change, by, label, number,
-                                   take_out=_taken_out, called="fix")

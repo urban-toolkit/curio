@@ -242,11 +242,12 @@ def save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: netw
                                    agent_text.message("network-fix.run-play"))
     else:
         saves = agent_text.message("network-fix.saves-for-owner", owner=who["owner_name"], name=who["name"], file=file)
+    already = agent_text.message("network-fix.saves-already", editor=editor, saves=saves)
     if resolve_save_output_dataset(agents_changes._node(spec, node_id)):
-        return "ok", agent_text.message("network-fix.saves-already", editor=editor, saves=saves), None
+        return "ok", already, None
     summary = agent_text.message("network-fix.summary-save", editor=editor)
     return agents_changes.land(user_key, project_id, loop_ctx, spec, {
-        "tool": of["tool"], "kind": agents_changes.NETWORK, "nodeId": node_id, "summary": summary,
+        "tool": of["tool"], "kind": agents_changes.NETWORK, "nodeId": node_id, "summary": summary, "already": already,
         "answer": agent_text.message("change.network-saved", summary=summary, saves=saves),
     }, {**of, "summary": summary, "network": {
         # Whoever asked: the card names the owner to everyone else who reads it.
@@ -254,11 +255,6 @@ def save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: netw
 
 
 # ── the write ────────────────────────────────────────────────────────────────
-
-def _outputs(results: node_outputs.ForEveryone) -> list:
-    """The stored outputs *results* reads, by name, in their inputs' order."""
-    return [read.file_name for read in results.held.reads] if results.held is not None else []
-
 
 def _recorded(fixes: list, code: str, taken: str) -> list | None:
     """What the change keeps of each of *fixes* (``map_changes.recorded``),
@@ -287,12 +283,13 @@ def _recorded(fixes: list, code: str, taken: str) -> list | None:
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
     """*proposal*, a change of the lines a Map Editor holds, landed once nobody
     else is in the node: its ``code`` (:func:`composed`), in one write, as the
-    agent's change. Who asked is read again, and what feeds the node is
-    compared with what the edits were worked out on, ``found``. The write is
-    tied to the code they were worked out on (``dataflow_docs.write``'s
-    ``tied``): refused, the node keeps what it holds, the change is not kept,
-    and the model is told to look again. A save, which has no code, lands by
-    :func:`_land_save`.
+    agent's change. Who asked is read again, and so is the dataflow
+    (``changes.as_it_is_now``), whose ``unless`` compares the node's code and
+    what feeds it with those the edits were worked out on
+    (``networks.changed_since``). The write is tied to that code
+    (``dataflow_docs.write``'s ``tied``): refused, the node keeps what it
+    holds, the change is not kept, and the model is told to look again. A
+    save, which has no code, lands by :func:`_land_save`.
 
     ``fixes`` has each fix, ``n``, its ``kind`` and the lines it touched
     (``map_changes.recorded``), with its title and how many edits it is;
@@ -301,16 +298,13 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     what the model reads, handed the fixes the turn's calls of the tool made in
     this Map Editor before, and those of this one (:class:`Made`)."""
     refusal = may_write(project_id, loop_ctx)
+    if refusal is None:
+        spec, refusal = agents_changes.as_it_is_now(user_key, project_id, loop_ctx, proposal)
     if refusal is not None:
         return "refused", refusal, None
     if "code" not in proposal:
         return _land_save(user_key, project_id, loop_ctx, spec, proposal, part)
-    node_id, editor, found = proposal["nodeId"], proposal["editor"], proposal["found"]
-    now = dataflow_docs.read(user_key, project_id) or {}
-    if agents_changes._node(now, node_id) is None:
-        return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id)), None
-    if _outputs(networks.for_everyone(user_key, project_id, now, found.who, found.feed)) != _outputs(found.results):
-        return "refused", agent_text.message("network-fix.input-changed", editor=editor), None
+    node_id, editor = proposal["nodeId"], proposal["editor"]
     # The doc's write takes the saved keys out of what an agent writes: the
     # change keeps its edits as the node then holds them.
     actor = agents_changes.actor(user_key, spec, loop_ctx, "apply")
@@ -343,8 +337,11 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
 def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
     """The Save output dataset of a Map Editor, turned on as a settings
     change lands (``apply.land_settings``): a point of the history of its own,
-    on a node that still stands. The setting is a field of the node itself."""
+    on a node that still stands. The setting is a field of the node itself.
+    One somebody turned on by then is no change of the call's."""
     node_id = proposal["nodeId"]
+    if agents_changes._node(spec, node_id).get("saveOutputDataset") is True:
+        return "ok", proposal["already"], None
     change = agents_changes.new_change(proposal["tool"], proposal["summary"], agents_changes.NETWORK, nodeId=node_id)
     agents_changes._node(spec, node_id)["saveOutputDataset"] = True
     put_back = agents_changes.keep(spec, loop_ctx.get("attachment_id"), change)
@@ -381,8 +378,7 @@ def undo_save(user_key: str, project_id: str, attachment_id: str, change: dict, 
     return [_save_output(node_id, False)]
 
 
-def taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: list, by: dict, label: str,
-              these: str = "these changes") -> tuple:
+def _taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: list, by: dict, label: str) -> tuple:
     """Take the edits of *fixes*, some of *change*'s, out of the list its
     node holds in *spec*, in one write of the node's code as *by*'s own
     change. Everyone's other edits stay as they are, and so does a fix that
@@ -390,13 +386,13 @@ def taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: l
     list as it is then, the fixes that stayed, with why, and what a canvas no
     doc binds takes. Refused, with nothing changed, when all of them stay,
     and when the node is gone or its code is not one the node reads and
-    writes back. *these* is what its tool calls them."""
+    writes back."""
     from utk_curio.sandbox.util.feature_edits_code import edit_features_code, normalize_edit_features
 
     node_id = change["nodeId"]
     node = agents_changes._node(spec, node_id)
     if node is None:
-        raise AgentServiceError(f"the node of {these} is not on the canvas any more; nothing was undone.", 409)
+        raise AgentServiceError("the node of these changes is not on the canvas any more; nothing was undone.", 409)
     reading = map_edits.read(node.get("content"))
     if reading.get("problem"):
         raise agents_changes._refused(agents_changes._last_by(user_key, project_id, node_id))
@@ -425,25 +421,24 @@ def taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: l
 
 
 def undo(user_key: str, project_id: str, spec: dict, attachment_id: str, change: dict, by: dict, label: str,
-         number: int | None, *, take_out=taken_out, called: str = "change") -> dict:
+         number: int | None) -> dict:
     """Undo the fix *number* of *change*, one of *spec*'s, or every fix left
-    of it when None (:func:`taken_out`). The change keeps which fixes are
+    of it when None (:func:`_taken_out`). The change keeps which fixes are
     undone, one whose edits a person took out of the list among them, and is
     undone itself once all are; its card in the chat says the same. Both are
     told so holding the spec lock, on the change as it is by then: another
     Undo of it may tell them of its own fixes at the same moment. Answers as
     ``changes.undo`` does, with the card's ``network`` as it is now and
-    ``kept``, the fixes that stayed. *called* is what its tool calls a fix,
-    and *take_out* takes them out in its words."""
+    ``kept``, the fixes that stayed."""
     from utk_curio.backend.app.projects import storage as projects_storage
 
     fixes = [fix for fix in change["fixes"] if number in (None, fix["n"])]
     if not fixes:
-        raise AgentServiceError(f"{called} {number} not found", 404)
+        raise AgentServiceError(f"change {number} not found", 404)
     fixes = [fix for fix in fixes if fix["status"] == agents_changes.APPLIED]
     if not fixes:
-        raise AgentServiceError(f"this {called} was undone already", 409)
-    left, kept, canvas = take_out(user_key, project_id, spec, change, fixes, by, label)
+        raise AgentServiceError("this change was undone already", 409)
+    left, kept, canvas = _taken_out(user_key, project_id, spec, change, fixes, by, label)
     edits = {fix["n"]: sum(one.fix is fix for one in left) for fix in change["fixes"]}
     with projects_storage.spec_write_lock(user_key, project_id):
         fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)

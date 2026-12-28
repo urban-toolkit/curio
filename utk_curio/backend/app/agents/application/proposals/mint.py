@@ -817,7 +817,7 @@ def _feeds(user_key: str, project_id: str, spec: dict, node: dict) -> dict:
 
 
 def _mint_node_settings_write(
-    user_key: str, project_id: str, loop_ctx: dict, req: dict, *, of: dict | None = None,
+    user_key: str, project_id: str, loop_ctx: dict, req: dict, *, of: dict | None = None, unless=None,
 ) -> tuple[str, str, dict | None]:
     """A change of one existing node's settings: a Data Pool's modes, a Simple
     View's image column and the values of its widgets, a Spatial Join's
@@ -826,7 +826,8 @@ def _mint_node_settings_write(
     then landed as the agent's change (``apply.land_settings``). A Simple
     View's Time column is its template's widget on a view saved before it.
     *of* is what the card says of a package's tool that makes the change
-    (``package_changes.card_of``)."""
+    (``package_changes.card_of``), and *unless* why it does not land after
+    all (``changes.as_it_is_now``)."""
     params = req.get("params") or {}
     taken = ("nodeId", *_SETTING_PARAMS)
     unknown = sorted(str(key) for key in set(params) - set(taken))
@@ -885,6 +886,7 @@ def _mint_node_settings_write(
         "settings": change,
         "settingLines": lines,
         "summary": summary,
+        "unless": unless,
     }
     # New widget values on a node whose code or document reads them leave it
     # and the nodes below it out of date, as the canvas judges a change

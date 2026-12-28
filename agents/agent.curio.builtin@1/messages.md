@@ -112,6 +112,10 @@ not run: {name} holds entries that do not fit what {tool} takes of each, {schema
 
 only a browser runs {node}, so the server holds no output of it that {tool} can read. Give nodeId, a node that runs on the server.
 
+## package-tool.output-changed
+
+{node} gave something else while you worked, so nothing changed: call this tool again
+
 ## package-tool.raised
 
 {tool}, of the package {package}, stopped on an error of its own, so it gave no answer and changed nothing. The error: {why}. Go on without this tool, and tell the user what its error says.
@@ -544,6 +548,14 @@ node {node_id} took a widget named {widget} while you worked, so it keeps that w
 ## change.node-removed-meanwhile
 
 node {node_id} was removed while you worked, so nothing changed: read the dataflow again and write from what it holds now
+
+## change.widget-gone-meanwhile
+
+node {node_id} no longer holds the widget {widget}, so nothing changed: read the node again and set what it holds now
+
+## change.turn-stopped
+
+the turn was stopped before this change was made, so nothing changed
 
 ## change.person-editing
 
@@ -2500,10 +2512,6 @@ Lines in the rows {tool} lists ({kinds}): {count}, in {source}, by {field}: {val
 ## view-select.picked-by-a-tool
 
 Rows picked: {count}, in {source}, by {field}: {values}.
-
-## view-select.draws-other-rows
-
-{view} draws other rows than those this tool read, so nothing changed. Tell the user to run the node, then call this tool again.
 
 ## view-select.problems-values
 

@@ -176,12 +176,14 @@ def _read(call: _Call, function: dict) -> _Answer:
 
 
 def find_lines(user_key: str, project_id: str, loop_ctx: dict, contract: tools.PackageTool, spec, named: networks.Named,
-               asked: dict, function: dict, change: Optional[Callable[[networks.Feed], dict]] = None) -> networks.Found:
+               asked: dict, function: dict, change: Optional[Callable[[networks.Feed], dict]] = None,
+               words: Optional[Callable[[networks.Feed, str, dict], Optional[str]]] = None) -> networks.Found:
     """The lines *named* names, with what *function* of *contract*'s tool
     answers of them, read as every tool on a map's lines reads them
-    (``networks.find``). *asked* is the call, whose ``key`` names each line,
-    and *change*, for a tool that changes them, gives what its function is
-    handed of the Map Editor of a feed (``tool_calls.Lines``)."""
+    (``networks.find``). *asked* is the call, whose ``key`` names each line.
+    For a tool that changes them, *change* gives what its function is handed
+    of the Map Editor of a feed (``tool_calls.Lines``), and *words* what a
+    change says of a refusal."""
     def asks(workflow, who, drawn, feed, tables, held, _asked) -> dict:
         reads = networks.reads_of(who, held)
         editor = named.name_of(feed.node_id) if feed.reading is not None else None
@@ -190,8 +192,11 @@ def find_lines(user_key: str, project_id: str, loop_ctx: dict, contract: tools.P
             "layer": named.layer, "key": asked.get("key"), "node": named.name, "editor": editor,
             **({"change": change(feed)} if change is not None else {})})
 
-    return networks.find(user_key, project_id, loop_ctx, spec, named, {},
-                         lambda _feed, code, meta: _failed(contract, code, meta), asks)
+    def said(feed, code, meta) -> Optional[str]:
+        failed = _failed(contract, code, meta)
+        return words(feed, code, meta) if failed is None and words is not None else failed
+
+    return networks.find(user_key, project_id, loop_ctx, spec, named, {}, said, asks)
 
 
 def _on_lines(call: _Call, function: dict, spec) -> _Answer:
@@ -260,7 +265,6 @@ def find_output(user_key: str, project_id: str, loop_ctx: dict, contract: tools.
     """What *function* of *contract*'s tool answers on what *node* of *spec*
     gave, as a node below it gets it: its last result, whoever ran it, else the
     dataflow's saved output."""
-    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.projects.repositories import NotFoundError
@@ -269,14 +273,11 @@ def find_output(user_key: str, project_id: str, loop_ctx: dict, contract: tools.
     name = labels.node_label(node, templates=template_labels(user_key, project_id))
     who = node_outputs.who_asks(loop_ctx, project_id)
     keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
-
-    def gave(person):
-        return output_reads.node_output(person, user_key, project_id, spec, node["id"])
-
     try:
-        results = node_outputs.for_everyone(who, gave, lambda ref: input_names(parse_input_ref(ref)))
+        results = _given(user_key, project_id, spec, node["id"], who)
         if results.held is None:
-            raise _nothing_given(contract, who, results, gave(who["asker"]), name)
+            given = output_reads.node_output(who["asker"], user_key, project_id, spec, node["id"])
+            raise _nothing_given(contract, who, results, given, name)
         reads = networks.reads_of(who, results.held)
         return Gave(name, who, results, _ask(contract, who, project_id, results.held, reads, [0], function)["answer"], keys)
     except NotFoundError:
@@ -286,6 +287,29 @@ def find_output(user_key: str, project_id: str, loop_ctx: dict, contract: tools.
         raise networks.Refused(
             _failed(contract, refused.code, meta)
             or agent_text.message("package-tool.not-run", tool=contract.id, status=refused.status)) from None
+
+
+def _given(user_key: str, project_id: str, spec, node_id: str, who: dict) -> node_outputs.ForEveryone:
+    """What the node *node_id* of *spec* gave, for an ask of *who*."""
+    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.projects import output_reads
+
+    return node_outputs.for_everyone(
+        who, lambda person: output_reads.node_output(person, user_key, project_id, spec, node_id),
+        lambda ref: input_names(parse_input_ref(ref)))
+
+
+def changed_since(user_key: str, project_id: str, node_id: str, gave: Gave) -> Callable[[dict], Optional[str]]:
+    """What says why a change worked out on what the node *node_id* *gave*
+    does not land on the dataflow as it is by then, as
+    ``networks.changed_since`` says it of lines: the node gave something else
+    since."""
+    def changed(now: dict) -> Optional[str]:
+        results = _given(user_key, project_id, now, node_id, gave.who)
+        same = node_outputs.files_of(results) == node_outputs.files_of(gave.results)
+        return None if same else agent_text.message("package-tool.output-changed", node=gave.name)
+
+    return changed
 
 
 def _nothing_given(contract, who: dict, results: node_outputs.ForEveryone, given, name: str) -> networks.Refused:

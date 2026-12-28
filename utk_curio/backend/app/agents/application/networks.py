@@ -653,6 +653,32 @@ def again(named: Named, found: Found, asked: dict, words: Optional[Callable] = N
                else _refusal(refused, meta, named.name, found.editor, named.above(feed))) from None
 
 
+def changed_since(user_key: str, project_id: str, spec: dict, named: Named, found: Found) -> Callable[[dict], Optional[str]]:
+    """What says why a change worked out on the lines *found* read of *spec*
+    does not land on the dataflow as it is by then, None when they are the
+    same lines (``changes.as_it_is_now``): the node that brings them was
+    removed, its Map Editor took other code, or what feeds it gave something
+    else."""
+    feed, editor = found.feed, found.editor or named.name
+
+    def its_code(one: dict) -> Optional[str]:
+        return next((node.get("content") or "" for node in one["dataflow"]["nodes"]
+                     if isinstance(node, dict) and node.get("id") == feed.node_id), None)
+
+    def changed(now: dict) -> Optional[str]:
+        code = its_code(now)
+        if code is None:
+            return agent_text.message("change.node-removed-meanwhile", node_id=repr(feed.node_id))
+        if feed.reading is not None and code != its_code(spec):
+            return agent_text.message("network-fix.changed-meanwhile", editor=editor)
+        results = for_everyone(user_key, project_id, now, found.who, feed)
+        if node_outputs.files_of(results) != node_outputs.files_of(found.results):
+            return agent_text.message("network-fix.input-changed", editor=editor)
+        return None
+
+    return changed
+
+
 def _draws_at_once(user_key: str, workflow, node, editor_id: str) -> bool:
     """Whether a map or a plot of *node* draws what the Map Editor *editor_id*
     feeds it with nothing between: the page draws that with the edits of its

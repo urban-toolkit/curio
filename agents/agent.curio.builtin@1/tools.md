@@ -439,6 +439,7 @@ Delegate one specialized capability to the agent that handles it, and receive it
 - network-fix.saves-for-owner: each run of the node by {owner}, who owns this dataflow, keeps its lines in {owner}'s Data Catalog, under Saved outputs, by the node's name. A run of {name}'s own saves nothing. {file}
 - network-fix.file: Each run of {node} writes the lines to a file, which its Download button saves.
 - change.settings-written: The settings of node {node_id} changed, for everyone in the dataflow; the user can undo it from this chat
+- change.changed-meanwhile: node {node_id} was edited while you worked, so nothing was selected in it: call this tool again
 - view-select.not-a-view: {node} draws no view, so nothing changed: this tool selects rows in a node that draws them, such as a Vega-Lite chart. Give nodeId, one that does.
 - view-select.no-point-selection: {view} has no point selection, so it takes no selection and nothing changed. Tell the user to add a point selection over the column that names each row to its params, such as {"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}.
 - view-select.problems-values: Values of {field} the rows hold: {count}. A row that holds none is not selected, and rows that share one are selected together.
