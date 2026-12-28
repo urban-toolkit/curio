@@ -138,11 +138,8 @@ describe('the line around the tables of a workspace', () => {
     const inDegrees = table('eyes', 'EPSG:4326', [point([...DEGREES, 2])]);
     const [line] = await areaLines({ map: standing }, [city, inDegrees]);
     expect(line.coordinateFormat).toBe(UTM);
-    const [west, south, east, north] = boxOf(line);
-    // The eye stands 25 m west and 15 m south of the city's corner, to the metre.
-    expect(west).toBeLessThan(X - 20);
-    expect(west).toBeGreaterThan(X - 120);
-    expect([south < Y, east > X + 20, north > Y + 20]).toEqual([true, true, true]);
+    // The eye stands 4 m west and 7 m south of the city's corner, and the line goes 10 m further.
+    expect(boxOf(line).map(Math.round)).toEqual([X - 14, Y - 17, X + 30, Y + 30]);
   });
 
   test('is refused, in words, for tables the page cannot lay over one another', async () => {

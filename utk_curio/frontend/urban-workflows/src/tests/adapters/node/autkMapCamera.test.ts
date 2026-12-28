@@ -577,6 +577,15 @@ describe("a camera's standAt", () => {
     expect(map.camera.fovy).toBeCloseTo(LENS, 9);
   });
 
+  test("looks along a row's vector", async () => {
+    const { map } = cameraMap(BLOCKS());
+    const at = { dataRef: "facades", direction: { vector: "normal" } };
+    const facades = { type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates: [1010, 2020, 8] }, properties: { normal: [0, -3, 4] } }] };
+    await grammarResolveCameraStand()(db, map, at, facades);
+    frameMaps(drawn(oneMap({ standAt: at }), map));
+    expectLooks(map.camera.view, [10, 20, 8], [0, -0.6, 0.8]);
+  });
+
   test("a map with no such camera hands on no lens, and none of autk-db's own system", () => {
     const { map } = cameraMap(BLOCKS());
     const grammar = drawn(oneMap({ pitch: 50 }), map);

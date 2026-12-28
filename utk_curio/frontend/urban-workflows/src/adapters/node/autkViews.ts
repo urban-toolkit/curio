@@ -24,7 +24,7 @@
  */
 import type { ViewArrangement, ViewPane } from '@urban-toolkit/autk-grammar';
 import { autkViewProblem } from '../../contracts/autkGrammar';
-import { autkWorkspaceOf } from './autkDataCompile';
+import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
 import { grammarMaps } from './autkMapDrawing';
 
 /** A document's views as autk-grammar's `arrangeViews` places them: one pane per view, maps first. */
@@ -249,6 +249,20 @@ export function viewTargets(
 export function pickLayerOf(entry: any): string | undefined {
     const refs: any[] = Array.isArray(entry?.layerRefs) ? entry.layerRefs : [];
     return refs.find((ref) => ref?.isPick)?.dataRef ?? refs[0]?.dataRef;
+}
+
+/**
+ * The table the one view of *spec* picks on, by its key in the view's
+ * workspace: a map's picking layer (`pickLayerOf`), or a plot's table. None for
+ * a document of several views, or one whose view reads no table.
+ */
+export function pickTableOfOneView(spec: any): string | undefined {
+    const views = [
+        ...mapEntries(spec).map((entry) => ({ entry, table: pickLayerOf(entry) })),
+        ...plotEntries(spec).map((entry) => ({ entry, table: entry?.dataRef })),
+    ];
+    const [{ entry, table } = { entry: undefined, table: undefined }] = views;
+    return views.length === 1 && typeof table === 'string' && table !== '' ? autkTableKey(autkWorkspaceOf(entry), table) : undefined;
 }
 
 /** A view a selection was made in: a map or a plot of the document, by its place among the views of its kind. */

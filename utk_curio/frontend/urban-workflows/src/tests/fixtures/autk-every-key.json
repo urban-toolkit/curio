@@ -775,6 +775,37 @@
           "layerRefs": [{ "dataRef": "lines", "title": "Streets" }]
         }
       }
+    },
+    {
+      "name": "maps whose camera stands at a row of a table, one of them of windows",
+      "document": {
+        "map": [
+          {
+            "id": "picked", "workspace": "east",
+            "camera": {
+              "standAt": { "dataRef": "towers", "key": "height", "picked": [45], "direction": { "bearing": "bearing", "pitch": "pitch" }, "fov": 35 }
+            },
+            "layerRefs": [{ "dataRef": "towers" }]
+          },
+          {
+            "id": "first", "workspace": "east",
+            "camera": { "standAt": { "dataRef": "towers", "direction": { "vector": "normal" } } },
+            "layerRefs": [{ "dataRef": "towers" }, { "dataRef": "lines", "title": "Windows", "layerType": "windows", "replaces": "height" }]
+          }
+        ]
+      }
+    },
+    {
+      "name": "plots whose axis opens a group of columns",
+      "document": {
+        "plot": [
+          {
+            "id": "shares", "workspace": "east", "dataRef": "lines", "mark": "parallel-coordinates",
+            "axis": [{ "startsWith": "share_", "domain": [0, 1], "except": ["sky"] }]
+          },
+          { "id": "found", "workspace": "east", "dataRef": "lines", "mark": "table", "axis": ["rank", { "startsWith": "share_", "except": ["sky"] }] }
+        ]
+      }
     }
   ],
   "passes": [
@@ -836,6 +867,65 @@
           },
           { "type": "clusters", "workspace": "east", "dataRef": "lines", "outputColumnName": "network" }
         ]
+      }
+    },
+    {
+      "name": "render passes that look each row's own way and count by class",
+      "document": {
+        "compute": [
+          {
+            "type": "render", "workspace": "city", "outputTableName": "views",
+            "layers": [{ "id": "blocks", "dataRef": "blocks", "type": "buildings", "classProperty": "class" }],
+            "viewpoints": { "dataRef": "eyes", "direction": { "bearing": "bearing", "pitch": "pitch", "turns": [-30, 0, 30] } },
+            "aggregation": { "type": "classes", "by": "class", "includeBackground": true, "backgroundLayerType": "sky" }
+          },
+          {
+            "type": "render", "workspace": "city", "outputTableName": "normals",
+            "layers": [{ "id": "blocks", "dataRef": "blocks", "type": "buildings" }],
+            "viewpoints": { "dataRef": "eyes", "direction": { "vector": "normal" } }, "aggregation": { "type": "classes" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "impact passes of every pass key",
+      "document": {
+        "compute": [
+          {
+            "type": "impact", "workspace": "city", "outputTableName": "sky_change", "layerType": "polylines", "tileSize": 32,
+            "layers": [{ "id": "blocks", "dataRef": "blocks", "afterRef": "blocks_after", "type": "buildings", "classProperty": "class" }],
+            "viewpoints": { "dataRef": "eyes", "direction": { "bearing": "bearing", "pitch": "pitch", "turns": [-30, 0, 30] } },
+            "aggregation": { "type": "classes", "by": "class", "includeBackground": true, "backgroundLayerType": "sky" },
+            "limit": { "classes": 60 }, "camera": { "fov": 60, "clip": { "near": 0.5, "far": 2000 } }
+          },
+          {
+            "type": "impact", "workspace": "city", "outputTableName": "block_change",
+            "layers": [{ "id": "blocks", "dataRef": "blocks", "afterRef": "blocks_after", "type": "buildings", "objectIdProperty": "building_id" }],
+            "viewpoints": {
+              "dataRef": "eyes", "strategy": { "type": "centroid" }, "sampling": { "directions": 4, "pitchDeg": 10, "azimuthOffsetDeg": 45 }
+            },
+            "aggregation": { "type": "objects" }, "limit": { "looks": 60, "pixels": 0 }
+          },
+          {
+            "type": "impact", "workspace": "city", "outputTableName": "window_change",
+            "layers": [{ "id": "blocks", "dataRef": "blocks", "afterRef": "blocks_after", "type": "buildings" }],
+            "viewpoints": { "dataRef": "blocks", "strategy": { "type": "building-windows", "floors": 2 } }, "aggregation": { "type": "classes" }
+          },
+          {
+            "type": "impact", "workspace": "city", "outputTableName": "normal_change",
+            "layers": [{ "id": "blocks", "dataRef": null, "afterRef": "blocks", "type": "buildings" }],
+            "viewpoints": { "dataRef": "eyes", "direction": { "vector": "normal" } }, "aggregation": { "type": "classes" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a windows pass of rows by their height, with a number and columns of its building for each window",
+      "document": {
+        "compute": [{
+          "type": "windows", "workspace": "city", "dataRef": "blocks", "rowHeight": 3.5, "indexColumnName": "window",
+          "columns": ["building_id"], "outputTableName": "facades"
+        }]
       }
     }
   ],
@@ -1368,6 +1458,11 @@
             "viewpoints": { "dataRef": "lines" }, "aggregation": { "type": "classes", "includeBackground": true }
           },
           { "type": "windows", "dataRef": "towers", "floors": 2, "outputTableName": "towers_windows", "writeBack": true },
+          {
+            "type": "impact", "outputTableName": "tower_change", "writeBack": true,
+            "layers": [{ "id": "towers", "dataRef": null, "afterRef": "towers", "type": "buildings" }],
+            "viewpoints": { "dataRef": "lines" }, "aggregation": { "type": "classes" }
+          },
           { "type": "clusters", "dataRef": "towers", "outputColumnName": "block", "outputTableName": "towers_blocks", "writeBack": true }
         ],
         "map": { "layerRefs": [{ "dataRef": "window_density", "getFnv": "count.towers_windows" }] }
