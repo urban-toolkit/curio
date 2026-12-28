@@ -99,14 +99,14 @@ TEMPLATES = [
     {
         "id": "python-computation", "label": "Python Computation", "category": "computation",
         "engine": "python", "editor": "code", "description": "Run Python code.",
-        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-        "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+        "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
     },
     {
         "id": "js-computation", "label": "JavaScript Computation", "category": "computation",
         "engine": "javascript", "editor": "code", "description": "Run JavaScript code.",
-        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-        "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+        "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
     },
 ]
 

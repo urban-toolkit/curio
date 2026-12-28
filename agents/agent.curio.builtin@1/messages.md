@@ -382,12 +382,36 @@ Nothing was written. A {label} node has no Widgets tab: it holds no widgets, so 
 ## mint.create-references
 
 {problems}
-No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects. A scenario chip goes in the spec of the chart or map that draws it.
+No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the nodes in "inputs" feed in their order. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references-no-widgets
 
 {problems}
-No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the nodes in "inputs" feed in their order, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+
+## mint.inputs-invalid
+
+params.inputs must list the ids of the nodes that feed the new one, in the order of its input circles, such as ["<node id>"]: leave it out when you cannot tell which feed it
+
+## mint.input-unknown
+
+params.inputs[{i}] {node_id} is no node of this dataflow: give the node's id, as dataflow.read lists it
+
+## mint.inputs-none-taken
+
+params.inputs: a {label} node takes no input: leave inputs out
+
+## mint.inputs-too-many
+
+params.inputs: a {label} node takes at most {most} and you gave {count}: give no more than that, or first add a step that joins them and give that one
+
+## mint.input-hands-nothing-on
+
+params.inputs[{i}]: {source} hands nothing on, so it feeds no node: give the node that gives the data, such as the one that feeds {source}
+
+## mint.input-not-read
+
+params.inputs[{i}]: {source} hands on {hands}, and a {label} node reads {reads}: give a node that hands on one of those, or first add a step that turns what {source} gives into one
 
 ## change.content-written
 
@@ -440,6 +464,22 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
+
+## change.node-input
+
+{source} feeds its {circle}
+
+## change.node-fed
+
+It is connected already: {inputs}. Say so in your reply
+
+## change.node-not-fed
+
+Nothing feeds its {circles} yet: say in your reply which node the user connects there
+
+## change.node-input-lost
+
+{gone} was removed as the node landed, so that connection was not drawn: tell the user
 
 ## change.plan-landed
 
@@ -636,6 +676,18 @@ the plan wires invalid interaction edges:
 ## plan.interaction-views-invalid
 
 the plan names views its interaction edges cannot join:
+
+## plan.data-edges-invalid
+
+the plan draws data connections that would carry nothing:
+
+## plan.edge-hands-nothing-on
+
+edges[{i}] {source} → {target}: {source} hands nothing on, so it feeds no node: connect {target} to the node that gives the data, such as the one that feeds {source}
+
+## plan.edge-not-read
+
+edges[{i}] {source} → {target}: {source} hands on {hands}, and {target} reads {reads}: connect a node that hands on one of those, or put a step between them that turns what {source} gives into one
 
 ## plan.edge-closes-cycle
 

@@ -26,6 +26,7 @@ Run::
 """
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -820,6 +821,69 @@ class TestATableInAReply:
             assert words[at]["right"] <= cells[at + 1]["left"], (
                 f"{word!r} ends at {words[at]['right']}, and the next column starts at {cells[at + 1]['left']}"
             )
+
+
+class TestANewNodeArrivesConnected:
+    """A node an agent makes from another node's output arrives connected to
+    it: the canvas shows the node and the connection, the card says what it is
+    connected to, and one Undo takes both away. No capture: the claim is what
+    the canvas and the saved dataflow hold."""
+
+    def test_the_canvas_shows_the_connection_and_undo_takes_both_away(self, page, frontend_server, current_server):
+        spec = next(s for s in builtin.list_builtin_manifests() if s.agent_id == "agent.curio.node-builder")
+        created_id = _created_node_id(spec)
+        page.emulate_media(reduced_motion="reduce")
+        login = stub_db_user(current_server, username="agentconnected", name="Agent Connected User")
+        token = login["token"]
+        install_session_cookie(page, frontend_server, token)
+        use_scripted_llm(current_server, token)
+        session = {"page": page, "frontend": frontend_server, "backend": current_server, "token": token,
+                   "username": "agentconnected"}
+        request = {"toolRequest": {"tool": "node.create", "params": {
+            "nodeType": "curio.builtin/python-computation", "content": "return input_0", "inputs": [CODE_NODE_ID],
+        }}}
+        project_id, _attachment_id, _base = _open_dataflow_with_agent(
+            session, spec, project_name="A connected node", node_ids=(created_id,), replies=[
+                VISIBLE_PROSE + "\n\n```curio.v1\n" + json.dumps(request) + "\n```", "It reads your node's output.",
+            ],
+        )
+
+        def saved() -> tuple[list, list]:
+            """The saved nodes' ids, and each saved connection's id with its ends."""
+            flow = api_json(f"{current_server}/api/projects/{project_id}", token)["spec"]["dataflow"]
+            return ([n["id"] for n in flow["nodes"]],
+                    [(e["id"], e["source"], e["target"], e.get("targetHandle")) for e in flow["edges"]])
+
+        nodes_before, edges_before = saved()
+        panel = _open_chat(page, spec)
+        _send(panel, "Add a step that reads the Python node.")
+
+        # The card says in a line what the node arrived connected to, with no run details asked for.
+        card = _the_change_landed(panel)
+        expect(card.get_by_text("Connected to Python Computation", exact=True)).to_be_visible(timeout=20000)
+        _wait_for_saved(current_server, token, project_id, lambda nodes: len(nodes) == len(nodes_before) + 1,
+                        what="the node the agent made")
+        nodes, edges = saved()
+        assert set(nodes) - set(nodes_before) == {created_id}
+        [drawn] = [e for e in edges if e not in edges_before]
+        assert drawn[1:] == (CODE_NODE_ID, created_id, "in")
+        # The canvas shows the node, and the connection into it.
+        node, connection = page.locator(f'[data-id="{created_id}"]'), page.get_by_test_id(f"rf__edge-{drawn[0]}")
+        expect(node).to_be_visible(timeout=20000)
+        expect(connection).to_be_visible(timeout=20000)
+
+        with page.expect_response(
+            lambda r: "/changes/" in r.url and r.url.endswith("/undo") and r.request.method == "POST", timeout=30000,
+        ) as undone:
+            card.get_by_role("button", name="Undo").click()
+        assert undone.value.ok, f"the Undo request failed with HTTP {undone.value.status}: {undone.value.text()[:300]}"
+        expect(card.get_by_text("Undone", exact=True)).to_be_visible(timeout=20000)
+        # One Undo: both are gone, on the canvas and in the saved dataflow, and nothing else.
+        expect(node).to_have_count(0, timeout=20000)
+        expect(connection).to_have_count(0, timeout=20000)
+        _wait_for_saved(current_server, token, project_id, lambda nodes: len(nodes) == len(nodes_before),
+                        what="the Undo of the node")
+        assert saved() == (nodes_before, edges_before)
 
 
 class TestNativeToolCall:

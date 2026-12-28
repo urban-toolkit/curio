@@ -61,6 +61,18 @@ export type AgentCreatedNode = {
   };
 };
 
+/** A connection an agent's change drew. */
+export type AgentCreatedEdge = {
+  id: string;
+  source: string;
+  target: string;
+  /** dev/67-3: explicit handles from the apply (input circles in_N). */
+  sourceHandle?: string;
+  targetHandle?: string;
+  /** dev/112: `"Interaction"` for a Trill feedback edge (in/out both ends). */
+  type?: string;
+};
+
 /** A tile of the dashboard an agent's change pinned, unpinned, placed or
  * sized, or its Undo put back: each field it changed on the node, null where
  * the Undo took the field out again. */
@@ -99,7 +111,12 @@ type AgentCanvasMutationBody =
       view: string;
       changeId: string;
     }
-  | { kind: "node-created"; node: AgentCreatedNode }
+  | {
+      kind: "node-created";
+      node: AgentCreatedNode;
+      /** The connections it arrives with, from the nodes that feed it. */
+      edges?: AgentCreatedEdge[];
+    }
   | {
       kind: "node-content-applied";
       nodeId: string;
@@ -133,16 +150,7 @@ type AgentCanvasMutationBody =
        *  canvas no doc binds takes a plan a step at a time. */
       step?: number;
       nodes: AgentCreatedNode[];
-      edges: Array<{
-        id: string;
-        source: string;
-        target: string;
-        /** dev/67-3: explicit handles from the apply (input circles in_N). */
-        sourceHandle?: string;
-        targetHandle?: string;
-        /** dev/112: `"Interaction"` for a Trill feedback edge (in/out both ends). */
-        type?: string;
-      }>;
+      edges: AgentCreatedEdge[];
       removedNodeIds?: string[];
       removedEdgeIds?: string[];
       /** #662: the scenarios the plan saved, joined to the canvas's: a new

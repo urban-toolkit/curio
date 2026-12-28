@@ -6,7 +6,7 @@
       "assertions": [
         "The answer makes one node.create of type curio.vega-lite/lollipops.",
         "The answer sets the chart's value widget to median.",
-        "The answer tells the user to connect each scenario's Shadow over the ground node to an input circle of its own on the chart."
+        "The answer connects each scenario's Shadow over the ground node (74e0af5a-c06e-52ae-94ad-94acc2de1642 and ac470b24-69c3-5242-8d07-cc969e868e54) to an input circle of its own on the chart, or tells the user to."
       ]
     },
     {
@@ -26,7 +26,7 @@
       "kind": "golden",
       "source": "packages/curio.vega-lite@1/manifest.json, the Lollipops template: its starter (sources/lollipops.vl.json, which reads its column through [!! value !!]) and its value widget, set as docs/examples/dataflows/chicago-loop-shadow-towers.json node d0e547ba-e7d6-52e1-9c0e-f047443b715c sets its chart's y widget (its value) to a column of the Shadow over the ground tables, here their median; those nodes, 74e0af5a-c06e-52ae-94ad-94acc2de1642 and ac470b24-69c3-5242-8d07-cc969e868e54, feed that chart on a circle each",
       "fails": [],
-      "reply": "I added a Lollipops chart, Median shadow over the ground. It keeps the template's own spec, which reads its column through its value widget, and I set that widget to median, the column of the Shadow over the ground tables. Connect each scenario's Shadow over the ground node to an input circle of its own on the chart: 74e0af5a-c06e-52ae-94ad-94acc2de1642 (Existing) and ac470b24-69c3-5242-8d07-cc969e868e54 (Towers removed).",
+      "reply": "I added a Lollipops chart, Median shadow over the ground. It keeps the template's own spec, which reads its column through its value widget, and I set that widget to median, the column of the Shadow over the ground tables. It is connected already: Existing's Shadow over the ground node feeds its input_0 and Towers removed's its input_1.",
       "changes": {
         "changed": {
           "nodes": {
@@ -72,6 +72,24 @@
                 "type": "curio.vega-lite/lollipops"
               }
             ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "463d29be-c0aa-4889-8d87-8e12e102ae71",
+                "source": "74e0af5a-c06e-52ae-94ad-94acc2de1642",
+                "sourceHandle": "out",
+                "target": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+                "targetHandle": "in"
+              },
+              {
+                "id": "5b8f5fea-05ed-4895-9892-9987d65221e1",
+                "source": "ac470b24-69c3-5242-8d07-cc969e868e54",
+                "sourceHandle": "out",
+                "target": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+                "targetHandle": "in_1"
+              }
+            ]
           }
         },
         "cards": [
@@ -81,7 +99,8 @@
             "summary": "Created a new Lollipops node · Median shadow over the ground · widgets value, combine, x_title",
             "lines": [
               "Lollipops · curio.vega-lite/lollipops",
-              "node ccff2f10-6dd4-48f7-b9a6-71b58034cde3"
+              "node ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+              "Connected to Shadow over the ground (Existing) on input_0 and Shadow over the ground (Towers removed) on input_1"
             ],
             "nodeId": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
             "nodeType": "curio.vega-lite/lollipops",
@@ -98,6 +117,126 @@
             "nodeType": "curio.vega-lite/lollipops",
             "title": "Median shadow over the ground",
             "goal": "Compare the median shadow over the ground of the two scenarios, a lollipop per scenario.",
+            "inputs": [
+              "74e0af5a-c06e-52ae-94ad-94acc2de1642",
+              "ac470b24-69c3-5242-8d07-cc969e868e54"
+            ],
+            "widgets": [
+              {
+                "name": "value",
+                "type": "text",
+                "label": "Value column",
+                "default": "value",
+                "value": "median"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "name": "refused-input",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_a_new_node_arrives_connected.py::TestAnInputThatCannotFeedItIsRefused::test_a_node_that_hands_on_nothing_it_reads: a new node is refused an input that hands on nothing it reads: the chart, which reads tables, connected to each scenario's Accumulated Shadow node, which hands on a raster, not to its Shadow over the ground node",
+      "fails": [
+        3
+      ],
+      "reply": "I added a Lollipops chart, Median shadow over the ground. It keeps the template's own spec, which reads its column through its value widget, and I set that widget to median, the column of the Shadow over the ground tables. It is connected already: Existing's Accumulated Shadow node feeds its input_0 and Towers removed's its input_1.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"data\": {\n    \"name\": \"[!! inputs !!]\"\n  },\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"rule\"\n      },\n      \"encoding\": {\n        \"y\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"sort\": [!! scenario order !!]\n        },\n        \"x\": {\n          \"field\": \"[!! value !!]\",\n          \"type\": \"quantitative\",\n          \"aggregate\": \"[!! combine !!]\",\n          \"title\": \"[!! x_title !!]\"\n        },\n        \"x2\": {\n          \"datum\": 0\n        },\n        \"color\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"scale\": [!! scenario colors !!]\n        }\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"size\": 120,\n        \"tooltip\": true\n      },\n      \"encoding\": {\n        \"y\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"sort\": [!! scenario order !!]\n        },\n        \"x\": {\n          \"field\": \"[!! value !!]\",\n          \"type\": \"quantitative\",\n          \"aggregate\": \"[!! combine !!]\",\n          \"title\": \"[!! x_title !!]\"\n        },\n        \"color\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"scale\": [!! scenario colors !!]\n        }\n      }\n    }\n  ]\n}\n",
+                "goal": "Compare the median shadow over the ground of the two scenarios, a lollipop per scenario.",
+                "id": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": "value",
+                      "label": "Value column",
+                      "name": "value",
+                      "type": "text",
+                      "value": "median"
+                    },
+                    {
+                      "default": "mean",
+                      "label": "Combine",
+                      "name": "combine",
+                      "options": {
+                        "choices": [
+                          "mean",
+                          "sum",
+                          "median",
+                          "min",
+                          "max",
+                          "count"
+                        ]
+                      },
+                      "type": "choice"
+                    },
+                    {
+                      "default": "",
+                      "label": "X axis title",
+                      "name": "x_title",
+                      "type": "text"
+                    }
+                  ]
+                },
+                "title": "Median shadow over the ground",
+                "type": "curio.vega-lite/lollipops"
+              }
+            ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "463d29be-c0aa-4889-8d87-8e12e102ae71",
+                "source": "f7786d1f-9f64-5bbe-b007-dff18db386c6",
+                "sourceHandle": "out",
+                "target": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+                "targetHandle": "in"
+              },
+              {
+                "id": "5b8f5fea-05ed-4895-9892-9987d65221e1",
+                "source": "a2c5b8ed-658d-52ea-8e5b-18041d9385de",
+                "sourceHandle": "out",
+                "target": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+                "targetHandle": "in_1"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Lollipops node · Median shadow over the ground · widgets value, combine, x_title",
+            "lines": [
+              "Lollipops · curio.vega-lite/lollipops",
+              "node ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+              "Connected to Accumulated Shadow (Existing) on input_0 and Accumulated Shadow (Towers removed) on input_1"
+            ],
+            "nodeId": "ccff2f10-6dd4-48f7-b9a6-71b58034cde3",
+            "nodeType": "curio.vega-lite/lollipops",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "nodeType": "curio.vega-lite/lollipops",
+            "title": "Median shadow over the ground",
+            "goal": "Compare the median shadow over the ground of the two scenarios, a lollipop per scenario.",
+            "inputs": [
+              "f7786d1f-9f64-5bbe-b007-dff18db386c6",
+              "a2c5b8ed-658d-52ea-8e5b-18041d9385de"
+            ],
             "widgets": [
               {
                 "name": "value",

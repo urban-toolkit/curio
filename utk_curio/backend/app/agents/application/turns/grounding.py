@@ -1888,6 +1888,7 @@ def _gate_generated_content(
     current: str | None = None,
     names_of: dict | None = None,
     for_a_package: bool = False,
+    proposed: dict | None = None,
 ) -> tuple["source_grounding.GroundingVerdict", str | None]:
     """The ONE call every agent-authored-content boundary makes (dev/114):
     ``(verdict, refusal_text | None)``. The refusal is model-correctable
@@ -1903,7 +1904,9 @@ def _gate_generated_content(
     Content whose sources are grounded and that is a chart's or a map's
     document is then checked as Solve checks one (:func:`_document_refusal`),
     for *node_id*'s saved node, or for the node a node.create adds with the
-    *widgets* it declares: its refusal comes with a verdict that is ``ok``."""
+    *widgets* it declares, in *proposed*, the dataflow with that node and
+    what feeds it, when given (:func:`_with_proposed_node`): its refusal
+    comes with a verdict that is ``ok``."""
     code_engine = engine if isinstance(engine, str) and engine else None
     ctx = _grounding_context(
         user_key, project_id, loop_ctx, node_type=node_type, params=params,
@@ -1916,16 +1919,35 @@ def _gate_generated_content(
     verdict = source_grounding.check_grounding(code, code_engine or "python", ctx)
     if not verdict.ok:
         return verdict, source_grounding.refusal_text(verdict, ctx)
-    return verdict, _document_refusal(user_key, project_id, node_type, code, node_id=node_id, widgets=widgets)
+    return verdict, _document_refusal(user_key, project_id, node_type, code, node_id=node_id, widgets=widgets,
+                                      proposed=proposed)
 
 
-#: The id the node a node.create adds goes by while its document is checked.
+#: The id the node a node.create adds goes by while what feeds it, its chips
+#: and its document are checked.
 _PROPOSED_NODE_ID = "__proposed__"
+
+
+def _with_proposed_node(spec: dict | None, node_type: object, code: str, widgets: list | None,
+                        inputs: list | tuple = ()) -> dict:
+    """A copy of *spec* with the node a node.create adds, as it is once it
+    lands: under :data:`_PROPOSED_NODE_ID`, holding *code* and the *widgets*
+    it declares, each node of *inputs* feeding one of its input circles, in
+    their order. What its chips and its document are read in before then."""
+    spec = spec if isinstance(spec, dict) else {}
+    flow = spec.get("dataflow") if isinstance(spec.get("dataflow"), dict) else {}
+    node = {"id": _PROPOSED_NODE_ID, "type": node_type, "content": code, "metadata": {"widgets": list(widgets or [])}}
+    fed = [{"id": f"{_PROPOSED_NODE_ID}{at}", "source": source, "target": _PROPOSED_NODE_ID, "sourceHandle": "out",
+            "targetHandle": workflow_spec.slot_handle_id(at)} for at, source in enumerate(inputs)]
+    return {**spec, "dataflow": {
+        **flow, "nodes": [*(n for n in flow.get("nodes") or [] if isinstance(n, dict)), node],
+        "edges": [*(flow.get("edges") or []), *fed],
+    }}
 
 
 def _document_refusal(
     user_key: str, project_id: str, node_type: object, code: object, *,
-    node_id: str | None = None, widgets: list | None = None,
+    node_id: str | None = None, widgets: list | None = None, proposed: dict | None = None,
 ) -> str | None:
     """Why a chart's or a map's document an agent wrote does not validate, as
     Solve's document check says it (``document_validation``), or None; None
@@ -1946,7 +1968,8 @@ def _document_refusal(
         return None
     row = templates.get(node_type.split("@", 1)[0]) or {}
     verdict = document_validation.validate(
-        node_type, _proposed_document(user_key, project_id, node_type, code, node_id, widgets, templates, grammar),
+        node_type, _proposed_document(user_key, project_id, node_type, code, node_id, widgets, templates, grammar,
+                                      proposed=proposed),
         grammar_id=grammar_id, content_kind=row.get("contentKind"),
     )
     if verdict["status"] != document_validation.STATUS_INVALID:
@@ -1954,21 +1977,24 @@ def _document_refusal(
     return document_validation.refusal_text(node_type, verdict, grammar_id=grammar_id)
 
 
-def _proposed_document(user_key, project_id, node_type, code, node_id, widgets, templates, grammar) -> str:
+def _proposed_document(user_key, project_id, node_type, code, node_id, widgets, templates, grammar, *,
+                       proposed: dict | None = None) -> str:
     """*code* with its references resolved as far as the dataflow knows them,
     as the canvas resolves them before it draws: the node's widgets, its
     wired inputs and their boxes. The node is *node_id*'s
-    saved one, or the one a node.create adds, with the *widgets* it declares.
-    A reference nothing resolves yet, such as the input chip of a circle no
-    edge reaches, is left as written, and the validator reads it as Solve
-    reads one of a node the saved dataflow does not hold."""
-    spec_doc = projects_storage.read_spec(user_key, project_id) or {}
-    dataflow = spec_doc.get("dataflow") if isinstance(spec_doc.get("dataflow"), dict) else {}
-    nodes = [n for n in dataflow.get("nodes") or [] if isinstance(n, dict)]
+    saved one, or the one a node.create adds, with the *widgets* it declares,
+    in *proposed* when given, the dataflow with what feeds it too
+    (:func:`_with_proposed_node`). A reference nothing resolves yet, such as
+    the input chip of a circle no edge reaches, is left as written, and the
+    validator reads it as Solve reads one of a node the saved dataflow does
+    not hold."""
+    spec_doc = proposed if proposed is not None else projects_storage.read_spec(user_key, project_id) or {}
     if node_id is None:
         node_id = _PROPOSED_NODE_ID
-        nodes.append({"id": node_id, "type": node_type, "content": code,
-                      "metadata": {"widgets": list(widgets or [])}})
+        if proposed is None:
+            spec_doc = _with_proposed_node(spec_doc, node_type, code, widgets)
+    dataflow = spec_doc.get("dataflow") if isinstance(spec_doc.get("dataflow"), dict) else {}
+    nodes = [n for n in dataflow.get("nodes") or [] if isinstance(n, dict)]
     labels = {template_id: row.get("label") or "" for template_id, row in templates.items() if isinstance(row, dict)}
     try:
         spec = workflow_spec.parse_workflow_dict({**spec_doc, "dataflow": {**dataflow, "nodes": nodes}}, labels=labels)

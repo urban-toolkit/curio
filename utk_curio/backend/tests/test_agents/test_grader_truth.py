@@ -291,6 +291,25 @@ def _plan_view_refuses(dataflow: str):
     return refused
 
 
+def _input_refuses(dataflow: str):
+    """The check the inputs of a new node are held to (``plan_topology.data_edge_problems``)
+    refuses a connection the answer drew into a node it added from a node of the case's
+    *dataflow*, which hands on nothing the new one reads."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.agents.domain import plan_topology
+        from utk_curio.backend.app.packages.application.agent_reads import _catalog_manifests
+        from utk_curio.backend.app.packages.application.templates import _template_entry
+
+        rows = {row["id"]: row for manifest in _catalog_manifests().values()
+                for row in (_template_entry(manifest.package_id, template) for template in manifest.templates)}
+        changed = answer.changes["changed"]
+        nodes = json.loads((REPO_ROOT / dataflow).read_text(encoding="utf-8"))["dataflow"]["nodes"]
+        types = {node["id"]: node["type"] for node in [*nodes, *changed["nodes"]["added"]]}
+        drawn = [{"from": edge["source"], "to": edge["target"]} for edge in changed["edges"]["added"]]
+        return bool(plan_topology.data_edge_problems({"edges": drawn}, types.get, rows))
+    return refused
+
+
 def _grounding_refuses(*, datasets=(), models=None, data_loading: bool = False, made_up: bool = False):
     """The grounding gate, on an account with *datasets* in its Data Catalog
     and *models* added, refuses the code the answer wrote, for a person who
@@ -390,6 +409,7 @@ def _refusals() -> dict:
                                                          data_loading=True),
         ("vega-lite-maps", 1, "refused-field"): _vega_refuses(columns=["geometry", "accessibility", "neighborhood_name"]),
         ("vega-lite-maps", 3, "refused-field"): _vega_refuses("zip-map", ["zip", "roofs", "geometry", "centroid"]),
+        ("vega-lite-charts", 1, "refused-input"): _input_refuses("docs/examples/dataflows/chicago-loop-shadow-towers.json"),
         ("vega-lite-charts", 2, "refused-edge"): _plan_refuses("docs/examples/dataflows/chicago-rain-wind-routing.json"),
         ("reuse-first", 2, "refused-field"): _vega_refuses(
             columns=["building", "height_m", "shadow_m"], but=("shadow_length", "shadow_m")),

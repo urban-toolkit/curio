@@ -35,12 +35,12 @@ TEMPLATES = [
     {"id": "python-computation", "label": "Python Computation", "category": "computation",
      "engine": "python", "editor": "code", "description": "Run python analysis code.",
      "hasWidgets": True,
-     "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-     "outputPorts": [{"types": ["JSON"], "cardinality": "1"}]},
+     "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+     "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}]},
     {"id": "data-pool", "label": "Data Pool", "category": "data", "engine": "python", "editor": "none",
      "hasCode": False, "description": "Holds data.",
-     "inputPorts": [{"types": ["JSON"], "cardinality": "1"}],
-     "outputPorts": [{"types": ["JSON"], "cardinality": "1"}]},
+     "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
+     "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}]},
 ]
 
 FACTOR = {"name": "height_factor", "type": "number", "label": "Height factor", "default": 1,

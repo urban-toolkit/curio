@@ -735,7 +735,9 @@ class TestNodeBuilderComposite:
         """Attached to a connection it is told which end is which (the
         ``connectionSide`` read, composed only for a connection), and its chat
         suggests up to three nodes in prose, specific to the dataflow, then
-        creates the one the user picks. The user wires it."""
+        creates the one the user picks, connected to the node before it
+        (``node.create``'s ``inputs``, which connects nothing out of the new
+        node). The user connects it to the node after it."""
         m = builtin.get_builtin_manifest(self.COORD)
         assert "connectionSide" in m.inputs_reads
         text = builtin.read_prompt_text(self.COORD, "instruction")
@@ -750,7 +752,13 @@ class TestNodeBuilderComposite:
         assert "never repeating the connected node's goal or node type" in low
         assert "include a visualization whenever one fits" in low
         assert "one node.create tool request" in low
-        assert "you never wire connections" in low
+        assert "params.inputs naming the node before it" in low
+        assert "you connect nothing out of it, so say how the user does" in low
+        assert "in place of the connection there" in low
+        # The first paragraph and the procedure say the same of any node.
+        assert "never wire" not in text.lower()
+        assert "A node you add arrives connected to the nodes that feed it." in text
+        assert "in params.inputs, the ids of the nodes that feed it" in text
 
 
 class TestCatalogReadGrants:

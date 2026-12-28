@@ -198,22 +198,22 @@ def _created_state(ref: str, starters: dict) -> str:
     return "approved" if ref in starters else "created"
 
 
-def _validate_plan_fanin(
+def _overfed(
     plan: dict,
     available: dict,
     existing_nodes: dict,
     existing_edges: list,
     remove_node_set: set,
     remove_edge_set: set,
-    *,
-    names: dict | None = None,
-) -> list[str]:
-    """dev/67-3 (DEC-051): every edge target must accept its NET incoming
-    degree — plan edges plus the SURVIVING existing edges (dev/59 victims
-    excluded), against the template registry's capacity. Refusals say how
-    to rewire so the corrective round can replan; unknown or out-of-scope
-    templates fail open (no arity metadata → no refusal)."""
-    errors: list[str] = []
+) -> list[dict]:
+    """dev/67-3 (DEC-051): each edge target the plan gives more connections
+    than its template takes: its NET incoming degree, plan edges plus the
+    SURVIVING existing edges (dev/59 victims excluded), against the template
+    registry's capacity. Each as ``{target, nodeType, sources, existing,
+    total, most}``; unknown or out-of-scope templates fail open (no arity
+    metadata → no refusal). ``node.create``'s ``inputs`` are judged by it
+    too (``node_inputs.read``)."""
+    found: list[dict] = []
     plan_nodes = {n["ref"]: n for n in plan.get("nodes", [])}
     surviving_in: dict[str, int] = {}
     for edge in existing_edges:
@@ -232,23 +232,42 @@ def _validate_plan_fanin(
         incoming.setdefault(edge["to"], []).append(edge["from"])
     for target, sources in incoming.items():
         if target in plan_nodes:
-            node_type = plan_nodes[target]["nodeType"]
-            label = plan_nodes[target]["title"]
-            existing_count = 0
+            node_type, existing_count = plan_nodes[target]["nodeType"], 0
         else:
-            node = existing_nodes.get(target) or {}
-            node_type = _strip_type_version(str(node.get("type") or ""))
-            label = (names or {}).get(target) or node_label(
-                node, templates=node_names.labels_of(available.values()),
-            ) or target
+            node_type = _strip_type_version(str((existing_nodes.get(target) or {}).get("type") or ""))
             existing_count = surviving_in.get(target, 0)
         entry = available.get(node_type)
         if entry is None:
             continue  # out-of-scope/custom template: fail open
         max_in = entry.get("maxIncomingEdges")
         total = len(sources) + existing_count
-        if max_in is None or total <= max_in:
-            continue
+        if max_in is not None and total > max_in:
+            found.append({"target": target, "nodeType": node_type, "sources": sources, "existing": existing_count,
+                          "total": total, "most": max_in})
+    return found
+
+
+def _validate_plan_fanin(
+    plan: dict,
+    available: dict,
+    existing_nodes: dict,
+    existing_edges: list,
+    remove_node_set: set,
+    remove_edge_set: set,
+    *,
+    names: dict | None = None,
+) -> list[str]:
+    """What :func:`_overfed` finds, each refusal saying how to rewire so the
+    corrective round can replan, and each circle an edge names that its
+    target does not have."""
+    errors: list[str] = []
+    plan_nodes = {n["ref"]: n for n in plan.get("nodes", [])}
+    for over in _overfed(plan, available, existing_nodes, existing_edges, remove_node_set, remove_edge_set):
+        target, node_type, max_in = over["target"], over["nodeType"], over["most"]
+        sources, existing_count, total = over["sources"], over["existing"], over["total"]
+        label = plan_nodes[target]["title"] if target in plan_nodes else (names or {}).get(target) or node_label(
+            existing_nodes.get(target) or {}, templates=node_names.labels_of(available.values()),
+        ) or target
         src_list = ", ".join(repr(s) for s in sources[:4])
         existing_note = (
             " " + agent_text.message(
@@ -1719,6 +1738,14 @@ def _changed_after(points: list, change_id: str) -> AgentServiceError:
     return AgentServiceError(f"{name} changed this dataflow after; nothing was undone.", 409)
 
 
+def _unknown_endpoints(plan: dict, existing_nodes: dict) -> list[tuple[int, str, str]]:
+    """Each end of the plan's edges that is neither a ref of the plan nor a
+    node of the dataflow, as ``(index, "from" or "to", the end)``."""
+    refs = {n["ref"] for n in plan["nodes"]}
+    return [(i, end, edge[end]) for i, edge in enumerate(plan["edges"]) for end in ("from", "to")
+            if edge[end] not in refs and edge[end] not in existing_nodes]
+
+
 def _plan_revision_errors(plan: dict, existing_nodes: dict, existing_edges: list) -> list[str]:
     """Revision validation against the saved spec (dev/59): removal targets and existing-id edge
     endpoints must be real; the grammar could only check shape. Errors feed the same correction
@@ -1737,22 +1764,29 @@ def _plan_revision_errors(plan: dict, existing_nodes: dict, existing_edges: list
             revision_errors.append(
                 agent_text.message("plan.remove-edge-unknown", edge_id=repr(edge_id))
             )
-    plan_refs = {n["ref"] for n in plan["nodes"]}
-    for i, edge in enumerate(plan["edges"]):
-        for label in ("from", "to"):
-            endpoint = edge[label]
-            if endpoint not in plan_refs and endpoint not in existing_nodes:
-                revision_errors.append(
-                    agent_text.message("plan.edge-endpoint-unknown", i=i, label=label, endpoint=repr(endpoint))
-                )
+    for i, end, endpoint in _unknown_endpoints(plan, existing_nodes):
+        revision_errors.append(
+            agent_text.message("plan.edge-endpoint-unknown", i=i, label=end, endpoint=repr(endpoint))
+        )
     return revision_errors
+
+
+def _empty_edge_error(problem: dict, edge: dict, label) -> str:
+    """Why the plan's data edge *edge* would carry nothing
+    (``plan_topology.data_edge_problems``), its ends named by *label*."""
+    i, source, target = problem["index"], repr(label(edge["from"])), repr(label(edge["to"]))
+    if problem["why"] == plan_topology.HANDS_NOTHING_ON:
+        return agent_text.message("plan.edge-hands-nothing-on", i=i, source=source, target=target)
+    return agent_text.message("plan.edge-not-read", i=i, source=source, target=target,
+                              hands=", ".join(problem["hands"]), reads=", ".join(problem["reads"]))
 
 
 def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: list, available: dict,
                            remove_node_set: set, remove_edges: list, *, names: dict | None = None) -> str | None:
     """dev/112 (DEC-070): the topology refusal, or None: an interaction edge must reach a node that
-    shows the selection it carries, and no plan DATA edge may close a cycle in the NET graph;
-    validated BEFORE anything materializes."""
+    shows the selection it carries, a plan DATA edge must carry something its target reads, as the
+    canvas asks of one a person draws, and none may close a cycle in the NET graph; validated
+    BEFORE anything materializes."""
     # dev/112 (DEC-070): topology validated BEFORE anything materializes, like
     # fan-in. (1) An interaction edge must reach a node that shows the
     # selection it carries (plan_topology.interaction_edge_errors): an
@@ -1761,7 +1795,8 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
     # agent asked to "make it an interaction edge" had its kind dropped by
     # the grammar and re-applied the same data edge — the same cycle — on
     # every round; the only enforcement was the execution runner's refusal,
-    # which the agent never saw.
+    # which the agent never saw. (3) A plan DATA edge carries something its
+    # target reads, by the canvas's own rule (plan_topology.data_edge_problems).
     plan_types = {n["ref"]: n["nodeType"] for n in plan["nodes"]}
 
     def _type_of_endpoint(endpoint: str):
@@ -1784,10 +1819,12 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
     )
     if view_errors:
         return "\n- ".join([agent_text.message("plan.interaction-views-invalid")] + view_errors)
+
+    def _label(node_id: str) -> str:
+        return _plan_endpoint_label(node_id, plan, existing_nodes, names=names)
+
     closing = plan_topology.closing_plan_edges(net_pairs, plan)
     if closing:
-        def _label(node_id: str) -> str:
-            return _plan_endpoint_label(node_id, plan, existing_nodes, names=names)
         cycle_errors = [
             agent_text.message(
                 "plan.edge-closes-cycle", source=repr(_label(u)), target=repr(_label(v)),
@@ -1802,6 +1839,10 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
                     agent_text.message("plan.cycle-remedy")
                 ]
         )
+    empty = plan_topology.data_edge_problems(plan, _type_of_endpoint, available)
+    if empty:
+        return "\n- ".join([agent_text.message("plan.data-edges-invalid")]
+                           + [_empty_edge_error(problem, plan["edges"][problem["index"]], _label) for problem in empty])
     return None
 
 

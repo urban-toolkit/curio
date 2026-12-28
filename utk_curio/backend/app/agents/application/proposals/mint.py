@@ -29,6 +29,7 @@ from utk_curio.backend.app.agents.application.proposals import changes as agents
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
 from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
+from utk_curio.backend.app.agents.application.proposals import node_inputs as agents_node_inputs
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
@@ -39,7 +40,6 @@ from utk_curio.backend.app.execution.code_references import REFERENCE_RE, normal
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.execution import workflow_spec
 from utk_curio.backend.app.execution.workflow_spec import CONTENT_KIND_NONE
-from utk_curio.backend.app.projects import storage as projects_storage
 from utk_curio.backend.app.agents.domain import agent_text
 
 
@@ -977,16 +977,31 @@ def _template_circles(code: str, entry: dict) -> list[dict]:
     return [{"slot": slot} for slot in sorted(slot for slot in named if isinstance(slot, int))]
 
 
-def _create_references_refusal(code: str, engine: str | None, entry: dict, widgets: list) -> str | None:
+def _node_create_chips(spec: dict, entry: dict, code: str, widgets: list, inputs: list) -> tuple[dict | None, dict | None]:
+    """What the gate resolves a new node's chips with, and the dataflow it
+    reads the node's document in: with *inputs*, the node as it is once it
+    lands, those nodes feeding it (``grounding._with_proposed_node``), whose
+    chips are a wired node's; else the widgets it starts with alone, and
+    None, for the gate to read the saved dataflow."""
+    if not inputs:
+        return agents_grounding._chip_context(spec, widgets=widgets), None
+    fed = agents_grounding._with_proposed_node(spec, entry["id"], code, widgets, inputs)
+    return agents_grounding._chip_context(fed, agents_grounding._PROPOSED_NODE_ID), fed
+
+
+def _create_references_refusal(
+    code: str, engine: str | None, entry: dict, widgets: list, circles: list | None = None,
+) -> str | None:
     """Why a new node of *entry*'s template is refused for a reference in
     *code* its run would refuse once the node is wired, or None: its chips
-    are the widgets it starts with (*widgets*) and the circles its template
-    has. A node whose template holds no widgets has no Widgets tab, and is
-    told so rather than to declare one."""
+    are the widgets it starts with (*widgets*) and its input circles, those
+    the request's inputs feed (*circles*), else every one its template has,
+    for the user to connect. A node whose template holds no widgets has no
+    Widgets tab, and is told so rather than to declare one."""
     widgets_tab = bool(entry.get("hasWidgets"))
     unresolved = agents_grounding._reference_problems(
-        code, "", engine, {"widgets": widgets, "inputs": _template_circles(code, entry), "selections": [],
-                           "widgetsTab": widgets_tab},
+        code, "", engine, {"widgets": widgets, "inputs": _template_circles(code, entry) if circles is None else circles,
+                           "selections": [], "widgetsTab": widgets_tab},
     )
     if not unresolved:
         return None
@@ -994,6 +1009,27 @@ def _create_references_refusal(code: str, engine: str | None, entry: dict, widge
         return agent_text.message("mint.create-references", problems="\n".join(unresolved))
     return agent_text.message("mint.create-references-no-widgets", problems="\n".join(unresolved),
                               label=entry.get("label") or entry["id"])
+
+
+def _node_create_appearance(loop_ctx: dict, entry: dict, raw: object) -> tuple[dict | None, str | None]:
+    """A created node's appearance (dev/89), normalized by the ONE shared
+    utility, or why it is refused: an invalid or inaccessible color refuses
+    at mint, loudly."""
+    from utk_curio.backend.app.packages.application.note_palette import NOTE_PALETTE
+    from utk_curio.backend.app.packages.domain import node_appearance
+
+    if raw is None and agents_delegates._notes_agent_run(loop_ctx) and entry.get("presentation"):
+        # dev/105 A2: the A13 default on the Researcher's OWN attachment path
+        # (dev/95 already filled it on the delegate path). First note of the
+        # run yellow (the question), the rest green (answers). Only a
+        # note-composing run on a PRESENTATION template; a supplied color
+        # always wins; every other agent/template is byte-unchanged.
+        k = loop_ctx.get("_note_creates", 0)
+        raw = {"backgroundColor": agents_delegates._NOTES_DEFAULT_COLORS[min(k, 1)]}
+    try:
+        return node_appearance.normalize_appearance(raw, NOTE_PALETTE), None
+    except node_appearance.AppearanceError as exc:
+        return None, agent_text.message("mint.appearance-invalid", exc=exc)
 
 
 def _mint_node_create(
@@ -1031,10 +1067,14 @@ def _mint_node_create(
     settings, setting_errors = _node_create_settings(user_key, project_id, entry, params)
     if setting_errors:
         return agents_tool_rounds._refuse_params("; ".join(setting_errors))
-    # The dataflow the gate resolves the node's chips in.
-    saved = projects_storage.read_spec(user_key, project_id)
-    if saved is None:
+    # The dataflow the nodes that feed the new one are in, and the gate
+    # resolves its chips in.
+    now = dataflow_docs.live(user_key, project_id)
+    if now is None:
         return "refused", agent_text.message("mint.no-saved-spec"), None
+    inputs, refusal = agents_node_inputs.read(user_key, project_id, now, entry, params.get("inputs"))
+    if refusal:
+        return agents_tool_rounds._refuse_params(refusal)
     # The template's widgets, each the request names set as it says, at mint,
     # so the change card shows what lands: a starter's, which it places, or
     # the ones any other template declares, which a node of it starts with on
@@ -1053,16 +1093,17 @@ def _mint_node_create(
     if loop_ctx.get("_candidates_pending_review"):
         return agents_tool_rounds._refuse_params(agent_text.message("grounding.candidates-pending"))
     engine = source_grounding.code_engine(entry)
-    unresolved = None if starter is not None else _create_references_refusal(proposed, engine, entry, widgets)
+    chips, fed = _node_create_chips(now, entry, proposed, widgets, inputs)
+    unresolved = None if starter is not None else _create_references_refusal(
+        proposed, engine, entry, widgets, (chips or {}).get("inputs") if inputs else None,
+    )
     if unresolved:
         return agents_tool_rounds._refuse_params(unresolved)
     # A starter is the template's own content, which a plan does not gate
     # either; any other content passes the gate.
     verdict, refusal = (None, None) if starter is not None else agents_grounding._gate_generated_content(
         user_key, project_id, loop_ctx,
-        code=proposed, engine=engine, node_type=entry["id"], params=params,
-        chips=agents_grounding._chip_context(saved, widgets=widgets),
-        widgets=widgets,
+        code=proposed, engine=engine, node_type=entry["id"], params=params, chips=chips, widgets=widgets, proposed=fed,
     )
     if refusal:
         return agents_tool_rounds._refuse_params(refusal)
@@ -1084,24 +1125,9 @@ def _mint_node_create(
         labels.fit(title.strip(), agents_delegates.NODE_TITLE_MAX_CHARS)
         if isinstance(title, str) and title.strip() else None
     )
-    # dev/89 (additive): optional appearance, normalized by the ONE shared
-    # utility — an invalid or inaccessible color refuses at mint, loudly.
-    from utk_curio.backend.app.packages.application.note_palette import NOTE_PALETTE
-    from utk_curio.backend.app.packages.domain import node_appearance
-
-    raw_appearance = params.get("appearance")
-    if raw_appearance is None and agents_delegates._notes_agent_run(loop_ctx) and entry.get("presentation"):
-        # dev/105 A2: the A13 default on the Researcher's OWN attachment path
-        # — dev/95 already filled it on the delegate path. First note of the
-        # run yellow (the question), the rest green (answers). Only a
-        # note-composing run on a PRESENTATION template; a supplied color
-        # always wins; every other agent/template is byte-unchanged.
-        k = loop_ctx.get("_note_creates", 0)
-        raw_appearance = {"backgroundColor": agents_delegates._NOTES_DEFAULT_COLORS[min(k, 1)]}
-    try:
-        appearance = node_appearance.normalize_appearance(raw_appearance, NOTE_PALETTE)
-    except node_appearance.AppearanceError as exc:
-        return agents_tool_rounds._refuse_params(agent_text.message("mint.appearance-invalid", exc=exc))
+    appearance, refusal = _node_create_appearance(loop_ctx, entry, params.get("appearance"))
+    if refusal:
+        return agents_tool_rounds._refuse_params(refusal)
     spec = dataflow_docs.live(user_key, project_id)
     if spec is None:
         return "refused", agent_text.message("mint.no-saved-spec"), None
@@ -1133,6 +1159,10 @@ def _mint_node_create(
         landing["appearance"] = appearance
     if widgets:
         landing["widgets"] = widgets
+    if inputs:
+        landing["inputs"] = inputs
+    # The inputs it reads that nothing feeds, which the result names.
+    landing["unfed"] = agents_node_inputs.circles_unfed(proposed, entry, inputs)
     landing.update(settings)
     outcome = agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
     if outcome[0] == agents_changes.LANDED:
