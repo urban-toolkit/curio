@@ -38,7 +38,7 @@ TEMPLATES = [
     {"id": "python-computation", "label": "Python Computation", "category": "computation",
      "engine": "python", "editor": "code", "description": "Run python analysis code.",
      "inputPorts": [{"types": ["DATAFRAME", "GEODATAFRAME"], "cardinality": "[1,n]"}],
-     "outputPorts": [{"types": ["JSON"], "cardinality": "1"}]},
+     "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}]},
 ]
 
 MERGED = {"betweenCharts": "MERGE_AND"}

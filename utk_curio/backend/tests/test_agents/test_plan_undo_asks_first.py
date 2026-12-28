@@ -245,8 +245,8 @@ def _starters_are_code(user) -> None:
         "id": "python-computation", "label": "Python Computation",
         "category": "computation", "engine": "python", "editor": "code",
         "description": "Run python analysis code.",
-        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-        "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+        "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
         "source": "sources/python-computation.py",
         "starterIsContent": True,
     }])

@@ -752,7 +752,7 @@ class TestNodeBuilderComposite:
         assert "never repeating the connected node's goal or node type" in low
         assert "include a visualization whenever one fits" in low
         assert "one node.create tool request" in low
-        assert "params.inputs connects it to the node before it" in low
+        assert "params.inputs naming the node before it" in low
         assert "you connect nothing out of it, so say how the user does" in low
         assert "in place of the connection there" in low
         # The first paragraph and the procedure say the same of any node.
