@@ -16,6 +16,51 @@
       ],
       "type": "string"
     },
+    "AxisGroup": {
+      "description": "A group of columns of parallel coordinates, each an axis of its own: every column of the table whose name starts with `startsWith`, in the table's order, titled by what follows. Read by the Autark adapter only.",
+      "properties": {
+        "domain": {
+          "description": "Ends of every axis of the group, `[low, high]` with low less than high, so that one height on each means one value. Without it, each axis runs from its own column's lowest value to its highest. An axis `scales.dimensions` names keeps the domain given there.",
+          "items": [
+            {
+              "title": "low",
+              "type": "number"
+            },
+            {
+              "title": "high",
+              "type": "number"
+            }
+          ],
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "except": {
+          "description": "Columns the group leaves out, each by what follows `startsWith` in its name: `['water']` leaves out `share_water`. A name the table lacks is no error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "startsWith": {
+          "description": "Text the names of the group's columns start with, such as `share_`. A name is a dot path, so `measure.` takes every column under `measure`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "startsWith",
+          "domain",
+          "except"
+        ]
+      },
+      "required": [
+        "startsWith"
+      ],
+      "type": "object"
+    },
     "BBox": {
       "anyOf": [
         {
@@ -48,7 +93,7 @@
           "type": "array"
         },
         "axis": {
-          "description": "Columns to plot, in axis order. At least one is required.",
+          "description": "Columns to plot, in axis order. At least one is required. On parallel coordinates and tables, an entry can also be a group of columns, such as `{ startsWith: 'share_' }`.",
           "items": {
             "type": "string"
           },
@@ -56,7 +101,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -549,7 +594,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -899,7 +944,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -1442,8 +1487,17 @@
     "CameraSpec": {
       "description": "Where a map looks from. Each field is optional; an omitted field keeps the view that fits the map's layers. Read by the Autark adapter; the deck.gl adapter ignores it.",
       "if": {
-        "required": [
-          "route"
+        "anyOf": [
+          {
+            "required": [
+              "route"
+            ]
+          },
+          {
+            "required": [
+              "standAt"
+            ]
+          }
         ]
       },
       "properties": {
@@ -1496,6 +1550,10 @@
           "$ref": "#/definitions/CameraRoute",
           "description": "A street drive, turn and rise to an overview. Replaces all other camera fields."
         },
+        "standAt": {
+          "$ref": "#/definitions/CameraStand",
+          "description": "Stand at a row of a table and look its way. Replaces all other camera fields. Flat maps only."
+        },
         "zoom": {
           "description": "Web Mercator zoom as in AutkMap.setView, using 256 CSS pixel tiles. Each level doubles the scale. Omit to keep the fitted distance.",
           "maximum": 30,
@@ -1505,6 +1563,75 @@
       },
       "then": {
         "maxProperties": 1
+      },
+      "type": "object"
+    },
+    "CameraStand": {
+      "description": "A place to see the map from: a row of a table, whose point is the eye, at its own height, looking the way its columns say. The mouse moves on from there. The run reads the row as a GeoJSON source gave it, though autk-db cut it from its own copy, and puts its point in the CRS of the map's workspace.\n\nThe map shows a place in true proportions only in a CRS whose unit on the ground is a meter there, as heights are, such as its UTM zone, which `workspaces` sets. World Mercator, autk-db's default, draws a street in New York 1.32 times too wide.",
+      "if": {
+        "required": [
+          "picked"
+        ]
+      },
+      "properties": {
+        "dataRef": {
+          "description": "Name of the table of places, points whose third coordinate is the height of the eye above z = 0, in the workspace the map reads its layers from.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/definitions/StandingDirection",
+          "description": "The way the row looks, by its columns."
+        },
+        "fov": {
+          "description": "Field of view: the angle the map's height spans, in degrees. Defaults to 45, autk-map's own. With the `fov` of a render pass's `camera`, the square in the middle of the map is the frame the pass renders from the same place.",
+          "exclusiveMaximum": 180,
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "key": {
+          "description": "Column that names the rows, in which `picked` finds one. A name is a dot path.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "picked": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "items": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "type": "array"
+            }
+          ],
+          "description": "The row to stand at, by its value in the column `key`, compared as text: one value, or a list, as a selection gives one, whose first value counts. Without it, or with an empty list, the table's first row. A run refuses a value no row has."
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "dataRef",
+          "key",
+          "picked",
+          "direction",
+          "fov"
+        ]
+      },
+      "required": [
+        "dataRef",
+        "direction"
+      ],
+      "then": {
+        "required": [
+          "key"
+        ]
       },
       "type": "object"
     },
@@ -1627,13 +1754,16 @@
           "$ref": "#/definitions/RenderComputeSpec"
         },
         {
+          "$ref": "#/definitions/ImpactComputeSpec"
+        },
+        {
           "$ref": "#/definitions/WindowsComputeSpec"
         },
         {
           "$ref": "#/definitions/ClustersComputeSpec"
         }
       ],
-      "description": "One entry of `compute`: a  {@link  GpgpuComputeSpec }  without a `type` or with `type: 'gpgpu'`, a  {@link  RenderComputeSpec }  with `type: 'render'`, a  {@link  WindowsComputeSpec }  with `type: 'windows'`, or a  {@link  ClustersComputeSpec }  with `type: 'clusters'`."
+      "description": "One entry of `compute`: a  {@link  GpgpuComputeSpec }  without a `type` or with `type: 'gpgpu'`, a  {@link  RenderComputeSpec }  with `type: 'render'`, an  {@link  ImpactComputeSpec }  with `type: 'impact'`, a  {@link  WindowsComputeSpec }  with `type: 'windows'`, or a  {@link  ClustersComputeSpec }  with `type: 'clusters'`."
     },
     "ContinuousColorMapInterpolator": {
       "description": "A sequential or diverging color scheme: an `interpolate*` name, a color for each number of a scale.",
@@ -1995,7 +2125,7 @@
           "description": "`[value, '@transform']`, for a column of numbers, or `[group, value, '@transform']`, for one curve per group."
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -3065,7 +3195,7 @@
           "type": "array"
         },
         "axis": {
-          "description": "Columns to plot, in axis order. At least one is required.",
+          "description": "Columns to plot, in axis order. At least one is required. On parallel coordinates and tables, an entry can also be a group of columns, such as `{ startsWith: 'share_' }`.",
           "items": {
             "type": "string"
           },
@@ -3073,7 +3203,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -3426,7 +3556,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -3756,6 +3886,350 @@
       ],
       "type": "object"
     },
+    "ImpactComputeSpec": {
+      "description": "What changes in view from one city to another, such as when a tower is built: the pass renders both from the same looks, as a render pass does, and compares what they show. Its result is stored as the table `outputTableName`, whose rows hold four columns for each measure under `compute`: `before_<measure>` and `after_<measure>`, from 0 to 1, `change_<measure>`, in percentage points, and `result_<measure>`, which is `loss`, `gain` or `same`.\n\nCounting `classes`, the result has the viewpoints' rows, and a measure for each class of either city. Counting `objects`, it has a row for each building, those of the first city and then those of the second alone, and two measures: `looks`, the share of all looks that show it, and `pixels`, its share of all their pixels. `stands` then says whether it stands in `both`, `before` or `after`, and `layer` names its layer. A row has the shape and the columns of the second city, or of the first for a building that is gone, with each piece's own height in `parts`. Read by the Autark adapter only.",
+      "if": {
+        "type": "object"
+      },
+      "properties": {
+        "aggregation": {
+          "$ref": "#/definitions/RenderAggregationSpec",
+          "description": "What is measured: `classes`, the share of each viewpoint's pixels each class covers, or `objects`, each building over the looks of all viewpoints, which count alike. With the autk-compute of Autark 5.0.0, which counts no building's pixels, a run refuses `objects`."
+        },
+        "camera": {
+          "$ref": "#/definitions/RenderCameraSpec",
+          "description": "The lens of the frames."
+        },
+        "layerType": {
+          "$ref": "#/definitions/LayerType",
+          "description": "How the map draws the new table. Defaults, for `classes`, to the type of the viewpoints table, or to `points` with the `building-windows` strategy; for `objects`, to the type of the first layer with an `objectIdProperty`."
+        },
+        "layers": {
+          "contains": {
+            "required": [
+              "afterRef"
+            ]
+          },
+          "description": "The layers of the two cities. One at least has an `afterRef`, or the cities are the same.",
+          "items": {
+            "$ref": "#/definitions/ImpactLayerSpec"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "limit": {
+          "$ref": "#/definitions/ImpactLimitSpec",
+          "description": "How far a measure has to change to be a loss or a gain."
+        },
+        "outputTableName": {
+          "description": "Name of the table that receives the result. Later passes, maps and plots read it by this name.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "tileSize": {
+          "description": "Frame size in pixels. Defaults to 64.",
+          "minimum": 8,
+          "multipleOf": 8,
+          "type": "number"
+        },
+        "type": {
+          "const": "impact",
+          "description": "Selects an impact pass.",
+          "type": "string"
+        },
+        "viewpoints": {
+          "$ref": "#/definitions/RenderViewpointsSpec",
+          "description": "Where both cities are seen from. A building that changes is best left out of a table of windows that look out."
+        },
+        "workspace": {
+          "$ref": "#/definitions/WorkspaceName",
+          "description": "Workspace of the tables the pass reads and writes."
+        },
+        "writeBack": {
+          "description": "Also keep the result in autk-db as the table `outputTableName`, in the pass's workspace, so the sources that run after compute (`after: 'compute'`) read it there, as a render pass's.",
+          "type": "boolean"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "type",
+          "workspace",
+          "outputTableName",
+          "layerType",
+          "writeBack",
+          "layers",
+          "viewpoints",
+          "aggregation",
+          "limit",
+          "camera",
+          "tileSize"
+        ]
+      },
+      "required": [
+        "type",
+        "outputTableName",
+        "layers",
+        "viewpoints",
+        "aggregation"
+      ],
+      "then": {
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "aggregation": {
+                  "not": {
+                    "properties": {
+                      "by": {
+                        "const": "class"
+                      }
+                    },
+                    "required": [
+                      "by"
+                    ]
+                  }
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "properties": {
+                  "layers": {
+                    "contains": {
+                      "required": [
+                        "classProperty"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "else": {
+              "not": {
+                "properties": {
+                  "limit": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "looks"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "pixels"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "limit"
+                ]
+              }
+            },
+            "if": {
+              "properties": {
+                "aggregation": {
+                  "properties": {
+                    "type": {
+                      "const": "objects"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "not": {
+                      "properties": {
+                        "layers": {
+                          "contains": {
+                            "required": [
+                              "objectIdProperty"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "properties": {
+                      "limit": {
+                        "required": [
+                          "classes"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "limit"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "viewpoints": {
+                  "properties": {
+                    "strategy": {
+                      "properties": {
+                        "type": {
+                          "const": "building-windows"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "sampling",
+                    "strategy"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "aggregation": {
+                  "not": {
+                    "properties": {
+                      "includeBackground": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "includeBackground"
+                    ]
+                  },
+                  "required": [
+                    "backgroundLayerType"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "type": "object"
+    },
+    "ImpactLayerSpec": {
+      "description": "A layer of the two cities an impact pass compares. Without `afterRef` it stands in both, as a hill does.",
+      "if": {
+        "properties": {
+          "dataRef": {
+            "type": "null"
+          }
+        }
+      },
+      "properties": {
+        "afterRef": {
+          "description": "Name of the table that takes its place in the second city, or `null` when nothing does. Without it, the layer is the same in both.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "classProperty": {
+          "description": "Column that holds the class each row counts under, when `aggregation.by` is `class`, as in a render pass.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "dataRef": {
+          "description": "Name of the layer's table in the first city, or `null` when the layer stands in the second alone.",
+          "minLength": 1,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Name given to the layer in the pass. Letters, digits and underscores, not starting with a digit.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "type": "string"
+        },
+        "objectIdProperty": {
+          "description": "Property that holds the id of each row's building, by which it is found in the other city, whatever the order of their tables. Rows that share an id are the pieces of one building. Ids are compared as text. A count of `objects` gives a row for each building of the layers that have it, and needs one. A run refuses a row without an id.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "description": "How the layer is drawn into the frames. An impact pass draws no points.",
+          "enum": [
+            "surface",
+            "parks",
+            "water",
+            "roads",
+            "buildings",
+            "polygons",
+            "polylines"
+          ],
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "id",
+          "dataRef",
+          "afterRef",
+          "type",
+          "objectIdProperty",
+          "classProperty"
+        ]
+      },
+      "required": [
+        "id",
+        "dataRef",
+        "type"
+      ],
+      "then": {
+        "not": {
+          "properties": {
+            "afterRef": {
+              "type": "null"
+            }
+          }
+        },
+        "required": [
+          "afterRef"
+        ]
+      },
+      "type": "object"
+    },
+    "ImpactLimitSpec": {
+      "description": "How far a measure of an impact pass has to change to be a `loss` or a `gain`, in percentage points; a change no larger is `same`. A count of classes takes `classes`, and one of objects `looks` and `pixels`.",
+      "properties": {
+        "classes": {
+          "description": "For the share of a viewpoint's pixels each class covers. Defaults to 1.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "looks": {
+          "description": "For the share of all looks that show a building. Defaults to 1.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "pixels": {
+          "description": "For a building's share of the pixels of all looks. Defaults to 0.001, so that the few pixels at an edge, which the graphics card decides, change nothing.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "classes",
+          "looks",
+          "pixels"
+        ]
+      },
+      "type": "object"
+    },
     "InlineFeature": {
       "description": "A GeoJSON feature as the loader accepts it: `geometry` may be null and `properties` may be omitted.",
       "properties": {
@@ -4010,7 +4484,7 @@
           "type": "array"
         },
         "axis": {
-          "description": "Columns to plot, in axis order. At least one is required.",
+          "description": "Columns to plot, in axis order. At least one is required. On parallel coordinates and tables, an entry can also be a group of columns, such as `{ startsWith: 'share_' }`.",
           "items": {
             "type": "string"
           },
@@ -4018,7 +4492,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -4511,8 +4985,16 @@
           "type": "boolean"
         },
         "layerType": {
-          "$ref": "#/definitions/LayerType",
-          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it."
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LayerType"
+            },
+            {
+              "const": "windows",
+              "type": "string"
+            }
+          ],
+          "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, or as `windows` when a windows pass placed them, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it.\n\n`windows` draws each window of a windows pass's table upright on its wall, at its size, with a roof over the walls its windows fill from corner to corner. Each row needs its point and the `center`, `normal`, `width` and `height` the pass gave it, and may have any other column to color it by. A window without a value, and every roof, is drawn in the map's `invalidValueColor`. A pick takes one window, and a pick of a roof takes none."
         },
         "legend": {
           "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its legend. The layers pick as their `isPick` says. Read by the Autark adapter; the deck.gl adapter ignores it.",
@@ -4565,6 +5047,11 @@
             "meters",
             "planar"
           ],
+          "type": "string"
+        },
+        "replaces": {
+          "description": "On a layer of `windows`, a column that its table and the map's buildings layers share, such as `building_id`, which a windows pass carries with `columns`: those layers hide every building with the value of one of the windows, which stand in its place. The values are compared as text. A run refuses it on any other layer, and when no buildings layer of the map has the column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "minLength": 1,
           "type": "string"
         },
         "rgbBands": {
@@ -4721,6 +5208,27 @@
               },
               "required": [
                 "colorMapDomain"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "replaces"
+              ]
+            },
+            "then": {
+              "not": {
+                "properties": {
+                  "layerType": {
+                    "not": {
+                      "const": "windows"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "layerType"
               ]
             }
           }
@@ -5391,7 +5899,7 @@
       "type": "object"
     },
     "ParallelCoordinatesPlotSpec": {
-      "description": "Parallel coordinates over the plotted columns.",
+      "description": "Parallel coordinates over the plotted columns, each entry of `axis` a column or a group of columns.",
       "properties": {
         "annotations": {
           "description": "Reference marks drawn over the finished chart. Bar, scatter, bubble and line charts only. Read by the Autark adapter only.",
@@ -5401,15 +5909,22 @@
           "type": "array"
         },
         "axis": {
-          "description": "Columns to plot, in axis order. At least one is required.",
+          "description": "Columns to plot, in axis order. At least one is required. On parallel coordinates and tables, an entry can also be a group of columns, such as `{ startsWith: 'share_' }`.",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/AxisGroup"
+              }
+            ]
           },
           "minItems": 1,
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -6531,69 +7046,105 @@
       },
       "type": "object"
     },
-    "RenderComputeSpec": {
-      "description": "A render-based compute pass: from each viewpoint of a table it renders the layers in several directions on the GPU and counts what each frame shows (a visibility or sky-view metric). The result, the viewpoints table's features (one point per window with the `building-windows` strategy) with the metrics in `feature.properties.compute.render`, is stored as the table `outputTableName`. Read by the Autark adapter only.",
-      "properties": {
-        "aggregation": {
-          "anyOf": [
-            {
-              "properties": {
-                "backgroundLayerType": {
-                  "description": "Name of that class. Defaults to `background`, and it must not be the type of a rendered layer.",
-                  "type": "string"
-                },
-                "includeBackground": {
-                  "description": "Also count the pixels where no layer is drawn, such as the sky, as one more class.",
-                  "type": "boolean"
-                },
-                "type": {
-                  "const": "classes",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "type": "object"
-            },
-            {
-              "properties": {
-                "type": {
-                  "const": "objects",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "type"
-              ],
-              "type": "object"
-            }
-          ],
-          "description": "What each feature of the result receives: `classes`, the share of its frames' pixels each layer type covers, from 0 to 1; `objects`, for each object seen, the share of its frames that show it."
-        },
-        "camera": {
-          "description": "The lens of the frames each viewpoint renders. Unlike a map's `camera`, which sets where a map view looks from, it sets no position or direction: `viewpoints` does.",
+    "RenderAggregationSpec": {
+      "anyOf": [
+        {
           "properties": {
-            "clip": {
-              "description": "How near and how far from the viewpoint the frames show the layers, in workspace units.",
-              "properties": {
-                "far": {
-                  "description": "Farthest distance drawn. Defaults to 5000.",
-                  "type": "number"
-                },
-                "near": {
-                  "description": "Nearest distance drawn. Defaults to 1.",
-                  "type": "number"
-                }
-              },
-              "type": "object"
+            "backgroundLayerType": {
+              "description": "Name of that class. Defaults to `background`, and it must not be the type of a rendered layer, or a class.",
+              "type": "string"
             },
-            "fov": {
-              "description": "Field of view of each square frame, in degrees. Defaults to 90.",
+            "by": {
+              "description": "What a pixel counts under: `type`, the type of the layer it shows, the default, or `class`, the class of its row, by the layer's `classProperty`, or the layer's `id` without one. Layers that share a class add up. A run refuses a row without a class, and more than 254 classes. With the autk-compute of Autark 5.0.0, which counts by type alone, it refuses `class`.",
+              "enum": [
+                "type",
+                "class"
+              ],
+              "type": "string"
+            },
+            "includeBackground": {
+              "description": "Also count the pixels where no layer is drawn, such as the sky, as one more class.",
+              "type": "boolean"
+            },
+            "type": {
+              "const": "classes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "by": {
+              "description": "Not here: a pass counts each object by its id.",
+              "not": {}
+            },
+            "type": {
+              "const": "objects",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What each feature of a pass's result receives: `classes`, the share of its frames' pixels each class covers, from 0 to 1; `objects`, for each object seen, the share of its frames that show it."
+    },
+    "RenderCameraSpec": {
+      "description": "The lens of the frames each viewpoint renders. Unlike a map's `camera`, which sets where a map view looks from, it sets no position or direction: `viewpoints` does.",
+      "properties": {
+        "clip": {
+          "description": "How near and how far from the viewpoint the frames show the layers, in workspace units.",
+          "properties": {
+            "far": {
+              "description": "Farthest distance drawn. Defaults to 5000.",
+              "type": "number"
+            },
+            "near": {
+              "description": "Nearest distance drawn. Defaults to 1.",
               "type": "number"
             }
           },
           "type": "object"
+        },
+        "fov": {
+          "description": "Field of view of each square frame, in degrees. Defaults to 90.",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "RenderComputeSpec": {
+      "description": "A render-based compute pass: from each viewpoint of a table it renders the layers in several directions on the GPU and counts what each frame shows (a visibility or sky-view metric). The result, the viewpoints table's features (one point per window with the `building-windows` strategy) with the metrics in `feature.properties.compute.render`, is stored as the table `outputTableName`. Read by the Autark adapter only.",
+      "if": {
+        "properties": {
+          "aggregation": {
+            "not": {
+              "properties": {
+                "by": {
+                  "const": "class"
+                }
+              },
+              "required": [
+                "by"
+              ]
+            }
+          }
+        }
+      },
+      "properties": {
+        "aggregation": {
+          "$ref": "#/definitions/RenderAggregationSpec",
+          "description": "What each feature of the result receives: the share of its frames each class covers, or the objects they show."
+        },
+        "camera": {
+          "$ref": "#/definitions/RenderCameraSpec",
+          "description": "The lens of the frames each viewpoint renders."
         },
         "layerType": {
           "$ref": "#/definitions/LayerType",
@@ -6623,69 +7174,8 @@
           "type": "string"
         },
         "viewpoints": {
-          "description": "Where the frames are rendered from: the features of a table, and the directions each one looks in.",
-          "properties": {
-            "dataRef": {
-              "description": "Name of the table whose features are the viewpoints.",
-              "type": "string"
-            },
-            "sampling": {
-              "description": "The directions each viewpoint looks in, around the horizon. Read with the `centroid` strategy only.",
-              "properties": {
-                "azimuthOffsetDeg": {
-                  "description": "Angle of the first direction, in degrees counterclockwise from east (0 looks east, 90 north); the others follow every 360 / `directions` degrees. Defaults to 0.",
-                  "type": "number"
-                },
-                "directions": {
-                  "description": "Directions sampled around each viewpoint, evenly spaced. Defaults to 1.",
-                  "type": "number"
-                },
-                "pitchDeg": {
-                  "description": "Angle of every direction above the horizontal, in degrees: up when positive, down when negative. Defaults to 0.",
-                  "type": "number"
-                }
-              },
-              "type": "object"
-            },
-            "strategy": {
-              "anyOf": [
-                {
-                  "properties": {
-                    "type": {
-                      "const": "centroid",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "properties": {
-                    "floors": {
-                      "description": "Rows of windows on each facade, spread evenly up the building's height.",
-                      "type": "number"
-                    },
-                    "type": {
-                      "const": "building-windows",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "type",
-                    "floors"
-                  ],
-                  "type": "object"
-                }
-              ],
-              "description": "Where the viewpoints are: each feature's centroid (the default), looking in the directions `sampling` sets, or `building-windows`: windows along each building's facades, each looking out from the facade and 30 degrees to either side. The result then holds one point per window instead of the table's features."
-            }
-          },
-          "required": [
-            "dataRef"
-          ],
-          "type": "object"
+          "$ref": "#/definitions/RenderViewpointsSpec",
+          "description": "Where the frames are rendered from: the features of a table, and the directions each one looks in."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -6703,11 +7193,29 @@
         "viewpoints",
         "aggregation"
       ],
+      "then": {
+        "not": {
+          "properties": {
+            "layers": {
+              "contains": {
+                "required": [
+                  "classProperty"
+                ]
+              }
+            }
+          }
+        }
+      },
       "type": "object"
     },
     "RenderLayerSpec": {
       "description": "A table drawn into the frames a render pass samples.",
       "properties": {
+        "classProperty": {
+          "description": "Column that holds the class each row counts under, such as the use of a building, when `aggregation.by` is `class`. A name is a dot path, and a class is text. Without it, the layer counts as one class, its `id`.",
+          "minLength": 1,
+          "type": "string"
+        },
         "dataRef": {
           "description": "Name of the table to draw.",
           "type": "string"
@@ -6718,7 +7226,7 @@
           "type": "string"
         },
         "objectIdProperty": {
-          "description": "Property that holds the object's id, for `aggregation.type` `objects`.",
+          "description": "Property that holds the object's id, for `aggregation.type` `objects`. Rows that share an id, such as the pieces of a building, count as one object. Ids are compared as text.",
           "type": "string"
         },
         "type": {
@@ -6742,6 +7250,105 @@
       ],
       "type": "object"
     },
+    "RenderViewpointsSpec": {
+      "description": "Where the frames of a pass are rendered from: the features of a table, and the directions each one looks in. With `direction`, each looks its own way, and `sampling` and the `building-windows` strategy have no place beside it.",
+      "if": {
+        "required": [
+          "direction"
+        ]
+      },
+      "properties": {
+        "dataRef": {
+          "description": "Name of the table whose features are the viewpoints.",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/definitions/ViewDirection",
+          "description": "The way each viewpoint looks, by its own columns, in place of `sampling`, such as the `normal` of a windows table. The eye is the feature's point, at its own height, and every row a GeoJSON source gave is read, though autk-db cut some from its own copy. A run refuses a row whose columns hold no direction. With the autk-compute of Autark 5.0.0, which has no such looks, it refuses the key."
+        },
+        "sampling": {
+          "description": "The directions each viewpoint looks in, around the horizon. Read with the `centroid` strategy only.",
+          "properties": {
+            "azimuthOffsetDeg": {
+              "description": "Angle of the first direction, in degrees counterclockwise from east (0 looks east, 90 north); the others follow every 360 / `directions` degrees. Defaults to 0.",
+              "type": "number"
+            },
+            "directions": {
+              "description": "Directions sampled around each viewpoint, evenly spaced. Defaults to 1.",
+              "type": "number"
+            },
+            "pitchDeg": {
+              "description": "Angle of every direction above the horizontal, in degrees: up when positive, down when negative. Defaults to 0.",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "strategy": {
+          "anyOf": [
+            {
+              "properties": {
+                "type": {
+                  "const": "centroid",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "floors": {
+                  "description": "Rows of windows on each facade, spread evenly up the building's height.",
+                  "type": "number"
+                },
+                "type": {
+                  "const": "building-windows",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "floors"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "Where the viewpoints are: each feature's centroid (the default), looking in the directions `sampling` or `direction` sets, or `building-windows`: windows along each building's facades, each looking out from the facade and 30 degrees to either side. The result then holds one point per window instead of the table's features."
+        }
+      },
+      "required": [
+        "dataRef"
+      ],
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "sampling"
+              ]
+            },
+            {
+              "properties": {
+                "strategy": {
+                  "properties": {
+                    "type": {
+                      "const": "building-windows"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "strategy"
+              ]
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ScatterPlotSpec": {
       "description": "A scatterplot of two or more columns.",
       "properties": {
@@ -6761,7 +7368,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -7114,7 +7721,7 @@
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -7531,8 +8138,93 @@
       ],
       "type": "object"
     },
+    "StandingDirection": {
+      "description": "The way a map looks from the row it stands at, by the row's columns: `bearing`, with a `pitch` or level, or `vector`.",
+      "else": {
+        "not": {
+          "required": [
+            "pitch"
+          ]
+        },
+        "required": [
+          "vector"
+        ]
+      },
+      "if": {
+        "required": [
+          "bearing"
+        ]
+      },
+      "properties": {
+        "bearing": {
+          "description": "Column of the compass heading each row looks at, in degrees clockwise from north. Not with `vector`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "pitch": {
+          "description": "Column of the angle each row looks at above the horizon, in degrees, from -90, straight down, to 90, straight up. Without it, every row looks level. It goes with `bearing`. A map camera's own `pitch` is measured from straight down instead.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "turns": {
+          "description": "Not here: a map looks one way.",
+          "not": {}
+        },
+        "vector": {
+          "description": "Column of the direction itself, `[x, y, z]` along east, north and up, of any length, such as the `normal` of a windows table. A list that came as text is read too. Not with `bearing`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "bearing",
+          "pitch",
+          "vector"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "vector"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TableColumnGroup": {
+      "description": "A group of a table's columns: every column whose name starts with `startsWith`, in the table's order, its header what follows. Read by the Autark adapter only.",
+      "properties": {
+        "domain": {
+          "description": "Not on a table, whose columns have no ends.",
+          "not": {}
+        },
+        "except": {
+          "description": "Columns the group leaves out, each by what follows `startsWith` in its name: `['water']` leaves out `share_water`. A name the table lacks is no error.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "startsWith": {
+          "description": "Text the names of the group's columns start with, such as `share_`. A name is a dot path, so `measure.` takes every column under `measure`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "startsWith",
+          "except"
+        ]
+      },
+      "required": [
+        "startsWith"
+      ],
+      "type": "object"
+    },
     "TablePlotSpec": {
-      "description": "A table. A transform, when given, must be `sort`.",
+      "description": "A table, each entry of `axis` a column or a group of columns. A transform, when given, must be `sort`.",
       "properties": {
         "annotations": {
           "description": "Reference marks drawn over the finished chart. Bar, scatter, bubble and line charts only. Read by the Autark adapter only.",
@@ -7542,15 +8234,22 @@
           "type": "array"
         },
         "axis": {
-          "description": "Columns to plot, in axis order. At least one is required.",
+          "description": "Columns to plot, in axis order. At least one is required. On parallel coordinates and tables, an entry can also be a group of columns, such as `{ startsWith: 'share_' }`.",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/TableColumnGroup"
+              }
+            ]
           },
           "minItems": 1,
           "type": "array"
         },
         "axisLabels": {
-          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Titles of the plot's axes, in the order of `axis`, in place of the column names: the x and y axes' titles of a scatter plot, a bar chart, a line chart and a heat matrix, each axis's title of parallel coordinates, and a table's column headers. An axis without a title keeps its column's name, and an axis that holds a transform's output, `@transform`, is titled `value`. The groups of a density chart have no axis: give the titles of its numbers and of their density, or one for each column of `axis`. A run refuses more titles than `axis` has columns, two titles alike, and, on a table, a title that a column without one keeps, since both headers would then sort by one column. It also refuses titles beside a group of columns in `axis`, which titles its own. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "items": {
             "type": "string"
           },
@@ -8116,9 +8815,85 @@
       },
       "type": "object"
     },
-    "WindowsComputeSpec": {
-      "description": "Buildings' windows as a table of their own: one point a window, placed along each building's facades as a render pass's `building-windows` viewpoints are, at the middle of the window. Each point is a feature whose id is the window's, with `properties` that name its building (`sourceFeatureIndex`, the building's row in `dataRef`), its facade, its floor (`floorIndex`, from 0 at the bottom) and its size. Runs on the CPU. Read by the Autark adapter only.",
+    "ViewDirection": {
+      "description": "The way each row of a render pass's viewpoints looks, by the row's columns: `bearing`, with a `pitch` or level, or `vector`. With `turns`, each row looks several times.",
+      "else": {
+        "not": {
+          "required": [
+            "pitch"
+          ]
+        },
+        "required": [
+          "vector"
+        ]
+      },
+      "if": {
+        "required": [
+          "bearing"
+        ]
+      },
       "properties": {
+        "bearing": {
+          "description": "Column of the compass heading each row looks at, in degrees clockwise from north. Not with `vector`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "pitch": {
+          "description": "Column of the angle each row looks at above the horizon, in degrees, from -90, straight down, to 90, straight up. Without it, every row looks level. It goes with `bearing`. A map camera's own `pitch` is measured from straight down instead.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "turns": {
+          "description": "The looks of each row: angles in degrees, clockwise around the vertical from the row's own direction, such as `[-30, 0, 30]`. Its metrics are the mean of its looks. Defaults to `[0]`, one look its own way.",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "vector": {
+          "description": "Column of the direction itself, `[x, y, z]` along east, north and up, of any length, such as the `normal` of a windows table. A list that came as text is read too. Not with `bearing`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "bearing",
+          "pitch",
+          "vector",
+          "turns"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "vector"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "WindowsComputeSpec": {
+      "description": "Buildings' windows as a table of their own: one point a window, placed along each building's facades as a render pass's `building-windows` viewpoints are, at the middle of the window. Each point is a feature whose id is the window's, with `properties` that name its building (`sourceFeatureIndex`, the building's row in `dataRef`), its facade, its floor (`floorIndex`, from 0 at the bottom) and its size. It takes `floors` or `rowHeight`, one of the two. Runs on the CPU. Read by the Autark adapter only.",
+      "else": {
+        "required": [
+          "rowHeight"
+        ]
+      },
+      "if": {
+        "required": [
+          "floors"
+        ]
+      },
+      "properties": {
+        "columns": {
+          "description": "Columns of the buildings that each window carries, such as the column of their ids, by which a map hides the buildings its windows stand for (a layer's `replaces`) and a plot adds the windows up by building. A name is a dot path, and a window of a building without a value there holds `null`. A run refuses a column that no building has, and one that a window has of its own, such as `height`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "dataRef": {
           "description": "Name of the buildings table whose windows the pass places.",
           "type": "string"
@@ -8127,6 +8902,11 @@
           "description": "Rows of windows on each facade, spread evenly up the building's height.",
           "type": "number"
         },
+        "indexColumnName": {
+          "description": "Column to write that gives each window a number of its own, from 0 in the table's order. Without it, the windows have no such column.",
+          "minLength": 1,
+          "type": "string"
+        },
         "layerType": {
           "$ref": "#/definitions/LayerType",
           "description": "How the map draws the new table. Defaults to `points`."
@@ -8134,6 +8914,11 @@
         "outputTableName": {
           "description": "Name of the table that receives the windows. Later passes, maps and plots read it by this name.",
           "type": "string"
+        },
+        "rowHeight": {
+          "description": "Height of a row of windows, in meters, in place of `floors`, so a tall building has more rows than a low one. Each facade is cut into equal rows: the whole number nearest to its height divided by `rowHeight`, at least one. With 3.5, a facade 10 m tall has 3 rows of 3.33 m.",
+          "exclusiveMinimum": 0,
+          "type": "number"
         },
         "type": {
           "const": "windows",
@@ -8152,9 +8937,15 @@
       "required": [
         "type",
         "dataRef",
-        "floors",
         "outputTableName"
       ],
+      "then": {
+        "not": {
+          "required": [
+            "rowHeight"
+          ]
+        }
+      },
       "type": "object"
     },
     "WktGeometryColumns": {
