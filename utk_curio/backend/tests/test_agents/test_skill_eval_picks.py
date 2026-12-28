@@ -6,8 +6,9 @@ turn's first round (``application/skill_picks.py``), and so has each run of
 counts as one it loaded with skill.read: a trigger run triggered, and stops
 there; a run with the skill used it. The half without the skill is offered a
 list that lacks it. A pick that gave no answer, or that a request too long
-for its model left out before any round read it, counts as none. The visual
-set's picks are in ``test_visual_skill_evals.py``.
+for its model left out before any round read it, counts as none. Each record
+says how long its run waited for its pick, whether it answered or not. The
+visual set's picks are in ``test_visual_skill_evals.py``.
 
 Each run is the worker's own (``Worker.run``, its seams installed as a
 worker's are), on the scripted provider, whose picks a test scripts
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import types
 
 import pytest
 
@@ -140,6 +142,40 @@ def test_a_picked_skill_left_out_of_a_request_too_long_counts_only_once_a_round_
     record = worker.run(task)
     assert _counted(record) == ([SKILL], [SKILL] if read else [], read, "listed", read)
     assert testing_provider.pending() == 0
+
+
+@pytest.mark.parametrize("answer, picked", [
+    pytest.param(SKILL, [SKILL], id="a skill"),
+    pytest.param("none", [], id="none"),
+    pytest.param("The message needs scenarios.", None, id="no answer"),
+    pytest.param({"error": "the model is away", "status": 500}, None, id="an error"),
+])
+def test_a_runs_record_says_how_long_it_waited_for_its_pick_whether_it_answered_or_not(
+        worker, scripted, monkeypatch, answer, picked):  # noqa: F811
+    """The worker's clock moves here only as its model answers: 7 seconds for a
+    pick, and 40 for the turn's own call, which are none of the pick's."""
+    from utk_curio.tools import skill_eval_worker
+
+    now = [100.0]
+
+    def takes(seconds: float, ask):
+        def answered(*args, **kwargs):
+            now[0] += seconds
+            return ask(*args, **kwargs)
+
+        return answered
+
+    monkeypatch.setattr(skill_eval_worker, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(testing_provider, "run_scripted_pick", takes(7, testing_provider.run_scripted_pick))
+    monkeypatch.setattr(testing_provider, "run_scripted_turn", takes(40, testing_provider.run_scripted_turn))
+    task = calls._task()
+    testing_provider.push_picks(answer)
+    testing_provider.push_replies("Done.", calls._grade(task))
+    record = worker.run(task)
+    assert "error" not in record, record
+    kept = json.loads((worker.results / task.path / "run.json").read_text(encoding="utf-8"))
+    for held in (record, kept):
+        assert (held["pickedSkills"], held["pickSeconds"], held["seconds"]) == (picked, 7, 47), held
 
 
 def test_a_picks_call_and_its_tokens_are_the_runs(client, user_and_token, tmp_path, monkeypatch, picking):  # noqa: F811

@@ -35,8 +35,9 @@ runs, so no sandbox either.
   before its first round, as Curio asks it (``skill_picks``). A skill it
   picks is the model's own choice, as one it loads with skill.read is, and
   counts as loaded; the record names what it picked (``pickedSkills``: null
-  when it gave no answer or was asked nothing). A capture, which asks no
-  model, asks for none.
+  when it gave no answer or was asked nothing) and says how many seconds the
+  run waited for it (``pickSeconds``: null when it was asked nothing). A
+  capture, which asks no model, asks for none.
 - **Used:** a run used the skill when it reached a model: loaded, handed or
   in the preamble, handed to a delegate, or handed to a chat on the canvas
   with a view tool's result (``skill_runs.handed_on_touch``,
@@ -292,6 +293,10 @@ class _Seams:
         #: What the chat's model picked for its message, or None when it gave
         #: no answer, or was asked nothing.
         self.picked: list[str] | None = None
+        #: When it was asked for that pick, until the pick is over, and the
+        #: seconds it took (:meth:`pick_over`), or None when it was asked nothing.
+        self.pick_asked: float | None = None
+        self.pick_seconds: float | None = None
         #: The skills the chat's own model took: picked for its message, then loaded.
         self.loaded: list[str] = []
         #: The skills a view tool's result handed the run's chat, which its chat never loaded.
@@ -334,6 +339,12 @@ class _Seams:
     def texts(self, *, chat: bool | None = None) -> list[str]:
         """The system turns sent: the chat's, the others', or all of them."""
         return [text for is_chat, text in self.systems if chat is None or is_chat == chat]
+
+    def pick_over(self) -> None:
+        """The pick the chat's model was asked for, when one is out, ended:
+        with its answer, or with none once the turn goes on without it."""
+        if self.pick_asked is not None:
+            self.pick_seconds, self.pick_asked = round(time.monotonic() - self.pick_asked, 3), None
 
     def called(self, tool, status, arguments) -> None:
         """Note one tool call of the run: its tool, its status and the
@@ -428,9 +439,12 @@ class _Seams:
 
         def _to_pick(run):
             # A capture asks no model, so its chat has nothing to pick from.
-            return to_pick(run) if seams.script is None else ()
+            offered = to_pick(run) if seams.script is None else ()
+            seams.pick_asked = time.monotonic() if offered else None
+            return offered
 
         def _hold_picked(run, names):
+            seams.pick_over()
             hold_picked(run, names)
             chat = next(record for record in reversed(seams.runs) if record["kind"] == "chat")
             if names is None:
@@ -463,6 +477,9 @@ class _Seams:
             usage: dict = {}
             # The run's own call, or a delegate's (a delegation runs now).
             own = seams.delegating is None
+            if messages[0].get("role") == "system":
+                # A turn's call, which the pick's is not: a pick that gave no answer is over.
+                seams.pick_over()
             try:
                 if seams.script is not None:
                     turn = seams.script.pop(0) if seams.script else providers.ChatTurn("Done.")
@@ -1163,7 +1180,7 @@ class Worker:
         if failed:
             record["failedAttempts"] = failed
         self.seams.capturing = False
-        record["pickedSkills"] = self.seams.picked
+        record["pickedSkills"], record["pickSeconds"] = self.seams.picked, self.seams.pick_seconds
         record["loadedSkills"] = list(self.seams.loaded)
         record["loaded"] = task.skill in self.seams.loaded
         record["skills"] = self.seams.runs

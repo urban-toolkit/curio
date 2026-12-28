@@ -332,9 +332,9 @@ def test_a_question_finds_its_dataflow_ran_and_open_and_its_checks_read_what_the
         assert "error" not in record and (ran.code, record["attempts"]) == (0, 1), record
         # It misread the trial's picture once, was shown it again, and never after that.
         assert (record["takesPictures"], model.trials, record["used"]) == (True, 2, True), record
-        # Each question asked for its pick, the second in both of its tries.
+        # Each question asked for its pick, the second in both of its tries, and the record says how long it took.
         assert model.picks == [ASKED, CLOSED, CLOSED]
-        assert record["pickedSkills"] == [], record
+        assert record["pickedSkills"] == [] and 0 <= record["pickSeconds"] < record["seconds"], record
 
         # The request after each look carries the picture it gave, and each later one keeps it.
         turns = model.asked(ASKED)
@@ -403,7 +403,7 @@ def test_a_capture_takes_a_picture_of_every_view_and_asks_no_model(tmp_path, req
         (path,) = ran.folder.glob(f"{SKILL}/capture/*/run-1/run.json")
         record = _json(path)
         assert ran.code == 0 and "error" not in record, record
-        assert record["pickedSkills"] is None, record
+        assert (record["pickedSkills"], record["pickSeconds"]) == (None, None), record
         # Every view, then the photo a check asks for, in the row that names it.
         assert [(look["node"], look.get("row")) for look in record["looks"]] == [
             (CHART, None), (MAP, None), (WALKS_MAP, None), (PHOTO_CARDS, 1)]

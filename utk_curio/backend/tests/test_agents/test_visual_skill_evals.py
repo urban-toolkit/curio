@@ -969,7 +969,7 @@ def test_a_visual_runs_chat_picks_the_skills_its_question_needs(visual, picking,
     record = visual.run(task)
     assert "error" not in record and len(testing_provider.picks()) == 1, record
     assert (record["pickedSkills"], record["loadedSkills"], record["handedWithAView"]) == ([SKILL], [SKILL], []), record
-    assert (record["held"], record["used"]) == ("listed", True), record
+    assert (record["held"], record["used"]) == ("listed", True) and record["pickSeconds"] >= 0, record
     assert f'<skill_content name="{SKILL}">' in testing_provider.captured()[0][0]["content"]
 
 
@@ -997,7 +997,7 @@ def test_a_capture_asks_for_no_pick(visual, drawn, picking, tmp_path):  # noqa: 
     (task,) = skill_evals.captures([skill_evals.read(_skill(tmp_path, _visual()), skill_evals.VISUAL)])
     record = visual.run(task)
     assert "error" not in record and testing_provider.picks() == [], record
-    assert record["pickedSkills"] is None, record
+    assert (record["pickedSkills"], record["pickSeconds"]) == (None, None), record
     assert [path.name for path in (visual.results / task.path / "outputs" / "pictures").iterdir()] == ["01.png"]
 
 

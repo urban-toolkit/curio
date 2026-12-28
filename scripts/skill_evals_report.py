@@ -16,6 +16,8 @@ run's own record and transcript, and shows, per model and skill:
 - how often the skill reached the model (picked for the message, loaded,
   handed or in the preamble);
 - the trigger rates;
+- of each model, how long its runs waited for the pick of their message's
+  skills (``pickSeconds`` in each run's record) and how many got no answer;
 - reliability, counted from each run's record: its turns on native tools and
   on fenced blocks, calls the output cap cut, and runs left in an error;
 - tokens, time and, for a model ``skill_eval_prices.json`` prices, dollars at
@@ -127,6 +129,8 @@ class SkillRow:
     input_tokens: int = 0
     output_tokens: int = 0
     seconds: float = 0.0
+    #: The pick each run asked for: the seconds it took, and whether it answered.
+    picks: list = field(default_factory=list)
     failures: list = field(default_factory=list)
     error_paths: list = field(default_factory=list)
     #: The runs of the visual set the test itself failed, not the model.
@@ -192,6 +196,11 @@ class ModelRun:
         return sum(row.errors for row in self.rows)
 
     @property
+    def picks(self) -> list[tuple[float, bool]]:
+        """The picks its runs asked for, the quickest first (:attr:`SkillRow.picks`)."""
+        return sorted(pick for row in self.rows for pick in row.picks)
+
+    @property
     def input_tokens(self) -> int:
         return sum(row.input_tokens for row in self.rows) + int(self.as_grader.get("input_tokens") or 0)
 
@@ -250,6 +259,8 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dic
     row.input_tokens += int(timing.get("input_tokens") or 0) + int(grader.get("inputTokens") or 0)
     row.output_tokens += int(timing.get("output_tokens") or 0) + int(grader.get("outputTokens") or 0)
     row.seconds += float(record.get("seconds") or 0)
+    if record.get("pickSeconds") is not None:
+        row.picks.append((float(record["pickSeconds"]), record.get("pickedSkills") is not None))
     for place, result in enumerate([] if unseen else grading.get("assertion_results") or [], start=1):
         if isinstance(result, dict) and not checked.get(place, result.get("passed") is True):
             evidence = "Its check decides it." if place in checked else str(result.get("evidence") or "")[:400]
@@ -493,6 +504,28 @@ def _graders_lines(models: list[ModelRun]) -> list[str]:
     return lines
 
 
+#: The picks' table: what it is of, and its columns, heading and value.
+PICKS_SAID = ("Before a model answers a message, it is asked which skills the message needs, and the answer waits for "
+              "that pick: how long, in the runs that asked for one, and how many of them got no answer.")
+PICKS = (
+    ("Model", lambda run: run.model),
+    ("Runs", lambda run: f"{len(run.picks):,}"),
+    ("Median", lambda run: f"{statistics.median(took for took, _ in run.picks):.1f} s"),
+    ("Slowest twentieth", lambda run: f"{run.picks[len(run.picks) * 19 // 20][0]:.1f} s or more"),
+    ("No answer", lambda run: f"{sum(not answered for _, answered in run.picks):,}"),
+)
+
+
+def _picks_lines(models: list[ModelRun]) -> list[str]:
+    """The picks' table in the job summary, for the models whose runs asked for one."""
+    asked = [run for run in models if run.picks]
+    if not asked:
+        return []
+    return ["", "### The pick of a message's skills", "", PICKS_SAID, "",
+            "| " + " | ".join(name for name, _ in PICKS) + " |", "|" + "---|" * len(PICKS),
+            *("| " + " | ".join(value(run) for _, value in PICKS) + " |" for run in asked)]
+
+
 def per_skill(models: list[ModelRun]) -> list[tuple[str, dict[str, dict], list[str]]]:
     """Each skill any model measured: its success per model, and the models it fails on."""
     names = sorted({name for run in models if run.scored for name in run.scored["skills"]})
@@ -668,6 +701,7 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
     for run in models:
         lines.append(f"| `{run.model}` | {_probe(run)} | {run.runs} | {run.errors} | "
                      f"{(run.input_tokens + run.output_tokens) / 1e6:.2f}M | {_cost(run)} |")
+    lines += _picks_lines(models)
     board = leaderboard(models)
     if board:
         version = board[0].scored.get("version")
@@ -857,6 +891,14 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
             _cell(f"{run.output_tokens:,}", True), _cell(_cost(run) or "not priced", True),
         ]) + "</tr>")
     parts.append("</table></div>")
+    asked = [run for run in models if run.picks]
+    if asked:
+        parts.append(f'<h2>The pick of a message\'s skills</h2><p class="muted">{escape(PICKS_SAID)}</p>'
+                     '<div class="wrap"><table><tr>' + "".join(f"<th>{escape(name)}</th>" for name, _ in PICKS)
+                     + "</tr>")
+        parts += ["<tr>" + "".join(_cell(value(run), name != "Model") for name, value in PICKS) + "</tr>"
+                  for run in asked]
+        parts.append("</table></div>")
     parts += _benchmark_html(models)
     board = graders(models)
     if board:
