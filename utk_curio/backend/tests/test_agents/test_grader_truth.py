@@ -444,6 +444,7 @@ def _refusals() -> dict:
         ("scenarios", 2, "refused-value"): _copy_values_refuse(),
         ("scenarios", 4, "refused-code"): _reference_refuses(
             "docs/examples/dataflows/scenarios.json", "f6c0d4e8-3a1b-4c5f-8d94-8e3a2b1cadb5"),
+        ("tile2net", 3, "refused-widget"): _new_code_refuses(circles=(0, 1)),
     }
 
 

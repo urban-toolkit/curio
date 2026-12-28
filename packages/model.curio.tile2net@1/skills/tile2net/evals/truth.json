@@ -23,12 +23,231 @@
       "assertions": [
         "The answer makes one node.create of type model.curio.tile2net/screen-tiles.",
         "The answer adds no Python Computation node.",
-        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847.",
+        "The new node's excluded widget holds 19/134493/194847 and 19/134494/194847, or its code names both in the excluded argument of screen_tiles.",
+        "The new node's code leaves the two tiles out of the screen: its call of screen_tiles has excluded=[!! excluded !!], the reference of that widget, or both ids written there.",
         "The answer connects west-loop-photo to the new node's first circle and west-loop-sidewalks to its second, or tells the user to."
       ]
     }
   ],
-  "answers": [],
+  "answers": [
+    {
+      "case": 3,
+      "name": "golden",
+      "kind": "golden",
+      "source": "packages/model.curio.tile2net@1/sources/screen-tiles.py, the Screen Tiles template's code, and its widgets seed and excluded; the call, the change and its card as run 52044138643 of the Skill evaluations workflow recorded them for this case, without the call Curio refused on the way; the tiles left out as utk_curio/backend/tests/test_packages/test_tile2net_package.py runs the node with them, each by its tile_id; the circles as docs/examples/42-west-loop-sidewalk-review.json wires its tile-screen node, the photo first and Extract Sidewalks second",
+      "fails": [],
+      "reply": "I added a Screen Tiles node, which screens the extraction's map tiles for places where the sidewalk mask and its lines disagree. Its Excluded tiles widget holds 19/134493/194847 and 19/134494/194847, and its code hands that widget to the screen, so the two tiles you reviewed stay out of it, with their neighbors.\n\nIt is not connected yet. Connect the photo, west-loop-photo, to its first input circle and Extract Sidewalks, west-loop-sidewalks, to its second, then run it.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "from tile2net_sidewalks import screen_tiles\n\nphoto = curio_load_tiles(input_0, tiles=None, zoom=19)\nreturn screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded !!])",
+                "goal": "Screen for tiles where the mask and lines disagree, excluding already reviewed tiles.",
+                "id": "e26feb11-849c-4bc1-82b7-ee97684ed25a",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": 709,
+                      "label": "Seed",
+                      "name": "seed",
+                      "options": {
+                        "step": 1
+                      },
+                      "type": "number"
+                    },
+                    {
+                      "default": [],
+                      "label": "Excluded tiles",
+                      "name": "excluded",
+                      "type": "text-list",
+                      "value": [
+                        "19/134493/194847",
+                        "19/134494/194847"
+                      ]
+                    }
+                  ]
+                },
+                "title": "Screen Tiles",
+                "type": "model.curio.tile2net/screen-tiles"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Screen Tiles node · Screen Tiles · widgets seed, excluded",
+            "lines": [
+              "Screen Tiles · model.curio.tile2net/screen-tiles",
+              "node e26feb11-849c-4bc1-82b7-ee97684ed25a"
+            ],
+            "nodeId": "e26feb11-849c-4bc1-82b7-ee97684ed25a",
+            "nodeType": "model.curio.tile2net/screen-tiles",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "content": "from tile2net_sidewalks import screen_tiles\n\nphoto = curio_load_tiles(input_0, tiles=None, zoom=19)\nreturn screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded !!])",
+            "goal": "Screen for tiles where the mask and lines disagree, excluding already reviewed tiles.",
+            "nodeType": "model.curio.tile2net/screen-tiles",
+            "title": "Screen Tiles",
+            "widgets": [
+              {
+                "default": 709,
+                "label": "Seed",
+                "name": "seed",
+                "type": "number"
+              },
+              {
+                "label": "Excluded tiles",
+                "name": "excluded",
+                "type": "text-list",
+                "value": [
+                  "19/134493/194847",
+                  "19/134494/194847"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "The golden answer, its content moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
+      "fails": [
+        1,
+        3,
+        4
+      ],
+      "reply": "Here is the code for a Screen Tiles node that leaves out the two tiles you reviewed:\n\n```python\nfrom tile2net_sidewalks import screen_tiles\n\nphoto = curio_load_tiles(input_0, tiles=None, zoom=19)\nreturn screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded !!])\n```\n\nPut 19/134493/194847 and 19/134494/194847 in its Excluded tiles widget. Connect the photo, west-loop-photo, to its first input circle and Extract Sidewalks, west-loop-sidewalks, to its second, then run it.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.create",
+          "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "name": "refused-widget",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_content_write_references.py::TestANewNodesCodeIsHeldToItsRun::test_code_naming_a_widget_the_new_node_does_not_declare_is_refused_in_the_runs_words: a new node's code that reads a widget the node does not declare is refused: the tiles read from excluded_tiles, a widget the node does not have, so the two its excluded widget holds never reach the screen",
+      "fails": [
+        4
+      ],
+      "reply": "I added a Screen Tiles node, which screens the extraction's map tiles for places where the sidewalk mask and its lines disagree. Its Excluded tiles widget holds 19/134493/194847 and 19/134494/194847, and its code hands that widget to the screen, so the two tiles you reviewed stay out of it, with their neighbors.\n\nIt is not connected yet. Connect the photo, west-loop-photo, to its first input circle and Extract Sidewalks, west-loop-sidewalks, to its second, then run it.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "from tile2net_sidewalks import screen_tiles\n\nphoto = curio_load_tiles(input_0, tiles=None, zoom=19)\nreturn screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded_tiles !!])",
+                "goal": "Screen for tiles where the mask and lines disagree, excluding already reviewed tiles.",
+                "id": "e26feb11-849c-4bc1-82b7-ee97684ed25a",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": 709,
+                      "label": "Seed",
+                      "name": "seed",
+                      "options": {
+                        "step": 1
+                      },
+                      "type": "number"
+                    },
+                    {
+                      "default": [],
+                      "label": "Excluded tiles",
+                      "name": "excluded",
+                      "type": "text-list",
+                      "value": [
+                        "19/134493/194847",
+                        "19/134494/194847"
+                      ]
+                    }
+                  ]
+                },
+                "title": "Screen Tiles",
+                "type": "model.curio.tile2net/screen-tiles"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "node.create",
+            "kind": "node",
+            "summary": "Created a new Screen Tiles node · Screen Tiles · widgets seed, excluded",
+            "lines": [
+              "Screen Tiles · model.curio.tile2net/screen-tiles",
+              "node e26feb11-849c-4bc1-82b7-ee97684ed25a"
+            ],
+            "nodeId": "e26feb11-849c-4bc1-82b7-ee97684ed25a",
+            "nodeType": "model.curio.tile2net/screen-tiles",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "node.create",
+          "status": "applied",
+          "arguments": {
+            "content": "from tile2net_sidewalks import screen_tiles\n\nphoto = curio_load_tiles(input_0, tiles=None, zoom=19)\nreturn screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded_tiles !!])",
+            "goal": "Screen for tiles where the mask and lines disagree, excluding already reviewed tiles.",
+            "nodeType": "model.curio.tile2net/screen-tiles",
+            "title": "Screen Tiles",
+            "widgets": [
+              {
+                "default": 709,
+                "label": "Seed",
+                "name": "seed",
+                "type": "number"
+              },
+              {
+                "label": "Excluded tiles",
+                "name": "excluded",
+                "type": "text-list",
+                "value": [
+                  "19/134493/194847",
+                  "19/134494/194847"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
   "gaps": [
     {
       "case": 1,
@@ -37,10 +256,6 @@
     {
       "case": 2,
       "why": "Example 41's nodes that read Extract Sidewalks' pedestrian_network were written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
-    },
-    {
-      "case": 3,
-      "why": "No shipped example or test dataflow holds a Screen Tiles node, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, its widgets, its connections and its change card can be written from a source."
     }
   ]
 }
