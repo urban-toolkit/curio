@@ -27,7 +27,6 @@ from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play
 from utk_curio.backend.tests.test_agents.test_node_output_rows import TOOL, _positions
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - fixtures
-    AUTARK,
     CHART,
     CODE,
     HEIGHTS,

@@ -184,7 +184,7 @@ class TestItLandsConnected:
 
     def test_a_node_that_needs_no_input_is_told_nothing_of_one(self, client, user_and_token, tmp_curio, monkeypatch):
         user, token = user_and_token
-        _project, _att, _body, [said] = _create(
+        *_, [said] = _create(
             client, user, token, monkeypatch, nodeType=LOAD, content="data = curio_load_data([!! data !!])\nreturn data",
         )
         assert "is on the canvas" in said and "feeds" not in said, said
@@ -201,7 +201,7 @@ class TestItLandsConnected:
         does waits for it."""
         user, token = user_and_token
         assert _roster()[PYTHON]["inputs"][0]["min"] == 1
-        _project, _att, _body, [said] = _create(client, user, token, monkeypatch, nodeType=PYTHON, **params)
+        *_, [said] = _create(client, user, token, monkeypatch, nodeType=PYTHON, **params)
         assert "is on the canvas" in said and "feeds" not in said, said
 
     @pytest.mark.parametrize("node_type,code,inputs,unfed", [
