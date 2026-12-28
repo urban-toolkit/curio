@@ -28,10 +28,10 @@ A tool that changes returns a dict too, with one of these:
   names.
 
 Beside it, ``summary`` as a read's; ``title``, the card's, ``{node}`` in it the
-name of the node that changed, which ``changes`` need; and ``next``, what the
-agent does then. Beside ``changes`` too: ``left``, places it left as they are,
-each ``{"lines", "why"}``; ``later``, what a later turn reads in place of the
-title of each; and ``soFar``, a sentence that comes last.
+name of the node that changed, which ``changes`` need unless there are none; and
+``next``, what the agent does then. Beside ``changes`` too: ``left``, places it
+left as they are, each ``{"lines", "why"}``; ``later``, what a later turn reads
+in place of the title of each; and ``soFar``, a sentence that comes last.
 
 For a call it does not answer it returns ``{"refused": why}``, with
 ``"parameters": True`` when another call, with other parameters, would do.
@@ -193,8 +193,8 @@ def shaped(returned, call: Mapping, count: int) -> dict:
     if "refused" in returned:
         return plain(dict(returned))
     if call.get("change") is not None:
-        answer = plain(dict(returned))
-        if answer.get(SELECT) is not None:
+        answer = {name: value for name, value in plain(dict(returned)).items() if value is not None}
+        if SELECT in answer:
             answer[SELECT] = _places(answer[SELECT], count, "its selection")
         return answer
     _only(returned, _READ, "it")
@@ -332,7 +332,7 @@ def _changed(answer, call) -> dict:
     for name, most, what in (("title", MOST_TITLE, "its title"), ("next", MOST_NEXT, "what the agent does next"),
                              ("later", MOST_LATER, "what a later turn reads of it"),
                              ("soFar", MOST_SO_FAR, "what was made so far")):
-        if answer.get(name) is not None or (name == "title" and way == CHANGES):
+        if answer.get(name) is not None or (name == "title" and way == CHANGES and answer[way]):
             found[name] = _text(answer.get(name), most, what)
     if way == SETTINGS:
         if not isinstance(answer[way], dict):

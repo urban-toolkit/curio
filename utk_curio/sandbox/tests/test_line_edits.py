@@ -309,7 +309,7 @@ def _changes(*changes, **more):
 
 @pytest.mark.parametrize("given, answer", [
     (_changes(ONE), {"title": "T", "summary": "S", "left": [], "changes": [{**ONE, "n": 1, "on": [], "cornered": []}]}),
-    (_changes(), {"title": "T", "summary": "S", "left": [], "changes": []}),
+    ({"summary": "S", "changes": [], "next": None, "later": None}, {"summary": "S", "left": [], "changes": []}),
     (_changes({**ONE, "n": 3, "on": ["s0"], "cornered": ["s0"]}, ONE, next="Go on.", later="Two.", soFar="Two so far.",
               left=[{"lines": ["s2", 7], "why": "ends at a wall"}]),
      {"title": "T", "summary": "S", "next": "Go on.", "later": "Two.", "soFar": "Two so far.",
