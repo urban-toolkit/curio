@@ -77,9 +77,9 @@ It reads the dataflow's last results, whoever ran them, or else its saved output
 
 **Who has it.** On a dataflow that uses the package, every agent you chat with has the package's tools that read. An agent that changes dataflows, such as the Node Builder, the Researcher, the View Analyst or the Network Fixer, also has those that change. An agent whose manifest names a tool of a package that ships with Curio has it in every dataflow. A package's details list its tools under **For agents**, and an agent's details say which tools of a package it gets.
 
-**A read** shows on a card what it found, in up to 8 rows, with the package's name under the title: *from Line Tools*. When it lists the lines it found, ask the agent to select them, and `view.select` lights every one of them on the map.
+**A read** can show on a card what it found, in up to 8 rows, with the package's name under the title: *from Line Tools*. When it lists the lines it found, the View Analyst and the Network Fixer can select them: `view.select` lights every one of them on the map.
 
-**A change** lands at once, as one of Curio's own does, with its card and **Undo**, and the package's name under the title. It is one of three:
+**A change** lands at once, as one of Curio's own does, with its card and **Undo**, and the package's name under the title. When what it was worked out on changed meanwhile, or you pressed **Stop**, nothing lands. It is one of three:
 
 - edits of the lines, in the list of the Map Editor that feeds the map, up to 250 in one call, each a row of the card with an **Undo** of its own;
 - settings of the node the call names, as `node.settings.write` sets them;

@@ -322,24 +322,7 @@ metadata:
 
 A skill names only its own package's templates, and an agent reads it as its author wrote it. A skill can also name, in `curio-asks`, words of a person's chat message that hand it to the chat ([EXTENDING §9](EXTENDING.md#9-writing-a-skill)). Name your skills after your package: a skill named like one of Curio's, or like one that a package before it in the dataflow's lockfile ships, is left out, with a warning in the backend's log. Rasterization's skill, [`rasterization`](../packages/curio.rasterization@1/skills/rasterization/SKILL.md), and the Vega-Lite package's, [`vega-lite-charts`](../packages/curio.vega-lite@1/skills/vega-lite-charts/SKILL.md), are examples.
 
-A package can also define up to 8 **tools** the agents call, in `tools`, each a function of the modules in its `sources/`:
-
-```json
-"tools": [
-  {
-    "id": "short-lines",
-    "label": "Find short lines",
-    "description": "Finds the lines of a layer a map draws that are shorter than a length",
-    "effect": "read",
-    "takes": "lines",
-    "function": "line_tools:short_lines",
-    "parameters": { "under": { "type": "number", "minimum": 0.5, "maximum": 100 } },
-    "rows": { "name": "found", "kinds": ["short", "tiny"] }
-  }
-]
-```
-
-An agent calls this one as `<packageId>/short-lines`. `effect` says whether a tool reads or changes the dataflow, `takes` what its function gets, a layer of lines a map draws or what a node gave, and `tools.md`, beside the manifest, tells agents what each tool does. [EXTENDING §10](EXTENDING.md#10-defining-a-tool) says how to write one, field by field, and [Tools from packages](AGENT-TOOLS.md#tools-from-packages) which agents hold it.
+A package can also define up to 8 **tools** the agents call, in `tools`, each a function of the modules in its `sources/` that reads or changes the dataflow. `tools.md`, beside the manifest, tells agents what each tool does. [EXTENDING §10](EXTENDING.md#10-defining-a-tool) says how to write one, field by field, and [Tools from packages](AGENT-TOOLS.md#tools-from-packages) which agents hold it.
 
 **View details** on a package lists its tools and its skills under **For agents**, each with what it does and a chip: **Reads**, **Changes** or **Skill**. The review before a package is added lists them too.
 

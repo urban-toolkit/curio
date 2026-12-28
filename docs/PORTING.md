@@ -311,6 +311,7 @@ CI does not run the test suites on a pull request from a fork. Run the ones you 
 - [ ] A test compares the port with the original's recorded output, with no download.
 - [ ] A skill says how agents wire the package's nodes and read what they return. What agents have to ask the method, or to change with it, is a tool of the package.
 - [ ] The package's `integrity.json` is made again with `scripts/regen_integrity.py`.
+- [ ] `packages/SHIPPED.md` lists the package: `scripts/shipped_packages.py` writes it, once the package is added to git.
 - [ ] Each node's run stays under three quarters of a hosted Curio's time limit.
 - [ ] The dataflow opens with its data in place.
 - [ ] The walkthrough says what the method gets wrong. It and the package's README cite the paper.
