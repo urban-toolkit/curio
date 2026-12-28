@@ -269,11 +269,11 @@ def _elements(input_ref: dict) -> list:
     """The inputs of a run's ``outputs`` input ref, as the sandbox reads the
     list it is sent (``stored_inputs.request_list``): those gathered on one
     circle are a ``Gathered`` list of their own. No inputs for any other
-    ref."""
-    from utk_curio.sandbox.util.stored_inputs import request_list
+    ref, nor for a list no run reads, whose run the sandbox fails."""
+    from utk_curio.sandbox.util.stored_inputs import gathered_problem, request_list
 
     path = (input_ref or {}).get('path')
-    return request_list(path) if isinstance(path, (list, tuple)) else []
+    return request_list(path) if isinstance(path, (list, tuple)) and not gathered_problem(path) else []
 
 
 def _name_of(element) -> str | None:
@@ -1383,12 +1383,10 @@ def read_artifact_value(
 def _input_on(run: NodeRun, slot: int) -> dict | None:
     """The reference *run*'s input holds on circle *slot*, or None when no
     edge reaches it: one upstream's output, or one item of an ``outputs``
-    bundle, in circle order (``input_slots``). A node of one wired circle
-    holds its whole input there, the inputs gathered on it too."""
+    bundle, in circle order (``input_slots``)."""
     raw = run.input if isinstance(run.input, dict) else {}
-    data = raw.get("data") if raw.get("dataType") == "outputs" else None
-    refs = data if isinstance(data, list) and len(run.input_slots or ()) != 1 else [raw]
-    slots = list(run.input_slots or range(len(refs)))
+    slots = list(run.input_slots or (0,))
+    refs = raw.get("data") if raw.get("dataType") == "outputs" and isinstance(raw.get("data"), list) else [raw]
     if slot not in slots or slots.index(slot) >= len(refs):
         return None
     ref = refs[slots.index(slot)]

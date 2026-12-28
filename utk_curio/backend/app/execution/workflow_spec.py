@@ -440,17 +440,14 @@ class WorkflowSpec:
 
     def input_refs(self, node_id: str, input_ref) -> dict:
         """``{circle: reference}``: what each wired circle of *node_id* holds,
-        out of *input_ref*, as a run hands it the node: all of it for one
-        circle, the inputs a Data Pool or a view gathered on it too, or an
-        ``outputs`` bundle in circle order for several."""
+        out of *input_ref*, one upstream's output or an ``outputs`` bundle in
+        circle order, as a run hands it the node."""
         slots = self.input_slots(node_id)
         if not isinstance(input_ref, dict) or not slots:
             return {}
-        if len(slots) == 1:
-            return {slots[0]: input_ref}
         if input_ref.get("dataType") == "outputs" and isinstance(input_ref.get("data"), list):
             return dict(zip(slots, input_ref["data"]))
-        return {}
+        return {slots[0]: input_ref} if len(slots) == 1 else {}
 
     def topo_sorted_nodes(self) -> list:
         """Return nodes in topological (dependency) order using Kahn's algorithm.
@@ -816,23 +813,13 @@ def code_references_and_problems(
 _NOT_A_TEXT = ("dataframe", "geodataframe", "raster")
 
 
-def _gathered(ref: dict) -> bool:
-    """Whether *ref*, what a circle holds, is several inputs gathered on it,
-    each an output of its own: a run's bundle, or :func:`several_inputs`'."""
-    if isinstance(ref.get("path"), list):
-        return True
-    return isinstance(ref.get("data"), list) and not (ref.get("path") or ref.get("filename"))
-
-
 def picked_inputs(widgets, refs: dict, read) -> dict:
     """``{circle: {"dataType", "value"?}}`` for each circle a dataset widget
     among *widgets* is picked by (``code_references.picked_slots``) that has
     an edge: the data type of what *refs* (``{circle: reference}``) holds on
     it, and its value, ``read(circle, reference)``, unless it is a table or a
-    raster. Several inputs gathered on it are a list, which picks nothing, so
-    none of them is read. What a run reads before it writes the node's code,
-    so the widget writes the dataset that value picks
-    (``code_references._picked``).
+    raster. What a run reads before it writes the node's code, so the
+    widget writes the dataset that value picks (``code_references._picked``).
     Raises ``CodeReferenceError`` when a read fails, saying why, never with
     what the circle holds."""
     out: dict = {}
@@ -844,7 +831,7 @@ def picked_inputs(widgets, refs: dict, read) -> dict:
         entry: dict = {"dataType": kind}
         if kind.lower() not in _NOT_A_TEXT and read is not None:
             try:
-                entry["value"] = [] if _gathered(ref) else read(slot, ref)
+                entry["value"] = read(slot, ref)
             except Exception as exc:  # noqa: BLE001 - the node's own failure, said as it is
                 raise CodeReferenceError(f"input_{slot} could not be read to pick a dataset: {exc}") from exc
         out[slot] = entry

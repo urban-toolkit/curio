@@ -203,7 +203,8 @@ def test_gathered_inputs_that_cannot_be_read_stop_the_node_in_words(outputs, lan
     says = {
         "what is gathered on one of its circles is not a list of inputs": _gathered(south, {**_gathered(), "data": "south"}),
         "its inputs are gathered in more than 16 levels, one inside another": nested(17),
-        "more than 1000 inputs are gathered on its circles": _gathered(*[south] * 1001),
+        # Beside the one on the other circle.
+        "more than 1000 inputs are gathered on its circles": _gathered(*[south] * 1000),
         "No artifact with id 1700000000000_5a7ed0ff": _gathered(south, _ref("1700000000000_5a7ed0ff")),
         "it holds the name of an output where a value should be": _gathered(south, {"dataType": "list", "data": [south]}),
     }

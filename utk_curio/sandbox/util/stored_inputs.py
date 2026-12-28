@@ -82,7 +82,8 @@ def names_outputs(value) -> bool:
 
 #: The most levels that the inputs gathered on a node's circles are gathered
 #: in, a Data Pool's of Data Pools' and so on, and the most inputs they are in
-#: all, for a run to read them (:func:`gathered_problem`).
+#: all, with those on circles of their own, for a run to read them
+#: (:func:`gathered_problem`).
 GATHERED_LEVELS = 16
 GATHERED_INPUTS = 1000
 
@@ -106,7 +107,8 @@ def _gathers(item) -> bool:
 def gathered_problem(elements):
     """Why a run cannot read the inputs gathered on its circles, among
     *elements*, its own list, in words; None when it can."""
-    pending, inputs = [(item, 1) for item in elements if _gathers(item)], 0
+    pending = [(item, 1) for item in elements if _gathers(item)]
+    inputs = len(elements) - len(pending)
     while pending:
         item, level = pending.pop()
         if not isinstance(item.get("data"), list):

@@ -98,7 +98,8 @@ def test_inputs_gathered_on_a_circle_that_no_run_reads_are_refused_in_words_and_
     says = {
         "what is gathered on one of its circles is not a list of inputs": gathered("1792169042468_bd44c99d"),
         "its inputs are gathered in more than 16 levels, one inside another": nested(17),
-        "more than 1000 inputs are gathered on its circles": gathered([other] * 1001),
+        # Beside the one on the other circle.
+        "more than 1000 inputs are gathered on its circles": gathered([other] * 1000),
     }
     for words, circle in says.items():
         with mock.patch.object(node_exec, "sandbox_request") as sandbox:
@@ -110,5 +111,8 @@ def test_inputs_gathered_on_a_circle_that_no_run_reads_are_refused_in_words_and_
         assert (status, reply["output"]) == (200, {"path": "", "dataType": "str"}), words
         assert reply["stderr"] == f"This node's input could not be loaded: {words}"
 
-    for circle in (nested(16), gathered([other] * 1000), gathered([])):
+    for circle in (nested(16), gathered([other] * 999), gathered([])):
         assert node_exec.outputs_data_problem(gathered([circle, other])) is None
+
+    # One that comes under `path`, as no page sends it, names no output, and the sandbox fails its run.
+    assert node_exec.input_names({"path": [gathered("1792169042468_bd44c99d"), other], "dataType": "file"}) == []
