@@ -183,6 +183,8 @@ To read the file another way, for example a CSV with another separator, use `cur
 
 These calls name the dataset by id instead of a file path, so the code keeps working when the dataflow is shared or moved. [Functions node code calls](../skills/node-functions/SKILL.md) lists each with its arguments. The details' **Use in a node** box shows the `curio_load_data` call, or for a group the lines that load each of its layers, with a copy button.
 
+`curio_data_path` also takes the whole path of a folder or a file outside the Data Catalog, as in `curio_data_path("/data/wrf/records")`, for files that something else writes. The node is out of date once one of them changed: see [A folder that something else writes](USAGE.md#a-folder-that-something-else-writes).
+
 **Clicking** a palette row, rather than dragging it, highlights every node on the canvas that uses that dataset. If none does, a message says so.
 
 A node tied to a dataset shows a pill on its title bar: **DATASET** when it reads one dropped on the canvas or onto the node, **OUTPUT** when it produced one. Clicking a pill reveals the dataset's row in the palette. Palette rows and drawer cards carry a **connection badge** such as `1↑ 2↓`: one upstream producer and two downstream consumers.
