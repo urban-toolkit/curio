@@ -12,8 +12,6 @@ metadata:
 ---
 ## Compatibility between nodes
 
-Data input and output compatibility table for the nodes:
-
 Input supported:
 
 {{builtin.inputs}}
@@ -22,10 +20,10 @@ Output supported:
 
 {{builtin.outputs}}
 
-Make sure to pay attention to the compatibility between output and input of the nodes.
+Connect a node only to one that takes what it returns. No node reads the file a {{template.label:curio.builtin/data-export}} node writes: a step that needs the same rows takes them from the node that feeds the export.
 
 Number of connections each node accepts into its inputs. A node that accepts more than one takes each connection on its own input circle, and its code reads each through its input chip (`{{inputs.chip:0}}`, `{{inputs.chip:1}}`, ...). To give a node that accepts 1 more than one data unit, output a tuple with multiple values from the previous node:
 
 {{builtin.input_count}}
 
-Note that there is no problem connecting the output of a node into the input of multiple nodes.
+One output can feed several nodes.

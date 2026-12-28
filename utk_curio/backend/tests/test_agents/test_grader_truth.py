@@ -321,16 +321,61 @@ def _reference_refuses(dataflow: str, node_id: str):
     return refused
 
 
-def _new_code_refuses(circles: tuple[int, ...]):
+def _new_code_refuses(circles: tuple[int, ...], grammar: str | None = None):
     """The reference check a new node's code is held to (``code_references.resolve_references``),
     over the widgets the node declares and the input *circles* an edge reaches, refuses the code
-    of a node the answer added."""
+    of a node the answer added, Python or a document of *grammar*."""
     def refused(answer) -> bool:
         from utk_curio.backend.app.execution.code_references import resolve_references
 
-        widgets = _added_widgets(answer)
-        return any(resolve_references(text, widgets[i], "python", [{"slot": slot} for slot in circles])[1]
+        widgets, language = _added_widgets(answer), "json" if grammar else "python"
+        return any(resolve_references(text, widgets[i], language, [{"slot": slot} for slot in circles],
+                                      grammar=grammar)[1]
                    for i, _, text in _written(answer) if i in widgets)
+    return refused
+
+
+def _copy_values_refuse():
+    """The rule ``scenario.duplicate`` holds its values to (``widget_grammar.parse_values``) refuses a
+    value the answer's call gives a node it copies, over the widgets that node holds."""
+    def refused(answer) -> bool:
+        from utk_curio.backend.app.agents.domain import widget_grammar
+
+        widgets = _added_widgets(answer)
+        return any(widget_grammar.parse_values(chosen, widgets[node], f"params.values.{node}", node)[1]
+                   for call in answer.calls if call["tool"] == "scenario.duplicate" and call["status"] == "applied"
+                   for node, chosen in call["arguments"]["values"].items())
+    return refused
+
+
+def _bounds_refuse(dataset: str):
+    """The loader refuses the box a node's code passes as ``bounds`` to read a window of *dataset*, a
+    raster Curio ships (``rasters.window_of``), each corner a number or a name the code gives one."""
+    def refused(answer) -> bool:
+        import ast
+        import textwrap
+
+        import rasterio
+
+        from utk_curio.sandbox.util.rasters import window_of
+
+        boxes = []
+        for _, _, text in _written(answer):
+            given, tree = {}, ast.parse("def node():\n" + textwrap.indent(text, "    "))
+            for found in ast.walk(tree):
+                if isinstance(found, ast.Assign) and isinstance(found.targets[0], ast.Tuple):
+                    given.update(zip([name.id for name in found.targets[0].elts], found.value.elts))
+            boxes += [[ast.literal_eval(given.get(getattr(corner, "id", None), corner)) for corner in keyword.value.elts]
+                      for found in ast.walk(tree) if isinstance(found, ast.Call)
+                      for keyword in found.keywords if keyword.arg == "bounds"]
+        [box] = boxes
+        [raster] = (REPO_ROOT / "datasets" / f"{dataset}@1").rglob("*.tif")
+        with rasterio.open(raster) as whole:
+            try:
+                window_of(whole, box, dataset)
+            except ValueError:
+                return True
+        return False
     return refused
 
 
@@ -360,12 +405,14 @@ def _refusals() -> dict:
         ("autark-starter", 1, "refused-layer"): _autk_refuses("blocks-map"),
         ("autark-starter", 2, "refused-layer"): _autk_refuses("blocks-parks-map"),
         ("autark", 1, "refused-spec"): _autk_refuses(),
+        ("autark", 1, "refused-chip"): _new_code_refuses(circles=(0,), grammar="autk-grammar"),
         ("autark", 2, "refused-spec"): _autk_refuses("d517325b-266b-575d-ab48-2685bb889536"),
         ("autark", 3, "refused-layer"): _autk_refuses(),
         ("rasterization", 2, "refused-widget"): _new_code_refuses(circles=(0,)),
         ("rasterization", 4, "refused-edge"): _plan_refuses(QUAD),
         ("node-functions", 1, "refused-code"): _grounding_refuses(
             datasets=["data.curio.chicago-loop-layers"], data_loading=True),
+        ("node-functions", 2, "refused-bounds"): _bounds_refuse("data.scout.flood-depth-2050-2080-no-nbs"),
         ("node-functions", 3, "refused-code"): _grounding_refuses(
             datasets=["data.curio.mapillary-sample"], models=["model.curio.ddrnet23-slim"]),
         ("interaction-edges", 1, "refused-edge"): _plan_refuses(POOL_VEGA),
@@ -394,8 +441,10 @@ def _refusals() -> dict:
         ("reuse-first", 2, "refused-field"): _vega_refuses(
             columns=["building", "height_m", "shadow_m"], but=("shadow_length", "shadow_m")),
         ("scenarios", 1, "refused-spec"): _vega_refuses(),
+        ("scenarios", 2, "refused-value"): _copy_values_refuse(),
         ("scenarios", 4, "refused-code"): _reference_refuses(
             "docs/examples/dataflows/scenarios.json", "f6c0d4e8-3a1b-4c5f-8d94-8e3a2b1cadb5"),
+        ("tile2net", 3, "refused-widget"): _new_code_refuses(circles=(0, 1)),
     }
 
 

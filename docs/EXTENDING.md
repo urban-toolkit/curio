@@ -836,6 +836,7 @@ Each skill Curio ships holds its evaluations in `evals/evals.json`, as agentskil
     - `node-added`;
     - `edge-added`;
     - `code` and `spec`, what a written node holds;
+    - `tile`, a `node`'s tile placed on the dashboard over no other tile, with every other tile left pinned, where it was and at its size;
     - `unchanged`;
     - `reply`.
   - `"absent": true` turns any of them into "the run did not". For example, `{"assertion": 2, "kind": "tool", "tool": "node.create", "absent": true}` decides "The answer creates no node".
