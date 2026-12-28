@@ -30,7 +30,7 @@ A raster whose bands are tagged `run`, the run's name or number, and `time`, suc
 
 - one raster, of any number of runs and times;
 - a dict of rasters, one for each variable;
-- a list of runs, each a raster or a dict of rasters. A run's dict may hold `about`, a row about the run, whose `run` names it.
+- a list of runs, each a raster or a dict of rasters. A run's dict may hold `about`, a row about the run, whose `run` names it. A run with `about` and no raster yet is left out.
 
 Tag the bands in the loading node, with rasterio's `update_tags(band, run=..., time=...)`, and give the time on the local clock with its distance from GMT.
 
@@ -124,6 +124,7 @@ Its message names what there is, so take the name from it:
 
 - "one flat list", or "Mixing dicts with non-Series", which stands for the same when `about` is a table: a Data Pool gathered the runs. Put a Simple View in its place.
 - "does not say which run it holds": tag the bands with `run` in the loading node, or give each run `about` with its `run`.
+- "have no raster yet": every run given is only a row about it. Nothing is wrong with the nodes: run them again once a run has output.
 - "on another grid": bring the runs to one grid where they are loaded. These nodes resample nothing.
 - "has no column", "has no group", "No run has a band at": the name or the time is not in the data. Use one it lists.
 - "hold run ... at": two runs have one name. Give each its own in `about`, which happens after a scenario is duplicated.

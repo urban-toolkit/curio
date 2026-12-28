@@ -524,6 +524,25 @@ def test_runs_of_different_lengths_count_where_they_have_a_band(ensembles, map_o
     assert cells(map_of(runs, time=LATER), 2) == [1, 1, 1, 1]
 
 
+@pytest.mark.parametrize("waits", [
+    {"about": {"run": "c", "ice": "thick"}},
+    {"rain": None, "about": pd.DataFrame([{"run": "c", "ice": "thick"}])},
+], ids=["a row alone", "a table of one row, and no raster under the variable"])
+def test_a_run_with_a_row_and_no_raster_yet_is_left_out(ensembles, map_of, raster, waits):
+    """A list may hold runs that are done, that still grow and that have not
+    begun. One of the last counts nowhere, and neither does its group."""
+    done, grows = (
+        {"rain": raster({run: held}), "about": {"run": run, "ice": "thin"}}
+        for run, held in (("a", RUNS["a"]), ("b", RUNS["b"][:1]))
+    )
+    for runs in ([done, grows, waits], [waits, done, grows]):
+        made = ensembles.ensemble_over_time(runs, group_by="ice")
+        assert made["runs"]["run"].tolist() == ["a", "a", "b"]
+        assert made["groups"]["group"].tolist() == ["thin", "thin", "All", "All"]
+        assert made["groups"]["runs"].tolist() == [2, 1, 2, 1]
+        assert cells(map_of(runs, time=FIRST)["rain"], 2) == [2] * 4
+
+
 def test_a_band_with_no_time_needs_none(ensembles, map_of, raster):
     """A total has no time: a map of it asks for none, and it is one row over time."""
     totals = raster({run: values[:1] for run, values in RUNS.items()}, times=(None,))
@@ -667,6 +686,11 @@ STOPS = {
                               "a dict with no raster in it. Its keys: runs, event."),
     "a list with something else": (lambda g: g.over_time([{"rain": g.runs}, table()]),
                                    "part 2 of it is a DataFrame, which holds no run"),
+    "a row and something else": (lambda g: g.over_time({"about": {"run": "a"}, "rain": table()}),
+                                 "a dict with no raster in it. Its keys: about, rain."),
+    "runs that have not begun": (lambda g: g.over_time([{"about": {"run": "a"}}, {"about": {"run": "b"}}]),
+                                 "The runs have no raster yet: what came is a row about each and nothing else."),
+    "one run that has not begun": (lambda g: g.map_at({"about": {"run": "a"}}), "The runs have no raster yet"),
     "two forms": (lambda g: g.over_time([{"rain": g.runs}, g.one("z", time=FIRST)]), "came in two forms"),
     "a band of no run": (lambda g: g.over_time(g.untagged), "Band 1 of the runs does not say which run it holds."),
     "a band of no run, by variable": (lambda g: g.over_time({"rain": g.untagged}), "Band 1 of rain does not say which run"),

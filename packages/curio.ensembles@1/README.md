@@ -51,7 +51,9 @@ nodes then stop with a message that says so. When `about` is a table, what they
 say is `Mixing dicts with non-Series`.
 
 Runs can be of different lengths. At a time that a run lacks, it is left out,
-and the counts say how many runs are left.
+and the counts say how many runs are left. A run whose dict holds `about` and no
+raster yet, such as one that has not begun, is left out altogether. So a list can
+hold runs that are done, that still grow and that wait.
 
 ### The table of the runs
 

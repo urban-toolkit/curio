@@ -10,7 +10,8 @@ the clock the data is to be read by. They come in one of three forms:
 - a dict of rasters, one for each variable;
 - a list of runs, each a raster or a dict of rasters, as a Simple View gathers
   them. A run's dict may also hold ``about``, a row about the run (a dict, or a
-  table of one row), whose ``run`` then names it.
+  table of one row), whose ``run`` then names it. A run with that row and no
+  raster yet, such as one that has not begun, is left out.
 
 **All they know of the data comes with it.** The file gives the scale of its
 numbers, its value for a gap, its grid and its coordinate system. A variable's
@@ -180,6 +181,12 @@ def _is_run(value) -> bool:
     return _is_raster(value) or (isinstance(value, dict) and any(map(_is_raster, value.values())))
 
 
+def _waits(value) -> bool:
+    """Whether *value* is a run with a row about it and no raster yet, such as one that has not begun."""
+    return isinstance(value, dict) and value.get("about") is not None and all(
+        held is None for name, held in value.items() if name not in ("about", "variables"))
+
+
 def _was_taken_out(raster) -> bool:
     """Whether *raster* was taken out of a dict: Curio then keeps its key as its name."""
     held = getattr(raster, "metadata", None)
@@ -187,16 +194,18 @@ def _was_taken_out(raster) -> bool:
 
 
 def _parts(given, what: str) -> list:
-    """The runs given, each a raster or a dict of rasters."""
+    """The runs given, each a raster or a dict of rasters, but those that have no raster yet."""
     if _is_run(given):
         return [given]
+    if _waits(given):
+        given = [given]
     if isinstance(given, dict):
         raise EnsembleError(f"{what} came as a dict with no raster in it. Its keys: {_listed(given)}.")
     if not isinstance(given, (list, tuple)) or not given:
         came = "nothing" if given is None else "an empty list" if isinstance(given, (list, tuple)) else _kind(given)
         raise EnsembleError(f"{what} are a raster, a dict of rasters by variable, or a list of runs, and {came} came.")
     alone = [part for part in given if _is_raster(part)]
-    other = [(at, part) for at, part in enumerate(given, start=1) if not _is_run(part)]
+    other = [(at, part) for at, part in enumerate(given, start=1) if not _is_run(part) and not _waits(part)]
     if isinstance(given, list) and alone and (other or any(map(_was_taken_out, alone))):
         raise EnsembleError(
             f"{what} came as one flat list of {len(given)} parts, and not as a list of runs: each run was taken apart, "
@@ -209,12 +218,15 @@ def _parts(given, what: str) -> list:
             f"{what} came as a list, and part {at} of it is {_kind(part)}, which holds no run: each part is a raster or "
             "a dict of rasters by variable."
         )
-    if alone and len(alone) < len(given):
+    begun = [part for part in given if _is_run(part)]
+    if not begun:
+        raise EnsembleError(f"{what} have no raster yet: what came is a row about each and nothing else.")
+    if alone and len(alone) < len(begun):
         raise EnsembleError(
             f"{what} came in two forms, some as one raster and some as a dict of rasters by variable. Give all of them "
             "the same way."
         )
-    return list(given)
+    return begun
 
 
 def _stamp(text, what: str) -> pd.Timestamp | None:
