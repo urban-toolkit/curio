@@ -24,7 +24,9 @@ from utk_curio.backend.app.agents.infrastructure import providers
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn
 from utk_curio.backend.app.agents.repositories import model_catalog
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents import test_own_model_failures as failures
 from utk_curio.backend.tests.test_agents import test_view_picture_turns as pictured
+from utk_curio.backend.tests.test_agents.test_own_model_failures import failing  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_skill_picks import picking  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_turn_jobs import _ask, _end, _session
 from utk_curio.backend.tests.test_agents.test_view_picture_turns import (  # noqa: F401 - flow and tabs are fixtures
@@ -125,6 +127,16 @@ def test_a_request_refused_with_the_picked_skills_is_asked_once_more_without_the
     pins = _pins(flow)
     assert (pins["provider"], pins["toolProtocol"]) == (api_type, "native" if native else "fenced")
     assert "nativeToolsRefused" not in pins and "picked" not in pins["skills"], pins
+
+
+@pytest.mark.parametrize("asked", ["whole", "streamed"])
+@pytest.mark.parametrize("code, refused", [("400", True), ("413", True), ("422", True), ("429", False), ("500", False)])
+def test_a_refusal_that_an_open_stream_names_is_one_too(
+        failing, monkeypatch, asked, code, refused):  # noqa: F811 - the fixture above
+    """As a gateway sends one, in a stream it opened with a 200."""
+    monkeypatch.setitem(failures._FAILS, "in-an-open-stream", failures._in_its_stream(code=code))
+    failure = failures._failure(failing("openai_compatible", "in-an-open-stream"), asked)
+    assert providers.is_refusal(failure) is refused
 
 
 @pytest.mark.parametrize("status", [400, 422])
