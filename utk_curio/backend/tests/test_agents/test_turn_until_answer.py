@@ -57,6 +57,9 @@ MINUTES = 15
 #: in vLLM's words.
 TOO_LONG = {"error": "This model's maximum context length is 32768 tokens. However, your request has 33120 "
                      "input tokens. Please reduce the length of the input messages.", "status": 400}
+#: The same refusal in llama.cpp's words.
+TOO_LONG_FOR_LLAMA_CPP = {"error": "request (33120 tokens) exceeds the available context size (32768 tokens), try "
+                                   "increasing it", "status": 400}
 #: A call written as text, in OpenAI's harmony format, as muse-glimmer wrote
 #: one (test_native_tools.py's ``CALL_AS_TEXT``).
 CALL_AS_TEXT = (
@@ -264,9 +267,10 @@ class TestWhatElseEndsATurn:
             left_out = _message("tool-round.result-left-out", call='node.read {"nodeId":"n1"}')
             assert left_out is not None and _tool_message(again, first_read)["content"] == left_out
 
+    @pytest.mark.parametrize("refusal", [TOO_LONG, TOO_LONG_FOR_LLAMA_CPP], ids=["vllm", "llama.cpp"])
     @pytest.mark.parametrize("path", PATHS)
     def test_a_request_too_long_is_asked_once_more_with_the_older_results_left_out(
-            self, client, headers, project, path):
+            self, client, headers, project, path, refusal):
         """The server refuses the third request as too long. It is asked once
         more, the same conversation but for the first call's result, now one
         line that names the call; the last round's result stays whole, every
@@ -275,7 +279,7 @@ class TestWhatElseEndsATurn:
         testing_provider.push_replies(
             {"text": "Reading the dataflow.", "toolCalls": [_call("dataflow.read", call_id="c1")]},
             {"toolCalls": [_call("node.read", {"nodeId": "n1"}, "c2")]},
-            TOO_LONG,
+            refusal,
             "Node n1 returns 1.",
         )
         ended = _ask(client, headers, project, att, path)

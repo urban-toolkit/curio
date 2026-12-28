@@ -203,10 +203,11 @@ no answer (:func:`note_optional`), as each had its turn wait for nothing.
 **The model's context window.** A request too long for its model's context
 window is refused by its server: an OpenAI-compatible server's 400 that names
 the context length (OpenAI's ``context_length_exceeded``, the "maximum context
-length" of vLLM's and DeepSeek's), Anthropic's "prompt is too long" (and, for
-a model older than Claude Sonnet 4.5, input and ``max_tokens`` that "exceed
-context limit"), and Gemini's 400 whose input token count exceeds the
-model's maximum. A turn and a stream raise :class:`ContextWindowExceeded`
+length" of vLLM's and DeepSeek's, the "available context size" of
+llama.cpp's), Anthropic's "prompt is too long" (and, for a model older than
+Claude Sonnet 4.5, input and ``max_tokens`` that "exceed context limit"), and
+Gemini's 400 whose input token count exceeds the model's maximum. A turn and
+a stream raise :class:`ContextWindowExceeded`
 for it, before it could be read as a refusal of the tools or of the reply
 schema; what the run does then is its own (``turns/turn_loop.py``).
 
@@ -359,11 +360,12 @@ _CONTEXT_WINDOW_STOP_REASON = "model_context_window_exceeded"
 _CUT_STOP_REASONS = _OUTPUT_CAP_STOP_REASONS | {_CONTEXT_WINDOW_STOP_REASON}
 #: What a server's refusal of a request too long for its model's context
 #: window says (see the module docstring), each matched in its error's text:
-#: OpenAI's code and the words of vLLM's and DeepSeek's, Anthropic's two, and
-#: Gemini's.
+#: OpenAI's code, the words of vLLM's and DeepSeek's and those of llama.cpp's,
+#: Anthropic's two, and Gemini's.
 _CONTEXT_WINDOW_WORDS = (
     "context_length_exceeded",
     "maximum context length",
+    "exceeds the available context size",
     "prompt is too long",
     "exceed context limit",
     "exceeds the maximum number of tokens",
