@@ -83,7 +83,7 @@ runs, so no sandbox either.
 - **The web searches:** a run's web.search asks the search the app asks, or,
   in a test case that names recorded results, answers from them with no
   search made (:meth:`Worker._searching`). ``outputs/searches.json`` keeps
-  each query of a test case's run with what it answered, which later
+  each query of a test case's run with the results it gave, which later
   recorded results can be made from.
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
@@ -308,7 +308,7 @@ class _Seams:
         self.model_calls: list[dict] = []
         #: Each tool call the run made, in call order (:meth:`called`).
         self.tool_calls: list[dict] = []
-        #: Each web search the run made, in order, with what it answered (:meth:`Worker._searching`).
+        #: Each web search the run made, in order, with the results it gave (:meth:`Worker._searching`).
         self.searches: list[dict] = []
         #: How many tool requests are running now: a plan made while none is
         #: was a fenced reply's plan block.
@@ -1063,10 +1063,12 @@ class Worker:
     @contextlib.contextmanager
     def _searching(self, task: skill_evals.Task):
         """The block's web searches (``tools._execute_web_search``) are noted,
-        each with what it answered, and answered from the recorded results
+        each with the results it gave, and answered from the recorded results
         *task* names (``skill_evals.recorded_results``), when it names them:
         whatever the query, those that hold the most of its words first, in
-        the form a provider's take, and no search is made."""
+        the form a provider's take, and no search is made. Of a search that
+        failed its status alone is noted: its words may quote the search's
+        URL, where a provider's key can ride."""
         rows = skill_evals.recorded_results(task.searches) if task.searches else None
         search = agents_tools._execute_web_search
 
@@ -1076,7 +1078,8 @@ class Worker:
                 status, text = search(params)
             else:
                 status, text = agents_tools.search_answer(skill_evals.ranked(rows, query))
-            self.seams.searches.append({"q": query, "status": status, "answer": _json_object(text) or text})
+            answer = {"answer": _json_object(text) or text} if status == "ok" else {}
+            self.seams.searches.append({"q": query, "status": status, **answer})
             return status, text
 
         agents_tools._execute_web_search = _execute_web_search

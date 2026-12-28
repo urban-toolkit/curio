@@ -2225,6 +2225,9 @@ def execute_read_tool(
 # never crowd the context (the tool-result cap still applies on top).
 _WEB_BODY_PREVIEW_MAX_CHARS = 4000
 _WEB_SEARCH_MAX_ROWS = 8
+#: A URL's query string. A search provider's key rides there
+#: (``CURIO_SEARCH_URL``), and transport errors repeat the URL they failed on.
+URL_QUERY = re.compile(r"\?[^\s'\"()<>]+")
 
 
 def _execute_web_fetch(params: dict) -> tuple[str, str]:
@@ -2298,7 +2301,8 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     except egress.EgressRefused as exc:
         return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
     except Exception as exc:
-        return "error", agent_text.message("tools.search-provider-failed", exc=exc)
+        # The model reads why, never the URL's query, where the provider's key rides.
+        return "error", agent_text.message("tools.search-provider-failed", exc=URL_QUERY.sub("?…", str(exc)))
     # A provider that limits a caller can answer with no results at all, such as
     # an empty 202 or a page of HTML: say so with its status, never as a JSON error.
     body = (result.body or "").strip()

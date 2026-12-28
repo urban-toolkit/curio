@@ -7,8 +7,8 @@ its runs came. A test case may name a file of recorded results
 words, in the form a provider's results take, those that hold the most of the
 query's words first, and asks no search. web.fetch stays live, and so does
 every other run's search. The records are part of the set's version, and a
-run's record names the test cases they answered. A test case's run keeps what
-its searches answered, which later records can be made from.
+run's record names the test cases they answered. A test case's run keeps the
+results its searches gave, which later records can be made from.
 
 A worker's runs are its own (``Worker.run``, its seams installed as a
 worker's are), on the scripted provider, and nothing here opens a socket: the
@@ -24,12 +24,13 @@ import pytest
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.turns import delegates
-from utk_curio.backend.app.agents.domain import skills
+from utk_curio.backend.app.agents.domain import agent_text, skills
 from utk_curio.backend.app.agents.evaluation import benchmark, skill_evals
 from utk_curio.backend.app.agents.infrastructure import egress, testing_provider
 from utk_curio.backend.tests.test_agents import test_skill_eval_calls as calls
 from utk_curio.backend.tests.test_agents.test_skill_eval_calls import scripted  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_skill_eval_search import (  # noqa: F401 - endpoint is a fixture
+    SEARCH_KEY,
     SEARCH_URL,
     _recorded,
     endpoint,
@@ -220,6 +221,25 @@ def test_a_run_with_no_recorded_results_asks_the_search_and_a_test_cases_run_kee
         return
     assert json.loads(kept.read_text(encoding="utf-8")) == [{"q": "oaks", "status": "ok", "answer": {"results": [
         {"title": OAKS["title"], "url": OAKS["url"], "snippet": OAKS["content"]}]}}]
+
+
+def test_of_a_search_that_failed_a_run_keeps_the_status_alone(
+        client, user_and_token, scripted, tmp_path, monkeypatch):  # noqa: F811 - the fixture above
+    """What a failed request says can quote the search's URL, where a
+    provider's key rides, and no file of the run holds it."""
+    worker = calls._worker(client, user_and_token, tmp_path, monkeypatch)
+    said = agent_text.message(
+        "tools.search-provider-failed", exc=f"500 for https://search.provider.test/v1?api_key={SEARCH_KEY}&q=oaks")
+    monkeypatch.setattr(tools, "_execute_web_search", lambda params: ("error", said))
+    task = _research(searches=None)
+    testing_provider.script_chat_capabilities(tools=True)
+    testing_provider.push_replies(calls._call("web.search", {"q": "oaks"}), "It failed.", calls._grade(task))
+    record = worker.run(task)
+    assert "error" not in record, record
+    kept = worker.results / task.path / "outputs" / "searches.json"
+    assert json.loads(kept.read_text(encoding="utf-8")) == [{"q": "oaks", "status": "error"}]
+    files = [path for path in worker.results.rglob("*") if path.is_file()]
+    assert not [path for path in files if SEARCH_KEY in path.read_text(encoding="utf-8")], files
 
 
 def test_a_runs_record_names_the_test_cases_recorded_results_answer(
