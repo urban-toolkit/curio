@@ -306,9 +306,9 @@ def test_rows_are_numbered_over_all_of_them_and_listed_a_page_at_a_time(folder):
     assert 27_000 < len(json.dumps(rows)) < 28_000
 
 
-def test_a_selections_rows_are_their_places_in_the_layer(folder):
-    """The rows of the layer as its node gave it, a line of no length among
-    them, which the function never saw."""
+def test_a_selections_rows_are_their_places_in_the_table_the_function_was_handed(folder):
+    """A line of no length before them is none of its rows: what they are in
+    the layer, the ask ``rows`` tells (``test_line_edits.py``)."""
     lines = [_line((0, 0), (0, 0)), *_streets()]
     name = _stored(_table(lines))
 
@@ -316,9 +316,9 @@ def test_a_selections_rows_are_their_places_in_the_layer(folder):
         answer = _answer(folder, name, "picks", takes="lines", rows=ROWS, tool={"picks": kinds})
         return answer["places"], answer["picked"], "rows" in answer
 
-    assert picked([]) == ([1, 2, 3, 4], 4, False)
-    assert picked(["odd"]) == ([2, 4], 2, False)
-    assert picked(["even", "odd"]) == ([1, 2, 3, 4], 4, False)
+    assert picked([]) == ([0, 1, 2, 3], 4, False)
+    assert picked(["odd"]) == ([1, 3], 2, False)
+    assert picked(["even", "odd"]) == ([0, 1, 2, 3], 4, False)
 
 
 ANSWER = "{'summary': 'S', %s}"
