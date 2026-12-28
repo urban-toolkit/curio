@@ -43,7 +43,7 @@ Tag the bands in the loading node, with rasterio's `update_tags(band, run=..., t
 | 2 | the area: a layer of polygons or points, such as a Map Editor's | no: the whole grid |
 | 3 | Ensemble Map alone: the runs of another variable, for its condition | no |
 
-- **Gather runs with a Simple View, never with a Data Pool.** When each run comes from a node of its own, such as one in each scenario, connect them all to one Simple View, and the Simple View to these nodes. An edge adds or removes a run, with no code. A Data Pool takes each run apart and hands the parts on as one flat list, except when the whole dataflow runs on the server. The nodes then stop. Do not write code that puts the parts together again: put a Simple View in the pool's place.
+- **Gather runs with a Simple View.** When each run comes from a node of its own, such as one in each scenario, connect them all to one Simple View, and the Simple View to circle 0 of these nodes. An edge adds or removes a run, with no code. A Data Pool hands the runs on whole too, but for a few rare cases in which it takes them apart and the nodes stop.
 - **The circles fill from the top,** so an area wired with no table lands on circle 1. Then the call says so: `table=None, area=input_1`.
 - **One input can bring several things.** When the loading node returns a dict, the call reads each by its key: `runs=input_0["rain"], table=input_0["runs"]`.
 - **Every setting is a widget that a new node already has.** Set the widgets' values, and change only the inputs in the code. A setting typed into the code leaves a widget that does nothing. Only a setting that another node gives takes a widget's place, such as `time=input_1["time"]`.
@@ -122,7 +122,8 @@ Many runs can reach a limit somewhere while the map stays low everywhere: they a
 
 Its message names what there is, so take the name from it:
 
-- "one flat list", or "Mixing dicts with non-Series", which stands for the same when `about` is a table: a Data Pool gathered the runs. Put a Simple View in its place.
+- "is a table with a column run, and not": circle 1 holds something other than the table of the runs. When that is another run, gather all the runs with one Simple View, and connect it to circle 0. When it is a loading node's dict, read the table from it by its key.
+- "one flat list", or "Mixing dicts with non-Series", which stands for the same when `about` is a table: a Data Pool took the runs apart. Put a Simple View in its place, which never does. Write no code that puts the parts together again.
 - "does not say which run it holds": tag the bands with `run` in the loading node, or give each run `about` with its `run`.
 - "have no raster yet": every run given is only a row about it. Nothing is wrong with the nodes: run them again once a run has output.
 - "on another grid": bring the runs to one grid where they are loaded. These nodes resample nothing.

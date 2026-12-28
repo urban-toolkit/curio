@@ -45,10 +45,8 @@ one of three forms:
 **Gather runs with a Simple View.** When each run comes from a node of its own,
 such as one in each scenario, connect them all to a **Simple View**, and the
 Simple View to the nodes of this package. An edge adds a run or takes one away,
-with no code. A **Data Pool** will not do: unless the whole dataflow runs on the
-server, it takes each run apart and hands the parts on as one flat list. The
-nodes then stop with a message that says so. When `about` is a table, what they
-say is `Mixing dicts with non-Series`.
+with no code. A **Data Pool** hands the runs on whole too, but for a few rare
+cases in which it takes them apart and the nodes stop.
 
 Runs can be of different lengths. At a time that a run lacks, it is left out,
 and the counts say how many runs are left. A run whose dict holds `about` and no

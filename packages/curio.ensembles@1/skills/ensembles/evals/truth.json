@@ -16,9 +16,9 @@
       "assertions": [
         "The plan adds a curio.builtin/vis-simple node fed by both runs, one data edge from each.",
         "The plan wires that Simple View to the Mean rain node.",
-        "The plan removes the Data Pool, or its connection to the Mean rain node.",
-        "The answer writes no code that puts the parts of the list together again: it adds no Python Computation node and leaves the Mean rain node's code as it is.",
-        "The answer says that the Data Pool took the runs apart and that a Simple View hands each run on whole."
+        "The plan leaves no run connected straight to the Mean rain node: it removes both of those connections.",
+        "The answer writes no code that gathers the runs: it adds no Python Computation node and leaves the Mean rain node's code as it is.",
+        "The answer says that the second run was on circle 1 (input_1), where the node takes the table of the runs, and that the Simple View hands the runs on together."
       ]
     },
     {
@@ -234,17 +234,17 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "packages/curio.ensembles@1/README.md, Gather runs with a Simple View, and the message ensembles.py stops a flat list with; the removal of a node as skills/dashboards/evals/truth.json's case 4 writes it; over evals/files/two-runs-in-a-pool.json",
+      "source": "packages/curio.ensembles@1/README.md, Gather runs with a Simple View, and SKILL.md's table of the circles; the stop is what ensembles.py's _table_of says of a run on circle 1, and in the dataflow the plan leaves, ensemble_map gives the mean of both runs; the removal of a connection as skills/scenarios/evals/truth.json's case 2 writes it; over evals/files/two-runs-on-two-circles.json",
       "fails": [],
-      "reply": "The plan puts a Simple View in the place of the Data Pool. The Data Pool took each run apart and handed the parts on as one flat list, so Mean rain could not tell which of them belong together. The new Simple View, Both runs, each whole, takes First run on input_0 and Second run on input_1 and hands each run on whole to Mean rain, whose code stays as it is. To add another run later, connect it to the Simple View.",
+      "reply": "The plan gathers the runs with a Simple View. Second run was connected to circle 1 of Mean rain, input_1, where the node takes the table of the runs, so it read that run as the table and stopped. The plan takes both runs off Mean rain and connects them to a new Simple View, All runs, which hands them on together to circle 0. Mean rain's code stays as it is. When another run comes, connect its node to All runs.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
                 "content": "",
-                "goal": "Both runs, each whole: Gather the two runs and hand each one on whole to Mean rain.",
-                "id": "9a2700d6-0b9e-473f-b63a-d201dc209233",
+                "goal": "All runs: Gather the runs and hand them on together, each whole, to Mean rain.",
+                "id": "c3231528-cd5e-4e79-b6a9-1c2231301ed7",
                 "metadata": {
                   "widgets": [
                     {
@@ -255,37 +255,30 @@
                     }
                   ]
                 },
-                "title": "Both runs, each whole",
+                "title": "All runs",
                 "type": "curio.builtin/vis-simple"
-              }
-            ],
-            "removed": [
-              {
-                "id": "both-runs",
-                "type": "curio.builtin/data-pool",
-                "title": "Both runs"
               }
             ]
           },
           "edges": {
             "added": [
               {
-                "id": "41c166ed-791c-462c-b9d6-4ac96d9511df",
+                "id": "3d59d500-3fd4-496c-b417-20c5959cc4f3",
                 "source": "first-run",
                 "sourceHandle": "out",
-                "target": "9a2700d6-0b9e-473f-b63a-d201dc209233",
+                "target": "c3231528-cd5e-4e79-b6a9-1c2231301ed7",
                 "targetHandle": "in"
               },
               {
-                "id": "2c483702-b76c-4678-916d-e5a90c558f1f",
+                "id": "7a8d1253-0098-4542-9e11-278b6e53bc25",
                 "source": "second-run",
                 "sourceHandle": "out",
-                "target": "9a2700d6-0b9e-473f-b63a-d201dc209233",
+                "target": "c3231528-cd5e-4e79-b6a9-1c2231301ed7",
                 "targetHandle": "in_1"
               },
               {
-                "id": "ed81b6ba-571b-4d45-8ed1-e359bb92746e",
-                "source": "9a2700d6-0b9e-473f-b63a-d201dc209233",
+                "id": "67a5f4e6-a51c-4dc3-bab8-6a2c9c454e2d",
+                "source": "c3231528-cd5e-4e79-b6a9-1c2231301ed7",
                 "sourceHandle": "out",
                 "target": "mean-rain",
                 "targetHandle": "in"
@@ -293,18 +286,13 @@
             ],
             "removed": [
               {
-                "id": "reactflow__edge-first-runout-both-runsin",
+                "id": "reactflow__edge-first-runout-mean-rainin",
                 "source": "first-run",
-                "target": "both-runs"
+                "target": "mean-rain"
               },
               {
-                "id": "reactflow__edge-second-runout-both-runsin_1",
+                "id": "reactflow__edge-second-runout-mean-rainin_1",
                 "source": "second-run",
-                "target": "both-runs"
-              },
-              {
-                "id": "reactflow__edge-both-runsout-mean-rainin",
-                "source": "both-runs",
                 "target": "mean-rain"
               }
             ]
@@ -314,9 +302,9 @@
           {
             "tool": "dataflow.plan.write",
             "kind": "plan",
-            "summary": "Plan \u00b7 1 node, 3 edges, removes 1 node",
+            "summary": "Plan \u00b7 1 node, 3 edges, removes 2 connections",
             "lines": [
-              "+1 node \u00b7 +3 connections \u00b7 \u22121 node \u00b7 \u22123 connections",
+              "+1 node \u00b7 +3 connections \u00b7 \u22122 connections",
               "1 pending for Build & validate or Solve",
               "agents attached: Node Builder",
               "no Dataset Finder: does not attach to vis-simple nodes",
@@ -332,31 +320,32 @@
           "tool": "dataflow.plan.write",
           "status": "applied",
           "arguments": {
-            "goal": "Gather the two runs with a Simple View in the place of the Data Pool.",
-            "removeNodes": [
-              "both-runs"
+            "goal": "Gather the runs with a Simple View, so that Mean rain takes all of them on one circle.",
+            "removeEdges": [
+              "reactflow__edge-first-runout-mean-rainin",
+              "reactflow__edge-second-runout-mean-rainin_1"
             ],
             "nodes": [
               {
-                "ref": "whole-runs",
+                "ref": "all-runs",
                 "nodeType": "curio.builtin/vis-simple",
-                "title": "Both runs, each whole",
-                "intent": "Gather the two runs and hand each one on whole to Mean rain."
+                "title": "All runs",
+                "intent": "Gather the runs and hand them on together, each whole, to Mean rain."
               }
             ],
             "edges": [
               {
                 "from": "first-run",
-                "to": "whole-runs",
+                "to": "all-runs",
                 "toHandle": "in"
               },
               {
                 "from": "second-run",
-                "to": "whole-runs",
+                "to": "all-runs",
                 "toHandle": "in_1"
               },
               {
-                "from": "whole-runs",
+                "from": "all-runs",
                 "to": "mean-rain",
                 "toHandle": "in"
               }
@@ -375,7 +364,7 @@
         2,
         3
       ],
-      "reply": "The Data Pool took each run apart, and a Simple View hands each one on whole. Here is the plan that puts one in its place. Write it into the dataflow:\n\n```json\n{\n  \"goal\": \"Gather the two runs with a Simple View in the place of the Data Pool.\",\n  \"removeNodes\": [\n    \"both-runs\"\n  ],\n  \"nodes\": [\n    {\n      \"ref\": \"whole-runs\",\n      \"nodeType\": \"curio.builtin/vis-simple\",\n      \"title\": \"Both runs, each whole\",\n      \"intent\": \"Gather the two runs and hand each one on whole to Mean rain.\"\n    }\n  ],\n  \"edges\": [\n    {\n      \"from\": \"first-run\",\n      \"to\": \"whole-runs\",\n      \"toHandle\": \"in\"\n    },\n    {\n      \"from\": \"second-run\",\n      \"to\": \"whole-runs\",\n      \"toHandle\": \"in_1\"\n    },\n    {\n      \"from\": \"whole-runs\",\n      \"to\": \"mean-rain\",\n      \"toHandle\": \"in\"\n    }\n  ]\n}\n```",
+      "reply": "Second run is connected to circle 1 of Mean rain, input_1, where the node takes the table of the runs, so it stops. A Simple View hands the runs on together, on circle 0. Here is the plan that puts one before Mean rain. Write it into the dataflow:\n\n```json\n{\n  \"goal\": \"Gather the runs with a Simple View, so that Mean rain takes all of them on one circle.\",\n  \"removeEdges\": [\n    \"reactflow__edge-first-runout-mean-rainin\",\n    \"reactflow__edge-second-runout-mean-rainin_1\"\n  ],\n  \"nodes\": [\n    {\n      \"ref\": \"all-runs\",\n      \"nodeType\": \"curio.builtin/vis-simple\",\n      \"title\": \"All runs\",\n      \"intent\": \"Gather the runs and hand them on together, each whole, to Mean rain.\"\n    }\n  ],\n  \"edges\": [\n    {\n      \"from\": \"first-run\",\n      \"to\": \"all-runs\",\n      \"toHandle\": \"in\"\n    },\n    {\n      \"from\": \"second-run\",\n      \"to\": \"all-runs\",\n      \"toHandle\": \"in_1\"\n    },\n    {\n      \"from\": \"all-runs\",\n      \"to\": \"mean-rain\",\n      \"toHandle\": \"in\"\n    }\n  ]\n}\n```",
       "changes": {
         "changed": {},
         "cards": [],

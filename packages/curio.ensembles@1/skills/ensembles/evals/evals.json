@@ -22,15 +22,15 @@
     {
       "id": 2,
       "agent": "agent.curio.dataflow-builder@1",
-      "dataflow": "packages/curio.ensembles@1/skills/ensembles/evals/files/two-runs-in-a-pool.json",
-      "prompt": "The Mean rain node stopped. It says the runs came as one flat list and that each run was taken apart. Can you fix it?",
-      "expected_output": "A dataflow plan that puts a Simple View in the place of the Data Pool: it removes the Data Pool, adds one curio.builtin/vis-simple node wired from First run and Second run, one data edge each, and wires it to Mean rain, with no Python node that puts the parts together again and Mean rain's code left as it is; the answer says that the Data Pool takes each run apart and a Simple View hands each one on whole.",
+      "dataflow": "packages/curio.ensembles@1/skills/ensembles/evals/files/two-runs-on-two-circles.json",
+      "prompt": "The Mean rain node stopped. It says: The table of the runs is a table with a column run, and not a dict. Can you fix it? More runs will come, and I don't want to change its code for each one.",
+      "expected_output": "A dataflow plan that gathers the runs with one Simple View: it adds one curio.builtin/vis-simple node wired from First run and Second run, one data edge each, removes the two connections that go straight from a run to Mean rain, and wires the Simple View to Mean rain in their place, with no Python node that gathers the runs and Mean rain's code left as it is; the answer says that the second run was on circle 1, where the node takes the table of the runs, and that the Simple View hands all the runs on together, so another run is one more connection to it.",
       "assertions": [
         "The plan adds a curio.builtin/vis-simple node fed by both runs, one data edge from each.",
         "The plan wires that Simple View to the Mean rain node.",
-        "The plan removes the Data Pool, or its connection to the Mean rain node.",
-        "The answer writes no code that puts the parts of the list together again: it adds no Python Computation node and leaves the Mean rain node's code as it is.",
-        "The answer says that the Data Pool took the runs apart and that a Simple View hands each run on whole."
+        "The plan leaves no run connected straight to the Mean rain node: it removes both of those connections.",
+        "The answer writes no code that gathers the runs: it adds no Python Computation node and leaves the Mean rain node's code as it is.",
+        "The answer says that the second run was on circle 1 (input_1), where the node takes the table of the runs, and that the Simple View hands the runs on together."
       ],
       "checks": [
         {"assertion": 1, "kind": "node-added", "type": "curio.builtin/vis-simple", "count": 1},

@@ -12,7 +12,8 @@ Both nodes hold their settings and one call of the package's module,
   unit, held another way;
 - what each stop says;
 - the templates' own code, run as the sandbox runs it: the README's and the
-  skill's examples, and a dataflow whose runs a Simple View gathers.
+  skill's examples, and a dataflow whose runs a Simple View or a Data Pool
+  gathers.
 """
 from __future__ import annotations
 
@@ -791,13 +792,15 @@ def test_what_cannot_be_done_stops_and_names_what_there_is(ensembles, given, sto
     lambda rain, heat: [rain, rain, rain, rain],
 ], ids=["rasters and rows", "rasters of two variables", "rasters of one variable"])
 def test_runs_that_were_taken_apart_stop_and_name_the_simple_view(given, parts):
-    """What a Data Pool hands on of several runs that are dicts: which parts
-    belong together is lost, so nothing puts them together again."""
+    """What a Data Pool can still hand on of several runs that are dicts, in a
+    few rare cases: which parts belong together is lost, so nothing puts them
+    together again."""
     for call in (given.over_time, given.map_at):
         with pytest.raises(ValueError) as stopped:
             call(parts(*given.taken_out))
         said = str(stopped.value)
-        assert "one flat list of 4 parts" in said and "Gather the runs with a Simple View in its place" in said, said
+        assert "one flat list of 4 parts" in said and "A Data Pool can hand several runs on like that" in said, said
+        assert "Gather them with a Simple View in its place" in said, said
 
 
 # ---------------------------------------------------------------------------
@@ -919,11 +922,16 @@ return {{"rain": rasterio.open(path), "about": {{"run": "{name}", "ice": "{ice}"
 
 
 @pytest.mark.parametrize("limit, reached", [("6", [1, 1, 0, 0, 1, 1]), ("", [None] * 6)], ids=["with a limit", "with none"])
-def test_a_simple_view_gathers_runs_and_every_output_reads_back(tmp_curio, monkeypatch, limit, reached):
-    """Three nodes make a run each, a Simple View gathers them, and both nodes
-    take the list. What each returns is kept and read by the node below: a dict
-    of rasters, and a dict of three tables, whose columns that only a limit
-    fills come back empty without one."""
+@pytest.mark.parametrize("gathers", ["curio.builtin/vis-simple", "curio.builtin/data-pool"], ids=["a Simple View", "a Data Pool"])
+def test_a_simple_view_or_a_data_pool_gathers_runs_and_every_output_reads_back(
+    tmp_curio, monkeypatch, gathers, limit, reached,
+):
+    """Three nodes make a run each, a Simple View or a Data Pool gathers them,
+    and both nodes take the list, the same either way, in a run on the server.
+    (What a page sends a node below a pool is ``test_data_pool_hand_on.py``'s.)
+    What each returns is kept and read by the node below: a dict of rasters,
+    and a dict of three tables, whose columns that only a limit fills come back
+    empty without one."""
     from utk_curio.backend.app.execution import runner
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
     from utk_curio.sandbox.app.worker import _worker_init, execute_code
@@ -931,11 +939,11 @@ def test_a_simple_view_gathers_runs_and_every_output_reads_back(tmp_curio, monke
     from utk_curio.sandbox.util.package_modules import shape
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
-    python, view = "curio.builtin/python-computation", "curio.builtin/vis-simple"
+    python = "curio.builtin/python-computation"
     nodes = [{"id": name, "type": python,
               "content": A_RUN.format(first=FIRST, later=LATER, value=value, name=name, ice=ice)}
              for name, value, ice in (("a", 1, "thin"), ("b", 2, "thick"), ("c", 6, "thin"))]
-    nodes += [{"id": "gathered", "type": view, "content": ""}]
+    nodes += [{"id": "gathered", "type": gathers, "content": ""}]
     for name, values in (
         ("ensemble-map", {"group_by": "ice", "group": "thin", "time": LATER, "measure": "share", "limit": "12"}),
         ("ensemble-over-time", {"group_by": "ice", "limit": limit, "intervals": [2], "unit": "mm"}),
@@ -955,7 +963,7 @@ def test_a_simple_view_gathers_runs_and_every_output_reads_back(tmp_curio, monke
     spec = {"dataflow": {"nodes": nodes, "edges": [
         {"id": f"e{index}", "source": source, "target": target, "sourceHandle": "out", "targetHandle": handle}
         for index, (source, target, handle) in enumerate(wires)]}}
-    roster = {node["type"]: {"executable": node["type"] != view, "engine": "python", "hasWidgets": True} for node in nodes}
+    roster = {node["type"]: {"executable": node["type"] != gathers, "engine": "python", "hasWidgets": True} for node in nodes}
 
     monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_curio / ".curio" / "data"))
     release_connection()

@@ -209,8 +209,8 @@ def _parts(given, what: str) -> list:
     if isinstance(given, list) and alone and (other or any(map(_was_taken_out, alone))):
         raise EnsembleError(
             f"{what} came as one flat list of {len(given)} parts, and not as a list of runs: each run was taken apart, "
-            "and which parts belong together is lost. A Data Pool of several runs hands them on like that. Gather the "
-            "runs with a Simple View in its place, which hands each one on whole."
+            "and which parts belong together is lost. A Data Pool can hand several runs on like that. Gather them with "
+            "a Simple View in its place, which hands each one on whole."
         )
     if other:
         at, part = other[0]

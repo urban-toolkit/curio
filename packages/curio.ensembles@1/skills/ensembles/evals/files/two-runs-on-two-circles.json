@@ -1,10 +1,10 @@
 {
   "dataflow": {
     "name": "Two weather runs",
-    "description": "Two runs of a weather model, each loaded by a node of its own, gathered by a Data Pool for a map of their mean rain.",
+    "description": "Two runs of a weather model, each loaded by a node of its own and connected to a map of their mean rain.",
     "task": "Map the mean rain of the two runs.",
     "timestamp": 0,
-    "provenance_id": "ensembles-two-runs-in-a-pool",
+    "provenance_id": "ensembles-two-runs-on-two-circles",
     "packages": [
       "curio.ensembles@1"
     ],
@@ -39,25 +39,12 @@
         }
       },
       {
-        "id": "both-runs",
-        "type": "curio.builtin/data-pool",
-        "title": "Both runs",
-        "x": 645,
-        "y": 215,
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Gather the two runs for the map.",
-        "metadata": {
-          "keywords": []
-        }
-      },
-      {
         "id": "mean-rain",
         "type": "curio.ensembles/ensemble-map",
         "title": "Mean rain",
-        "x": 1290,
+        "x": 645,
         "y": 215,
-        "content": "from ensembles import ensemble_map\n\nreturn ensemble_map(\n    runs=input_0,\n    output_file=curio_output_file,\n    group_by=[!! group_by !!], group=[!! group !!], time=[!! time !!],\n    measure=[!! measure !!], quantile=float([!! quantile !!]), limit=[!! limit !!], spread=[!! spread !!],\n    condition_limit=[!! condition_limit !!], variable=[!! variable !!], unit=[!! unit !!],\n)\n",
+        "content": "from ensembles import ensemble_map\n\nreturn ensemble_map(\n    runs=input_0, table=input_1, area=input_2, condition=input_3,\n    output_file=curio_output_file,\n    group_by=[!! group_by !!], group=[!! group !!], time=[!! time !!],\n    measure=[!! measure !!], quantile=float([!! quantile !!]), limit=[!! limit !!], spread=[!! spread !!],\n    condition_limit=[!! condition_limit !!], variable=[!! variable !!], unit=[!! unit !!],\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "In each cell, the mean rain of the two runs at one time.",
@@ -145,25 +132,18 @@
     ],
     "edges": [
       {
-        "id": "reactflow__edge-first-runout-both-runsin",
+        "id": "reactflow__edge-first-runout-mean-rainin",
         "source": "first-run",
-        "sourceHandle": "out",
-        "target": "both-runs",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-second-runout-both-runsin_1",
-        "source": "second-run",
-        "sourceHandle": "out",
-        "target": "both-runs",
-        "targetHandle": "in_1"
-      },
-      {
-        "id": "reactflow__edge-both-runsout-mean-rainin",
-        "source": "both-runs",
         "sourceHandle": "out",
         "target": "mean-rain",
         "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-second-runout-mean-rainin_1",
+        "source": "second-run",
+        "sourceHandle": "out",
+        "target": "mean-rain",
+        "targetHandle": "in_1"
       }
     ]
   }
