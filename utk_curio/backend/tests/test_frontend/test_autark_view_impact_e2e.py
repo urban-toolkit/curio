@@ -42,6 +42,7 @@ from io import BytesIO
 
 import pytest
 
+from .test_widget_tags_e2e import _open_tab
 from .utils import (
     api_json,
     assert_autark_map_drawn,
@@ -678,8 +679,10 @@ return {
 
     # Another row is another place: from above, a pick on a window lights it too, and one on the roof, which is no
     # window's, clears the picks.
+    _open_tab(page, MAP, "grammar")
     set_node_code(page, MAP, json.dumps(standing("aloft"), indent=2))
     _play(page, MAP)
+    _open_tab(page, MAP, "output")
     frame_nodes(page, [MAP])
     _wait_for(lambda: page.evaluate(_VIEW_JS, MAP), lambda view: max(abs(a - b) for a, b in zip(_eye(view), aloft)) < 0.05,
               f"the map does not stand at {aloft}")
