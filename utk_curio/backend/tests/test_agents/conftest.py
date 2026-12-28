@@ -163,6 +163,18 @@ def _no_endpoint_seen_thinking():
 
 
 @pytest.fixture(autouse=True)
+def _every_portals_requests_unspent():
+    """Every test starts with each portal's requests of the minute unspent, as
+    the Discovery Catalog's tests do. The limiter counts them for the process,
+    by account and portal, and every test's accounts have the same ids, so
+    what the tests before searched decided whether a portal answered a test's
+    search or was rate limited in the middle of it."""
+    from utk_curio.backend.app.discovery.infrastructure import ratelimit
+
+    ratelimit.limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def _pinned_repair_budget(monkeypatch):
     """dev/127: pin the repair loop to the historical THREE attempts.
 
