@@ -1824,7 +1824,7 @@ press its row's Solve in the {name}'s chat to build {node} from it
 
 ## delegate.in-words-alone
 
-[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. What you make of the text takes a call of your own.{there}]
+[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. To put any of it in the dataflow, make a call of your own.{there}]
 
 ## delegate.ask-there
 
@@ -3086,7 +3086,7 @@ the server holds no output of what feeds {node}, so there are no lines to check.
 
 ## network.no-editor-either
 
-If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one before {node}, and the user connects it.
+If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one, connected to what feeds {node}, and the user connects it to {node}.
 
 ## network.browser-only
 
