@@ -17,6 +17,11 @@ node, keeps its code.
 A tab opened before this sent the whole dataflow, code and all, as one line
 labelled ``Current Trill:``; that line is left out, and the graph is sent in
 its place. Which reads take the graph is the manifest's, never an agent id.
+
+What the asker selected in charts and maps, which only the tab holds, is a
+line of its own there, for an agent that reads ``externalSelection``. The
+server reads it back for ``node.output.read`` of the rows they selected
+(:func:`selections`, ``output_rows.py``).
 """
 
 from __future__ import annotations
@@ -27,12 +32,17 @@ from collections.abc import Iterable, Mapping
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.turns import policy as agents_policy
 from utk_curio.backend.app.agents.domain import agent_text, builtin
+from utk_curio.backend.app.collaboration import shared_selections
 
 #: The reads whose context is the dataflow's graph on any target.
 GRAPH_READS = ("graphContext", "dataflowContext")
 #: The read whose context is the graph away from a node, and on a node that
 #: node's own snapshot, which the browser composes.
 TARGET_READ = "targetContext"
+#: The read whose context is what the asker selected in each view.
+SELECTIONS_READ = "externalSelection"
+#: How the line of those selections starts, as the browser writes it.
+SELECTIONS = "Selections in the user's views: "
 #: How the line a tab opened before this sent of the whole dataflow starts.
 OLD_TAB_DATAFLOW = "Current Trill: "
 
@@ -52,6 +62,39 @@ def takes_the_graph(reads: Iterable[str] | None, target: Mapping | None) -> bool
         return True
     on_a_node = isinstance(target, Mapping) and target.get("kind") == "node" and bool(target.get("targetId"))
     return TARGET_READ in declared and not on_a_node
+
+
+def _selection(raw: object) -> dict | None:
+    """One view's selection as the browser sends it
+    (``viewSelections.liveSelections``), or None for one that picks nothing:
+    its ``node`` and ``view``, None for a node's one view; the ``field`` whose
+    ``values`` name what it picks, the first of them when there are many,
+    None when none does; and its ``count`` of rows, or of a map's tiles
+    (``tiles``)."""
+    if not isinstance(raw, Mapping) or not isinstance(raw.get("node"), str):
+        return None
+    tiles = "tiles" in raw
+    count, keys, view, field = raw.get("tiles" if tiles else "rows"), raw.get("keys"), raw.get("view"), raw.get("field")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1 or not isinstance(keys, list):
+        return None
+    return {"node": raw["node"], "view": view if isinstance(view, str) and view else None,
+            "field": field if isinstance(field, str) and field else None,
+            "values": [key for key in keys if shared_selections.is_value(key)], "count": count, "tiles": tiles}
+
+
+def selections(manifest, run_context: str | None) -> list[dict] | None:
+    """The asker's own selections their message carries, in the lines the
+    browser sent with it (*run_context*), each as :func:`_selection` reads
+    it; none when they selected nothing. None for an agent whose reads do not
+    take them, which is told of none."""
+    if manifest is None or SELECTIONS_READ not in {str(read) for read in manifest.inputs_reads or ()}:
+        return None
+    line = next((line for line in (run_context or "").split("\n") if line.startswith(SELECTIONS)), None)
+    try:
+        sent = json.loads(line[len(SELECTIONS):]) if line is not None else []
+    except ValueError:
+        sent = []
+    return [one for one in map(_selection, sent if isinstance(sent, list) else []) if one is not None]
 
 
 def _a_whole_dataflow(line: str) -> bool:

@@ -3875,7 +3875,7 @@ values are found in one column: name it with column, such as "building_id"
 
 ## output-rows.selected-invalid
 
-selected must be true: it reads the rows an agent selected in one view of the node, named by view when the node has several
+selected must be true: it reads the rows selected in one view of the node, named by view when the node has several: an agent's selection or, when none stands there, that of the person you work for
 
 ## output-rows.name-not-text
 
@@ -3895,7 +3895,35 @@ node {node_id}'s output has {count} parts, counted from 0, so it has no part {pa
 
 ## output-rows.no-selection
 
-no agent has selected rows in {view}: node.read lists each view's selection by its count
+nobody has selected rows in {view}: node.read lists each view's agent selection by its count, and the message you answer lists what the person you work for selected
+
+## output-rows.no-selection-in-context
+
+no agent has selected rows in {view}, and what the person you work for selected is not in your context: read it by its values, with column, when you know them, or ask which rows they mean
+
+## output-rows.own-which-view
+
+the person you work for has a selection in several views of {node}: name one with view: {views}
+
+## output-rows.own-no-values
+
+the person you work for has selected {count} in {view}, and their message names none of them, so they cannot be found here: ask which ones they mean
+
+## output-rows.own-tiles
+
+{view} selects the tiles of its map, which are rows of no table, so there are none to read. The person you work for has selected {count} there, by {field}: {values}.
+
+## output-rows.own-selection
+
+The person you work for selected these.
+
+## output-rows.own-selection-not-exact
+
+The person you work for selected {rows} rows here, and their message names them by {values} values of {field}, which {count} rows of this output hold: these are not exactly the rows they selected, so say so.
+
+## output-rows.agents-and-own
+
+An agent selected these. The person you work for has another selection there, of {count}, which their message lists.
 
 ## output-rows.not-on-the-server
 

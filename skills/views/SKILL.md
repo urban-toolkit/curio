@@ -27,7 +27,7 @@ To read rows past the first ones, name them one way:
 - where: one condition on one column, with one of =, !=, <, <=, >, >= and in;
 - top: the n rows with the largest or the smallest values of a column;
 - values: the rows that hold any of a list of values in one column, named by column; on a view, its key field when column is left out;
-- selected: true, the rows an agent selected in the node's view, named by view on a node of several views.
+- selected: true, the rows selected in the node's view, named by view on a node of several views: an agent's selection or, when none stands there, the user's own.
 
 It answers how many rows match and at most 50 of them, each with its position in the output and its cells, long texts cut; notShown names the positions of the rows it left out. For one of the inputs a node of several hands on, as a chart or a pool does, add part, from 0; a list, a tuple or a dict a node returned is one output. Quote counts and values from these rows, never from the first rows alone.
 
@@ -39,7 +39,7 @@ view.picture sees a view as the user's tab draws it. A photo, a video's frame, a
 
 ### The user's selections
 
-A message carries what the user selected in charts and maps: for each view that holds a selection, its node, the view, the field that identifies its rows, how many rows, or tiles of a map's photo, and up to 200 of their keys. Read it as what they mean by "these", "the selected buildings" or "my selection". A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
+A message carries what the user selected in charts and maps: for each view that holds a selection, its node, the view, the field that identifies its rows, how many rows, or tiles of a map's photo, and up to 200 of their keys. Read it as what they mean by "these", "the selected buildings" or "my selection". node.output.read with selected: true reads its rows, and its selection says whose they are and when they are not exactly the rows the user selected: say so too. A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
 
 ### Selecting in a chart or a map
 
