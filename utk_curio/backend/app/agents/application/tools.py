@@ -2277,7 +2277,6 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     from urllib.parse import quote
 
     from utk_curio.backend.app.agents.infrastructure import egress
-    from utk_curio.backend.app.common import sink_keys
 
     query = params.get("q")
     if not isinstance(query, str) or not query.strip():
@@ -2311,12 +2310,19 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
         return "error", agent_text.message("tools.search-provider-not-json", status=result.status)
     if result.status != 200:
         return "error", agent_text.message("tools.search-provider-error", status=result.status)
-    rows_raw = _search_rows_of(payload)
-    # The answer is read as it came; each field is out of every key of the
-    # run's scope before it is cut, so no cut keeps a part of one.
+    return search_answer(_search_rows_of(payload))
+
+
+def search_answer(found: list | None) -> tuple[str, str]:
+    """web.search's answer of the result rows *found*, as a provider gives
+    them: the first :data:`_WEB_SEARCH_MAX_ROWS`, each its title, its URL and
+    its snippet. The rows are read as they came; each field is out of every
+    key of the run's scope before it is cut, so no cut keeps a part of one."""
+    from utk_curio.backend.app.common import sink_keys
+
     keys = sink_keys.keys()
     rows = []
-    for row in (rows_raw or [])[:_WEB_SEARCH_MAX_ROWS]:
+    for row in (found or [])[:_WEB_SEARCH_MAX_ROWS]:
         if not isinstance(row, dict):
             continue
         rows.append({

@@ -3,7 +3,8 @@
 ``scripts/ci_skill_evals.py run`` writes one folder per model, the
 ``agent_eval.py skills`` run folder of that model (``results/<model>/skills-*/``),
 and then calls this. It reads each folder's ``run.json`` (the model, the
-commit, each skill's measure and the web search its runs asked, which the
+commit, each skill's measure, and the web search its runs asked with the test
+cases recorded results answered instead, both of which the
 page and the summary name under their heading), its ``summary.json`` (each
 skill's pass rates and trigger rates, as the runner counted them) and every
 run's own record and transcript, and shows, per model and skill:
@@ -633,6 +634,17 @@ def searched(models: list[ModelRun]) -> str | None:
     return "; ".join(found) or None
 
 
+def recorded(models: list[ModelRun]) -> str | None:
+    """The test cases whose runs asked no search, as recorded results answered
+    them, by skill, as each model's ``run.json`` names them
+    (``recordedSearches``); None when there is none."""
+    found: dict[str, set] = {}
+    for run in models:
+        for skill, cases in (run.meta.get("recordedSearches") or {}).items():
+            found.setdefault(skill, set()).update(cases)
+    return ", ".join(f"{skill} {' and '.join(map(str, sorted(found[skill])))}" for skill in sorted(found)) or None
+
+
 def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_url: str | None) -> str:
     """The job summary: the verdict, then per model its totals and its skills."""
     visual = scope.get("set") == VISUAL
@@ -640,9 +652,10 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
     lines.append(f"What this run measured: **{scope.get('measure', '?')}**. " + " ".join(
         f"{line}." for line in (scope.get("why") or [])[:6]))
     lines.append("")
-    search = searched(models)
+    search, by_record = searched(models), recorded(models)
     if search:
-        lines += [f"Web search: **{search}**.", ""]
+        lines += [f"Web search: **{search}**." + (
+            f" Answered from recorded results instead: **{by_record}**." if by_record else ""), ""]
     if page_url:
         name = VISUAL_PAGE if visual else PAGE
         lines += [f"[Open {name}]({page_url}): every model, skill and failed assertion.", ""]
@@ -821,10 +834,12 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
              f"<p>What this run measured: <b>{escape(str(scope.get('measure', '?')))}</b>.</p><ul>"]
     parts += [f"<li>{escape(line)}</li>" for line in scope.get("why") or []]
     parts.append("</ul>")
-    search = searched(models)
+    search, by_record = searched(models), recorded(models)
     if search:
         parts.append(f"<p>Web search: <b>{escape(search)}</b>. The numbers of a skill whose agents search the "
-                     "web compare only with runs of the same search.</p>")
+                     "web compare only with runs of the same search." + (
+                         f" Answered from recorded results instead, the same in every run: <b>{escape(by_record)}</b>."
+                         if by_record else "") + "</p>")
     if problems:
         parts.append('<h2 class="bad">Failed</h2><ul>')
         parts += [f'<li class="bad">{escape(problem)}</li>' for problem in problems]

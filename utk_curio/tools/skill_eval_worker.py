@@ -80,6 +80,11 @@ runs, so no sandbox either.
   and as it ends (``turns.delegates._delegation_part_for``, its card), with
   its outcome as the card says it. The grader and ``outputs/calls.json`` are
   shown each one in its place among the calls.
+- **The web searches:** a run's web.search asks the search the app asks, or,
+  in a test case that names recorded results, answers from them with no
+  search made (:meth:`Worker._searching`). ``outputs/searches.json`` keeps
+  each query of a test case's run with the results it gave, which later
+  recorded results can be made from.
 - **Graded:** a test case's answer goes to the grader through the same code,
   with the words of the base entry's ``skill-evals.md``: the model measured,
   or the one ``CURIO_EVAL_GRADER_MODEL`` names on the same endpoint, the
@@ -140,6 +145,7 @@ from utk_curio.backend import config as backend_config  # noqa: E402
 from utk_curio.backend.app import create_app  # noqa: E402
 from utk_curio.backend.app.agents.application import askers, attachments, skill_runs, tool_rounds  # noqa: E402
 from utk_curio.backend.app.agents.application import output_pictures, view_pictures  # noqa: E402
+from utk_curio.backend.app.agents.application import tools as agents_tools  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes  # noqa: E402
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans  # noqa: E402
 from utk_curio.backend.app.agents.application.turns import delegates as agents_delegates  # noqa: E402
@@ -298,6 +304,8 @@ class _Seams:
         self.model_calls: list[dict] = []
         #: Each tool call the run made, in call order (:meth:`called`).
         self.tool_calls: list[dict] = []
+        #: Each web search the run made, in order, with the results it gave (:meth:`Worker._searching`).
+        self.searches: list[dict] = []
         #: How many tool requests are running now: a plan made while none is
         #: was a fenced reply's plan block.
         self.requests = 0
@@ -1048,6 +1056,34 @@ class Worker:
         """Ask *request* of the run's agent and wait for its turn to end."""
         return self._json("POST", url, request)
 
+    @contextlib.contextmanager
+    def _searching(self, task: skill_evals.Task):
+        """The block's web searches (``tools._execute_web_search``) are noted,
+        each with the results it gave, and answered from the recorded results
+        *task* names (``skill_evals.recorded_results``), when it names them:
+        whatever the query, those that hold the most of its words first, in
+        the form a provider's take, and no search is made. Of a search that
+        failed its status alone is noted: its words may quote the search's
+        URL, where a provider's key can ride."""
+        rows = skill_evals.recorded_results(task.searches) if task.searches else None
+        search = agents_tools._execute_web_search
+
+        def _execute_web_search(params):
+            query = params.get("q")
+            if rows is None or not isinstance(query, str) or not query.strip():
+                status, text = search(params)
+            else:
+                status, text = agents_tools.search_answer(skill_evals.ranked(rows, query))
+            answer = {"answer": _json_object(text) or text} if status == "ok" else {}
+            self.seams.searches.append({"q": query, "status": status, **answer})
+            return status, text
+
+        agents_tools._execute_web_search = _execute_web_search
+        try:
+            yield
+        finally:
+            agents_tools._execute_web_search = search
+
     def _attempt(self, task: skill_evals.Task, message: str, folder: Path, record: dict):
         """One attempt at *task*'s run, on a dataflow and an attachment of its
         own; returns ``(the run's status or None, its reply, project id, the
@@ -1067,7 +1103,8 @@ class Worker:
             request = self._request(message, attachment, before)
             record["contextChars"] = len(request.get("context") or "")
             try:
-                status, body = self._ask(url, request)
+                with self._searching(task):
+                    status, body = self._ask(url, request)
                 record["stoppedEarly"] = False
                 if status >= 400:
                     record["error"] = f"the run answered {status}: {body.get('error') or body}"
@@ -1151,6 +1188,8 @@ class Worker:
             changes = self._changes(before, project_id, body)
             calls = self._calls()
             self._outputs(folder, body, changes, calls)
+            if self.seams.searches:
+                _write(folder / "outputs" / "searches.json", scrub(self.seams.searches, values=self.secrets))
             self._keep_evidence(folder)
             _write(folder / "timing.json", timing)
             # A capture asks nothing, so it has no assertion to grade.

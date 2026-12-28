@@ -1,0 +1,85 @@
+{
+  "recorded": "2026-12-27, 03:58 to 03:59 UTC: what the Skill evaluations' web search answered six runs of this test case, as their replies and notes cite it. A title is the words a run linked the page by, or its name for it, and a content is what the runs say its snippet said.",
+  "results": [
+    {
+      "title": "San Francisco Street Tree Inventory, DataSF",
+      "url": "https://data.sf.gov/City-Infrastructure/San-Francisco-Street-Tree-Inventory/tkzw-k3nq",
+      "content": "Every street tree in the city's inventory, one row per tree."
+    },
+    {
+      "title": "Street Tree Inventory, City of Ann Arbor Open Data Portal",
+      "url": "https://data.a2gov.org/city-of-ann-arbor/street-trees-inventory",
+      "content": "Map and charts by species and size, plus pruning and planting activity. Updated Sep 2025."
+    },
+    {
+      "title": "2015 Street Tree Census, NYC Open Data",
+      "url": "https://data.cityofnewyork.us/Environment/2015-Street-Tree-Census-Tree-Data/uvpi-gqnh",
+      "content": "Species, diameter and health of tree data from the 2015 census."
+    },
+    {
+      "title": "City Tree Inventory, Norfolk Data Portal",
+      "url": "https://data.norfolk.gov/Environment/City-Tree-Inventory/cmvv-agyb",
+      "content": "City-managed trees, mostly on public streets and rights of way. Updated on weekdays. No official re-inventory has been done since the original survey."
+    },
+    {
+      "title": "Urban Forestry Street Trees, Open Data DC",
+      "url": "https://opendata.dc.gov/datasets/urban-forestry-street-trees",
+      "content": "Managed trees and tree locations."
+    },
+    {
+      "title": "Street Tree Inventory, Active Records",
+      "url": "https://gis-pdx.opendata.arcgis.com/datasets/PDX::street-tree-inventory-active-records/about",
+      "content": ""
+    },
+    {
+      "title": "Mapping Philadelphia's Urban Forest",
+      "url": "https://www.phila.gov/posts/open-data-digital-transformation/2016-08-05-mapping-philadelphias-urban-forest/",
+      "content": "A geospatial dataset of about 112,000 street tree points."
+    },
+    {
+      "title": "streets.lacity.gov",
+      "url": "https://streets.lacity.gov/resources/tree-inventory",
+      "content": "The city's Bureau of Street Services publishes its tree inventory."
+    },
+    {
+      "title": "OpenTrees.org",
+      "url": "https://opentrees.org/",
+      "content": "About 13.9 million municipal street and park trees harvested from open data sources across many cities and countries."
+    },
+    {
+      "title": "catalog.data.gov",
+      "url": "https://catalog.data.gov/dataset/?tags=street-trees",
+      "content": "A published urban tree inventory of 929,823 street trees collected 2006 to 2013 across 49 California cities."
+    },
+    {
+      "title": "Street Tree Census",
+      "url": "https://catalog.data.gov/dataset/?tags=trees",
+      "content": "1995, volunteer-run by NYC Parks."
+    },
+    {
+      "title": "datadryad.org",
+      "url": "https://datadryad.org/dataset/doi:10.5061/dryad.2jm63xsrf",
+      "content": "A standardized dataset of 5,660,237 trees from 63 of the largest US cities, built from city and neighborhood tree inventories."
+    },
+    {
+      "title": "Species clustering, climate effects, and introduced species in 5 cities (PMC)",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9578703/",
+      "content": "About 5.66 million trees from 63 of the largest US cities, with location, health and species."
+    },
+    {
+      "title": "Zenodo",
+      "url": "https://zenodo.org/records/6726506",
+      "content": "A standardized dataset of about 5.66 million street and city trees from 63 of the largest US cities."
+    },
+    {
+      "title": "USDA Forest Service, My City's Trees",
+      "url": "https://research.fs.usda.gov/products/dataandtools/my-citys-trees",
+      "content": "An application giving access to Urban FIA data for targeted cities, expanding toward about 100 cities."
+    },
+    {
+      "title": "clairwyant.com",
+      "url": "https://clairwyant.com/resources/municipalities-public-datasets/",
+      "content": "Official open-data portals for 250 large US cities."
+    }
+  ]
+}

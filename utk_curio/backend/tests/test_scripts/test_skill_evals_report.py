@@ -248,6 +248,31 @@ def test_the_page_the_summary_and_the_numbers_name_the_web_search_the_runs_asked
         assert "Web search:" not in (tmp_path / name).read_text(encoding="utf-8"), name
 
 
+def test_the_page_and_the_summary_name_the_test_cases_recorded_results_answered(tmp_path):
+    """They stand beside the search the other runs asked, each skill's test
+    cases named once, however many models ran them."""
+    floors, prices, previous = _config(tmp_path)
+    folder = _results(tmp_path)
+    meta = {**json.loads((folder / "run.json").read_text(encoding="utf-8")), "search": "searxng:8080"}
+    _write(folder / "run.json", {**meta, "recordedSearches": {"trees": [2, 7]}})
+    other = tmp_path / "results" / report.slug(GEMMA) / folder.name
+    shutil.copytree(folder, other)
+    _write(other / "run.json", {**meta, "model": GEMMA, "recordedSearches": {"trees": [2], "birds": [1]}})
+    build = {"scope": {}, "probes": {name: {"ok": True, "seconds": 1.0} for name in (HAIKU, GEMMA)},
+             "previous": previous, "floors": floors, "prices": prices}
+    report.build(tmp_path, [HAIKU, GEMMA], **build)
+    page = (tmp_path / report.PAGE).read_text(encoding="utf-8")
+    summary = (tmp_path / report.SUMMARY).read_text(encoding="utf-8")
+    assert "Answered from recorded results instead, the same in every run: <b>birds 1, trees 2 and 7</b>." in page
+    assert "Web search: **searxng:8080**. Answered from recorded results instead: **birds 1, trees 2 and 7**." in summary
+    for each in (folder, other):
+        _write(each / "run.json", meta)
+    report.build(tmp_path, [HAIKU, GEMMA], **build)
+    for name in (report.PAGE, report.SUMMARY):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        assert "searxng:8080" in text and "recorded results" not in text, name
+
+
 def test_the_benchmark_s_leaderboard_and_main_s_last_run(tmp_path):
     """The page and the summary hold the benchmark of each model's run: its
     leaderboard, each skill's success per model, and the run against main's

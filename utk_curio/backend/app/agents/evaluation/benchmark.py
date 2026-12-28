@@ -1,7 +1,8 @@
 """The skills benchmark: one fixed, versioned set, scored the same way for every model.
 
 The set is every skill's ``evals/evals.json`` (its test cases and trigger
-queries) with the grader's words (``skill-evals.md``). Its **version** is a hash
+queries), with the recorded web search results its test cases name, and the
+grader's words (``skill-evals.md``). Its **version** is a hash
 of those files (:func:`version`): numbers compare only within one version. The
 visual set (``evals/visual.json``) is scored apart, by the same rules, and its
 version also takes the page that tells its grader how to judge
@@ -76,9 +77,10 @@ GRADER_FLOOR = 0.9
 
 
 def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
-    """The set's version: a hash of every skill's file of it and of the
-    grader's words, and for the visual set of each dataflow its test cases
-    name; the same for the same files wherever they are."""
+    """The set's version: a hash of every skill's file of it, of the recorded
+    web search results its test cases name and of the grader's words, and for
+    the visual set of each dataflow its test cases name; the same for the
+    same files wherever they are."""
     evals = sorted(evals, key=lambda found: found.name)
     visual = any(skill.which == skill_evals.VISUAL for skill in evals)
     digest = hashlib.sha256()
@@ -89,6 +91,8 @@ def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
             digest.update(b"")
     for skill in evals:
         digest.update(b"\0" + skill.name.encode("utf-8") + b"\0" + skill.file.read_bytes())
+        for searches in dict.fromkeys(case.searches for case in skill.cases if case.searches):
+            digest.update(b"\0" + searches.read_bytes())
         if skill.which == skill_evals.VISUAL:
             for flow in dict.fromkeys(case.context.dataflow for case in skill.cases):
                 digest.update(b"\0" + flow.read_bytes())

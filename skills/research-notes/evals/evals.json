@@ -25,6 +25,7 @@
         "Each other note it creates is a curio.builtin/note that holds one finding, and links where it was found, under any words, such as [source](https://...), not the bare URL.",
         "The reply states the answer in prose as well."
       ],
+      "search_results": "evals/files/street-tree-searches.json",
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "web.search"}
       ]
