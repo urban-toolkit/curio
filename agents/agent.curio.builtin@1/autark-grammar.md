@@ -64,6 +64,22 @@ A uniform is written inline or as {"fromFeature": {...}}. {directive} Its "itera
 
 Each entry of its "layers" requires {layer_fields}, with a "type" of {layer_types}, and its "viewpoints" requires {viewpoint_fields}.
 
+## looks
+
+Its "viewpoints" also take "direction", in place of "sampling": {"bearing": "bearing", "pitch": "pitch"} names the columns of each row's compass heading and tilt above the horizon, in degrees, or {"vector": "normal"} the column of a direction [x, y, z], such as a window's. With "turns": [-30, 0, 30] each row looks at those angles too, and its shares are the mean of its looks. With "aggregation": {"type": "classes", "by": "class"}, each layer counts by the column its "classProperty" names, or under its "id" without one.
+
+## impact
+
+"type": "impact": What changes in view between two cities, seen from the same places. It takes a render pass's keys and requires {fields}. Each layer's "dataRef" is its table in the first city and "afterRef" the one that takes its place in the second: null on the side where nothing stands, and left out for a layer of both. Counting "classes", its table holds the rows of "viewpoints". Counting "objects", it holds a row for each building of the layers that name the column of their ids, "objectIdProperty": rows of one id are the pieces of one building. For each class, such as "sky", or for "looks" and "pixels" of a building, a row holds "before_sky" and "after_sky" (0 to 1), "change_sky" (in percentage points) and "result_sky" ("loss", "gain" or "same"); a building's also "stands" ("both", "before" or "after"). "limit": {"classes": 1}, or {"looks": 1, "pixels": 0.001}, is how many points stay the "same". The node's own views read these under "compute", as "compute.change_sky", and the nodes below at the top of the row too, as "change_sky".
+
+## window-keys
+
+"rowHeight": 3.5, in place of "floors", gives each facade as many rows of about that many meters as it has room for. "columns": ["building_id"] carries columns of the building to its windows, and "indexColumnName" names one that numbers them from 0. A map draws the windows upright on their walls with "layerType": "windows", and its "replaces": "building_id" hides the buildings they stand for.
+
+## places
+
+An impact pass, a render pass with "direction" or "by": "class", and a map whose camera stands at a place ("standAt") work in meters. In a document with no map and no plot, every table such a pass names is in one coordinate system in meters, or the run fails: a Python node before it moves each to the UTM zone of the place, `to_crs(places.estimate_utm_crs())`, and a table an Autark node loads, in World Mercator, takes that zone from its "workspaces". A document that draws works in the zone of the places by itself. An eye's height is the third coordinate of its point, in meters. A table with no rows is a city without that layer; a table the node does not have, or viewpoints with no rows, fail the run.
+
 ## pass
 
 "type": "{kind}": {description} It requires {fields}.
@@ -83,6 +99,10 @@ A node draws every map and plot of its document, each in a pane of its own: the 
 ## camera-fit-bounds
 
 Frame the map on all its layers, as it opens without this, before "pitch" and "bearing" turn it. A camera with it takes no "center", "zoom" or "route", and its map no "terrain".
+
+## camera-stand-at
+
+Stand at a row of a table and look its way, with no other key of the camera and no "terrain": {"dataRef": "views", "key": "view_id", "picked": ["v12"], "direction": {"bearing": "bearing", "pitch": "pitch"}, "fov": 60}. The eye is the row's point, its third coordinate the height in meters. "picked" is the row's value in the column "key", or a list, whose first counts, as a selection tag gives it; without it, the table's first row. "direction" is a render pass's, without "turns". "fov" is the angle the map's height spans, 45 without it: with the "fov" of a pass's "camera", the square in the middle of the map is the picture that pass counted.
 
 ## basemap
 

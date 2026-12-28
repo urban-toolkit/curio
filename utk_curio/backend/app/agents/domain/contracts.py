@@ -761,6 +761,23 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
+def _pass_refusal(held: object) -> str | None:
+    """What autk-grammar's compute adapter refuses of the compute pass *held*,
+    in its words, else None, of what its schema does not refuse or refuses in
+    words that do not say it: a ``type`` it does not know (``AUTK_PASSES``),
+    and a key of an ``impact`` pass on a ``render`` pass, which compares no
+    two cities: a layer's ``afterRef``, else ``limit``."""
+    if not isinstance(held, dict):
+        return None
+    if "type" in held and held["type"] not in AUTK_PASSES:
+        return _fill(AUTK_GRAMMAR_REFUSES["unknownPassType"], type="null" if held["type"] is None else str(held["type"]))
+    if held.get("type") != RENDER_PASS:
+        return None
+    layer = next((layer for layer in _listed(held.get("layers")) if isinstance(layer, dict) and "afterRef" in layer), None)
+    key = f'the afterRef of layer "{layer.get("id")}"' if layer else "limit" if "limit" in held else None
+    return _fill(AUTK_GRAMMAR_REFUSES["renderCompares"], table=str(held.get("outputTableName")), key=key) if key else None
+
+
 def autk_origin_refusal(document: object) -> str | None:
     """What autk-grammar's map adapter refuses of the first map of *document*
     whose ``basemap`` nothing places, in its words (``AUTK_GRAMMAR_REFUSES``),
@@ -794,9 +811,12 @@ def autk_grammar_refusal(document: object) -> str | None:
     first such pass. Then what its data adapter refuses as it builds a heatmap:
     a ``groupBy`` entry without ``aggregateFn``, which no aggregate combines
     (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
-    words. The sources in the order of ``data``. Last what its map adapter
-    refuses of a map's ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``),
-    which its schema only describes, the maps in the order of ``map``. What
+    words. The sources in the order of ``data``. Then what its compute adapter
+    refuses of a pass (``_pass_refusal``), the passes in the order of
+    ``compute``. Last what its map adapter refuses of a map: a camera that
+    stands at a place (``standAt``) on a map with ``terrain``, and its
+    ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``), which its schema only
+    describes, the maps in the order of ``map``. What
     it refuses of a map that nothing places is ``autk_origin_refusal``."""
     if not isinstance(document, dict):
         return None
@@ -826,7 +846,14 @@ def autk_grammar_refusal(document: object) -> str | None:
             if isinstance(entry, dict) and not entry.get("aggregateFn"):
                 return _fill(AUTK_GRAMMAR_REFUSES["heatmapWithoutAggregate"],
                              table=str(source.get("outputTableName")), column=str(entry.get("column")))
+    for held in passes:
+        refusal = _pass_refusal(held)
+        if refusal:
+            return refusal
     for index, view in enumerate(_listed(document.get("map"))):
+        camera = view.get("camera") if isinstance(view, dict) else None
+        if isinstance(camera, dict) and camera.get("standAt") and view.get("terrain"):
+            return _fill(AUTK_GRAMMAR_REFUSES["standOnTerrain"], map=str(index))
         refusal = _legend_refusal(view, index)
         if refusal:
             return refusal
@@ -957,7 +984,7 @@ AUTK_REQUIRED_KEYS: tuple[dict, ...] = (
 #: section of ``AUTK_GRAMMAR_PAGE`` that says what a node runs of it, by the
 #: definition that holds the key, and the key ("" for the definition itself).
 AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
-    ("CameraSpec", "fitBounds"): "camera-fit-bounds",
+    ("CameraSpec", "fitBounds"): "camera-fit-bounds", ("CameraSpec", "standAt"): "camera-stand-at",
     ("UrbanSpec", "links"): "links", ("LinkSpec", ""): "links",
     ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
     ("MapSpec", "regions"): "regions", ("NamedFlowSpec", "color"): "flow-color",
@@ -1104,9 +1131,16 @@ def _render_words(render: dict) -> str:
     return words
 
 
+#: The ``type`` of an impact pass: two cities rendered from the same looks, and
+#: what changes between them.
+IMPACT_PASS = "impact"
+
 #: The compute passes autk-grammar runs on the CPU, by their ``type``: the
 #: ``autark`` skill gives a line to each, after the render pass's.
 AUTK_CPU_PASSES = ("windows", "clusters")
+
+#: Every ``type`` a compute pass can have. autk-grammar's run refuses another.
+AUTK_PASSES = (GPGPU_PASS, RENDER_PASS, IMPACT_PASS, *AUTK_CPU_PASSES)
 
 
 def _pass_words(schema: dict, kind: str) -> str:
@@ -1121,6 +1155,40 @@ def _pass_words(schema: dict, kind: str) -> str:
     return _autk_words(
         "pass", kind=kind, description=description.split(" Read by the ", 1)[0], fields=_every(required),
     )
+
+
+def _pass_lines(schema: dict) -> list[str]:
+    """The ``autark`` skill's lines on each kind of compute pass but the
+    GPGPU one: a render pass, with how its viewpoints look their own way and
+    how it counts by class, an ``impact`` pass, those the grammar runs on the
+    CPU, with the windows' rows and columns, and what a node asks of the tables
+    a pass sees from places. A line of a pass or a key *schema*, the schema of
+    what a node runs, does not hold is left out."""
+    lines: list[str] = []
+    passes = _compute_passes(schema)
+
+    def takes(kind: str, path: str) -> bool:
+        branches = passes.get(kind, ("", []))[1]
+        return bool(branches) and bool(_said(schema, branches[0], path))
+
+    render = _render_pass(schema)
+    if render:
+        lines.append("  - " + _render_words(render))
+        if takes(RENDER_PASS, "viewpoints.direction"):
+            lines.append("    - " + _autk_words("looks"))
+    impact = passes.get(IMPACT_PASS, ("", []))[1]
+    if impact:
+        required = [field for field in impact[0].get("required", []) if field != "type"]
+        lines.append("  - " + _autk_words("impact", fields=_every(required)))
+    for kind in AUTK_CPU_PASSES:
+        words = _pass_words(schema, kind)
+        if words:
+            lines.append(f"  - {words}")
+        if takes(kind, "rowHeight"):
+            lines.append("    - " + _autk_words("window-keys"))
+    if impact:
+        lines.append("  - " + _autk_words("places"))
+    return lines
 
 
 def _compute_required(schema: dict) -> tuple[list[str], list[str]]:
@@ -1245,10 +1313,7 @@ def render_autk_region(schema: dict, label: str) -> str:
     lines.append(("  - " + _autk_words(
         "uniform", directive=directive.get("description", ""), iterate=iterate.get("description", ""),
     )).rstrip())
-    render = _render_pass(schema)
-    if render:
-        lines.append("  - " + _render_words(render))
-    lines += [f"  - {words}" for words in (_pass_words(schema, kind) for kind in AUTK_CPU_PASSES) if words]
+    lines += _pass_lines(schema)
     # What a GPGPU pass's writeBack does, which every pass takes, in the schema's words.
     write_back = compute_fields.get("writeBack", {}).get("description", "").split(" Read by the ", 1)[0]
     if write_back:

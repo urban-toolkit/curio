@@ -37,7 +37,10 @@
     "legendUnderShowUiFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi is false, which hides the legend.",
     "legendUnderLegendFalse": "Layer \"{layer}\": legend shows the layer in the map's legend, and the map's showUi.legend is false, which hides the legend.",
     "terrainTilesWithoutOrigin": "Map {map}: terrain tiles need a layer or a camera center and zoom.",
-    "basemapWithoutOrigin": "Map {map}: a basemap needs a layer, raster terrain or a camera center and zoom."
+    "basemapWithoutOrigin": "Map {map}: a basemap needs a layer, raster terrain or a camera center and zoom.",
+    "unknownPassType": "Unknown compute pass type \"{type}\".",
+    "renderCompares": "Render pass \"{table}\": {key} is for two cities, which a render pass does not compare: set its type to \"impact\".",
+    "standOnTerrain": "Map {map}: camera.standAt needs a flat map, whose eye stands above z = 0: take terrain out."
   },
   "rasterSources": ["heatmap", "geotiff"],
   "defaultWorkspace": "autk",
