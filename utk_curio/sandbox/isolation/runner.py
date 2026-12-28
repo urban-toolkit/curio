@@ -649,25 +649,9 @@ def execute_read(request, *, config, descriptors=()):
     return ReadDeath.of(sentence, reason)
 
 
-#: What a call of a package's tool whose child died is recorded as, by the
-#: branch a node run's death takes (``supervisor.NODE_DEATH_WORDS``), and the
-#: code its refusal has, by which the backend says it to the agent.
-TOOL_DEATH_WORDS = {
-    "timeout": "This tool was stopped after {wall_timeout} s.",
-    "budget": "This tool used more than its memory budget of {memory_mb} MB, so it was stopped.{peak}",
-    "oom": (
-        "This tool was stopped by the operating system. The usual cause is going "
-        "over its memory budget of {memory_mb} MB."
-    ),
-    "cpu": "This tool used up its CPU allowance of {cpu_seconds} s.",
-    "signal": "This tool ended with signal {signal_number}.",
-    "refused": (
-        "The sandbox could not confine this tool, so it did not run it. Check the sandbox "
-        "log for the failing step."
-    ),
-    "exit": "This tool ended with status {exit_code} without a result.",
-    "unknown": "This tool ended without a result.",
-}
+#: The code the refusal of a call of a package's tool has whose child died, by
+#: the branch a node run's death takes (``supervisor.classify_child_death``):
+#: the backend says it to the agent. The monitor records it in a read's words.
 _TOOL_DEATH_CODES = {"timeout": "tool-time", "oom": "tool-memory", "refused": "runner-unavailable"}
 
 
@@ -701,7 +685,7 @@ def execute_tool(call, file_path, data_type, launch_dir=None, *, config, user_ke
     checked (``protocol.parse_tool_result``), and raises
     ``reads.ReadRefused`` for a call that has none."""
     from utk_curio.sandbox.isolation import accounts
-    from utk_curio.sandbox.reads import read_tool_result
+    from utk_curio.sandbox.reads import READ_DEATH_WORDS, read_tool_result
     from utk_curio.sandbox.util import own_files
 
     try:
@@ -721,7 +705,7 @@ def execute_tool(call, file_path, data_type, launch_dir=None, *, config, user_ke
             request["identity"] = ready.identity
         client = supervisor.ZygoteClient(config.socket_path)
         try:
-            with config.tool_place(accounts.hosted_guests_run(visitor, user_key)):
+            with config.tool_place(accounts.hosted_guests_run(visitor, user_key), user_key):
                 run_place.took_place()
                 exit_code, signal_number, timed_out = client.run(request, wall_timeout=config.wall_timeout)
         except IsolatedExecutionError as exc:
@@ -731,7 +715,7 @@ def execute_tool(call, file_path, data_type, launch_dir=None, *, config, user_ke
             reason = supervisor.classify_child_death(exit_code, signal_number, timed_out, memory=memory)
             sentence = supervisor.describe_death(
                 exit_code, signal_number, timed_out, wall_timeout=config.wall_timeout, limits=limits,
-                memory=memory, words=TOOL_DEATH_WORDS,
+                memory=memory, words=READ_DEATH_WORDS,
             )
             metrics.record_child_death(reason, detail=sentence, context={"tool": f"{call['module']}:{call['function']}"})
             raise ReadRefused(
@@ -779,9 +763,8 @@ class IsolationConfig:
         # The blocks of map tiles take their slots from that same share, and
         # the rasters made ready for them have places of their own.
         self.map_tiles = MapTilePlaces(self.read_parallelism, slots=(self._add_semaphore, self._read_semaphore))
-        # So do the calls of packages' tools: those for accounts, and those
-        # for hosted guests, who are many and share one account.
-        self._tool_semaphores = [threading.BoundedSemaphore(places) for places in tool_places(self.read_parallelism)]
+        # So do the calls of packages' tools.
+        self._tool_places = _ToolPlaces(*tool_places(self.read_parallelism))
 
     def slot(self):
         """Context manager bounding how many children run at once."""
@@ -799,12 +782,12 @@ class IsolationConfig:
         it holds no read slot."""
         return _Slot(self._add_semaphore) if kind in ADD_READS else contextlib.nullcontext()
 
-    def tool_place(self, visitors: bool):
+    def tool_place(self, visitors: bool, account=None):
         """Context manager bounding how many calls of packages' tools run at
-        once: for hosted guests, *visitors*, or for accounts
-        (``exec_pool.tool_places``). A call waits for no node run and no read,
-        and none of them for it."""
-        return _Slot(self._tool_semaphores[1 if visitors else 0])
+        once (:class:`_ToolPlaces`): for hosted guests, *visitors*, or for
+        *account*. A call waits for no node run and no read, and none of them
+        for it."""
+        return self._tool_places.held(visitors, account)
 
     @classmethod
     def from_environment(cls, env=None):
@@ -901,6 +884,34 @@ class _Slot:
     def __exit__(self, *_exc):
         self._semaphore.release()
         return False
+
+
+class _ToolPlaces:
+    """The places the calls of packages' tools run in: *accounts* for
+    accounts, each of which holds one at a time, and *guests* for hosted
+    guests, who are many and share one account."""
+
+    def __init__(self, accounts: int, guests: int):
+        self._changed = threading.Condition()
+        self._free = {False: accounts, True: guests}
+        self._holding = set()
+
+    @contextlib.contextmanager
+    def held(self, visitors: bool, account):
+        """One of them, once it is free: a guest's when *visitors*, else
+        *account*'s, once a call of that account holds none."""
+        its = set() if visitors or account is None else {account}
+        with self._changed:
+            self._changed.wait_for(lambda: self._free[visitors] and not its & self._holding)
+            self._free[visitors] -= 1
+            self._holding |= its
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._free[visitors] += 1
+                self._holding -= its
+                self._changed.notify_all()
 
 
 def _resolve_exec_uid(user):

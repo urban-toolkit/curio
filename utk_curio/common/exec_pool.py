@@ -120,7 +120,7 @@ def tool_places(read_slots: int) -> tuple:
     """``(accounts', hosted guests')``: how many calls of the tools node
     packages define a sandbox of *read_slots* read slots runs at once, each in
     a process of its own beside those slots and the node runs': two for
-    accounts, so that one long call holds up no other account's, and one that
-    hosted guests share, and twice as many of each with eight slots or
-    more."""
+    accounts, each of which holds one at a time, so that one long call holds
+    up no other account's, and one that hosted guests share, and twice as many
+    of each with eight slots or more."""
     return (4, 2) if read_slots >= 8 else (2, 1)
