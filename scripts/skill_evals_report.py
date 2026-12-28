@@ -3,8 +3,8 @@
 ``scripts/ci_skill_evals.py run`` writes one folder per model, the
 ``agent_eval.py skills`` run folder of that model (``results/<model>/skills-*/``),
 and then calls this. It reads each folder's ``run.json`` (the model, the
-commit, each skill's measure, the web search its runs asked and the test cases
-recorded results answered instead, which the
+commit, each skill's measure, and the web search its runs asked with the test
+cases recorded results answered instead, both of which the
 page and the summary name under their heading), its ``summary.json`` (each
 skill's pass rates and trigger rates, as the runner counted them) and every
 run's own record and transcript, and shows, per model and skill:
