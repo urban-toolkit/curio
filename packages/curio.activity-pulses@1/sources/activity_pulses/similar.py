@@ -35,6 +35,13 @@ def _in_a_region(area):
     return inside
 
 
+def _names(pulses):
+    """What each pulse is called, as text: the name the dataflow gives it, which can be a number, such as a station's, or its own label."""
+    if "name" not in pulses:
+        return pulses["pulse"]
+    return pulses["name"].convert_dtypes().astype("string").fillna(pulses["pulse"]).astype(object)
+
+
 def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "weekday", "month")):
     """Each pulse with the reference nearest to it, and how far apart their beats are.
 
@@ -62,10 +69,9 @@ def similar_pulses(areas, *, look_in="Other areas", compare_by=("all", "hour", "
     areas = [area for area in areas if area is not None]
     if not areas or not all(isinstance(area, dict) and {"pulses", "beats"} <= area.keys() for area in areas):
         raise ValueError("Similar Pulses reads the pulses and beats that Find Pulses gives for each area, with any regions beside them.")
-    every = pd.concat([area["pulses"].to_crs(4326).assign(of=of, is_reference=_in_a_region(area)) for of, area in enumerate(areas)], ignore_index=True)
+    every = pd.concat([area["pulses"].to_crs(4326).assign(of=of, is_reference=_in_a_region(area), name=_names(area["pulses"])) for of, area in enumerate(areas)], ignore_index=True)
     if every["pulse_id"].duplicated().any():
         raise ValueError("Two inputs hold the same pulses. Give each area a short name of its own in the node that loads it, or each copy its own condition.")
-    every["name"] = every["name"].fillna(every["pulse"]) if "name" in every else every["pulse"]
 
     # The row of the reference nearest to each pulse, its own for a reference, and how far apart they are.
     nearest = np.where(every["is_reference"], every.index, -1)

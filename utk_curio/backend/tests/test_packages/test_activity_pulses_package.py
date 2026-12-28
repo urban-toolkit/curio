@@ -288,6 +288,8 @@ def test_what_a_node_cannot_read_it_says(run_node, tmp_path):
     town = _town()
     with pytest.raises(ValueError, match="a column named time"):
         run_node("activity-grids", {**town, "events": town["events"].rename(columns={"time": "taken"})})
+    with pytest.raises(ValueError, match="counts events at points"):
+        run_node("activity-grids", {**town, "events": town["events"].set_geometry(town["events"].buffer(0.001))})
     with pytest.raises(ValueError, match="Choose a larger cell"):
         run_node("activity-grids", town, cell=1)
     with pytest.raises(ValueError, match="No event with a time lies in the area"):
@@ -371,6 +373,9 @@ def test_a_name_the_dataflow_gives_a_pulse_is_the_one_its_matches_carry(run_node
     pulses = run_node("similar-pulses", named, _other_town(town, "pili"))[0].set_index("pulse")
     assert pulses.loc[["msitu-0", "msitu-1", "pili-0"], "name"].tolist() == ["The market", "msitu-1", "pili-0"]
     assert set(pulses["reference"].dropna()) == {"The market"}
+    # A name that is a number, which a missing one beside it turns into 7.0, reads as it was written.
+    numbered = {**named, "pulses": town["pulses"].assign(name=[7, None, None])}
+    assert run_node("similar-pulses", numbered, _other_town(town, "pili"))[0].set_index("pulse").loc[["msitu-0", "msitu-1"], "name"].tolist() == ["7", "msitu-1"]
 
 
 # ---------------------------------------------------------------------------

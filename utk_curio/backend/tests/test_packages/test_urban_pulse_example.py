@@ -7,12 +7,14 @@ each has a pulse of its own in the region it asks about.
 
 The others run the dataflow's Python nodes as the sandbox runs them, in the
 order of its edges, on the photos Curio ships, and hold every number its
-walkthrough gives. The charts and the maps are the browser's
+walkthrough gives. One puts another city in the loading nodes, made up and as
+rough as a real one, and runs every other node as it is. The charts and the maps are the browser's
 (``test_urban_pulse_e2e.py``).
 """
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
 import textwrap
@@ -83,7 +85,7 @@ class Run:
         from utk_curio.sandbox.util.feature_edits import edit_features
 
         flow = _dataflow()
-        self.nodes, self.into, self.kept = _nodes(), {}, {}
+        self.nodes, self.into, self.kept, self.held = _nodes(), {}, {}, []
         for edge in flow["edges"]:
             if edge.get("type") != "Interaction":
                 self.into.setdefault(edge["target"], []).append(edge["source"])
@@ -103,7 +105,8 @@ class Run:
         from utk_curio.sandbox.util.input_names import call_as_node
 
         if node_id in given:
-            return f"given {node_id}", given[node_id]
+            self.held.append(given[node_id])  # so its id stays its own
+            return f"given {node_id} {id(given[node_id])}", given[node_id]
         above = [self._made(source, settings, given) for source in self.into.get(node_id, [])]
         node = self.nodes[node_id]
         widgets = [{**widget, "value": settings.get((node_id, widget["name"]), widget["default"])} for widget in node["metadata"].get("widgets", [])]
@@ -251,6 +254,43 @@ def test_the_map_gets_one_grid_as_a_share_of_the_greatest_at_any_time_of_its_kin
         weekend = {(f"{city}-activity", "only"): "Weekend", ("chosen-time", "time"): "weekday Sat"}
         with pytest.raises(ValueError, match="has no grid for weekday Sat"):
             run.of(f"{city}-now", settings=weekend)
+
+
+def _rough_city() -> dict:
+    """What the loading nodes hand on for a city made up in the far north, in metres of its own, as rough as a real one:
+    its area and its places are called by whole numbers, a place has no name and another no shape, and some of its
+    events have no time, no shape or a place outside the area, beside a column with nothing in it."""
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Point, box
+
+    x, y, metres = 385_000, 6_672_000, 3067
+    spots = [Point(x + 800, y + 700), Point(x + 2400, y + 1500), Point(x + 1500, y + 2600)]
+    when = pd.Timestamp("2023-01-01 00:20")
+    rows = [(spots[k % 3 if k % 5 else 0], when + pd.Timedelta(hours=37 * k)) for k in range(240)]
+    rows += [(spots[0], pd.NaT)] * 5 + [(None, when)] * 3 + [(Point(x - 5000, y), when)] * 4
+    places = gpd.GeoDataFrame({"name": [101, 102, None, 104]}, geometry=[*spots, None], crs=metres)
+    return {
+        "new-york-photos": {
+            "events": gpd.GeoDataFrame({"time": [time for _, time in rows], "note": None}, geometry=[at for at, _ in rows], crs=metres),
+            "area": gpd.GeoDataFrame({"name": [7], "short": [7]}, geometry=[box(x, y, x + 3200, y + 3200)], crs=metres),
+        },
+        "new-york-places": {"places": places, "regions": places.iloc[:1].set_geometry(places.iloc[:1].buffer(200))},
+    }
+
+
+def test_another_city_as_rough_as_a_real_one_runs_through_every_other_node(run):
+    given = _rough_city()
+    found = run.of("new-york-names", given=given)["pulses"]
+    assert sorted(found["name"]) == ["101", "102", "7-2"] and set(found["area"]) == {"7"}
+    pulses, beats = run.of("similar-rhythms", given=given)
+    assert pulses.loc[pulses["is_reference"], "name"].tolist() == ["101"] and (pulses["nearness"] > 0).sum() == 95
+    now, rows = run.of("new-york-now", given=given), run.of("beat-rows", given=given)
+    assert now.count == 1 and now.read(1).max() > 0 and len(rows) == (3 + 95) * 24
+    assert rows.loc[rows["chosen"] & (rows["area"] == "7"), "events"].tolist() == [sum(1 for k in range(240) if (37 * k) % 24 == 14)] * 3
+    # Each table can be kept as the sandbox keeps it: a column holds one kind of value.
+    for table in (found, run.of("new-york-regions", given=given)["regions"], pulses, beats, rows):
+        table.to_parquet(io.BytesIO())
 
 
 def test_a_brush_in_ranks_finds_its_pulses_in_every_view_it_is_linked_to(run):

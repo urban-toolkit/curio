@@ -223,12 +223,13 @@ class TestUrbanPulse:
         asked = [mark for mark in points if mark["datum"]["is_reference"]]
         assert len(points) == 190 and len(asked) > 4 and len({round(mark["y"]) for mark in points}) == 1, f"{len(asked)} references do not share one row"
 
-        # Taken back, the views are as they were.
+        # Taken back, the views are as they were, and with no edit left there is nothing to commit.
         frame_nodes(page, [editor])
         edit.get_by_test_id("interaction-undo").click()
-        _commit(page, editor, [editor, "similar-rhythms", "beat-rows"], [SAN_FRANCISCO], below=6)
+        edit.get_by_test_id("interaction-update").click()
         _until(page, references, ["New York"], "Rockefeller Center is the one reference again")
         _until(page, lambda: _rows(page), OPENS_ON, "Beats is as it opened")
+        _until(page, edit.get_by_test_id("interaction-commit").count, 0, "the Map Editor has nothing to commit")
 
     def test_a_visitor_asks_about_another_place_and_another_time(self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch):
         page, project = workflow_page, opened["project"]["id"]

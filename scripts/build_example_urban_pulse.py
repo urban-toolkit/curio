@@ -78,11 +78,12 @@ import geopandas as gpd
 
 # Each pulse takes the name of the known place nearest to it, within 250 m, and
 # a place names one pulse, the nearest. The others keep their number.
-pulses, places = input_0["pulses"], input_1["places"]
-metres = places.estimate_utm_crs()
+pulses, places = input_0["pulses"], input_1["places"].dropna(subset=["name"])
+metres = pulses.estimate_utm_crs()
 near = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col="away")
 near = near.sort_values("away").drop_duplicates("pulse_id").drop_duplicates("name")
-names = pulses["pulse_id"].map(near.set_index("pulse_id")["name"]).fillna(pulses["pulse"])
+names = near.set_index("pulse_id")["name"].convert_dtypes().astype(str)  # a name can be a number
+names = pulses["pulse_id"].map(names).fillna(pulses["pulse"])
 
 return {"pulses": pulses.assign(name=names), "beats": input_0["beats"], "regions": input_1["regions"]}
 """
@@ -158,7 +159,7 @@ MAP_SPEC = {
         "basemap": {"source": "osmLight"},
         "highlightColor": LIT,
         "layerRefs": [
-            {"dataRef": "[!! input_1 !!]", "title": "Photos at this time, share of the greatest: darkest from 0.2 up", "getFnv": "band_1",
+            {"dataRef": "[!! input_1 !!]", "title": "Photos at this time, share of the greatest", "getFnv": "band_1",
              "colorMapInterpolator": "interpolateGreens", "colorMapRange": [0, 0.2],
              "transferFunction": {"mode": "far-zero", "opacityMin": 0.5, "opacityMax": 0.95, "gamma": 0.5}, "legend": True},
             {"dataRef": "regions", "title": "Place asked about", "color": "#333333", "opacity": 0.15, "stroke": "#111111"},
@@ -438,10 +439,10 @@ LINKED = [(f"{city}-regions", f"{city}-map") for city in CITIES] + [
 #: The dashboard: x, y, width and height of each tile. What both cities share comes first, then each city's own tiles, with room for the frame
 #: and the name the page puts around a scenario's. A tile under 200 by 150 would open at the page's own size, over its neighbors.
 TILES = {
-    "pulse-guide": (0, 0, 570, 240), "chosen-time": (580, 0, 230, 240), "similar-rhythms": (820, 0, 270, 240),
-    "new-york-places": (0, 304, 520, 150), "san-francisco-places": (570, 304, 520, 150),
-    "new-york-map": (0, 464, 520, 480), "san-francisco-map": (570, 464, 520, 480),
-    "distance-chart": (0, 980, 1090, 270), "rank-panes": (1130, 0, 740, 330), "beat-chart": (1130, 340, 740, 910),
+    "pulse-guide": (0, 0, 640, 270), "chosen-time": (650, 0, 200, 270), "similar-rhythms": (860, 0, 230, 270),
+    "new-york-places": (0, 334, 520, 150), "san-francisco-places": (570, 334, 520, 150),
+    "new-york-map": (0, 494, 520, 480), "san-francisco-map": (570, 494, 520, 480),
+    "distance-chart": (0, 1010, 1090, 260), "rank-panes": (1130, 0, 740, 330), "beat-chart": (1130, 340, 740, 930),
 }
 
 

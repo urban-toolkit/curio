@@ -56,6 +56,8 @@ def _events_and_area(given):
     if events.crs is None:
         raise ValueError("The events name no coordinate system. Set it in the node that loads them, for example with set_crs(4326).")
     events = events[["time", events.geometry.name]].dropna().to_crs(4326)
+    if not (events.geom_type == "Point").all():
+        raise ValueError("Activity Grids counts events at points, and some of these have another shape. Take one point of each in the node that loads them.")
     box = tuple((events if area is None else area.to_crs(4326)).total_bounds)
     x, y = events.geometry.x, events.geometry.y
     inside = (x >= box[0]) & (x <= box[2]) & (y >= box[1]) & (y <= box[3])
@@ -63,8 +65,8 @@ def _events_and_area(given):
         raise ValueError("No event with a time lies in the area. Check that the node above loads both for one place.")
     if not inside.all():
         print(f"{int((~inside).sum()):,} events lie outside the area and are left out.")
-    names = {} if area is None else {key: str(area[key].iloc[0]) for key in ("name", "short") if key in area}
-    return events[inside], box, names
+    named = {} if area is None else {key: area[key].iloc[0] for key in ("name", "short") if key in area}
+    return events[inside], box, {key: str(name) for key, name in named.items() if pd.notna(name)}
 
 
 def _kept(steps, only, south):

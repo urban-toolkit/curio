@@ -84,7 +84,7 @@
         },
         "title": "Known places",
         "dashboardX": 0,
-        "dashboardY": 304,
+        "dashboardY": 334,
         "dashboardWidth": 520,
         "dashboardHeight": 150,
         "dashboardPinned": true
@@ -198,7 +198,7 @@
         "y": 876,
         "width": 570,
         "height": 330,
-        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = pulses[\"pulse_id\"].map(near.set_index(\"pulse_id\")[\"name\"]).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"].dropna(subset=[\"name\"])\nmetres = pulses.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"].convert_dtypes().astype(str)  # a name can be a number\nnames = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Name each pulse after the known place nearest to it.",
@@ -246,7 +246,7 @@
         "y": 876,
         "width": 900,
         "height": 750,
-        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#d6006c\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos at this time, share of the greatest: darkest from 0.2 up\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#d6006c\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos at this time, share of the greatest\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the activity at the chosen time, the pulses and the regions.",
@@ -255,7 +255,7 @@
         },
         "title": "Pulse map",
         "dashboardX": 0,
-        "dashboardY": 464,
+        "dashboardY": 494,
         "dashboardWidth": 520,
         "dashboardHeight": 480,
         "dashboardPinned": true
@@ -330,7 +330,7 @@
         },
         "title": "Known places",
         "dashboardX": 570,
-        "dashboardY": 304,
+        "dashboardY": 334,
         "dashboardWidth": 520,
         "dashboardHeight": 150,
         "dashboardPinned": true
@@ -444,7 +444,7 @@
         "y": 1770,
         "width": 570,
         "height": 330,
-        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"]\nmetres = places.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = pulses[\"pulse_id\"].map(near.set_index(\"pulse_id\")[\"name\"]).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"].dropna(subset=[\"name\"])\nmetres = pulses.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"].convert_dtypes().astype(str)  # a name can be a number\nnames = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Name each pulse after the known place nearest to it.",
@@ -492,7 +492,7 @@
         "y": 1770,
         "width": 900,
         "height": 750,
-        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#d6006c\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos at this time, share of the greatest: darkest from 0.2 up\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#d6006c\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos at this time, share of the greatest\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the activity at the chosen time, the pulses and the regions.",
@@ -501,7 +501,7 @@
         },
         "title": "Pulse map",
         "dashboardX": 570,
-        "dashboardY": 464,
+        "dashboardY": 494,
         "dashboardWidth": 520,
         "dashboardHeight": 480,
         "dashboardPinned": true
@@ -521,8 +521,8 @@
         "title": "Places with the same rhythm",
         "dashboardX": 0,
         "dashboardY": 0,
-        "dashboardWidth": 570,
-        "dashboardHeight": 240,
+        "dashboardWidth": 640,
+        "dashboardHeight": 270,
         "dashboardPinned": true
       },
       {
@@ -596,10 +596,10 @@
           ]
         },
         "title": "Time",
-        "dashboardX": 580,
+        "dashboardX": 650,
         "dashboardY": 0,
-        "dashboardWidth": 230,
-        "dashboardHeight": 240,
+        "dashboardWidth": 200,
+        "dashboardHeight": 270,
         "dashboardPinned": true
       },
       {
@@ -652,10 +652,10 @@
           ]
         },
         "title": "Similar",
-        "dashboardX": 820,
+        "dashboardX": 860,
         "dashboardY": 0,
-        "dashboardWidth": 270,
-        "dashboardHeight": 240,
+        "dashboardWidth": 230,
+        "dashboardHeight": 270,
         "dashboardPinned": true
       },
       {
@@ -711,9 +711,9 @@
         },
         "title": "Similarity",
         "dashboardX": 0,
-        "dashboardY": 980,
+        "dashboardY": 1010,
         "dashboardWidth": 1090,
-        "dashboardHeight": 270,
+        "dashboardHeight": 260,
         "dashboardPinned": true
       },
       {
@@ -843,7 +843,7 @@
         "dashboardX": 1130,
         "dashboardY": 340,
         "dashboardWidth": 740,
-        "dashboardHeight": 910,
+        "dashboardHeight": 930,
         "dashboardPinned": true
       }
     ],
