@@ -8,6 +8,7 @@ import type { RunEvent, RunStatus, RunStep, StepRole, StepStatus } from "../../s
 import type { IOutput } from "./flowTypes";
 import { directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
 import { isAutarkNodeType } from "../../registry/declaredNodes";
+import { executionInputRef, gathersInputs } from "../../utils/flowOutputRef";
 import { getFlowNodeCanonicalType } from "../../utils/flowNodeCanonicalType";
 import { nobodyHasWritten } from "../../utils/starterSpec";
 
@@ -203,7 +204,9 @@ export function reportsToRun(step: TrackedStep | undefined): boolean {
 /**
  * The ancestor outputs a play of *target* reuses (one node, or the several of
  * an automatic run): those of the ancestors the in-browser walk would not run
- * again, as the canvas holds them.
+ * again, as the canvas holds them. What a Data Pool or a view of several hands
+ * on is the list of its inputs, as a play in the browser sends it
+ * (utils/flowOutputRef `executionInputRef`).
  */
 export function reuseFor(
   target: string | readonly string[],
@@ -216,7 +219,8 @@ export function reuseFor(
   const reuse: Record<string, unknown> = {};
   for (const nodeId of ancestorIds) {
     if (willRun.has(nodeId)) continue;
-    const output = outputs.find((o) => o.nodeId === nodeId)?.output as any;
+    const held = outputs.find((o) => o.nodeId === nodeId)?.output as any;
+    const output = gathersInputs(held) ? executionInputRef(held) : held;
     if (output && typeof output === "object" && (output.path || output.data)) reuse[nodeId] = output;
   }
   return reuse;

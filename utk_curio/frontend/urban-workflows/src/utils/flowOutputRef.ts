@@ -106,6 +106,16 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
 }
 
 /**
+ * Whether *value* is several inputs in one, as a Data Pool or a view of several
+ * hands them on, which no one stored output holds. A pool names them beside
+ * its tabs, by the outputs they are read from (`gathered`, hook/useTableData).
+ */
+export function gathersInputs(value: any): boolean {
+  return Array.isArray(value?.gathered)
+    || (value?.dataType === "outputs" && Array.isArray(value.data) && sandboxArtifactId(value) === null);
+}
+
+/**
  * What a code node sends the backend as its input: the reference alone, when
  * an inline payload also names its artifact. The backend reads only
  * `filename` / `path` and `dataType` (node_exec.py `parse_input_ref`), so a Data
@@ -113,14 +123,23 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
  * Input bundles keep their `data`: for them it is the list of references. A
  * Data Pool's several layers read from one artifact name it, and are sent as
  * that artifact, as one layer is: what a run on the server hands the node
- * through the pool, and a reference an isolated sandbox can stage.
+ * through the pool, and a reference an isolated sandbox can stage. The several
+ * inputs of a Data Pool are sent as the list of them that such a run hands on,
+ * each by the output it names, in place of the pool's tabs (`gathersInputs`),
+ * also when the pool feeds one circle of several.
  */
 export function executionInputRef<T>(input: T): T | Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const r = input as Record<string, unknown>;
+  if (Array.isArray(r.gathered)) return { dataType: "outputs", data: r.gathered };
   if (r.data === undefined) return input;
   const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
-  if (!named(r.filename) && !named(r.path)) return input;
+  if (!named(r.filename) && !named(r.path)) {
+    if (!gathersInputs(r)) return input;
+    const held = r.data as unknown[];
+    const data = held.map((each) => (gathersInputs(each) ? executionInputRef(each) : each));
+    return data.every((each, at) => each === held[at]) ? input : { dataType: "outputs", data };
+  }
   const ref: Record<string, unknown> = {};
   for (const key of ["path", "filename", "dataset", "dataType"]) {
     if (r[key] !== undefined) ref[key] = r[key];
@@ -130,9 +149,10 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
 
 /**
  * *input*, a node's, as references alone, each value of several one: what says
- * what a step a browser ran read (`BrowserStep`, JavaScriptInterpreter). Null
- * when it holds rows that no stored output has, as a Data Pool of several
- * sources hands a layer on: nothing says what those were made of.
+ * what a step a browser ran read (`BrowserStep`, JavaScriptInterpreter), and
+ * what a Data Pool of several inputs was given. Null when it holds rows that no
+ * stored output has, as a layer handed on in the browser: nothing says what
+ * those were made of.
  */
 export function storedInputRef(input: unknown): unknown {
   if (input == null || input === "") return "";

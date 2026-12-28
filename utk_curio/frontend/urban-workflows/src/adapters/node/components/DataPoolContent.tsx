@@ -3,7 +3,7 @@ import FrameTabs from './FrameTabs';
 import { RasterTab, TabTable } from './TabBodies';
 import { NodeEmptyState } from '../../../components/nodes/NodeEmptyState';
 import { isTabularPayload, resolveNodeEmptyReason } from '../../../utils/nodeEmptyState';
-import { previewedInput } from '../../../utils/inputTabs';
+import { inputsOf, previewedInput } from '../../../utils/inputTabs';
 import { poolTabKind } from '../../../utils/poolTabs';
 import { ResolutionType } from '../../../constants';
 import nodeSettings from '../../../contracts/nodeSettings.json';
@@ -91,11 +91,7 @@ export default function DataPoolContent({
   insideChartMode = ResolutionType.OVERWRITE, betweenChartsMode = ResolutionType.OVERWRITE,
   onInsideChartModeChange, onBetweenChartsModeChange,
 }: DataPoolContentProps) {
-  const wrappers: any[] = (() => {
-    if (!data.input || typeof data.input !== "object") return [];
-    if (data.input.dataType === "outputs" && Array.isArray(data.input.data)) return data.input.data;
-    return [data.input];
-  })();
+  const wrappers: any[] = data.input && typeof data.input === "object" ? inputsOf(data.input) : [];
 
   // Render only the active tab's content directly instead of via Tab.Pane —
   // react-bootstrap's .tab-pane has display:none/block CSS that fights any

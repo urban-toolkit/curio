@@ -79,10 +79,11 @@ const curio_layer = (value, layer, slot = 0) => {
     if (found) return found[1];
     throw new Error(missingLayerMessage(slot, layer, keyed.map(([key]) => key)));
   }
+  // The layers of an input that a Data Pool gathered with others stand in its place.
   const items = value && typeof value === 'object' && !Array.isArray(value)
     && value.dataType === 'outputs' && Array.isArray(value.data)
     ? value.data
-    : Array.isArray(value) ? value : [value];
+    : Array.isArray(value) ? value.flat(Infinity) : [value];
   const named = [];
   const unnamed = [];
   for (const item of items) {

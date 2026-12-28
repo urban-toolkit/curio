@@ -7,7 +7,7 @@
  */
 import { fetchData } from "../services/api";
 import { refusalIn } from "../services/refusedReads";
-import { carriesItsRows, sandboxArtifactId } from "./flowOutputRef";
+import { carriesItsRows, gathersInputs, sandboxArtifactId } from "./flowOutputRef";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 import { RASTER_DATA_TYPE } from "./raster/rasterWire";
 
@@ -111,20 +111,22 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
   return typeof x === 'object' && KNOWN_TYPES.has(x.dataType) ? [named(x)] : [];
 };
 
-/** The inputs a node's input holds: each of a bundle's, else the one. */
+/** Whether *w*, one of a node's inputs, is several that a view hands on as they
+ *  came to it, some by their references. A Data Pool's are its tabs, read already. */
+const holdsReferences = (w: any): boolean =>
+  gathersInputs(w) && !Array.isArray(w.gathered)
+  && w.data.some((each: any) => !carriesItsRows(each) || holdsReferences(each));
+
+/** The inputs a node's input holds: each of a bundle's, those a view gathered
+ *  on one circle in their place, else the one. */
 export function inputsOf(input: any): any[] {
-  // Normalize input wrappers: handle a bundle of several inputs
-  let wrappers: any[] = [];
   if (input && typeof input === "object") {
     if (input.dataType === "outputs" && Array.isArray(input.data)) {
-      wrappers = input.data;
-    } else {
-      wrappers = [input];
+      return input.data.flatMap((each: any) => (holdsReferences(each) ? inputsOf(each) : [each]));
     }
-  } else if (typeof input === "string" && input.trim()) {
-    wrappers = [{ path: input.trim() }];
+    return [input];
   }
-  return wrappers;
+  return typeof input === "string" && input.trim() ? [{ path: input.trim() }] : [];
 }
 
 /** How a node reads its inputs. */

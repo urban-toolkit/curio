@@ -204,17 +204,21 @@ def _element_ref(element):
     """An element of an ``outputs`` bundle as a run reads it: one that names
     its stored output only by a ``filename``, as a Data Pool of one layer
     read from one artifact hands it on to one circle of several, is read by
-    that name, as a run on the server hands it on (``{path}``); any other
-    element is read as it is."""
+    that name, as a run on the server hands it on (``{path}``); one that is a
+    bundle itself, the inputs a Data Pool or a view of several gathered on
+    one circle, holds each of them read by the same rule; any other element
+    is read as it is."""
     if not isinstance(element, dict):
         return element
     path = element.get('path')
     if isinstance(path, str) and path.strip():
         return element
     name = element.get('filename')
-    if not isinstance(name, str) or not name.strip():
-        return element
-    return {'path': name, **({'dataType': element['dataType']} if 'dataType' in element else {})}
+    if isinstance(name, str) and name.strip():
+        return {'path': name, **({'dataType': element['dataType']} if 'dataType' in element else {})}
+    if element.get('dataType') == 'outputs' and isinstance(element.get('data'), list):
+        return {'dataType': 'outputs', 'data': [_element_ref(each) for each in element['data']]}
+    return element
 
 
 def parse_input_ref(req_input: dict | None) -> dict:
@@ -227,9 +231,12 @@ def parse_input_ref(req_input: dict | None) -> dict:
     ``filename`` names it before a ``path``, unless it is blank. An
     ``outputs`` bundle that names none is its ``data``, read element by
     element, which must be a list (:func:`outputs_data_problem`), each element
-    by the same rule (:func:`_element_ref`). A reference that names no type
-    (an output a dataflow saved before outputs carried theirs restores as its
-    path alone) is read by its path, as any is."""
+    by the same rule (:func:`_element_ref`); one that gathers inputs no run
+    reads (``stored_inputs.gathered_problem``) is read as none. A reference
+    that names no type (an output a dataflow saved before outputs carried
+    theirs restores as its path alone) is read by its path, as any is."""
+    from utk_curio.sandbox.util.stored_inputs import gathered_problem
+
     result = {'path': '', 'dataType': ''}
     if not req_input:
         return result
@@ -240,7 +247,9 @@ def parse_input_ref(req_input: dict | None) -> dict:
         result['dataType'] = data_type if data_type != 'outputs' else 'file'
     elif data_type == 'outputs' and 'data' in req_input:
         data = req_input['data']
-        result['path'] = [_element_ref(element) for element in data] if isinstance(data, list) else data
+        if isinstance(data, list):
+            data = '' if gathered_problem(data) else [_element_ref(element) for element in data]
+        result['path'] = data
         result['dataType'] = 'outputs'
     elif 'filename' in req_input:
         result['path'] = req_input['filename']
@@ -256,26 +265,47 @@ def parse_input_ref(req_input: dict | None) -> dict:
 MAX_SAVED_INPUTS = 1000
 
 
+def _elements(input_ref: dict) -> list:
+    """The inputs of a run's ``outputs`` input ref, as the sandbox reads the
+    list it is sent (``stored_inputs.request_list``): those gathered on one
+    circle are a ``Gathered`` list of their own. No inputs for any other
+    ref."""
+    from utk_curio.sandbox.util.stored_inputs import request_list
+
+    path = (input_ref or {}).get('path')
+    return request_list(path) if isinstance(path, (list, tuple)) else []
+
+
+def _name_of(element) -> str | None:
+    """The output *element*, one of :func:`_elements`, is read by, or None."""
+    name = element.get('path') if isinstance(element, dict) else element
+    return name if isinstance(name, str) and name else None
+
+
 def input_names(input_ref: dict) -> list[str]:
     """The output names a run's input ref reads: its one name, or, for a node
-    with several inputs (``outputs``), each element's, once."""
+    with several inputs (``outputs``), each element's, once, with those of
+    the inputs gathered on one circle."""
+    from utk_curio.sandbox.util.stored_inputs import leaves
+
     path = (input_ref or {}).get('path')
     if isinstance(path, str):
         return [path] if path else []
-    return list(dict.fromkeys(element_names(input_ref)))
+    return list(dict.fromkeys(filter(None, map(_name_of, leaves(_elements(input_ref))))))
 
 
-def element_names(input_ref: dict) -> list[str]:
+def element_names(input_ref: dict) -> list:
     """The output name each element of a run's ``outputs`` input ref reads,
-    in its place: a name two elements read is there twice, and an element
-    that names none adds none."""
-    path = (input_ref or {}).get('path')
-    names = []
-    for elem in path if isinstance(path, (list, tuple)) else []:
-        name = elem.get('path') if isinstance(elem, dict) else elem
-        if isinstance(name, str) and name:
-            names.append(name)
-    return names
+    in its place: a name two elements read is there twice, inputs gathered on
+    one circle are the list of theirs, and an element that names none adds
+    none."""
+    from utk_curio.sandbox.util.stored_inputs import Gathered
+
+    def names(elements) -> list:
+        read = [names(element) if isinstance(element, Gathered) else _name_of(element) for element in elements]
+        return [name for name in read if name is not None]
+
+    return names(_elements(input_ref))
 
 
 def inline_raster_names(input_ref: dict) -> list[str]:
@@ -284,11 +314,10 @@ def inline_raster_names(input_ref: dict) -> list[str]:
     (``stored_inputs.python_rasters``), as a Data Pool hands one on. The
     raster is read from that output (``staging.stage_outputs_list``), so the
     run reads it as one of its inputs."""
-    from utk_curio.sandbox.util.stored_inputs import is_ref, python_rasters
+    from utk_curio.sandbox.util.stored_inputs import is_ref, leaves, python_rasters
 
-    path = (input_ref or {}).get('path')
     names = []
-    for elem in path if isinstance(path, list) else []:
+    for elem in leaves(_elements(input_ref)):
         for envelope in [] if is_ref(elem) else python_rasters(elem):
             name = envelope.get('artifact')
             if isinstance(name, str) and name and name not in names:
@@ -393,12 +422,19 @@ OUTPUTS_DATA_MESSAGE = (
 def outputs_data_problem(raw) -> str | None:
     """:data:`OUTPUTS_DATA_MESSAGE` when *raw*, a run's input, is an
     ``outputs`` bundle that names no stored output and whose ``data`` is no
-    list, which no run reads as several inputs; None otherwise."""
+    list, which no run reads as several inputs; the words that say why when
+    what it gathers on one circle cannot be read
+    (``stored_inputs.gathered_problem``); None otherwise."""
+    from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, gathered_problem
+
     if not isinstance(raw, dict) or raw.get('dataType') != 'outputs' or 'data' not in raw:
         return None
-    if _named_output(raw) is not None or isinstance(raw['data'], list):
+    if _named_output(raw) is not None:
         return None
-    return OUTPUTS_DATA_MESSAGE
+    if not isinstance(raw['data'], list):
+        return OUTPUTS_DATA_MESSAGE
+    problem = gathered_problem(raw['data'])
+    return None if problem is None else str(InputNotLoaded(problem))
 
 
 def _foreign_wrapped(dataflow_id: str | None, wrapped: list[str] | None, saved_inputs: dict) -> bool:
@@ -1347,10 +1383,12 @@ def read_artifact_value(
 def _input_on(run: NodeRun, slot: int) -> dict | None:
     """The reference *run*'s input holds on circle *slot*, or None when no
     edge reaches it: one upstream's output, or one item of an ``outputs``
-    bundle, in circle order (``input_slots``)."""
+    bundle, in circle order (``input_slots``). A node of one wired circle
+    holds its whole input there, the inputs gathered on it too."""
     raw = run.input if isinstance(run.input, dict) else {}
-    slots = list(run.input_slots or (0,))
-    refs = raw.get("data") if raw.get("dataType") == "outputs" and isinstance(raw.get("data"), list) else [raw]
+    data = raw.get("data") if raw.get("dataType") == "outputs" else None
+    refs = data if isinstance(data, list) and len(run.input_slots or ()) != 1 else [raw]
+    slots = list(run.input_slots or range(len(refs)))
     if slot not in slots or slots.index(slot) >= len(refs):
         return None
     ref = refs[slots.index(slot)]
