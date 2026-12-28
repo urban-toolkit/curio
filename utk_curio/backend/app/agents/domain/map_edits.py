@@ -77,15 +77,41 @@ def holds_no_edits(code) -> bool:
 def refusal(user_key, project_id, node_type, code, *, current: str | None = None) -> str | None:
     """Why *code*, written by an agent for a node of *node_type* in *user_key*'s
     dataflow *project_id*, is refused: Map Editor cannot read it, in the node's
-    own words. None for a node of another kind, for code the node reads, and
-    for the code the node holds already (*current*), which is the user's own:
-    compared as an agent's code is written into a node (``extract_node_content``)."""
+    own words, or a run of it would fail (:func:`_would_fail`). None for a node
+    of another kind, for any other code the node reads, and for the code the
+    node holds already (*current*), which is the user's own: compared as an
+    agent's code is written into a node (``extract_node_content``)."""
     if not is_map_edits(user_key, project_id, node_type):
         return None
     if current is not None and content.extract_node_content(code) == content.extract_node_content(current):
         return None
-    problem = read(code).get("problem")
-    return agent_text.message("map-edits.unreadable", problem=problem) if problem else None
+    reading = read(code)
+    if reading.get("problem"):
+        return agent_text.message("map-edits.unreadable", problem=reading["problem"])
+    return _would_fail(reading)
+
+
+def _would_fail(reading: dict) -> str | None:
+    """Why a run of the call *reading* gives (:func:`read`) would fail: edits
+    that name no layer where the call is over several inputs, which a run
+    takes only when one layer alone can be drawn, and edits of a layer whose
+    key column nothing names. An edit of a layer the call makes needs neither,
+    and one switched off no layer. None when no edit is one of these."""
+    settings = reading.get("settings") or {}
+    made = {layer["name"] for layer in settings.get("newLayers") or ()}
+    no_layer, no_key = [], []
+    for number, edit in enumerate(settings.get("edits") or (), 1):
+        layer = edit.get("layer") or settings.get("layer")
+        if layer in made:
+            continue
+        if layer is None and reading["circles"] > 1 and edit.get("enabled") is not False:
+            no_layer.append(str(number))
+        if not (settings.get("key") or (settings.get("keys") or {}).get(layer)):
+            no_key.append(str(number))
+    reasons = [agent_text.message("map-edits.no-layer", edits=", ".join(no_layer))] if no_layer else []
+    if no_key:
+        reasons.append(agent_text.message("map-edits.no-key", edits=", ".join(no_key)))
+    return agent_text.message("map-edits.would-fail", reasons=" ".join(reasons)) if reasons else None
 
 
 def _lines_matching(stdout, pattern) -> list[str]:

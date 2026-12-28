@@ -2143,13 +2143,26 @@ def _picks_left_out(
     return [agent_text.message("grounding.picks-left-out", left=", ".join(repr(d) for d in left))]
 
 
+def _files_of_the_loaded(refs: list[SourceRef], ctx: GroundingContext) -> set[str]:
+    """The names of the files of each dataset of several files *refs* load by
+    its id, which ``part`` of ``curio_load_data`` takes."""
+    from utk_curio.backend.app.datasets.domain.catalog_item import bundle_files
+
+    loaded = [ctx.catalog_ids.get(ref.literal) for ref in refs if ref.kind == "catalog-id"]
+    return {file["name"] for catalog in loaded if catalog is not None
+            for file in bundle_files({"format": catalog.format, "path": catalog.path})[1]}
+
+
 def _judge_refs(
     refs: list[SourceRef], ctx: GroundingContext, functions: dict,
 ) -> tuple[list[str], list[dict], list[tuple[str, str | None]]]:
     """``(violations, source refs, catalog reads)`` for the scan's literals:
     a Data Catalog id must be one of this project's, of the kind the call's
     argument names on the functions page; a path must be user-, dataflow- or
-    catalog-known; a URL must be verified (session evidence or a probe now)."""
+    catalog-known, or name a file of a dataset the code loads by its id
+    (:func:`_files_of_the_loaded`); a URL must be verified (session evidence
+    or a probe now)."""
+    files = _files_of_the_loaded(refs, ctx) if any(ref.kind == "path" for ref in refs) else set()
     violations: list[str] = []
     source_refs: list[dict] = []
     # #411: (where, dataset id), None for a file only the dataflow grounds.
@@ -2182,6 +2195,8 @@ def _judge_refs(
                 violations.append(
                     agent_text.message("grounding.path-from-prefix", where=where)
                 )
+                continue
+            if ref.literal in files and not ref.piece:
                 continue
             catalog = _catalog_match(ref.literal, ctx)
             if catalog is not None and _not_tied(catalog, ctx) and not _user_match(ref.literal, ctx):
