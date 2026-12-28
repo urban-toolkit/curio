@@ -96,6 +96,17 @@ def _a_second_input(client, flow, *fed) -> str:
     return more
 
 
+def _a_pool(flow) -> None:
+    """A Data Pool that the buildings' node feeds, on its first input."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"].append({"id": "pool", "type": "curio.builtin/data-pool", "title": "Both"})
+    spec["dataflow"]["edges"].append(
+        {"id": "heights-pool", "source": "heights", "target": "pool", "targetHandle": "in"})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
 def _of_part(found) -> tuple:
     """The part *found* read, its rows' positions, and what it says of them."""
     return found["part"], _positions(found), found["selection"]
@@ -247,26 +258,39 @@ def test_rows_of_an_input_the_node_has_no_more_are_not_told_as_hers(client, flow
         "output-rows.own-selection-not-exact", rows="2", values="2", field="building_id", count="2")
 
 
-def test_an_input_that_hands_on_several_tables_is_as_many_parts(client, flow, script):
-    """The map's first input is a Data Pool of two tables, which no one part
+@pytest.mark.parametrize("view", ["map", "both"], ids=["a-pick-in-a-map", "a-click-in-a-chart"])
+def test_an_input_that_hands_on_several_tables_is_as_many_parts(client, flow, script, view):
+    """The view's first input is a Data Pool of two tables, which no one part
     stands for, so the call names the part. Its second input is the third part."""
-    from utk_curio.backend.app.collaboration import dataflow_docs
-
-    spec = dataflow_docs.live(flow.key, flow.pid)
-    spec["dataflow"]["nodes"].append({"id": "pool", "type": "curio.builtin/data-pool", "title": "Both"})
-    spec["dataflow"]["edges"].append(
-        {"id": "heights-pool", "source": "heights", "target": "pool", "targetHandle": "in"})
-    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
-    _a_map(flow, {"map": {"layerRefs": [{"dataRef": "input_1", "isPick": True}]}}, fed_by="pool")
-    more = _a_second_input(client, flow, "pool", "map")
-    call, hers = {"nodeId": "map", "selected": True}, {**HERS, "node": "map"}
+    _a_pool(flow)
+    if view == "map":
+        _a_map(flow, {"map": {"layerRefs": [{"dataRef": "input_1", "isPick": True}]}}, fed_by="pool")
+    else:
+        _joins(flow, view, CHART, "Both", json.dumps({**HEIGHTS, "data": {"name": "inputs"}}), fed_by="pool")
+    more = _a_second_input(client, flow, "pool", view)
+    call, hers = {"nodeId": view, "selected": True}, {**HERS, "node": view}
 
     found = _rows(client, flow, script, call, {**hers, "inputs": [1]})
     assert _of_part(found) == (2, [2, 3], _message("output-rows.own-selection"))
     assert flow.sandbox["matches"][-1]["name"] == more
+    # The place her message names is an input's: as a part it is the pool's second table, none she picked in.
+    assert _of_part(_rows(client, flow, script, {**call, "part": 1}, {**hers, "inputs": [1]})) == (1, [2, 3], _alone(1))
+
     assert _read(client, flow, script, call, {**hers, "inputs": [0]}) == (
-        "refused", _message("output-rows.which-part", node_id=repr("map"), count=3))
-    assert _of_part(_rows(client, flow, script, {**call, "part": 0}, {**hers, "inputs": [0]})) == (0, [9, 10], _alone(0))
+        "refused", _message("output-rows.which-part", node_id=repr(view), count=3))
+    for part, rows in ((0, [9, 10]), (1, [2, 3])):
+        found = _rows(client, flow, script, {**call, "part": part}, {**hers, "inputs": [0]})
+        assert _of_part(found) == (part, rows, _alone(part))
+
+
+def test_below_a_data_pool_alone_the_rows_are_one_parts_and_never_hers(client, flow, script):
+    """The chart has one input, so her message names none, and the pool two."""
+    _a_pool(flow)
+    _joins(flow, "both", CHART, "Both", json.dumps(HEIGHTS), fed_by="pool")
+    _a_second_input(client, flow, "pool")
+    call, hers = {"nodeId": "both", "selected": True}, {**HERS, "node": "both"}
+    assert _of_part(_rows(client, flow, script, call, hers)) == (0, [9, 10], _alone(0))
+    assert _of_part(_rows(client, flow, script, {**call, "part": 1}, hers)) == (1, [2, 3], _alone(1))
 
 
 def test_an_agents_selection_and_a_views_own_values_name_their_part_too(client, flow, script):

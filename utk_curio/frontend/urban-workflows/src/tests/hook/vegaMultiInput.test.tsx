@@ -333,6 +333,18 @@ describe("what a message to an agent says of a click in it (`liveSelections`)", 
     ]);
   });
 
+  test("a Data Pool is one input, whichever of its own its one tab is of", async () => {
+    const refs = ["empty", "population"].map((path) => ({ path, dataType: "dataframe" }));
+    const pool = { ...POP, filename: "population", gathered: refs };
+    const bars = stacked(["scenario_name", "label"]);
+    for (const place of [0, 1]) {
+      const bar = { scenario_name: `input_${place}`, label: "b" };
+      expect(await said(both(pool, INCOME), bars, { vlPoint: { or: [bar] } })).toEqual([
+        { node: "n1", field: "label", inputs: [place], rows: 1, keys: ["b"] },
+      ]);
+    }
+  });
+
   test("a mark clicked by its place is the first input's row", async () => {
     vegaMock().View.scene = { items: [{ datum: { __row_index__: 1, __input__: 0, _vgsid_: 11 } }] };
     expect(await said(both(POP, INCOME), barsWith(select()), { _vgsid_: [11] })).toEqual([

@@ -54,6 +54,13 @@ test.each([
   expect(await picked(spec, select)).toEqual(found);
 });
 
+test("beside another input, a Data Pool of two tabs is refused, so the chart draws none and no click is told of an input", async () => {
+  const pool = { ...BOTH, gathered: ["today", "tall"].map((path) => ({ path, dataType: "dataframe" })) };
+  const { datasets, detail } = await prepareVegaInputs({ dataType: "outputs", data: [pool, BOTH.data[1]] }, STACKED, [BASE, TALL]);
+  expect(detail).toBe("outputs at position 0 is not a valid input for the 2D Plot (Vega-Lite).");
+  expect(picksByInput(STACKED, datasets, "pick", point({ building_id: 10 }))).toBeNull();
+});
+
 test("a spec that names no dataset draws the first input, and one with rows of its own none", async () => {
   expect(await picked({ mark: "bar", params: [pick], encoding }, point({ building_id: 10 }))).toEqual([[0, [1]]]);
   const own = { hconcat: [{ mark: "bar", encoding }, { data: { values: [{ building_id: 10 }] }, mark: "bar", params: [pick], encoding }] };

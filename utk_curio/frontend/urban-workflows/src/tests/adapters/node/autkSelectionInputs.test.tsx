@@ -4,9 +4,10 @@
  * A pick or a brush is on one table, which one input brought: `input_1`, or a
  * layer of its own name. The line names that input by its place, whichever
  * layer of the map names key columns, so the server reads the rows there and
- * not in the input an agent's selection would go into. A node of one input
- * names none, whatever tables it brings, and neither does a table no input
- * brought.
+ * not in the input an agent's selection would go into. A Data Pool is one
+ * input, however many it takes and whatever tabs it hands on. A node of one
+ * input names none, whatever tables it brings, and neither does a table no
+ * input brought.
  *
  * The grammar is the stand-in of _support/autkNodeMocks.
  */
@@ -25,6 +26,7 @@ jest.mock(
 );
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
 
+import cases from '../../../hook/dataPoolHandOn.cases.json';
 import { circleOfTable } from '../../../utils/autkInput';
 import { liveSelections, recordViewSelection, resetViewSelections } from '../../../utils/references/viewSelections';
 import { flowEdges, grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
@@ -114,6 +116,26 @@ test.each(['street_trees', 'input_1'])('a layer an input brings under a name of 
   const spec = { map: { layerRefs: [{ dataRef: 'input_0' }, { dataRef, isPick: true }] } };
   expect(await selected(input, spec, (run) => run.pickOn(0, dataRef, [0]))).toEqual([
     { node: NODE, field: 'id', inputs: [1], rows: 1, keys: [0] },
+  ]);
+});
+
+const table = (path: string) => ({ path, dataType: 'geodataframe' });
+/** What a Data Pool of three inputs, one with no features, hands on: its two tabs, and beside them its inputs (dataPoolByTabs.test.tsx holds a pool to both). */
+const [{ sent: ofThree }] = cases.byTabs;
+const TWO_TABS = { ...ofThree.tabs, gathered: ofThree.pool!.data };
+/** The same of two inputs, the first with no features. */
+const ONE_TAB = { ...frame(BUILDINGS), filename: 'buildings', gathered: [table('empty'), table('buildings')] };
+
+test.each<[string, object[], string, number]>([
+  // A map draws no layer of a pool of several tabs beside another input: that input's are picked.
+  ['after a Data Pool of two tabs', [TWO_TABS, table('trees')], 'input_1', 1],
+  ['before one', [table('trees'), TWO_TABS], 'input_0', 0],
+  ['after the one tab of a Data Pool of two inputs', [ONE_TAB, table('trees')], 'input_1', 1],
+  ['the one tab of a Data Pool of two inputs', [ONE_TAB, table('trees')], 'input_0', 0],
+])('of two inputs a pick names the one it is in: %s', async (_name, data, dataRef, place) => {
+  const spec = { map: { layerRefs: [{ dataRef, isPick: true }] } };
+  expect(await selected({ dataType: 'outputs', data }, spec, (run) => run.pickOn(0, dataRef, [1]))).toEqual([
+    { node: NODE, field: 'id', inputs: [place], rows: 1, keys: [1] },
   ]);
 });
 

@@ -31,7 +31,10 @@ with its card and Undo in Ana's chat:
 In another dataflow one chart stacks two tables, each on an input of its own.
 Ana clicks a building only the second holds, then one both hold, and asks the
 View Analyst each time: her message says which inputs hold what she clicked,
-and the agent reads it there.
+and the agent reads it there. Beside it a Data Pool of two tables, one with no
+rows yet, is the first input of a second chart. A building her click finds in
+that chart's other input is read there, the third table the chart is given. Of
+one the pool holds the agent is asked for the part.
 
 A third test, with no agent, shares another dataflow the same way: Ana
 brushes a scatterplot, and a tag on it takes the ids. Bob runs the dataflow,
@@ -579,57 +582,88 @@ def test_the_view_analyst_selects_in_a_chart_and_every_tab_shows_it(dataflow):
 
 #: Buildings 1 and 2 as they stand and 2 and 3 as planned, each table on an input of its own of one chart.
 STANDING, PLANNED, STACKED = "vs-standing", "vs-planned", "vs-stacked"
+#: A chart of the same, whose first input is a Data Pool of the first table and of one with no rows.
+NONE_YET, POOL, POOLED = "vs-none-yet", "vs-pool", "vs-pooled"
 
 
 def _stacked_spec() -> dict:
-    """The two tables and the chart that stacks them: a bar for building 1, 2 and 3, left to right."""
-    code = 'import pandas as pd\n\nreturn pd.DataFrame({"building_id": %s, "height_m": [100, 200]})\n'
+    """The tables and the two charts that stack them: a bar for building 1, 2 and 3, left to right, in each."""
+    code = 'import pandas as pd\n\nreturn pd.DataFrame({"building_id": %s, "height_m": [100, 200][:%d]})\n'
+    chart = json.dumps({**json.loads(CHART_SPEC), "data": {"name": "inputs"}})
+
+    def second(source: str, target: str) -> dict:
+        return {**_edge(source, target), "id": f"reactflow__edge-{source}out-{target}in_1",
+                "sourceHandle": "out", "targetHandle": "in_1"}
+
     return {"dataflow": {
         "name": "Two tables in one chart", "task": "", "description": "", "packages": [], "datasets": [],
         "nodes": [
-            _node(STANDING, "curio.builtin/data-loading", 0, 0, code % [1, 2]),
-            _node(PLANNED, "curio.builtin/data-loading", 0, 560, code % [2, 3]),
-            _node(STACKED, VEGA, 700, 0, json.dumps({**json.loads(CHART_SPEC), "data": {"name": "inputs"}})),
+            _node(STANDING, "curio.builtin/data-loading", 0, 0, code % ([1, 2], 2)),
+            _node(PLANNED, "curio.builtin/data-loading", 0, 560, code % ([2, 3], 2)),
+            _node(NONE_YET, "curio.builtin/data-loading", 0, 1120, code % ([], 0)),
+            _node(STACKED, VEGA, 700, 0, chart),
+            _node(POOL, "curio.builtin/data-pool", 700, 560, ""),
+            _node(POOLED, VEGA, 1400, 0, chart),
         ],
         "edges": [
-            _edge(STANDING, STACKED),
-            {**_edge(PLANNED, STACKED), "id": f"reactflow__edge-{PLANNED}out-{STACKED}in_1",
-             "sourceHandle": "out", "targetHandle": "in_1"},
+            _edge(STANDING, STACKED), second(PLANNED, STACKED),
+            _edge(STANDING, POOL), second(NONE_YET, POOL), _edge(POOL, POOLED), second(PLANNED, POOLED),
         ],
     }}
 
 
-def told_after(dataflow, words: str) -> object:
-    """The JSON right after *words* in the last message that holds them, of all the model was sent since the last ask."""
+def said_after(dataflow, words: str) -> str:
+    """What follows *words* in the last message that holds them, of all the model was sent since the last ask."""
     sent = [str(message.get("content")) for messages in
             captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id) for message in messages]
     held = [content.partition(words)[2] for content in sent if words in content]
     assert held, f"the model was never told {words!r}"
-    return json.JSONDecoder().raw_decode(held[-1])[0]
+    return held[-1]
+
+
+def told_after(dataflow, words: str) -> object:
+    """The JSON right after *words* (:func:`said_after`)."""
+    return json.JSONDecoder().raw_decode(said_after(dataflow, words))[0]
 
 
 def test_a_click_in_a_chart_of_two_inputs_is_read_in_the_input_that_holds_it(dataflow):
     ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_stacked_spec())
     dataflow.attach_agent()
-    dataflow.open(ana, "owner", (STANDING, PLANNED, STACKED))
+    dataflow.open(ana, "owner", (STANDING, PLANNED, NONE_YET, STACKED, POOL, POOLED))
     run_all_and_wait(ana, timeout_ms=180000)
-    wait_for_lit(ana, STACKED, [1, 2, 3], [], "the chart, before a click")
-    read = select_tail({"nodeId": STACKED, "selected": True}, "node.output.read")
-    for building, across, inputs, part, says in (
-        (3, 0.85, [1], 1, "The person you work for selected these."),
-        (2, 0.5, [0, 1], 0, "The person you work for selected 2 rows here"),
+    for chart in (STACKED, POOLED):
+        wait_for_lit(ana, chart, [1, 2, 3], [], "the chart, before a click")
+    # What her message lists: the newest click in each chart.
+    selected: dict[str, dict] = {}
+
+    def ask_about(chart: str, building: int, across: float, inputs: list[int]) -> None:
+        click_a_bar(ana, chart, across, "the chart")
+        wait_for_lit(ana, chart, [1, 2, 3], [building], f"{chart}, after a click on building {building}")
+        read = select_tail({"nodeId": chart, "selected": True}, "node.output.read")
+        done = f"I looked for building {building} in {chart}."
+        panel = dataflow.ask(ana, "How tall is the one I picked?", read, done)
+        expect(panel.get_by_text(done, exact=True)).to_be_visible(timeout=60000)
+        selected[chart] = {"node": chart, "field": "building_id", "inputs": inputs, "rows": len(inputs),
+                           "keys": [building]}
+        told = told_after(dataflow, "Selections in the user's views: ")
+        assert len(told) == len(selected) and {one["node"]: one for one in told} == selected, told
+        panel.get_by_role("button", name="Close chat").click()
+
+    for chart, building, across, inputs, part, says in (
+        (STACKED, 3, 0.85, [1], 1, "The person you work for selected these."),
+        (STACKED, 2, 0.5, [0, 1], 0, "The person you work for selected 2 rows here"),
+        # After the two tables of the pool.
+        (POOLED, 3, 0.85, [1], 2, "The person you work for selected these."),
     ):
-        click_a_bar(ana, STACKED, across, "the chart")
-        wait_for_lit(ana, STACKED, [1, 2, 3], [building], f"the chart, after a click on building {building}")
-        panel = dataflow.ask(ana, "How tall is the one I picked?", read, f"I read building {building}.")
-        expect(panel.get_by_text(f"I read building {building}.", exact=True)).to_be_visible(timeout=60000)
-        assert told_after(dataflow, "Selections in the user's views: ") == [
-            {"node": STACKED, "field": "building_id", "inputs": inputs, "rows": len(inputs), "keys": [building]}]
+        ask_about(chart, building, across, inputs)
         found = told_after(dataflow, "[tool result] node.output.read: ok\n")
         assert (found["part"], [row["cells"] for row in found["rows"]]) == (
             part, [{"building_id": building, "height_m": 200}]), found
         assert found["selection"].startswith(says), found
-        panel.get_by_role("button", name="Close chat").click()
+
+    ask_about(POOLED, 1, 0.15, [0])
+    asked = said_after(dataflow, "[tool result] node.output.read: ")
+    assert asked.startswith(f"refused\nnode {POOLED!r}'s output has 3 parts: name the one to read with part"), asked
 
 
 #: What Ana's brush picks on test_selection_tags_e2e's scatterplot: Bob (10, 9)
