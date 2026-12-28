@@ -2167,8 +2167,8 @@ into a new one, `outputTableName`.
 - A map layer with `"layerType": "windows"` draws the table upright on the
   walls, each window at its own size and in its value's color, with a roof over
   them. `replaces` names a column the windows and the map's buildings share,
-  such as one `columns` carried, and those buildings are hidden. A click
-  selects the window under it, and on a roof nothing:
+  such as one `columns` carried, and those buildings are hidden. A double-click
+  picks the window under it, and one on a roof clears the picks:
 
   ```json
   {

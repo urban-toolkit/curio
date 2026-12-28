@@ -23,8 +23,9 @@ shares of a view can be worked out by hand or ray by ray:
   in: World Mercator, autk-db's own system, would widen every street by a third
   at New York and lower its buildings;
 - windows in rows of a height stand on the walls of the house they replace, a
-  click lights the one under it, R stands at the place again, another pick
-  stands at another place, and plots open the columns an ``impact`` pass wrote.
+  double-click picks the one under it, R stands at the place again, another
+  ``picked`` stands at another place, and plots open the columns an ``impact``
+  pass wrote.
 
 The passes and the maps need WebGPU, so these tests run on CI's GPU job.
 
@@ -44,6 +45,7 @@ import pytest
 from .utils import (
     api_json,
     assert_autark_map_drawn,
+    assert_in_view,
     autark_map_framing,
     dismiss_toasts,
     frame_nodes,
@@ -498,7 +500,9 @@ return {{**tables, **metres, "nothing": nothing}}
     drawing = page.evaluate("(id) => window.__curio_mapDrawing(id)", BOTH)
     tops = {layer["id"]: sorted(round(top) for top in layer["tops"]) for layer in drawing["layers"]}
     assert tops == {"city_with_design": [6, 12, 30, 40, 40, 65], "buildings_change": [6, 30, 40, 65]}, tops
-    assert (problem := autark_map_framing(page, BOTH)) is None, problem
+    # The 65 m design lifts the camera over a city 100 m deep, whose lower roofs then span three quarters of the canvas.
+    # Over the ground, 1,200 m wide, or the line around it, they would span a tenth.
+    assert (problem := autark_map_framing(page, BOTH, min_span=0.7)) is None, problem
 
 
 def test_a_map_that_stands_at_a_place_shows_the_shares_a_pass_measured_there(app_frontend, current_server, page):
@@ -551,11 +555,11 @@ return {
 #: where its canvas is on the page.
 _VIEW_JS = "(id) => { const views = window.__curio_mapViews(id); return views && views.length === 1 ? views[0] : null; }"
 _STATE_JS = "(id) => window.__curio_mapState(id)"
-#: The titles of a plot's axes, or of a table's columns, and the numbers beside its axes, in the pane of *id*.
+#: The titles of a plot's axes and the numbers beside them, or the titles and cells of a table, in the pane of *id*.
 _AXES_JS = """(id) => {
     const pane = document.getElementById(id);
     const texts = (selector) => [...(pane?.querySelectorAll(selector) ?? [])].map((text) => text.textContent.trim()).filter(Boolean);
-    return { titles: texts('.axis-label'), ticks: texts('.tick text'), all: texts('text, th') };
+    return { titles: texts('.axis-label'), ticks: texts('.tick text'), columns: texts('th'), cells: texts('td') };
 }"""
 
 
@@ -645,17 +649,19 @@ return {
     assert all(len(found) == 1 for found in colors.values()) and len(set.union(*colors.values())) == 3, (
         f"the windows of each floor are not in one color of their own at their middles: {colors}")
 
-    def click(fx: float, fy: float) -> None:
+    def pick(fx: float, fy: float, what: str) -> None:
+        """A double-click on the map's canvas, which picks *what* on the layer that takes the picks."""
         box = page.locator(f"#autk-grammar-map-{MAP}").bounding_box()
-        page.mouse.click(box["x"] + fx * box["width"], box["y"] + fy * box["height"])
+        page.mouse.dblclick(*assert_in_view(page, box["x"] + fx * box["width"], box["y"] + fy * box["height"], what))
 
-    def lights(wanted: list[int], what: str) -> None:
-        _wait_for(lambda: page.evaluate(_STATE_JS, MAP), lambda state: [row.get("window") for row in state["facades"]["lit"]] == wanted, what)
+    def lit() -> list[int]:
+        """The windows the map lights."""
+        return sorted(row["window"] for row in page.evaluate(_STATE_JS, MAP)["facades"]["lit"])
 
-    # A click lights the window under it, and no other.
+    # A pick lights the window under it, and no other.
     middle = next(row for row in south if row["floorIndex"] == 1 and abs(row["center"][0] - x0 - 15) < 1)
-    click(*at(middle["center"], front, 0))
-    lights([middle["window"]], f"a click on window {middle['window']} did not light it alone")
+    pick(*at(middle["center"], front, 0), f"window {middle['window']}")
+    _wait_for(lit, lambda windows: windows == [middle["window"]], f"a pick on window {middle['window']} did not light it alone")
 
     # R stands at the place again, wherever the map was moved.
     opened = page.evaluate(_VIEW_JS, MAP)
@@ -670,24 +676,26 @@ return {
                       "the R key did not stand at the place again")
     assert again["fovy"] == opened["fovy"], (again, opened)
 
-    # Another pick is another place: from above, a click on a window lights it, and one on the roof lights none.
+    # Another row is another place: from above, a pick on a window lights it too, and one on the roof, which is no
+    # window's, clears the picks.
     set_node_code(page, MAP, json.dumps(standing("aloft"), indent=2))
     _play(page, MAP)
     frame_nodes(page, [MAP])
     _wait_for(lambda: page.evaluate(_VIEW_JS, MAP), lambda view: max(abs(a - b) for a, b in zip(_eye(view), aloft)) < 0.05,
               f"the map does not stand at {aloft}")
+    dismiss_toasts(page)
     top = next(row for row in south if row["floorIndex"] == 2 and abs(row["center"][0] - x0 - 15) < 1)
-    click(*at(top["center"], aloft, -45))
-    lights([top["window"]], f"from above, a click on window {top['window']} did not light it alone")
-    click(*at([x0 + 15, y0 + 6, 10], aloft, -45))
-    lights([], "a click on the roof lights a window")
+    before = lit()
+    pick(*at(top["center"], aloft, -45), f"window {top['window']}")
+    _wait_for(lit, lambda windows: windows == sorted([*before, top["window"]]), f"from above, a pick on window {top['window']} did not light it")
+    pick(*at([x0 + 15, y0 + 6, 10], aloft, -45), "the roof")
+    _wait_for(lit, lambda windows: windows == [], "a pick on the roof did not clear the picks")
 
     # Both plots open the group of columns the impact pass wrote, one axis a building, and leave out the sky.
     _play(page, plots)
     shares = _wait_for(lambda: page.evaluate(_AXES_JS, f"autk-grammar-plot-{plots}"), lambda axes: axes["titles"], "no parallel coordinates were drawn")
     assert sorted(shares["titles"]) == ["annex", "house", "tower"], shares
     assert sum(float(text) == 1 for text in shares["ticks"]) == 3 and sum(float(text) == 0 for text in shares["ticks"]) == 3, shares
-    columns = _wait_for(lambda: page.evaluate(_AXES_JS, f"autk-grammar-plot-{plots}-1"), lambda axes: axes["all"], "no table was drawn")
-    for name in ("view_id", "house", "tower", "annex", "front", "aloft"):
-        assert any(name in text for text in columns["all"]), (name, columns)
-    assert not any("sky" in text for text in columns["all"]), columns
+    table = _wait_for(lambda: page.evaluate(_AXES_JS, f"autk-grammar-plot-{plots}-1"), lambda axes: axes["columns"], "no table was drawn")
+    assert table["columns"][0] == "view_id" and sorted(table["columns"][1:]) == ["annex", "house", "tower"], table
+    assert {"front", "aloft"} <= set(table["cells"]), table
