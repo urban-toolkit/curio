@@ -63,29 +63,35 @@ def _uses(flow, *packages) -> None:  # noqa: F811
 
 
 @pytest.fixture()
-def used(flow, monkeypatch, tmp_path):  # noqa: F811 - a fixture's name
-    """alice's dataflow, which uses the test package of her store. Each call
-    the sandbox is sent is noted in ``calls``, and answered by its own code, or
-    refused as ``refuses`` says, ``(status, code, meta)``."""
+def answered(sandbox, monkeypatch, tmp_path):  # noqa: F811 - a fixture's name
+    """The sandbox, which answers a call of a tool by its own code, or refuses
+    it as ``refuses`` says, ``(status, code, meta)``. Each is noted in
+    ``calls``."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.tests.test_agents.test_node_output_read import _Reply
 
-    line_tools.in_store(flow.key)
-    _uses(flow, line_tools.LINE_TOOLS)
-    flow.sandbox.update(calls=[], refuses=None)
+    sandbox.update(calls=[], refuses=None)
     others = output_reads.sandbox_request
 
-    def answered(method, path, **kwargs):
+    def reply(method, path, **kwargs):
         if path != "/tool":
             return others(method, path, **kwargs)
         assert (method, set(kwargs)) == ("post", {"label", "timeout", "json"}), kwargs
-        flow.sandbox["calls"].append(kwargs["json"])
-        if flow.sandbox["refuses"] is not None:
-            status, code, meta = flow.sandbox["refuses"]
+        sandbox["calls"].append(kwargs["json"])
+        if sandbox["refuses"] is not None:
+            status, code, meta = sandbox["refuses"]
             return _Reply({"refused": {"status": status, "code": code, "message": "not said", "meta": meta}})
-        return _Reply(_package_tools.answered(flow.sandbox["frames"], kwargs["json"], str(tmp_path)))
+        return _Reply(_package_tools.answered(sandbox["frames"], kwargs["json"], str(tmp_path)))
 
-    monkeypatch.setattr(output_reads, "sandbox_request", answered)
+    monkeypatch.setattr(output_reads, "sandbox_request", reply)
+    return sandbox
+
+
+@pytest.fixture()
+def used(flow, answered):  # noqa: F811 - a fixture's name
+    """alice's dataflow, which uses the test package of her store."""
+    line_tools.in_store(flow.key)
+    _uses(flow, line_tools.LINE_TOOLS)
     return flow
 
 
@@ -371,12 +377,6 @@ def test_every_parameter_that_does_not_fit_is_named_at_once(app, used):
     assert status == "refused" and len(text.splitlines()) == 3
 
 
-def test_a_change_waits_for_what_makes_it(app, used):
-    """Its parameters aside: Curio makes no change of a package's tool yet."""
-    assert _call(app, used, {}, line_tools.DROP_SHORT) == (
-        "refused", agent_text.message("package-tool.cannot-run-yet"), [])
-
-
 @pytest.mark.parametrize("tool, params, message_id, named", [
     (SHORT, {}, "tools.no-node-id", {}),
     (COUNT, {}, "tools.no-node-id", {}),
@@ -559,7 +559,7 @@ def test_a_kind_picks_its_rows_and_the_values_are_the_maps(client, used, script)
     card = _card(_select(client, used, script, attached, nodeId="map",
                          problems={"tool": SHORT, "under": 100, "key": "segment_id"}))
     assert _held(used, "map")["*"]["values"] == ["b", "c"]
-    assert agent_text.message("view-select.problems-values", count="2", field="way") in card["lines"]
+    assert _words("view-select.problems-values", count="2", field="way") in card["lines"]
 
 
 @pytest.mark.parametrize("problems, message_id, named", [

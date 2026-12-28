@@ -12,6 +12,11 @@ shows the card the package's function gave, with the package's name, and the
 change of the selection. The next message's request says what the call found,
 and holds none of its rows.
 
+Asked to take the short lines out but one, it calls ``drop-short``, whose edits
+go into the Map Editor's list after the line drawn there. The chat shows them on
+one card, under the title the package's function gave, with the package's name,
+what it left and an Undo for each line, which brings that line back.
+
 It runs on the stack without accounts too, for its one local user, whose sandbox
 makes each call in a process of its own.
 """
@@ -28,7 +33,7 @@ from playwright.sync_api import expect
 from utk_curio.backend.tests._support import tools_test_package as line_tools
 
 from .test_agent_view_select_e2e import AGENT, AGENT_NAME, _edge, _node, open_chat
-from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE
+from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE, _edits_of, _wait_for_count_of_edits
 from .test_map_network_tools_e2e import _at
 from .test_package_export_import import uninstall_packages  # noqa: F401 - a fixture of this test
 from .utils import (
@@ -74,6 +79,8 @@ MAP_SPEC = json.dumps({"map": {"layerRefs": [
 ]}}, indent=2)
 
 ASKED, SAID = "Which sidewalks are short?", "Three of the seven sidewalks are short, and I selected the two longer than 4.5 m."
+#: What the agent is asked to change, and what it says of it.
+TAKE, TAKEN = "Take the short ones out, but keep w4.", "Two of the three are out, and w4 stays."
 
 
 def _spec() -> dict:
@@ -186,3 +193,38 @@ def test_an_agent_calls_a_packages_tools_and_the_chat_shows_what_they_found(data
     [said] = [text for role, text in _last_request(current_server, dataflow) if role == "assistant"]
     assert said.startswith(SAID) and f"[This turn called {line_tools.SHORT_LINES} with " in said, said
     assert "It found 3 lines shorter than 45 metres, of 7." in said and '"metres"' not in said, said
+
+
+def _listed(page, count: int, what: str) -> list[tuple]:
+    """What each edit of the Map Editor's list does, to which lines, once it
+    holds *count* of them."""
+    code, _keywords = _wait_for_count_of_edits(page, EDIT, count, what)
+    return [(edit["op"], edit["ids"] if "ids" in edit else edit["id"]) for edit in _edits_of(code)[0]]
+
+
+def test_an_agent_changes_lines_with_a_packages_tool_and_its_card_brings_each_back(dataflow, current_server, page):
+    run_node_and_wait(page, WALKS)
+    script_agent_replies(
+        current_server, _call(line_tools.DROP_SHORT, {"nodeId": MAP, "under": 45, "keep": ["w4"]}), TAKEN, dataflow=dataflow)
+    panel = _ask(page, TAKE, TAKEN)
+
+    title = "2 short lines taken out of Map Editor"
+    card = panel.get_by_role("group", name=f"Change: {title}", exact=True)
+    for text in (title, f"from {line_tools.LINE_TOOLS_NAME}", f"2 edits in its list, each labelled {AGENT_NAME}.",
+                 "Left as they are: w4 kept, as asked."):
+        expect(card.get_by_text(text, exact=True)).to_be_visible(timeout=60000)
+    rows = card.get_by_role("listitem")
+    expect(rows).to_have_text(["Took out w5Undo", f"Took out {DRAWN}Undo"])
+    drawn, first, second = ("add", DRAWN), ("remove", ["w5"]), ("remove", [DRAWN])
+    assert _listed(page, 3, "the change") == [drawn, first, second]
+    answer = json.loads(_answer(_last_request(current_server, dataflow), line_tools.DROP_SHORT, "applied"))
+    assert answer["summary"].startswith("2 of 2 lines shorter than 45 metres taken out. "), answer
+    assert answer["left"] == [{"lines": ["w4"], "why": "kept, as asked"}]
+
+    card.get_by_role("button", name=f"Undo: Took out {DRAWN}", exact=True).click()
+    expect(rows).to_have_text(["Took out w5Undo", f"Took out {DRAWN}Undone"], timeout=30000)
+    assert _listed(page, 2, "the Undo of one line") == [drawn, first]
+
+    card.get_by_role("button", name="Undo: Took out w5", exact=True).click()
+    expect(rows).to_have_text(["Took out w5Undone", f"Took out {DRAWN}Undone"], timeout=30000)
+    assert _listed(page, 1, "the Undo of the other") == [drawn]

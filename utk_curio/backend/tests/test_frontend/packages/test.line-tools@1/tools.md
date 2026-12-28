@@ -20,11 +20,11 @@ Find the lines of a layer a map draws that are shorter than a length. nodeId is 
 
 ## drop-short
 
-Take the lines of a layer a map draws that are shorter than a length out of it. Params: {"nodeId": "...", "layer": "...", "key": "...", "under": 5, "keep": ["<id>", ...]}, or {"nodeId": "...", "save": true}. nodeId is the map and defaults to the node this agent is attached to. Returns summary, a sentence for the user. The change lands at once, and the user can undo it from the chat.
+Take the lines of a layer a map draws that are shorter than a length out of it. Params: {"nodeId": "...", "layer": "...", "key": "...", "under": 5, "keep": ["<id>", ...]}, or {"nodeId": "...", "save": true}. nodeId is the map and defaults to the node this agent is attached to. Returns summary, for the user, left, the short lines kept, and next, what you do then, when there are more. The change lands at once, and the user can undo it from the chat.
 
 ### Native
 
-Take the lines of a layer a map draws that are shorter than a length out of it. nodeId is the map. Returns summary, a sentence for the user. The change lands at once, and the user can undo it from the chat.
+Take the lines of a layer a map draws that are shorter than a length out of it. nodeId is the map. Returns summary, for the user, left, the short lines kept, and next, what you do then, when there are more. The change lands at once, and the user can undo it from the chat.
 
 ### Parameters
 

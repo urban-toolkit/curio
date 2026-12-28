@@ -59,7 +59,8 @@ FIXER = "agent.curio.network-fixer@1"
 HELPER = "agent.test.line-helper@1"
 #: A hosted guest's sign-in to the shared guest account.
 GUEST_TOKEN = "hosted-guest-of-the-line-tools"
-CANNOT_RUN = agent_text.message("package-tool.cannot-run-yet")
+#: What a change of lines answers of that node, which draws no map.
+NO_MAP = agent_text.message("network.not-a-map", node="Row Count")
 #: What a read of the output of :data:`NODES`' node, which never ran, answers.
 NOTHING_RAN = agent_text.message("package-tool.no-output", node="Row Count", tool=line_tools.COUNT)
 #: A dataflow's node of the test package.
@@ -266,7 +267,9 @@ def test_a_fenced_run_is_told_each_tools_description_and_a_native_one_is_offered
     }}
     drop = offered["test__line-tools___drop-short"]["parameters"]
     assert list(drop["properties"]) == ["nodeId", "view", "layer", "key", "under", "keep", "save"]
-    assert drop["required"] == ["under"] and drop["properties"]["save"]["type"] == "boolean"
+    # A call of it that saves gives no length, so none is asked of every call.
+    assert "required" not in drop and drop["properties"]["save"]["type"] == "boolean"
+    assert offered["test__line-tools___pick-short"]["parameters"]["required"] == ["under"]
     # The text two of its tools share, from the page's own section for them.
     assert drop["properties"]["under"]["description"] == "The length in metres, from 0.5 to 100."
     count = offered["test__line-tools___count"]
@@ -302,7 +305,7 @@ def _calls(protocol: str, tool_id: str, params: dict) -> str | dict:
 @pytest.mark.parametrize("protocol", ["fenced", "native"])
 @pytest.mark.parametrize("tool_id, params, label, status, why", [
     (line_tools.COUNT, {"nodeId": "count"}, "Count rows", "error", NOTHING_RAN),
-    (line_tools.DROP_SHORT, {"nodeId": "count", "under": 5}, "Take out short lines", "refused", CANNOT_RUN),
+    (line_tools.DROP_SHORT, {"nodeId": "count", "under": 5}, "Take out short lines", "refused", NO_MAP),
 ], ids=["a-read", "a-change"])
 def test_a_call_of_a_packages_tool_that_gives_no_answer_says_why_and_the_turn_goes_on(
     client, account, scripted, protocol, tool_id, params, label, status, why,

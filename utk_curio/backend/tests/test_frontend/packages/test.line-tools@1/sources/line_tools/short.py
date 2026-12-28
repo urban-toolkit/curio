@@ -29,14 +29,31 @@ def short_lines(lines, *, under=5.0):
     }
 
 
+#: The most changes one call makes.
+MOST = 250
+
+
 def drop_short(lines, under, keep=()):
-    """Take out the lines shorter than *under* metres, but those of *keep*."""
-    dropped = [lines.ids[place] for place, _length in _short(lines, under) if lines.ids[place] not in keep]
+    """Take out the lines shorter than *under* metres, but those *keep* names,
+    as many of them as one call changes and the Map Editor has room for."""
+    short = [place for place, _length in _short(lines, under) if lines.find(lines.ids[place]) == [place]]
+    kept = {place for line in keep for place in lines.find(line)}
+    wanted, changes, room = [place for place in short if place not in kept], [], lines.room
+    for place in wanted[:MOST]:
+        edits = [{"op": "remove", "ids": [lines.ids[place]]}]
+        room -= lines.size(edits, "short")
+        if room < 0:
+            break
+        changes.append({"title": f"Took out {lines.names[place]}", "label": "short", "edits": edits})
+    spared = [lines.ids[place] for place in short if place in kept]
+    taken = sum(change["removed"] for change in lines.made) + len(changes)
     return {
-        "title": f"{len(dropped)} short lines taken out",
-        "summary": f"{len(dropped)} lines shorter than {under:g} metres taken out.",
-        "changes": [{"n": n, "title": f"Took out {line}", "label": "short", "edits": [{"op": "remove", "ids": [line]}]}
-                    for n, line in enumerate(dropped, start=1)],
+        "title": f"{len(changes)} short lines taken out of {{node}}",
+        "summary": f"{len(changes)} of {len(wanted)} lines shorter than {under:g} metres taken out.",
+        "changes": changes,
+        "left": [{"lines": spared, "why": "kept, as asked"}] if spared else [],
+        "next": "Call this tool again for the rest." if len(changes) == MOST < len(wanted) else None,
+        "soFar": f"Taken out for this message so far: {taken} of {len(lines.earlier)} lines.",
     }
 
 
