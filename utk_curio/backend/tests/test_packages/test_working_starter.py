@@ -77,13 +77,19 @@ def test_each_shipped_template_that_names_a_source_comes_with_working_code_and_n
     assert working and "curio.builtin/python-computation" in bare, (working, bare)
 
 
-@pytest.mark.parametrize("source", ["comments", "script", "builder", "blank"])
+#: What the package builder opened a new template with while node code read its input as ``arg``.
+OLD_BUILDER = ("# `arg` holds the upstream input (a single value, or a list when\n"
+               "# multiple input ports are wired). Return the value to send downstream.\n"
+               "return arg\n")
+
+
+@pytest.mark.parametrize("source", ["comments", "script", "builder", "old-builder", "return-arg", "blank"])
 def test_a_source_that_is_only_a_place_to_start_writing_is_none(project, tmp_curio, source):
     from utk_curio.backend.app.packages import service as packages_services
     from utk_curio.backend.app.packages.builder.factory import _STARTER_CODE_SENTINEL
 
     text = {"comments": "# Read input_0 here.\n\n    # Return the table.\n", "script": "// Read input_0 here.\n",
-            "builder": _STARTER_CODE_SENTINEL, "blank": "\n"}[source]
+            "builder": _STARTER_CODE_SENTINEL, "old-builder": OLD_BUILDER, "return-arg": "return arg\n", "blank": "\n"}[source]
     key, project_id = project
     template = {"id": "step", "label": "Step", "category": "computation", "engine": "python", "editor": "code",
                 "inputPorts": [{"types": ["DATAFRAME"]}], "outputPorts": [{"types": ["DATAFRAME"]}],

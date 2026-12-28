@@ -203,10 +203,11 @@ def _in_the_project(user_key: str, scope, node_type: object) -> tuple:
 def _only_a_place_to_start(code: str) -> bool:
     """Whether *code*, a template's ``source``, is only a place to start
     writing: nothing but comments, or what the package builder opens a new
-    template with (``factory._STARTER_CODE_SENTINEL``)."""
-    return _looks_like_placeholder_source(code) or all(
-        line.lstrip().startswith(("#", "//")) for line in code.splitlines() if line.strip()
-    )
+    template with (``factory._STARTER_CODE_SENTINEL``): ``return arg``, for a
+    template saved while node code read its input as ``arg``."""
+    lines = {line.strip() for line in code.splitlines()}
+    written = {line for line in lines if line and not line.startswith(("#", "//"))}
+    return _looks_like_placeholder_source(code) or written <= {"return arg"}
 
 
 def working_starter(user_key: str, project_id: str, node_type: object) -> dict | None:

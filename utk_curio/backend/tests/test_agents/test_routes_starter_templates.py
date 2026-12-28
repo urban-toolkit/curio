@@ -272,7 +272,7 @@ class TestACreatedTemplateStartsFromItsStarter:
         )
         refused, landed = results
         # A template that comes with no code: its code is the agent's to write.
-        assert "params.content must be a non-empty string" in refused, refused
+        assert "the Python Computation template comes with no code of its own to start from" in refused, refused
         assert landed.startswith("[tool result] node.create: applied"), landed
         # The card shows what landed: the template's spec, as its package holds it.
         assert card is not None

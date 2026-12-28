@@ -83,7 +83,7 @@ class TestItStartsFromItsTemplatesCode:
         assert ("It is connected already: 'Shade (Existing)' feeds its input_0. Say so in your reply. "
                 "Nothing feeds its input_1 yet: say in your reply which node the user connects there") in said, said
 
-    @pytest.mark.parametrize("content", ["", "  \n"])
+    @pytest.mark.parametrize("content", ["", "  \n", "```python\n```"])
     def test_empty_content_is_none(self, client, user_and_token, tmp_curio, monkeypatch, content):
         user, token = user_and_token
         project, _att, _body, _said = _create(client, user, token, monkeypatch, nodeType=CALCULATOR, content=content)
@@ -128,13 +128,19 @@ class TestWhatIsRefused:
         assert said.startswith("[tool result] node.create: refused"), said
         return said
 
-    @pytest.mark.parametrize("node_type", [
-        PYTHON, "curio.builtin/js-computation", "curio.builtin/vis-vega", "curio.builtin/autk-grammar", "curio.builtin/note",
+    @pytest.mark.parametrize("node_type, label, given", [
+        (PYTHON, "Python Computation", {}), (PYTHON, "Python Computation", {"content": "```python\n```"}),
+        ("curio.builtin/js-computation", "JS Computation", {}), ("curio.builtin/vis-vega", "Vega-Lite", {}),
+        ("curio.builtin/autk-grammar", "Autark", {}), ("curio.builtin/note", "Note", {}),
     ])
-    def test_a_template_with_no_code_of_its_own(self, client, user_and_token, tmp_curio, monkeypatch, node_type):
+    def test_a_template_with_no_code_of_its_own(
+        self, client, user_and_token, tmp_curio, monkeypatch, node_type, label, given,
+    ):
+        """The refusal says that this template has none, where another's would do."""
         user, token = user_and_token
-        said = self._refused(client, user, token, monkeypatch, nodeType=node_type)
-        assert "params.content must be a non-empty string" in said, said
+        said = self._refused(client, user, token, monkeypatch, nodeType=node_type, **given)
+        assert f"the {label} template comes with no code of its own to start from" in said, said
+        assert "give the node's whole content in params.content" in said, said
 
     @pytest.mark.parametrize("content, why", [
         (7, "params.content must be a non-empty string"), ({"expression": "a - b"}, "params.content is a JSON object"),

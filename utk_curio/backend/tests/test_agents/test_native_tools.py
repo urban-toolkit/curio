@@ -385,7 +385,8 @@ class TestMutations:
         body = _run(client, headers, project, att)
         refused = _run_calls()[1][-1]
         assert refused["is_error"] is True
-        assert refused["content"] == "refused: params.content must be a non-empty string"
+        assert refused["content"] == ("refused: the Python Computation template comes with no code of its own to start "
+                                      "from: give the node's whole content in params.content")
         assert [p["tool"] for p in body["content"] if p["type"] == "change"] == ["node.create"]
 
     def test_the_plan_is_a_call_whose_errors_come_back_as_its_result(self, client, headers, project):

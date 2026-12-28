@@ -4711,13 +4711,15 @@ template comes with working code: the node starts from that code and the
 template's widgets, as one dropped from the palette does
 (`starters.working_starter`, `mint._node_create_content`). Working code is a
 `source` its manifest names that is more than a place to start writing: neither
-comments alone nor the text the package builder opens a new template with. The
-code then passes the checks code of the request's own passes, a widget it does
+comments alone nor the text the package builder opens a new template with,
+today's or the older `return arg` (`starters._only_a_place_to_start`). The code then passes the checks code of the request's own passes, a widget it does
 not read is refused (`mint.widgets-not-declared`), and the result gives it to the
 model (`change.node-own-code`), with the data it waits for when its Data holds no
 dataset (`change.node-empty-data`). With no such code, as for Python
 Computation, or an onnx model's template with no `source`, whose cell is a
-skeleton to fill in, the request gives the content (`mint.content-required`).
+skeleton to fill in, the request gives the content: one that gives none, or an
+empty code fence, is told that the template comes with no code
+(`mint.no-code-to-start-from`).
 
 ### Dataset widgets and drops
 
