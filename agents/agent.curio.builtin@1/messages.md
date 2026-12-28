@@ -1697,6 +1697,10 @@ The user is shown {total} dataset candidate{s} to choose from; Curio checked eac
 
 {unconfirmed} Discovery resource id{s} went unconfirmed, and a row whose id went unconfirmed is not marked downloadable.
 
+## dataset.files
+
+It loads as a {container} of these files: {files}. To load one alone, name it in part: {alone}
+
 ## dataset.catalog-listed
 
 The project's Data Catalog as catalog.search returned it
@@ -1895,7 +1899,7 @@ no delegate of this agent declares capability {capability}
 
 ## dataset.confirmed-source
 
-The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"), an external row from its exact url.
+The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), but a dataset of several files by its `use` line in catalogDatasets, which loads them all, or one of them alone with `part` when the node needs one; a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"); an external row from its exact url.
 
 ## delegate.result-truncated
 
