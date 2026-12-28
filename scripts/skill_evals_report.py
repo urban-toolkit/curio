@@ -12,7 +12,8 @@ run's own record and transcript, and shows, per model and skill:
   since main's last run (``--previous``, its per-model summaries);
 - the floor (``skill_eval_floors.json``), which a skill measured whole is held
   to;
-- how often the skill reached the model (loaded, handed or in the preamble);
+- how often the skill reached the model (picked for the message, loaded,
+  handed or in the preamble);
 - the trigger rates;
 - reliability, counted from each run's record: its turns on native tools and
   on fenced blocks, calls the output cap cut, and runs left in an error;

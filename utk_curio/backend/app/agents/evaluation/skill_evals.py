@@ -8,7 +8,7 @@ leaves out (``domain/skills.py``), so no run is offered it:
 - ``evals``: test cases, each an ``id``, a ``prompt`` (a realistic user
   message), an ``expected_output`` (what success looks like) and
   ``assertions`` (what a grader checks the answer against).
-- ``trigger_queries``, for a skill a chat loads with ``skill.read``: about
+- ``trigger_queries``, for a skill a chat's model picks or loads: about
   twenty queries, each a ``query`` and whether it ``should_trigger`` the
   skill, half of each (https://agentskills.io/skill-creation/optimizing-descriptions).
   No query may hand the chat the skill as a person's message does, through
@@ -52,7 +52,9 @@ holds tools of :data:`LOOKS` alone and delegates to no agent.
 ``agent_eval.py skills`` runs each trigger query and each test case three
 times (:data:`RUNS`):
 
-- **Trigger rate:** a query's runs that loaded the skill, of its runs. A
+- **Trigger rate:** a query's runs that loaded the skill, of its runs: whose
+  chat's model picked it for the message, as Curio has it do before the first
+  round (``skill_picks.py``), or loaded it with ``skill.read``. A
   query that should trigger passes above :data:`THRESHOLD`, one that should
   not below it. A run whose chat delegated its work, before it loaded the
   skill, to a run Curio hands the skill handed the work to the skill without
@@ -844,9 +846,9 @@ def benchmark(skill: SkillEvals, results: Iterable[Mapping]) -> dict:
     """*skill*'s test cases with the skill and without it, from their runs'
     *results*, as agentskills.io's ``benchmark.json``: each condition's pass
     rate, time and tokens over its runs, and the difference. A run with the
-    skill also says whether the skill reached the model (loaded with
-    ``skill.read``, handed, or in its preamble), and the pass rate is split by
-    that too."""
+    skill also says whether the skill reached the model (picked for the
+    message or loaded with ``skill.read``, handed, or in its preamble), and
+    the pass rate is split by that too."""
     cases = {case.id: case for case in skill.cases}
     runs = [r for r in results if r.get("kind") == TASK and r.get("skill") == skill.name
             and not unseen(cases.get(r.get("case")), r)]
