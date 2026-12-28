@@ -57,7 +57,7 @@ WAYS = {
     # 3. A part describes some of the ground.
     301: outline(box(0, 0, 50, 40), height="40"),
     302: part(box(0, 0, 20, 40), height="120"),
-    # 4. The outline is exactly as tall as a part, then 0.1 m from one, then 0.2 m from one.
+    # 4. The outline is exactly as tall as a part, then 0.5 m from one, then 0.6 m from one.
     401: outline(box(0, 0, 50, 40), height="80"),
     402: part(box(0, 0, 20, 40), height="80"),
     403: part(box(20, 0, 30, 40), height="30"),

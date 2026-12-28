@@ -521,7 +521,10 @@ def test_lower_manhattan_comes_out_as_in_a_trial_of_the_rule(read):
     buildings of their own."""
     rows = read(REPO / EXAMPLES / "lower_mnt.osm.pbf")
     assert (rows["building_id"].nunique(), len(rows)) == (20_607, 29_226)
-    assert (rows["height_from"] == "levels").sum() == 264
+    assert (rows["height_from"] == "levels").sum() == 261
+    # Three more outlines were counted from levels, each as tall as a part of its own within half a meter.
+    as_tall = rows[rows["osm_id"].isin([277955123, 278325855, 586442726])]
+    assert len(as_tall) == 3 and as_tall["height"].isna().all()
 
     polygons = rows.to_crs("EPSG:32618").explode()
     polygons = polygons[polygons.area >= 1]
