@@ -93,9 +93,11 @@ runs, so no sandbox either.
   thinks and then write its grade. A grader reply its server cut is not
   read, however much of it parses: the grader is asked again, and a grade
   that never came whole says its server stopped it, and whether the grader
-  was still thinking. The grade records what the grader's last answered try
-  spent: its output tokens (``outputTokens``), and ``thinking`` when its
-  server streamed the model's thinking apart from its reply.
+  was still thinking. A whole reply that is no list of one result per
+  assertion is asked again too, and the grade keeps it (``unreadable``), cut
+  to :data:`UNREADABLE_MAX_CHARS`. The grade records what the grader's last
+  answered try spent: its output tokens (``outputTokens``), and ``thinking``
+  when its server streamed the model's thinking apart from its reply.
 - **Each model call** of a run, its delegates' among them, is recorded in
   its ``run.json`` (``modelCalls``, :func:`_model_call`): its output tokens,
   the output limit it was asked with when it carried one (an Anthropic
@@ -178,6 +180,8 @@ ENV_GRADER = "CURIO_EVAL_GRADER_MODEL"
 RETRY_WAITS_S = (15, 45)
 #: The most characters of one text of a change the grader is shown.
 PREVIEW_MAX_CHARS = 16000
+#: The most characters kept of a grader's reply that could not be read.
+UNREADABLE_MAX_CHARS = 4000
 #: The name every run's dataflow has, which says nothing of what it tests.
 PROJECT_NAME = "My dataflow"
 #: Each run's evaluation account: its display name, the same for every one,
@@ -1293,7 +1297,15 @@ class Worker:
                own: bool = False) -> dict:
         """The grade of *task*'s answer: its reply, *changes*, what it changed,
         and *calls*, the tools it called (:meth:`_calls`). *own* grades with
-        the model measured, never the benchmark's one grader."""
+        the model measured, never the benchmark's one grader. Each reply of
+        the grader's that is no list of one result per assertion is kept
+        (``unreadable``): scrubbed, then cut, so no cut leaves part of a
+        secret."""
+        unreadable: list[str] = []
+
+        def told(**grade) -> dict:
+            return {**grade, **({"unreadable": unreadable} if unreadable else {})}
+
         values = {
             "prompt": task.message,
             "expected_output": task.expected_output or "",
@@ -1324,7 +1336,7 @@ class Worker:
                 if not _server_failed(exc):
                     # Not asked again: Curio's own error, or a server that
                     # stopped sending, whose new try would wait out its silence.
-                    return {"error": problem, "grader": {"model": grader,"attempts": attempt, **spent}}
+                    return told(error=problem, grader={"model": grader, "attempts": attempt, **spent})
                 if attempt < GRADER_ATTEMPTS and waits:
                     time.sleep(waits.pop(0))
                 continue
@@ -1342,10 +1354,11 @@ class Worker:
                            "evidence": str(item.get("evidence") or "")}
                           for text, item in zip(task.assertions, results) if isinstance(item, dict)]
                 if len(graded) == len(task.assertions):
-                    return {"assertion_results": graded, "summary": skill_evals.grading_summary(graded),
-                            "grader": {"model": grader,"attempts": attempt, **spent}}
+                    return told(assertion_results=graded, summary=skill_evals.grading_summary(graded),
+                                grader={"model": grader, "attempts": attempt, **spent})
             problem = "its reply was no list of one result per assertion"
-        return {"error": problem, "grader": {"model": grader,"attempts": GRADER_ATTEMPTS, **spent}}
+            unreadable.append(scrub(turn.text, values=self.secrets)[:UNREADABLE_MAX_CHARS])
+        return told(error=problem, grader={"model": grader, "attempts": GRADER_ATTEMPTS, **spent})
 
 
 def _asked_again(probe):
