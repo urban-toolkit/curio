@@ -57,7 +57,7 @@
                 "changes": {
                   "content": {
                     "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [], by_input=True)\n",
-                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)"
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)"
                   }
                 }
               }
@@ -84,7 +84,7 @@
           "status": "applied",
           "arguments": {
             "nodeId": "ece11802-86f4-5ea9-9faf-f5cf6e2d732f",
-            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n"
+            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n"
           }
         }
       ]
@@ -100,7 +100,7 @@
         3,
         4
       ],
-      "reply": "Here is the Map Editor node's code with every building capped at 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n\n```",
+      "reply": "Here is the Map Editor node's code with every building capped at 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -183,7 +183,7 @@
                 "changes": {
                   "content": {
                     "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [], by_input=True)\n",
-                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)"
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)"
                   }
                 }
               }
@@ -210,7 +210,7 @@
           "status": "applied",
           "arguments": {
             "nodeId": "ece11802-86f4-5ea9-9faf-f5cf6e2d732f",
-            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n"
+            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n"
           }
         }
       ]
@@ -227,7 +227,7 @@
         4,
         5
       ],
-      "reply": "Here is the Map Editor node's code that lowers only that part to 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n\n```",
+      "reply": "Here is the Map Editor node's code that lowers only that part to 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n\n```",
       "changes": {
         "changed": {},
         "cards": [],

@@ -982,12 +982,16 @@ whose code is its only state: one call of `curio_edit_features`
   template's `behavior`, `edit-features`, read from the account's copy of the
   template as a run finds the node's package (`packages/application/node_templates.py`),
   else from the catalog's. The `node.create` and `node.content.write` mints refuse
-  code it refuses. Solve's verified loop fails a round on it before the sandbox
-  (`_map_edits_gate`), and on the lines of a run that name ids no feature has or
+  code it refuses, and a call whose run would fail (`_would_fail`): an edit
+  that names no layer where the call is over several inputs, though a run takes
+  it when one layer alone can be drawn, or one whose layer has no key column
+  named. Solve's verified loop fails a round on either before the sandbox
+  (`_map_edits_gate`, after `_repeat_check`, so a builder that sends it again is
+  told and stopped as one whose run failed is), and on the lines of a run that name ids no feature has or
   areas the map cannot draw (`_skipped_edits_check`, `feature_edits.UNKNOWN_IDS_LINE`
   and `REFUSED_AREA_LINE`), read from the
   target's whole output (`run_through_node(keep_stdout=True)`, kept out of the
-  streamed `nodes`). The unverified Solve refuses it too. Code the node holds
+  streamed `nodes`). The unverified Solve refuses both too. Code the node holds
   already is the user's and is never refused. Solve makes edits in an empty
   Map Editor node only when its goal names them (`goal_names_edits`); otherwise
   a blank one gets the code the node writes for itself when dropped
@@ -3446,7 +3450,7 @@ A failing node carries its reason in its own body, one line, expandable, read fr
 A dashboard draws its tiles from the outputs saved with the dataflow, so the page is refused when a pinned Autark tile's spec has data sources of its own, which it would fetch when the page draws (`projects/dashboard_payload.py`). An unpinned Autark node that draws and also loads data or runs passes is a producer, as a compute step is: a tile below it reads its saved output, which goes into the page. That check is one public predicate, `tile_loads_its_own_data`: the node is pinned (`is_pinned`, `dashboardPinned` on the saved node), its template declares the Autark node's behavior, and its spec has a non-empty `data` list. The dashboard's refusal asks it, and so do the agents: `agents/domain/dashboards.py` `refusal` asks it of the saved node with the spec an agent wrote as its `content`, reading the templates with `TemplateGrammars.for_account(user_key)` as the dashboard reads the owner's.
 
 - The `node.content.write` mint sends such a spec back with `dashboards.tile-loads-own-data` (`messages.md`), which names the remedy: the data in a node of its own upstream of the tile.
-- Solve ends the node on it, since that node is not one Solve can add: the verified loop fails the round in `_dashboard_gate`, after `_map_edits_gate`, and stops with `blocker`, and the unverified path fails the node. Either way the node's result carries the remedy `{"kind": "dashboard-tile", "nodeId": ...}` (`dashboards.remedy`), one of `rounds._USER_ACTION_REMEDIES`: the node waits for the user, so a later pass of the session leaves it until its blocker signature changes, as when a node is added upstream of it. The remedy has no action; the failure says what to do.
+- Solve ends the node on it, since that node is not one Solve can add: the verified loop fails the round in `_dashboard_gate`, after `_input_contract_gate`, and stops with `blocker`, and the unverified path fails the node. Either way the node's result carries the remedy `{"kind": "dashboard-tile", "nodeId": ...}` (`dashboards.remedy`), one of `rounds._USER_ACTION_REMEDIES`: the node waits for the user, so a later pass of the session leaves it until its blocker signature changes, as when a node is added upstream of it. The remedy has no action; the failure says what to do.
 - Code the node holds already is the user's own and is never refused. `node.create` and plans need no check: they make only new nodes, which no plan pins.
 - The View Analyst's `dashboard.write` asks it before it pins a node, of the node as it stands with `dashboardPinned` set, and refuses the pin with `dashboard-write.loads-own-data`, so no agent makes a tile the page refuses ([The View Analyst's dashboard tools](#the-view-analysts-dashboard-tools)).
 - `dataflow.read` gives a pinned node's row `"pinned": true`. A plan's removals carry `"pinned": true` for a pinned victim, whose preview line says the tile leaves the dashboard; the plan's card marks such a removal and counts the tiles that left (`reviewCardText.tilesLeftLine`).

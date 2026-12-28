@@ -180,8 +180,8 @@ def _widgets(answer, case, node_id: str) -> list:
 
 def test_a_document_a_golden_answer_writes_passes_curio_s_own_check_of_it():
     """The document check of a Vega-Lite or Autark node, its widgets' references
-    resolved first as a run resolves them, the Map Editor node's reader, and the
-    plan grammar a plan call is read with."""
+    resolved first as a run resolves them, the check of a Map Editor node's
+    call, and the plan grammar a plan call is read with."""
     from utk_curio.backend.app.agents.domain import content, map_edits
     from utk_curio.backend.app.execution.code_references import resolve_references
 
@@ -196,7 +196,8 @@ def test_a_document_a_golden_answer_writes_passes_curio_s_own_check_of_it():
                     answer.skill, answer.key, node_id)
                 held += 1
             elif node_type == EDIT:
-                assert "problem" not in map_edits.read(text), (answer.skill, answer.key, map_edits.read(text))
+                refusal = map_edits.refusal(None, None, node_type, text)
+                assert refusal is None, (answer.skill, answer.key, refusal)
                 held += 1
         for call in answer.calls:
             if call["tool"] == "dataflow.plan.write" and call["status"] == "applied":

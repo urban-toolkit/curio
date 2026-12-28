@@ -2061,6 +2061,18 @@ the arguments must be an object
 
 Map Editor cannot read this code: {problem}
 
+## map-edits.would-fail
+
+Map Editor: a run of this call would fail, so nothing changed. {reasons}
+
+## map-edits.no-layer
+
+No layer for edit {edits}: add layer="input_1", the one layer input_1 brings, or a layer's own name, as layer="table_osm_buildings".
+
+## map-edits.no-key
+
+No key for edit {edits}: add key="building_id" to the call, the column that identifies a feature.
+
 ## map-edits.made-up-ids
 
 Map Editor: the run says these edits name ids no feature has, so they change nothing:
