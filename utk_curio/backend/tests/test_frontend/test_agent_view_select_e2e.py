@@ -600,9 +600,9 @@ def _stacked_spec() -> dict:
 
 
 def told_after(dataflow, words: str) -> object:
-    """The JSON right after *words* in the last message that holds them, of those the model answered last."""
-    sent = [str(message.get("content")) for message in
-            captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id)[-1]]
+    """The JSON right after *words* in the last message that holds them, of all the model was sent since the last ask."""
+    sent = [str(message.get("content")) for messages in
+            captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id) for message in messages]
     held = [content.partition(words)[2] for content in sent if words in content]
     assert held, f"the model was never told {words!r}"
     return json.JSONDecoder().raw_decode(held[-1])[0]
