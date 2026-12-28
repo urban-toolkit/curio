@@ -344,6 +344,18 @@ describe("a node fed through a Data Pool of several inputs receives each of them
     expect(Object.values(echo.data[0].data.interacted)).toEqual(["0", "1"]);
     expect(executionInputRef(echo)).toEqual(tables.sent.pool);
   });
+
+  test("the flags a selection set go through a second pool, one circle of which the first feeds, or a view of it and a table", async () => {
+    const [north, south] = ["art-north", "art-south"].map((path) => ({ path, dataType: "dataframe" }));
+    const both = await throughPool({ dataType: "outputs", data: [north, south] });
+    const alone = await throughPool(north);
+    for (const tab of [both.data[0], alone]) tab.data.interacted[1] = "1";
+
+    for (const held of [both, { dataType: "outputs", data: [alone, south] }]) {
+      const [first] = (await throughPool(onOneOfTwo(held))).data;
+      expect(Object.values(first.data.interacted)).toEqual(["0", "1"]);
+    }
+  });
 });
 
 describe("a Python node's raster an Autark node hands on, through a Data Pool", () => {

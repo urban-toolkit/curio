@@ -117,12 +117,16 @@ const holdsReferences = (w: any): boolean =>
   gathersInputs(w) && !Array.isArray(w.gathered)
   && w.data.some((each: any) => !carriesItsRows(each) || holdsReferences(each));
 
+/** *w*, one of several gathered on a circle, whose rows are read as they came,
+ *  with their flags, and not again from the artifact they name. */
+const asItCame = (w: any): any => (carriesItsRows(w) && sandboxArtifactId(w) ? { dataType: "outputs", data: [w] } : w);
+
 /** The inputs a node's input holds: each of a bundle's, those a view gathered
  *  on one circle in their place, else the one. */
 export function inputsOf(input: any): any[] {
   if (input && typeof input === "object") {
     if (input.dataType === "outputs" && Array.isArray(input.data)) {
-      return input.data.flatMap((each: any) => (holdsReferences(each) ? inputsOf(each) : [each]));
+      return input.data.flatMap((each: any) => (holdsReferences(each) ? inputsOf(each).map(asItCame) : [each]));
     }
     return [input];
   }

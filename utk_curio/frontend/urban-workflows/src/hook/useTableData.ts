@@ -3,7 +3,7 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { sandboxArtifactId, storedInputRef } from "../utils/flowOutputRef";
+import { sandboxArtifactId, storedInputRef, tabsAlone } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags } from "../utils/poolFlagCopy";
 import { inputsOf, readInputTabs } from "../utils/inputTabs";
@@ -85,8 +85,9 @@ const useTableData = ({ data }: { data: INodeData }) => {
 
       tabd = tabd.map ((item) => {
         // The flags go on a copy: an inline input is the upstream node's own
-        // object (utils/poolFlagCopy).
-        const parsedInput = copyForFlags(item);
+        // object (utils/poolFlagCopy). A tab of a pool before this one comes
+        // without the inputs that pool names: this one names its own.
+        const parsedInput = copyForFlags(tabsAlone(item));
         if(parsedInput.dataType == "dataframe") {
           let columns = Object.keys(parsedInput.data);
           let dfIndices = Object.keys(parsedInput.data[columns[0]]);
@@ -161,12 +162,16 @@ const useTableData = ({ data }: { data: INodeData }) => {
       // pool. One layer an Autark node's list holds is built here, without it.
       // Several inputs are named beside the tabs too, in circle order, each by
       // the output it is read from, whatever tabs it gave (`gathered`): a code
-      // node is sent the list of them. Not when one names no stored output.
+      // node is sent the list of them. Not when one names no stored output, nor
+      // when what one holds names another output, as a Python node's raster an
+      // Autark node hands on does: a run reads that one among the tabs alone.
       const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
       const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
         && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
       const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
-      const given = storedInputRef(data.input) as { data?: unknown[] } | null;
+      const namesAnother = reads.some(({ tabs }, at) => tabs.some((tab) =>
+        tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
+      const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
       const gathered = Array.isArray(given?.data) ? given.data : null;
       const names = { ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}) };
       if (tabd.length === 1) {
