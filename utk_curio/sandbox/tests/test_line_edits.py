@@ -95,6 +95,23 @@ def test_each_edit_is_of_the_lines_as_those_before_it_leave_them(tmp_path):
     assert answer["edits"] == [[added], [redrawn], [_remove("new-1", "s1")]]
 
 
+def test_a_shape_is_in_the_coordinate_system_of_the_layer(tmp_path):
+    """The node's code says which, beside the shape."""
+    metres = _lines([(0, 0), (90, 0)], [(0, 9), (90, 9)])
+    redrawn, added = _redraw("s0", (0, 0), (50, 0), crs=UTM), _add("new-1", (50, 0), (90, 0), crs=UTM)
+
+    answer = _worked_out(tmp_path, metres, [redrawn, added])
+
+    assert (answer["editor"]["crs"], answer["edits"]) == (UTM, [[redrawn, added]])
+
+
+def test_a_line_of_several_pieces_is_redrawn_whole(tmp_path):
+    pieces = _table([_line((0, 0), (90, 0)), _pieces([(0, 9), (40, 9)], [(50, 9), (90, 9)])])
+    shape = _shape(_pieces([(0, 20), (40, 20)], [(50, 20), (90, 20)]))
+
+    assert _worked_out(tmp_path, pieces, [{"op": "geometry", "ids": ["s1"], "geometry": shape}])["edits"][0][0]["geometry"] == shape
+
+
 def _shared():
     """Lines enough that two of them may share an id, ``twice``."""
     chain = [[(k * 10, 0), ((k + 1) * 10, 0)] for k in range(41)]
@@ -404,10 +421,3 @@ def test_250_changes_of_the_largest_layer_are_worked_out_in_two_processes(read_c
     assert status == 200, worked
     assert (read_children.tools(), read_children.reads()) == (["drops"], ["map.network"])
     assert worked["edits"] == [change["edits"] for change in answer["changes"]] and len(worked["edits"]) == 250
-
-
-def test_a_line_of_several_pieces_is_redrawn_whole(tmp_path):
-    pieces = _table([_line((0, 0), (90, 0)), _pieces([(0, 9), (40, 9)], [(50, 9), (90, 9)])])
-    shape = _shape(_pieces([(0, 20), (40, 20)], [(50, 20), (90, 20)]))
-
-    assert _worked_out(tmp_path, pieces, [{"op": "geometry", "ids": ["s1"], "geometry": shape}])["edits"][0][0]["geometry"] == shape
