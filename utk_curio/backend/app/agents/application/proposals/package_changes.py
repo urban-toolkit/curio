@@ -14,8 +14,10 @@ everyone in the dataflow, with the card and the Undo a change of that kind has
 * ``select``, rows of the table it was handed: selected in the view the call
   names, as ``view.select`` selects (``view_selects.py``).
 
-Any other thing refuses the call whole, and nothing lands. With ``save``, for a
-tool that ``saves``, Curio turns on that Map Editor's Save output dataset.
+Any other thing refuses the call whole, and nothing lands. Nor does a change
+once what its function worked it out on is something else, or its turn stopped
+(``changes.as_it_is_now``). With ``save``, for a tool that ``saves``, Curio
+turns on that Map Editor's Save output dataset.
 
 The dataflow's owner, the editors the owner invited and a hosted guest in a
 copy of their own ask it (``map_changes.may_write``). The call finds the place

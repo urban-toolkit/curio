@@ -114,13 +114,13 @@ class ToolManifest:
 
     @property
     def added(self) -> tuple[str, ...]:
-        """The parameters Curio adds to a call of it: always the node; the
-        layer and the column of ids of a tool on lines; the view, for those
-        lines and for a change, which may select in one; the kind and the first
-        of the rows a read lists; and the save of a change that ``saves``."""
+        """The parameters Curio adds to a call of it: always the node; the view
+        and the layer of a tool on lines, and of a change, which may select in
+        one; the column of ids of those lines; the kind and the first of the
+        rows a read lists; and the save of a change that ``saves``."""
         lines = self.takes == LINES
         added = {
-            "nodeId": True, "view": lines or self.changes, "layer": lines, "key": lines,
+            "nodeId": True, "view": lines or self.changes, "layer": lines or self.changes, "key": lines,
             "kind": self.rows is not None and bool(self.rows.kinds), "from": self.rows is not None,
             "save": self.saves,
         }

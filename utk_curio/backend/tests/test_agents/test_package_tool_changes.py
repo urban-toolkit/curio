@@ -35,6 +35,7 @@ from utk_curio.backend.tests.test_agents._map_networks import editor_code
 from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account
 from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F401 - flow, sandbox and script are fixtures
     ALICE_KEY,
+    CHIP,
     CODE,
     EDGES,
     FIXER,
@@ -493,6 +494,18 @@ def test_the_rows_a_tool_picks_of_what_a_node_gave_are_selected_in_its_view(app,
     assert _undo(client, charted, card).get_json()["canvas"] == [
         {"kind": "node-selection-applied", "nodeId": "chart", "view": "*", "changeId": card["changeId"]}]
     assert _held(charted) == {}
+
+
+def test_rows_are_selected_in_the_layer_the_call_names(app, client, charted):
+    """A map that draws them as two layers asks which one."""
+    layers = [{"dataRef": CHIP, "title": title, "selectFields": ["segment_id"]} for title in ("Fill", "Outline")]
+    _join(charted, content={"plain": json.dumps({"map": {"layerRefs": layers}})})
+    picks = {"nodeId": "plain", "widget": "s1 s3"}
+
+    _refused(app, charted, SET, picks, _words("view-select.which-layer", view="Plain map", layers="'Outline'"))
+
+    assert _landed(app, charted, SET, {**picks, "layer": "Outline"})["count"] == 2
+    assert _held(charted, "plain")["*"]["values"] == ["s1", "s3"]
 
 
 def test_rows_are_selected_only_in_a_view_that_draws_them(app, charted, monkeypatch):

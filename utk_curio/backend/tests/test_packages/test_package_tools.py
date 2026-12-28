@@ -230,7 +230,7 @@ def test_curio_adds_the_parameters_that_say_where_a_call_works_and_which_rows_it
     assert added({**READ, "takes": "output", "rows": {"name": "found"}}) == ("nodeId", "from")
     assert added(CHANGE) == ("nodeId", "view", "layer", "key", "save")
     assert added({**CHANGE, "saves": False}) == ("nodeId", "view", "layer", "key")
-    assert added({**CHANGE, "takes": "output", "saves": False}) == ("nodeId", "view")
+    assert added({**CHANGE, "takes": "output", "saves": False}) == ("nodeId", "view", "layer")
 
 
 def test_the_parameters_curio_adds_have_schemas_of_their_own():

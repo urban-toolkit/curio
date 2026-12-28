@@ -447,11 +447,12 @@ ROWS_OF_A_TOOL = "problems.tool"
 class _SelectsRows(ToolContract):
     """``view.select`` in a run that holds packages' tools that list rows of
     the lines a map draws, *listing*. Its ``problems`` take the ``tool`` whose
-    rows they are, that tool's kinds beside the check's, and its own
-    parameters. A run on the fenced protocol is told so after what the tool
-    does, and a native one by its parameters."""
+    rows they are, that tool's kinds and its own parameters, beside those of
+    ``network.check`` in a run that *checks*. A run on the fenced protocol is
+    told so after what the tool does, and a native one by its parameters."""
 
     listing: tuple = field(compare=False)
+    checks: bool = field(compare=False)
 
     @property
     def description(self) -> str:
@@ -464,19 +465,25 @@ class _SelectsRows(ToolContract):
         inside["tool"] = {"type": "string", "enum": [contract.id for contract in self.listing],
                           "description": tool_text(PACKAGE_TOOL).parameters[ROWS_OF_A_TOOL]}
         kinds = inside["kinds"]["items"]["enum"]
+        if not self.checks:
+            kinds.clear()
+            del inside["tolerance"]
         for contract in self.listing:
             kinds += [kind for kind in contract.tool.rows.kinds if kind not in kinds]
             its = contract.parameters["properties"]
             for name in contract.tool.parameters:
                 inside.setdefault(name, its[name])
+        if not kinds:
+            del inside["kinds"]
         return found
 
 
-def selecting_the_rows_of(select: ToolContract, listing: Iterable[PackageTool]) -> ToolContract:
+def selecting_the_rows_of(select: ToolContract, listing: Iterable[PackageTool], *, checks: bool) -> ToolContract:
     """*select*, the contract of ``view.select``, for a run that holds the
-    tools *listing* (:class:`_SelectsRows`)."""
+    tools *listing*, and ``network.check`` when it *checks*
+    (:class:`_SelectsRows`)."""
     return _SelectsRows(id=select.id, contract_version=select.contract_version, effect=select.effect,
-                        parameter_schema=select.parameter_schema, label=select.label, listing=tuple(listing))
+                        parameter_schema=select.parameter_schema, label=select.label, listing=tuple(listing), checks=checks)
 
 
 # The server-owned allowlist (DEC-017). Each contract has a named consumer in

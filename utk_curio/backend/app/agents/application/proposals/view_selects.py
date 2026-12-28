@@ -264,9 +264,11 @@ def _rows_of_a_tool(raw: dict, loop_ctx: dict) -> _Way:
     if contract is None:
         raise _Refused(agent_text.message("view-select.no-such-tool"), params=True)
     kinds, its_own = raw.get("kinds"), contract.tool.rows.kinds
+    if kinds is not None and not its_own:
+        raise _Refused(agent_text.message("view-select.no-kinds-of-a-tool", tool=contract.id), params=True)
     if kinds is not None and not (isinstance(kinds, list) and kinds and all(kind in its_own for kind in kinds)):
-        raise _Refused(agent_text.message("view-select.kinds-of-a-tool", tool=contract.id,
-                                          kinds=", ".join(its_own) or contract.tool.rows.name), params=True)
+        raise _Refused(agent_text.message("view-select.kinds-of-a-tool", tool=contract.id, kinds=", ".join(its_own)),
+                       params=True)
     with package_calls.in_its_words(contract):
         asked = package_calls.asked_of(
             contract, {key: value for key, value in raw.items() if key not in ("tool", "kinds")}, ("key",))

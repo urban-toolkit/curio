@@ -25,13 +25,14 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.agents.application import package_calls, run_tools, tools
-from utk_curio.backend.app.agents.domain import agent_text, content
+from utk_curio.backend.app.agents.domain import agent_text, builtin, content
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support import tools_test_package as line_tools
 from utk_curio.backend.tests.test_agents import _package_tools
 from utk_curio.backend.tests.test_agents._map_networks import editor_code
 from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F401 - flow, sandbox and script are fixtures
     ALICE_KEY,
+    FIXER,
     STREETS,
     _areas,
     _attached,
@@ -593,20 +594,52 @@ def test_without_such_a_tool_a_selection_asks_for_another_way(client, flow, scri
     assert agent_text.message("view-select.no-such-tool") in _refused(body, script)
 
 
+def _without_kinds(used) -> None:
+    """The rows alice's copy of ``short-lines`` lists have no kinds."""
+    from utk_curio.backend.app.packages.repositories.store import package_dir
+
+    line_tools_dir = package_dir(used.key, line_tools.LINE_TOOLS)
+    manifest = json.loads((line_tools_dir / "manifest.json").read_text(encoding="utf-8"))
+    [tool] = [one for one in manifest["tools"] if one["id"] == "short-lines"]
+    del tool["rows"]["kinds"]
+    (line_tools_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_a_selection_of_rows_that_have_no_kinds_is_told_to_leave_them_out(client, used, script):  # noqa: F811
+    _without_kinds(used)
+    _played(client, used)
+    attached = _attached(client, used)
+
+    for kinds in (["short"], ["found"]):
+        body = _select(client, used, script, attached, nodeId="map", problems={"tool": SHORT, "under": 99, "kinds": kinds})
+        assert agent_text.message("view-select.no-kinds-of-a-tool", tool=SHORT) in _refused(body, script)
+
+
+def _of_problems(contracts) -> dict:
+    """What a run that holds *contracts* is offered inside view.select's problems."""
+    return contracts["view.select"].parameters["properties"]["problems"]["properties"]
+
+
 def test_a_run_that_holds_such_a_tool_is_told_that_a_selection_takes_it(used):
     """In ``view.select``'s own words, with the tools and their kinds and
-    parameters in its schema; another run is told what it always was."""
-    held, _granted = _contracts(used)
+    parameters in its schema, beside those of a check of a network for an
+    agent that has it alone; another run is told what it always was."""
+    held, _granted = _contracts(used, manifest=builtin.get_builtin_manifest(FIXER))
     curios, its = tools.REGISTRY["view.select"], held["view.select"]
     text = tools.tool_text(tools.PACKAGE_TOOL).parameters[tools.ROWS_OF_A_TOOL]
 
     assert its.description == f"{curios.description} {text}" and its.native_description == curios.native_description
-    inside = its.parameters["properties"]["problems"]["properties"]
+    inside = _of_problems(held)
     assert inside.pop("tool") == {"type": "string", "enum": [SHORT], "description": text}
     assert inside.pop("under")["type"] == "number"
     kinds = ["end", "crossing", "touch", "duplicate", "part"]
     assert inside.pop("kinds")["items"]["enum"] == [*kinds, "short", "tiny"]
-    plain = curios.parameters["properties"]["problems"]["properties"]
+    plain = _of_problems({"view.select": curios})
     assert plain["kinds"]["items"]["enum"] == kinds and "tool" not in plain
     assert set(inside) == set(plain) - {"kinds"}
     assert run_tools.for_chat(used.key, "p", None, {"dataflow": {"nodes": []}})[0]["view.select"] is curios
+
+    alone = _of_problems(_contracts(used)[0])
+    assert (alone["kinds"]["items"]["enum"], set(alone)) == (["short", "tiny"], {"tool", "kinds", "key", "under"})
+    _without_kinds(used)
+    assert set(_of_problems(_contracts(used)[0])) == {"tool", "key", "under"}

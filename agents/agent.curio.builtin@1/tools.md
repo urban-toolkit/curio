@@ -406,12 +406,12 @@ Delegate one specialized capability to the agent that handles it, and receive it
 ### Parameters
 
 - view: The view, by its id, in a node of several.
-- layer: The layer of lines, by its title or its table, when the map draws several.
+- layer: The layer, by its title or its table, when the map draws several.
 - key: The column that names each line, when neither the map nor its {{template.label:curio.builtin/edit-features}} names one.
 - kind: The one kind of row to list. Every kind when left out.
 - from: The number of the first row to list: next, in an earlier answer.
 - save: true turns on the {{template.label:curio.builtin/edit-features}}'s Save output dataset, so that its next run keeps the edited layer in the Data Catalog. Give it alone.
-- problems.tool: With "tool" inside problems, the id of one of your tools of a package that list rows of the lines a map draws, view.select selects the lines in the rows that tool lists, however many: kinds are then that tool's, key is the column that names each line, and every other key is that tool's own parameter.
+- problems.tool: With "tool" inside problems, view.select selects the lines in the rows that tool lists, however many. tool is the id of one of your tools of a package that list rows of the lines a map draws. kinds are then that tool's, for rows that have some. key is the column that names each line, and every other key is that tool's own parameter.
 
 ### Messages
 

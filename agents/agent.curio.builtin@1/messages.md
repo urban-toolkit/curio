@@ -2309,6 +2309,10 @@ you hold no tool of a package that lists rows of the lines a map draws, so probl
 
 inside problems, kinds is a list of some of the kinds of row {tool} lists, {kinds}, every one when left out
 
+## view-select.no-kinds-of-a-tool
+
+the rows {tool} lists have no kinds: leave kinds out of problems
+
 ## view-select.not-a-view
 
 {node} draws no view: view.select selects rows in a node whose template declares the view it draws, such as a Vega-Lite chart or an Autark view

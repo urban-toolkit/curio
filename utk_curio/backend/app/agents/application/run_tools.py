@@ -32,7 +32,7 @@ from collections.abc import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import tools
-from utk_curio.backend.app.agents.domain import tool_names
+from utk_curio.backend.app.agents.domain import networks, tool_names
 from utk_curio.backend.app.packages import service as packages_services
 
 log = logging.getLogger(__name__)
@@ -109,7 +109,7 @@ def for_chat(user_key: str, project_id: str, manifest, spec, *, asker=None) -> t
     held = {**used, **own}
     listing = [held[tool_id] for tool_id in granted if _lists_rows_of_lines(held[tool_id])]
     if listing:
-        held[SELECT] = tools.selecting_the_rows_of(held[SELECT], listing)
+        held[SELECT] = tools.selecting_the_rows_of(held[SELECT], listing, checks=networks.TOOL in granted)
     return held, granted
 
 
