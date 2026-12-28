@@ -1,5 +1,5 @@
 {
-  "agent.curio.researcher@1 chat": 53400,
+  "agent.curio.researcher@1 chat": 56200,
   "agent.curio.researcher@1 chat, native tools": 47900,
   "agent.curio.researcher@1 chat, native tool definitions": 12900,
   "agent.curio.researcher@1 research.notes.compose": 26200,
@@ -13,7 +13,7 @@
   "agent.curio.dataflow-reader@1 dataflow.explain": 82300,
   "agent.curio.dataflow-reader@1 workflow.suggest": 93800,
   "agent.curio.node-builder@1 chat": 71000,
-  "agent.curio.node-builder@1 chat, native tools": 58200,
+  "agent.curio.node-builder@1 chat, native tools": 61300,
   "agent.curio.node-builder@1 chat, native tool definitions": 19400,
   "agent.curio.node-builder@1 node.build": 64600,
   "agent.curio.node-builder@1 dataset.fetch.author": 64600,
