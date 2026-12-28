@@ -392,9 +392,14 @@ class TestAChartArrivesConnected:
 class TestAPlansDataEdgesCarrySomething:
     """The canvas's rule on a plan's own data edges, in the plan's words."""
 
-    def _plan(self, client, user, token, monkeypatch, edges, node_type=PYTHON) -> tuple:
+    def _plan(self, client, user, token, monkeypatch, edges, node_type=PYTHON, drawn=(), **more) -> tuple:
+        """A plan of one node and *edges*, and what *more* it holds, on that
+        dataflow once a person drew *drawn*, connections between nodes of
+        theirs or the dataflow's."""
         project, att = _setup(client, user, token, coord=DFB)
-        plan = {"goal": "count the parks", "edges": edges,
+        if drawn:
+            _person_draws(user, project, drawn)
+        plan = {"goal": "count the parks", "edges": edges, **more,
                 "nodes": [{"ref": "a", "nodeType": node_type, "title": "Count", "intent": "count them"}]}
         body, calls = _ask(client, token, project, att, monkeypatch, [_plan_tail(plan), "I could not."])
         return project, body, "\n".join(m["content"] for m in calls[-1] if m["role"] == "user")
@@ -423,6 +428,45 @@ class TestAPlansDataEdgesCarrySomething:
         project, body, _told = self._plan(client, user, token, monkeypatch, [{"from": "shade-a", "to": "a"}])
         assert _the_card(body)["kind"] == "plan"
         assert [edge[0] for edge in _new_edges(_saved(client, token, project))] == ["shade-a"]
+
+    @pytest.mark.parametrize("drawn, again", [
+        ([("summary", "bars")], ("summary", "bars")),
+        ([], ("parks", "file")),
+        ([("one", "two"), ("two", "one")], ("one", "two")),
+    ], ids=["one-the-canvas-would-not-draw", "one-into-a-node-of-one-input", "one-of-a-cycle-a-person-drew"])
+    def test_a_connection_the_dataflow_holds_already_is_not_judged(
+        self, client, user_and_token, tmp_curio, monkeypatch, drawn, again,
+    ):
+        """The plan draws nothing for it, so what it names lands, and the
+        connection stays the one it was."""
+        user, token = user_and_token
+        project, body, told = self._plan(
+            client, user, token, monkeypatch, [{"from": again[0], "to": again[1]}, {"from": "trees", "to": "a"}], drawn=drawn)
+        assert [p["kind"] for p in body["content"] if p["type"] == "change"] == ["plan"], told[-900:]
+        new = [(source, target) for source, target, *_handles in _new_edges(_saved(client, token, project))]
+        assert new[:len(drawn)] == drawn and [source for source, _target in new[len(drawn):]] == ["trees"]
+
+    def test_one_the_plan_removes_and_draws_again_is_judged(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        _project, body, told = self._plan(client, user, token, monkeypatch, [{"from": "summary", "to": "bars"}],
+                                          drawn=[("summary", "bars")], removeEdges=["summary-bars"])
+        assert [p for p in body["content"] if p["type"] == "change"] == []
+        assert "edges[0] 'Summary' → 'Bars': 'Summary' hands on JSON, and 'Bars' reads" in told, told[-900:]
+
+
+def _person_draws(user, project: str, pairs) -> None:
+    """A person adds a summary, a chart and two code nodes to *project*, and
+    draws a connection between the two nodes of each of *pairs*."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    key = _user_dir_key(user)
+    spec = dataflow_docs.live(key, project)
+    spec["dataflow"]["nodes"] += [_node("summary", SUMMARY, "Summary", 3500), _node("bars", CHART, "Bars", 4200, "{}"),
+                                  _node("one", PYTHON, "One", 4900), _node("two", PYTHON, "Two", 5600)]
+    spec["dataflow"]["edges"] += [{"id": f"{source}-{target}", "source": source, "target": target, "sourceHandle": "out",
+                                   "targetHandle": "in"} for source, target in pairs]
+    dataflow_docs.write(key, project, spec, dataflow_docs.person(key, "edit"))
 
 
 def test_no_connection_curio_ships_would_be_refused():
