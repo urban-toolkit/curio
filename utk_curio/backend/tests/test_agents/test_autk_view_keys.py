@@ -109,9 +109,10 @@ def test_the_autark_skill_says_how_each_is_written():
     assert all(f'"{key}"' in windows for key in ("columns", "indexColumnName", "layerType", "replaces")), windows
     stand = _line('    - "standAt": ')
     assert all(f'"{key}"' in stand for key in ("dataRef", "key", "picked", "direction", "fov")), stand
-    # What a node asks of the tables: meters, and which of its nodes bring them there by itself.
+    # What a node asks of the tables: meters, which tables come in World Mercator, and which node cuts a second city to the first.
     places = _line("  - An impact pass, a render pass with ")
     assert "in one coordinate system in meters" in places and "estimate_utm_crs" in places and '"workspaces"' in places, places
+    assert "World Mercator" in places and "cuts every table to its first" in places, places
 
 
 def test_the_skill_says_none_of_it_of_a_grammar_without_the_keys():

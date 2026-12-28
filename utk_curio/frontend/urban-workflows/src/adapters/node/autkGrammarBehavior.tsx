@@ -104,7 +104,7 @@ import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
-import { areaLines, countedLoads, workspacesForPlaces } from './autkPlaces';
+import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
 import {
@@ -1924,6 +1924,10 @@ export const useAutkGrammarBehavior = (
             // The tables of the input the data section reads, as the node
             // reads its input, for the in-browser loader.
             const inputTables = sectionInputs.length > 0 ? preparedInput?.sources ?? [] : [];
+            // The section as either loads it: as it is written, but for one
+            // that sees from places, whose tables load whole (autkPlaces).
+            const section = loadedAlone(spec, specDataSources, loadOptions.workspaces);
+            const sectionOptions = { ...loadOptions, workspaces: section.workspaces };
             if (opensWith && specDataSources.length > 0 && !spec.compute?.length) {
                 // Its stored result holds the section's tables, and with an
                 // input wired in the input's too, which come from the input.
@@ -1931,7 +1935,7 @@ export const useAutkGrammarBehavior = (
                 backendLayers = (await materializeBackendLayers(null, { path: opensWith, dataType: 'dict' }))
                     .filter((layer) => !data.input || own.has(autkTableKey(layer.workspace, layer.name)));
             } else if (specDataSources.length > 0) {
-                const resolvedForBackend = resolveDataSourceUrls({ data: specDataSources }, true).data;
+                const resolvedForBackend = resolveDataSourceUrls({ data: section.sources }, true).data;
                 // The load the sandbox runs is the authored data sources, with
                 // the document's workspaces and the tables its views read as
                 // OpenStreetMap elements, and, for a section that reads tables
@@ -1942,8 +1946,8 @@ export const useAutkGrammarBehavior = (
                 // the section that reads it.
                 const sentInput = sectionInputs.length > 0 ? data.input : '';
                 const cacheKey = sectionInputs.length > 0
-                    ? JSON.stringify([resolvedForBackend, loadOptions, executionInputRef(sentInput)])
-                    : JSON.stringify([resolvedForBackend, loadOptions]);
+                    ? JSON.stringify([resolvedForBackend, sectionOptions, executionInputRef(sentInput)])
+                    : JSON.stringify([resolvedForBackend, sectionOptions]);
                 // What a node that only loads data tells of its load
                 // (`namesItsLoad`). One made before the room named the tab a
                 // watcher told nothing, so it is asked for again.
@@ -1956,19 +1960,19 @@ export const useAutkGrammarBehavior = (
                 } else {
                     try {
                         if (!data.jsInterpreter) throw new Error('No JS interpreter available for backend data load.');
-                        const code = compileDataSpecToAutkDbJs(resolvedForBackend, loadOptions);
+                        const code = compileDataSpecToAutkDbJs(resolvedForBackend, sectionOptions);
                         backendRef = await runDataInBackend(data.jsInterpreter, code, data.nodeId, sentInput, told);
                         dataCacheRef.current = { key: cacheKey, ref: backendRef, told: !!told };
                     } catch (e: any) {
                         // Graceful fallback: load the data in-browser (the original
                         // path) so the node still works if the sandbox is down.
-                        const backendReason = e?.message ?? String(e);
+                        const backendReason = section.said(e?.message ?? String(e));
                         console.warn('[autk-grammar] backend data load failed; falling back to in-browser AutkDb:', backendReason);
-                        const resolvedForFrontend = resolveDataSourceUrls({ data: specDataSources }, false).data;
+                        const resolvedForFrontend = resolveDataSourceUrls({ data: section.sources }, false).data;
                         dataCacheRef.current = null;
                         try {
                             backendLayers = await loadSpecLayers(
-                                { data: resolvedForFrontend, workspaces: loadOptions.workspaces }, inputTables,
+                                { data: resolvedForFrontend, workspaces: section.workspaces }, inputTables,
                                 { elements: loadOptions.elements, signal },
                             );
                         } catch (fe: any) {
@@ -1980,7 +1984,7 @@ export const useAutkGrammarBehavior = (
                             // (never warns), so a recurrence would otherwise show
                             // up as the in-browser loader's opaque error with no
                             // hint at the real (backend) cause.
-                            const fallbackReason = fe?.message ?? String(fe);
+                            const fallbackReason = section.said(fe?.message ?? String(fe));
                             const combined =
                                 `autk data load failed: backend: ${backendReason}; `
                                 + `in-browser fallback: ${fallbackReason}`;
@@ -1998,7 +2002,7 @@ export const useAutkGrammarBehavior = (
             // cache and load in-browser so the node draws and computes instead of
             // silently working on nothing. Only applies to the backend-ref path
             // (backendLayers == null means we did not already fall back). Each
-            // layer keeps the workspace it was loaded into. A buildings layer
+            // layer keeps the workspace its source is written in. A buildings layer
             // holds its heights where autk-map and a pass read them, as one of
             // the input does (withReadableHeights); a building with no height
             // holds none, and is as tall as the document uses it (a map's
@@ -2013,13 +2017,13 @@ export const useAutkGrammarBehavior = (
                 if (layers.length === 0 && backendLayers == null) {
                     console.warn('[autk-grammar] backend layers empty/unresolvable; falling back to in-browser AutkDb');
                     dataCacheRef.current = null;
-                    const resolvedForFrontend = resolveDataSourceUrls({ data: specDataSources }, false).data;
+                    const resolvedForFrontend = resolveDataSourceUrls({ data: section.sources }, false).data;
                     layers = await loadSpecLayers(
-                        { data: resolvedForFrontend, workspaces: loadOptions.workspaces }, inputTables,
+                        { data: resolvedForFrontend, workspaces: section.workspaces }, inputTables,
                         { elements: loadOptions.elements, signal },
                     );
                 }
-                return layers.map((layer) => (layer.type === 'buildings'
+                return section.asWritten(layers).map((layer) => (layer.type === 'buildings'
                     ? { ...layer, geojson: withReadableHeights(layer.geojson) }
                     : layer));
             };

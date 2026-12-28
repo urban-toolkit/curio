@@ -2,16 +2,17 @@
  * What a run that sees a city from places gives autk-db
  * (adapters/node/autkPlaces): the system its workspaces are kept in, a line
  * around all its tables, loaded first so that autk-db cuts none to another,
- * and a count of each table once it is loaded.
+ * and a count of each table once it is loaded; and, before the run, a load of
+ * its own data section that cuts no table of a file.
  *
  * A document sees from places with an `impact` pass, a render pass with a
  * `direction` or a count by class, a map whose camera stands at a row of a
  * table (`standAt`) or one that draws windows. Any other document gets none of
- * the three.
+ * the four.
  */
 jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
 
-import { AREA_TABLE, areaLines, countedLoads, workspacesForPlaces } from '../../../adapters/node/autkPlaces';
+import { AREA_TABLE, areaLines, countedLoads, loadedAlone, workspacesForPlaces } from '../../../adapters/node/autkPlaces';
 
 type Table = { type: string; outputTableName: string; geojsonObject: any; coordinateFormat: string; workspace?: string };
 
@@ -150,6 +151,78 @@ describe('the line around the tables of a workspace', () => {
     );
     // Two in the one system need no other.
     expect(await areaLines({ map: standing }, [feet, { ...eyes, coordinateFormat: 'EPSG:2263' }])).toHaveLength(1);
+  });
+});
+
+describe("the load of a document's own data section", () => {
+  const file = (outputTableName: string, more: object = {}): any =>
+    ({ type: 'geojson', geojsonFileUrl: `data/${outputTableName}.geojson`, outputTableName, ...more });
+  const osm: any = { type: 'osm', pbfFileUrl: 'data/area.osm.pbf', outputTableName: 'map', autoLoadLayers: { layers: ['surface', 'buildings'] } };
+  const workspacesOf = (sources: any[]) => sources.map(({ workspace }) => workspace);
+
+  test('gives each table of a file a workspace of its own, in the system of the file, and takes it back', () => {
+    const sources = [
+      osm, file('city'), file('city_with_tower', { coordinateFormat: 'epsg:32618' }), file('lots', { coordinateFormat: 'EPSG:2263' }),
+      { type: 'csv', csvFileUrl: 'data/eyes.csv', outputTableName: 'eyes', geometryColumns: { wktColumnName: 'at', coordinateFormat: UTM } },
+      { type: 'csv', csvFileUrl: 'data/notes.csv', outputTableName: 'notes' },
+    ];
+    for (const spec of [{ map: standing }, { map: windows }, { compute: [impact] }, { compute: [direction] }, { compute: [byClass] }]) {
+      const load = loadedAlone(spec, sources, undefined);
+      expect(workspacesOf(load.sources)).toEqual([undefined, '__curio_alone_1', '__curio_alone_2', '__curio_alone_3', '__curio_alone_4', undefined]);
+      expect(load.workspaces).toEqual([
+        { name: '__curio_alone_1', coordinateFormat: 'EPSG:4326', precisionGrid: 1e-7 },
+        { name: '__curio_alone_2', coordinateFormat: UTM, precisionGrid: 0.01 },
+        { name: '__curio_alone_3', coordinateFormat: 'EPSG:4326', precisionGrid: 1e-7 },
+        { name: '__curio_alone_4', coordinateFormat: UTM, precisionGrid: 0.01 },
+      ]);
+      expect(load.asWritten([{ name: 'map_surface' }, { name: 'city', workspace: '__curio_alone_1' }])).toEqual([{ name: 'map_surface' }, { name: 'city' }]);
+      expect(load.said('missing: __curio_alone_2/city_with_tower (geojson: 404)')).toBe('missing: city_with_tower (geojson: 404)');
+    }
+  });
+
+  test('keeps each in the workspace and the system the document writes for it', () => {
+    const workspaces = [{ coordinateFormat: UTM, precisionGrid: 0.01 }, { name: 'east', coordinateFormat: 'EPSG:32619', precisionGrid: 0.1 }];
+    const east = { workspace: 'east' };
+    const west = { workspace: 'west' };
+    const load = loadedAlone({ compute: [impact, { ...impact, ...east }] }, [file('city'), file('city', east), file('city', west)], workspaces);
+    // Nothing is seen from places in the west.
+    expect(workspacesOf(load.sources)).toEqual(['__curio_alone_0', '__curio_alone_1', 'west']);
+    expect(load.workspaces).toEqual([...workspaces, { ...workspaces[0], name: '__curio_alone_0' }, { ...workspaces[1], name: '__curio_alone_1' }]);
+    expect(load.asWritten([{ name: 'a', workspace: '__curio_alone_0' }, { name: 'b', workspace: '__curio_alone_1' }, { name: 'c', ...west }]))
+      .toEqual([{ name: 'a' }, { name: 'b', ...east }, { name: 'c', ...west }]);
+    expect(load.said('__curio_alone_1/city is gone')).toBe('east/city is gone');
+  });
+
+  test('is as it is written for a document that sees nothing from places', () => {
+    const sources = [file('city'), file('eyes')];
+    const load = loadedAlone(OLDER, sources, undefined);
+    expect(load.sources).toEqual(sources);
+    expect(load.workspaces).toBeUndefined();
+  });
+
+  test('leaves a table another source of the section reads with that one, and fails, in words, where it may be cut there', () => {
+    const spec = { compute: [impact] };
+    const join = { type: 'join', dataRef: 'city_with_tower', joinDataRef: 'stops', near: { distance: 100 } };
+    const refusal = (table: string, first: string) =>
+      `${table}: another source of this node's data section reads it, in a database where ${first} is loaded before it, and Autark cuts it to `
+      + 'that table there. What is seen from a place could then lack some of it. Join, change or query it in a node before this one, and bring '
+      + 'in what that gives.';
+
+    // The first table is cut to none, and what is joined onto it is not seen.
+    const first = loadedAlone(spec, [file('city_with_tower'), file('stops'), join, file('city')], undefined);
+    expect(workspacesOf(first.sources)).toEqual([undefined, undefined, undefined, '__curio_alone_3']);
+    expect(() => loadedAlone(spec, [file('stops'), file('city_with_tower'), join], undefined)).toThrow(refusal('city_with_tower', 'stops'));
+    // A table of the node's input is loaded there too, just before the source that reads it, and is cut and cuts as any.
+    expect(() => loadedAlone(spec, [file('stops'), join], undefined)).toThrow(refusal('city_with_tower', 'stops'));
+    expect(loadedAlone(spec, [join], undefined).sources).toEqual([join]);
+    expect(() => loadedAlone(spec, [join, { ...join, dataRef: 'city' }], undefined)).toThrow(refusal('city', 'city_with_tower'));
+    // A SQL query names a table in any case. autk-db cuts none that a query makes.
+    const query = { type: 'sql', query: 'SELECT * FROM Extra', outputTableName: 'city_with_tower' };
+    expect(() => loadedAlone(spec, [osm, file('extra'), query], undefined)).toThrow(refusal('extra', 'map'));
+    expect(loadedAlone(spec, [osm, { ...query, query: 'SELECT * FROM map_buildings' }], undefined).sources[1]).toEqual({ ...query, query: 'SELECT * FROM map_buildings' });
+    // A table a heatmap alone bins is none the document sees.
+    const heatmap = { type: 'heatmap', joinDataRef: 'stops', near: { distance: 100 }, outputTableName: 'heat', grid: { rows: 2, columns: 2 } };
+    expect(workspacesOf(loadedAlone(spec, [osm, file('stops'), heatmap], undefined).sources)).toEqual([undefined, undefined, undefined]);
   });
 });
 

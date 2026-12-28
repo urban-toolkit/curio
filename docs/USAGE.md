@@ -1800,6 +1800,8 @@ interaction dot of its own, which links that view alone (see
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
   is cut to its load's area, and the tables one map draws lie in one area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
+  A node that measures what is seen from places, or draws it, clips none (see
+  [View impact](#view-impact)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
 - A map draws tables with geometry, and a raster by one of its bands. A
@@ -2122,18 +2124,26 @@ both:
 An impact pass, a render pass with `direction` or `"by": "class"`, and a map
 whose camera [stands at a place](#the-maps-camera) work in meters:
 
-- A compute step reads its tables as they come: in one coordinate system, in
-  meters. Tables in degrees, or in several systems, fail it. A table an Autark
-  node loads comes in World Mercator, which widens the ground and not the
-  heights, 1.3 times at New York: set that node's [`workspaces`](#workspaces)
-  to a zone of UTM.
+- A compute step reads its tables as they come, and the files its own `data`
+  loads as each is written: all in one coordinate system, in meters. Tables in
+  degrees, or in several systems, fail it.
 - A node that draws a map or a plot, and a compute step with
   [writeBack](#writeback) or [after](#after), works in the system the table of
   the places came in, or, when that is in degrees, in the zone of UTM the
   places lie in. [`workspaces`](#workspaces) names another. A node whose
   places are in a system Autark does not know to be in meters fails, and says
   what to write.
-- Autark clips none of the tables such a node loads.
+- OpenStreetMap layers, and every table an Autark node before this one loaded,
+  come in World Mercator, which widens the ground and not the heights, 1.3
+  times at New York. Set the `workspaces` of the node that loads them to a zone
+  of UTM. Without that, a compute step over them, and a node that draws whose
+  places are among them, measures over the wider ground.
+- Autark clips none of the tables such a node reads, nor the files its own
+  `data` loads. A table that another source of its `data` joins onto, updates
+  or queries can be clipped there, unless it is loaded first: the node fails,
+  and names it. A node that only loads data clips every table to its first, so
+  load each of two cities in a node of its own, or both in the node that
+  compares them.
 - The node fails, and says why, when it has no such table, when the table
   cannot be read, or when the viewpoints have no rows.
 

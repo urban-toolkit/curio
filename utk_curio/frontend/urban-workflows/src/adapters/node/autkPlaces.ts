@@ -15,7 +15,9 @@
  * pass or map a line around all the tables the node hands autk-db there loads
  * before them (`areaLines`): a line gives an extent and no outline. And each
  * table such a pass reads or such a map draws is counted once it is loaded
- * (`countedLoads`): one that lost a row fails the run, named.
+ * (`countedLoads`): one that lost a row fails the run, named. The document's
+ * own data section loads before that, on a database of its own, where each
+ * table of a file goes in a workspace of its own (`loadedAlone`).
  *
  * **True proportions.** autk-db's own system, World Mercator, stretches the
  * ground and leaves heights as they are: by a third at New York, so a street
@@ -31,8 +33,8 @@ import type { Feature, FeatureCollection } from 'geojson';
 import { seesFromPlaces } from '../../contracts/autkGrammar';
 import { documentTableRefs, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
 import { firstCoordinate, unitOf, utmZoneAt } from '../../utils/geoCrs';
-import { GRID_METERS } from '../../utils/geoPrecision';
-import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
+import { GRID_DEGREES, GRID_METERS } from '../../utils/geoPrecision';
+import { autkTableKey, autkWorkspaceOf, sectionChangedTables, sectionInputTables, tablesReadBy } from './autkDataCompile';
 
 /** A source a node hands its run: one of type `geojson` is a table, whose shapes are in its `coordinateFormat`. */
 type Source = { type?: unknown; geojsonObject?: any; outputTableName?: unknown; coordinateFormat?: unknown; workspace?: unknown };
@@ -55,6 +57,12 @@ const featuresOf = (source: Source): any[] => (Array.isArray(source.geojsonObjec
 const standsAt = (map: any): boolean => map?.camera?.standAt !== undefined;
 
 const drawsWindows = (map: any): boolean => listOf(map?.layerRefs).some((ref) => ref?.layerType === 'windows');
+
+/** The workspaces where a pass of *spec* measures what is seen from places, or a map stands at one or draws windows. */
+const workspacesSeen = (spec: any): Set<string | undefined> => new Set([
+    ...listOf(spec?.compute).filter(seesFromPlaces),
+    ...listOf(spec?.map).filter((map) => standsAt(map) || drawsWindows(map)),
+].map(autkWorkspaceOf));
 
 /** The feature a map's `standAt` names among *features*: the row of its first `picked`, else the first one with a place. */
 function placeAmong(features: readonly any[], stand: any): any {
@@ -168,12 +176,8 @@ function lineAround(boxes: readonly Box[], unit: 'degrees' | 'metres' | null): F
  * laid over one another here.
  */
 export async function areaLines(spec: any, sources: readonly Source[]): Promise<Source[]> {
-    const workspaces = new Set([
-        ...listOf(spec?.compute).filter(seesFromPlaces),
-        ...listOf(spec?.map).filter((map) => standsAt(map) || drawsWindows(map)),
-    ].map(autkWorkspaceOf));
     const lines: Source[] = [];
-    for (const workspace of workspaces) {
+    for (const workspace of workspacesSeen(spec)) {
         const placed = sources.filter((source) => isTable(source) && autkWorkspaceOf(source) === workspace)
             .flatMap((source) => {
                 const box = boxOf(source);
@@ -204,6 +208,103 @@ export async function areaLines(spec: any, sources: readonly Source[]): Promise<
         } as Source);
     }
     return lines;
+}
+
+/** The start of the names of the workspaces `loadedAlone` gives one table each, which no document writes. */
+const ALONE = '__curio_alone_';
+
+/** Whether *source*, of a data section, makes a table of shapes from a file or from rows it holds, which autk-db cuts. */
+const bringsShapes = (source: any): boolean => source?.type === 'geojson'
+    || ((source?.type === 'csv' || source?.type === 'json') && source.geometryColumns != null);
+
+/** Whether the table *source* makes, loaded first in a workspace, is what autk-db cuts the later ones to. */
+const setsExtent = (source: any): boolean => bringsShapes(source) || ['osm', 'geotiff', 'sql'].includes(source?.type);
+
+/**
+ * The system the table of *source*, a file, comes back in when the document
+ * writes none for its workspace: its own, when that is one in metres Autark
+ * draws a map in, else longitude and latitude. autk-db's own would stretch it.
+ */
+function systemOfFile(source: any): Workspace {
+    const format = String(source.coordinateFormat ?? source.geometryColumns?.coordinateFormat ?? '').toUpperCase();
+    return unitOf(format, []) === 'metres' ? { coordinateFormat: format, precisionGrid: GRID_METERS }
+        : { coordinateFormat: 'EPSG:4326', precisionGrid: GRID_DEGREES };
+}
+
+/** How a run loads a document's data section (`loadedAlone`). */
+type SectionLoad = {
+    sources: any[];
+    workspaces: any[] | undefined;
+    /** *layers*, the tables the load gave, each in the workspace its source is written in. */
+    asWritten<L extends { workspace?: string }>(layers: L[]): L[];
+    /** *text*, what the load said, with each table named as it is written. */
+    said(text: string): string;
+};
+
+/**
+ * How a run of *spec* loads *sources*, its own data section, with its
+ * *workspaces*: on a database of its own, before the run's, where autk-db cuts
+ * each table to the first one too. So where the document sees from places, a
+ * table of a file (`bringsShapes`) loads in a workspace of its own, with
+ * nothing to cut it to, and comes back in the one it is written in
+ * (`asWritten`), in the system the document writes for that one, else as its
+ * file has it (`systemOfFile`), as a table of the node's input comes. One that
+ * another source of the section joins onto, updates or queries is read there,
+ * and stays: where the document reads it and another table is loaded before it,
+ * the load fails, in words, since it may be cut. Any other document's section
+ * loads as it is written.
+ */
+export function loadedAlone(spec: any, sources: any[], workspaces: any[] | undefined): SectionLoad {
+    const seen = workspacesSeen(spec);
+    const keyOf = (source: any) => autkTableKey(autkWorkspaceOf(source), String(source?.outputTableName));
+    // What the section's own sources read there. A SQL query is read word by word, and may name a table in any case.
+    const readThere = new Set(sources.flatMap((source) => tablesReadBy(source).map((table) => autkTableKey(autkWorkspaceOf(source), table))));
+    const words = new Set(sources.flatMap((source) => (source?.type === 'sql' ? String(source.query).toLowerCase().split(/\W+/) : [])));
+    const queried = (source: any) => words.has(String(source.outputTableName).toLowerCase());
+    // The workspace each table that loads alone comes back to, and the workspaces the load sets up for them.
+    const homes = new Map<string, string | undefined>();
+    const alone: Workspace[] = [];
+    const load = sources.map((source, at) => {
+        const home = autkWorkspaceOf(source);
+        if (!seen.has(home) || !bringsShapes(source) || readThere.has(keyOf(source)) || queried(source)) return source;
+        const name = `${ALONE}${at}`;
+        homes.set(name, home);
+        alone.push({ ...(workspaces?.find((entry) => autkWorkspaceOf({ workspace: entry?.name }) === home) ?? systemOfFile(source)), name });
+        return { ...source, workspace: name };
+    });
+
+    // The tables that share a workspace there, in the order they load: those that stay, and each of the node's input just
+    // before the source that reads it. One the document sees, or that input's once the section changes it, may be cut.
+    const read = new Set(documentTableRefs({ map: spec?.map, compute: spec?.compute }));
+    const changed = sectionChangedTables(sources);
+    const carried = sectionInputTables(sources).map(({ before, name, workspace }) => ({ before, key: autkTableKey(workspace, name), home: workspace }));
+    const shared = load.flatMap((source, at) => [
+        ...carried.filter(({ before }) => before === at).map(({ key, home }) => ({ key, home, seen: changed.includes(key) && read.has(key) })),
+        ...(setsExtent(source) ? [{
+            key: keyOf(source), home: autkWorkspaceOf(source), seen: bringsShapes(source) && (read.has(keyOf(source)) || queried(source)),
+        }] : []),
+    ]).filter(({ home }) => seen.has(home));
+    shared.forEach(({ key, home, seen: isSeen }, at) => {
+        const first = isSeen && shared.slice(0, at).find((other) => other.home === home);
+        if (!first) return;
+        throw new Error(
+            `${key}: another source of this node's data section reads it, in a database where ${first.key} is loaded before it, and `
+            + 'Autark cuts it to that table there. What is seen from a place could then lack some of it. Join, change or query it in a '
+            + 'node before this one, and bring in what that gives.',
+        );
+    });
+
+    return {
+        sources: load,
+        workspaces: alone.length > 0 ? [...(workspaces ?? []), ...alone] : workspaces,
+        asWritten: (layers) => layers.map((layer) => {
+            const { workspace, ...rest } = layer;
+            if (workspace === undefined || !homes.has(workspace)) return layer;
+            const home = homes.get(workspace);
+            return (home === undefined ? rest : { ...rest, workspace: home }) as typeof layer;
+        }),
+        said: (text) => [...homes].reduce((words, [name, home]) => words.split(`${name}/`).join(home === undefined ? '' : `${home}/`), text),
+    };
 }
 
 /** The tables, by key, *spec*'s passes that measure what is seen from places read, and its maps that stand at one draw. */

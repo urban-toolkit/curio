@@ -7,6 +7,8 @@ shares of a view can be worked out by hand or ray by ray:
 - views worked out by hand, each row looking its own way, come out exact in a
   compute step, in a node that also draws, and in one whose document writes its
   ``workspaces``;
+- so do views over files a node loads itself, which autk-db would cut to the
+  first of them, whether in meters or in longitude and latitude;
 - a building of two heights, a tower on a podium, given as two rows of one
   ``building_id``, is one row of an ``impact`` pass that counts buildings. A
   compute step hands that row on through the sandbox, and a map in the next
@@ -277,6 +279,43 @@ def test_the_cases_worked_out_by_hand_come_out_exact_in_a_compute_step_and_in_a_
             if got != want:
                 problems.append(f"{node_id} {name}: {got}, by hand {want}")
     assert not problems, "\n".join(problems)
+
+
+def test_the_files_a_node_loads_itself_are_seen_whole_too(app_frontend, current_server, page):
+    # The wall of the cases above and a hut, each a source of the node's own data section, the hut first. autk-db cuts what it
+    # loads beside the hut to it: with the wall gone, both cities would look the same. The last node has its files in longitude
+    # and latitude, and works in the zone of UTM they lie in.
+    makers: dict = {}
+    exec(MAKERS, makers)  # noqa: S102 - the makers above, as a Python node runs them
+    files = {
+        "hut": ("buildings", makers["table"]([makers["building"]("hut", -5, -20, 5, -10, 3.0)])),
+        "wall": ("buildings", makers["table"]([makers["building"]("wall", 0, 50, 100, 60, 1000.0)])),
+        "ahead": ("points", makers["table"]([makers["eye"]("ahead", 0, 0, 500, 0, 0)])),
+    }
+
+    def document(system: int, **more) -> dict:
+        return {
+            "data": [{"type": "geojson", "outputTableName": name, "layerType": layer_type, "coordinateFormat": f"EPSG:{system}",
+                      "geojsonObject": json.loads(frame.to_crs(system).to_json())} for name, (layer_type, frame) in files.items()],
+            "compute": [{
+                "type": "impact", "outputTableName": "seen", "viewpoints": {"dataRef": "ahead", "direction": LOOK}, "aggregation": SKY, **BY_HAND,
+                "layers": [{"id": "hut", "dataRef": "hut", "type": "buildings"},
+                           {"id": "wall", "dataRef": None, "afterRef": "wall", "type": "buildings"}],
+            }],
+            **more,
+        }
+
+    drawn = {"map": {"layerRefs": [{"dataRef": "wall"}]}}
+    nodes = [_autark(STEP, 0, 0, document(32618)), _autark(BOTH, 0, 700, document(32618, **drawn)),
+             _autark(WRITTEN, 760, 0, document(4326, **drawn))]
+    flow = {"dataflow": {"name": "Autark files seen whole", "task": "", "nodes": nodes, "edges": []}}
+    token, project_id = _open(page, app_frontend, current_server, flow, "autark_files_seen_whole")
+    saw = {}
+    for node_id in (STEP, BOTH, WRITTEN):
+        _play(page, node_id)
+        [row] = [f["properties"] for f in _stored(page, current_server, token, project_id, node_id)["seen"]["data"]["features"]]
+        saw[node_id] = [row["before_sky"], row["after_sky"], row["change_sky"], row["result_sky"]]
+    assert saw == dict.fromkeys((STEP, BOTH, WRITTEN), [1, 0.5, -50, "loss"]), f"by hand, the wall takes half the sky: {saw}"
 
 
 def test_a_building_of_two_heights_is_one_row_of_an_impact_pass_and_the_next_map_raises_each_part_to_its_own(

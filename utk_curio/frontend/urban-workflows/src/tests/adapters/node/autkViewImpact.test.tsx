@@ -15,6 +15,8 @@
  * - Any other pass a node leaves out is named in the node's line.
  * - A node that draws gives its run the tables whole, a line around them first,
  *   in the system in metres they came in.
+ * - The tables a node's own data section loads from files come whole too, each
+ *   loaded in a workspace of its own.
  *
  * jsdom has no WebGPU: autk-compute is a stand-in that sees what each test says
  * (_support/autkComputeStandIns `rendersSee`), and the passes run through the
@@ -381,6 +383,80 @@ describe('a node that computes and draws', () => {
     await unread.run(standing);
     expect(unread.lastOutput().content).toMatch(/^The map's camera stands at a row of eyes, which cannot be read\. .*eyes has no geometry column/);
     expect(mockRuns).toHaveLength(0);
+  });
+});
+
+describe('a node whose own data section loads the cities it compares', () => {
+  const OWN = TABLES.map(([outputTableName, layerType, geojsonObject]) => ({ type: 'geojson', outputTableName, layerType, coordinateFormat: 'EPSG:32618', geojsonObject }));
+
+  /**
+   * The sandbox: what each load it was sent set up and loaded, which it gives back in the workspaces it was loaded in, and
+   * the tables of each output it was given to keep.
+   */
+  function sandbox() {
+    const loads: Array<{ sources: any[]; workspaces: any[] | null }> = [];
+    const kept: string[][] = [];
+    const held = (code: string, name: string) => JSON.parse(new RegExp(`^const ${name} = (.*);$`, 'm').exec(code)![1]);
+    const interpretCode = jest.fn((_unresolved: unknown, code: string, _input: unknown, _types: unknown, callback: (answer: object) => void) => {
+      const loading = code.includes('const __sources = ');
+      if (loading) {
+        const load = { sources: held(code, '__sources'), workspaces: held(code, '__workspaceSetup') };
+        loads.push(load);
+        inputsByPath.current['art-loaded'] = {
+          dataType: 'list',
+          data: load.sources.map(({ outputTableName: name, layerType: type, geojsonObject: geojson, workspace }: any) => ({
+            dataType: 'dict', data: { name, type, geojson, workspace },
+          })),
+        };
+      } else {
+        kept.push(JSON.parse(code.slice('const __wrapper = '.length, code.lastIndexOf(';\nreturn'))).data.map((table: any) => table.layerName));
+      }
+      callback({ stdout: [], stderr: '', output: loading ? { path: 'art-loaded', dataType: 'list' } : { path: 'art-kept', dataType: 'outputs' } });
+    });
+    return { loads, kept, jsInterpreter: { interpretCode } };
+  }
+
+  /** The load in which autk-db cuts no table to another: each in a workspace of its own, in the system of its file. */
+  const ALONE = {
+    sources: OWN.map((source, at) => ({ ...source, workspace: `__curio_alone_${at}` })),
+    workspaces: OWN.map((_source, at) => ({ name: `__curio_alone_${at}`, coordinateFormat: 'EPSG:32618', precisionGrid: 0.01 })),
+  };
+
+  test('a compute step has each loaded whole, and hands them on under their own names', async () => {
+    const { loads, kept, jsInterpreter } = sandbox();
+    const step = mountAutkNode('own-cities-step', undefined, { input: '', data: { jsInterpreter, outputCallback: jest.fn() } });
+    await step.run({ data: OWN, compute: [byClass()] });
+
+    expect(step.lastOutput()).toEqual({
+      code: 'success', content: 'Computed 4 layers: city (3 rows), city_with_tower (3 rows), eyes (2 rows), change (2 rows)',
+    });
+    expect(loads).toEqual([ALONE]);
+    expect(kept).toEqual([['city', 'city_with_tower', 'eyes', 'change']]);
+  });
+
+  test('so does a node that draws, which gives its run a line around them', async () => {
+    const { loads, jsInterpreter } = sandbox();
+    const node = mountAutkNode('own-cities-map', undefined, { input: '', data: { jsInterpreter } });
+    await node.run({ data: OWN, compute: [byClass()], map: { layerRefs: [{ dataRef: 'city_with_tower' }] } });
+
+    expect(node.lastOutput()).toEqual({ code: 'success', content: '' });
+    expect(loads).toEqual([ALONE]);
+    const { spec } = mockRuns[0];
+    expect(spec.data.map((source: any) => [source.workspace, source.outputTableName]))
+      .toEqual(['__curio_area', 'city', 'city_with_tower', 'eyes'].map((name) => [undefined, name]));
+    expect(spec.workspaces).toEqual([{ coordinateFormat: 'EPSG:32618', precisionGrid: 0.01 }]);
+  });
+
+  test('fails, in words, over a city a join of the section changes where autk-db may cut it', async () => {
+    const { loads, jsInterpreter } = sandbox();
+    const node = mountAutkNode('own-joined-city', undefined, { input: '', data: { jsInterpreter } });
+    await node.run({ data: [...OWN, { type: 'join', dataRef: 'city_with_tower', joinDataRef: 'city' }], compute: [byClass()] });
+
+    expect(node.lastOutput().code).toBe('error');
+    expect(node.lastOutput().content).toContain(
+      "city_with_tower: another source of this node's data section reads it, in a database where city is loaded before it, and Autark cuts it to that table there.",
+    );
+    expect(loads).toHaveLength(0);
   });
 });
 
