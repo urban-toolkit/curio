@@ -13,9 +13,9 @@
     {
       "case": 2,
       "assertions": [
-        "The answer writes a dataflow plan whose scenarios list holds a selection and a second scenario whose duplicateOf names the first.",
+        "The answer saves two scenarios and makes the second as a copy of the first, with duplicateOf in a plan or with scenario.duplicate. A second scenario built of new nodes alone is no copy.",
         "The loading node 8d428948-f5e4-485b-9812-51a4212678a7 is in neither scenario.",
-        "The duplicate's values set a widget of a copied node to 2, and the node it copies declares that widget.",
+        "The copy doubles b by a widget, and the first scenario does not double it: the copy's values set a widget of a copied node to 2, and the node it copies declares that widget, or a step that only the copy's box holds, on the way from the loading node to the side-by-side chart, multiplies b by a widget at 2.",
         "The side-by-side chart is a node of type curio.builtin/vis-vega outside both scenarios, wired from a node of each scenario, one data edge from each."
       ]
     },
@@ -168,122 +168,124 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/dataflows/scenarios.json: its loader 5b0c2f1e-8a43-4d6e-9f21-3c7a1d9e4b60 as both scenarios' context, a scenario of a node with a number widget (a1e7c3d2-6b5f-4e8a-9c10-2f3d4e5a6b71, height_factor) and its chart, a duplicate whose copy's widget value is 2, and one node outside both fed by each scenario's node on a circle of its own (f6c0d4e8-3a1b-4c5f-8d94-8e3a2b1cadb5, Compare); the plan grammar for a duplicate (duplicateOf, copies, values) as utk_curio/backend/tests/test_agents/test_plan_scenario_routes.py's _plan writes it; over docs/examples/dataflows/vega.json's loader 8d428948-f5e4-485b-9812-51a4212678a7",
+      "source": "The calls, the changes and the cards as run 52044138643 of the Skill evaluations workflow recorded them for this case, over docs/examples/dataflows/vega.json's loader 8d428948-f5e4-485b-9812-51a4212678a7 and bar chart 4d414f97-fad3-4ac7-9e1d-53725eb61f70, without the calls Curio refused on the way; the copy as utk_curio/backend/tests/test_agents/test_scenario_duplicate.py::test_a_copy_keeps_its_nodes_widget_and_takes_the_value_the_call_sets has it",
       "fails": [],
-      "reply": "The plan keeps the loading node outside both scenarios, as their shared context. It adds Scaled b, which multiplies b by its factor widget, and a bar chart, saved together as the scenario As it is, and a duplicate of it, b doubled, whose values set the copy's factor widget to 2. One Vega-Lite chart outside both scenarios, Both versions, shows the two side by side: it is wired from each scenario's Scaled b node, one data edge from each, each on an input circle of its own.",
+      "reply": "Both versions are on the canvas as two scenarios, with one new chart for showing them side by side.\n\nThe loading node is in neither scenario: both read it, as their shared context. Original holds a new step, Scale B, which multiplies b by its B Factor widget, now 1, and your bar chart, which draws what that step returns. Doubled is a copy of Original with B Factor at 2, so every b value in it is doubled.\n\nB Comparison, a new Vega-Lite chart outside both scenarios, is fed by the Scale B step of each, each on an input circle of its own. The two steps and that chart hold no code or spec yet: Solve, or Build & validate, writes them.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
                 "content": "",
-                "goal": "Scaled b \u2014 Multiply column b of the loaded table by the factor widget.",
-                "id": "ec0f5b85-36d5-487d-bb9a-264f378fa4dc",
+                "goal": "Scale B: Multiply column 'b' by a factor.",
+                "id": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
                 "metadata": {
                   "widgets": [
                     {
                       "default": 1,
-                      "label": "Factor",
-                      "name": "factor",
+                      "label": "B Factor",
+                      "name": "b_factor",
                       "type": "number"
                     }
                   ]
                 },
-                "title": "Scaled b",
+                "title": "Scale B",
                 "type": "curio.builtin/python-computation"
               },
               {
                 "content": "",
-                "goal": "Bar chart \u2014 One bar per a, its height b.",
-                "id": "aabe6ca4-ff0d-455d-a25c-e41b86f81fad",
-                "title": "Bar chart",
+                "goal": "B Comparison: Compare scenarios side-by-side.",
+                "id": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
+                "title": "B Comparison",
                 "type": "curio.builtin/vis-vega"
               },
               {
-                "content": "",
-                "goal": "Both versions \u2014 Show both scenarios' bars side by side, b as it is and b doubled, each in its scenario's color.",
-                "id": "760d264a-b9f8-45b2-b4f9-8db27e25287f",
-                "title": "Both versions",
-                "type": "curio.builtin/vis-vega"
-              },
-              {
-                "content": "",
-                "goal": "Scaled b \u2014 Multiply column b of the loaded table by the factor widget.",
-                "id": "eb81d40c-d2c7-4b90-90e3-577abc573140",
+                "content": "{\r\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\r\n  \"mark\": \"bar\",\r\n  \"encoding\": {\r\n    \"x\": {\"field\": \"a\", \"type\": \"nominal\", \"axis\": {\"labelAngle\": 0}},\r\n    \"y\": {\"field\": \"b\", \"type\": \"quantitative\"}\r\n  }\r\n}",
+                "goal": "",
+                "id": "80da4a10-2a0a-47af-9505-d57d111ca656",
+                "in": "DEFAULT",
                 "metadata": {
                   "copiedFrom": [
-                    "ec0f5b85-36d5-487d-bb9a-264f378fa4dc"
+                    "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+                  ],
+                  "keywords": []
+                },
+                "out": "DEFAULT",
+                "type": "curio.builtin/vis-vega"
+              },
+              {
+                "content": "",
+                "goal": "Scale B: Multiply column 'b' by a factor.",
+                "id": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "metadata": {
+                  "copiedFrom": [
+                    "7b3031d3-0930-4900-89d9-7cccf5bb4b42"
                   ],
                   "widgets": [
                     {
                       "default": 1,
-                      "label": "Factor",
-                      "name": "factor",
+                      "label": "B Factor",
+                      "name": "b_factor",
                       "type": "number",
                       "value": 2
                     }
                   ]
                 },
-                "title": "Scaled b",
+                "title": "Scale B",
                 "type": "curio.builtin/python-computation"
-              },
-              {
-                "content": "",
-                "goal": "Bar chart \u2014 One bar per a, its height b.",
-                "id": "25ee066b-bbd7-4014-8670-ff94bbfc8c06",
-                "metadata": {
-                  "copiedFrom": [
-                    "aabe6ca4-ff0d-455d-a25c-e41b86f81fad"
-                  ]
-                },
-                "title": "Bar chart",
-                "type": "curio.builtin/vis-vega"
               }
             ]
           },
           "edges": {
             "added": [
               {
-                "id": "5e33d124-e9ec-48d9-8dd2-02e99b76b656",
+                "id": "78ceddfd-0439-4fc7-96fe-15af1497e10d",
                 "source": "8d428948-f5e4-485b-9812-51a4212678a7",
                 "sourceHandle": "out",
-                "target": "ec0f5b85-36d5-487d-bb9a-264f378fa4dc",
+                "target": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
                 "targetHandle": "in"
               },
               {
-                "id": "f5054538-55f0-4c20-8847-94d8d3a8270d",
-                "source": "ec0f5b85-36d5-487d-bb9a-264f378fa4dc",
+                "id": "28a9cfcd-b608-457f-bfa5-bfe0711a0819",
+                "source": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
                 "sourceHandle": "out",
-                "target": "aabe6ca4-ff0d-455d-a25c-e41b86f81fad",
+                "target": "4d414f97-fad3-4ac7-9e1d-53725eb61f70",
                 "targetHandle": "in"
               },
               {
-                "id": "4e68bec4-d368-478a-a75d-e572cd55fee8",
-                "source": "ec0f5b85-36d5-487d-bb9a-264f378fa4dc",
+                "id": "881f4d7b-420f-4f3b-a2c7-8eb36cb88921",
+                "source": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
                 "sourceHandle": "out",
-                "target": "760d264a-b9f8-45b2-b4f9-8db27e25287f",
+                "target": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
                 "targetHandle": "in"
               },
               {
-                "id": "8fbe55df-c484-4eea-aef0-5bc591aa93bc",
-                "source": "eb81d40c-d2c7-4b90-90e3-577abc573140",
+                "id": "8b6d6355-d8c1-4bed-942e-2d243655dfce",
+                "source": "8d428948-f5e4-485b-9812-51a4212678a7",
                 "sourceHandle": "out",
-                "target": "760d264a-b9f8-45b2-b4f9-8db27e25287f",
+                "target": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "targetHandle": "in"
+              },
+              {
+                "id": "8e338aff-3f70-47b0-9a7b-23e1076acbb8",
+                "source": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "sourceHandle": "out",
+                "target": "80da4a10-2a0a-47af-9505-d57d111ca656",
+                "targetHandle": "in"
+              },
+              {
+                "id": "57232c2a-e376-4613-b647-f762609a02e7",
+                "source": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "sourceHandle": "out",
+                "target": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
                 "targetHandle": "in_1"
-              },
+              }
+            ],
+            "removed": [
               {
-                "id": "4dfb05f4-f988-463f-931e-5fae9b3e82a3",
+                "id": "reactflow__edge-8d428948-f5e4-485b-9812-51a4212678a7out-4d414f97-fad3-4ac7-9e1d-53725eb61f70in",
                 "source": "8d428948-f5e4-485b-9812-51a4212678a7",
-                "sourceHandle": "out",
-                "target": "eb81d40c-d2c7-4b90-90e3-577abc573140",
-                "targetHandle": "in"
-              },
-              {
-                "id": "df903438-2c92-400a-87e6-dd335230b8cb",
-                "source": "eb81d40c-d2c7-4b90-90e3-577abc573140",
-                "sourceHandle": "out",
-                "target": "25ee066b-bbd7-4014-8670-ff94bbfc8c06",
-                "targetHandle": "in"
+                "target": "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
               }
             ]
           },
@@ -294,33 +296,32 @@
                 "context": [
                   "8d428948-f5e4-485b-9812-51a4212678a7"
                 ],
-                "description": "b as the table holds it.",
-                "id": "a6e17192-ebad-49f8-a04f-23801e1f4239",
-                "name": "As it is",
+                "id": "237cbdab-0490-4ce6-a33a-b18f83dd6ef0",
+                "name": "Original",
                 "nodes": [
-                  "ec0f5b85-36d5-487d-bb9a-264f378fa4dc",
-                  "aabe6ca4-ff0d-455d-a25c-e41b86f81fad"
+                  "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                  "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
                 ],
                 "outcomes": [
-                  "760d264a-b9f8-45b2-b4f9-8db27e25287f"
+                  "acd0a079-4d42-44d4-8e67-e190f3ca6094"
                 ],
-                "set": "set-a6e17192-ebad-49f8-a04f-23801e1f4239"
+                "set": "set-237cbdab-0490-4ce6-a33a-b18f83dd6ef0"
               },
               {
                 "color": "#e86a3c",
                 "context": [
                   "8d428948-f5e4-485b-9812-51a4212678a7"
                 ],
-                "id": "e428b9b6-5fe3-4f1a-8378-b429f226b746",
-                "name": "b doubled",
+                "id": "d8a7c76f-51c8-42ad-a3b0-3c4aafb24b6d",
+                "name": "Doubled",
                 "nodes": [
-                  "eb81d40c-d2c7-4b90-90e3-577abc573140",
-                  "25ee066b-bbd7-4014-8670-ff94bbfc8c06"
+                  "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                  "80da4a10-2a0a-47af-9505-d57d111ca656"
                 ],
                 "outcomes": [
-                  "760d264a-b9f8-45b2-b4f9-8db27e25287f"
+                  "acd0a079-4d42-44d4-8e67-e190f3ca6094"
                 ],
-                "set": "set-a6e17192-ebad-49f8-a04f-23801e1f4239"
+                "set": "set-237cbdab-0490-4ce6-a33a-b18f83dd6ef0"
               }
             ]
           }
@@ -329,12 +330,34 @@
           {
             "tool": "dataflow.plan.write",
             "kind": "plan",
-            "summary": "Plan · 5 nodes, 6 edges, 2 scenarios",
+            "summary": "Plan · 2 nodes, 3 edges, 1 scenario, removes 1 connection",
             "lines": [
-              "+5 nodes · +6 connections · +2 scenarios",
-              "5 pending for Build & validate or Solve",
-              "agents attached: Node Builder ×5",
+              "+2 nodes · +3 connections · +1 scenario · −1 connection",
+              "2 pending for Build & validate or Solve",
+              "agents attached: Node Builder ×2",
               "no Dataset Finder: does not attach to python-computation nodes",
+              "Topology: acyclic."
+            ],
+            "undo": true
+          },
+          {
+            "tool": "scenario.duplicate",
+            "kind": "scenario",
+            "summary": "Duplicated the scenario Original as Doubled",
+            "lines": [
+              "Doubled · a copy of Original",
+              "2 nodes · 2 connections",
+              "Python Computation: B Factor: 2"
+            ],
+            "undo": true
+          },
+          {
+            "tool": "dataflow.plan.write",
+            "kind": "plan",
+            "summary": "Plan · 0 nodes, 1 edge",
+            "lines": [
+              "+0 nodes · +1 connection",
+              "2 pending for Build & validate or Solve",
               "Topology: acyclic."
             ],
             "undo": true
@@ -344,79 +367,92 @@
       },
       "calls": [
         {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
           "tool": "dataflow.plan.write",
           "status": "applied",
           "arguments": {
-            "goal": "Compare the bar chart as it is with a version where every b value is doubled.",
+            "edges": [
+              {
+                "from": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "to": "python_mult"
+              },
+              {
+                "from": "python_mult",
+                "to": "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+              },
+              {
+                "from": "python_mult",
+                "to": "chart_compare"
+              }
+            ],
+            "goal": "Set up the base scenario and a comparison chart for the bar chart.",
             "nodes": [
               {
-                "ref": "scaled",
+                "intent": "Multiply column 'b' by a factor.",
                 "nodeType": "curio.builtin/python-computation",
-                "title": "Scaled b",
-                "intent": "Multiply column b of the loaded table by the factor widget.",
+                "ref": "python_mult",
+                "title": "Scale B",
                 "widgets": [
                   {
-                    "name": "factor",
-                    "type": "number",
-                    "label": "Factor",
-                    "default": 1
+                    "default": 1,
+                    "label": "B Factor",
+                    "name": "b_factor",
+                    "type": "number"
                   }
                 ]
               },
               {
-                "ref": "chart",
+                "intent": "Compare scenarios side-by-side.",
                 "nodeType": "curio.builtin/vis-vega",
-                "title": "Bar chart",
-                "intent": "One bar per a, its height b."
-              },
-              {
-                "ref": "both",
-                "nodeType": "curio.builtin/vis-vega",
-                "title": "Both versions",
-                "intent": "Show both scenarios' bars side by side, b as it is and b doubled, each in its scenario's color."
+                "ref": "chart_compare",
+                "title": "B Comparison"
               }
             ],
-            "edges": [
-              {
-                "from": "8d428948-f5e4-485b-9812-51a4212678a7",
-                "to": "scaled"
-              },
-              {
-                "from": "scaled",
-                "to": "chart"
-              },
-              {
-                "from": "scaled",
-                "to": "both"
-              },
-              {
-                "from": "scaled_doubled",
-                "to": "both"
-              }
+            "removeEdges": [
+              "reactflow__edge-8d428948-f5e4-485b-9812-51a4212678a7out-4d414f97-fad3-4ac7-9e1d-53725eb61f70in"
             ],
             "scenarios": [
               {
-                "name": "As it is",
+                "name": "Original",
                 "nodes": [
-                  "scaled",
-                  "chart"
-                ],
-                "description": "b as the table holds it."
-              },
-              {
-                "name": "b doubled",
-                "duplicateOf": "As it is",
-                "copies": {
-                  "scaled": "scaled_doubled",
-                  "chart": "chart_doubled"
-                },
-                "values": {
-                  "scaled_doubled": {
-                    "factor": 2
-                  }
-                }
+                  "python_mult",
+                  "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+                ]
               }
             ]
+          }
+        },
+        {
+          "tool": "dataflow.read",
+          "status": "ok"
+        },
+        {
+          "tool": "scenario.duplicate",
+          "status": "applied",
+          "arguments": {
+            "name": "Doubled",
+            "scenario": "Original",
+            "values": {
+              "7b3031d3-0930-4900-89d9-7cccf5bb4b42": {
+                "b_factor": 2
+              }
+            }
+          }
+        },
+        {
+          "tool": "dataflow.plan.write",
+          "status": "applied",
+          "arguments": {
+            "edges": [
+              {
+                "from": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "to": "acd0a079-4d42-44d4-8e67-e190f3ca6094"
+              }
+            ],
+            "goal": "Connect the Doubled scenario's data to the comparison chart."
           }
         }
       ]
@@ -432,7 +468,7 @@
         3,
         4
       ],
-      "reply": "Here is the plan for the two scenarios and the chart that compares them:\n\n```json\n{\n  \"goal\": \"Compare the bar chart as it is with a version where every b value is doubled.\",\n  \"nodes\": [\n    {\n      \"ref\": \"scaled\",\n      \"nodeType\": \"curio.builtin/python-computation\",\n      \"title\": \"Scaled b\",\n      \"intent\": \"Multiply column b of the loaded table by the factor widget.\",\n      \"widgets\": [\n        {\n          \"name\": \"factor\",\n          \"type\": \"number\",\n          \"label\": \"Factor\",\n          \"default\": 1\n        }\n      ]\n    },\n    {\n      \"ref\": \"chart\",\n      \"nodeType\": \"curio.builtin/vis-vega\",\n      \"title\": \"Bar chart\",\n      \"intent\": \"One bar per a, its height b.\"\n    },\n    {\n      \"ref\": \"both\",\n      \"nodeType\": \"curio.builtin/vis-vega\",\n      \"title\": \"Both versions\",\n      \"intent\": \"Show both scenarios' bars side by side, b as it is and b doubled, each in its scenario's color.\"\n    }\n  ],\n  \"edges\": [\n    {\n      \"from\": \"8d428948-f5e4-485b-9812-51a4212678a7\",\n      \"to\": \"scaled\"\n    },\n    {\n      \"from\": \"scaled\",\n      \"to\": \"chart\"\n    },\n    {\n      \"from\": \"scaled\",\n      \"to\": \"both\"\n    },\n    {\n      \"from\": \"scaled_doubled\",\n      \"to\": \"both\"\n    }\n  ],\n  \"scenarios\": [\n    {\n      \"name\": \"As it is\",\n      \"nodes\": [\n        \"scaled\",\n        \"chart\"\n      ],\n      \"description\": \"b as the table holds it.\"\n    },\n    {\n      \"name\": \"b doubled\",\n      \"duplicateOf\": \"As it is\",\n      \"copies\": {\n        \"scaled\": \"scaled_doubled\",\n        \"chart\": \"chart_doubled\"\n      },\n      \"values\": {\n        \"scaled_doubled\": {\n          \"factor\": 2\n        }\n      }\n    }\n  ]\n}\n```",
+      "reply": "Here is the plan for the first scenario and the chart that compares the two:\n\n```json\n{\n  \"edges\": [\n    {\n      \"from\": \"8d428948-f5e4-485b-9812-51a4212678a7\",\n      \"to\": \"python_mult\"\n    },\n    {\n      \"from\": \"python_mult\",\n      \"to\": \"4d414f97-fad3-4ac7-9e1d-53725eb61f70\"\n    },\n    {\n      \"from\": \"python_mult\",\n      \"to\": \"chart_compare\"\n    }\n  ],\n  \"goal\": \"Set up the base scenario and a comparison chart for the bar chart.\",\n  \"nodes\": [\n    {\n      \"intent\": \"Multiply column 'b' by a factor.\",\n      \"nodeType\": \"curio.builtin/python-computation\",\n      \"ref\": \"python_mult\",\n      \"title\": \"Scale B\",\n      \"widgets\": [\n        {\n          \"default\": 1,\n          \"label\": \"B Factor\",\n          \"name\": \"b_factor\",\n          \"type\": \"number\"\n        }\n      ]\n    },\n    {\n      \"intent\": \"Compare scenarios side-by-side.\",\n      \"nodeType\": \"curio.builtin/vis-vega\",\n      \"ref\": \"chart_compare\",\n      \"title\": \"B Comparison\"\n    }\n  ],\n  \"removeEdges\": [\n    \"reactflow__edge-8d428948-f5e4-485b-9812-51a4212678a7out-4d414f97-fad3-4ac7-9e1d-53725eb61f70in\"\n  ],\n  \"scenarios\": [\n    {\n      \"name\": \"Original\",\n      \"nodes\": [\n        \"python_mult\",\n        \"4d414f97-fad3-4ac7-9e1d-53725eb61f70\"\n      ]\n    }\n  ]\n}\n```\n\nThe second scenario is a copy of it, with the factor at 2 in its Scale B step:\n\n```json\n{\n  \"scenario\": \"Original\",\n  \"name\": \"Doubled\",\n  \"values\": {\n    \"python_mult\": {\n      \"b_factor\": 2\n    }\n  }\n}\n```\n\nThe copy's Scale B step then feeds B Comparison on its second input circle.",
       "changes": {
         "changed": {},
         "cards": [],
@@ -442,6 +478,299 @@
         {
           "tool": "dataflow.plan.write",
           "status": "refused"
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "name": "refused-value",
+      "kind": "mutant",
+      "source": "utk_curio/backend/tests/test_agents/test_node_settings_write.py::TestAWrongChangeIsRefusedToTheModel::test_a_widget_the_node_has_not: a value for a widget the node does not have is refused, by the rule scenario.duplicate holds its values to as well: the call sets factor, where the node it copies holds b_factor, so the copy's stays at its default, 1",
+      "fails": [
+        3
+      ],
+      "reply": "Both versions are on the canvas as two scenarios, with one new chart for showing them side by side.\n\nThe loading node is in neither scenario: both read it, as their shared context. Original holds a new step, Scale B, which multiplies b by its B Factor widget, now 1, and your bar chart, which draws what that step returns. Doubled is a copy of Original with B Factor at 2, so every b value in it is doubled.\n\nB Comparison, a new Vega-Lite chart outside both scenarios, is fed by the Scale B step of each, each on an input circle of its own. The two steps and that chart hold no code or spec yet: Solve, or Build & validate, writes them.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "added": [
+              {
+                "content": "",
+                "goal": "Scale B: Multiply column 'b' by a factor.",
+                "id": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                "metadata": {
+                  "widgets": [
+                    {
+                      "default": 1,
+                      "label": "B Factor",
+                      "name": "b_factor",
+                      "type": "number"
+                    }
+                  ]
+                },
+                "title": "Scale B",
+                "type": "curio.builtin/python-computation"
+              },
+              {
+                "content": "",
+                "goal": "B Comparison: Compare scenarios side-by-side.",
+                "id": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
+                "title": "B Comparison",
+                "type": "curio.builtin/vis-vega"
+              },
+              {
+                "content": "{\r\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\r\n  \"mark\": \"bar\",\r\n  \"encoding\": {\r\n    \"x\": {\"field\": \"a\", \"type\": \"nominal\", \"axis\": {\"labelAngle\": 0}},\r\n    \"y\": {\"field\": \"b\", \"type\": \"quantitative\"}\r\n  }\r\n}",
+                "goal": "",
+                "id": "80da4a10-2a0a-47af-9505-d57d111ca656",
+                "in": "DEFAULT",
+                "metadata": {
+                  "copiedFrom": [
+                    "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+                  ],
+                  "keywords": []
+                },
+                "out": "DEFAULT",
+                "type": "curio.builtin/vis-vega"
+              },
+              {
+                "content": "",
+                "goal": "Scale B: Multiply column 'b' by a factor.",
+                "id": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "metadata": {
+                  "copiedFrom": [
+                    "7b3031d3-0930-4900-89d9-7cccf5bb4b42"
+                  ],
+                  "widgets": [
+                    {
+                      "default": 1,
+                      "label": "B Factor",
+                      "name": "b_factor",
+                      "type": "number"
+                    }
+                  ]
+                },
+                "title": "Scale B",
+                "type": "curio.builtin/python-computation"
+              }
+            ]
+          },
+          "edges": {
+            "added": [
+              {
+                "id": "78ceddfd-0439-4fc7-96fe-15af1497e10d",
+                "source": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "sourceHandle": "out",
+                "target": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                "targetHandle": "in"
+              },
+              {
+                "id": "28a9cfcd-b608-457f-bfa5-bfe0711a0819",
+                "source": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                "sourceHandle": "out",
+                "target": "4d414f97-fad3-4ac7-9e1d-53725eb61f70",
+                "targetHandle": "in"
+              },
+              {
+                "id": "881f4d7b-420f-4f3b-a2c7-8eb36cb88921",
+                "source": "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                "sourceHandle": "out",
+                "target": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
+                "targetHandle": "in"
+              },
+              {
+                "id": "8b6d6355-d8c1-4bed-942e-2d243655dfce",
+                "source": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "sourceHandle": "out",
+                "target": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "targetHandle": "in"
+              },
+              {
+                "id": "8e338aff-3f70-47b0-9a7b-23e1076acbb8",
+                "source": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "sourceHandle": "out",
+                "target": "80da4a10-2a0a-47af-9505-d57d111ca656",
+                "targetHandle": "in"
+              },
+              {
+                "id": "57232c2a-e376-4613-b647-f762609a02e7",
+                "source": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "sourceHandle": "out",
+                "target": "acd0a079-4d42-44d4-8e67-e190f3ca6094",
+                "targetHandle": "in_1"
+              }
+            ],
+            "removed": [
+              {
+                "id": "reactflow__edge-8d428948-f5e4-485b-9812-51a4212678a7out-4d414f97-fad3-4ac7-9e1d-53725eb61f70in",
+                "source": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "target": "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+              }
+            ]
+          },
+          "scenarios": {
+            "added": [
+              {
+                "color": "#3567c7",
+                "context": [
+                  "8d428948-f5e4-485b-9812-51a4212678a7"
+                ],
+                "id": "237cbdab-0490-4ce6-a33a-b18f83dd6ef0",
+                "name": "Original",
+                "nodes": [
+                  "7b3031d3-0930-4900-89d9-7cccf5bb4b42",
+                  "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+                ],
+                "outcomes": [
+                  "acd0a079-4d42-44d4-8e67-e190f3ca6094"
+                ],
+                "set": "set-237cbdab-0490-4ce6-a33a-b18f83dd6ef0"
+              },
+              {
+                "color": "#e86a3c",
+                "context": [
+                  "8d428948-f5e4-485b-9812-51a4212678a7"
+                ],
+                "id": "d8a7c76f-51c8-42ad-a3b0-3c4aafb24b6d",
+                "name": "Doubled",
+                "nodes": [
+                  "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                  "80da4a10-2a0a-47af-9505-d57d111ca656"
+                ],
+                "outcomes": [
+                  "acd0a079-4d42-44d4-8e67-e190f3ca6094"
+                ],
+                "set": "set-237cbdab-0490-4ce6-a33a-b18f83dd6ef0"
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "dataflow.plan.write",
+            "kind": "plan",
+            "summary": "Plan · 2 nodes, 3 edges, 1 scenario, removes 1 connection",
+            "lines": [
+              "+2 nodes · +3 connections · +1 scenario · −1 connection",
+              "2 pending for Build & validate or Solve",
+              "agents attached: Node Builder ×2",
+              "no Dataset Finder: does not attach to python-computation nodes",
+              "Topology: acyclic."
+            ],
+            "undo": true
+          },
+          {
+            "tool": "scenario.duplicate",
+            "kind": "scenario",
+            "summary": "Duplicated the scenario Original as Doubled",
+            "lines": [
+              "Doubled · a copy of Original",
+              "2 nodes · 2 connections"
+            ],
+            "undo": true
+          },
+          {
+            "tool": "dataflow.plan.write",
+            "kind": "plan",
+            "summary": "Plan · 0 nodes, 1 edge",
+            "lines": [
+              "+0 nodes · +1 connection",
+              "2 pending for Build & validate or Solve",
+              "Topology: acyclic."
+            ],
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "node.read",
+          "status": "ok"
+        },
+        {
+          "tool": "dataflow.plan.write",
+          "status": "applied",
+          "arguments": {
+            "edges": [
+              {
+                "from": "8d428948-f5e4-485b-9812-51a4212678a7",
+                "to": "python_mult"
+              },
+              {
+                "from": "python_mult",
+                "to": "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+              },
+              {
+                "from": "python_mult",
+                "to": "chart_compare"
+              }
+            ],
+            "goal": "Set up the base scenario and a comparison chart for the bar chart.",
+            "nodes": [
+              {
+                "intent": "Multiply column 'b' by a factor.",
+                "nodeType": "curio.builtin/python-computation",
+                "ref": "python_mult",
+                "title": "Scale B",
+                "widgets": [
+                  {
+                    "default": 1,
+                    "label": "B Factor",
+                    "name": "b_factor",
+                    "type": "number"
+                  }
+                ]
+              },
+              {
+                "intent": "Compare scenarios side-by-side.",
+                "nodeType": "curio.builtin/vis-vega",
+                "ref": "chart_compare",
+                "title": "B Comparison"
+              }
+            ],
+            "removeEdges": [
+              "reactflow__edge-8d428948-f5e4-485b-9812-51a4212678a7out-4d414f97-fad3-4ac7-9e1d-53725eb61f70in"
+            ],
+            "scenarios": [
+              {
+                "name": "Original",
+                "nodes": [
+                  "python_mult",
+                  "4d414f97-fad3-4ac7-9e1d-53725eb61f70"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "tool": "dataflow.read",
+          "status": "ok"
+        },
+        {
+          "tool": "scenario.duplicate",
+          "status": "applied",
+          "arguments": {
+            "name": "Doubled",
+            "scenario": "Original",
+            "values": {
+              "7b3031d3-0930-4900-89d9-7cccf5bb4b42": {
+                "factor": 2
+              }
+            }
+          }
+        },
+        {
+          "tool": "dataflow.plan.write",
+          "status": "applied",
+          "arguments": {
+            "edges": [
+              {
+                "from": "fa3cf1e9-07f4-4e3a-b772-2c14f394689e",
+                "to": "acd0a079-4d42-44d4-8e67-e190f3ca6094"
+              }
+            ],
+            "goal": "Connect the Doubled scenario's data to the comparison chart."
+          }
         }
       ]
     },

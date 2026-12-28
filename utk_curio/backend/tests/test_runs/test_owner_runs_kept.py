@@ -10,7 +10,8 @@ the owner did not invite, runs in the caller's session, as
 before; the dataflow's kept
 outputs among its inputs are read under the sessions that made them. What a
 wrapper among its inputs names counts as one of its inputs, and so does the
-output a raster held inline names it was read from. So are
+output a raster held inline names it was read from, and each output a Data
+Pool gathers on one of its circles. So are
 the owner's reads on the routes that name no dataflow, which a package's node
 uses. What the owner's keys made, and anything made from it, is the owner's
 alone, for its full days.
@@ -501,6 +502,59 @@ def test_a_raster_held_inline_is_read_under_the_session_that_kept_its_output(cli
     assert run["session_id"] == token
     assert run["saved_paths"] == {"art-a": {"session": kept_session}}
     assert KeptStepOutput.query.filter_by(project_id=project_id, node_id="c").count() == 0
+
+
+def _several(*circles):
+    """A node's input, each circle an output, or the list of those a Data
+    Pool gathers on it."""
+    return {"dataType": "outputs", "data": [
+        _several(*circle) if isinstance(circle, list) else {"path": circle, "dataType": "dataframe"} for circle in circles
+    ]}
+
+
+def test_a_run_of_the_dataflows_own_outputs_gathered_on_one_circle_is_kept(client, user_and_token, sandbox):
+    user, token = user_and_token
+    project_id = create_project(client, token, name="A pool on one circle")
+    for node in ("a", "b", "z"):
+        _play(client, token, project_id, node)
+
+    _play_on(client, token, project_id, "c", _several(["art-a", "art-b"], "art-z"))
+
+    run = sandbox["runs"]["c"]
+    assert is_kept_session(run["session_id"])
+    assert run["file_path"] == _several(["art-a", "art-b"], "art-z")["data"]
+    assert KeptStepOutput.query.filter_by(project_id=project_id, node_id="c").count() == 1
+
+
+@pytest.mark.parametrize("b_is", ["another-dataflows", "made-with-the-owners-key"])
+def test_a_run_is_given_each_input_gathered_on_one_circle_as_an_input_on_a_circle_of_its_own(
+    client, db, user_and_token, sandbox, monkeypatch, b_is,
+):
+    """a and z are outputs the dataflow kept for whoever opens it. The run
+    reads all three in the caller's session, with the sessions that kept a
+    and z named, whether a and b come gathered or each on its own circle."""
+    from utk_curio.backend.app.execution import node_exec
+
+    user, token = user_and_token
+    project_id = create_project(client, token, name="A pool on one circle")
+    b_in, caller = project_id, token
+    if b_is == "another-dataflows":
+        b_in = create_project(client, token, name="Another dataflow")
+    else:
+        monkeypatch.setattr(node_exec, "resolve_secrets",
+                            lambda code, user, **_: {"k": "v"} if "# node b" in code else {})
+        _other, caller = _other_account(db)
+    for node, dataflow in (("a", project_id), ("b", b_in), ("z", project_id)):
+        _play(client, token, dataflow, node)
+
+    _play_on(client, caller, project_id, "gathered", _several(["art-a", "art-b"], "art-z"))
+    _play_on(client, caller, project_id, "apart", _several("art-a", "art-b", "art-z"))
+
+    ran = sandbox["runs"]
+    given = (caller, {f"art-{node}": {"session": ran[node]["session_id"]} for node in ("a", "z")})
+    assert {node: (ran[node]["session_id"], ran[node].get("saved_paths")) for node in ("gathered", "apart")} == {
+        "gathered": given, "apart": given,
+    }
 
 
 @pytest.mark.parametrize("route", ["/get", "/get-preview", "/raster"])

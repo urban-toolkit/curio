@@ -14,10 +14,10 @@ turn, since a package's text can come from anyone. It holds:
 :func:`layout` writes the block from those rows, each a line kept whole. When
 they do not all fit, it keeps them in this order and leaves the rest out: the
 template's description, its starter, the functions the starter imports, the
-keys, the models, the datasets, then the template's other functions, those
-with a docstring first. A last part says how many it left out of each kind
-and, to a run that holds the tool that lists them, which tool that is
-(:data:`LISTED_BY`). Its words are the sections of the base entry's
+keys, the models, the datasets, their files, then the template's other
+functions, those with a docstring first. A last part says how many it left
+out of each kind and, to a run that holds the tool that lists them, which tool
+that is (:data:`LISTED_BY`). Its words are the sections of the base entry's
 ``dataflow-block.md``, and its frame the ``dataflow-block`` section of
 ``frames.md``, beside the canvas context's (:func:`words`).
 
@@ -40,9 +40,10 @@ FRAME_SECTION = "dataflow-block"
 #: The most characters a block holds, its frame and its last part included.
 MAX_CHARS = 8_000
 #: The kinds of item a block can leave out, in the order its last part names them.
-KINDS = ("description", "starter", "keys", "models", "datasets", "functions")
+KINDS = ("description", "starter", "keys", "models", "datasets", "files", "functions")
 #: The tool that lists every item of a kind, named to a run that holds it.
-LISTED_BY = {"datasets": "catalog.search", "models": "models.search", "functions": "packages.resolve"}
+LISTED_BY = {"datasets": "catalog.search", "files": "catalog.search", "models": "models.search",
+             "functions": "packages.resolve"}
 #: The most characters of a dataset's title or a model's name a line keeps.
 NAME_MAX_CHARS = 80
 #: What a frame names, filled by :func:`_fill`.
@@ -62,6 +63,8 @@ class Dataset:
     format: str
     #: The line that loads it, as the Data Catalog gives it.
     loader: str
+    #: For one of several files: what the line gives of each, and how to load one alone.
+    files: str = ""
 
 
 @dataclass(frozen=True)
@@ -256,9 +259,24 @@ def _keep_starter(budget: _Budget, part: _Part, template: Template) -> None:
         part.items.append(line)
 
 
-def _left_out_part(found: Mapping[str, str], parts: Mapping[str, _Part], cut: int, tools: frozenset[str]) -> str:
-    counts = {kind: parts[kind].left_out for kind in KINDS if kind in parts}
-    counts["description"] = cut
+def _keep_files(budget: _Budget, part: _Part, datasets: list[Dataset]) -> int:
+    """Add to each dataset's line *part* kept what is said of its files, while
+    it fits; for how many of them it did not."""
+    left_out = 0
+    for place, row in enumerate(datasets[:len(part.items)]):
+        files = f". {_one_line(row.files)}" if row.files else ""
+        if len(files) > budget.chars:
+            left_out += 1
+            continue
+        budget.chars -= len(files)
+        part.items[place] += files
+    return left_out
+
+
+def _left_out_part(
+    found: Mapping[str, str], parts: Mapping[str, _Part], others: Mapping[str, int], tools: frozenset[str],
+) -> str:
+    counts = {**{kind: parts[kind].left_out for kind in KINDS if kind in parts}, **others}
     lines = []
     for kind in KINDS:
         if counts.get(kind):
@@ -308,9 +326,10 @@ def layout(
     budget.keep(parts["keys"], [_key_line(row) for row in keys])
     budget.keep(parts["models"], [_model_line(row) for row in models])
     budget.keep(parts["datasets"], [_dataset_line(row) for row in datasets])
+    others = {"description": cut, "files": _keep_files(budget, parts["datasets"], datasets)}
     budget.keep(parts["functions"], [_function_line(f) for f in rest])
     if parts["starter"].items:
         parts["starter"].items.append("```")
     shown = [parts[name].text() for name in order if parts[name].items]
-    left = _left_out_part(found, parts, cut, frozenset(tools))
+    left = _left_out_part(found, parts, others, frozenset(tools))
     return "\n\n".join([frame, *shown, *([left] if left else [])])

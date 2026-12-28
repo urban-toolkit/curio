@@ -5,13 +5,13 @@ DEC-073 → dev/118 → dev/126 → dev/127 → dev/129 → dev/131 → dev/133 
 → dev/136 → dev/137 → dev/138): the ONE generate → gate → execute → correct
 loop every Solve path runs. Nothing about WHAT a round does changed; what
 changed is that each stage has a name — :meth:`_generation_inputs`,
-:meth:`_one_line_answer`, :meth:`_source_gate`, :meth:`_input_contract_gate`, :meth:`_map_edits_gate`,
-:meth:`_repeat_check`, :meth:`_validate`, :meth:`_skipped_edits_check`,
+:meth:`_one_line_answer`, :meth:`_source_gate`, :meth:`_input_contract_gate`,
+:meth:`_repeat_check`, :meth:`_map_edits_gate`, :meth:`_validate`, :meth:`_skipped_edits_check`,
 :meth:`_document_check`, :meth:`_absent_output_check`,
 :meth:`_empty_result_check`, :meth:`_record_round` — and :meth:`run` reads
 as the loop it is.
 
-:meth:`_dashboard_gate`, after :meth:`_map_edits_gate`, ends the loop on a
+:meth:`_dashboard_gate`, after :meth:`_input_contract_gate`, ends the loop on a
 pinned tile's spec that loads its own data. :meth:`_widgets_gate`, after
 it, judges the widgets a reply declares beside its code, which the round's
 run reads and the code that passes lands with. :meth:`_before_the_run`, just
@@ -494,10 +494,10 @@ class VerifiedRounds:
                 self._one_line_answer,
                 self._source_gate,
                 self._input_contract_gate,
-                self._map_edits_gate,
                 self._dashboard_gate,
                 self._widgets_gate,
                 self._repeat_check,
+                self._map_edits_gate,
                 self._before_the_run,
                 self._validate,
                 self._skipped_edits_check,
@@ -791,10 +791,12 @@ class VerifiedRounds:
         return CONTINUE
 
     def _map_edits_gate(self):
-        """A Map Editor node's code is held to what the node reads, before the
-        sandbox runs it: code the node cannot read fails the round, in the
-        node's own words, which the correction gets. The code on the node,
-        which round 0 may run, is the user's own and is never refused."""
+        """A Map Editor node's code is held to what the node reads, and to a
+        call a run takes, before the sandbox runs it: code it refuses
+        (``map_edits.refusal``) fails the round, in words the correction gets,
+        and sent again is a repeat (:meth:`_repeat_check`), as code whose run
+        failed is. The code on the node, which round 0 may run, is the user's
+        own and is never refused."""
         if self.use_current:
             return None
         refusal = map_edits.refusal(self.user_key, self.project_id, self.node_type, self.candidate)
@@ -870,8 +872,9 @@ class VerifiedRounds:
         return CONTINUE
 
     def _repeat_check(self):
-        """A repeat is judged AFTER the gate: a refused candidate keeps its own
-        kind. dev/116 live fix (2026-09-09): the correction changed only
+        """A repeat is judged AFTER the gates before it in :meth:`run`: a
+        candidate they refuse keeps its own kind. dev/116 live fix
+        (2026-09-09): the correction changed only
         comments or spacing — running it again would fail the same way. Not
         run; the next round is told so, in plain words. A round that declares
         other widgets than the one before is no repeat."""

@@ -32,6 +32,7 @@ import logging
 from utk_curio.backend.app.agents.application import askers as agents_askers
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import source_grounding
+from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.domain import content
 from utk_curio.backend.app.agents.domain import dataflow_block as block
 from utk_curio.backend.app.projects import storage as projects_storage
@@ -87,25 +88,22 @@ def listed_of(project_id: str, user=None) -> set[str]:
 
 def datasets_in(items, listed=None) -> tuple[block.Dataset, ...]:
     """The rows of a Data Catalog listing read for a dataflow that the
-    dataflow has installed, each with the line that loads it by its id, as
-    catalog.search gives a row its line (``catalog_item.loader_line_by_id``):
-    with *listed* (:func:`listed_of`), only those the dataflow lists by the
-    one rule. A dataset whose id no code can name is left out: its line would
-    name its file's path on the server, which no agent is shown (dev check
-    of 11-30, side finding 5)."""
-    from utk_curio.backend.app.datasets.domain.catalog_item import loader_line_by_id
-
+    dataflow has installed, each with the line that loads it by its id and
+    what is said of its files, as catalog.search gives a row the two
+    (``tools.dataset_loads``): with *listed* (:func:`listed_of`), only those
+    the dataflow lists by the one rule. A dataset whose id no code can name is
+    left out: its line would name its file's path on the server, which no
+    agent is shown (dev check of 11-30, side finding 5)."""
     rows = []
     for item in items or ():
         if not isinstance(item, dict) or not item.get("installed") or not item.get("id"):
             continue
         if listed is not None and str(item["id"]) not in listed:
             continue
-        loader = loader_line_by_id(item)
-        if loader is None:
-            continue
-        rows.append(block.Dataset(id=str(item["id"]), title=str(item.get("title") or item["id"]),
-                                  format=str(item.get("format") or ""), loader=loader))
+        loads = tools.dataset_loads(item)
+        if loads:
+            rows.append(block.Dataset(id=str(item["id"]), title=str(item.get("title") or item["id"]),
+                                      format=str(item.get("format") or ""), **loads))
     return tuple(rows)
 
 

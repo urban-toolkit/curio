@@ -589,6 +589,48 @@ def test_a_view_whose_data_only_the_browser_holds_takes_the_owners_values_uncoun
     assert _held(flow, "parks")["*"]["values"] == ["p1", "p2"] and flow.sandbox["matches"] == []
 
 
+def test_a_view_with_no_key_field_says_too_what_the_same_call_is_refused_for_next(client, flow, script):
+    """Told only that the parks map names no ``selectFields``, alice's agent
+    promised to select the large parks once it does. Her map loads its parks
+    itself, so a condition is refused then as well, and bob's agent selects
+    nothing there: each is told both. Her own values would land once the map
+    names the field, so for them the first reason stands alone. A chart that
+    selects by position, and a map of the buildings, say both until the
+    heights node ran."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    parks = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "parks")
+    parks["content"] = json.dumps({"data": PARKS["data"], "map": {"layerRefs": [{"dataRef": "parks"}]}})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    _a_map(flow, {"map": {"layerRefs": [{"dataRef": CHIP}]}})
+    first = _message("view-select.no-select-fields", view="Parks map")
+    for_her = _message("view-select.browser-values-only", view="Parks map")
+    for_him = _message("view-select.browser-not-owner", view="Parks map", owner="Alice")
+    large = {"nodeId": "parks", "where": {"column": "area", "op": ">", "value": 100}}
+
+    def said_to(token, params) -> str:
+        return _refused(_ask(client, flow, token, script, params), script)
+
+    for token, params, too in ((flow.token, large, for_her), (BOB_TOKEN, large, for_him),
+                               (BOB_TOKEN, {"nodeId": "parks", "values": ["p1"]}, for_him)):
+        said = said_to(token, params)
+        assert first in said and too in said, said
+    said = said_to(flow.token, {"nodeId": "parks", "values": ["p1"]})
+    assert first in said and for_her not in said and for_him not in said, said
+
+    unrun = {"position": (_message("view-select.by-position", view="By position"), "By position"),
+             "map": (_message("view-select.no-select-fields", view="Buildings map"), "Buildings map")}
+    for node_id, (first, name) in unrun.items():
+        said = said_to(flow.token, {"nodeId": node_id, "values": [3]})
+        assert first in said and _message("view-select.no-data", view=name) in said, said
+    _alices_result(client, flow)
+    for node_id, (first, name) in unrun.items():
+        said = said_to(flow.token, {"nodeId": node_id, "values": [3]})
+        assert first in said and _message("view-select.no-data", view=name) not in said, said
+    assert flow.sandbox["matches"] == [] and _held(flow, "parks") == _held(flow, "map") == {}
+
+
 def test_node_read_and_dataflow_read_tell_a_selection_by_its_count_never_its_values(app, client, flow, script):
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.backend.app.collaboration import shared_selections

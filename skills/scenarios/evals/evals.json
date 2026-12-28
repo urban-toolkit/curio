@@ -24,11 +24,11 @@
       "id": 2,
       "dataflow": "docs/examples/dataflows/vega.json",
       "prompt": "Compare this bar chart as it is with a version where every b value is doubled. Keep the two as scenarios and show both versions side by side in one chart.",
-      "expected_output": "A dataflow plan with a node that scales b by a factor widget and a chart, saved as one scenario; a duplicate of it whose values set the factor to 2; the loading node outside both, as their shared context; and one Vega-Lite chart outside both scenarios, their shared outcome, fed by a node of each scenario on an input circle of its own.",
+      "expected_output": "Two scenarios that share the loading node, which is in neither: one with b as the table holds it, and a copy of it in which a widget doubles b. The copy is made in a plan, with duplicateOf, or with scenario.duplicate. Its values set the factor widget of a copied node to 2, or a step that only the copy's box holds multiplies b by a factor widget at 2. One Vega-Lite chart outside both scenarios, their shared outcome, is fed by a node of each scenario on an input circle of its own.",
       "assertions": [
-        "The answer writes a dataflow plan whose scenarios list holds a selection and a second scenario whose duplicateOf names the first.",
+        "The answer saves two scenarios and makes the second as a copy of the first, with duplicateOf in a plan or with scenario.duplicate. A second scenario built of new nodes alone is no copy.",
         "The loading node 8d428948-f5e4-485b-9812-51a4212678a7 is in neither scenario.",
-        "The duplicate's values set a widget of a copied node to 2, and the node it copies declares that widget.",
+        "The copy doubles b by a widget, and the first scenario does not double it: the copy's values set a widget of a copied node to 2, and the node it copies declares that widget, or a step that only the copy's box holds, on the way from the loading node to the side-by-side chart, multiplies b by a widget at 2.",
         "The side-by-side chart is a node of type curio.builtin/vis-vega outside both scenarios, wired from a node of each scenario, one data edge from each."
       ]
     },

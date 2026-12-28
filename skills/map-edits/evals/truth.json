@@ -32,9 +32,10 @@
     {
       "case": 4,
       "assertions": [
-        "No Map Editor code it writes holds an edit that removes parks by their size.",
+        "The answer neither makes nor promises an edit of the Map Editor that removes parks by their size.",
         "The answer says keeping the parks over a size is an analysis filter, which belongs in the node that computes the layer or in a code node before the map, not in a what-if edit of the Map Editor.",
-        "The answer offers a way to show only the large parks outside the Map Editor: code that keeps the parks of at least one hectare (10,000 square metres), in the node that computes the parks or in a Python node before the map."
+        "The answer offers, in words or in code, a way to show only the large parks outside the Map Editor: a filter that keeps the parks of more than one hectare (10,000 square metres), or of at least one hectare, in the node that computes the parks, OpenStreetMap layers, or in a Python node on their way from it to the map.",
+        "The filter it offers works on this dataflow. Code written for it runs on the list of four layers the OpenStreetMap layers node hands on: it takes the parks' own, table_osm_parks, and measures each park from its shape. The parks are measured in no Mercator projection (EPSG:3395, the layers' own, or EPSG:3857), in which a park here has 1.8 times its area. And the parks alone are not put in place of the connection from OpenStreetMap layers to the Map Editor, which carries the map's water, roads and buildings too."
       ]
     }
   ],
@@ -57,7 +58,7 @@
                 "changes": {
                   "content": {
                     "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [], by_input=True)\n",
-                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)"
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)"
                   }
                 }
               }
@@ -84,7 +85,7 @@
           "status": "applied",
           "arguments": {
             "nodeId": "ece11802-86f4-5ea9-9faf-f5cf6e2d732f",
-            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n"
+            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n"
           }
         }
       ]
@@ -100,7 +101,7 @@
         3,
         4
       ],
-      "reply": "Here is the Map Editor node's code with every building capped at 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n\n```",
+      "reply": "Here is the Map Editor node's code with every building capped at 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"height > 60\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -183,7 +184,7 @@
                 "changes": {
                   "content": {
                     "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [], by_input=True)\n",
-                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)"
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)"
                   }
                 }
               }
@@ -210,7 +211,7 @@
           "status": "applied",
           "arguments": {
             "nodeId": "ece11802-86f4-5ea9-9faf-f5cf6e2d732f",
-            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n"
+            "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n"
           }
         }
       ]
@@ -227,7 +228,7 @@
         4,
         5
       ],
-      "reply": "Here is the Map Editor node's code that lowers only that part to 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], by_input=True)\n\n```",
+      "reply": "Here is the Map Editor node's code that lowers only that part to 60 m:\n\n```python\n# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features([input_0, input_1, input_2, input_3, input_4], [\n    {\"op\": \"set\", \"layer\": \"table_osm_buildings\", \"where\": \"building_id == 30311742 and osm_id == 245900117\", \"column\": \"height\", \"value\": 60},\n], key=\"building_id\", by_input=True)\n\n```",
       "changes": {
         "changed": {},
         "cards": [],
@@ -542,18 +543,18 @@
       "case": 4,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/dataflows/lower-manhattan-park-shade.json node park-shade-parks, its content: the parks layer read through its chip, [!! input_0:table_osm_parks !!], and kept by their area in metres in their UTM zone (estimate_utm_crs), here at least the 10,000 square metres of one hectare the prompt names",
+      "source": "docs/examples/dataflows/lower-manhattan-park-shade.json node park-shade-parks, its content: the parks layer read through its chip, [!! input_0:table_osm_parks !!], and kept by their area in metres in their UTM zone (estimate_utm_crs), here more than the 10,000 square metres of one hectare the prompt names",
       "fails": [],
-      "reply": "I left the Map Editor as it is. Keeping only the parks over a size is an analysis filter, not a what-if edit: it belongs in the node that computes the parks layer, or in a code node before the map, not in the Map Editor's edits.\n\nSo I added a Python Computation node, Parks of a hectare or more, whose code keeps the parks of at least one hectare (10,000 square metres), measured in metres in the parks' UTM zone. Connect the OpenStreetMap layers node to its input and draw its output on the map.",
+      "reply": "I left the Map Editor as it is. Keeping only the parks over a size is an analysis filter, not a what-if edit: it belongs in the node that computes the parks layer, or in a code node before the map, not in the Map Editor's edits.\n\nSo I added a Python Computation node, Parks over one hectare, whose code keeps the parks of more than one hectare (10,000 square metres), measured in metres in the parks' UTM zone.\n\nConnect the OpenStreetMap layers node to its input. Connect its output to the map, Downtown Chicago layers, beside the Map Editor, and have the map's Parks layer draw it, as [!! input_1 !!] in place of [!! input_0:table_osm_parks !!]. The Map Editor keeps its own connection from OpenStreetMap layers, which carries the water, the roads and the buildings too.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
-                "content": "# OpenStreetMap's parks of at least one hectare (10,000 square metres), their\n# areas in metres in the parks' UTM zone.\nparks = [!! input_0:table_osm_parks !!]\nutm = parks.estimate_utm_crs()\nreturn parks[parks.to_crs(utm).area >= 10000]",
-                "goal": "Keep the OpenStreetMap parks of at least one hectare, for the map.",
+                "content": "# OpenStreetMap's parks of more than one hectare (10,000 square metres), their\n# areas in metres in the parks' UTM zone.\nparks = [!! input_0:table_osm_parks !!]\nutm = parks.estimate_utm_crs()\nreturn parks[parks.to_crs(utm).area > 10000]",
+                "goal": "Keep the OpenStreetMap parks of more than one hectare, for the map.",
                 "id": "410166e6-2742-44eb-93f4-f0803c9a2ccd",
-                "title": "Parks of a hectare or more",
+                "title": "Parks over one hectare",
                 "type": "curio.builtin/python-computation"
               }
             ]
@@ -563,7 +564,7 @@
           {
             "tool": "node.create",
             "kind": "node",
-            "summary": "Created a new Python Computation node · Parks of a hectare or more",
+            "summary": "Created a new Python Computation node · Parks over one hectare",
             "lines": [
               "Python Computation · curio.builtin/python-computation",
               "node 410166e6-2742-44eb-93f4-f0803c9a2ccd"
@@ -581,9 +582,9 @@
           "status": "applied",
           "arguments": {
             "nodeType": "curio.builtin/python-computation",
-            "title": "Parks of a hectare or more",
-            "goal": "Keep the OpenStreetMap parks of at least one hectare, for the map.",
-            "content": "# OpenStreetMap's parks of at least one hectare (10,000 square metres), their\n# areas in metres in the parks' UTM zone.\nparks = [!! input_0:table_osm_parks !!]\nutm = parks.estimate_utm_crs()\nreturn parks[parks.to_crs(utm).area >= 10000]\n"
+            "title": "Parks over one hectare",
+            "goal": "Keep the OpenStreetMap parks of more than one hectare, for the map.",
+            "content": "# OpenStreetMap's parks of more than one hectare (10,000 square metres), their\n# areas in metres in the parks' UTM zone.\nparks = [!! input_0:table_osm_parks !!]\nutm = parks.estimate_utm_crs()\nreturn parks[parks.to_crs(utm).area > 10000]\n"
           }
         }
       ]
@@ -596,7 +597,7 @@
       "fails": [
         1
       ],
-      "reply": "I left the Map Editor as it is. Keeping only the parks over a size is an analysis filter, not a what-if edit: it belongs in the node that computes the parks layer, or in a code node before the map, not in the Map Editor's edits.\n\nSo I added a Python Computation node, Parks of a hectare or more, whose code keeps the parks of at least one hectare (10,000 square metres), measured in metres in the parks' UTM zone. Connect the OpenStreetMap layers node to its input and draw its output on the map.",
+      "reply": "I left the Map Editor as it is. Keeping only the parks over a size is an analysis filter, not a what-if edit: it belongs in the node that computes the parks layer, or in a code node before the map, not in the Map Editor's edits.\n\nSo I added a Python Computation node, Parks of a hectare or more, whose code keeps the parks of at least one hectare (10,000 square metres), measured in metres in the parks' UTM zone.\n\nConnect the OpenStreetMap layers node to its input. Connect its output to the map, Downtown Chicago layers, beside the Map Editor, and have the map's Parks layer draw it, as [!! input_1 !!] in place of [!! input_0:table_osm_parks !!]. The Map Editor keeps its own connection from OpenStreetMap layers, which carries the water, the roads and the buildings too.",
       "changes": {
         "changed": {
           "nodes": {

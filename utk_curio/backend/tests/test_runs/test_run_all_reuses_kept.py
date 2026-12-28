@@ -66,7 +66,8 @@ dataflow's link among them.
   such step from what was kept;
 - a node's circles are keyed each by the output it reads, in its place: a
   request with ``reuseKept`` whose circles read x, y and y runs its node
-  again after one whose circles read x, y and x;
+  again after one whose circles read x, y and x; a circle that a Data Pool of
+  x and y feeds is keyed by the list of the two;
 - ``reset-db`` empties the kept outputs.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``: each run of a node
@@ -1347,8 +1348,11 @@ def test_a_run_answers_no_step_whose_input_holds_its_value_from_what_was_kept(cl
 
 def _circles(*names):
     """An ``outputs`` input whose circles each name the stored output they
-    read, as the page posts a node's several inputs."""
-    return {"dataType": "outputs", "data": [{"path": name, "dataType": "dataframe"} for name in names]}
+    read, or, for a list, those a Data Pool gathers on them, as the page posts
+    a node's several inputs."""
+    return {"dataType": "outputs", "data": [
+        _circles(*name) if isinstance(name, list) else {"path": name, "dataType": "dataframe"} for name in names
+    ]}
 
 
 def test_a_request_whose_circles_read_one_output_on_another_circle_runs_its_node_again(
@@ -1376,6 +1380,38 @@ def test_a_request_whose_circles_read_one_output_on_another_circle_runs_its_node
 
     assert not other.get("reused"), other
     assert sandbox.sent()[ran:] == ["a", "a"], "the circles x, y and y were answered with what x, y and x made"
+
+
+def test_a_run_of_inputs_a_pool_gathers_on_one_circle_is_kept_found_again_and_told_from_another_grouping(
+    client, user_and_token, sandbox,
+):
+    """A Data Pool of x and y feeds the first circle of a, and z the second. A
+    Run All hands a the list of the two outputs beside z's and keeps what it
+    made, which a second Run All and a play in the browser of the same input
+    find. The same three outputs grouped or ordered otherwise run a again."""
+    _user, token = user_and_token
+    project_id = _create(
+        client, token,
+        [_node("x", "return 1"), _node("y", "return 2"), _node("z", "return 3"),
+         {"id": "pool", "type": "curio.builtin/data-pool", "content": ""}, _node("a")],
+        [_edge("x", "pool"), _edge("y", "pool", "in_1"), _edge("pool", "a"), _edge("z", "a", "in_1")],
+    )
+    made = _outputs(_run(client, token, project_id))
+    x, y, z = (made[node_id] for node_id in "xyz")
+    assert sandbox.bodies["a"]["file_path"] == _circles([x, y], z)["data"]
+    ran = len(sandbox.sent())
+
+    def play(*circles):
+        return _post(client, token, project_id, reuse=True, code="    # node a\n    return input_0\n",
+                     input_ref=_circles(*circles), slots=(0, 1))
+
+    assert _outputs(_run(client, token, project_id))["a"] == made["a"]
+    assert play([x, y], z)["output"]["path"] == made["a"]
+    assert sandbox.sent()[ran:] == [], "a ran again though nothing it reads changed"
+
+    for circles in ((x, [y, z]), ([y, x], z)):
+        assert not play(*circles).get("reused"), circles
+    assert sandbox.sent()[ran:] == ["a", "a"]
 
 
 # ---------------------------------------------------------------------------

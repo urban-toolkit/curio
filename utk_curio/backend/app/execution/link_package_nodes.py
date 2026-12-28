@@ -39,9 +39,6 @@ DRAWN_IN_THE_PAGE = frozenset({"vega", "autk-grammar", "simple-vis", "data-pool"
 #: The most bytes of a dataset compared with another account's copy of it:
 #: two larger files of one name and one size are the same.
 MAX_COMPARED_BYTES = 64 * 1024 ** 2
-#: The most nodes whose outputs reach one node that are told apart, one for
-#: each circle a request can name.
-MAX_FEEDERS = 256
 
 
 def answer(user, run: NodeRun, *, language: str) -> dict | None:
@@ -162,14 +159,15 @@ class _AsItOpens:
             project.owner, _owner_user_dir_key(project), project.id, spec, saved, entries,
         )
         plan = self.steps.plan
-        # The nodes that made what reaches each node, in circle order, a node a
-        # run forwards handing on what reaches it. A node in a cycle has none.
+        # What reaches each node: the node that made it, or of several inputs
+        # the list of them, in circle order, a node a run forwards handing on
+        # what reaches it. An empty list for none, as in a cycle.
         self.feeders: dict = {}
         hands_on: dict = {}
         for node_id in chain.from_iterable(plan.levels):
-            reaching = [made for above in plan.spec.upstream_nodes(node_id) for made in hands_on.get(above, ())]
-            self.feeders[node_id] = reaching[:MAX_FEEDERS]
-            hands_on[node_id] = self.feeders[node_id] if plan.steps[node_id].role == "forward" else [node_id]
+            reaching = [hands_on.get(above, []) for above in plan.spec.upstream_nodes(node_id)]
+            self.feeders[node_id] = reaching[0] if len(reaching) == 1 else reaching
+            hands_on[node_id] = self.feeders[node_id] if plan.steps[node_id].role == "forward" else node_id
         self._held: dict = {}
 
     def reply_to(self, run: NodeRun, language: str) -> dict | None:
@@ -220,9 +218,15 @@ class _AsItOpens:
         if reads_no_input(self.steps.plan.steps[node_id]):
             return True
         read = kept.input_identity((run.result_of or run).input)["path"]
-        names = read if isinstance(read, list) else [read] if read else []
-        feeders = self.feeders[node_id]
-        return len(names) == len(feeders) and all(map(self._holds, feeders, names))
+        return self._reached_by(self.feeders[node_id], read or [])
+
+    def _reached_by(self, feeders, names) -> bool:
+        """Whether *names*, the outputs a run reads in their places
+        (``kept.input_identity``), are what *feeders*, one of
+        :attr:`feeders`, hand on, each in the same place (:meth:`_holds`)."""
+        if isinstance(feeders, list) and isinstance(names, list):
+            return len(feeders) == len(names) and all(map(self._reached_by, feeders, names))
+        return isinstance(feeders, str) and isinstance(names, str) and self._holds(feeders, names)
 
     def _holds(self, node_id: str, name: str) -> bool:
         """Whether the output *name* is what *node_id* opens with, or what a

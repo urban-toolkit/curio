@@ -19,6 +19,8 @@ one on a page of its own does as well (:func:`stand_ins_in_place`):
   (:func:`photo_tiles_planted`) and taken out after, but for those that come
   with Curio, which a run finds by itself; and those its maps draw, answered in
   the page with the recorded ones (``photos.photo_service``);
+- the street map under its maps, which OpenStreetMap's service gives: one tile
+  drawn for the tests, answered in the page (``street_tiles.street_tiles``);
 - a committed collection whose files are in a bucket, which no CI stack
   mounts: its files cached for the account first, as the Data Catalog's
   **Cache files** caches them, from the recorded corpus the stack reads
@@ -42,6 +44,7 @@ from utk_curio.common.tile_grid import Tile
 from .db_stubs import api_json
 from .environment import REPO_ROOT
 from .photos import PhotoService, photo_service
+from .street_tiles import draws_streets, street_tiles
 
 REPO_ROOT_PATH = Path(REPO_ROOT)
 
@@ -230,10 +233,11 @@ def photo_tiles_planted(backend_url: str, source: str, resource: str, tiles: Ite
 @contextlib.contextmanager
 def stand_ins_in_place(page, backend_url: str, token: str, spec: dict) -> Iterator[None]:
     """What *spec*, a shipped dataflow's JSON, reads that CI lacks, put in place
-    for one block: the stand-ins of its model packages, and of the photo it
-    declares the tiles its nodes read and, in *page*, its service. Enter it
-    before *page*, signed in as *token*, opens the dataflow. Each is taken out as
-    the block ends, whatever became of the others."""
+    for one block: the stand-ins of its model packages, of the photo it
+    declares the tiles its nodes read and, in *page*, its service, and there
+    too the street map under its maps. Enter it before *page*, signed in as
+    *token*, opens the dataflow. Each is taken out as the block ends, whatever
+    became of the others."""
     with contextlib.ExitStack() as held:
         held.enter_context(fetched_weights_planted(backend_url, token, declared_stand_ins(spec)))
         if (photo := declared_photo(spec)) is not None:
@@ -241,6 +245,9 @@ def stand_ins_in_place(page, backend_url: str, token: str, spec: dict) -> Iterat
             if tiles := tiles_read(spec):
                 held.enter_context(photo_tiles_planted(backend_url, *named, tiles))
             held.enter_context(photo_service(page, named[0], resource=named[1]))
+        # After the photo's, whose route takes every host outside the stack: a page asks the newest first.
+        if draws_streets(spec):
+            held.enter_context(street_tiles(page))
         yield
 
 
