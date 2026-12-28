@@ -84,6 +84,23 @@ export interface PackageDependencies {
   js: Record<string, string>;
 }
 
+/** A tool a package defines for Curio's agents, as people read it. */
+export interface PackageToolPayload {
+  /** Its id in the package: an agent calls it as `<packageId>/<id>`. */
+  id: string;
+  label: string;
+  description: string;
+  /** `change` for one that also gives back a change of the dataflow. */
+  effect: "read" | "change";
+}
+
+/** A skill a package ships for Curio's agents. */
+export interface PackageSkillPayload {
+  name: string;
+  /** When an agent uses the skill, in the skill's own words. */
+  description: string;
+}
+
 /** A package a node needs: its `<packageId>@<major>` and its name. */
 export interface NeededPackage {
   package: string;
@@ -193,6 +210,10 @@ export interface PackagePayload {
   /** Listings only: the Python modules the package ships under `sources/`,
    *  which its nodes import (`deep_umbra`). */
   modules?: string[];
+  /** The tools it defines for Curio's agents, in its manifest's order. */
+  tools?: PackageToolPayload[];
+  /** Listings only: the skills it ships for Curio's agents, by name. */
+  skills?: PackageSkillPayload[];
   /** The listing of another account's dataflow only: every module a node of
    *  the package can import, by name, with the package that ships it. */
   importableModules?: Record<string, NeededPackage>;

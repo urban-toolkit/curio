@@ -1,0 +1,87 @@
+/* What a call of a package's tool found: the title the tool gave, in the
+ * agent's color, with the package's name under it, and one row for each thing
+ * it says, its value in a pill at the right. */
+
+.card {
+  margin: 10px 0 0;
+  padding: 12px 16px;
+  background: var(--curio-surface-muted);
+  border: 1px solid var(--curio-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* Its color is the tint class of the agent's category, on the same element. */
+.header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rows {
+  margin: 0;
+  padding: 4px 12px;
+  list-style: none;
+  background: var(--curio-card-bg);
+  border-radius: var(--curio-radius-lg);
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--curio-border);
+}
+
+.name {
+  font-weight: 600;
+}
+
+.text {
+  font-size: var(--curio-font-size-sm);
+  color: var(--curio-text-body);
+}
+
+/* A long value takes half its row at most, and wraps. */
+.value {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 26px;
+  max-width: 50%;
+  padding: 1px 7px;
+  border-radius: var(--curio-radius-pill);
+  font-size: var(--curio-font-size-sm);
+  font-weight: 700;
+  text-align: center;
+}
+
+.chip_node { background: var(--curio-category-agent-node-bg); color: var(--curio-category-agent-node-on-tint); }
+.chip_canvas { background: var(--curio-category-agent-canvas-bg); color: var(--curio-category-agent-canvas-on-tint); }
+.chip_view { background: var(--curio-category-agent-view-bg); color: var(--curio-category-agent-view-on-tint); }
+.chip_data { background: var(--curio-category-agent-data-bg); color: var(--curio-category-agent-data-on-tint); }
+.chip_evaluate { background: var(--curio-category-agent-evaluate-bg); color: var(--curio-category-agent-evaluate-on-tint); }
+.chip_package { background: var(--curio-category-agent-package-bg); color: var(--curio-category-agent-package-on-tint); }

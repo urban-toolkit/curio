@@ -73,6 +73,7 @@ Which of them each agent holds, and which its modes are handed, is in the [Agent
 A node package can ship skills of its own, in its `skills/` folder, such as Rasterization's `rasterization`, Parcel History's `parcel-history`, the Vega-Lite package's `vega-lite-charts` and Building Proposals' `building-proposals` ([Node Catalog](NODE-CATALOG.md#6-the-manifest)), and so can a model package, such as SAM 3's `sam3-tracking`, which serves its Track Objects and Segment Images nodes, and Tile2Net's `tile2net`, which serves its Extract Sidewalks and Screen Tiles nodes. The Skill Catalog lists the skills of the packages you can add, each with its package: its card and its details say **From Rasterization**, and **Used by** reads *Agents on a dataflow that uses Rasterization*.
 
 - Every agent on a dataflow that uses the package lists the package's skills after its own, and a call that writes one of the package's nodes holds the ones that serve it.
+- An agent whose manifest names a skill of a package that ships with Curio, as `<packageId>/<name>`, holds it in every dataflow ([Agent Catalog](AGENT-CATALOG.md#6-the-manifest)).
 - A package's skill comes and goes with its package. It has no **Remove**, **Publish** or **Export**, and an agent's **Add skill** does not offer it.
 - A name means one skill. When a package's skill has the name of a skill Curio ships or of one of yours, Curio's or yours comes first.
 

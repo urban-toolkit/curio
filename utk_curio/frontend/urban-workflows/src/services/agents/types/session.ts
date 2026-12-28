@@ -27,6 +27,9 @@ export interface AgentToolCall {
   reason?: string;
   /** The egress policy refused it: its line stays under the reply (#447). */
   egress?: boolean;
+  /** A call of a package's tool that failed: the tool's name for people, by
+   *  which its line names it. */
+  label?: string;
   /** A call that failed: its whole result, and the params it gave as JSON,
    *  each bounded, for a look at the run later; the chat shows neither. */
   detail?: string;
@@ -278,12 +281,29 @@ export interface AgentNetworkCheckPart {
   parts: number[];
 }
 
+/** A call of a tool a node package defines: its card, in the tool's own words,
+ * and the line the turns after it read of it, which the chat does not draw. */
+export interface AgentPackageToolPart {
+  type: "packageTool";
+  tool: string;
+  /** The name of the package that defines the tool. */
+  package: string;
+  /** The node the call worked on. */
+  nodeId: string;
+  /** The card's title and its rows, eight at most; none for a call that left
+   * no card. */
+  title?: string;
+  rows?: Array<{ name: string; text?: string; value: number | string }>;
+  said?: string;
+}
+
 export type AgentContentPart =
   | AgentSuggestedPromptsPart
   | AgentCallNotRunPart
   | AgentPicturePart
   | AgentReportPart
   | AgentNetworkCheckPart
+  | AgentPackageToolPart
   | AgentCandidatesElsewherePart
   | AgentCardPart
   | AgentProposalPart

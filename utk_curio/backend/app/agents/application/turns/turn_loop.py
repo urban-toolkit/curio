@@ -52,8 +52,10 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   builders' check's run of its node among them: the sandbox ends the steps
   that run and nothing they make is kept, and, for the builders' check, the
   delegate is not asked and the record says so (``stoppedNote``,
-  :meth:`AttachmentTurn._check_run`). Its record names who stopped it
-  (``stoppedBy``).
+  :meth:`AttachmentTurn._check_run`). A package's tool ends its work, and
+  settings, a selection or a map's edits that have not landed by then do not
+  land (``changes.as_it_is_now``), which the chat says of the call. Its
+  record names who stopped it (``stoppedBy``).
 - The clock (``policy.TURN_DEADLINE_S``, 15 minutes from the turn's start,
   its delegates' runs counted): the turn ends as at Stop, at its next step
   or within seconds of a call it waits for, with ``turn.ended-at-deadline``.
@@ -140,6 +142,7 @@ from utk_curio.backend.app.agents.application import dataflow_block as agents_da
 from utk_curio.backend.app.agents.application import dataset_resolution as agents_dataset_resolution
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import reports as agents_reports
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools as agents_tools
@@ -633,7 +636,9 @@ class AttachmentTurn:
         holds (``tool-round.checked-again``), a call not run
         (``tool_rounds.NotRun``), a round that changed nothing.
         Once another change landed, the same request is made again, as it
-        may change the dataflow back. A delegation that failed is asked again."""
+        may change the dataflow back, and a package's tool goes on from its
+        own edits and settings (:meth:`_note_made`). A delegation that failed
+        is asked again."""
         return self.made.get(agents_tool_rounds._request_key(req)) == len(self.landed)
 
     def _note_made(self, req: dict, key: str, landed: int, minted: int) -> None:
@@ -642,9 +647,13 @@ class AttachmentTurn:
         succeeded: a mutate tool's call that succeeded, or a delegation that
         ended ``ok`` (:attr:`delegated`) or did work (:meth:`_did_work`). One
         that succeeded and did none is a check, whose result is its text
-        alone (:attr:`checks`). *key* is its key, taken before the round ran
-        (``tool_rounds._request_key``); *landed* and *minted* are the counts
-        of the turn's changes and of its parts before the round."""
+        alone (:attr:`checks`). A call of a package's tool that landed edits
+        or settings is not kept: what its function works on is other now, so
+        the same call may go on, as one that changes so many lines a call. A
+        selection changes nothing a tool reads. *key* is its key, taken
+        before the round ran (``tool_rounds._request_key``); *landed* and
+        *minted* are the counts of the turn's changes and of its parts before
+        the round."""
         if req.get("type") == "delegateRequest":
             work = self._did_work(landed, minted)
             made = self.delegated == "ok" or work
@@ -653,7 +662,9 @@ class AttachmentTurn:
             elif made:
                 self.checks.discard(key)
         else:
-            made = (req.get("tool") in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS and bool(self.tool_calls)
+            goes_on = tool_names.of_package(str(req.get("tool"))) is not None and any(
+                part.get("type") == "change" and part["kind"] != agents_changes.SELECTION for part in self.minted[minted:])
+            made = (not goes_on and req.get("tool") in agents_run_tools.mutating(self.loop_ctx) and bool(self.tool_calls)
                     and self.tool_calls[-1].get("status") in agents_tool_rounds._NATIVE_OK_STATUSES)
         if made:
             self.made[key] = len(self.landed)
@@ -672,10 +683,12 @@ class AttachmentTurn:
         that nothing changed after it (``delegate.in-words-alone``). An agent
         whose own chat keeps the work (*home*, which for work on a node may be
         the chat of the node's own agent), with a tool there that changes the
-        dataflow, is one the user can ask for the change it writes of."""
-        there, held = "", agents_tools.resolve_grants(getattr(resolution.manifest, "tools", None) or ())
+        dataflow or proposes an install, Curio's or a package's its manifest
+        names, is one the user can ask for the change it writes of."""
+        there, held = "", agents_run_tools.held_by_agent(resolution.manifest)
+        its = agents_tools.resolve_grants(getattr(resolution.manifest, "tools", None) or (), held)
         if (home not in (None, self.loop_ctx.get("attachment_id"))
-                and not agents_tool_rounds.MUTATE_PROPOSAL_TOOLS.isdisjoint(held)
+                and any(held[tool_id].effect == "mutate" for tool_id in its)
                 and agents_spec_reads.attachment_agent_id(
                     self.user_key, self.project_id, home) == resolution.coord.split("@", 1)[0]):
             there = " " + agent_text.message("delegate.ask-there", agent=resolution.manifest.name)
@@ -748,7 +761,7 @@ class AttachmentTurn:
         asks for it again (a correction round); or BREAK when the turn ends
         on rounds that changed nothing: the text stays, and a change or a
         plan that could not be made gets its card."""
-        req, call_errors = agents_tool_rounds._native_request(native_calls[0])
+        req, call_errors = agents_tool_rounds._native_request(native_calls[0], agents_run_tools.of_run(self.loop_ctx))
         if req is not None:
             return req
         # A plan's call is corrected as a broken plan block is (dev/54).
@@ -763,7 +776,7 @@ class AttachmentTurn:
             return CONTINUE
         if result["visible"]:
             self.folded.append(result["visible"])
-        if not plan and agents_tool_rounds._is_mutate_call(native_calls[0]):
+        if not plan and agents_tool_rounds._is_mutate_call(native_calls[0], self.loop_ctx):
             self.final_parts = [agents_tool_rounds._tool_cap_card(call_errors)]
         self._end_unchanged()
         return BREAK
@@ -831,7 +844,7 @@ class AttachmentTurn:
                 ]
                 called = _called_tool(result["callMarkup"])
                 extra = (agents_tool_rounds._tool_cap_card([f"{called}: {payload[0]}"])
-                         if called in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS
+                         if called in agents_run_tools.mutating(self.loop_ctx)
                          else None)
             if kind == "correct":
                 self.corrections += 1
@@ -1074,7 +1087,8 @@ class AttachmentTurn:
         marker = content.TAIL_FENCE
         granted = self.loop_ctx.get("granted", [])
         hold_plan_tail = "dataflow.plan.write" in granted
-        hold_request_tail = bool(set(granted or []) & agents_tool_rounds.MUTATE_PROPOSAL_TOOLS)
+        mutating = agents_run_tools.mutating(self.loop_ctx)
+        hold_request_tail = bool(set(granted or []) & mutating)
         chunks: list[str] = []
         shown: list[str] = []  # what the round's deltas showed
         calls: list = []
@@ -1153,7 +1167,7 @@ class AttachmentTurn:
                 # round instead of leaking raw JSON into the chat.
                 result["heldPlanTail"] = withheld
             elif hold_request_tail and '"toolRequest"' in withheld and any(
-                f'"{tool}"' in withheld for tool in agents_tool_rounds.MUTATE_PROPOSAL_TOOLS
+                f'"{tool}"' in withheld for tool in mutating
             ):
                 # #245: a failed mutate request. The old code fell to the
                 # fail-open branch below and streamed the whole node source
@@ -1437,9 +1451,10 @@ class AttachmentTurn:
         finally:
             seen = agents_view_pictures.seen(self.loop_ctx)
         # The event carries what the call's record holds for the chat: why it
-        # failed, and whether the egress policy refused it (#447).
+        # failed, whether the egress policy refused it (#447), and what a
+        # package's tool is called.
         record = self.tool_calls[-1]
-        extra = {key: record[key] for key in ("reason", "egress") if key in record}
+        extra = {key: record[key] for key in ("reason", "egress", "label") if key in record}
         yield from self._emit("tool_result", {"tool": req["tool"], "status": status, **extra})
         # A plan refused is a correction, as an invalid plan block is (dev/54):
         # its result asks for the plan again, and the next call may make it. A

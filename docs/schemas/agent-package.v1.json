@@ -115,12 +115,8 @@
     "skills": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "maxLength": 64,
-        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-      },
-      "description": "The skills the agent's runs may hold, by name: a skill Curio ships (a folder of its skills/) or one the account holds of its own. Its chat lists them, beyond those its preamble holds, and loads one with skill.read when a task needs it; a run with no tools is handed the ones its task needs. Without this field, every skill Curio ships; an empty list, none."
+      "items": { "$ref": "#/$defs/skillName" },
+      "description": "The skills the agent's runs may hold, by name: a skill Curio ships (a folder of its skills/), one the account holds of its own, or one of a package that ships with Curio ('<packageId>/<name>'). Its chat lists them, beyond those its preamble holds, and loads one with skill.read when a task needs it; a run with no tools is handed the ones its task needs. Without this field, every skill Curio ships; an empty list, none."
     },
     "roles": {
       "type": "array",
@@ -182,11 +178,7 @@
           "skills": {
             "type": "array",
             "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "maxLength": 64,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            },
+            "items": { "$ref": "#/$defs/skillName" },
             "description": "The skills every run of this capability is handed, by name: its own procedures, whatever the agent's skills are."
           }
         }
@@ -260,11 +252,7 @@
           "skills": {
             "type": "array",
             "uniqueItems": true,
-            "items": {
-              "type": "string",
-              "maxLength": 64,
-              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            },
+            "items": { "$ref": "#/$defs/skillName" },
             "description": "The skills every run of this prompt is handed, by name: the procedures it follows, whatever the agent's skills are. Only 'instruction' names them, and they reach its chat from its first message and each capability with no instruction of its own; a mode's own are its capability's skills."
           },
           "sha256": {
@@ -414,8 +402,8 @@
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)+$",
-            "description": "Tool id: two or more dot-separated lowercase segments, e.g. 'web.search', 'node.content.write'. Same grammar as a capability id, and enforced the same way at import: a bare name like 'web' is rejected."
+            "pattern": "^(?:[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)+|[a-z][a-z0-9-]{0,62}(?:\\.[a-z][a-z0-9-]{0,62}){1,5}/[a-z][a-z0-9-]{0,62})$",
+            "description": "Tool id. A tool of Curio's: two or more dot-separated lowercase segments, e.g. 'web.search', 'node.content.write'. Same grammar as a capability id, and enforced the same way at import: a bare name like 'web' is rejected. A tool a node package defines: '<packageId>/<toolId>', e.g. 'city.trees/count'. The agent holds it in every dataflow, from the package as it ships with Curio, when that package needs no other package and no library beyond those of Curio's built-in package. An agent whose tools change the dataflow, a package's 'change' tool among them, also holds the tools that change of each package its dataflow uses."
           },
           "required": {
             "type": "boolean",
@@ -468,6 +456,21 @@
         }
       },
       "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "skillName": {
+      "type": "string",
+      "description": "A skill by its name, or one of a package that ships with Curio by the package's id and its name, e.g. 'city.trees/pruning'.",
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        {
+          "pattern": "^[a-z][a-z0-9-]{0,62}(?:\\.[a-z][a-z0-9-]{0,62}){1,5}/(?=[a-z0-9-]{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+        }
+      ]
     }
   }
 }

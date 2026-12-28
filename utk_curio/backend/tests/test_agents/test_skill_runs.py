@@ -1222,9 +1222,17 @@ def test_the_schema_declares_skills_by_the_specifications_names():
     for field in (schema["properties"]["skills"], schema["properties"]["capabilities"]["items"]["properties"]["skills"],
                   prompt_entry["skills"]):
         assert field["type"] == "array" and field["uniqueItems"] is True
-        assert field["items"]["maxLength"] == skills.NAME_MAX
-        pattern = re.compile(field["items"]["pattern"])
-        for name in ("widgets", "vega-lite-maps", "a", "v2-maps", "a" * 64):
-            assert pattern.match(name) and skills.is_name(name), name
-        for name in ("Widgets", "-maps", "maps-", "vega--lite", "street_trees"):
-            assert not pattern.match(name) and not skills.is_name(name), name
+        assert field["items"] == {"$ref": "#/$defs/skillName"}
+    name_field = schema["$defs"]["skillName"]
+    assert name_field["type"] == "string"
+    own, packaged = name_field["anyOf"]
+    assert own["maxLength"] == skills.NAME_MAX
+    pattern, of_a_package = re.compile(own["pattern"]), re.compile(packaged["pattern"])
+    for name in ("widgets", "vega-lite-maps", "a", "v2-maps", "a" * 64):
+        assert pattern.match(name) and skills.is_name(name), name
+        assert _parse(skills=[name]).skills == (name,)
+        assert of_a_package.match(f"city.trees/{name}") and not pattern.match(f"city.trees/{name}"), name
+        assert _parse(skills=[f"city.trees/{name}"]).skills == (f"city.trees/{name}",)
+    for name in ("Widgets", "-maps", "maps-", "vega--lite", "street_trees", "a" * 65):
+        assert not skills.is_name(name) and not (pattern.match(name) and len(name) <= own["maxLength"]), name
+        assert not of_a_package.match(f"city.trees/{name}"), name

@@ -14,7 +14,9 @@ import {
   turnStatusDisplay,
   type AgentAttachment,
   type AgentChangePart,
+  type AgentContentPart,
   type AgentDelegationPart,
+  type AgentPackageToolPart,
   type AgentSessionTurn,
   type AgentToolCall,
   type AgentSuggestedPromptsPart,
@@ -203,6 +205,12 @@ export function candidatesShownFor(
   );
 }
 
+/** Whether *part* is the card of a call of a package's tool. The part of a call
+ * that left no card holds only what the turns after it read. */
+export function isPackageToolCard(part: AgentContentPart): part is AgentPackageToolPart {
+  return part.type === "packageTool" && Boolean((part as AgentPackageToolPart).title);
+}
+
 /** Whether an agent turn draws nothing in the chat: its words were only
  * what the chat leaves out of them (`shownReplyText`), it carries no part
  * the chat draws (a card of its run's trace is drawn only with
@@ -216,7 +224,11 @@ export function drawsNothing(
 ): boolean {
   if (turn.error || !turn.text.trim() || shownText) return false;
   if (under.failedCalls > 0 || under.meta || under.canvasUnchanged || runDetails) return false;
-  return (turn.content ?? []).every((part) => part.type === "card" && (part as { runDetails?: boolean }).runDetails === true);
+  return (turn.content ?? []).every(
+    (part) =>
+      (part.type === "card" && (part as { runDetails?: boolean }).runDetails === true) ||
+      (part.type === "packageTool" && !isPackageToolCard(part)),
+  );
 }
 
 /** The one quiet line a task another agent asked of this one reads as:
@@ -230,9 +242,10 @@ export function askedLine(turn: AgentSessionTurn): string | null {
 }
 
 /** How a failed tool call reads under its reply, without its tool's id, which
- * Show run details adds: what the call did, in plain words, then its reason. */
+ * Show run details adds: what the call did, in plain words, or a package's
+ * tool's own name, then its reason. */
 export function failedCallWords(call: AgentToolCall): string {
-  const what = CALL_WORDS[call.tool] ?? "A step";
+  const what = CALL_WORDS[call.tool] ?? call.label ?? "A step";
   const reason = (call.reason ?? "").trim();
   return /^refused\b/i.test(reason) ? `${what} was ${reason}` : `${what} failed: ${reason}`;
 }

@@ -1,20 +1,18 @@
 /**
- * The agent tools whose work lands at once as the agent's change, with its
- * Undo (`proposals/changes.py` on the server): those of
- * `contracts/agentChanges.json`, which the server reads too. A review of one,
- * saved before agents changed the dataflow directly, can no longer be
- * applied: its card says so and offers Dismiss alone, and the server refuses
- * its Apply.
+ * What the cards of an agent's work ask of it: whether it lands at once as the
+ * agent's change, with its Undo (`proposals/changes.py` on the server), and the
+ * id a fix of a change goes by.
  */
-import agentChanges from "../../contracts/agentChanges.json";
+import { installsIntoAccount } from "./agentEditors";
 
-/** The agent tools whose work lands as the agent's change. */
-export const AGENT_CHANGE_TOOLS: ReadonlySet<string> = new Set(agentChanges.tools);
-
-/** Whether the work of *tool* lands as the agent's change, so that a review
- * of it is one saved before agents changed the dataflow directly. */
+/** Whether the work of *tool* lands as the agent's change: that of any tool but
+ * the installs a person reviews, into the owner's account
+ * (`contracts/agentInstalls.json`) or, `project.install`, into the dataflow. A
+ * review of one was saved before agents changed the dataflow directly and can
+ * no longer be applied: its card says so and offers Dismiss alone, and the
+ * server refuses its Apply. */
 export function landsAsAChange(tool: string | null | undefined): boolean {
-  return typeof tool === "string" && AGENT_CHANGE_TOOLS.has(tool);
+  return typeof tool === "string" && !installsIntoAccount(tool) && tool !== "project.install";
 }
 
 /** The id the fix *n* of the change *changeId* goes by where a chat keeps

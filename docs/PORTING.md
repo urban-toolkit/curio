@@ -210,6 +210,8 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 
+Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an agent has to ask your method something, or change something, that [Curio's own tools](AGENT-TOOLS.md) cannot. The manifest names it, a function of your package answers it, and Curio makes the change it gives back.
+
 *Tile2Net:* Sidewalk Stewards had five screens. In Curio a plot linked to the map finds the suspect tiles, and one Map Editor holds each judgment and mends the lines. So a judgment is saved and shared with the dataflow, has an Undo, and can be read by an agent. The skill has the reviewer's job: put the flagged tiles in at most three groups, and give each a title.
 
 ## 7. What Curio lacks comes first
@@ -314,8 +316,9 @@ CI does not run the test suites on a pull request from a fork. Run the ones you 
 - [ ] The package imports nothing from Curio (`test_node_code_imports_no_curio.py`), and Curio's code does not name it (`test_no_artifact_ids_in_core.py`).
 - [ ] Each output can be picked, edited, mapped and joined: ids that never repeat and shapes that a map draws.
 - [ ] A test compares the port with the original's recorded output, with no download.
-- [ ] A skill says how agents wire the package's nodes and read what they return.
+- [ ] A skill says how agents wire the package's nodes and read what they return. What agents have to ask the method, or to change with it, is a tool of the package.
 - [ ] The package's `integrity.json` is made again with `scripts/regen_integrity.py`.
+- [ ] `packages/SHIPPED.md` lists the package: `scripts/shipped_packages.py` writes it, once the package is added to git.
 - [ ] Each node's run stays under three quarters of a hosted Curio's time limit.
 - [ ] The dataflow opens with its data in place.
 - [ ] The walkthrough says what the method gets wrong. It and the package's README cite the paper.

@@ -1,4 +1,4 @@
-"""The ``.curio.zip`` archive format: member-name safety, the allowed layout, size caps, extraction, integrity hashing, the staging-dir validation of the manifest and the skills, and the deterministic re-zip.
+"""The ``.curio.zip`` archive format: member-name safety, the allowed layout, size caps, extraction, integrity hashing, the staging-dir validation of the manifest, the skills and the tools, and the deterministic re-zip.
 
 Repositories layer of the packages package (memo dev/143, B2): cut from ``installer.py``
 by responsibility; every function keeps its name and body.
@@ -30,6 +30,7 @@ from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.publisher_record import RECORD_FILENAME
 from utk_curio.backend.app.packages.repositories.skills import SKILLS_DIR
+from utk_curio.backend.app.packages.repositories.tools import TOOLS_FILE, refusal as tools_refusal
 
 
 # A package archive may ship these top-level files and these top-level dirs.
@@ -37,7 +38,9 @@ from utk_curio.backend.app.packages.repositories.skills import SKILLS_DIR
 # front so a malicious zip cannot smuggle code outside the four asset
 # kinds the manifest understands.
 _ALLOWED_TOP_FILES: frozenset[str] = frozenset({
-    "manifest.json", "README.md", "LICENSE", "LICENSE.md", "LICENSE.txt",
+    # "tools.md": what the package tells Curio's agents of the tools it
+    # defines (repositories/tools.py); text an agent reads.
+    "manifest.json", "README.md", "LICENSE", "LICENSE.md", "LICENSE.txt", TOOLS_FILE,
 })
 
 
@@ -413,7 +416,8 @@ def _extract_into(zf: zipfile.ZipFile, target: Path) -> int:
 
 def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
     """Load + validate a manifest from a staging dir, then the package's
-    skills (:func:`refuse_unreadable_skills`).
+    skills (:func:`refuse_unreadable_skills`) and the files of its tools
+    (:func:`refuse_unusable_tools`).
 
     The on-disk validator in :func:`load_package_manifest` cross-checks the
     dir name against the manifest's ``<packageId>@<major>``. The installer
@@ -468,7 +472,18 @@ def load_package_manifest_from_dir(package_root: Path) -> PackageManifest:
     finally:
         shutil.rmtree(side_parent, ignore_errors=True)
     refuse_unreadable_skills(package_root)
+    refuse_unusable_tools(package_root, manifest)
     return manifest
+
+
+def refuse_unusable_tools(package_root: Path, manifest: PackageManifest) -> None:
+    """Refuse a package whose files do not hold the tools its *manifest*
+    defines: what its ``tools.md`` tells an agent of each, and the function of
+    its modules each names (``tools.refusal``). Raises :class:`InstallerError`
+    naming every problem."""
+    reason = tools_refusal(package_root, manifest)
+    if reason is not None:
+        raise InstallerError(reason)
 
 
 def refuse_unreadable_skills(package_root: Path) -> None:
