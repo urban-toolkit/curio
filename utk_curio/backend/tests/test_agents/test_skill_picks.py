@@ -234,11 +234,30 @@ def test_a_turn_holds_four_picked_skills_at_most_the_first_the_answer_names(chat
     ("widget", None),
     ("The message needs the widgets skill.", None),
     ("None of them but widgets, scenarios too", None),
+    # With why, in the tags of the list, or as a JSON list.
+    ("widgets: it asks for a slider, not a map\nscenarios: it compares two", ["widgets", "scenarios"]),
+    ("- **widgets:** it asks for a slider\n2. `scenarios`: two weeks", ["widgets", "scenarios"]),
+    ("none: it is a thank-you", []),
+    ("<name>widgets</name>\n<name>scenarios</name>", ["widgets", "scenarios"]),
+    ('["widgets", "scenarios"]', ["widgets", "scenarios"]),
+    ('```json\n[\n  "widgets",\n  "scenarios"\n]\n```', ["widgets", "scenarios"]),
+    ("[]", []),
+    ("The message needs this one: widgets", None),
+    ("Skills: widgets, scenarios", None),
+    # What a model thought in its text is no answer, finished or not.
+    ("<think>\nWhich?\n- autark\n- scenarios\nOnly a slider.\n</think>\nwidgets", ["widgets"]),
+    ("- autark\n- scenarios\n</think>\n\nnone", []),
+    ("<think>\nautark\n</think>\n<think>\nscenarios\n</think>widgets", ["widgets"]),
+    ("<think>\nWhich?\n- autark\n- scenarios", None),
+    # A skill the chat holds is an answer, and no pick.
+    ("nodes", []),
+    ("nodes\nwidgets", ["widgets"]),
 ])
 def test_an_answer_picks_the_names_it_was_offered_and_nothing_else(answer, picked):
-    """Each name alone, exactly, in the answer's order and once; a name in a
-    sentence, or no name of the list, picks nothing."""
-    assert skills.picked_in(answer, ["autark", "scenarios", "widgets"]) == picked
+    """Each name alone or with why after a colon, exactly, in the answer's
+    order and once; a name in a sentence or in the model's thinking, or no
+    name of the list, picks nothing."""
+    assert skills.picked_in(answer, ["autark", "scenarios", "widgets"], ["nodes"]) == picked
 
 
 # --- What stays as it was --------------------------------------------------------------------
