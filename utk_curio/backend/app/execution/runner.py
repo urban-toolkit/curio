@@ -787,10 +787,10 @@ def run_through_node(
             from utk_curio.backend.app.execution import named_paths
 
             with _downloads_told(downloads, node.id):
-                seen = named_paths.look(named_paths.in_code(payload["code"]))
-            download_problem = "\n\n".join(named_paths.problems(seen)) or None
-            if seen:
-                payload["dataset_paths"] = {**(dataset_paths or {}), **{path: path for path in seen}}
+                there = named_paths.look(named_paths.in_code(payload["code"]))
+            download_problem = "\n\n".join(named_paths.problems(there)) or None
+            if there:
+                payload["dataset_paths"] = {**(dataset_paths or {}), **{path: path for path in there}}
         started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         t0 = time.monotonic()
         sent_keys = keys_now()

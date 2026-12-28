@@ -638,7 +638,7 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
     from utk_curio.backend.app.runs.models import naive_utc_now
     from utk_curio.common.kept_sessions import new_session_id
 
-    readable =kept.readable_by(user.id, sign_in, [ref.filename for ref in tab.values()])
+    readable = kept.readable_by(user.id, sign_in, [ref.filename for ref in tab.values()])
     going = {
         new_session_id(account): ref for node_id, ref in tab.items()
         if ref.filename in readable and (node_id in copy.sent or node_id in copy.picked)
