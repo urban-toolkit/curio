@@ -146,8 +146,9 @@ def _nearest(run, many=3, **how) -> list[str]:
 def _significant(run, city, name, **how) -> list[str]:
     """The hours at which the pulse of that name is significant."""
     found = run.of(f"{city}-names", **how)
-    (pulse,) = found["pulses"].loc[found["pulses"]["name"] == name, "pulse_id"]
-    return found["beats"].query("pulse_id == @pulse and resolution == 'hour' and significant")["label"].tolist()
+    pulses, beats = found["pulses"], found["beats"]
+    (pulse,) = pulses.loc[pulses["name"] == name, "pulse_id"]
+    return beats.loc[(beats["pulse_id"] == pulse) & (beats["resolution"] == "hour") & beats["significant"], "label"].tolist()
 
 
 def test_the_answer_is_the_short_list_the_walkthrough_gives(run, walkthrough):
