@@ -1266,10 +1266,10 @@ interface NodeAdapter {
 Every template in a manifest references a **behavior key** (the `behavior` field, holding values such as `"code"`, `"vega"`, `"data-pool"`, or a package's own `"my-node"`). A behavior is a React custom hook that runs inside `UniversalNode` and controls the node's behaviour:
 
 ```typescript
-type NodeBehaviorHook = (
-  data: NodeBehaviorData,
-  nodeState: UseNodeStateReturn,
-) => NodeBehaviorResult;
+type NodeBehaviorHook = {
+  (data: NodeBehaviorData, nodeState: UseNodeStateReturn): NodeBehaviorResult;
+  byTabs?: boolean; // the node goes by the tables, layers or tabs its input holds, not by the input's value
+};
 ```
 
 The hook can return:
