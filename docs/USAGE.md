@@ -1669,7 +1669,7 @@ To share one selection among three or more views, draw an interaction edge betwe
 
 Link the views through a Data Pool to combine their selections with Merge (AND) or Merge (OR). Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows, one with no interaction edge too.
 
-A chart that filters its rows by `interacted` shows the selected rows alone. Linked to another view, it shows the rows selected there; behind a Data Pool, those of its own brush too, once you release it. Double-click the brush to clear it.
+A chart that filters its rows by `interacted` shows the selected rows alone. Linked to another view, it shows the rows selected there; behind a Data Pool, those of its own brush too, once you release it. Double-click the brush to clear it. A chart as tall as its rows, such as one with a facet for each, grows and shrinks with them, and its node scrolls.
 
 A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border, the card you click among them. It hands on the rows it received, whatever is selected.
 

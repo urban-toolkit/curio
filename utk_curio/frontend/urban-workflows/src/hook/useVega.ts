@@ -37,6 +37,7 @@ import {
   pointStoreTuples,
   pointValues,
   selectsForOthers,
+  showsSelectedRows,
   startingSelects,
   viewSelects,
   withMovedIds,
@@ -186,6 +187,9 @@ export const useVega = ({
   // The same spec after container sizing, which says whether the view's width
   // and height follow its mount (#496).
   const sizedSpecRef = React.useRef<Record<string, unknown> | null>(null);
+  // Whether a selection changes the size of the chart: one with a size of its
+  // own, a view of which shows only selected rows.
+  const growsWithSelectionRef = React.useRef(false);
 
   /** Fits *view* again until its plot holds still, when *spec* fits it to its
    * mount (utils/vegaSpecSizing's settleFit): Vega's one pass can leave the
@@ -236,7 +240,10 @@ export const useVega = ({
    * *dataset*. The rows keep their `_vgsid_`, so a selection made in this
    * chart still finds its marks afterwards. vega-lite builds only the datasets
    * a spec reads, so a view drawing `inputs` alone holds no `input_0`: a
-   * dataset the view lacks is skipped, where vega would throw.
+   * dataset the view lacks is skipped, where vega would throw. A chart whose
+   * size the selection changes is laid out again: vega keeps one of several
+   * views at the size of its first draw, and cuts off what lies past it. Any
+   * other keeps its layout, or it would move under a hover (#1097).
    */
   const setInteracted = (view: any, flagOf: (t: any) => string, dataset: string = DEFAULT_INPUT_DATASET) => {
     try {
@@ -245,6 +252,7 @@ export const useVega = ({
       if (String(error?.message ?? "").startsWith(UNRECOGNIZED_DATASET)) return Promise.resolve(view);
       throw error;
     }
+    if (growsWithSelectionRef.current) view.resize();
     return view.runAsync();
   };
 
@@ -465,8 +473,12 @@ export const useVega = ({
 
     if (prevView) {
       // Settled before it says what it drew, as a compile is (below): new rows
-      // can bring axis labels of another width.
+      // can bring axis labels of another width. A chart with a size of its own
+      // is laid out for them in the run that draws them: vega keeps one of
+      // several views, such as facets, at the size of its first draw, and cuts
+      // off what lies past it.
       const sizedSpec = sizedSpecRef.current;
+      if (!fitsItsContainer(sizedSpec)) prevView.resize();
       prevView.change(DEFAULT_INPUT_DATASET, changeset).runAsync().then(() => settleView(prevView, sizedSpec)).then(() => {
         const map = buildVgsidMap(prevView);
         if (map.size > 0) vgsidToIndexRef.current = map;
@@ -970,6 +982,7 @@ export const useVega = ({
     // and layer specs fill the node, unless the author sized them (#202).
     applyContainerSizing(specObj);
     sizedSpecRef.current = specObj;
+    growsWithSelectionRef.current = !fitsItsContainer(specObj) && showsSelectedRows(specObj);
 
     let vegaspec = lite.compile(specObj).spec;
     vegaSpecRef.current = vegaspec;

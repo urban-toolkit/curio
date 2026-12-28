@@ -12,8 +12,9 @@ what its walkthrough says:
 - points at a row of Beats: the map lights that pulse, and Beats keeps its rows;
 - clicks Alcatraz in Similarity: its map lights it, and Beats shows it;
 - draws a region on San Francisco's map and commits it: the pulses inside are
-  references too, and share one row of Similarity; undone and committed, the
-  views are as they were;
+  references too, and share one row of Similarity, and Beats grows by a row for
+  each and for those nearest to it; undone and committed, the views are as they
+  were;
 - opens the dashboard as a visitor, with no sign-in, and asks about another place
   there, and another time, and keeps the places that stand out at an hour;
 - runs it as a hosted guest, in a copy of their own.
@@ -83,6 +84,8 @@ _PULSES_JS = """(id) => {
     for (const row of view.data("input_0")) pulses.set(row.pulse_id, {id: row.pulse_id, name: row.name, area: row.area, picked: row.interacted === "1"});
     return [...pulses.values()];
 }"""
+#: Where a chart's picture ends on the page. Nobody can scroll to what the chart draws past it.
+_END_JS = "(id) => document.querySelector(`#vega${id} canvas`)?.getBoundingClientRect().bottom ?? 0"
 
 
 def _until(page, read, expected, what: str) -> None:
@@ -100,10 +103,11 @@ def _picked(page, chart: str) -> list[str]:
 
 
 def _rows(page) -> list[str]:
-    """The names of the pulses that Beats draws, from the top: each has a circle for each step."""
+    """The names of the pulses that Beats shows within its picture, from the top: each has a circle for each step."""
     tops: dict = {}
+    end = page.evaluate(_END_JS, BEATS)
     for mark in _marks(page, BEATS):
-        if "pulse_id" in mark["datum"]:
+        if "pulse_id" in mark["datum"] and mark["y"] < end:
             tops[mark["datum"]["pulse_id"]] = min(mark["y"], tops.get(mark["datum"]["pulse_id"], (float("inf"), ""))[0]), mark["datum"]["name"]
     return [name for _, name in sorted(tops.values())]
 
@@ -222,6 +226,10 @@ class TestUrbanPulse:
         points = [mark for mark in _marks(page, SIMILARITY) if "pulse_id" in mark["datum"]]
         asked = [mark for mark in points if mark["datum"]["is_reference"]]
         assert len(points) == 190 and len(asked) > 4 and len({round(mark["y"]) for mark in points}) == 1, f"{len(asked)} references do not share one row"
+        # Far more rows than Beats opened with, and it has grown with them.
+        shown = [mark for mark in points if mark["datum"]["is_reference"] or (mark["datum"]["nearness"] or 190) <= 5]
+        assert len(shown) > 3 * len(OPENS_ON), f"Beats would show {len(shown)} pulses alone"
+        _until(page, lambda: len(_rows(page)), len(shown), "Beats shows every reference and the five nearest to each")
 
         # Taken back, the views are as they were, and with no edit left there is nothing to commit.
         frame_nodes(page, [editor])
