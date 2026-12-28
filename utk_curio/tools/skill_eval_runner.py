@@ -27,7 +27,8 @@ on a command line. The workers inherit this process's environment but
 Curio started with ``--agent-search-url`` does, and ``run.json`` names that
 search (``search``, :func:`_search`) and the test cases it does not reach,
 whose web.search answers from recorded results (``recordedSearches``, by
-skill). Nothing written holds the key, the base
+skill). The test cases whose agent asks that search run before every other
+run (``skill_evals.searching_first``). Nothing written holds the key, the base
 URL or its host: the workers scrub every file and log line, and the runner
 reads every file again at the end and fails if one does. A failed model
 call's words and a worker's log name no other host either
@@ -496,6 +497,7 @@ def run(args) -> int:
         planned = skill_evals.plan_measured(chosen, measured, answers)
     else:
         planned = skill_evals.plan(chosen, runs=max(1, args.runs), kinds=kinds, answers=answers)
+    planned = skill_evals.searching_first(planned)
     if args.resume:
         folder = args.resume.resolve()
         if not (folder / RECORD).is_file():

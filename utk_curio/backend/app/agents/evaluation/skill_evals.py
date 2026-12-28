@@ -754,6 +754,18 @@ def recorded_cases(tasks: Iterable[Task]) -> dict[str, list[int]]:
     return {name: sorted(cases) for name, cases in sorted(found.items())}
 
 
+def searching_first(tasks: Iterable[Task]) -> list[Task]:
+    """*tasks*, the test cases whose agent searches the live web before every
+    other run, each part in its order: search engines stop answering a
+    machine some way into a run."""
+    tasks = list(tasks)
+    agents = {agent: builtin.get_builtin_manifest(agent) for agent in {task.context.agent for task in tasks}}
+    searching = {agent for agent, manifest in agents.items()
+                 if manifest and any(tool.id == "web.search" for tool in manifest.tools)}
+    return sorted(tasks, key=lambda task: task.kind != TASK or bool(task.searches)
+                  or task.context.agent not in searching)
+
+
 @dataclass(frozen=True)
 class Measure:
     """What one evaluation measures of one skill: which kinds of run, how

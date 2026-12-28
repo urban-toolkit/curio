@@ -6,9 +6,10 @@ its runs came. A test case may name a file of recorded results
 (``search_results``): its runs' web.search then answers from it, whatever the
 words, in the form a provider's results take, those that hold the most of the
 query's words first, and asks no search. web.fetch stays live, and so does
-every other run's search. The records are part of the set's version, and a
-run's record names the test cases they answered. A test case's run keeps the
-results its searches gave, which later records can be made from.
+every other run's search: the test cases that ask it run before every other
+run. The records are part of the set's version, and a run's record names the
+test cases they answered. A test case's run keeps the results its searches
+gave, which later records can be made from.
 
 A worker's runs are its own (``Worker.run``, its seams installed as a
 worker's are), on the scripted provider, and nothing here opens a socket: the
@@ -17,6 +18,7 @@ suite's guard fails a test that would (``tests/netguard.py``).
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 
@@ -32,8 +34,10 @@ from utk_curio.backend.tests.test_agents.test_skill_eval_calls import scripted  
 from utk_curio.backend.tests.test_agents.test_skill_eval_search import (  # noqa: F401 - endpoint is a fixture
     SEARCH_KEY,
     SEARCH_URL,
+    _NoWorkers,
     _recorded,
     endpoint,
+    runner,
 )
 
 RESEARCHER = "agent.curio.researcher@1"
@@ -123,6 +127,31 @@ def test_the_rows_that_hold_the_most_of_the_querys_words_come_first_and_none_is_
 def test_the_shipped_test_cases_whose_searches_are_recorded_read():
     recorded = skill_evals.recorded_cases(skill_evals.plan(skill_evals.shipped_evals(), runs=1))
     assert recorded == {"fact-checking": [2], "research-notes": [2]}
+
+
+def test_the_test_cases_whose_agent_searches_the_live_web_run_before_every_other_run(
+        tmp_path, monkeypatch, endpoint):  # noqa: F811 - the fixture above
+    """The runner hands them to its workers first, in their order, and then
+    every other run in its own: a test case recorded results answer, one of
+    an agent that holds no web.search, and every trigger query."""
+    given: list = []
+
+    class Workers(_NoWorkers):
+        def run(self, tasks) -> None:
+            given.extend(tasks)
+
+    names = ["dashboards", "fact-checking", "research-notes"]
+    monkeypatch.setattr(runner, "_Workers", Workers)
+    runner.run(argparse.Namespace(skills=",".join(names), pilot=None, runs=1, jobs=1, only=None, out=tmp_path,
+                                  resume=None, full_trigger_runs=False, hand=False, scope=None))
+    first = [("dashboards", 2), ("fact-checking", 1), ("fact-checking", 3), ("research-notes", 1),
+             ("research-notes", 3)]
+    assert [(task.kind, task.skill, task.case, task.condition) for task in given[:10]] == [
+        (skill_evals.TASK, *case, condition) for case in first for condition in skill_evals.CONDITIONS]
+    evals = {skill.name: skill for skill in skill_evals.shipped_evals()}
+    planned = skill_evals.plan([evals[name] for name in names], runs=1)
+    assert given[10:] == [task for task in planned if (task.skill, task.case) not in first]
+    assert {task.kind for task in given[10:]} == {skill_evals.TRIGGER, skill_evals.TASK}
 
 
 # --- A worker's runs -----------------------------------------------------------------------
