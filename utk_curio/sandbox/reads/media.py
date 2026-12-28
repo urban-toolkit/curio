@@ -554,35 +554,70 @@ def write_thumbnail(kind: str, source, path) -> None:
         target.write(made.getbuffer())
 
 
-def drawn(kind: str, source, *, edge: int = THUMB_EDGE, at: float | None = None, max_pixels: int | None = None):
+def drawn(kind: str, source, *, edge: int = THUMB_EDGE, at: float | None = None, max_pixels: int | None = None,
+          area: tuple | None = None):
     """The picture of a *kind* file, *source* a path or a file open to read,
     for a picture at most *edge* pixels on a side: an image itself, a
     raster's bands (:func:`stretched`), a video's frame (:func:`_frame`), the
     one shown *at* seconds from its start or, with no *at*, its poster's, or
-    a recording's spectrogram. An image larger than
+    a recording's spectrogram. With *area*, the part of that picture it
+    bounds (:func:`_bounds`), cut from the file's own pixels before any is
+    scaled away. An image larger than
     :data:`MAX_THUMB_SOURCE_PIXELS` has none; with *max_pixels*, neither has
     a raster or a video whose header gives more pixels than that, and none
     of it is read. Raises :class:`Unavailable` for a file that has none."""
     if kind in ("image", "frame"):
-        return _image(source, kind, edge=edge)
+        return _image(source, kind, edge=edge, area=area)
     if kind == "raster":
         with open_raster(source) as src:
-            return stretched(src, edge=edge, max_pixels=max_pixels)
+            return stretched(src, edge=edge, max_pixels=max_pixels, area=area)
     if kind == "video":
-        return _frame(source, at=at, max_pixels=max_pixels)
+        return _cut(_frame(source, at=at, max_pixels=max_pixels), area)
     if kind == "audio":
-        return _spectrogram(source, edge=edge)
+        return _spectrogram(source, edge=edge, area=area)
     raise Unavailable(f"no preview for a {kind}")
 
 
-def _image(source, kind: str = "image", *, edge: int = THUMB_EDGE):
+def is_area(value) -> bool:
+    """Whether *value* bounds a part of a picture: a list of its left, top,
+    right and bottom sides, each a fraction from 0 to 1 of the picture's width
+    or height from its top left corner, the left before the right and the top
+    before the bottom."""
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return False
+    if any(isinstance(side, bool) or not isinstance(side, (int, float)) or not 0 <= side <= 1 for side in value):
+        return False
+    return value[0] < value[2] and value[1] < value[3]
+
+
+def _bounds(width: int, height: int, area: tuple) -> tuple[int, int, int, int]:
+    """The left, top, right and bottom pixel of the part of a picture of
+    *width* by *height* pixels that *area* bounds (:func:`is_area`): every
+    pixel it touches, at least one each way."""
+    left, top = min(int(area[0] * width), width - 1), min(int(area[1] * height), height - 1)
+    return left, top, max(left + 1, math.ceil(area[2] * width)), max(top + 1, math.ceil(area[3] * height))
+
+
+def _cut(picture, area: tuple | None):
+    """The part of *picture* that *area* bounds, or all of it with none."""
+    return picture if area is None else picture.crop(_bounds(*picture.size, area))
+
+
+def _image(source, kind: str = "image", *, edge: int = THUMB_EDGE, area: tuple | None = None):
     from PIL import ImageOps
 
     with open_image(source, kind) as image:
-        image.draft("RGB", (edge, edge))
+        if area is None:
+            image.draft("RGB", (edge, edge))
+        else:
+            # A part keeps the file's own pixels: a JPEG is decoded smaller
+            # only as far as one of more pixels than a picture is drawn from.
+            pixels = image.width * image.height
+            times = next((times for times in (1, 2, 4) if pixels <= MAX_THUMB_SOURCE_PIXELS * times ** 2), 8)
+            image.draft("RGB", (image.width // times, image.height // times))
         if image.width * image.height > MAX_THUMB_SOURCE_PIXELS:
             raise Unavailable("the image is too large to preview")
-        return ImageOps.exif_transpose(image).convert("RGB")
+        return _cut(ImageOps.exif_transpose(image).convert("RGB"), area)
 
 
 def _within(width: int, height: int, max_pixels: int | None, what: str) -> None:
@@ -592,28 +627,32 @@ def _within(width: int, height: int, max_pixels: int | None, what: str) -> None:
         raise Unavailable(f"{what} is too large to preview: {width} by {height} pixels")
 
 
-def stretched(src, *, edge: int = THUMB_EDGE, max_pixels: int | None = None):
-    """The picture of the open raster *src*: its first three bands, or its
-    one band in grey, read at most *edge* cells on a side with average
-    resampling, each band stretched from its 2nd to its 98th percentile,
-    its no-data cells black. With *max_pixels*, a raster whose header gives
-    more cells than that is refused (:class:`Unavailable`) before any of it
-    is read."""
+def stretched(src, *, edge: int = THUMB_EDGE, max_pixels: int | None = None, area: tuple | None = None):
+    """The picture of the open raster *src*, or of the part of it *area*
+    bounds (:func:`_bounds`), of which alone the cells are read: its first
+    three bands, or its one band in grey, read at most *edge* cells on a side
+    with average resampling, each band stretched from its 2nd to its 98th
+    percentile, its no-data cells black. With *max_pixels*, a raster whose
+    header gives more cells than that is refused (:class:`Unavailable`)
+    before any of it is read."""
     import numpy as np
     import rasterio
     from PIL import Image
     from rasterio.enums import Resampling
+    from rasterio.windows import Window
 
     _within(src.width, src.height, max_pixels, "the raster")
-    scale = max(src.width, src.height) / edge
-    width = max(1, int(src.width / max(scale, 1)))
-    height = max(1, int(src.height / max(scale, 1)))
+    left, top, right, bottom = _bounds(src.width, src.height, area or (0, 0, 1, 1))
+    scale = max(right - left, bottom - top) / edge
+    width = max(1, int((right - left) / max(scale, 1)))
+    height = max(1, int((bottom - top) / max(scale, 1)))
     bands = list(range(1, min(src.count, 3) + 1))
     # In this thread alone: GDAL decodes the tiles of a JPEG 2000 file in
     # threads of its own, where rasterio hears of no error, and the cells that
     # do not decode would be drawn black (test_a_jpeg_2000_cut_short_has_no_picture).
+    window = None if area is None else Window(left, top, right - left, bottom - top)
     with rasterio.Env(GDAL_NUM_THREADS="1"):
-        data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
+        data = src.read(bands, window=window, out_shape=(len(bands), height, width), resampling=Resampling.average)
     nodata = src.nodata
     data = data.astype("float64")
     if nodata is not None:
@@ -688,8 +727,9 @@ def _frame_at(container, stream, at: float, max_pixels: int | None):
     return shown
 
 
-def _spectrogram(source, *, seconds: float = 60.0, edge: int = THUMB_EDGE):
-    """A log-magnitude spectrogram of the first minute, drawn in viridis-like tones."""
+def _spectrogram(source, *, seconds: float = 60.0, edge: int = THUMB_EDGE, area: tuple | None = None):
+    """A log-magnitude spectrogram of the first minute, or the part of it
+    *area* bounds, drawn in viridis-like tones."""
     import av
     import numpy as np
     from PIL import Image
@@ -726,37 +766,48 @@ def _spectrogram(source, *, seconds: float = 60.0, edge: int = THUMB_EDGE):
     frac = (positions - low)[..., None]
     rgb = stops[low] * (1 - frac) + stops[low + 1] * frac
     image = Image.fromarray(rgb.astype("uint8"), mode="RGB")
-    return image.resize((edge, edge // 3))
+    return _cut(image, area).resize((edge, edge // 3))
 
 
 # -- the picture an agent sees (media.picture, artifact.raster_picture) -----
 
 
-def write_picture(kind: str, source, path, *, at: float | None = None) -> None:
+def write_picture(kind: str, source, path, *, at: float | None = None, area: tuple | None = None) -> None:
     """Write at *path* the picture an agent sees of the *kind* file
     *source*, a path or a file open to read: drawn as a thumbnail is
     (:func:`drawn`), but for a picture :data:`PICTURE_EDGE` pixels on a
     side, a video's frame the one shown *at* seconds from its start, or
     with no *at* its poster's, and a raster or a video whose header gives
     more pixels than :data:`MAX_THUMB_SOURCE_PIXELS` refused before any of
-    it is read, as an image larger than that is; then written as a JPEG
-    that fits :data:`PICTURE_BYTES` (:func:`fitted_jpeg`). A file the read
+    it is read, as an image larger than that is; with *area*, the part of it
+    that bounds, drawn as large; then written as a JPEG that fits
+    :data:`PICTURE_BYTES` (:func:`fitted_jpeg`). A file the read
     makes and cannot open or write is refused as a thumbnail's is
     (:func:`write_thumbnail`)."""
     from utk_curio.sandbox.reads import written_now
 
-    made = fitted_jpeg(drawn(kind, source, edge=PICTURE_EDGE, at=at, max_pixels=MAX_THUMB_SOURCE_PIXELS))
+    made = fitted_jpeg(
+        drawn(kind, source, edge=PICTURE_EDGE, at=at, max_pixels=MAX_THUMB_SOURCE_PIXELS, area=area),
+        closer=area is not None,
+    )
     with written_now("The picture this read drew"), open(path, "wb") as target:
         target.write(made)
 
 
-def fitted_jpeg(picture) -> bytes:
+def fitted_jpeg(picture, *, closer: bool = False) -> bytes:
     """*picture* as a JPEG at most :data:`PICTURE_EDGE` pixels on a side and
     :data:`PICTURE_BYTES` long: written at each quality of
     :data:`PICTURE_QUALITIES` in turn, then, when none fits, at half the
     size, again and again, down to :data:`SMALLEST_PICTURE_EDGE`. A picture
-    that fits at none of them is refused (:class:`Unavailable`)."""
+    that fits at none of them is refused (:class:`Unavailable`). One that is a
+    *closer* look at a part of a picture is first made as large as a whole one
+    may be, so what is small in the whole is larger in it."""
+    from PIL import Image
+
     whole = picture.convert("RGB")
+    larger = PICTURE_EDGE / max(whole.size)
+    if closer and larger > 1:
+        whole = whole.resize([max(1, round(side * larger)) for side in whole.size], Image.Resampling.LANCZOS)
     whole.thumbnail((PICTURE_EDGE, PICTURE_EDGE))
     edge = max(whole.size)
     while True:

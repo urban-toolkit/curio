@@ -35,6 +35,9 @@ A row's file is the one a collection's media link in its cells names: the file t
 - index: one item, from 0, of a cell that holds a list.
 - at: a video's time in seconds, from 0 to its duration, for the frame shown at that time. Without it, the picture is the frame the video's poster shows. To see several moments, call again with another at.
 - part: one of the inputs a node of several hands on, as a chart or a pool does, from 0, in their order. A list, a tuple or a dict a node returned is one output, and part reaches no item of it.
+- area: a part of the picture to look closer at: its left, top, right and bottom sides, each a fraction from 0 to 1 of the picture's width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half. That part is drawn from the file's own pixels as large as the whole picture, and both stay in the turn.
+
+See the whole picture first. Look closer, with area around the thing and a little more, before you read a sign or a banner, name a thing that is small or far away, or say that something cannot be told.
 
 A recording's picture is the spectrogram of its first minute: time runs left to right and pitch upward, and louder sound is brighter, from dark purple to yellow. Only a video takes at.
 
@@ -48,7 +51,7 @@ A recording's picture is the spectrogram of its first minute: time runs left to 
 
 ### Limits
 
-- A turn sees at most {{pictures.per_turn}} pictures, view.picture's, node.output.picture's and those of the skills together, and every draw counts, even one that brings no picture. Only the latest picture of each file stays in the turn, so pick the rows that answer the question before you look.
+- A turn sees at most {{pictures.per_turn}} pictures, view.picture's, node.output.picture's and those of the skills together, and every draw counts, even one that brings no picture. Only the latest picture of each file, and of each area of it, stays in the turn, so pick the rows that answer the question before you look.
 - A collection's file kept in a bucket or on Hugging Face is drawn only once it is on Curio's server: when the tool says so, tell the user that **Cache files** in the collection's details copies its files there.
 - A model that takes no pictures gets what the file says of itself instead (its size, its time, its place, a video's or a recording's duration), or a raster's size, bands and coordinate system, and is told that no picture was sent: answer from that, and say that you did not see the image.
 - When a result says no picture can be sent for the rest of the turn, answer from what you read, and say which images you could not see.

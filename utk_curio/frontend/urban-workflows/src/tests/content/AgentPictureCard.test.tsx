@@ -18,6 +18,7 @@ import {
   PICTURES_GO,
   askersCaption,
   othersCaption,
+  pictureAlt,
   pictureTitle,
 } from "../../components/agents/content/AgentPictureCard";
 import type { AgentPicturePart } from "../../services/agents";
@@ -128,6 +129,10 @@ describe("the picture's card", () => {
     expect(pictureTitle("Street photos", photo)).toBe("Looked at Street photos, row 3");
     expect(pictureTitle("Street photos", frame)).toBe("Looked at Street photos, row 3 at 12.5 s");
     expect(pictureTitle("Heat raster", part({ tool: "node.output.picture" }))).toBe("Looked at Heat raster");
+    // A closer look says it shows a part of the image.
+    const closer = { ...photo, area: [0, 0.25, 0.5, 0.75] };
+    expect(pictureTitle("Street photos", closer)).toBe("Looked at part of Street photos, row 3");
+    expect(pictureAlt("Street photos", closer)).toBe("Picture of part of Street photos, row 3 as the server drew it");
     expect(askersCaption(photo)).toBe("As the server drew it, 1600 × 1200. Only you see this picture.");
     expect(othersCaption("Ana", photo)).toBe(
       "The picture showed the node's output as Ana's canvas shows it, so only Ana sees it.",

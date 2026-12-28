@@ -27,8 +27,8 @@ from utk_curio.backend.app.agents.domain import reports
 MAX_NODES = 10
 MAX_TRIES = 20
 #: What a finding keeps of the picture that shows it: a picture's card's
-#: words, ``tool``, ``row`` and ``at`` for an image a node made.
-PICTURE_KEYS = ("pictureId", "nodeId", "view", "tool", "row", "at", "title", "width", "height")
+#: words, ``tool``, ``row``, ``at`` and ``area`` for an image a node made.
+PICTURE_KEYS = ("pictureId", "nodeId", "view", "tool", "row", "at", "area", "title", "width", "height")
 
 
 def _checks(kept: list) -> list:

@@ -114,6 +114,11 @@ def test_a_rasters_picture_is_asked_for_its_account_and_comes_with_what_the_sand
     assert (asked[0]["account"], tuple(asked[0]["owners"]), asked[0]["stream"]) == ("7", ("8",), True)
     assert answer.closed
 
+    # A closer look names the part of the raster to draw.
+    asked = _asked(monkeypatch, _Answer(parts=[jpeg]))
+    assert _drawn(area=(0.5, 0, 1, 0.25)) == (jpeg, None)
+    assert asked[0]["params"]["area"] == "0.5,0,1,0.25"
+
 
 def test_a_picture_longer_than_its_bound_by_its_answers_length_is_refused_before_any_of_it_is_read(monkeypatch):
     """A picture whose answer gives a length past the agent's bound is
