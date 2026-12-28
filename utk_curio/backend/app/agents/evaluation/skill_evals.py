@@ -426,7 +426,7 @@ def _selected(raw, nodes: Mapping, where: str, problems: list[str]) -> tuple:
             problems.append(f"{here}: field must be the column the selection goes by")
         if "inputs" in one and not (isinstance(one["inputs"], list) and one["inputs"] and all(map(_whole, one["inputs"]))):
             problems.append(f"{here}: inputs must list the node's inputs its rows are of, from 0")
-        counts =[one[key] for key in ("rows", "tiles") if key in one]
+        counts = [one[key] for key in ("rows", "tiles") if key in one]
         if len(counts) != 1 or not _whole(counts[0]):
             problems.append(f"{here} must say how many rows, or how many tiles, are selected")
         if not isinstance(one.get("keys"), list) or not all(map(is_value, one["keys"])):

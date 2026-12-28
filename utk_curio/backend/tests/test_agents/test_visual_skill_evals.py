@@ -173,7 +173,7 @@ def test_a_visual_file_holds_what_was_selected_the_network_to_check_again_and_it
 
     selected = [{"node": CHART, "field": "side", "inputs": [1], "rows": 1, "keys": ["North"]},
                 {"node": CHART, "view": "map", "field": "tile_id", "tiles": 2, "keys": []}]
-    network ={"node": "sides", "layer": "Sidewalks", "tolerance": 3}
+    network = {"node": "sides", "layer": "Sidewalks", "tolerance": 3}
     found = skill_evals.read(_skill(tmp_path, _visual(selected=selected, network=network, checks=[
         {"assertion": 1, "kind": "picture", "node": CHART}])), skill_evals.VISUAL)
     assert (found.which, found.file.name, found.queries) == ("visual", "visual.json", ())
