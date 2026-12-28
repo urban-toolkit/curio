@@ -1027,7 +1027,7 @@ The facts and the rows of one answer take at most 28,000 characters.
   {"title": f"Took out {line}", "label": "short", "edits": [{"op": "remove", "ids": [line]}]}
   ```
 
-  `title` is the row, and `label`, at most 60 characters, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and undoes the later one first.
+  `title` is the row, and `label`, at most 60 characters, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A shape is in the coordinate system of `lines.table`. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another names that other one in `on`, and one that redraws a line only to give it a corner names it in `cornered`: by them Curio knows which change builds on which, and asks a person to undo the later one first.
 - `settings`: settings of the node the call names, as `node.settings.write` takes them: `{"widgets": {"threshold": 4}}`.
 - `select`: rows of the table the function got, to select in the view the call names.
 
