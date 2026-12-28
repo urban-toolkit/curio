@@ -1688,7 +1688,7 @@ A `dataRef` that names an unavailable table, whether an empty layer, a layer tha
 
 `src/ConnectionValidator.ts` enforces rules when the user draws an edge:
 
-- Source port type must be compatible with target port type.
+- Source port type must be compatible with target port type (`checkBoxCompatibility`). Its twin, `plan_topology.data_edge_problems`, judges the connections of an agent's plan and the inputs of its new node; `ConnectionValidator.cases.json` beside it holds the cases both run.
 - Port cardinality is respected (e.g., a `'1'` input port rejects a second incoming edge).
 - A node whose one input port takes more than one edge (`"[1,n]"`) grows an input circle per edge, `in`, then `in_1`, `in_2`, up to the port's maximum. [`growingInputs.ts`](../utk_curio/frontend/urban-workflows/src/providers/flow/growingInputs.ts) reads that from the template, and `useConnect` puts each new edge on the next free circle (see [Several inputs](USAGE.md#several-inputs)).
 
