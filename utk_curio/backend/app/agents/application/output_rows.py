@@ -298,11 +298,12 @@ def _whose(entry: Optional[dict], mine: Optional[dict], match: dict, count: int,
         return agent_text.message("output-rows.agents-and-own", count=f"{mine['count']:,}") if mine is not None else None
     if known and count == mine["count"]:
         return agent_text.message("output-rows.own-selection")
-    told = {"rows": f"{mine['count']:,}", "values": f"{len(match['values']):,}", "field": match["field"],
-            "count": f"{count:,}"}
+    rows, values, found = f"{mine['count']:,}", f"{len(match['values']):,}", f"{count:,}"
     if known or part is None:
-        return agent_text.message("output-rows.own-selection-not-exact", **told)
-    return agent_text.message("output-rows.own-selection-in-a-part", part=part, **told)
+        return agent_text.message("output-rows.own-selection-not-exact", rows=rows, values=values, field=match["field"],
+                                  count=found)
+    return agent_text.message("output-rows.own-selection-in-a-part", rows=rows, values=values, field=match["field"],
+                              count=found, part=part)
 
 
 # ── the read ─────────────────────────────────────────────────────────────────
