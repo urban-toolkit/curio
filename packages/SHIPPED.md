@@ -7,6 +7,7 @@ An agent whose manifest names a tool or a skill of a package holds it from the p
 - curio.building-proposals@1
 - curio.builtin@1
 - curio.media@1
+- curio.parcel-history@1
 - curio.rasterization@1
 - curio.segmentation@1
 - curio.vega-lite@1
