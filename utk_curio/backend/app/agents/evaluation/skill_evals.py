@@ -123,7 +123,7 @@ _VISUAL_FIELDS = frozenset({"skill_name", "agent", "dataflow", "target", "models
 _VISUAL_CASE_FIELDS = frozenset({"id", "prompt", "expected_output", "assertions", "agent", "dataflow", "target",
                                  "models", "checks", "selected", "network"})
 #: What a selection a person made before asking holds.
-_SELECTION_FIELDS = frozenset({"node", "view", "field", "rows", "tiles", "keys"})
+_SELECTION_FIELDS = frozenset({"node", "view", "field", "inputs", "rows", "tiles", "keys"})
 #: How many times each query and each test case runs, in each condition.
 RUNS = 3
 #: The trigger rate a query that should trigger passes above, and one that
@@ -422,7 +422,9 @@ def _selected(raw, nodes: Mapping, where: str, problems: list[str]) -> tuple:
             problems.append(f"{here}: view must be the id of one of the node's views")
         if one.get("field") is not None and not _text(one["field"]):
             problems.append(f"{here}: field must be the column the selection goes by")
-        counts = [one[key] for key in ("rows", "tiles") if key in one]
+        if "inputs" in one and not (isinstance(one["inputs"], list) and one["inputs"] and all(map(_whole, one["inputs"]))):
+            problems.append(f"{here}: inputs must list the node's inputs its rows are of, from 0")
+        counts =[one[key] for key in ("rows", "tiles") if key in one]
         if len(counts) != 1 or not _whole(counts[0]):
             problems.append(f"{here} must say how many rows, or how many tiles, are selected")
         if not isinstance(one.get("keys"), list) or not all(map(is_value, one["keys"])):

@@ -3933,6 +3933,10 @@ The person you work for selected these.
 
 The person you work for selected {rows} rows here, and their message names them by {values} values of {field}, which {count} rows of this output hold: these are not exactly the rows they selected, so say so.
 
+## output-rows.own-selection-in-a-part
+
+The person you work for selected {rows} rows here, and their message names them by {values} values of {field}. These are the {count} rows of part {part} alone that hold one of those values. The node's other inputs may hold some too: read each with part. Never say that these are the rows they selected.
+
 ## output-rows.agents-and-own
 
 An agent selected these. The person you work for has another selection there, of {count}, which their message lists.

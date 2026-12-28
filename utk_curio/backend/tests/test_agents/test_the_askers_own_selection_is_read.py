@@ -10,6 +10,10 @@ rows can hold the same ones, so rows that are not as many as they selected are
 never told as their selection. An agent's selection is read as before, and
 the answer says when the asker has another there.
 
+Of a node of several inputs the line says which of them the rows are of, when
+the view can tell: the first it names is read. When it does not say, or names
+several, the answer is told as the rows of one part alone, and never as theirs.
+
 The dataflow, the sandbox and the scripted model are ``test_view_select.py``'s:
 alice's 30 buildings feed a chart that selects by ``building_id``.
 """
@@ -23,10 +27,15 @@ from utk_curio.backend.tests._support.agent_routes import _auth
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play
 from utk_curio.backend.tests.test_agents.test_node_output_rows import TOOL, _positions
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - fixtures
+    AUTARK,
+    CHART,
     CODE,
+    HEIGHTS,
     VA,
+    _a_map,
     _alices_result,
     _buildings,
+    _joins,
     _message,
     flow,
     sandbox,
@@ -73,13 +82,39 @@ def _rows(client, flow, script, params, *selected) -> dict:
     return json.loads(text)
 
 
+def _a_second_input(client, flow, *fed) -> str:
+    """A second table reaches the nodes *fed*, on their second input: buildings 8 to 13, none of them tall."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"].append({"id": "more", "type": CODE, "content": _content("more"), "title": "More"})
+    spec["dataflow"]["edges"] += [{"id": f"more-{to}", "source": "more", "target": to, "targetHandle": "in_1"}
+                                  for to in fed]
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    _alices_result(client, flow)
+    more = _play(client, flow.token, flow.pid, "more")
+    flow.sandbox["frames"][more] = _buildings(range(8, 14), ())
+    return more
+
+
+def _of_part(found) -> tuple:
+    """The part *found* read, its rows' positions, and what it says of them."""
+    return found["part"], _positions(found), found["selection"]
+
+
+def _alone(part, **told) -> str:
+    """What is said of the two rows of *part* that hold her two buildings, when nothing says they are hers."""
+    return _message("output-rows.own-selection-in-a-part", **{
+        "rows": "2", "values": "2", "field": "building_id", "count": "2", "part": part, **told})
+
+
 def test_with_no_agents_selection_there_the_askers_own_is_read_and_said_to_be_theirs(client, flow, script):
     _alices_result(client, flow)
     found = _rows(client, flow, script, {"nodeId": "chart", "selected": True}, HERS)
     assert (found["count"], _positions(found)) == (2, [9, 10])
     assert [row["cells"]["height_m"] for row in found["rows"]] == [250.0, 250.0]
     assert found["asked"] == {"selected": {"column": "building_id", "values": 2}}
-    assert found["selection"] == _message("output-rows.own-selection")
+    assert found["selection"] == _message("output-rows.own-selection") and "part" not in found
 
 
 def test_an_agents_selection_is_read_as_before_and_the_askers_other_one_is_named(client, flow, script):
@@ -161,28 +196,88 @@ def test_of_several_views_the_one_the_call_names_is_read(client, flow, script):
     assert _positions(_rows(client, flow, script, call, east)) == [0, 1]
 
 
-def test_of_several_inputs_the_one_her_view_reads_or_the_one_named_is_read(client, flow, script):
-    """Each view is fed two tables. The chart selects in its first, and its
-    rows are found there; the other names its rows by no column an agent could
-    select by, so the call names the input."""
+@pytest.mark.parametrize("first", [{"selectFields": ["building_id"]}, {}], ids=["keyed-first-layer", "no-selectFields"])
+def test_a_pick_in_a_maps_second_layer_is_read_in_the_input_that_brought_it(client, flow, script, first):
+    """Both inputs hold her two buildings. An agent's selection would go into
+    the first layer, the one that names its key column, or into none."""
+    _a_map(flow, {"map": {"layerRefs": [{"dataRef": "input_0", **first}, {"dataRef": "input_1", "isPick": True}]}})
+    _a_second_input(client, flow, "map")
+    call, hers = {"nodeId": "map", "selected": True}, {**HERS, "node": "map", "inputs": [1]}
+
+    found = _rows(client, flow, script, call, hers)
+    assert _of_part(found) == (1, [2, 3], _message("output-rows.own-selection"))
+    assert [row["cells"]["height_m"] for row in found["rows"]] == [150.0, 150.0]
+    assert _rows(client, flow, script, {**call, "part": 1}, hers) == found
+    # The other input's rows of the same ids are none she selected.
+    assert _of_part(_rows(client, flow, script, {**call, "part": 0}, hers)) == (0, [9, 10], _alone(0))
+
+    gone = _rows(client, flow, script, call, {**hers, "keys": [10, 99]})
+    assert _of_part(gone) == (1, [2], _message(
+        "output-rows.own-selection-not-exact", rows="2", values="2", field="building_id", count="1"))
+
+
+def test_a_click_in_a_chart_that_stacks_its_inputs_is_read_an_input_at_a_time(client, flow, script):
+    _joins(flow, "both", CHART, "Both", json.dumps({**HEIGHTS, "data": {"name": "inputs"}}), fed_by="heights")
+    _a_second_input(client, flow, "both")
+    call, hers = {"nodeId": "both", "selected": True}, {**HERS, "node": "both", "inputs": [0, 1], "rows": 4}
+    assert _of_part(_rows(client, flow, script, call, hers)) == (0, [9, 10], _alone(0, rows="4"))
+    assert _of_part(_rows(client, flow, script, {**call, "part": 1}, hers)) == (1, [2, 3], _alone(1, rows="4"))
+    # A bar of the second input alone.
+    one = {**hers, "inputs": [1], "rows": 1, "keys": [10]}
+    assert _of_part(_rows(client, flow, script, call, one)) == (1, [2], _message("output-rows.own-selection"))
+
+
+def test_a_message_that_does_not_say_which_input_is_answered_of_one_part_and_never_as_hers(client, flow, script):
+    """As from a tab that sends no input. The rows are found where an agent's
+    selection in the view would go; a view that takes none asks for the part."""
+    _a_second_input(client, flow, "chart", "position")
+    call = {"nodeId": "chart", "selected": True}
+    assert _of_part(_rows(client, flow, script, call, HERS)) == (0, [9, 10], _alone(0))
+    assert _of_part(_rows(client, flow, script, {**call, "part": 1}, HERS)) == (1, [2, 3], _alone(1))
+
+    call, hers = {"nodeId": "position", "selected": True}, {**HERS, "node": "position"}
+    assert _read(client, flow, script, call, hers) == (
+        "refused", _message("output-rows.which-part", node_id=repr("position"), count=2))
+    assert _of_part(_rows(client, flow, script, {**call, "part": 1}, hers)) == (1, [2, 3], _alone(1))
+
+
+def test_rows_of_an_input_the_node_has_no_more_are_not_told_as_hers(client, flow, script):
+    _alices_result(client, flow)
+    found = _rows(client, flow, script, {"nodeId": "chart", "selected": True}, {**HERS, "inputs": [1]})
+    assert _positions(found) == [9, 10] and found["selection"] == _message(
+        "output-rows.own-selection-not-exact", rows="2", values="2", field="building_id", count="2")
+
+
+def test_an_input_that_hands_on_several_tables_is_as_many_parts(client, flow, script):
+    """The map's first input is a Data Pool of two tables, which no one part
+    stands for, so the call names the part. Its second input is the third part."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
     spec = dataflow_docs.live(flow.key, flow.pid)
-    spec["dataflow"]["nodes"].append({"id": "more", "type": CODE, "content": _content("more"), "title": "More"})
-    spec["dataflow"]["edges"] += [{"id": f"more-{to}", "source": "more", "target": to, "targetHandle": "in_1"}
-                                  for to in ("chart", "position")]
+    spec["dataflow"]["nodes"].append({"id": "pool", "type": "curio.builtin/data-pool", "title": "Both"})
+    spec["dataflow"]["edges"].append(
+        {"id": "heights-pool", "source": "heights", "target": "pool", "targetHandle": "in"})
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
-    _alices_result(client, flow)
-    more = _play(client, flow.token, flow.pid, "more")
-    flow.sandbox["frames"][more] = _buildings(range(8, 14), ())
+    _a_map(flow, {"map": {"layerRefs": [{"dataRef": "input_1", "isPick": True}]}}, fed_by="pool")
+    more = _a_second_input(client, flow, "pool", "map")
+    call, hers = {"nodeId": "map", "selected": True}, {**HERS, "node": "map"}
 
-    assert _positions(_rows(client, flow, script, {"nodeId": "chart", "selected": True}, HERS)) == [9, 10]
-    call = {"nodeId": "position", "selected": True}
-    hers = {**HERS, "node": "position"}
-    assert _read(client, flow, script, call, hers) == (
-        "refused", _message("output-rows.which-part", node_id=repr("position"), count=2))
-    named = _rows(client, flow, script, {**call, "part": 1}, hers)
-    assert (named["part"], _positions(named)) == (1, [2, 3])
+    found = _rows(client, flow, script, call, {**hers, "inputs": [1]})
+    assert _of_part(found) == (2, [2, 3], _message("output-rows.own-selection"))
+    assert flow.sandbox["matches"][-1]["name"] == more
+    assert _read(client, flow, script, call, {**hers, "inputs": [0]}) == (
+        "refused", _message("output-rows.which-part", node_id=repr("map"), count=3))
+    assert _of_part(_rows(client, flow, script, {**call, "part": 0}, {**hers, "inputs": [0]})) == (0, [9, 10], _alone(0))
+
+
+def test_an_agents_selection_and_a_views_own_values_name_their_part_too(client, flow, script):
+    _a_map(flow, {"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_1", "selectFields": ["building_id"]}]}})
+    _a_second_input(client, flow, "map")
+    _select(client, flow, flow.token, script, {"nodeId": "map", "values": [10, 11]})
+    found = _rows(client, flow, script, {"nodeId": "map", "selected": True})
+    assert (found["part"], _positions(found)) == (1, [2, 3]) and "selection" not in found
+    named = _rows(client, flow, script, {"nodeId": "map", "values": [12]})
+    assert (named["part"], _positions(named)) == (1, [4])
 
 
 def test_an_agent_told_of_no_selection_is_told_how_to_read_the_askers(client, flow, script):
@@ -212,10 +307,14 @@ def test_the_line_is_the_one_a_tab_writes_and_what_is_no_selection_is_left_out()
     assert canvas_context.selections(None, _line(HERS)) is None
     assert canvas_context.selections(analyst, None) == canvas_context.selections(analyst, _line()) == []
     assert canvas_context.selections(analyst, _line(HERS)) == [
-        {"node": "chart", "view": None, "field": "building_id", "values": [10, 11], "count": 2, "tiles": False}]
+        {"node": "chart", "view": None, "field": "building_id", "values": [10, 11], "inputs": [], "count": 2, "tiles": False}]
     for broken in ("no list", [], {"node": "chart"}, {**HERS, "node": 3}, {**HERS, "rows": "two"}, {**HERS, "keys": None}):
         assert canvas_context.selections(analyst, _line(broken)) == [], broken
     assert canvas_context.selections(analyst, "Selections in the user's views: [{") == []
     # A value no selection holds is none of its keys, and the count stays.
     [odd] = canvas_context.selections(analyst, _line({**HERS, "keys": [10, None, {"a": 1}]}))
     assert (odd["values"], odd["count"]) == ([10], 2)
+    # Inputs that are no places say nothing of whose rows they are, and the selection stays.
+    for inputs, kept in (([1], [1]), ([0, 2], [0, 2]), ([], []), ("1", []), ([1, "2"], []), ([True], []), ([-1], [])):
+        [one] = canvas_context.selections(analyst, _line({**HERS, "inputs": inputs}))
+        assert (one["inputs"], one["values"]) == (kept, [10, 11]), inputs

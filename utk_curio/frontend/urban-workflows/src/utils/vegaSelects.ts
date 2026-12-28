@@ -10,6 +10,7 @@
  * inside a concatenation, a facet or a repeat keeps that one in its own view's
  * scope. So the selects are read from the spec.
  */
+import { inputTableName } from "../contracts/autkGrammar";
 import { namesDataset, viewPaths, viewsOf } from "./vegaDatasets";
 import type { PointValue } from "./selectionMatch";
 import type { HeldBrushes } from "./vegaBrushes";
@@ -78,31 +79,56 @@ function filtersBySelection(steps: any[]): boolean {
   });
 }
 
+/** A layer of a plot, or its one view: the views from the one whose `data` its rows are down to its own. */
+type PlotLayer = Record<string, any>[];
+
 /**
- * The selects of a chart made in a plot that shows only selected rows: one
- * whose every layer of the node's rows filters them by the selection. The
- * select's own selection, back on those rows, would take the others from under
- * the pointer. A select declared above several plots is made in all of them,
- * and a layer with rows of its own is no layer of the node's.
+ * The plots of a chart, each a unit view or the outermost view that layers
+ * some: the selects made in it, one declared above several plots in all of
+ * them, and its layers of the node's rows. A layer with rows of its own is
+ * none of those.
  */
-function madeInFilteredPlots(spec: unknown): any[] {
-  // A plot is a unit view, or the outermost view that layers some.
-  const plots = new Map<object, { selects: any[]; filtered: boolean[] }>();
+function plotsOf(spec: unknown): Array<{ selects: any[]; layers: PlotLayer[] }> {
+  const plots = new Map<object, { selects: any[]; layers: PlotLayer[] }>();
   for (const path of viewPaths(spec)) {
     const unit = path[path.length - 1];
     if (unit.mark === undefined) continue;
     const view = path.find(({ layer }) => Array.isArray(layer)) ?? unit;
-    const plot = plots.get(view) ?? { selects: [], filtered: [] };
+    const plot = plots.get(view) ?? { selects: [], layers: [] };
     plots.set(view, plot);
     plot.selects.push(...selectParams(path));
     // A view below the top with `data` starts from its rows as they are. The top's own is the node's input.
     const from = path.reduce((last, { data }, depth) => (depth > 0 && data !== undefined ? depth : last), 0);
-    if (from > 0 && !namesDataset(path[from].data)) continue;
-    plot.filtered.push(filtersBySelection(path.slice(from).flatMap(({ transform }) => (Array.isArray(transform) ? transform : []))));
+    if (from === 0 || namesDataset(path[from].data)) plot.layers.push(path.slice(from));
   }
-  const all = [...plots.values()];
+  return [...plots.values()];
+}
+
+/**
+ * The selects of a chart made in a plot that shows only selected rows: one
+ * whose every layer of the node's rows filters them by the selection. The
+ * select's own selection, back on those rows, would take the others from under
+ * the pointer.
+ */
+function madeInFilteredPlots(spec: unknown): any[] {
+  const all = plotsOf(spec).map(({ selects, layers }) => ({
+    selects,
+    filtered: layers.map((layer) => filtersBySelection(layer.flatMap(({ transform }) => (Array.isArray(transform) ? transform : [])))),
+  }));
   return all.flatMap(({ selects }) => selects).filter(({ name }) =>
     all.every(({ selects, filtered }) => !selects.some((made) => made.name === name) || (filtered.length > 0 && filtered.every(Boolean))));
+}
+
+/**
+ * The datasets of the node's inputs (`input_0`, `inputs`) that the select
+ * *name* of a chart picks rows of: those the plots it is made in draw, every
+ * layer's, since a click on a mark of any of them is the select's. A top
+ * level that names none draws the first input.
+ */
+export function datasetsOfSelect(spec: unknown, name: string): Set<string> {
+  return new Set(plotsOf(spec)
+    .filter(({ selects }) => selects.some((made) => made.name === name))
+    .flatMap(({ layers }) => layers.map(([{ data }]) => (namesDataset(data) ? data.name as string : inputTableName(0)))));
 }
 
 /** The brushes of a chart made in a plot that shows only selected rows (`madeInFilteredPlots`), by name. */

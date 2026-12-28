@@ -72,6 +72,7 @@ jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData:
 
 import { useVega } from "../../hook/useVega";
 import { fetchData } from "../../services/api";
+import { liveSelections, recordViewSelection, resetViewSelections } from "../../utils/references/viewSelections";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 import { objectRows, selectIndices } from "../../utils/selectionMatch";
 
@@ -305,6 +306,46 @@ test("a pick on a mark of the second input is not sent on as a row of the first"
   });
   const [after] = interactionsCallback.mock.calls[interactionsCallback.mock.calls.length - 1];
   expect(after.pick.data).toEqual([]);
+});
+
+describe("what a message to an agent says of a click in it (`liveSelections`)", () => {
+  /** What the chart of *spec*, fed *input*, reports of *value*, its select's, as the flow records it. */
+  async function said(input: any, spec: string, value: Record<string, unknown>) {
+    resetViewSelections();
+    const { view, interactionsCallback } = await drawn(input, spec);
+    await act(async () => { view.listeners.pick("pick", value); });
+    recordViewSelection("n1", lastReported(interactionsCallback));
+    return liveSelections();
+  }
+  const select = (fields?: string[]) => [{ name: "pick", select: { type: "point", ...(fields ? { fields } : {}) } }];
+  const stacked = (fields: string[]) => JSON.stringify({ ...JSON.parse(BARS), data: { name: "inputs" }, params: select(fields) });
+
+  test("in a chart that stacks two inputs, the inputs whose rows hold what was clicked, and all of those rows", async () => {
+    expect(await said(both(POP, INCOME), stacked(["label"]), { label: ["b"], vlPoint: { or: [{ label: "b" }] } })).toEqual([
+      { node: "n1", field: "label", inputs: [0, 1], rows: 2, keys: ["b"] },
+    ]);
+    // Told apart by the input's name, a bar is one input's row.
+    const bar = { scenario_name: "input_1", label: "b" };
+    expect(await said(both(POP, INCOME), stacked(["scenario_name", "label"]), { vlPoint: { or: [bar] } })).toEqual([
+      { node: "n1", field: "label", inputs: [1], rows: 1, keys: ["b"] },
+    ]);
+  });
+
+  test("a mark clicked by its place is the first input's row", async () => {
+    vegaMock().View.scene = { items: [{ datum: { __row_index__: 1, __input__: 0, _vgsid_: 11 } }] };
+    expect(await said(both(POP, INCOME), barsWith(select()), { _vgsid_: [11] })).toEqual([
+      { node: "n1", field: "label", inputs: [0], rows: 1, keys: ["b"] },
+    ]);
+  });
+
+  test("a chart fed by one output names no input", async () => {
+    const line = [{ node: "n1", field: "label", rows: 1, keys: ["b"] }];
+    const click = { vlPoint: { or: [{ label: "b" }] } };
+    expect(await said(POP, barsWith(select(["label"])), click)).toEqual(line);
+    // One output of two tables, as a tuple a node returned: the chart draws the first.
+    (fetchData as jest.Mock).mockResolvedValue(both(POP, INCOME));
+    expect(await said({ path: "pair", dataType: "outputs" }, barsWith(select(["label"])), click)).toEqual(line);
+  });
 });
 
 test("a select whose name holds an underscore is heard, and reported under its whole name (#846)", async () => {

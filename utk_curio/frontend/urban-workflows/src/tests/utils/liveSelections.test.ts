@@ -1,10 +1,11 @@
 /**
  * What the asker has selected reaches the agent: each chat message to an
  * agent that reads `externalSelection` carries, for each view on screen that
- * holds a selection, its node, its view, the field that names its rows, how
- * many rows and up to 200 of their keys (`viewSelections.liveSelections`),
- * from the latest selection each view made, read over the rows it holds. On a
- * map whose tiles people select, how many tiles, and up to 200 of their ids.
+ * holds a selection, its node, its view, the field that names its rows, which
+ * of the node's inputs the rows are of, when the view can tell, how many rows
+ * and up to 200 of their keys (`viewSelections.liveSelections`), from the
+ * latest selection each view made, read over the rows it holds. On a map whose
+ * tiles people select, how many tiles, and up to 200 of their ids.
  */
 jest.mock("../../registry/nodeRegistry", () => ({
   getPaletteNodeTypes: () => [],
@@ -73,6 +74,40 @@ describe("each view's live selection", () => {
       { node: "views", view: "city", field: "osm_id", rows: 1, keys: [103] },
       { node: "views", view: "greens", field: "osm_id", rows: 2, keys: [201, 202] },
     ]);
+  });
+
+  test("names the input its rows are of when the view can tell", async () => {
+    provideViewRows("views", (layer) => ({ ...rowsOf(TABLES[layer!]), ...(layer === "parks" ? { input: 1 } : {}) }));
+    recordViewSelection("views", {
+      "autk_selection@city": autarkPick("buildings", [2], 0),
+      "autk_selection@greens": autarkPick("parks", [0, 1], 1),
+    });
+    expect(await liveSelections()).toEqual([
+      { node: "views", view: "city", field: "osm_id", rows: 1, keys: [103] },
+      { node: "views", view: "greens", field: "osm_id", inputs: [1], rows: 2, keys: [201, 202] },
+    ]);
+  });
+
+  test("a chart's select names each input it picks rows of, and counts them all, by a field those rows hold", async () => {
+    // Its selects as the chart holds them: the newest, `pick`, stands for them.
+    const asked: unknown[] = [];
+    provideViewRows("chart", () => rowsOf(ZIPS), (name, select) => {
+      asked.push([name, select.data]);
+      return [{ ...rowsOf(ZIPS), input: 0, picked: [0, 1] }, { ...rowsOf([...ZIPS].reverse()), input: 2, picked: [2] }];
+    });
+    const data = [{ scenario_name: "Today", zip: "60601" }];
+    recordViewSelection("chart", {
+      zoom: { type: VisInteractionType.INTERVAL, data: { area: [0, 9] }, priority: 0 },
+      pick: { type: VisInteractionType.POINT, data, priority: 1 },
+    });
+    // `scenario_name` is a column the chart stacks its inputs under: no input's rows hold it.
+    expect(await liveSelections()).toEqual([{ node: "chart", field: "zip", inputs: [0, 2], rows: 3, keys: ["60601", "60602"] }]);
+    expect(asked).toEqual([["pick", data]]);
+
+    // A chart that cannot tell its inputs apart is read over the rows it hands over.
+    provideViewRows("chart", () => rowsOf(ZIPS), () => null);
+    recordViewSelection("chart", { pick: { type: VisInteractionType.POINT, data: [{ zip: "60601" }], priority: 1 } });
+    expect(await liveSelections()).toEqual([{ node: "chart", field: "zip", rows: 1, keys: ["60601"] }]);
   });
 
   test("names the first keys and counts every row", async () => {

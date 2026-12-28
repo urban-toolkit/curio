@@ -171,9 +171,9 @@ def _skill(tmp_path, visual: dict, flow: dict = FLOW) -> Path:
 def test_a_visual_file_holds_what_was_selected_the_network_to_check_again_and_its_checks(tmp_path):
     from utk_curio.backend.app.agents.evaluation import skill_evals
 
-    selected = [{"node": CHART, "field": "side", "rows": 1, "keys": ["North"]},
+    selected = [{"node": CHART, "field": "side", "inputs": [1], "rows": 1, "keys": ["North"]},
                 {"node": CHART, "view": "map", "field": "tile_id", "tiles": 2, "keys": []}]
-    network = {"node": "sides", "layer": "Sidewalks", "tolerance": 3}
+    network ={"node": "sides", "layer": "Sidewalks", "tolerance": 3}
     found = skill_evals.read(_skill(tmp_path, _visual(selected=selected, network=network, checks=[
         {"assertion": 1, "kind": "picture", "node": CHART}])), skill_evals.VISUAL)
     assert (found.which, found.file.name, found.queries) == ("visual", "visual.json", ())
@@ -208,6 +208,9 @@ REFUSED = {
         "how many rows, or how many tiles"),
     "a selection with no keys": (lambda file: file["evals"][0].update(selected=[{"node": CHART, "rows": 1}]),
                                  "keys must be a list"),
+    "a selection in an input that is no place": (
+        lambda file: file["evals"][0].update(selected=[{"node": CHART, "inputs": ["input_1"], "rows": 1, "keys": []}]),
+        "inputs must list the node's inputs"),
     "a network with no tolerance": (lambda file: file["evals"][0].update(network={"node": CHART}), "a tolerance"),
     "a network at a tolerance network.check refuses": (
         lambda file: file["evals"][0].update(network={"node": CHART, "tolerance": 12}), "from 0.5 to 10"),

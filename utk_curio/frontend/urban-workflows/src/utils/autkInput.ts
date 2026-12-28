@@ -550,6 +550,20 @@ export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], na
   return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
 }
 
+/**
+ * The input that brought the table a document reads by *key* (`autkTableKey`)
+ * among *frames*, by its place: a table's own name first, then the others it
+ * can be read by (`namesOf`), as `autkSourcesFrom` settles them. Undefined for
+ * a table none of them is, as one the document makes.
+ */
+export function circleOfTable(frames: readonly GrammarFrame[], key: string): number | undefined {
+  const tables = namedFrames(frames);
+  const isKeyOf = (frame: GrammarFrame) => (name: string) => autkTableKey(frame.workspace, name) === key;
+  const table = tables.find(({ frame, name, earlier }) => earlier === undefined && isKeyOf(frame)(name))
+    ?? tables.find(({ frame, name }) => namesOf(frame, frames, name).some(isKeyOf(frame)));
+  return table?.frame.circle;
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };

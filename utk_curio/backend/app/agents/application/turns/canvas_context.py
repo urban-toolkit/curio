@@ -69,17 +69,21 @@ def _selection(raw: object) -> dict | None:
     (``viewSelections.liveSelections``), or None for one that picks nothing:
     its ``node`` and ``view``, None for a node's one view; the ``field`` whose
     ``values`` name what it picks, the first of them when there are many,
-    None when none does; and its ``count`` of rows, or of a map's tiles
-    (``tiles``)."""
+    None when none does; the ``inputs`` of the node its rows are of, by their
+    places, none when the line does not say; and its ``count`` of rows, or of
+    a map's tiles (``tiles``)."""
     if not isinstance(raw, Mapping) or not isinstance(raw.get("node"), str):
         return None
     tiles = "tiles" in raw
     count, keys, view, field = raw.get("tiles" if tiles else "rows"), raw.get("keys"), raw.get("view"), raw.get("field")
     if not isinstance(count, int) or isinstance(count, bool) or count < 1 or not isinstance(keys, list):
         return None
+    inputs = raw.get("inputs") if isinstance(raw.get("inputs"), list) else []
     return {"node": raw["node"], "view": view if isinstance(view, str) and view else None,
             "field": field if isinstance(field, str) and field else None,
-            "values": [key for key in keys if shared_selections.is_value(key)], "count": count, "tiles": tiles}
+            "values": [key for key in keys if shared_selections.is_value(key)],
+            "inputs": inputs if all(type(each) is int and each >= 0 for each in inputs) else [],
+            "count": count, "tiles": tiles}
 
 
 def selections(manifest, run_context: str | None) -> list[dict] | None:

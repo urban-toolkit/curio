@@ -26,7 +26,7 @@ A chart's output is the data it was given: node.output.read reads it as the canv
 
 ### Its selections
 
-A person selects in the chart through the selections its spec declares in "params", or in a layer's "params": a click picks marks by a point selection, and a drag draws an interval selection, a brush. The message of a person who selected carries the chart, the field that identifies its rows, how many rows and their keys.
+A person selects in the chart through the selections its spec declares in "params", or in a layer's "params": a click picks marks by a point selection, and a drag draws an interval selection, a brush. The message of a person who selected carries the chart, the field that identifies its rows, the inputs they came on when the node has several, how many and their keys.
 
 view.select selects rows in the chart for everyone by its key field: the "fields" of its point selection, such as "select": {"type": "point", "fields": ["zip"]}, in the spec's "params" or a layer's. Whether you name key values, a condition or the top rows, the selection is the key values of the rows they pick, never a brush. A chart whose selections are all intervals, or whose point selection has no "fields" and so matches rows by their position, has no field to name its rows by: view.select refuses it, and the fix is a point selection with "fields", which the {{agent.name:agent.curio.node-builder}} writes. A chart with several inputs selects and lights rows of its first input only.
 

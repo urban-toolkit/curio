@@ -29,6 +29,9 @@ import { isTileSelect, TILE_ID, tileSelectState } from "./tileSelections";
 export interface ViewRows {
   rows: SelectionRows;
   columns: string[];
+  /** Which of the node's inputs they are, from 0 as `input_<n>` counts them:
+   * none for a node of one, and when the view cannot tell. */
+  input?: number;
 }
 
 /** What a view answers with: the rows of *layer* (an Autark layer, by its
@@ -36,16 +39,31 @@ export interface ViewRows {
  * while it holds none, before its first draw. */
 export type ViewRowsProvider = (layer?: string) => ViewRows | null | Promise<ViewRows | null>;
 
+/** Rows a selection picks: positions among a view's rows, in their order. */
+export interface PickedRows extends ViewRows {
+  picked: number[];
+}
+
+/** What the select *name* of a chart of several inputs picks, as *select*
+ * holds it: rows of each input it picks some of, in the inputs' order. Null
+ * for a chart of one input, and when the chart cannot tell. */
+export type SelectPicks = (name: string, select: SelectDetail) => PickedRows[] | null;
+
 export type ViewDetails = Record<string, SelectDetail>;
 
 const providers = new Map<string, ViewRowsProvider>();
+const picksOf = new Map<string, SelectPicks>();
 const latest = new Map<string, ViewDetails>();
 
-/** Hand over a view's rows. Returns what takes them back, for an unmount. */
-export function provideViewRows(nodeId: string, provider: ViewRowsProvider): () => void {
+/** Hand over a view's rows, and what a chart's selects pick of each of its
+ * inputs. Returns what takes them back, for an unmount. */
+export function provideViewRows(nodeId: string, provider: ViewRowsProvider, picks: SelectPicks = () => null): () => void {
   providers.set(nodeId, provider);
+  picksOf.set(nodeId, picks);
   return () => {
-    if (providers.get(nodeId) === provider) providers.delete(nodeId);
+    if (providers.get(nodeId) !== provider) return;
+    providers.delete(nodeId);
+    picksOf.delete(nodeId);
   };
 }
 
@@ -161,33 +179,43 @@ export const LIVE_SELECTION_KEYS = 200;
 /**
  * One view's live selection, as an agent reads it beside its asker's message:
  * the view's node, the view (of an Autark node of several views, the view's
- * `id`), the column whose values name its rows, how many rows it picks, and
- * the keys of the first of them. On a map whose tiles people select it says
- * how many `tiles` in place of rows, whose field is `tile_id`; one of more than
- * a tag takes names none of them.
+ * `id`), the column whose values name its rows, which of the node's `inputs`
+ * the rows are of, from 0, how many rows it picks, and the keys of the first
+ * of them. `inputs` is there for a node of several inputs whose view can tell:
+ * the one a map's or a plot's table came on, and each that a chart's select
+ * picks rows of. On a map whose tiles people select it says how many `tiles` in
+ * place of rows, whose field is `tile_id`; one of more than a tag takes names
+ * none of them.
  */
 export interface LiveSelection {
   node: string;
   view?: string;
   field: string | null;
+  inputs?: number[];
   rows?: number;
   tiles?: number;
   keys: SelectionId[];
 }
 
-/** The field a point selection over fields names its points by: its first point's first field. */
-function pointField(select: SelectDetail): string | null {
+/** The field a point selection over fields names its rows by: the first of
+ * its first point's fields that the rows *picks* hold. A chart that stacks its
+ * inputs can name columns of its own, such as a scenario's name, which none does. */
+function pointField(select: SelectDetail, picks: readonly PickedRows[]): string | null {
   if (select.type !== VisInteractionType.POINT || !Array.isArray(select.data)) return null;
   const point = select.data.find((entry: unknown) => !!entry && typeof entry === "object" && !Array.isArray(entry));
-  return point ? Object.keys(point)[0] ?? null : null;
+  return Object.keys(point ?? {}).find((field) =>
+    picks.some(({ rows, picked }) => picked.some((index) => rows.value(index, field) !== undefined))) ?? null;
 }
 
 /**
  * The selections of the details *details* that hold one, each with what it
  * reads: an Autark node's one per view, with the view's `id` and its table,
- * and a Vega-Lite chart's selects together, as a tag on it reads them.
+ * and a Vega-Lite chart's selects together, as a tag on it reads them, with
+ * the name of the newest, which stands for them.
  */
-function heldSelections(details: ViewDetails): Array<{ view?: string; layer?: string; details: ViewDetails; select: SelectDetail }> {
+function heldSelections(
+  details: ViewDetails,
+): Array<{ view?: string; layer?: string; name?: string; details: ViewDetails; select: SelectDetail }> {
   const autark = autkSelects(details);
   if (autark.length > 0) {
     return autark
@@ -199,22 +227,25 @@ function heldSelections(details: ViewDetails): Array<{ view?: string; layer?: st
         select,
       }));
   }
-  const active = Object.values(details).filter((select) => isActiveSelect(select));
+  const active = Object.entries(details).filter(([, select]) => isActiveSelect(select));
   if (active.length === 0) return [];
-  return [{ details, select: active.find((select) => select.priority === 1) ?? active[0] }];
+  const newest = active.find(([, select]) => select.priority === 1);
+  return [{ ...(newest ? { name: newest[0] } : {}), details, select: (newest ?? active[0])[1] }];
 }
 
-/** The values *rows* hold in *field* at the positions *picked*, each once, in row order: the first *limit*. */
-function keysAt(rows: SelectionRows, picked: number[], field: string, limit: number): SelectionId[] {
+/** The values the rows *picks* hold in *field*, each once, in their order: the first *limit*. */
+function keysAt(picks: readonly PickedRows[], field: string, limit: number): SelectionId[] {
   const keys: SelectionId[] = [];
   const seen = new Set<string>();
-  for (const index of picked) {
-    if (keys.length >= limit) break;
-    const value = rows.value(index, field);
-    const key = `${typeof value}:${value}`;
-    if (!isId(value) || seen.has(key)) continue;
-    seen.add(key);
-    keys.push(value);
+  for (const { rows, picked } of picks) {
+    for (const index of picked) {
+      if (keys.length >= limit) return keys;
+      const value = rows.value(index, field);
+      const key = `${typeof value}:${value}`;
+      if (!isId(value) || seen.has(key)) continue;
+      seen.add(key);
+      keys.push(value);
+    }
   }
   return keys;
 }
@@ -222,12 +253,13 @@ function keysAt(rows: SelectionRows, picked: number[], field: string, limit: num
 /**
  * The live selection of each view on screen that holds one, from the latest
  * selection each view made (`recordViewSelection`), read over the rows the
- * view holds: its key field is the field its points name, a point selection
- * over fields, else the column a new tag starts on (`idColumns`). A view that
- * holds no rows, such as one no longer on the canvas, has none. The tiles
- * selected on a map are rows of no table: the selection itself names them. An
- * agent's selection a view shows is no selection of the person's: it is left
- * out.
+ * view holds, or over those of each input a chart's select picks from
+ * (`SelectPicks`): its key field is the field its points name, a point
+ * selection over fields, else the column a new tag starts on (`idColumns`). A
+ * view that holds no rows, such as one no longer on the canvas, has none. The
+ * tiles selected on a map are rows of no table: the selection itself names
+ * them. An agent's selection a view shows is no selection of the person's: it
+ * is left out.
  */
 export async function liveSelections(limit = LIVE_SELECTION_KEYS): Promise<LiveSelection[]> {
   const found: LiveSelection[] = [];
@@ -246,22 +278,31 @@ export async function liveSelections(limit = LIVE_SELECTION_KEYS): Promise<LiveS
         });
         continue;
       }
-      const view = await viewRowsOf(node, held.layer);
-      if (!view) continue;
-      const picked = [...new Set(matchSelections([{ details: held.details, priority: 1 }], view.rows))]
-        .filter((index) => index >= 0 && index < view.rows.count)
-        .sort((a, b) => a - b);
-      const field = pointField(held.select) ?? idColumns(view.rows, view.columns)[0] ?? null;
+      const picks = (held.name === undefined ? null : picksOf.get(node)?.(held.name, held.select)) ?? await pickedIn(node, held);
+      if (!picks) continue;
+      const field = pointField(held.select, picks) ?? idColumns(picks[0].rows, picks[0].columns)[0] ?? null;
+      const inputs = picks.flatMap(({ input }) => (input === undefined ? [] : [input]));
       found.push({
         node,
         ...(held.view !== undefined ? { view: held.view } : {}),
         field,
-        rows: picked.length,
-        keys: field ? keysAt(view.rows, picked, field, limit) : [],
+        ...(inputs.length > 0 ? { inputs } : {}),
+        rows: picks.reduce((count, { picked }) => count + picked.length, 0),
+        keys: field ? keysAt(picks, field, limit) : [],
       });
     }
   }
   return found;
+}
+
+/** What the selection *held* picks of the rows its view hands over, as one part; null while the view holds none. */
+async function pickedIn(node: string, held: { layer?: string; details: ViewDetails }): Promise<PickedRows[] | null> {
+  const view = await viewRowsOf(node, held.layer);
+  if (!view) return null;
+  const picked = [...new Set(matchSelections([{ details: held.details, priority: 1 }], view.rows))]
+    .filter((index) => index >= 0 && index < view.rows.count)
+    .sort((a, b) => a - b);
+  return [{ ...view, picked }];
 }
 
 /** The columns of a view's rows that are its own: everything but what the
@@ -274,5 +315,6 @@ export function columnsOfRows(rows: readonly any[]): string[] {
 /** Forget every view, between tests. */
 export function resetViewSelections(): void {
   providers.clear();
+  picksOf.clear();
   latest.clear();
 }
