@@ -40,6 +40,8 @@ SHIPPED = {
     # Activity Pulses finds the peaks of its grids by their persistence, and
     # draws the places as points.
     ("curio.activity-pulses@1", None): {"tags": ["Topology"], "dataTypes": ["Rasters", "Geometries"]},
+    # Stack Blocks: its code is a call into its package's module, as Spatial Join's is.
+    ("curio.building-proposals@1", "stack-blocks"): {"dataTypes": ["Geometries"]},
     ("curio.builtin@1", "spatial-join"): {"dataTypes": ["Geometries"]},
     ("curio.media@1", "video-frames"): {
         "tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries", "Imagery", "Video"],
