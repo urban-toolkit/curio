@@ -1550,7 +1550,7 @@ jobs:
         # them, so main could sit broken for tsc while every build was green.
         # --pretty false pins the "file(line,col): error TSnnnn" lines the CI
         # report page reads. bash, for pipefail: tee must not hide the status.
-        if: ${{ !cancelled() && !inputs.tests }}
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -o pipefail
@@ -1758,7 +1758,7 @@ jobs:
   # the system account of the account its run is for.
   test-isolated:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-isolated'] }}
     timeout-minutes: ${{ inputs.repeat > 1 && 350 || 45 }}
     permissions:
@@ -1790,6 +1790,7 @@ jobs:
       # session's first check fails every test when the stack says otherwise
       # (utk_curio/backend/tests/test_frontend/stacks.py).
       CURIO_E2E_STACK: isolated
+      CURIO_E2E_TARGETS: tests/test_frontend/test_agent_package_tools_e2e.py
     steps:
       - *reclaim
 
@@ -1937,7 +1938,7 @@ jobs:
   # HTTP API instead, which touches none of the hardened paths from the host.
   test-exec-user:
     needs: [pick-runners, build-image]
-    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint && !inputs.tests }}
+    if: ${{ !cancelled() && needs.pick-runners.result == 'success' && needs.pick-runners.outputs.tested_by == '' && needs.build-image.result == 'success' && !inputs.remint }}
     runs-on: ${{ fromJSON(needs.build-image.outputs.runners)['test-exec-user'] }}
     timeout-minutes: 30
     permissions:
