@@ -1090,9 +1090,9 @@ def test_a_call_that_takes_out_the_most_says_there_are_more(app, client, changin
 
 def test_the_same_call_goes_on_until_it_takes_out_none(client, changing, script):  # noqa: F811
     """The agent does as it is told. Its second call takes out the ten the
-    first left, its third none, and a fourth is not run, since nothing changed
-    since the third."""
-    _played(client, changing, _walks([[(at * 10, 0), (at * 10, 3)] for at in range(260)]))
+    first left, its third none, since only a long line is there, and a fourth
+    is not run, since nothing changed since the third."""
+    _played(client, changing, _walks([*([(at * 10, 0), (at * 10, 3)] for at in range(260)), [(0, 50), (100, 50)]]))
 
     body = _turn(client, changing, script, changing.att, *[EDITS] * 4, "All 260 are out.")
 
