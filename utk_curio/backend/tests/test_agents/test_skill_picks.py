@@ -1,14 +1,16 @@
 """The skills a person's message needs, picked by the chat's own model before the turn's first round.
 
-One request reads the message, and the names and descriptions of the skills
-the chat lists and does not hold, in the words of ``frames.md``'s
-``skill-pick`` (``application/skill_picks.py``). The turn holds those the
-answer names whole from its first round, on either protocol, its list reads
-under ``skill-catalog-picked``, and the conversation keeps them. It is asked
-once the turn is admitted, for a message a person wrote alone, while the chat
-has a skill left to pick. One that fails, names nothing it was offered, waits
-too long, or ends at Stop or at the turn's clock leaves the turn as it was:
-the list under its own words, and nothing said in the chat.
+One request reads the message, what was said right before it, the names of
+the skills the chat holds, and the names and descriptions of those it lists
+and does not hold, in the words of ``frames.md``'s ``skill-pick``
+(``application/skill_picks.py``). The turn holds those the answer names whole
+from its first round, on either protocol, and its list reads under
+``skill-catalog-picked``. The next message is picked for anew: no later turn
+holds what this one's was given. It is asked once the turn is admitted, for a
+message a person wrote alone, while the chat has a skill left to pick. One
+that fails, names no skill it was given, waits too long, or ends at Stop or at
+the turn's clock leaves the turn as it was: the list under its own words, and
+nothing said in the chat.
 
 The model is Curio's scripted one (``testing_provider``), which answers a pick
 apart from its queues: ``none``, unless a test scripts its answer
@@ -31,7 +33,9 @@ from utk_curio.backend.app.agents.application.turns import turn_loop
 from utk_curio.backend.app.agents.domain import agent_text, builtin, skills
 from utk_curio.backend.app.agents.infrastructure import providers, testing_provider
 from utk_curio.backend.app.agents.repositories import ledger, sessions
+from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.projects.services import _user_dir_key
+from utk_curio.backend.tests._support import short_keys
 from utk_curio.backend.tests.test_agents.test_calls_end_at_stop_and_clock import (  # noqa: F401 - slow is a fixture
     ALICE,
     BOUND_S,
@@ -48,6 +52,7 @@ from utk_curio.backend.tests.test_agents.test_calls_end_at_stop_and_clock import
 from utk_curio.backend.tests.test_agents.test_delegation import _delegate_tail
 from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 - scripted is a fixture
     CA,
+    CORE,
     ENDPOINT,
     NB,
     NB_INSTRUCTION,
@@ -66,6 +71,7 @@ from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 
 )
 from utk_curio.backend.tests.test_agents.test_turn_jobs import flow  # noqa: F401 - a fixture, which slow takes
 from utk_curio.backend.tests.test_agents.test_turn_until_answer import TOO_LONG
+from utk_curio.common import redaction
 
 #: The pick as Curio asks it, read as this module is imported, before the
 #: suite's conftest puts its stand-in in its place for each test.
@@ -96,18 +102,32 @@ def _section(name: str) -> str:
     return agent_text.section(builtin.FRAMES_FILE, name)
 
 
-def _asked_of(request: list) -> tuple[list[str], str]:
-    """The skills and the message one pick asked about: its only message is
-    ``skill-pick`` with the two in their places, and nothing else."""
+def _read_by(request: list) -> dict:
+    """What one pick read: its only message is ``skill-pick`` with, in their
+    places, the ``skills`` to pick from, those the chat has ``held`` so far,
+    what was said ``before`` the message (None for nothing) and the
+    ``message``, and nothing else."""
     (only,) = request
     assert set(only) == {"role", "content"} and only["role"] == "user", only
-    before, between, after = (piece for part in _section("skill-pick").split("{skills}")
-                              for piece in part.split("{message}"))
+    opening, after = _section("skill-pick").split("{skills}{beside}")
+    between, ending = after.split("{message}")
     text = only["content"]
-    assert text.startswith(before) and text.endswith(after), text
-    listed, _, message = text[len(before):-len(after)].partition(between)
-    assert listed.startswith("<available_skills>\n") and listed.endswith("\n</available_skills>"), listed
-    return _listed(listed), message
+    assert text.startswith(opening + "<available_skills>\n") and text.endswith(ending), text
+    listed, _, rest = text[len(opening):-len(ending)].partition("\n</available_skills>")
+    beside, _, message = rest.partition(between)
+    holds, told, before = beside.partition("\n\n" + _section("skill-pick-before").removesuffix("{said}"))
+    named, end = _section("skill-pick-held").split("{names}")
+    if holds:
+        assert holds.startswith(f"\n\n{named}") and holds.endswith(end), holds
+        holds = holds.removeprefix(f"\n\n{named}").removesuffix(end)
+    return {"skills": _listed(listed), "held": holds.split(", ") if holds else [],
+            "before": before if told else None, "message": message}
+
+
+def _asked_of(request: list) -> tuple[list[str], str]:
+    """The skills one pick chose from, and the message (:func:`_read_by`)."""
+    read = _read_by(request)
+    return read["skills"], read["message"]
 
 
 def _picks_asked() -> list[tuple[list[str], str]]:
@@ -145,7 +165,8 @@ def test_the_model_is_asked_which_skills_a_message_needs_and_the_turn_holds_them
     testing_provider.push_picks("widgets\nselection-chips")
     testing_provider.push_reply("Done.")
     payload = _run(client, headers, pid, att, MESSAGE)
-    assert _picks_asked() == [(OFFERED, MESSAGE)]
+    assert [_read_by(request) for request in testing_provider.picks()] == [
+        {"skills": OFFERED, "held": [*CORE, *NB_INSTRUCTION], "before": None, "message": MESSAGE}]
     (call,) = _run_calls()
     assert bool(testing_provider.offered()[0]["tools"]) is native
     assert _held_by(call) == [*NB_INSTRUCTION, "widgets", "selection-chips"]
@@ -189,11 +210,13 @@ def test_the_turn_asked_again_on_the_fenced_protocol_holds_the_picked_skills_too
     assert payload["reply"] == "Done." and len(testing_provider.picks()) == 1
 
 
-def test_a_message_that_needs_no_skill_is_handed_none_and_opens_none_for_nothing(chat, picking):
-    """The answer is ``none``, which is an answer: the turn holds what it
-    held, under the list's words that follow a pick."""
+@pytest.mark.parametrize("answer", ["none", "reuse-first", "nodes\ndata-sources"])
+def test_a_message_that_needs_no_skill_is_handed_none_and_opens_none_for_nothing(chat, picking, answer):
+    """The answer is ``none``, or names only skills the chat holds, which is
+    an answer: the turn holds what it held, under the list's words that
+    follow a pick."""
     client, headers, pid, att = chat
-    testing_provider.push_picks("none")
+    testing_provider.push_picks(answer)
     testing_provider.push_reply("You are welcome.")
     payload = _run(client, headers, pid, att, "Thanks!")
     (call,) = _run_calls()
@@ -276,10 +299,8 @@ def test_the_skills_a_message_names_or_asks_for_stay_as_they_are_and_out_of_the_
         "handed": NB_INSTRUCTION, "named": ["provenance"], "asked": ["scenarios"], "picked": ["map-edits"]}
 
 
-def test_a_picked_skill_is_kept_for_the_conversation_and_never_offered_or_sent_again(chat, picking):
-    """The turn that picked ``widgets`` holds it: loading it answers that the
-    conversation has it. The next message's pick is not offered it, and every
-    later turn is handed it as one the chat kept."""
+def test_the_turn_that_picked_a_skill_is_not_sent_it_again(chat, picking):
+    """Loading it answers that the conversation has it, and loads nothing."""
     client, headers, pid, att = chat
     testing_provider.push_picks("widgets")
     testing_provider.push_replies(_read("widgets"), "Done.")
@@ -288,19 +309,125 @@ def test_a_picked_skill_is_kept_for_the_conversation_and_never_offered_or_sent_a
     assert agent_text.message("skills.already-loaded", name="widgets") in again and not _wrapped(again)
     assert "skillsLoaded" not in first
 
-    testing_provider.reset()
-    testing_provider.push_picks("dashboards")
-    testing_provider.push_reply("Done again.")
-    second = _run(client, headers, pid, att, "And put it on a page to share")
-    assert _picks_asked() == [([name for name in OFFERED if name != "widgets"], "And put it on a page to share")]
-    assert _held_by(_run_calls()[0]) == [*NB_INSTRUCTION, "widgets", "dashboards"]
-    assert second["skills"] == {"handed": NB_INSTRUCTION, "kept": ["widgets"], "picked": ["dashboards"]}
 
+# --- One message at a time ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["fenced", "native"])
+def test_each_message_of_a_chat_is_picked_for_anew_and_its_turn_holds_no_pick_but_its_own(chat, picking, native):
+    """Five messages of one chat. Each pick is offered every skill the chat
+    does not hold, what an earlier message was given among them, and each
+    turn's system turn holds what was picked for its own message alone. What
+    the model loads by itself, what a message names and what it asks for stay
+    for the rest of the chat. Each reply's line and its record name what was
+    picked for its message."""
+    client, headers, pid, att = chat
+    # The message, its pick, what the turn's model loads, and what the message itself hands the chat.
+    said = [
+        (MESSAGE, ["widgets", "dashboards", "autark"], ["provenance"], {}),
+        ("/map-edits lower the towers", ["selection-chips", "autark"], [], {"named": ["map-edits"]}),
+        ("Compare the two scenarios", [], [], {"asked": ["scenarios"]}),
+        ("Now the month too", ["widgets"], [], {}),
+        ("Thanks!", [], [], {}),
+    ]
+    kept: list[str] = []
+    for message, picked, loads, itself in said:
+        testing_provider.reset()
+        testing_provider.script_chat_capabilities(tools=native)
+        testing_provider.push_picks("\n".join(picked) or "none")
+        testing_provider.push_replies(*[_read(name) for name in loads], "Done.")
+        payload = _run(client, headers, pid, att, message)
+        own = [name for names in itself.values() for name in names]
+        ((offered, _),) = _picks_asked()
+        assert offered == [name for name in OFFERED if name not in (*kept, *own)], message
+        for call in _run_calls()[:len(loads) + 1]:
+            assert _held_by(call) == [*NB_INSTRUCTION, *kept, *own, *picked], message
+        held = {"handed": NB_INSTRUCTION, **({"kept": list(kept)} if kept else {}), **itself,
+                **({"picked": picked} if picked else {})}
+        assert payload["skills"] == held and payload.get("skillsLoaded", []) == loads, message
+        assert _pins(client, headers, pid, att) == {"catalog": NB_SKILLS, **held}
+        kept += [*own, *loads]
+
+
+#: A message, and an answer to it that the next message can take up in a few words.
+FIRST = "What could I improve here?"
+OFFER = "One of two things:\n1. a slider for the year;\n\n2. a page to share.\nWhich one?"
+
+
+def test_a_pick_reads_what_was_said_right_before_its_message(chat, picking):
+    """The last message a person wrote and the agent's answer to it, which
+    tell what "the second one" is; of an answer that failed, the message
+    alone. Neither a first message nor the turn's own requests change."""
+    client, headers, pid, att = chat
+    testing_provider.push_replies(OFFER, "A title")
+    _run(client, headers, pid, att, FIRST)
+    testing_provider.push_reply({"error": "the model is away", "status": 500})
+    url = f"/api/agents/projects/{pid}/attachments/{att}/run"
+    assert client.post(url, json={"message": "Yes, do the second one"}, headers=headers).status_code == 502
+    testing_provider.push_reply("Done.")
+    _run(client, headers, pid, att, "Try again")
+    assert [(read["before"], read["message"]) for read in map(_read_by, testing_provider.picks())] == [
+        (None, FIRST),
+        (f"<person>\n{FIRST}\n</person>\n<agent>\n{OFFER}\n</agent>", "Yes, do the second one"),
+        ("<person>\nYes, do the second one\n</person>", "Try again"),
+    ]
+    assert _run_calls()[-1][-1]["content"] == "Try again"
+
+
+@pytest.mark.parametrize("turns, exchange", [
+    ([], None),
+    ([("agent", "Asked for a source.")], None),
+    ([("user", "[Delegated by Dataflow Builder] Solve it"), ("agent", "Solved.")], None),
+    ([("user", "One"), ("agent", "Done one."), ("user", "Two"), ("agent", "Done two.")], ("Two", "Done two.")),
+    ([("user", "One"), ("agent", "Done."), ("agent", "Its source landed.")], ("One", "Done.")),
+    ([("user", "One"), ("agent", "Done."), ("user", "[Delegated by Researcher] Two"), ("agent", "Three.")],
+     ("One", "Done.")),
+    ([("user", "One"), ("error", "(error) the model is away")], ("One", "")),
+    ([("user", "One")], ("One", "")),
+])
+def test_an_exchange_is_a_persons_last_message_and_the_answer_to_it(turns, exchange):
+    kept = [sessions.make_turn("agent" if role == "error" else role, text, error=role == "error")
+            for role, text in turns]
+    assert sessions.last_exchange(kept) == exchange
+
+
+def _one_pick(message: str, before=None) -> dict:
+    """What a pick for *message*, right after *before*, read (:func:`_read_by`)."""
+    run = skill_runs.RunSkills(catalog=(skills.parse(skills.skills_dir() / "widgets"),))
+    assert REAL_PICK(ENDPOINT, message, run, before=before) == []
+    return _read_by(testing_provider.picks()[-1])
+
+
+def test_a_long_message_and_what_came_before_it_are_read_from_their_starts_and_ends(tmp_curio):
+    """A pasted table of 300,000 characters reaches the pick as at most 4,000
+    of it, and each text said before as at most 600, a word never cut in two."""
     testing_provider.reset()
-    testing_provider.push_reply("Yes.")
-    third = _run(client, headers, pid, att, "Is that all?")
-    assert _held_by(_run_calls()[0]) == [*NB_INSTRUCTION, "widgets", "dashboards"]
-    assert third["skills"] == {"handed": NB_INSTRUCTION, "kept": ["widgets", "dashboards"]}
+    rows = "\n".join(f"row{n} park{n % 5} trips{n * 7}" for n in range(12_000))
+    asks, ends = "Which of these rows is wrong?", "And let people set the year"
+    read = _one_pick(f"{asks}\n{rows}\n{ends}", (f"{asks} {rows}", f"{rows} {ends}"))
+    message, (person, agent) = read["message"], re.fullmatch(
+        r"<person>\n(.*)\n</person>\n<agent>\n(.*)\n</agent>", read["before"], re.DOTALL).groups()
+    words = {*rows.split(), *asks.split(), *ends.split(), "…"}
+    for text, limit in ((message, 4000), (person, 600), (agent, 600)):
+        assert limit * 0.9 < len(text) <= limit + len(" … ") and text.count(" … ") == 1, (limit, len(text))
+        assert set(text.split()) <= words, "a word of it was cut in two"
+    assert message.startswith(f"{asks}\nrow0 ") and message.endswith(f" trips{11_999 * 7}\n{ends}")
+    assert person.startswith(asks) and agent.endswith(ends)
+    # A message that is short enough goes in whole, line breaks and all.
+    assert _one_pick(f"{asks}\n\n{ends}") == {
+        "skills": ["widgets"], "held": [], "before": None, "message": f"{asks}\n\n{ends}"}
+
+
+@pytest.mark.parametrize("form", short_keys.CUT_FORMS)
+@pytest.mark.parametrize("end", [False, True], ids=["its start", "its end"])
+def test_no_cut_of_what_a_pick_reads_leaves_a_part_of_a_key(tmp_curio, form, end):
+    testing_provider.reset()
+    long = {limit: short_keys.at_the_cut(form, 20_000, limit // 2, end=end) for limit in (4000, 600)}
+    with sink_keys.scope(also={"mine": short_keys.PLAIN_SHORT, "other": short_keys.LONG}):
+        read = _one_pick(long[4000], (long[600], long[600]))
+    for text in (read["message"], read["before"]):
+        assert not redaction.holds(text, [short_keys.PLAIN_SHORT]) and "filler" in text, text[-120:]
+        assert not short_keys.holds_a_part(text, short_keys.LONG), text[-120:]
 
 
 # --- Who is asked, and when ------------------------------------------------------------------
@@ -388,7 +515,7 @@ def _streamed(client, headers, pid, att, message) -> list[tuple[str, dict]]:
     pytest.param("", id="empty"),
     pytest.param("The message needs the widgets skill.", id="a sentence"),
     pytest.param("street-trees\nsliders", id="names it was not offered"),
-    pytest.param("reuse-first", id="a skill the chat holds"),
+    pytest.param("<think>\nWhich?\n- widgets\n- dashboards", id="thinking it never finished"),
 ])
 def test_a_pick_that_fails_leaves_the_turn_as_it_was_and_says_nothing(chat, monkeypatch, answer):
     """The same message to two chats of one agent, the second asked about and

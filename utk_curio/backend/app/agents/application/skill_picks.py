@@ -6,15 +6,20 @@ words of the section ``skill-pick`` of ``frames.md``. It answers with the
 names of those the message needs, the most needed first, at most
 ``skills.PICKED_MOST``, or with none (``skills.picked_in``), and the turn
 holds them whole from its first round (``skill_runs.hold_picked``, which
-``turn_loop.AttachmentTurn`` calls).
+``turn_loop.AttachmentTurn`` calls), for this one message.
 
+- **What it reads beside them.** The names of the skills the chat holds, so
+  that none near them is picked in their place, and what was said right
+  before the message (``sessions.last_exchange``), which tells what one such
+  as "Yes, the second one" refers to. A long text goes in as its start and
+  its end (:func:`_ends_of`).
 - **When.** Once the turn is admitted, so one the ledger refuses asks nothing,
   and only for a message a person wrote (``sessions.a_persons_message``) in a
   chat with a skill left to pick. A delegated run, a mode and a Solve answer
   no such message.
 - **When it fails.** A request that fails, one still unanswered after
   :data:`PICK_WAIT_S`, at Stop or at the turn's clock (``providers.bounded``),
-  and an answer that names nothing it was offered are no pick: the turn goes
+  and an answer that names no skill it was given are no pick: the turn goes
   on with its list as it was, and its chat says nothing of it.
 - **What it spends** is the turn's, whatever it answered.
 - **Under test,** the scripted provider answers it apart from its queues
@@ -32,9 +37,19 @@ from utk_curio.backend.app.agents.infrastructure import providers as agents_prov
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.infrastructure.providers import ChatTurn, ProviderConfig
 from utk_curio.backend.app.agents.repositories import sessions
+from utk_curio.backend.app.common import sink_keys
+from utk_curio.common.redaction import cut_at_space
 
-#: The section of ``frames.md`` the pick is asked in.
+#: The section of ``frames.md`` the pick is asked in, and the two of what may
+#: stand beside its skills: those the chat holds, and what was said before
+#: the message.
 PICK_SECTION = "skill-pick"
+HELD_SECTION = "skill-pick-held"
+BEFORE_SECTION = "skill-pick-before"
+#: The most characters a pick reads of the message, and of each of the two
+#: texts said before it.
+MESSAGE_MAX_CHARS = 4000
+BEFORE_MAX_CHARS = 600
 #: Room for as many names as a pick gives, each as long as a name may be.
 PICK_MAX_OUTPUT_TOKENS = 96
 #: The room a model that thinks gets on top (``providers``, its "A model that
@@ -45,11 +60,12 @@ PICK_WAIT_S = 20.0
 
 
 def pick(config: ProviderConfig, message: str, run: agents_skill_runs.RunSkills | None, *,
-         usage_out: dict | None = None) -> list[str] | None:
+         before: tuple[str, str] | None = None, usage_out: dict | None = None) -> list[str] | None:
     """The skills *config*'s model picks for *message*, by name, of those
-    *run* lists and does not hold; none is an answer too. None when it was not
-    asked, or gave no answer (the module docstring). *usage_out* gets what the
-    request spent."""
+    *run* lists and does not hold; none is an answer too. *before* is the
+    exchange the message follows (``sessions.last_exchange``). None when it
+    was not asked, or gave no answer (the module docstring). *usage_out* gets
+    what the request spent."""
     if run is None or not sessions.a_persons_message({"role": "user", "text": message}):
         return None
     offered = agents_skill_runs.to_pick(run)
@@ -58,24 +74,45 @@ def pick(config: ProviderConfig, message: str, run: agents_skill_runs.RunSkills 
     ends_at = time.monotonic() + PICK_WAIT_S
     try:
         with agents_providers.bounded(lambda: time.monotonic() >= ends_at):
-            turn = _asked(config, _request(message, offered), usage_out)
+            turn = _asked(config, _request(message, offered, run.held(), before), usage_out)
     except Exception as exc:  # noqa: BLE001 - a turn never fails for its pick
         agents_providers.log_failure("the pick of a message's skills", exc, config)
         return None
     # The last line of a reply its server cut may be the start of another name.
     answer = turn.text.rpartition("\n")[0] if turn.cut_at_output_cap else turn.text
-    return skill_format.picked_in(answer, [skill.name for skill in offered])
+    return skill_format.picked_in(answer, [skill.name for skill in offered], run.held())
 
 
-def _request(message: str, offered) -> list[dict]:
+def _request(message: str, offered, held: list[str], before: tuple[str, str] | None) -> list[dict]:
     """What the pick sends: the words of :data:`PICK_SECTION`, with the skills
-    *offered* and *message* in their places."""
-    text = agent_text.fill(
-        agent_text.section(builtin.FRAMES_FILE, PICK_SECTION),
-        {"skills": agents_skill_runs.listing(offered), "message": message},
-        f"{agent_text.PAGE_PREFIX}{builtin.FRAMES_FILE}, section {PICK_SECTION}",
-    )
+    *offered* and *message* in their places, and beside the skills the names
+    of those the chat has *held* so far and what was said *before* the
+    message, each only when there is one."""
+    beside = [_section(HELD_SECTION, names=", ".join(held))] if held else []
+    if before is not None:
+        said = [f"<{who}>\n{_ends_of(text, BEFORE_MAX_CHARS)}\n</{who}>"
+                for who, text in zip(("person", "agent"), before) if text.strip()]
+        beside += [_section(BEFORE_SECTION, said="\n".join(said))] if said else []
+    text = _section(PICK_SECTION, skills=agents_skill_runs.listing(offered),
+                    beside="".join(f"\n\n{part}" for part in beside), message=_ends_of(message, MESSAGE_MAX_CHARS))
     return [{"role": "user", "content": text}]
+
+
+def _section(name: str, **values: str) -> str:
+    """The section *name* of ``frames.md``, *values* in their places."""
+    return agent_text.fill(agent_text.section(builtin.FRAMES_FILE, name), values,
+                           f"{agent_text.PAGE_PREFIX}{builtin.FRAMES_FILE}, section {name}")
+
+
+def _ends_of(text: str, limit: int) -> str:
+    """*text*, or, when it is longer than *limit* characters, its start and
+    its end, half of them each, cut where white space stands. Every key of
+    the run's scope (``sink_keys.keys``) is out of it before the cut, so no
+    cut keeps a part of one."""
+    text = sink_keys.keys().text(text).strip()
+    if len(text) <= limit:
+        return text
+    return f"{cut_at_space(text, limit // 2)} … {cut_at_space(text, limit // 2, end=True)}"
 
 
 def _asked(config: ProviderConfig, messages: list[dict], usage_out: dict | None) -> ChatTurn:

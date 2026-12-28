@@ -168,8 +168,10 @@ def _prepare_run(
         # The run's skills: what skill.read loads from and records loading.
         "skills": run_skills,
         # The run's system turn, composed again once the pick for its message
-        # added to those skills (skill_picks), after the turn is admitted.
+        # added to those skills (skill_picks), after the turn is admitted, and
+        # what was said before the message, which that pick reads.
         "compose": compose,
+        "last_exchange": sessions.last_exchange(prior),
         # Who wrote the message, which its turn names (askers.writer).
         "writer": agents_askers.writer(),
     }

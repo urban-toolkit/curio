@@ -74,15 +74,16 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
   run holds them after the asked-for ones (``picked``, :func:`hold_picked`).
   Its catalog then reads under the section ``skill-catalog-picked``, which
   has the chat load another only for what its work turns out to need. When
-  that request did not answer, the run is as it was.
+  that request did not answer, the run is as it was. A pick is for its one
+  message: no later run is handed it, and the next message's is made anew.
 - **Loaded skills.** What ``skill.read`` loads in a chat turn is recorded on
   the turn (``skillsLoaded`` in its execution record), and every later run of
   the conversation is handed it again (``kept``), so it outlives the trimming
-  of older turns. One the conversation holds is not loaded again. A named, an
-  asked-for or a picked skill is kept the same way. A result left out of a
-  turn too long for its model's context window (``_RunConversation.shrink``)
-  takes the skills and files it brought with it, and each can be read, or
-  handed, again (:meth:`RunSkills.let_go`).
+  of older turns. One the conversation holds is not loaded again. A named or
+  an asked-for skill is kept the same way. A result left out of a turn too
+  long for its model's context window (``_RunConversation.shrink``) takes the
+  skills and files it brought with it, and each can be read, or handed, again
+  (:meth:`RunSkills.let_go`).
 - **Skills a view hands.** A chat attached to the canvas, not to a node or a
   connection, that gets a view tool's result on a node whose template declares a view
   (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
@@ -218,6 +219,11 @@ class RunSkills:
         those it is handed, those it kept, those its message named, those its
         message asked for, then those picked for its message."""
         return (*self.handed, *self.kept, *self.named, *self.asked, *self.picked)
+
+    def held(self) -> list[str]:
+        """The skills its system turn holds, by name: its preamble's, then
+        the others (:meth:`in_its_system_turn`)."""
+        return [*sorted(self.placed), *(skill.name for skill in self.in_its_system_turn())]
 
     def take_in(self, name: str, path: str | None = None) -> None:
         """The result of the call that runs now brings the skill *name* into
@@ -739,10 +745,10 @@ def hold_picked(run: RunSkills, names: Iterable[str] | None) -> None:
 
 def loaded_before(turns) -> list[str]:
     """The skills *turns*, a conversation's, took in for the rest of it,
-    oldest first and each once: of each turn, those its message named, those
-    it asked for and those picked for it (``pins.skills.named``,
-    ``pins.skills.asked`` and ``pins.skills.picked`` in its execution
-    record), then those ``skill.read`` loaded (``skillsLoaded``)."""
+    oldest first and each once: of each turn, those its message named and
+    those it asked for (``pins.skills.named`` and ``pins.skills.asked`` in its
+    execution record), then those ``skill.read`` loaded (``skillsLoaded``).
+    Those picked for a message (``pins.skills.picked``) were for it alone."""
     names: list[str] = []
     for turn in turns or ():
         execution = turn.get("execution") if isinstance(turn, dict) else None
@@ -750,11 +756,13 @@ def loaded_before(turns) -> list[str]:
             continue
         pins = execution.get("pins")
         held = pins.get("skills") if isinstance(pins, dict) else None
-        held = held if isinstance(held, dict) else {}
-        for taken in (held.get("named"), held.get("asked"), held.get("picked"), execution.get("skillsLoaded")):
-            for name in taken if isinstance(taken, list) else ():
-                if isinstance(name, str) and name not in names:
-                    names.append(name)
+        named = held.get("named") if isinstance(held, dict) else None
+        asked = held.get("asked") if isinstance(held, dict) else None
+        loaded = execution.get("skillsLoaded")
+        for name in (*(named if isinstance(named, list) else ()), *(asked if isinstance(asked, list) else ()),
+                     *(loaded if isinstance(loaded, list) else ())):
+            if isinstance(name, str) and name not in names:
+                names.append(name)
     return names
 
 

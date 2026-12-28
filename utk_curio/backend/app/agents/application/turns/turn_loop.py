@@ -466,7 +466,8 @@ class AttachmentTurn:
         whatever it answered; it is no reply of the turn's
         (:attr:`replies`)."""
         run_skills, spent = self.loop_ctx.get("skills"), {}
-        picked = agents_skill_picks.pick(self.config, self.message, run_skills, usage_out=spent)
+        picked = agents_skill_picks.pick(self.config, self.message, run_skills,
+                                         before=self.loop_ctx.get("last_exchange"), usage_out=spent)
         agents_policy._add_usage(self.usage_total, spent)
         if picked is None:
             return

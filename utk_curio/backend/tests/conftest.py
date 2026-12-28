@@ -280,7 +280,7 @@ def _no_skill_picked(monkeypatch):
         from utk_curio.backend.app.agents.application import skill_picks
     except ImportError:  # a checkout whose turns ask for no pick
         return
-    monkeypatch.setattr(skill_picks, "pick", lambda config, message, run, *, usage_out=None: None)
+    monkeypatch.setattr(skill_picks, "pick", lambda config, message, run, *, before=None, usage_out=None: None)
 
 
 @pytest.fixture()
