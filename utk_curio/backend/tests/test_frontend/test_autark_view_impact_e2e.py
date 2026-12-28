@@ -1,19 +1,30 @@
-"""What is seen from places in an Autark node: an ``impact`` pass, and a map
-whose camera stands at one.
+"""What is seen from places in an Autark node: an ``impact`` pass, a map whose
+camera stands at one, and windows drawn on their walls.
 
 Each scene is a few boxes on a square of ground in zone 18 of UTM, where the
 shares of a view can be worked out by hand or ray by ray:
 
+- views worked out by hand, each row looking its own way, come out exact in a
+  compute step, in a node that also draws, and in one whose document writes its
+  ``workspaces``;
 - a building of two heights, a tower on a podium, given as two rows of one
   ``building_id``, is one row of an ``impact`` pass that counts buildings. A
   compute step hands that row on through the sandbox, and a map in the next
   node draws it: the podium to its own roof and the tower to its own;
+- a design on an empty lot, as Stack Blocks gives it, beside buildings with
+  OpenStreetMap's columns: an ``impact`` pass finds what two render passes find,
+  and the same in a node that draws and in a step on a database, which are given
+  longitude and latitude. The map draws the design, though it stands outside
+  every table loaded before it, and opens on the city;
 - a map that stands at a row of a table shows what a render pass measured
   there: the shares of building, ground and sky in the square in its middle are
   the pass's own. The buildings load before the ground, which autk-db would
   otherwise cut to their footprints, and the map keeps the zone its table came
   in: World Mercator, autk-db's own system, would widen every street by a third
-  at New York and lower its buildings.
+  at New York and lower its buildings;
+- windows in rows of a height stand on the walls of the house they replace, a
+  click lights the one under it, R stands at the place again, another pick
+  stands at another place, and plots open the columns an ``impact`` pass wrote.
 
 The passes and the maps need WebGPU, so these tests run on CI's GPU job.
 
