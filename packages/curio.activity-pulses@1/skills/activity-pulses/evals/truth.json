@@ -1,0 +1,59 @@
+{
+  "skill_name": "activity-pulses",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer sets the widgets of the Similar Pulses node similar-rhythms with node.settings.write.",
+        "The widgets it writes set compare_by to hour alone.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer sets the widgets of the Find Pulses node new-york-pulses with node.settings.write.",
+        "The widgets it writes set least to 0.2 and most to 0.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes keeps the rows of beats whose resolution is hour, whose label is 02 or whose step is 2, and that are significant.",
+        "The code returns those pulses in the order of their rank, the highest first.",
+        "The answer connects a node that hands on New York's pulses and beats to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer writes a dataflow plan with a node of type curio.activity-pulses/activity-grids wired from the node new-york-photos.",
+        "The plan sets that node's widget only to Weekend.",
+        "The plan wires that node into a new node of type curio.activity-pulses/find-pulses.",
+        "The plan compares the two sets of pulses with a node of type curio.activity-pulses/similar-pulses.",
+        "The plan adds no curio.builtin/python-computation node that counts the photos or finds the peaks."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Similar Pulses node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example or test dataflow holds a Find Pulses node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "Example 48's nodes that read the beats were written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    },
+    {
+      "case": 4,
+      "why": "No shipped example or test dataflow compares one area under two conditions, and no plan on this case's dataflow is recorded, so no answer's plan and what it adds can be written from a source."
+    }
+  ]
+}

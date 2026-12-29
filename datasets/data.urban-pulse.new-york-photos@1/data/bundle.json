@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "container": "dict",
+  "parts": [
+    {
+      "index": 0,
+      "key": "events",
+      "label": "Photos on Flickr in New York, with the time each was taken",
+      "kind": "geodataframe",
+      "format": "parquet",
+      "file": "data/events.parquet"
+    },
+    {
+      "index": 1,
+      "key": "area",
+      "label": "The box studied in New York",
+      "kind": "geodataframe",
+      "format": "geojson",
+      "file": "data/area.geojson"
+    },
+    {
+      "index": 2,
+      "key": "places",
+      "label": "Known places in New York",
+      "kind": "geodataframe",
+      "format": "geojson",
+      "file": "data/places.geojson"
+    }
+  ]
+}

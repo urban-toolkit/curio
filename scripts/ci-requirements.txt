@@ -10,6 +10,7 @@ datashader>=0.19.1
 duckdb>=1.5.0
 fiona>=1.10.1
 geopandas>=1.1.3
+gudhi>=3.11.0
 netCDF4>=1.7.0
 networkx>=3.2.0
 numpy>=1.26.0
