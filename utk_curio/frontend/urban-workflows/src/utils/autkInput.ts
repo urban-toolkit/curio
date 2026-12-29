@@ -175,12 +175,13 @@ function sunKeyOf(pass: any): string | null {
 
 /**
  * The tables, by key, *spec* reads as the sun of a shade pass and in no other
- * way: rows alone, in the order of time, of which nothing reads a shape. So
- * one needs none, and autk-db is handed it without (`tablesToLoad`): it cuts
- * and orders a table by its shapes.
+ * way but to drop them: rows alone, in the order of time, of which nothing
+ * reads a shape. So one needs none, and autk-db is handed it without
+ * (`tablesToLoad`): it cuts and orders a table by its shapes.
  */
 export function sunsAlone(spec: any): Set<string> {
-  const otherwise = new Set([...documentTableRefs(spec, { suns: false }), ...sectionInputRefs(spec)]);
+  const reads = Array.isArray(spec?.data) ? { ...spec, data: spec.data.filter((source: any) => source?.type !== "drop") } : spec;
+  const otherwise = new Set([...documentTableRefs(reads, { suns: false }), ...sectionInputRefs(reads)]);
   const suns = asList<any>(spec?.compute).map(sunKeyOf).filter((key): key is string => key !== null);
   return new Set(suns.filter((key) => !otherwise.has(key)));
 }
@@ -1423,9 +1424,9 @@ export function autkSourcesFrom(
   // loads bounds the others (`tablesToLoad`). An input's name goes first, but
   // that of a single table beside layers drawn in a Map Editor, which keeps the
   // place it had with none drawn, and any in a compute step, which loads none
-  // of them. A table under the name a Map Editor's map
-  // shows it by goes where it does on that map, and an OSM load's surface,
-  // which is known by its name, goes there whether the document reads it or not.
+  // of them. A table under the name a Map Editor's map shows it by goes where
+  // it does on that map, and an OSM load's surface, which is known by its name,
+  // goes there whether the document reads it or not.
   const goesFirst = (frame: GrammarFrame) => opts.alias !== false
     && (!frame.mapEditor?.single || read.frames.every((other) => other === frame || other.circle !== frame.circle));
   for (const { frame, also, shown } of [
