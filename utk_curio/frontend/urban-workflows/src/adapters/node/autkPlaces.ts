@@ -21,13 +21,13 @@
  *
  * **True proportions.** autk-db's own system, World Mercator, stretches the
  * ground and leaves heights as they are: by a third at New York, so a street
- * looks too wide there and its buildings too low. So a run whose document
- * writes no `workspaces` keeps the tables of such a pass, or of a map that
- * stands at a place, in the system the table of its places came in, when that
- * is one in metres that Autark draws a map in, and in the zone of UTM they lie
- * in when they are in degrees (`workspacesForPlaces`). A map that stands at a
- * place then shows what a compute step, which reads its tables as they come,
- * measured there.
+ * looks too wide there and its buildings too low. So in each workspace the
+ * document's `workspaces` do not name, a run keeps the tables of such a pass,
+ * or of a map that stands at a place, in the system the table of its places
+ * came in, when that is one in metres that Autark draws a map in, and in the
+ * zone of UTM they lie in when they are in degrees (`workspacesForPlaces`). A
+ * map that stands at a place then shows what a compute step, which reads its
+ * tables as they come, measured there.
  */
 import type { Feature, FeatureCollection } from 'geojson';
 import { seesFromPlaces } from '../../contracts/autkGrammar';
@@ -64,41 +64,59 @@ const workspacesSeen = (spec: any): Set<string | undefined> => new Set([
     ...listOf(spec?.map).filter((map) => standsAt(map) || drawsWindows(map)),
 ].map(autkWorkspaceOf));
 
-/** The feature a map's `standAt` names among *features*: the row of its first `picked`, else the first one with a place. */
-function placeAmong(features: readonly any[], stand: any): any {
+/**
+ * The place among *features* that says which zone of UTM they are seen in, in
+ * longitude and latitude: for a map, the one its `standAt` (*stand*) stands
+ * at, the row of its first `picked`, else the first one with a place; for a
+ * pass, the middle one by its distance from longitude 0, so that a stray row
+ * at 0, 0 decides nothing. Null when no feature has a place.
+ */
+function placeAmong(features: readonly any[], stand: any): number[] | null {
+    const placeOf = (feature: any) => firstCoordinate(feature?.geometry);
+    if (stand === undefined) {
+        const places = features.flatMap((feature) => {
+            const at = placeOf(feature);
+            return at ? [at] : [];
+        }).sort(([one], [other]) => Math.abs(one) - Math.abs(other));
+        return places[places.length >> 1] ?? null;
+    }
     const [picked] = listOf(stand?.picked);
     const row = picked === undefined ? undefined
         : features.find((feature) => String(feature?.properties?.[stand.key]) === String(picked));
-    return [row, ...features].find((feature) => firstCoordinate(feature?.geometry) !== null);
+    return placeOf([row, ...features].find((feature) => placeOf(feature) !== null));
 }
 
 /**
  * The system in metres what is seen from the places of *source* is kept in:
- * its own, or the zone of UTM of *place*, one of its features, when it is in
- * degrees. Throws, in words, for any other, which Autark cannot tell the unit of.
+ * its own, or the zone of UTM of one of them (`placeAmong`, for *stand*) when
+ * it is in degrees. Throws, in words, for any other, which Autark cannot tell
+ * the unit of. The words name a zone of UTM for *workspace*, and never the
+ * table's own system: what a document names there is measured in as it is.
  */
-function systemOfPlaces(source: Source, place: any): string {
+function systemOfPlaces(source: Source, stand: any, workspace: string | undefined): string {
     const format = String(source.coordinateFormat ?? '').toUpperCase();
     const unit = unitOf(format, featuresOf(source));
-    const at = firstCoordinate(place?.geometry);
     if (unit === 'metres') return format;
-    if (unit === 'degrees' && at !== null) return utmZoneAt(at);
+    const at = unit === 'degrees' ? placeAmong(featuresOf(source), stand) : null;
+    if (at !== null) return utmZoneAt(at);
     throw new Error(
         `${tableKeyOf(source)} is in ${format}, and Autark does not know that system to be in metres, which what is seen from a `
-        + 'place needs. Bring the table into a zone of UTM with to_crs in the Python node that makes it, or name the system '
-        + `the node works in: "workspaces": [{"coordinateFormat": "${format}", "precisionGrid": ${GRID_METERS}}].`,
+        + 'place needs. Bring the table into the zone of UTM it lies in, with to_crs in the Python node that makes it, or have the '
+        + `node work in that zone: "workspaces": [{${workspace === undefined ? '' : `"name": "${workspace}", `}`
+        + `"coordinateFormat": "EPSG:326NN", "precisionGrid": ${GRID_METERS}}], where NN is the zone, and 327NN is one south of the equator.`,
     );
 }
 
 /**
  * The `workspaces` the run of *spec* sets up over *sources*, the tables it
- * loads: the document's own when it writes any, else one entry for each
- * workspace where a map stands at a place or a pass measures what is seen from
- * places, in the system of that map's places, else of the first such pass's.
- * Undefined when that is autk-db's own for each.
+ * loads: the document's own entries, then one for each workspace they do not
+ * name where a map stands at a place or a pass measures what is seen from
+ * places, in the system of that map's places, else of the first such pass's,
+ * but where that is autk-db's own. Undefined when there are none.
  */
 export function workspacesForPlaces(spec: any, sources: readonly Source[]): Workspace[] | undefined {
-    if (Array.isArray(spec?.workspaces) && spec.workspaces.length > 0) return spec.workspaces;
+    const written: Workspace[] = Array.isArray(spec?.workspaces) ? spec.workspaces : [];
+    const named = new Set(written.map((entry) => autkWorkspaceOf({ workspace: entry?.name })));
     const tables = new Map(sources.filter(isTable).map((source) => [tableKeyOf(source), source]));
     const madeFrom = new Map(writtenTables(spec).map(({ name, from, workspace }) => [autkTableKey(workspace, name), autkTableKey(workspace, from)]));
     // The table a table is computed from, through the passes that write one from another.
@@ -112,12 +130,13 @@ export function workspacesForPlaces(spec: any, sources: readonly Source[]): Work
     const systems = new Map<string | undefined, string>();
     for (const { entry, table, stand } of places) {
         const workspace = autkWorkspaceOf(entry);
+        if (named.has(workspace) || systems.has(workspace)) continue;
         const source = typeof table === 'string' ? loaded(autkTableKey(workspace, table)) : undefined;
-        if (source && !systems.has(workspace)) systems.set(workspace, systemOfPlaces(source, placeAmong(featuresOf(source), stand)));
+        if (source) systems.set(workspace, systemOfPlaces(source, stand, workspace));
     }
-    const entries = [...systems].filter(([, system]) => system !== OWN_SYSTEM)
+    const added = [...systems].filter(([, system]) => system !== OWN_SYSTEM)
         .map(([name, coordinateFormat]) => ({ ...(name ? { name } : {}), coordinateFormat, precisionGrid: GRID_METERS }));
-    return entries.length > 0 ? entries : undefined;
+    return written.length + added.length > 0 ? [...written, ...added] : undefined;
 }
 
 type Box = [west: number, south: number, east: number, north: number];

@@ -77,9 +77,22 @@ describe('the system a workspace is kept in', () => {
     expect(workspacesForPlaces({ map: standing }, [city, mercator])).toBeUndefined();
   });
 
-  test('is what the document says, when it writes any workspace', () => {
-    const workspaces = [{ name: 'other', coordinateFormat: 'EPSG:3857', precisionGrid: 1 }];
-    expect(workspacesForPlaces({ workspaces, map: standing }, [city, eyes])).toBe(workspaces);
+  test('is what the document writes for a workspace, and is found for each one it does not name', () => {
+    const other = { name: 'other', coordinateFormat: 'EPSG:3857', precisionGrid: 1 };
+    const own = { coordinateFormat: 'EPSG:32617', precisionGrid: 0.1 };
+    const found = { coordinateFormat: UTM, precisionGrid: 0.01 };
+    const inOther = (source: Table) => ({ ...source, workspace: 'other' });
+    for (const spec of [{ map: standing }, { compute: [impact] }]) {
+      // An entry of another workspace says nothing of the default one, which `autk` names too.
+      expect(workspacesForPlaces({ ...spec, workspaces: [other] }, [city, eyes])).toEqual([other, found]);
+      expect(workspacesForPlaces({ ...spec, workspaces: [other, own] }, [city, eyes])).toEqual([other, own]);
+      expect(workspacesForPlaces({ ...spec, workspaces: [{ name: 'autk', ...own }] }, [city, eyes])).toEqual([{ name: 'autk', ...own }]);
+    }
+    // Nor does one of the default workspace of another.
+    expect(workspacesForPlaces({ workspaces: [own], compute: [{ ...impact, workspace: 'other' }] }, [inOther(city), inOther(eyes)]))
+      .toEqual([own, { name: 'other', ...found }]);
+    // A document that sees nothing from places keeps its entries alone.
+    expect(workspacesForPlaces({ ...OLDER, workspaces: [other] }, [city, eyes])).toEqual([other]);
   });
 
   test('is the zone of UTM a table in degrees lies in, that of the row picked', () => {
@@ -95,6 +108,17 @@ describe('the system a workspace is kept in', () => {
     expect(zoneOf(both, { key: 'view_id', picked: ['boston'] })).toBe('EPSG:32619');
   });
 
+  test("is the zone of a pass's middle place, which a stray row at 0, 0 is not, wherever it stands in the table", () => {
+    const zoneOf = (...places: number[][]) =>
+      workspacesForPlaces({ compute: [impact] }, [city, table('eyes', 'EPSG:4326', places.map((at) => point(at)))])?.[0].coordinateFormat;
+    const SYDNEY = [151.21, -33.87];
+    for (const [here, zone] of [[DEGREES, UTM], [SYDNEY, 'EPSG:32756']] as const) {
+      expect(zoneOf([0, 0], [...here])).toBe(zone);
+      expect(zoneOf([0, 0], [...here], [here[0] + 0.01, here[1]])).toBe(zone);
+      expect(zoneOf([...here], [here[0] + 0.01, here[1]], [0, 0])).toBe(zone);
+    }
+  });
+
   test('is found through the pass of the document that makes the table, and kept for each workspace by its name', () => {
     const made = { type: 'windows', dataRef: 'city', floors: 2, outputTableName: 'facades' };
     const map = { camera: { standAt: { dataRef: 'facades', direction: { vector: 'normal' } } }, layerRefs: [{ dataRef: 'city' }] };
@@ -103,13 +127,20 @@ describe('the system a workspace is kept in', () => {
       .toEqual([{ name: 'east', coordinateFormat: UTM, precisionGrid: 0.01 }]);
   });
 
-  test('is asked for, in words, when Autark does not know the unit of the table\'s', () => {
-    const feet = table('eyes', 'EPSG:2263', [point([981000, 199000, 5])]);
-    expect(() => workspacesForPlaces({ map: standing }, [city, feet])).toThrow(
-      'eyes is in EPSG:2263, and Autark does not know that system to be in metres, which what is seen from a place needs. '
-      + 'Bring the table into a zone of UTM with to_crs in the Python node that makes it, or name the system the node works in: '
-      + '"workspaces": [{"coordinateFormat": "EPSG:2263", "precisionGrid": 0.01}].',
-    );
+  test("is asked for, in words, when Autark does not know the unit of the table's: a zone of UTM, and never the table's own system", () => {
+    const feet = (more: object = {}) => table('eyes', 'EPSG:2263', [point([981000, 199000, 5])], more);
+    const asked = (name: string, entry: string) =>
+      `${name} is in EPSG:2263, and Autark does not know that system to be in metres, which what is seen from a place needs. `
+      + 'Bring the table into the zone of UTM it lies in, with to_crs in the Python node that makes it, or have the node work in that zone: '
+      + `"workspaces": [${entry}], where NN is the zone, and 327NN is one south of the equator.`;
+    expect(() => workspacesForPlaces({ map: standing }, [city, feet()]))
+      .toThrow(asked('eyes', '{"coordinateFormat": "EPSG:326NN", "precisionGrid": 0.01}'));
+    // In a workspace of its own, the entry names it: one without the name would say nothing of it.
+    expect(() => workspacesForPlaces({ compute: [{ ...impact, workspace: 'east' }] }, [feet({ workspace: 'east' })]))
+      .toThrow(asked('east/eyes', '{"name": "east", "coordinateFormat": "EPSG:326NN", "precisionGrid": 0.01}'));
+    // What the document names is taken, a zone of UTM among it.
+    const workspaces = [{ coordinateFormat: UTM, precisionGrid: 0.01 }];
+    expect(workspacesForPlaces({ workspaces, map: standing }, [city, feet()])).toEqual(workspaces);
   });
 });
 
