@@ -2,6 +2,7 @@
 // the node behavior (autkGrammarBehavior.tsx).
 
 import type { FeatureCollection } from 'geojson';
+import { coordinateSystemsApi } from '../../api/coordinateSystemsApi';
 import { autkKeyProblem, seesFromPlaces } from '../../contracts/autkGrammar';
 import {
     documentTableRefs, heightUses, passKind, passLeftOut, passSource, withDefaultHeights, withHeightsAsHeld,
@@ -62,9 +63,9 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // (contracts/autkGrammar), runs no pass and is a failure, named.
 //
 // A pass computes over the coordinates of its tables as they come, so one that
-// reads tables in more than one coordinate system, or looks out over tables in
-// degrees, does not run and is a failure, which names each table with its
-// system (`systemsProblem`).
+// reads tables in more than one coordinate system, or looks out over tables
+// not known to be in metres, does not run and is a failure, which names each
+// table with its system (`systemsProblem`).
 //
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
@@ -145,7 +146,7 @@ export async function applyComputeBlocks(
         const source = String(passSource(pass) ?? '');
         const name = typeof pass.outputTableName === 'string' && pass.outputTableName ? pass.outputTableName : source;
         const key = tableKey(workspace, name);
-        const apart = systemsProblem(pass, systems);
+        const apart = await systemsProblem(pass, systems);
         if (apart !== null) {
             failures.push(`${name}: ${apart}`);
             continue;
@@ -215,8 +216,12 @@ export async function applyComputeBlocks(
     return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }) as Layer);
 }
 
-/** The coordinate system a table is in: what tells it from another's, how a failure names it, and whether it is in degrees. */
-type TableSystem = { id: string; told: string; degrees: boolean };
+/**
+ * The coordinate system a table is in: what tells it from another's, how a
+ * failure names it, and what it measures in, null when the page does not know
+ * (utils/geoCrs `unitOf`).
+ */
+type TableSystem = { id: string; told: string; unit: ReturnType<typeof unitOf> };
 
 /**
  * The coordinate system of *collection*, as a map reads it (utils/geoCrs
@@ -229,12 +234,23 @@ function systemOf(collection: any): TableSystem | null {
     if (!features.some((feature) => firstCoordinate(feature?.geometry) !== null)) return null;
     const { format, problem } = systemOfLayer(collection, '');
     const named = collection.crs?.properties?.name;
-    if (problem !== null) return { id: named, told: `${named} (a system with no code)`, degrees: false };
+    if (problem !== null) return { id: named, told: `${named} (a system with no code)`, unit: null };
     return {
         id: format,
         told: systemCode(named) !== null ? format : `${format} (read from its numbers, as it names no system)`,
-        degrees: unitOf(format, features) === 'degrees',
+        unit: unitOf(format, features),
     };
+}
+
+/**
+ * Whether the server, which has PROJ's whole list, says that the system *code*
+ * names is in metres, as many a country's own grid is: for one the page does
+ * not know. False when it knows no such system, or gives no answer.
+ */
+async function serverSaysMetres(code: string): Promise<boolean> {
+    const system = await coordinateSystemsApi.read(code).catch(() => null);
+    const axes = system?.definition.coordinate_system?.axis ?? [];
+    return axes.length > 0 && axes.every(({ unit }) => unit === 'metre');
 }
 
 /**
@@ -259,19 +275,25 @@ function readingShapes(pass: any): any {
 /**
  * Why *pass* cannot compute over the tables whose shapes it reads
  * (utils/autkInput `documentTableRefs`), in words: *systems* has them in more
- * than one coordinate system, or in degrees, which a pass that measures what
- * is seen from places (`seesFromPlaces`) cannot look out over: the height it
- * looks from and those of the buildings are in metres. Null when it can.
+ * than one coordinate system, or in one not known to be in metres, which a
+ * pass that measures what is seen from places (`seesFromPlaces`) cannot look
+ * out over: the height it looks from and those of the buildings are in metres.
+ * Null when it can.
  */
-function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): string | null {
+async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Promise<string | null> {
     const read = documentTableRefs({ compute: [readingShapes(pass)] }).flatMap((key) => {
         const system = systems.get(key);
         return system ? [{ key, ...system }] : [];
     });
-    const apart = new Set(read.map(({ id }) => id)).size > 1;
-    if (!apart && !(seesFromPlaces(pass) && read.some(({ degrees }) => degrees))) return null;
-    return `this pass reads tables in ${apart ? 'different coordinate systems' : 'degrees, and what is seen from a place is in metres'}: `
-        + `${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
+    let why = 'different coordinate systems';
+    if (new Set(read.map(({ id }) => id)).size <= 1) {
+        // In one system all of them, so the first says what they are in.
+        const [system] = read;
+        if (system === undefined || !seesFromPlaces(pass) || system.unit === 'metres') return null;
+        if (system.unit === null && await serverSaysMetres(system.id)) return null;
+        why = `${system.unit === null ? 'a system not known to be in metres' : 'degrees'}, and what is seen from a place is in metres`;
+    }
+    return `this pass reads tables in ${why}: ${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
         + 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the '
         + 'Autark node that loads it.';
 }

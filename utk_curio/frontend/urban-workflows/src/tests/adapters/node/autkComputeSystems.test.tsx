@@ -12,6 +12,11 @@
  * its buildings; a table a pass reads only numbers of; and a table with no
  * shapes, which is in none.
  *
+ * A pass that measures what is seen from places asks more: heights are in
+ * metres, so its tables are too. One in a system the page does not know runs
+ * where the server says its unit is the metre (api/coordinateSystemsApi), and
+ * is a failure otherwise. Any other pass runs in any system, and asks nothing.
+ *
  * The passes run through autk-grammar's own compute code, the build the app
  * bundles, on a stand-in autk-compute that records each dispatch
  * (_support/autkComputeStandIns).
@@ -38,9 +43,11 @@ jest.mock('@urban-toolkit/autk-db', () => ({
 }), { virtual: true });
 
 import { applyComputeBlocks } from '../../../adapters/node/autkComputeBlocks';
+import { coordinateSystemsApi, type CoordinateSystem } from '../../../api/coordinateSystemsApi';
+import recorded from '../../../utils/editFeatures/layerCoordinates.cases.json';
 import { inputsByPath, resetAutkNodeMocks, showToast as mockShowToast } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
-import { computeRuns, resetComputeStandIns } from '../../_support/autkComputeStandIns';
+import { computeRuns, rendersOfPasses, rendersSee, resetComputeStandIns } from '../../_support/autkComputeStandIns';
 
 /** A system as a table's GeoJSON `crs` names it: UTM zone 16, World Mercator, and a projected one with no code. */
 const UTM = { name: 'urn:ogc:def:crs:EPSG::32616' };
@@ -81,9 +88,9 @@ const over = (more: object) => ({
   dataRef: 'cameras', attributes: { at: 'geometry' }, wgslFunction: 'return 0.0;', outputColumnName: 'near', ...more,
 });
 
-/** What a pass that writes *written* says of its tables, each with its system in *told*. */
-const said = (written: string, told: string) =>
-  `${written}: this pass reads tables in different coordinate systems: ${told}. Bring them into one, in metres, with `
+/** What a pass that writes *written* says of its tables, each with its system in *told*, and *what* is wrong with those. */
+const said = (written: string, told: string, what = 'different coordinate systems') =>
+  `${written}: this pass reads tables in ${what}: ${told}. Bring them into one, in metres, with `
   + 'to_crs in the Python node that makes a table, or with workspaces in the Autark node that loads it.';
 
 /** How many dispatches reached autk-compute. */
@@ -151,6 +158,68 @@ describe('a pass over tables in more than one coordinate system does not run, an
     expect(node.lastOutput()).toEqual({ code: 'error', content });
     expect(mockShowToast).toHaveBeenCalledWith(content, 'error');
     expect(outputCallback).not.toHaveBeenCalled();
+  });
+});
+
+describe('a pass that measures what is seen from places looks out over tables in metres alone', () => {
+  /** Illinois East, in feet, and Germany's own grid, in metres: neither is a system the page knows. */
+  const FEET = { name: 'urn:ogc:def:crs:EPSG::3435' };
+  const GERMANYS = { name: 'urn:ogc:def:crs:EPSG::25832' };
+  const IN_FEET = [1175844, 1898954];
+  const IN_GERMANYS = [691000, 5334000];
+  /** What the server answers for each: its recorded answer, and the part of one that says the unit (backend/tests/test_coordinate_systems.py). */
+  const IS_FEET = recorded['EPSG:3435'] as unknown as CoordinateSystem;
+  const IS_METRES: CoordinateSystem = {
+    definition: { type: 'ProjectedCRS', name: 'ETRS89 / UTM zone 32N', coordinate_system: { axis: [{ unit: 'metre' }, { unit: 'metre' }] } }, places: [],
+  };
+  const UNKNOWN = 'a system not known to be in metres, and what is seen from a place is in metres';
+  /** The walls, and a camera at *place* that looks north. */
+  const scene = (crs: object, place: number[]) =>
+    [walls(crs, place), table('cameras', 'points', { type: 'Point', coordinates: place }, crs, { bearing: 0 })];
+  const looks = { ...sky(), viewpoints: { dataRef: 'cameras', direction: { bearing: 'bearing' } } };
+  let read: jest.SpyInstance;
+
+  beforeEach(() => {
+    read = jest.spyOn(coordinateSystemsApi, 'read').mockRejectedValue(new Error('the server gave no answer'));
+    rendersSee(() => ({ classes: { buildings: 1 } }));
+  });
+  afterEach(() => read.mockRestore());
+
+  test.each([
+    ['in feet, as the server says', FEET, IN_FEET, async () => IS_FEET, 'EPSG:3435'],
+    ['in a system the server does not know', FEET, IN_FEET, async () => null, 'EPSG:3435'],
+    ['in one the server gives no answer about', GERMANYS, IN_GERMANYS, undefined, 'EPSG:25832'],
+    ['in one with no code', CITY_GRID, IN_UTM, async () => null, 'City grid (a system with no code)'],
+  ] as Array<[string, object, number[], (() => Promise<CoordinateSystem | null>) | undefined, string]>)(
+    'refused, and says so: %s', async (_which, crs, place, answer, told) => {
+      if (answer) read.mockImplementation(answer);
+      const tables = scene(crs, place);
+      const failures: string[] = [];
+      const out = await applyComputeBlocks(tables, [looks], failures);
+      expect(failures).toEqual([said('sky', `cameras in ${told}, walls in ${told}`, UNKNOWN)]);
+      expect(rendersOfPasses()).toEqual([]);
+      expect(out).toEqual(tables);
+    },
+  );
+
+  test("runs in a country's own grid, which the server says is in metres", async () => {
+    read.mockImplementation(async () => IS_METRES);
+    const failures: string[] = [];
+    const out = await applyComputeBlocks(scene(GERMANYS, IN_GERMANYS), [looks], failures);
+    expect(failures).toEqual([]);
+    expect(read.mock.calls).toEqual([['EPSG:25832']]);
+    expect(rendersOfPasses()).toHaveLength(1);
+    expect(out.map(({ name }) => name)).toEqual(['walls', 'cameras', 'sky']);
+  });
+
+  test('guard: any other pass runs in feet as it did, and nothing asks the server about a system the page knows', async () => {
+    for (const [tables, pass] of [[scene(FEET, IN_FEET), sky()], [scene(UTM, IN_UTM), looks]] as const) {
+      const failures: string[] = [];
+      await applyComputeBlocks([...tables], [pass], failures);
+      expect(failures).toEqual([]);
+    }
+    expect(rendersOfPasses()).toHaveLength(2);
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

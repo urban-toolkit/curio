@@ -2,8 +2,8 @@ import { apiFetch } from "../utils/authApi";
 
 /** What the server knows of a coordinate system, by PROJ's own list. */
 export interface CoordinateSystem {
-  /** The system in PROJJSON, which proj4 reads. */
-  definition: { type: string; name: string };
+  /** The system in PROJJSON, which proj4 reads. Its axes are in a `unit`: `metre`, `degree`, or an object that says another. */
+  definition: { type: string; name: string; coordinate_system?: { axis?: { unit?: unknown }[] } };
   /** Places all over the area it is for: the x and y of each in it, then where PROJ puts it in World Mercator metres (EPSG:3395). */
   places: [x: number, y: number, mapX: number, mapY: number][];
 }
