@@ -107,6 +107,10 @@ def worst(outcomes: Iterable[Outcome]) -> Outcome:
 #: Google's ``DeadlineExceeded``). Read by name, so no HTTP library is
 #: imported here.
 _TIME_RAN_OUT = ("Timeout", "Deadline")
+#: urllib3's kind for a connection that could not be made: one refused, or a
+#: name that does not resolve. It is one of its connect timeouts by its bases
+#: alone: no time ran out.
+_NOT_CONNECTED = "NewConnectionError"
 
 
 def timed_out(exc: BaseException) -> bool:
@@ -116,8 +120,9 @@ def timed_out(exc: BaseException) -> bool:
     cause: BaseException | None = exc
     while cause is not None and id(cause) not in seen:
         seen.add(id(cause))
-        if isinstance(cause, TimeoutError) or any(
-            word in kind.__name__ for kind in type(cause).__mro__ for word in _TIME_RAN_OUT
+        kinds = [kind.__name__ for kind in type(cause).__mro__]
+        if isinstance(cause, TimeoutError) or _NOT_CONNECTED not in kinds and any(
+            word in kind for kind in kinds for word in _TIME_RAN_OUT
         ):
             return True
         cause = cause.__cause__ or cause.__context__

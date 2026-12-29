@@ -1360,7 +1360,9 @@ def get_raster_picture():
     same session, drawn in the read's process. ``maxCells`` and ``maxSide``
     are required, whole numbers from 1, else the request is refused, 400: a
     larger raster is answered 413 with its description, and nothing is
-    drawn. The description of the raster drawn rides in the
+    drawn. ``area``, four fractions from 0 to 1 with commas between them,
+    names the part of it to draw as large: its left, top, right and bottom
+    sides. The description of the raster drawn rides in the
     ``X-Curio-Raster`` header, and a refusal is answered, as ``/raster``
     answers them (:func:`_a_raster_read`)."""
     from utk_curio.sandbox.reads import media
@@ -1377,9 +1379,14 @@ def get_raster_picture():
         abort(400, "part, maxCells and maxSide are whole numbers")
     if max_cells < 1 or max_side < 1:
         abort(400, "maxCells and maxSide are whole numbers from 1")
+    try:
+        area = [float(side) for side in request.args['area'].split(',')] if 'area' in request.args else None
+    except ValueError:
+        abort(400, "area is four fractions from 0 to 1, with commas between them")
     return _a_raster_read(
         '/raster-picture', "artifact.raster_picture", art_id,
-        {"part": part, "maxCells": max_cells, "maxSide": max_side}, media.PICTURE_FILE, 'image/jpeg', "its picture",
+        {"part": part, "maxCells": max_cells, "maxSide": max_side, "area": area}, media.PICTURE_FILE, 'image/jpeg',
+        "its picture",
     )
 
 

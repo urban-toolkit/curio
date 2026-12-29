@@ -30,7 +30,7 @@ import {
 } from '../../utils/autkSpecKind';
 import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
-    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
+    autkReadsInput, autkSourcesFrom, circleOfTable, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
     tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
     type LoadOrder,
@@ -84,7 +84,7 @@ import {
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
 import { executionInputRef, storedInputRef, tabsAlone } from '../../utils/flowOutputRef';
-import { wiredInputSlots } from '../../utils/inputSlots';
+import { isCirclesBundle, wiredInputSlots } from '../../utils/inputSlots';
 import { restoredLine } from '../../utils/restoredOutputs';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
@@ -859,6 +859,9 @@ export const useAutkGrammarBehavior = (
     // The canvas's nodes as they are now, whose tags on this node a draw reads.
     const flowNodesRef = useRef(flowNodes);
     flowNodesRef.current = flowNodes;
+    // How many of the node's circles are connected now.
+    const wiredRef = useRef(0);
+    wiredRef.current = wiredInputSlots(flowEdges ?? [], data.nodeId).length;
     // Without WebGPU a dashboard raises no toast: a pinned map's tile says so
     // in its panel, and the tiles below a step the visitor cannot see name
     // that step (useDashboardRun). The canvas toasts, as the node is there.
@@ -3570,25 +3573,33 @@ export const useAutkGrammarBehavior = (
     // #662: a selection tag on this node reads the features of the layer its
     // pick or brush came from, the rows a direct selection is matched against
     // above (utils/references/viewSelections). A pick names their positions,
-    // or their key values when the view names selectFields.
+    // or their key values when the view names selectFields. With several
+    // inputs, the one that brought the layer is named too.
     useEffect(
         () =>
             provideViewRows(data.nodeId, async (layer) => {
                 const spec = specRef.current;
                 const input = dataRef.current.input;
                 if (!spec || !input) return null;
-                const sources = drawnSourcesFrom(await readDrawnInput(input), spec).sources;
+                const read = await readDrawnInput(input);
+                const sources = drawnSourcesFrom(read, spec).sources;
                 // A view's tables are of its workspace: that of the views
                 // that draw the layer, else of the first view.
                 const layerName = layer ?? selectionLayerOf(spec);
                 const workspace = workspaceOfLayer(spec, layerName);
                 const named = rowsTableOf(layerName, workspace);
-                const source = sources.find((s) => named !== undefined && tableKeyOf(s) === autkTableKey(workspace, named))
-                    ?? sources[0];
+                const key = named === undefined ? undefined : autkTableKey(workspace, named);
+                const own = sources.find((s) => tableKeyOf(s) === key);
+                const source = own ?? sources[0];
                 if (!source) return null;
                 const fc = source.geojsonObject as { features?: any[] };
                 const first = (fc.features ?? []).find((f) => f?.properties);
-                return { rows: featureRows(fc), columns: Object.keys(first?.properties ?? {}) };
+                // A table the document loads itself came on none of them.
+                const came = own && isCirclesBundle(input, wiredRef.current) ? circleOfTable(read.frames, tableKeyOf(own)) : undefined;
+                return {
+                    rows: featureRows(fc), columns: Object.keys(first?.properties ?? {}),
+                    ...(came === undefined ? {} : { input: came }),
+                };
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [data.nodeId],

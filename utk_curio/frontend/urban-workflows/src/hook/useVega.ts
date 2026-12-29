@@ -14,6 +14,7 @@ import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
 import { selectionsForTable } from "../utils/autkSelects";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type SelectDetail } from "../utils/selectionMatch";
+import { picksByInput } from "../utils/references/chartPicks";
 import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
 import { DRAWN_AGAIN, FOR_OTHERS, rowsHeldBy, selectionSize, selectsNow, tagsOnView } from "../utils/references/selectionTags";
@@ -46,6 +47,7 @@ import {
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
 import { echoedCircles, isSelectionEcho, onCircle, selectionEchoSource } from "../utils/selectionEcho";
+import { isCirclesBundle } from "../utils/inputSlots";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -526,6 +528,7 @@ export const useVega = ({
   // #662: a selection tag on this chart reads the rows its selections are
   // matched against, the first input's, as a direct selection is
   // (utils/references/viewSelections). A point selection names their positions.
+  // An agent is told of a chart of several inputs which each is made of.
   useEffect(
     () =>
       provideViewRows(data.nodeId, () => {
@@ -533,7 +536,9 @@ export const useVega = ({
         return Array.isArray(values) && values.length > 0
           ? { rows: objectRows(values), columns: columnsOfRows(values) }
           : null;
-      }),
+      }, (name, select) => (isCirclesBundle(heldInputRef.current, inputLabelsRef.current.length)
+        ? picksByInput(lastSpecRef.current, heldDatasetsRef.current, name, select)
+        : null)),
     [data.nodeId],
   );
 

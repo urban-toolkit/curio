@@ -149,6 +149,19 @@ def a_persons_message(turn: dict) -> bool:
     return turn.get("role") == "user" and isinstance(text, str) and not text.startswith(DELEGATED_TURN_PREFIX)
 
 
+def last_exchange(turns: list[dict]) -> tuple[str, str] | None:
+    """What a person's next message in a conversation of *turns* follows: the
+    text of the last message a person wrote (:func:`a_persons_message`), and
+    of the agent's answer to it, the turn after it, "" when there is none or
+    it is an error. None when no person wrote one."""
+    at = next((at for at in reversed(range(len(turns))) if a_persons_message(turns[at])), None)
+    if at is None:
+        return None
+    answer = turns[at + 1] if at + 1 < len(turns) else {}
+    answered = answer.get("role") == "agent" and not answer.get("error") and isinstance(answer.get("text"), str)
+    return turns[at]["text"], answer["text"] if answered else ""
+
+
 def make_turn(
     role: str,
     text: str,

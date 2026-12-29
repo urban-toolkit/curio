@@ -52,7 +52,7 @@ A check is one statement about one node's output that passes or fails: "building
 
 ### Pictures
 
-Look at a picture only when the question is how a view looks: an empty frame, labels that overlap, a legend, colors. view.picture shows a chart or a map as the user's open tab draws it now, at the current values; judge a tried value's look from the rows the try gave ("no rows left, so the chart draws no bars") and say so. node.output.picture shows an image a node made as the server draws it: a photo or a video's frame that a row of its output names, by the row's position node.output.read gives, or a raster the node returned. Look at one when the question is whether what a node made from an image, such as a label or a count, matches what the image shows. Read numbers from rows, never from a picture.
+Look at a picture only when the question is how a view looks: an empty frame, labels that overlap, a legend, colors. view.picture shows a chart or a map as the user's open tab draws it now, at the current values; judge a tried value's look from the rows the try gave ("no rows left, so the chart draws no bars") and say so. node.output.picture shows an image a node made as the server draws it: a photo or a video's frame that a row of its output names, by the row's position node.output.read gives, or a raster the node returned. Look at one when the question is whether what a node made from an image, such as a label or a count, matches what the image shows. Read amounts from rows, never from a picture.
 
 ### Report
 

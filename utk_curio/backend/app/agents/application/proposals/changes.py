@@ -39,8 +39,8 @@ writes:
 
 * a node's code gets its before back, only while the node holds the agent's
   code (``history.write_code``);
-* a new node goes, with its connections, only while it holds what the agent
-  gave it;
+* a new node goes, with its connections, only while it holds the code and the
+  widgets the agent gave it, their values among them;
 * a scenario's copy goes, its nodes with their connections and its scenario,
   only while each copy holds the code it was given and the scenario holds no
   other node (``duplicates.undo``);
@@ -596,7 +596,11 @@ def _undo_node(user_key, project_id, attachment_id, change, by, label) -> list[d
             continue
         # A join created before it had code reads with its code now.
         made = saved_joins.converted_node(created)
-        if node.get("type") != made.get("type") or (node.get("content") or "") != (made.get("content") or ""):
+        metadata = node.get("metadata") if isinstance(node.get("metadata"), dict) else {}
+        # A change kept before it held its node's widgets says nothing of them.
+        if (node.get("type") != made.get("type") or (node.get("content") or "") != (made.get("content") or "")
+                or ("widgets" in created
+                    and normalize_widgets(metadata.get("widgets")) != normalize_widgets(created["widgets"]))):
             raise _refused(_last_by(user_key, project_id, created["id"]))
         gone.append(created["id"])
     if not gone:

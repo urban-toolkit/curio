@@ -75,6 +75,7 @@ from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
 from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
+from utk_curio.common.redaction import redact_text
 
 if TYPE_CHECKING:
     from utk_curio.backend.app.packages.service import PackageTools, ToolManifest
@@ -633,6 +634,7 @@ REGISTRY: dict[str, ToolContract] = {
             "column": _text(say("column")),
             "index": {"type": "integer", "description": say("index")},
             "at": {"type": "number", "description": say("at")},
+            "area": {"type": "array", "items": {"type": "number"}, "description": say("area")},
             "part": {"type": "integer", "description": say("part")},
         }),
     ),
@@ -932,6 +934,9 @@ REGISTRY: dict[str, ToolContract] = {
             {
                 "nodeType": _text(say("nodeType")),
                 "content": _text(say("content")),
+                # The nodes that feed it, judged and drawn as a plan's
+                # connections are (``proposals/node_inputs.py``).
+                "inputs": _texts(say("inputs")),
                 "title": _text(say("title")),
                 "goal": _text(say("goal")),
                 "appearance": _appearance(say),
@@ -939,7 +944,7 @@ REGISTRY: dict[str, ToolContract] = {
                 "dataPool": _data_pool(say),
                 "simpleVis": _simple_vis(say),
             },
-            "nodeType", "content",
+            "nodeType",
         ),
     ),
     # dev/89, consumers: the Node Builder (its package-writing mode's drafts),
@@ -2380,33 +2385,39 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
     trusted because configuration (or this module's default) named it, never
     because a model asked for it. A call with no query is ``refused`` for its
     params, and asks nothing; ``ok`` is a provider's answer of 200 with JSON,
-    and any other answer an ``error``."""
+    and any other answer an ``error``, whose words say what kind of failure it
+    was and no part of the URL asked."""
     from urllib.parse import quote
 
     from utk_curio.backend.app.agents.infrastructure import egress
-    from utk_curio.backend.app.common import sink_keys
 
     query = params.get("q")
     if not isinstance(query, str) or not query.strip():
         return "refused", agent_text.message("tools.query-required")
-    template = search_url()
-    if "{q}" not in template:
+    if search_provider() is None:
         return "error", agent_text.message("tools.search-not-configured", q="{q}")
+    template = search_url()
+    provider = egress.trusted_host_of(template)
     try:
         # dev/90 A2: the provider host is OPERATOR configuration, so it is
         # exempt from the address policy (a local SearXNG works); redirects
         # off it — and every web.fetch URL — keep the full default-deny gate.
         result = egress.fetch(
             template.replace("{q}", quote(query.strip())),
-            trusted_host=egress.trusted_host_of(template),
+            trusted_host=provider,
             headers={"User-Agent": egress.USER_AGENT},
         )
     except egress.EgressDeadlinePassed:
         return "error", agent_text.message("tools.request-past-deadline")
     except egress.EgressRefused as exc:
-        return "error", f"{agent_text.message("tools.egress-refused")}: {exc}"
+        # The policy's words can name a host: where a redirect led, but never the provider's own.
+        said = redact_text(str(exc), {"search-provider": provider[1]})
+        return "error", f"{agent_text.message("tools.egress-refused")}: {said}"
     except Exception as exc:
-        return "error", agent_text.message("tools.search-provider-failed", exc=exc)
+        # Read by its kind, as /monitor's check reads it (:func:`web_search_outcome`).
+        if service_checks.timed_out(exc):
+            return "error", agent_text.message("tools.request-past-deadline")
+        return "error", agent_text.message("tools.search-provider-failed")
     # A provider that limits a caller can answer with no results at all, such as
     # an empty 202 or a page of HTML: say so with its status, never as a JSON error.
     body = (result.body or "").strip()
@@ -2418,12 +2429,19 @@ def _execute_web_search(params: dict) -> tuple[str, str]:
         return "error", agent_text.message("tools.search-provider-not-json", status=result.status)
     if result.status != 200:
         return "error", agent_text.message("tools.search-provider-error", status=result.status)
-    rows_raw = _search_rows_of(payload)
-    # The answer is read as it came; each field is out of every key of the
-    # run's scope before it is cut, so no cut keeps a part of one.
+    return search_answer(_search_rows_of(payload))
+
+
+def search_answer(found: list | None) -> tuple[str, str]:
+    """web.search's answer of the result rows *found*, as a provider gives
+    them: the first :data:`_WEB_SEARCH_MAX_ROWS`, each its title, its URL and
+    its snippet. The rows are read as they came; each field is out of every
+    key of the run's scope before it is cut, so no cut keeps a part of one."""
+    from utk_curio.backend.app.common import sink_keys
+
     keys = sink_keys.keys()
     rows = []
-    for row in (rows_raw or [])[:_WEB_SEARCH_MAX_ROWS]:
+    for row in (found or [])[:_WEB_SEARCH_MAX_ROWS]:
         if not isinstance(row, dict):
             continue
         rows.append({
@@ -2462,7 +2480,8 @@ def search_provider() -> str | None:
     names one, as ``/api/monitor`` and each skill evaluation's ``run.json``
     (``skill_eval_runner._search``) name it: nothing else of the URL, which
     can carry a provider's key. None when ``web.search`` can ask no URL: one
-    with no ``{q}``, no host, or a port that is not a number."""
+    with no ``{q}``, no host, a port that is not a number, or a scheme but
+    http and https."""
     from utk_curio.backend.app.agents.infrastructure import egress
 
     template = search_url()
@@ -2472,9 +2491,9 @@ def search_provider() -> str | None:
         provider = egress.trusted_host_of(template)
     except ValueError:
         # urllib reads the port only when asked, and raises on one that is
-        # not a number; web.search then fails as its provider failing.
+        # not a number.
         return None
-    if provider is None:
+    if provider is None or provider[0] not in egress.ALLOWED_SCHEMES:
         return None
     host, port = provider[1], provider[2]
     if ":" in host:

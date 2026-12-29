@@ -1,14 +1,16 @@
-"""Node code never sees this Curio's own LLM endpoint, the backend's own secrets or the sandbox's token.
+"""Node code never sees this Curio's own endpoints, the backend's own secrets or the sandbox's token.
 
 The sandbox server runs node code in its own process (isolation off, a local
 launch's default) and forks every isolated child from a zygote that inherits
 its environment. So the launcher starts it (``cli/services.start_sandbox``)
 without the variables that hold the deployment's key and URL, or the path of
-the file that holds them, and without the backend's own secrets: the key its
-sessions are signed with and its database's address
-(``common/llm_endpoint.BACKEND_ONLY_VARIABLES``). The sandbox holds its own
-token, which opens its routes; the zygote and every JavaScript run's Node start
-without it (``common/node_code_environment.for_node_code``).
+the file that holds them, without the address of the agents' web search, and
+without the backend's own secrets: the key its sessions are signed with and
+its database's address (``common/llm_endpoint.BACKEND_ONLY_VARIABLES``). The
+sandbox holds its own token, which opens its routes; the zygote and every
+JavaScript run's Node start without it
+(``common/node_code_environment.for_node_code``), and without any of the
+others, however the sandbox was started.
 
 Fake values only: no real host or key belongs in a test.
 """
@@ -30,6 +32,7 @@ DROPPED = {
     "GUEST_LLM_API_KEY": "fake-guest-key-0002",
     "GUEST_LLM_BASE_URL": "https://guest.llm.example.test/v1",
     "CURIO_DEFAULT_LLM_ENDPOINT_FILE": "/run/secrets/fake-llm-endpoint",
+    "CURIO_SEARCH_URL": "https://search.example.test/v1/fake-search-key-0006/search?q={q}",
 }
 
 #: Runs one node in the sandbox's in-process worker, in a process started with
@@ -82,7 +85,7 @@ def _sandbox_launch_environment(monkeypatch):
     return started["env"]
 
 
-def test_the_sandbox_starts_without_the_deployments_llm_endpoint(monkeypatch):
+def test_the_sandbox_starts_without_the_deployments_llm_endpoint_or_its_web_searchs_address(monkeypatch):
     for name, value in DROPPED.items():
         monkeypatch.setenv(name, value)
 
@@ -146,6 +149,23 @@ def test_neither_nodes_environment_nor_the_zygotes_holds_the_sandboxs_token(monk
         assert "CURIO_SANDBOX_TOKEN" not in env, f"{name} holds CURIO_SANDBOX_TOKEN"
         assert SANDBOX_TOKEN not in env.values(), f"{name} holds the token under another name"
         assert env.get("PATH") == given["PATH"], f"{name} lost the rest of the environment"
+
+
+def test_neither_nodes_environment_nor_the_zygotes_holds_what_only_the_backend_may(monkeypatch):
+    """In a sandbox started by hand, from an environment that holds each of
+    those variables."""
+    from utk_curio.sandbox.isolation import lifecycle, supervisor
+    from utk_curio.sandbox.util import node_runtime
+
+    withheld = {**DROPPED, **BACKENDS_OWN}
+    for name, value in withheld.items():
+        monkeypatch.setenv(name, value)
+    built = {"node_env()": node_runtime.node_env(),
+             "zygote_environment()": lifecycle.zygote_environment(dict(supervisor.DEFAULT_LIMITS))}
+    for name, env in built.items():
+        assert [held for held in withheld if held in env] == [], name
+        assert not set(withheld.values()) & set(env.values()), name
+        assert env.get("PATH") == os.environ.get("PATH"), f"{name} lost the rest of the environment"
 
 
 def test_node_code_finds_none_of_it_in_its_environment(monkeypatch, tmp_path):

@@ -59,8 +59,8 @@ TEMPLATES = [
         "id": "python-computation", "label": "Python Computation",
         "category": "computation", "engine": "python", "editor": "code",
         "description": "Run python analysis code.",
-        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-        "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+        "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
     },
 ]
 #: The rounds in a row that change nothing and end a turn

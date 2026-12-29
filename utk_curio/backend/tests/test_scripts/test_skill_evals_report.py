@@ -63,7 +63,9 @@ def _results(out: Path) -> Path:
     run = folder / "trees" / "eval-1" / "with_skill" / "run-1"
     _write(run / "run.json", {
         "kind": "task", "skill": "trees", "key": "eval-1/with_skill/run-1", "condition": "with_skill", "run": 1,
-        "case": 1, "seconds": 90.0, "modelCalls": [{"outputTokens": 10, "cut": True}, {"outputTokens": 20}],
+        # The first asked for the pick of the message's skills, which its own small limit cut: no call counts it.
+        "case": 1, "seconds": 90.0, "modelCalls": [
+            {"pick": True, "outputTokens": 96, "cut": True}, {"outputTokens": 10, "cut": True}, {"outputTokens": 20}],
         "timing": {"input_tokens": 1_000_000, "output_tokens": 100_000},
         "grading": {"assertion_results": [
             {"text": "The answer names the <b>oak</b>.", "passed": False, "evidence": "It names elms."},
@@ -246,6 +248,66 @@ def test_the_page_the_summary_and_the_numbers_name_the_web_search_the_runs_asked
     report.build(tmp_path, [HAIKU], **build)
     for name in (report.PAGE, report.SUMMARY):
         assert "Web search:" not in (tmp_path / name).read_text(encoding="utf-8"), name
+
+
+def test_the_page_and_the_summary_name_the_test_cases_recorded_results_answered(tmp_path):
+    """They stand beside the search the other runs asked, each skill's test
+    cases named once, however many models ran them."""
+    floors, prices, previous = _config(tmp_path)
+    folder = _results(tmp_path)
+    meta = {**json.loads((folder / "run.json").read_text(encoding="utf-8")), "search": "searxng:8080"}
+    _write(folder / "run.json", {**meta, "recordedSearches": {"trees": [2, 7]}})
+    other = tmp_path / "results" / report.slug(GEMMA) / folder.name
+    shutil.copytree(folder, other)
+    _write(other / "run.json", {**meta, "model": GEMMA, "recordedSearches": {"trees": [2], "birds": [1]}})
+    build = {"scope": {}, "probes": {name: {"ok": True, "seconds": 1.0} for name in (HAIKU, GEMMA)},
+             "previous": previous, "floors": floors, "prices": prices}
+    report.build(tmp_path, [HAIKU, GEMMA], **build)
+    page = (tmp_path / report.PAGE).read_text(encoding="utf-8")
+    summary = (tmp_path / report.SUMMARY).read_text(encoding="utf-8")
+    assert "Answered from recorded results instead, the same in every run: <b>birds 1, trees 2 and 7</b>." in page
+    assert "Web search: **searxng:8080**. Answered from recorded results instead: **birds 1, trees 2 and 7**." in summary
+    for each in (folder, other):
+        _write(each / "run.json", meta)
+    report.build(tmp_path, [HAIKU, GEMMA], **build)
+    for name in (report.PAGE, report.SUMMARY):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        assert "searxng:8080" in text and "recorded results" not in text, name
+
+
+def test_the_page_and_the_summary_say_how_long_each_model_s_runs_waited_for_their_pick(tmp_path):
+    """Of the seconds its runs' records hold: the middle one, what the slowest
+    twentieth of them took at least, and how many runs got no answer. A run
+    that asked for no pick is in none of these, and a model whose runs asked
+    for none has no row."""
+    heading = "The pick of a message's skills"
+    floors, prices, previous = _config(tmp_path)
+    folder = _results(tmp_path)
+    shutil.copytree(folder, tmp_path / "results" / report.slug(GEMMA) / folder.name)
+    build = {"scope": {}, "previous": previous, "floors": floors, "prices": prices}
+
+    def told() -> tuple[str, str]:
+        report.build(tmp_path, [HAIKU, GEMMA], **build)
+        return tuple((tmp_path / name).read_text(encoding="utf-8") for name in (report.PAGE, report.SUMMARY))
+
+    assert not [text for text in told() if heading in text]
+    first = folder / "trees" / "eval-1" / "with_skill" / "run-1"
+    record = json.loads((first / "run.json").read_text(encoding="utf-8"))
+    # 41 runs waited 0.1 s to 4.1 s, the slowest two for no answer. One more asked for none.
+    for tenths in range(42):
+        _write(first.with_name(f"run-{tenths + 2}") / "run.json", {
+            **record, "run": tenths + 2, "pickSeconds": tenths / 10 if tenths else None,
+            "pickedSkills": ["oaks"] if 0 < tenths < 40 else None})
+    page, summary = told()
+    table = summary.split(f"### {heading}")[1].split("###")[0]
+    assert f"| {HAIKU} | 41 | 2.1 s | 3.9 s or more | 2 |" in table and GEMMA not in table, table
+    cells = "".join(f'<td class="num">{text}</td>' for text in ("41", "2.1 s", "3.9 s or more", "2"))
+    assert f"<h2>{heading}</h2>" in page and f"<tr><td>{HAIKU}</td>{cells}</tr>" in page
+
+    run = _visual_results(tmp_path / "visual") / "birds" / "eval-1" / "with_skill" / "run-1" / "run.json"
+    _write(run, {**json.loads(run.read_text(encoding="utf-8")), "pickSeconds": 1.5, "pickedSkills": []})
+    page, summary, _ = _build_visual(tmp_path / "visual", run.parents[4])
+    assert f"<h2>{heading}</h2>" in page and f"| {HAIKU} | 1 | 1.5 s | 1.5 s or more | 0 |" in summary, summary
 
 
 def test_the_benchmark_s_leaderboard_and_main_s_last_run(tmp_path):

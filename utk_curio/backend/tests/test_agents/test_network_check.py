@@ -1040,6 +1040,9 @@ def test_a_map_no_map_editor_feeds_says_so_beside_what_never_ran_to_an_agent_tha
     assert plain.startswith(run_first), plain
     also = plain[len(run_first):]
     assert "network.fix" in also and "Map Editor" in also and "Plain map" in also, plain
+    # As the card of a refused network.fix says it (``network-fix.card-line``).
+    added = "The Node Builder can add one, connected to what feeds Plain map, and the user connects it to Plain map."
+    assert also.endswith(added), plain
     assert told("map") == _message("network.no-input", node="Mend the walks", above="Sidewalks")
     _played(client, flow, _areas())
     assert told("plain") == _message("network.no-lines", node="Plain map")

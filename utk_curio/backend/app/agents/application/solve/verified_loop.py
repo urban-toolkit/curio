@@ -799,7 +799,10 @@ class VerifiedRounds:
         own and is never refused."""
         if self.use_current:
             return None
-        refusal = map_edits.refusal(self.user_key, self.project_id, self.node_type, self.candidate)
+        refusal = map_edits.refusal(
+            self.user_key, self.project_id, self.node_type, self.candidate,
+            circles=map_edits.circles_into(self.node_id, ((self.spec or {}).get("dataflow") or {}).get("edges")),
+        )
         if refusal is None:
             return None
         yield from self._record_failed_round(map_edits.KIND, refusal)

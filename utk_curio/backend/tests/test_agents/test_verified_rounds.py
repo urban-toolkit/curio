@@ -1843,8 +1843,8 @@ TEMPLATES = [
      "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]},
     {"id": "python-computation", "label": "Python Computation", "category": "computation",
      "engine": "python", "editor": "code", "description": "Analyze.",
-     "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-     "outputPorts": [{"types": ["JSON"], "cardinality": "1"}]},
+     "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+     "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}]},
     # dev/119 (DEC-076): the roster, not a name list, says what the sandbox runs.
     {"id": "data-summary", "label": "Data Summary", "category": "computation", "engine": "python",
      "editor": "code", "description": "Summarize.",

@@ -110,13 +110,13 @@ def _prepare_run(
         )
     native_tools = _native_tools_for(config, user_key, granted, entries, run_skills.names, held)
 
-    fenced_system = _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
-                                    native=False, run_skills=run_skills, held=held)
-    system = (
-        _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
-                        native=True, run_skills=run_skills, held=held)
-        if native_tools else fenced_system
-    )
+    def compose(*, native: bool) -> dict:
+        """The run's system turn for one protocol, its skills as they are now."""
+        return _system_content(preamble, instruction, configuration, granted, runtime_blocks, entries,
+                               native=native, run_skills=run_skills, held=held)
+
+    fenced_system = compose(native=False)
+    system = compose(native=True) if native_tools else fenced_system
     # What the dataflow can use, for a run that can write a node's code: data
     # the run reads beside the canvas context, never a runtime-owned slot. Its
     # datasets are read once a turn, and the turn's delegated runs reuse them.
@@ -127,6 +127,7 @@ def _prepare_run(
     dataflow_block = agents_dataflow_block.for_chat_run(
         user_key, project_id, spec, record.get("target"), granted, manifest=manifest, datasets=dataflow_datasets,
     )
+    selections = agents_canvas_context.selections(manifest, run_context)
     # The dataflow's graph joins the context for the reads that take it,
     # read on the server from the dataflow as it is now (canvas_context).
     run_context = agents_canvas_context.compose(user_key, project_id, manifest, record.get("target"), run_context)
@@ -165,8 +166,16 @@ def _prepare_run(
         # The dataflow's datasets the block was composed with, which the
         # dataflow blocks of this turn's delegated runs reuse (None: not read).
         "dataflow_datasets": dataflow_datasets,
+        # What the asker selected in charts and maps, by their message, whose
+        # rows node.output.read reads (output_rows; None: told of none).
+        "selections": selections,
         # The run's skills: what skill.read loads from and records loading.
         "skills": run_skills,
+        # The run's system turn, composed again once the pick for its message
+        # added to those skills (skill_picks), after the turn is admitted, and
+        # what was said before the message, which that pick reads.
+        "compose": compose,
+        "last_exchange": sessions.last_exchange(prior),
         # Who wrote the message, which its turn names (askers.writer).
         "writer": agents_askers.writer(),
     }

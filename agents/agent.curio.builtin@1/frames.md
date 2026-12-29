@@ -9,6 +9,13 @@ In `delegated-task`, `{parent}` and `{capability}` are filled with the delegatin
 capability it asked for, and in `templates-left-out`, `{count}` with how many templates a roster
 did not list. The dataflow block's other words are the sections of `dataflow-block.md`.
 
+`skill-pick` is a request of its own, asked of the chat's model before a person's message is
+answered, and no conversation holds it: `{skills}` is filled with the skills the chat lists and does
+not hold, `{message}` with the message, and `{beside}` with `skill-pick-held`, whose `{names}` are
+the skills it holds, and `skill-pick-before`, whose `{said}` is the person's last message and the
+answer to it, each only when there is one. The list of skills reads under `skill-catalog-picked`
+once that request answered, else under `skill-catalog`.
+
 ## canvas-context
 
 [attachment context: current canvas state]
@@ -60,6 +67,32 @@ Installed but NOT enlisted in this project (you already have these; propose pack
 ## skill-catalog
 
 The following skills provide specialized instructions for specific tasks. When a task matches a skill's description, call the skill.read tool with the skill's name to load its full instructions.
+
+## skill-pick
+
+Below are the skills an agent of Curio can read, each with when to use it, and a message a person sent that agent. Pick the skills for the message. Do not answer it.
+
+{skills}{beside}
+
+<message>
+{message}
+</message>
+
+Name the skills the message cannot be done well without, by when their descriptions say to use them, the most needed first: one name a line, as the list writes it, at most {{skills.picked_most}}, and nothing else. When it needs none of them, answer none. Most messages need one skill or none: a skill handed over for nothing costs the person tokens.
+
+## skill-pick-held
+
+The agent holds these skills already, so pick no other in their place: {names}.
+
+## skill-pick-before
+
+This was said right before the message. It is here only to tell what the message refers to: pick no skill for it alone.
+
+{said}
+
+## skill-catalog-picked
+
+The following skills provide specialized instructions for specific tasks. Those picked for the user's message, if any, are in this conversation already, each whole. When the work turns out to need what another one's description says, call the skill.read tool with its name. Never open one to look around.
 
 ## skill-files
 

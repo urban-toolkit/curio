@@ -1,7 +1,8 @@
 """The skills benchmark: one fixed, versioned set, scored the same way for every model.
 
 The set is every skill's ``evals/evals.json`` (its test cases and trigger
-queries) with the grader's words (``skill-evals.md``). Its **version** is a hash
+queries), with the recorded web search results its test cases name, and the
+grader's words (``skill-evals.md``). Its **version** is a hash
 of those files (:func:`version`): numbers compare only within one version. The
 visual set (``evals/visual.json``) is scored apart, by the same rules, and its
 version also takes the page that tells its grader how to judge
@@ -20,8 +21,9 @@ gives, per skill and over every case:
   queries that should load the skill and of those that should not;
 - reliability, counted from each run's record: **errors** (runs left in an
   error, of all runs), **cut_calls** and **refused_calls** (model calls the
-  output cap cut, and tool calls Curio refused, of all calls), and
-  **native_turns** (agent turns on native tools, of all turns);
+  output cap cut, and tool calls Curio refused, of all calls, the picks of
+  messages' skills in neither count), and **native_turns** (agent turns on
+  native tools, of all turns);
 - cost: tokens and seconds a run, and dollars a run where a price is given.
 
 Each rate carries how many cases (or queries) and runs it stands on, and a 95%
@@ -76,9 +78,10 @@ GRADER_FLOOR = 0.9
 
 
 def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
-    """The set's version: a hash of every skill's file of it and of the
-    grader's words, and for the visual set of each dataflow its test cases
-    name; the same for the same files wherever they are."""
+    """The set's version: a hash of every skill's file of it, of the recorded
+    web search results its test cases name and of the grader's words, and for
+    the visual set of each dataflow its test cases name; the same for the
+    same files wherever they are."""
     evals = sorted(evals, key=lambda found: found.name)
     visual = any(skill.which == skill_evals.VISUAL for skill in evals)
     digest = hashlib.sha256()
@@ -89,6 +92,8 @@ def version(evals: Iterable[skill_evals.SkillEvals]) -> str:
             digest.update(b"")
     for skill in evals:
         digest.update(b"\0" + skill.name.encode("utf-8") + b"\0" + skill.file.read_bytes())
+        for searches in dict.fromkeys(case.searches for case in skill.cases if case.searches):
+            digest.update(b"\0" + searches.read_bytes())
         if skill.which == skill_evals.VISUAL:
             for flow in dict.fromkeys(case.context.dataflow for case in skill.cases):
                 digest.update(b"\0" + flow.read_bytes())
@@ -231,7 +236,7 @@ def score(folder: Path, evals: Mapping[str, skill_evals.SkillEvals] | None = Non
         mine = per_skill_tally.setdefault(skill, {key: 0 for key in tally})
         run_folder = path.parent
         here = run_folder.relative_to(folder).as_posix()
-        calls = [call for call in record.get("modelCalls") or [] if isinstance(call, Mapping)]
+        calls = [call for call in record.get("modelCalls") or [] if isinstance(call, Mapping) and not call.get("pick")]
         tools = _json(run_folder / "outputs" / "calls.json") or []
         protocols = _protocols(_json(run_folder / "transcript.json"))
         timing = record.get("timing") if isinstance(record.get("timing"), Mapping) else {}

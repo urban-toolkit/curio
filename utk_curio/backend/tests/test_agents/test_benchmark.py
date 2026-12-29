@@ -363,11 +363,16 @@ def _record(folder: Path, record: dict, *, calls=None, reply: str = "", transcri
         (folder / "transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
 
 
+#: A run's pick of its message's skills, as its record holds one its limit cut.
+CUT_PICK = {"pick": True, "outputTokens": 96, "outputLimit": 96, "cut": True}
+
+
 def _task(skill: str, case: int, condition: str, run: int, passed: list[bool], *, used: bool = True) -> dict:
     results = [{"text": f"assertion {at}", "passed": value} for at, value in enumerate(passed, start=1)]
     return {
         "kind": "task", "skill": skill, "case": case, "condition": condition, "run": run, "used": used,
-        "seconds": 10.0, "modelCalls": [{"outputTokens": 10}],
+        # The pick of the message's skills, which its own small limit cut, is no call a rate counts.
+        "seconds": 10.0, "modelCalls": [CUT_PICK, {"outputTokens": 10}],
         "timing": {"input_tokens": 100, "output_tokens": 10},
         "grading": {"assertion_results": results,
                     "grader": {"model": "grader-model", "attempts": 1, "inputTokens": 10, "outputTokens": 1}},
@@ -403,7 +408,7 @@ def _scored_folder(tmp_path: Path):
         record = _task("street-trees", 1, "with_skill", run, [True, False], used=run != 3)
         calls, transcript = None, None
         if run == 1:
-            record["modelCalls"] = [{"outputTokens": 10, "cut": True}, {"outputTokens": 5}]
+            record["modelCalls"] = [CUT_PICK, {"outputTokens": 10, "cut": True}, {"outputTokens": 5}]
             calls = [{"tool": "node.read", "status": "ok"}, {"tool": "node.content.write", "status": "refused"}]
             transcript = [{"role": "user"}, {"role": "agent", "execution": {"pins": {"toolProtocol": "native"}}},
                           {"role": "agent", "execution": {"pins": {"toolProtocol": "fenced"}}}]

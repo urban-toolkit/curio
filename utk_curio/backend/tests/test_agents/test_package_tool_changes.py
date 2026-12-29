@@ -718,7 +718,8 @@ def test_lines_that_never_ran_and_that_no_map_editor_feeds_say_both_to_an_agent_
         turn = {**_asking(changing), "granted": [tool, *others]}
         return _calls(app, changing, tool, {"nodeId": node, "under": 5}, turn=turn)
 
-    assert "Map Editor" in both and "network.fix" not in both, both
+    added = "The Node Builder can add one, connected to what feeds Plain map, and the user connects it to Plain map."
+    assert "Map Editor" in both and "network.fix" not in both and both.endswith(added), both
     for change in ("network.fix", DROP, PICK):
         assert told(read, change) == ("error", both, []), change
     assert told(PICK) == ("refused", both, [])

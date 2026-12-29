@@ -234,6 +234,8 @@ class TestTheSearchProvider:
         "https://api.provider.test/v1?key=K",
         # A port that is not a number.
         "http://searxng:80a/search?q={q}&format=json",
+        # A scheme web.search does not ask.
+        "ftp://searxng:8080/search?q={q}&format=json",
     ])
     def test_a_url_web_search_cannot_ask_names_no_provider(self, client, monkeypatch, url):
         monkeypatch.setenv("CURIO_SEARCH_URL", url)

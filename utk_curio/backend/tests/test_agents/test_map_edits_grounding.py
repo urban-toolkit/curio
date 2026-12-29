@@ -287,6 +287,112 @@ class TestACallNoRunTakesNeverLands:
         assert [name for name in names if f'"{name}"' not in _page()] == []
 
 
+def _over_one(edit: dict) -> str:
+    """A call with *edit* that reads the first of its node's inputs alone."""
+    return f'return curio_edit_features(input_0, [{edit!r}], key="osm_id")\n'
+
+
+class TestACallIsHeldToEveryInputOfItsNode:
+    """A node writes its call again over every input that feeds it
+    (``editFeaturesBehavior.tsx``). So a call an agent wrote over fewer is
+    refused when the node's own would fail, wherever the agent wrote it, and
+    a node made with no content starts with the call the node writes itself."""
+
+    TWO = [{"id": "city", "type": DL, "content": LOADER, "x": 0, "y": 0},
+           {"id": "parks", "type": DL, "content": LOADER, "x": 0, "y": 400}]
+
+    def _create(self, client, user, token, monkeypatch, **params) -> tuple[list, str]:
+        """What a ``node.create`` of a Map Editor landed, and what it was told."""
+        project = _project(client, user, token, self.TWO)
+        _install(client, token, project, NB)
+        att = _attach(client, token, project, NB)
+        request = {"toolRequest": {"tool": "node.create", "params": {"nodeType": EDIT, **params}}}
+        calls = _script(monkeypatch, ["```curio.v1\n" + json.dumps(request) + "\n```", "Done."])
+        body = _run(client, token, project, att, "put a Map Editor after the city and the parks")
+        [said] = _tool_results(calls[-1], "node.create")
+        return [landed["canvas"] for landed in body.get("changes") or []], said
+
+    @pytest.mark.parametrize("inputs, code", [
+        (None, NO_EDITS), (["city"], NO_EDITS),
+        (["city", "parks"], NO_EDITS.replace("input_0, []", "[input_0, input_1], [], by_input=True")),
+    ], ids=["no-input", "one-input", "two-inputs"])
+    def test_a_node_made_with_no_content_starts_with_the_call_the_node_writes_itself(
+        self, client, user_and_token, tmp_curio, monkeypatch, inputs, code,
+    ):
+        user, token = user_and_token
+        [made], said = self._create(client, user, token, monkeypatch, **({"inputs": inputs} if inputs else {}))
+        assert made["node"]["content"] == code
+        circles = [(edge["source"], edge["targetHandle"]) for edge in made.get("edges") or []]
+        assert circles == list(zip(inputs or [], ("in", "in_1")))
+        assert "It starts from the code its template comes with" in said and code in said, said
+        assert ("Nothing feeds its input_0 yet" in said) is (inputs is None), said
+
+    @pytest.mark.parametrize("code, lands", [
+        (_over_two(MARK, named='key="osm_id", '), False), (_over_one(MARK), False),
+        (_over_two({**MARK, "layer": "input_1"}, named='key="osm_id", '), True),
+        (_over_one({**MARK, "layer": "input_1"}), True),
+    ], ids=["over-both-no-layer", "over-one-no-layer", "over-both", "over-one"])
+    def test_a_call_lands_in_a_node_of_two_inputs_when_the_nodes_own_would_run(
+        self, client, user_and_token, tmp_curio, monkeypatch, code, lands,
+    ):
+        from utk_curio.backend.app.agents.domain import map_edits
+        from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+        again = edit_features_code(map_edits.read(code)["settings"], 2)
+        if lands:
+            assert _marked(again) == ["table_osm_parks"]
+        else:
+            with pytest.raises(ValueError, match="Pick the one to edit"):
+                _marked(again)
+        user, token = user_and_token
+        made, said = self._create(client, user, token, monkeypatch, content=code, inputs=["city", "parks"])
+        if lands:
+            assert [node["node"]["content"] for node in made] == [code.strip()] and len(made[0]["edges"]) == 2, said
+        else:
+            assert made == [] and "No layer for edit 1" in said, said
+
+    def test_code_written_into_a_node_two_inputs_feed_is_held_to_both(
+        self, client, user_and_token, tmp_curio, monkeypatch,
+    ):
+        user, token = user_and_token
+        edit = {"id": "edit", "type": EDIT, "content": NEW_NODE_OF_TWO, "goal": "Mark the buildings", "x": 700, "y": 0}
+        project = _project(client, user, token, [*self.TWO, edit], [
+            {"id": source, "source": source, "target": "edit", "sourceHandle": "out", "targetHandle": circle}
+            for source, circle in (("city", "in"), ("parks", "in_1"))
+        ])
+        _install(client, token, project, NB)
+        att = _attach(client, token, project, NB, target={"kind": "node", "targetId": "edit"})
+        calls = _script(monkeypatch, [_write_tail("edit", _over_one(MARK)), "I could not write it."])
+        body = _run(client, token, project, att, "mark the buildings")
+        assert not _changes(body), "a call that fails once the node writes it over both its inputs landed"
+        [refusal] = _refusals(calls, "node.content.write")
+        assert "No layer for edit 1" in refusal, refusal
+
+    def test_a_solve_holds_its_builder_to_both(self, app, tmp_curio):
+        """The call over one input runs in the sandbox, and would fail once
+        the node writes it over both."""
+        spec = _solve_spec("Mark the parks")
+        spec["dataflow"]["nodes"].append({"id": "parks", "type": DL, "goal": "Parks", "content": LOADER})
+        spec["dataflow"]["edges"].append({"id": "p", "source": "parks", "target": "edit", "targetHandle": "in_1"})
+        right = _over_two({**MARK, "layer": "input_1"}, named='key="osm_id", ')
+        _events, outcome, inputs = _solve_rounds(app, [_over_one(MARK), right], _Sandbox({}), spec)
+        assert [attempt["kind"] for attempt in outcome["attempts"]] == ["map-edits", "executed"], outcome["attempts"]
+        assert "No layer for edit 1" in inputs[1]["validationError"], inputs[1]
+        assert outcome["candidate"] == right.strip()
+
+    def test_so_does_one_that_runs_nothing(self, client, user_and_token, tmp_curio, monkeypatch):
+        user, token = user_and_token
+        project, att, ids, _calls = _applied_what_if(
+            client, user, token, monkeypatch, loaders=2,
+            edit_intent="Remove building 2 by its building_id", edit_code=REMOVE_TWO,
+        )
+        body = client.post(
+            f"/api/agents/projects/{project}/attachments/{att}/solve", json={"verify": False}, headers=_auth(token),
+        ).get_json()
+        result = body["results"][ids["edit"]]
+        assert result["status"] == "failed" and "No layer for edit 1" in result["error"], result
+
+
 #: The two buildings a Map Editor node edits in the Solve tests.
 BUILDINGS = {"type": "FeatureCollection", "features": [
     {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}, "properties": {"building_id": 1}},

@@ -1,0 +1,59 @@
+{
+  "description": "Whether a data connection carries something its target reads: the types of its source's output ports, all together, hold one its target's input ports take. hands and reads are the ports of the two ends, each port the list of its types. why is null for a connection that carries something, else what an agent is told of it: hands-nothing-on for a source that names no type it hands on, a file's export among them, and not-read for one whose types its target does not take. Both ends are node types the reader knows, and the target has an input port. The two sides differ on any other: the page draws no connection of a type it does not know, nor one into a node that takes no input, while the server refuses none of a type it does not know, and its check of how many inputs a node takes refuses the second. Read by src/tests/providers/connectionValidatorCases.test.ts (ConnectionValidator.checkBoxCompatibility) and by backend/tests/test_agents/test_plan_topology.py (plan_topology.data_edge_problems).",
+  "cases": [
+    {
+      "name": "one type at both ends",
+      "hands": [["DATAFRAME"]],
+      "reads": [["DATAFRAME"]],
+      "why": null
+    },
+    {
+      "name": "one type in common among several",
+      "hands": [["DATAFRAME", "GEODATAFRAME"]],
+      "reads": [["RASTER", "GEODATAFRAME"]],
+      "why": null
+    },
+    {
+      "name": "a type of the source's second port",
+      "hands": [["JSON"], ["RASTER"]],
+      "reads": [["RASTER"]],
+      "why": null
+    },
+    {
+      "name": "a type of the target's second port",
+      "hands": [["GEODATAFRAME"]],
+      "reads": [["RASTER"], ["GEODATAFRAME"]],
+      "why": null
+    },
+    {
+      "name": "no type in common",
+      "hands": [["RASTER"]],
+      "reads": [["DATAFRAME", "GEODATAFRAME"]],
+      "why": "not-read"
+    },
+    {
+      "name": "no type in common at any of several ports",
+      "hands": [["JSON"], ["VALUE", "LIST"]],
+      "reads": [["DATAFRAME"], ["GEODATAFRAME", "RASTER"]],
+      "why": "not-read"
+    },
+    {
+      "name": "a target whose port names no type",
+      "hands": [["DATAFRAME"]],
+      "reads": [[]],
+      "why": "not-read"
+    },
+    {
+      "name": "a source with no output port",
+      "hands": [],
+      "reads": [["DATAFRAME"]],
+      "why": "hands-nothing-on"
+    },
+    {
+      "name": "a source whose port names no type",
+      "hands": [[]],
+      "reads": [["DATAFRAME"]],
+      "why": "hands-nothing-on"
+    }
+  ]
+}

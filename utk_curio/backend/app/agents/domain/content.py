@@ -287,7 +287,7 @@ _CONTENT_PARAM_PATHS = {
     "node.create": ("content",),
     "node.content.write": ("content",),
 }
-# Everything BESIDE the content field (nodeType, nodeId, title, goal,
+# Everything BESIDE the content field (nodeType, nodeId, inputs, title, goal,
 # appearance, widgets) keeps a classic-tail budget, never the plan budget.
 _CONTENT_PARAM_REST_MAX_BYTES = TAIL_MAX_BYTES
 
@@ -1972,6 +1972,9 @@ def delegation_instruction(entries: list[tuple[str, str]], *, native_tools: bool
 # model may put around generated code.
 _CONTENT_WRAPPER_KEYS = ("content", "code", "source", "result")
 
+#: A fenced block with nothing in it, when it is the whole of a content.
+_EMPTY_FENCE_RE = re.compile(r"```[A-Za-z0-9.\-]*\s*```")
+
 #: The keys of a content reply that declares widgets: the code, or a chart's
 #: or a map's document, and the widgets it reads that its node does not hold.
 DECLARING_KEYS = frozenset({"content", "widgets"})
@@ -2034,7 +2037,7 @@ def extract_node_content(text: object, *, document: bool = False) -> str:
     — that is response formatting, not code); unfenced text is returned
     trimmed and otherwise untouched — preserving legitimate content outranks
     cosmetic cleanup (the legacy ``not controllable`` sentinel passes through
-    exactly).
+    exactly). A fence with nothing in it is no content.
 
     *document* says the node holds a JSON document, as a chart's or a map's
     does (its template's content kind is ``grammar``). Content given as an
@@ -2079,7 +2082,7 @@ def extract_node_content(text: object, *, document: bool = False) -> str:
             current = largest.group(1).strip()
             continue
         break
-    return current
+    return "" if _EMPTY_FENCE_RE.fullmatch(current) else current
 
 
 _DELEGATION_SUMMARY_MAX_CHARS = 200

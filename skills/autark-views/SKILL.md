@@ -27,7 +27,7 @@ A node that only draws its input hands on what it was fed. A node whose document
 
 ### Its selections
 
-A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, its layer, the field that identifies its rows, how many rows and their keys.
+A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, the field that identifies its rows, the input they came on when the node has several, how many and their keys.
 
 On a map whose "basemap" has "isPick": true, such as one of an aerial photo, and no layer that picks, a person selects the basemap's tiles instead: a double-click selects every tile of its "pickZoom" inside the tile shown there, or drops them when all are selected. Their field is tile_id, a tile's zoom/column/row, such as 17/33632/48716, and the message says how many tiles in place of rows.
 
@@ -37,7 +37,7 @@ On a map whose tiles people select, view.select takes tile ids alone, in values,
 
 ### Each view's picture
 
-view.picture shows one view as the open tab of the person you work for draws it now, over the results that tab holds: the node's first map unless view names another map or a plot by its id, and its first plot when it draws no map. A map's picture is the map as its camera shows it, with its layers, colors and legend, without its buttons; a plot's is the drawing autk-plot made, with its marks, axes and labels. Each is drawn smaller when the view is large. A plot drawn as a table, or any plot drawn as HTML alone, has no picture: read its rows with node.output.read and its document with node.read. Read numbers with node.output.read, never off a picture. A view that has drawn nothing yet has no picture.
+view.picture shows one view as the open tab of the person you work for draws it now, over the results that tab holds: the node's first map unless view names another map or a plot by its id, and its first plot when it draws no map. A map's picture is the map as its camera shows it, with its layers, colors and legend, without its buttons; a plot's is the drawing autk-plot made, with its marks, axes and labels. Each is drawn smaller when the view is large. A plot drawn as a table, or any plot drawn as HTML alone, has no picture: read its rows with node.output.read and its document with node.read. Amounts come from the rows, with node.output.read. What is written in a picture, such as an axis label, a title or a legend, and where it stands, is read off the picture. A view that has drawn nothing yet has no picture.
 
 ### Its interaction edges
 

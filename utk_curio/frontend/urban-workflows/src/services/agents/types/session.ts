@@ -192,6 +192,9 @@ export interface AgentPicturePart {
   row?: number;
   /** A video's time in seconds, for its frame then. */
   at?: number;
+  /** The part of the image a closer look shows: its left, top, right and
+   * bottom sides, each a fraction of the image's width or height. */
+  area?: number[];
   /** Whoever asked, for whom it was drawn and who alone sees it. */
   askedBy: { account?: string; name?: string };
 }
@@ -205,7 +208,7 @@ export interface AgentReportFinding {
   evidence?: string;
   picture?: Pick<
     AgentPicturePart,
-    "pictureId" | "nodeId" | "view" | "tool" | "row" | "at" | "title" | "width" | "height"
+    "pictureId" | "nodeId" | "view" | "tool" | "row" | "at" | "area" | "title" | "width" | "height"
   >;
 }
 

@@ -497,13 +497,15 @@ class PictureNotDrawn(Exception):
         self.meta = meta
 
 
-def raster_picture(file_name, session_id, saved_path=None, *, account, owners=(), part=None,
+def raster_picture(file_name, session_id, saved_path=None, *, account, owners=(), part=None, area=None,
                    max_cells: int, max_side: int, picture_side: int, picture_bytes: int):
     """``(picture, meta)``: the picture an agent sees of the raster
     *file_name*, or of its part *part*, a JPEG, and what the sandbox says of
     the raster (``X-Curio-Raster``), read as ``relay_raster`` reads it,
     under *session_id* or from *saved_path*, for *account* and *owners*,
-    and drawn in the read's process (``/raster-picture``). A raster of more
+    and drawn in the read's process (``/raster-picture``); with *area*, the
+    part of the raster that bounds, drawn as large
+    (``sandbox/reads/media.is_area``). A raster of more
     than *max_cells* cells, or with a side longer than *max_side*, is
     refused, 413, with what the sandbox says of it, and nothing is drawn.
 
@@ -522,6 +524,8 @@ def raster_picture(file_name, session_id, saved_path=None, *, account, owners=()
     params = {**_sandbox_read_params(file_name, session_id, saved_path), "maxCells": max_cells, "maxSide": max_side}
     if part is not None:
         params["part"] = part
+    if area is not None:
+        params["area"] = ",".join(map(repr, area))
     too_long = PictureNotDrawn(415, f"the raster's picture is larger than {picture_bytes} bytes")
     try:
         resp = sandbox_request(

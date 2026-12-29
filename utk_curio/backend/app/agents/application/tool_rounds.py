@@ -530,15 +530,18 @@ def _egress_cost(tool_id: str, params: dict) -> int:
 
 
 def _show_the_room_its_skills(project_id: str, loop_ctx: dict) -> None:
-    """The agent at work in the room lists the skills it loaded
-    (``in_the_room.uses_skills``). It runs after each skill.read that is not
-    refused, an already-loaded answer and a file's read included, though
-    neither loads a skill. A failure to show them is logged and leaves the
-    read as it was: its answer and its record stand. A room it failed to show
-    is shown again only at the next such read, so a failure at the turn's
-    last read is never shown."""
+    """The agent at work in the room lists the skills its run holds and
+    loaded (``in_the_room.uses_skills``). It runs once the pick for the
+    message gave the run skills (``skill_picks``), and after each skill.read
+    that is not refused, an already-loaded answer and a file's read included,
+    though neither loads a skill. A failure to show them is logged and leaves
+    the pick or the read as it was: its answer and its record stand. A room
+    it failed to show is shown again only at the next such read, so a failure
+    at the turn's last read is never shown."""
+    run = loop_ctx["skills"]
     try:
-        agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"), loop_ctx["skills"].loaded)
+        agents_room.uses_skills(project_id, loop_ctx.get("attachment_id"),
+                                [*agents_room.held_skills(run), *run.loaded])
     except Exception:  # noqa: BLE001 - the read is done; only the room's list waits for the next one
         log.warning("the room of dataflow %s could not be shown the skills attachment %s loaded",
                     project_id, loop_ctx.get("attachment_id"), exc_info=True)
@@ -877,8 +880,8 @@ _NATIVE_OK_STATUSES = frozenset({"ok", "proposed", "applied"})
 #: How long a failed call's reason may be: one line under the reply (#447).
 _FAILURE_REASON_MAX_CHARS = 300
 
-#: A URL's query string. A search provider's key rides there
-#: (``CURIO_SEARCH_URL``), and transport errors repeat the URL they failed on.
+#: A URL's query string, where a key may ride: cut out of what is shown and
+#: kept of a failed call.
 _URL_QUERY = re.compile(r"\?[^\s'\"()<>]+")
 
 
@@ -1061,6 +1064,16 @@ class _RunConversation:
     @property
     def messages(self) -> list:
         return self._native if self.native_tools else self._fenced
+
+    def compose_again(self, compose) -> None:
+        """Open each form with its system turn as *compose* gives it now
+        (``prepare._prepare_run``'s ``compose(native=...)``), both composed
+        first, so a failure leaves both as they were."""
+        fenced = compose(native=False)
+        native = compose(native=True) if self._native is not None else None
+        self._fenced[0] = fenced
+        if native is not None:
+            self._native[0] = native
 
     def offer(self) -> dict:
         """The next call's tool keywords. None on the fenced protocol, so its

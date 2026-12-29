@@ -3,7 +3,8 @@
 ``scripts/ci_skill_evals.py run`` writes one folder per model, the
 ``agent_eval.py skills`` run folder of that model (``results/<model>/skills-*/``),
 and then calls this. It reads each folder's ``run.json`` (the model, the
-commit, each skill's measure and the web search its runs asked, which the
+commit, each skill's measure, and the web search its runs asked with the test
+cases recorded results answered instead, both of which the
 page and the summary name under their heading), its ``summary.json`` (each
 skill's pass rates and trigger rates, as the runner counted them) and every
 run's own record and transcript, and shows, per model and skill:
@@ -12,10 +13,14 @@ run's own record and transcript, and shows, per model and skill:
   since main's last run (``--previous``, its per-model summaries);
 - the floor (``skill_eval_floors.json``), which a skill measured whole is held
   to;
-- how often the skill reached the model (loaded, handed or in the preamble);
+- how often the skill reached the model (picked for the message, loaded,
+  handed or in the preamble);
 - the trigger rates;
+- of each model, how long its runs waited for the pick of their message's
+  skills (``pickSeconds`` in each run's record) and how many got no answer;
 - reliability, counted from each run's record: its turns on native tools and
-  on fenced blocks, calls the output cap cut, and runs left in an error;
+  on fenced blocks, calls the output cap cut, of all calls but the picks, and
+  runs left in an error;
 - tokens, time and, for a model ``skill_eval_prices.json`` prices, dollars at
   list price.
 
@@ -125,6 +130,8 @@ class SkillRow:
     input_tokens: int = 0
     output_tokens: int = 0
     seconds: float = 0.0
+    #: The pick each run asked for: the seconds it took, and whether it answered.
+    picks: list = field(default_factory=list)
     failures: list = field(default_factory=list)
     error_paths: list = field(default_factory=list)
     #: The runs of the visual set the test itself failed, not the model.
@@ -190,6 +197,11 @@ class ModelRun:
         return sum(row.errors for row in self.rows)
 
     @property
+    def picks(self) -> list[tuple[float, bool]]:
+        """The picks its runs asked for, the quickest first (:attr:`SkillRow.picks`)."""
+        return sorted(pick for row in self.rows for pick in row.picks)
+
+    @property
     def input_tokens(self) -> int:
         return sum(row.input_tokens for row in self.rows) + int(self.as_grader.get("input_tokens") or 0)
 
@@ -239,7 +251,7 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dic
     protocols, fell_back = _protocols(transcript)
     row.turns.update(protocols)
     row.fallbacks += fell_back
-    calls = [call for call in record.get("modelCalls") or [] if isinstance(call, dict)]
+    calls = [call for call in record.get("modelCalls") or [] if isinstance(call, dict) and not call.get("pick")]
     row.model_calls += len(calls)
     row.cut_calls += sum(1 for call in calls if call.get("cut"))
     timing = record.get("timing") if isinstance(record.get("timing"), dict) else {}
@@ -248,6 +260,8 @@ def _add_record(row: SkillRow, record: dict, path: str, transcript, checked: dic
     row.input_tokens += int(timing.get("input_tokens") or 0) + int(grader.get("inputTokens") or 0)
     row.output_tokens += int(timing.get("output_tokens") or 0) + int(grader.get("outputTokens") or 0)
     row.seconds += float(record.get("seconds") or 0)
+    if record.get("pickSeconds") is not None:
+        row.picks.append((float(record["pickSeconds"]), record.get("pickedSkills") is not None))
     for place, result in enumerate([] if unseen else grading.get("assertion_results") or [], start=1):
         if isinstance(result, dict) and not checked.get(place, result.get("passed") is True):
             evidence = "Its check decides it." if place in checked else str(result.get("evidence") or "")[:400]
@@ -491,6 +505,28 @@ def _graders_lines(models: list[ModelRun]) -> list[str]:
     return lines
 
 
+#: The picks' table: what it is of, and its columns, heading and value.
+PICKS_SAID = ("Before a model answers a message, it is asked which skills the message needs, and the answer waits for "
+              "that pick: how long, in the runs that asked for one, and how many of them got no answer.")
+PICKS = (
+    ("Model", lambda run: run.model),
+    ("Runs", lambda run: f"{len(run.picks):,}"),
+    ("Median", lambda run: f"{statistics.median(took for took, _ in run.picks):.1f} s"),
+    ("Slowest twentieth", lambda run: f"{run.picks[len(run.picks) * 19 // 20][0]:.1f} s or more"),
+    ("No answer", lambda run: f"{sum(not answered for _, answered in run.picks):,}"),
+)
+
+
+def _picks_lines(models: list[ModelRun]) -> list[str]:
+    """The picks' table in the job summary, for the models whose runs asked for one."""
+    asked = [run for run in models if run.picks]
+    if not asked:
+        return []
+    return ["", "### The pick of a message's skills", "", PICKS_SAID, "",
+            "| " + " | ".join(name for name, _ in PICKS) + " |", "|" + "---|" * len(PICKS),
+            *("| " + " | ".join(value(run) for _, value in PICKS) + " |" for run in asked)]
+
+
 def per_skill(models: list[ModelRun]) -> list[tuple[str, dict[str, dict], list[str]]]:
     """Each skill any model measured: its success per model, and the models it fails on."""
     names = sorted({name for run in models if run.scored for name in run.scored["skills"]})
@@ -632,6 +668,17 @@ def searched(models: list[ModelRun]) -> str | None:
     return "; ".join(found) or None
 
 
+def recorded(models: list[ModelRun]) -> str | None:
+    """The test cases whose runs asked no search, as recorded results answered
+    them, by skill, as each model's ``run.json`` names them
+    (``recordedSearches``); None when there is none."""
+    found: dict[str, set] = {}
+    for run in models:
+        for skill, cases in (run.meta.get("recordedSearches") or {}).items():
+            found.setdefault(skill, set()).update(cases)
+    return ", ".join(f"{skill} {' and '.join(map(str, sorted(found[skill])))}" for skill in sorted(found)) or None
+
+
 def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_url: str | None) -> str:
     """The job summary: the verdict, then per model its totals and its skills."""
     visual = scope.get("set") == VISUAL
@@ -639,9 +686,10 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
     lines.append(f"What this run measured: **{scope.get('measure', '?')}**. " + " ".join(
         f"{line}." for line in (scope.get("why") or [])[:6]))
     lines.append("")
-    search = searched(models)
+    search, by_record = searched(models), recorded(models)
     if search:
-        lines += [f"Web search: **{search}**.", ""]
+        lines += [f"Web search: **{search}**." + (
+            f" Answered from recorded results instead: **{by_record}**." if by_record else ""), ""]
     if page_url:
         name = VISUAL_PAGE if visual else PAGE
         lines += [f"[Open {name}]({page_url}): every model, skill and failed assertion.", ""]
@@ -654,6 +702,7 @@ def markdown(models: list[ModelRun], problems: list[str], *, scope: dict, page_u
     for run in models:
         lines.append(f"| `{run.model}` | {_probe(run)} | {run.runs} | {run.errors} | "
                      f"{(run.input_tokens + run.output_tokens) / 1e6:.2f}M | {_cost(run)} |")
+    lines += _picks_lines(models)
     board = leaderboard(models)
     if board:
         version = board[0].scored.get("version")
@@ -820,10 +869,12 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
              f"<p>What this run measured: <b>{escape(str(scope.get('measure', '?')))}</b>.</p><ul>"]
     parts += [f"<li>{escape(line)}</li>" for line in scope.get("why") or []]
     parts.append("</ul>")
-    search = searched(models)
+    search, by_record = searched(models), recorded(models)
     if search:
         parts.append(f"<p>Web search: <b>{escape(search)}</b>. The numbers of a skill whose agents search the "
-                     "web compare only with runs of the same search.</p>")
+                     "web compare only with runs of the same search." + (
+                         f" Answered from recorded results instead, the same in every run: <b>{escape(by_record)}</b>."
+                         if by_record else "") + "</p>")
     if problems:
         parts.append('<h2 class="bad">Failed</h2><ul>')
         parts += [f'<li class="bad">{escape(problem)}</li>' for problem in problems]
@@ -841,6 +892,14 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
             _cell(f"{run.output_tokens:,}", True), _cell(_cost(run) or "not priced", True),
         ]) + "</tr>")
     parts.append("</table></div>")
+    asked = [run for run in models if run.picks]
+    if asked:
+        parts.append(f'<h2>The pick of a message\'s skills</h2><p class="muted">{escape(PICKS_SAID)}</p>'
+                     '<div class="wrap"><table><tr>' + "".join(f"<th>{escape(name)}</th>" for name, _ in PICKS)
+                     + "</tr>")
+        parts += ["<tr>" + "".join(_cell(value(run), name != "Model") for name, value in PICKS) + "</tr>"
+                  for run in asked]
+        parts.append("</table></div>")
     parts += _benchmark_html(models)
     board = graders(models)
     if board:
@@ -896,8 +955,8 @@ def page(models: list[ModelRun], problems: list[str], *, scope: dict, run_url: s
     passed = "that passed, by its checks or else its grader" if scope.get("set") == VISUAL else "its grader passed"
     parts.append(f'<p class="muted">Pass rates are the share of a test case\'s assertions {passed}, '
                  "averaged over the runs. Native turns: agent turns that called tools natively, of all turns. "
-                 "Cut calls: model calls the output cap cut, of all calls. Cost: tokens at the list prices of "
-                 "scripts/skill_eval_prices.json, the grader's among them.</p>")
+                 "Cut calls: model calls the output cap cut, of all calls but the picks. Cost: tokens at the list "
+                 "prices of scripts/skill_eval_prices.json, the grader's among them.</p>")
     if any("<figcaption>" in part and "photo by " in part for part in parts):
         parts.append('<p class="muted">Curio\'s sample photos are from Mapillary, each by the photographer named under '
                      'it, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>')

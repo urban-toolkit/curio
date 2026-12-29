@@ -455,6 +455,8 @@ def test_each_number_the_prose_states_is_filled_from_the_code_that_owns_it(page,
     monkeypatch.setattr(importlib.import_module(module), name, 987)
     told = "\n".join([
         content.tail_instruction(tools.grant_descriptions(["catalog.search", "discovery.search"])),
+        # A tool with a text of its own for native calls is described by the page's other text without them.
+        *(contract.description for contract in tools.REGISTRY.values() if contract.native_description),
         *(json.dumps(spec) for spec in tools.native_tools(list(tools.REGISTRY))),
     ])
     assert told.count("987") >= source.count(marker), f"{name} set to 987 reached the runs {told.count('987')} times"

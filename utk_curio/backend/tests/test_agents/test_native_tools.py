@@ -59,8 +59,8 @@ TEMPLATES = [
         "id": "python-computation", "label": "Python Computation",
         "category": "computation", "engine": "python", "editor": "code",
         "description": "Run python analysis code.", "hasWidgets": True,
-        "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "[1,n]"}],
-        "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
+        "inputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "[1,n]"}],
+        "outputPorts": [{"types": ["DATAFRAME", "JSON"], "cardinality": "1"}],
     },
 ]
 
@@ -385,7 +385,8 @@ class TestMutations:
         body = _run(client, headers, project, att)
         refused = _run_calls()[1][-1]
         assert refused["is_error"] is True
-        assert refused["content"] == "refused: params.content must be a non-empty string"
+        assert refused["content"] == ("refused: the Python Computation template comes with no code of its own to start "
+                                      "from: give the node's whole content in params.content")
         assert [p["tool"] for p in body["content"] if p["type"] == "change"] == ["node.create"]
 
     def test_the_plan_is_a_call_whose_errors_come_back_as_its_result(self, client, headers, project):

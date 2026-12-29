@@ -117,6 +117,7 @@ from utk_curio.backend.app.packages.application.starters import (
     content_starters,
     declared_widgets,
     generate_package_starters,
+    working_starter,
 )
 from utk_curio.backend.app.packages.application.model_packages import (
     ListedModelPackage,
@@ -211,6 +212,7 @@ __all__ = [
     "content_starters",
     "declared_widgets",
     "generate_package_starters",
+    "working_starter",
     "seed_dev_packages",
     "install_package_from_archive",
     "install_package_from_directory",

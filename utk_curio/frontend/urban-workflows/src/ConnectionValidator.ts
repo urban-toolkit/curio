@@ -29,6 +29,12 @@ export class ConnectionValidator {
         return _outputProxy;
     }
 
+    /**
+     * Whether a data connection from *outNodeType* into *inNodeType* carries
+     * something: the types of the source's output ports, all together, hold
+     * one the target's input ports take. The twin of the agents'
+     * `plan_topology.data_edge_problems`; both run ConnectionValidator.cases.json.
+     */
     static checkBoxCompatibility(
         outNodeType: NodeType | undefined,
         inNodeType: NodeType | undefined

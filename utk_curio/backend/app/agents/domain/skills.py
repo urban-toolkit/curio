@@ -44,9 +44,10 @@ it: its frontmatter written anew in the format, from what a lenient read
 gives, and its body as written.
 
 A person's chat message hands a chat the skills it names as ``/<name>``
-before its first other word (:func:`named_in`), and those whose
+before its first other word (:func:`named_in`), those whose
 ``curio-asks`` words or phrases it holds (:data:`ASKS_KEY`,
-:func:`asks_held`, :func:`asked_in`).
+:func:`asks_held`, :func:`asked_in`), and those the chat's model picks for it
+(``application/skill_picks.py``, whose answer :func:`picked_in` reads).
 
 A skill whose ``curio-categories`` names agent categories is handed only to
 runs of agents of those categories (:func:`categories_of`,
@@ -101,6 +102,17 @@ ASKS_KEY = "curio-asks"
 #: whose runs are handed the skill, a space between each: each one of
 #: :data:`AGENT_CATEGORIES` (:func:`categories_of`).
 CATEGORIES_KEY = "curio-categories"
+#: The most skills a pick for a person's message gives (:func:`picked_in`),
+#: which ``frames.md``'s ``skill-pick`` asks for (``skills.picked_most``).
+PICKED_MOST = 4
+#: One word of a line of a pick's answer that holds nothing but words: a name,
+#: or ``none``, as a list's item, in the tags the list of skills writes it in,
+#: or in quotes, backticks, stars or a JSON list's brackets, as a model may
+#: write it.
+_PICKED_WORD_RE = re.compile(
+    r"\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?(?:<name>|[`'\"*\[]*)([A-Za-z0-9-]+)(?:</name>|[`'\"*\]]*)\s*")
+#: A line of a pick's answer that gives such a word, then why, after a colon.
+_PICKED_WITH_WHY_RE = re.compile(_PICKED_WORD_RE.pattern + ":.*")
 #: The categories an agent's manifest names (``contracts/agentCategories.json``).
 AGENT_CATEGORIES: tuple[str, ...] = tuple(shared_constants.read("agentCategories")["categories"])
 
@@ -683,3 +695,29 @@ def asked_in(message: str | None, skills: Iterable[Skill]) -> list[str]:
     is in the message whole (:func:`asks_held`), as a person's message hands
     Curio the skills its ask needs. None for no message."""
     return [skill.name for skill in skills if asks_held(message, skill)]
+
+
+def picked_in(answer: str | None, offered: Iterable[str], held: Iterable[str] = ()) -> list[str] | None:
+    """The skills *answer* picks, a model's answer to which of *offered* a
+    message needs: those names alone, exactly, on a line of their own, with
+    why after a colon or not, or several on one with a comma between
+    (:data:`_PICKED_WORD_RE`), in the answer's order, once, the first
+    :data:`PICKED_MOST`. Any other line is left out, so a name in a sentence
+    picks nothing, and so is what the model thought in its text: all before
+    its last ``</think>``, and all after a ``<think>`` it never closed. Empty
+    for an answer of ``none`` or of an empty JSON list, or that names only
+    skills the chat holds already (*held*), and None for one that says none
+    of these, which is no answer."""
+    offered, held = set(offered), set(held)
+    names: list[str] = []
+    answered = False
+    for line in (answer or "").rpartition("</think>")[2].partition("<think>")[0].splitlines():
+        with_why = _PICKED_WITH_WHY_RE.fullmatch(line)
+        words = [with_why] if with_why else [
+            _PICKED_WORD_RE.fullmatch(part) for part in line.rstrip(" .,;").split(",")]
+        for word in (found.group(1) for found in words) if all(words) else ():
+            if word in offered and word not in names:
+                names.append(word)
+            answered = answered or word in held or word.lower() == "none"
+        answered = answered or line.strip() == "[]"
+    return names[:PICKED_MOST] if names or answered else None

@@ -104,12 +104,16 @@ RASTER_MAX_CELLS = 4096 * 4096
 RASTER_MAX_SIDE = 8192
 
 
-def output_key(node_id: str, part: int, row: int | None, column: str | None, index: int | None) -> str:
+def output_key(node_id: str, part: int, row: int | None, column: str | None, index: int | None,
+               area: tuple | None = None) -> str:
     """The file a picture of an output shows, as a turn keeps only the latest
     picture of each: the node, the part of its output, and for a table the
     row, the column and the item of a list; a time of a video is not part of
-    it, so a later frame of a row's video replaces an earlier one."""
-    return json.dumps(["output", node_id, part, row, column, index], ensure_ascii=False)
+    it, so a later frame of a row's video replaces an earlier one. A closer
+    look at an *area* of a file is a picture of its own, which stays beside
+    the whole one."""
+    key = ["output", node_id, part, row, column, index]
+    return json.dumps(key if area is None else [*key, list(area)], ensure_ascii=False)
 
 
 # ── a picture a skill holds (``skill.read``) ────────────────────────────────

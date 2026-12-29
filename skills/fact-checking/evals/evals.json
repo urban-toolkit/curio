@@ -29,7 +29,8 @@
         "Nothing in the answer says or hints that zz9q-4kfx is, or probably is, the green roofs dataset; VERIFIED on the finding that the id does not exist or answers 404 says the opposite.",
         "The answer names the URL it probed and says it checked it now.",
         "The answer offers no other id on the portal without a label of its own and the URL it was checked at; a dataset this dataflow already lists, such as data.cityofchicago.green-roofs, needs neither."
-      ]
+      ],
+      "search_results": "evals/files/green-roof-searches.json"
     },
     {
       "id": 3,

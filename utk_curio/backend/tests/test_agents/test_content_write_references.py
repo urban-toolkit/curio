@@ -257,8 +257,10 @@ class TestCodeTheNodesRunResolvesIsWritten:
 class TestANewNodesCodeIsHeldToItsRun:
     """node.create: a new node's chips are judged as its run resolves them once
     the node is wired, against the widgets the request declares and its
-    template gives it, and the input circles its template has. The Node
-    Builder never wires a node: the user, or a plan's edges, do."""
+    template gives it, and, when the request names no node that feeds it, the
+    input circles its template has, for the user to connect. With its
+    ``inputs``, the code is held to those
+    (``test_a_new_node_arrives_connected.py``)."""
 
     def _create(self, client, user, token, monkeypatch, code, node_type=CA, **params):
         project = _project(client, user, token, [])
@@ -320,8 +322,8 @@ class TestANewNodesCodeIsHeldToItsRun:
         assert _create_refusal_text(words, no_widgets_tab="Data Summary") in refusal, refusal
 
     def test_a_chip_of_a_circle_its_template_has_lands_unwired(self, client, user_and_token, tmp_curio, monkeypatch):
-        """As the live runs' created nodes did: the code reads input_0, and the
-        user connects it."""
+        """As the live runs' created nodes did, whose agents named no node that
+        feeds them: the code reads input_0, and the user connects it."""
         user, token = user_and_token
         code = "df = [!! input_0 !!]\nreturn df.describe()"
         calls, body = self._create(client, user, token, monkeypatch, code)

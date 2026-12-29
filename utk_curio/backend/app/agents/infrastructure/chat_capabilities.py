@@ -39,9 +39,10 @@ offered", which the trial, asked then with 32 tokens and no room, also said of
 a reply the cap cut while the model was still thinking. That endpoint is asked
 again (:func:`_still_holds`).
 
-A run offered native tools that its endpoint refuses (a 400 or 422) carries on
-with the fenced protocol. Once that fenced call succeeds, the refusal is the
-answer for an endpoint the table does not know
+A run offered native tools that its endpoint refuses (a 400 or 422), without
+the skills picked for its message too when it held some (``turn_loop``),
+carries on with the fenced protocol. Once that fenced call succeeds, the
+refusal is the answer for an endpoint the table does not know
 (:func:`record_native_refusal`), so the next run starts fenced. A refusal of a
 request that carries a picture (``providers.PicturesRefused``) is none of the
 tools: the run asks again with a line in place of each picture, on the same

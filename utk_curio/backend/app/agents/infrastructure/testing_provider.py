@@ -51,6 +51,14 @@ and :func:`reset` releases every one.
 When nothing matches, :data:`FALLBACK_REPLY` is returned rather than raising:
 a test that forgot to script one leg of a multi-turn conversation should fail
 on the assertion it cares about, not on an exception from the provider.
+
+The pick of a message's skills, which each person's message asks before its
+turn's first round (``application/skill_picks.py``), is answered apart from
+all this (:func:`run_scripted_pick`): ``none``, for no tokens, unless a test
+scripts its answer (:func:`push_picks`). It takes no reply of the queues, is
+in none of the records above, and the monitor counts it as no request, so a
+test that scripts a turn scripts the turn's own calls alone. :func:`picks`
+gives what each one asked.
 """
 
 from __future__ import annotations
@@ -108,6 +116,10 @@ _holds: dict[str, threading.Event] = {}
 _holding: dict[str, int] = {}
 #: Ids the next nodes an apply creates are given (:func:`next_node_id`).
 _node_ids: deque = deque()
+#: The answers scripted for the next picks of a message's skills, and the
+#: ``messages`` of each pick asked (:func:`run_scripted_pick`).
+_picks: deque = deque()
+_picks_asked: deque = deque(maxlen=MAX_CAPTURED)
 
 
 class TestingProviderUnavailable(RuntimeError):
@@ -215,8 +227,13 @@ def _routed_reply(messages: list):
 
 
 def reset() -> None:
-    """Drop anything still queued and everything captured, and release every
-    hold, so no call waits for a test that is over. Call between tests."""
+    """Drop anything still queued and everything captured, release every
+    hold, so no call waits for a test that is over, and spare no endpoint
+    (``providers.spared``) for what a test's model answered. Call between
+    tests."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    providers.forget_spared()
     with _lock:
         _queue.clear()
         _by_attachment.clear()
@@ -227,6 +244,8 @@ def reset() -> None:
         _chat_capabilities.clear()
         _chat_capabilities.update(_DEFAULT_CHAT_CAPABILITIES)
         _node_ids.clear()
+        _picks.clear()
+        _picks_asked.clear()
         _release_every_hold()
 
 
@@ -388,12 +407,7 @@ def run_scripted_turn(
     ``ValueError`` for native calls scripted where the call offered no tool to
     call: a real model could not have made them.
     """
-    if not enabled():
-        raise TestingProviderUnavailable(
-            'The "testing" LLM provider is only available when CURIO_TESTING is set. '
-            "Configure a real provider in API Settings."
-        )
-
+    _refuse_outside_a_test_run()
     with _lock:
         # Recorded before the pop, so a reply and the prompt that drew it keep
         # the same index in a multi-round run.
@@ -415,6 +429,50 @@ def run_scripted_turn(
         reply, usage = routed, None
     else:
         reply, usage = queued if queued is not None else (FALLBACK_REPLY, None)
+    return _given(reply, usage, usage_out, tools, tool_choice)
+
+
+def push_picks(*answers: str | dict, usage: dict | None = None) -> None:
+    """Queue the answers of the next picks of a message's skills, in order,
+    each a reply as :func:`push_reply` takes one."""
+    with _lock:
+        _picks.extend((answer, usage) for answer in answers)
+
+
+def picks() -> list:
+    """The ``messages`` of every pick asked since the last :func:`reset`."""
+    with _lock:
+        return [list(messages) for messages in _picks_asked]
+
+
+def run_scripted_pick(messages: list, usage_out: dict | None = None):
+    """The turn that answers a pick of a message's skills (the module
+    docstring), made under the bounds its thread is in, as a real call is
+    (``providers.bounded``)."""
+    from utk_curio.backend.app.agents.infrastructure import providers
+
+    _refuse_outside_a_test_run()
+    with _lock:
+        _picks_asked.append(list(messages))
+        scripted = _picks.popleft() if _picks else None
+    if scripted is None:
+        return providers.ChatTurn.of("none")
+    with providers._watched():
+        return _given(*scripted, usage_out, None, "auto")
+
+
+def _refuse_outside_a_test_run() -> None:
+    """Raise :class:`TestingProviderUnavailable` on a server that is none of a test run's."""
+    if not enabled():
+        raise TestingProviderUnavailable(
+            'The "testing" LLM provider is only available when CURIO_TESTING is set. '
+            "Configure a real provider in API Settings."
+        )
+
+
+def _given(reply, usage: dict | None, usage_out: dict | None, tools: list | None, tool_choice: str):
+    """The turn the scripted *reply* gives, once its hold, when it has one, is
+    released, or the error it scripts; what it spent goes in *usage_out*."""
     if isinstance(reply, dict) and reply.get("hold"):
         _wait_for_release(str(reply["hold"]))
     if isinstance(reply, dict) and reply.get("error") is not None:

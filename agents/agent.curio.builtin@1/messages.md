@@ -246,11 +246,11 @@ params.q must be a non-empty query string
 
 ## tools.search-not-configured
 
-web search is not configured for this deployment: CURIO_SEARCH_URL (--agent-search-url) has no {q} where the query goes - verify direct URLs with web.fetch instead
+web search is not configured for this deployment: CURIO_SEARCH_URL (--agent-search-url) must be an http or https URL with {q} where the query goes - verify direct URLs with web.fetch instead
 
 ## tools.search-provider-failed
 
-the search provider failed: {exc}
+the search provider could not be reached, or broke off its answer: search again later, or read a page you know with web.fetch
 
 ## tools.search-provider-empty
 
@@ -445,6 +445,10 @@ your dataflowPlan was invalid: fix exactly these problems and resend the complet
 
 params.content must be a non-empty string
 
+## mint.no-code-to-start-from
+
+the {label} template comes with no code of its own to start from: give the node's whole content in params.content
+
 ## mint.content-object-for-code
 
 params.content is a JSON {json_type}, but a {label} node holds {engine} code: send the code itself in params.content, as one string. Only a chart's or a map's node takes a JSON document as its content.
@@ -466,12 +470,36 @@ Nothing was written. A {label} node has no Widgets tab: it holds no widgets, so 
 ## mint.create-references
 
 {problems}
-No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects. A scenario chip goes in the spec of the chart or map that draws it.
+No node was added. Declare in "widgets" each widget the code reads, and read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the nodes in "inputs" feed in their order. A scenario chip goes in the spec of the chart or map that draws it.
 
 ## mint.create-references-no-widgets
 
 {problems}
-No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the user connects, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+No node was added. A {label} node has no Widgets tab: it holds no widgets, so its code reads none. Read a value another node gives from one of the template's input circles (input_0, input_1, ...), which the nodes in "inputs" feed in their order, or write the value in the code. A scenario chip goes in the spec of the chart or map that draws it.
+
+## mint.inputs-invalid
+
+params.inputs must list the ids of the nodes that feed the new one, in the order of its input circles, such as ["<node id>"]: leave it out when you cannot tell which feed it
+
+## mint.input-unknown
+
+params.inputs[{i}] {node_id} is no node of this dataflow: give the node's id, as dataflow.read lists it
+
+## mint.inputs-none-taken
+
+params.inputs: a {label} node takes no input: leave inputs out
+
+## mint.inputs-too-many
+
+params.inputs: a {label} node takes at most {most} and you gave {count}: give no more than that, or first add a step that joins them and give that one
+
+## mint.input-hands-nothing-on
+
+params.inputs[{i}]: {source} hands nothing on, so it feeds no node: give the node that gives the data, such as the one that feeds {source}
+
+## mint.input-not-read
+
+params.inputs[{i}]: {source} hands on {hands}, and a {label} node reads {reads}: give a node that hands on one of those, or first add a step that turns what {source} gives into one
 
 ## change.content-written
 
@@ -524,6 +552,31 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
+
+## change.node-input
+
+{source} feeds its {circle}
+
+## change.node-fed
+
+It is connected already: {inputs}. Say so in your reply
+
+## change.node-not-fed
+
+Nothing feeds its {circles} yet: say in your reply which node the user connects there
+
+## change.node-empty-data
+
+Its {widgets} holds no dataset yet: give it one, or say in your reply that the user picks one there
+
+## change.node-own-code
+
+It starts from the code its template comes with, which you change when the user asked for something else:
+{code}
+
+## change.node-input-lost
+
+{gone} was removed as the node landed, so that connection was not drawn: tell the user
 
 ## change.plan-landed
 
@@ -728,6 +781,18 @@ the plan wires invalid interaction edges:
 ## plan.interaction-views-invalid
 
 the plan names views its interaction edges cannot join:
+
+## plan.data-edges-invalid
+
+the plan draws data connections that would carry nothing:
+
+## plan.edge-hands-nothing-on
+
+edges[{i}] {source} → {target}: {source} hands nothing on, so it feeds no node: connect {target} to the node that gives the data, such as the one that feeds {source}
+
+## plan.edge-not-read
+
+edges[{i}] {source} → {target}: {source} hands on {hands}, and {target} reads {reads}: connect a node that hands on one of those, or put a step between them that turns what {source} gives into one
 
 ## plan.edge-closes-cycle
 
@@ -1859,7 +1924,7 @@ press its row's Solve in the {name}'s chat to build {node} from it
 
 ## delegate.in-words-alone
 
-[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. What you make of the text takes a call of your own.{there}]
+[This delegation changed nothing in the dataflow and put nothing up for the user's review: all it gave is the text above. Do not say that it made or changed anything. To put any of it in the dataflow, make a call of your own.{there}]
 
 ## delegate.ask-there
 
@@ -3153,7 +3218,7 @@ the server holds no output of what feeds {node}, so there are no lines to check.
 
 ## network.no-editor-either
 
-If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one before {node}, and the user connects it.
+If the user wants lines mended here, tell them this too: network.fix writes its mends into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one, connected to what feeds {node}, and the user connects it to {node}.
 
 ## network.browser-only
 
@@ -3333,7 +3398,7 @@ What you can do
 
 ## network-fix.card-line
 
-Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add the node, and you connect it.
+Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add it, connected to {above}, and you connect it to {node}.
 
 ## network-fix.misfits
 
@@ -3851,6 +3916,10 @@ index must be a whole number from 0, naming one item of a cell that holds a list
 
 at must be a number of seconds from 0, naming a frame of a video; leave it out for the frame its poster shows
 
+## output-picture.area-invalid
+
+area must be the left, top, right and bottom sides of a part of the picture, each a fraction from 0 to 1 of its width or height, such as [0, 0.25, 0.5, 0.75] for the middle of its left half; leave it out for the whole picture
+
 ## output-picture.name-not-text
 
 column must be the name of one column of the output, as text
@@ -3940,6 +4009,10 @@ item {index} of row {row}'s {column}
 
 {file}, its frame at {at} seconds
 
+## output-picture.a-part
+
+the part at {area} (left, top, right, bottom) of {file}
+
 ## output-picture.the-raster
 
 the raster node {node_id} returned
@@ -3978,7 +4051,7 @@ values are found in one column: name it with column, such as "building_id"
 
 ## output-rows.selected-invalid
 
-selected must be true: it reads the rows an agent selected in one view of the node, named by view when the node has several
+selected must be true: it reads the rows selected in one view of the node, named by view when the node has several: an agent's selection or, when none stands there, that of the person you work for
 
 ## output-rows.name-not-text
 
@@ -3998,7 +4071,39 @@ node {node_id}'s output has {count} parts, counted from 0, so it has no part {pa
 
 ## output-rows.no-selection
 
-no agent has selected rows in {view}: node.read lists each view's selection by its count
+nobody has selected rows in {view}: node.read lists each view's agent selection by its count, and the message you answer lists what the person you work for selected
+
+## output-rows.no-selection-in-context
+
+no agent has selected rows in {view}, and what the person you work for selected is not in your context: read it by its values, with column, when you know them, or ask which rows they mean
+
+## output-rows.own-which-view
+
+the person you work for has a selection in several views of {node}: name one with view: {views}
+
+## output-rows.own-no-values
+
+the person you work for has selected {count} in {view}, and their message names none of them, so they cannot be found here: ask which ones they mean
+
+## output-rows.own-tiles
+
+{view} selects the tiles of its map, which are rows of no table, so there are none to read. The person you work for has selected {count} there, by {field}: {values}.
+
+## output-rows.own-selection
+
+The person you work for selected these.
+
+## output-rows.own-selection-not-exact
+
+The person you work for selected {rows} rows here, and their message names them by {values} values of {field}, which {count} rows of this output hold: these are not exactly the rows they selected, so say so.
+
+## output-rows.own-selection-in-a-part
+
+The person you work for selected {rows} rows here, and their message names them by {values} values of {field}. These are the {count} rows of part {part} alone that hold one of those values. The node's other inputs may hold some too: read each with part. Never say that these are the rows they selected.
+
+## output-rows.agents-and-own
+
+An agent selected these. The person you work for has another selection there, of {count}, which their message lists.
 
 ## output-rows.not-on-the-server
 

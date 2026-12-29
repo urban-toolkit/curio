@@ -1397,6 +1397,14 @@ class TestExtractNodeContent:
         assert content.extract_node_content(None) == ""
         assert content.extract_node_content("   ") == ""
 
+    def test_a_fence_with_nothing_in_it_is_no_content(self):
+        for fence in ("```python\n```", "```\n```", "```json\n\n```", " ```python```\n", "```python\n  \n```"):
+            assert content.extract_node_content(fence) == "", repr(fence)
+            assert content.extract_node_content(json.dumps({"content": fence})) == "", repr(fence)
+        # What only opens a fence, or holds one in a text, is as it was.
+        for code in ("```python", "fence = '``````'", "```python\n# a note\n```\n```\n```"):
+            assert content.extract_node_content(code), repr(code)
+
     def test_a_document_given_as_an_object_is_its_json_text(self):
         """A node that holds a JSON document, a chart's or a map's, takes its
         document as an object or an array too: its JSON text, which takes the

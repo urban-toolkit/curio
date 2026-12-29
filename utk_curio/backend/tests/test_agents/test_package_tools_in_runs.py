@@ -37,6 +37,7 @@ from utk_curio.backend.tests.test_agents.test_editors_drive_agents import (  # n
 )
 from utk_curio.backend.tests.test_agents.test_native_tools import _stream
 from utk_curio.backend.tests.test_agents.test_package_skills import _project
+from utk_curio.backend.tests.test_agents.test_skill_picks import picking  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 - scripted is a fixture
     DF,
     ENDPOINT,
@@ -52,6 +53,7 @@ from utk_curio.backend.tests.test_agents.test_skill_runs import (  # noqa: F401 
     _tail,
     _turns,
     _user_agent,
+    _wrapped,
     scripted,
 )
 
@@ -278,6 +280,39 @@ def test_a_fenced_run_is_told_each_tools_description_and_a_native_one_is_offered
     # Curio's own tools are offered as they were.
     curios_own = {spec["name"]: spec for spec in tools.native_tools(_curios(NB))}
     assert curios_own.items() <= offered.items()
+
+
+def test_a_pick_and_a_request_asked_again_without_it_change_the_skills_of_a_run_and_none_of_its_tools(
+    client, account, scripted, picking,  # noqa: F811 - the fixture imported above
+):
+    """The chat's model picks the package's skill for the message. Its server
+    refuses the native request with that skill and without it, so the turn
+    goes on fenced and holds it again. Each request offers, or is told of,
+    the tools the run was prepared with, and the package's tool answers a
+    call there."""
+    testing_provider.script_chat_capabilities(tools=True)
+    pid = _project(client, scripted, packages=[line_tools.LINE_TOOLS], nodes=NODES)
+    att = _attach(client, scripted, pid, NB)
+    prepared = _prepared(account, pid, att)
+    refused = {"error": "tools are not supported", "status": 400}
+    testing_provider.push_picks(line_tools.SKILL)
+    testing_provider.push_replies(
+        refused, refused, _calls("fenced", line_tools.COUNT, {"nodeId": "count"}), "It never ran.")
+
+    answer = _run(client, scripted, pid, att)
+
+    assert (answer["reply"], answer["skills"]["picked"]) == ("It never ran.", [line_tools.SKILL])
+    native, without, fenced, last = _run_calls()
+    held = [line_tools.SKILL in _wrapped(_slot(call[0], "skills")) for call in (native, without, fenced, last)]
+    assert held == [True, False, True, True]
+    names = [spec["name"] for spec in prepared["native_tools"]]
+    assert {tool_names.wire_name(tool) for tool in (*line_tools.READS, *line_tools.CHANGES)} <= set(names)
+    assert [offer["tools"] for offer in testing_provider.offered()[:4]] == [names, names, [], []]
+    told = _slot(prepared["fenced_system"], "tool-protocol")
+    assert line_tools.COUNT in told
+    assert _slot(fenced[0], "tool-protocol") == _slot(last[0], "tool-protocol") == told
+    assert _slot(native[0], "tool-protocol") == _slot(without[0], "tool-protocol") != told
+    assert last[-1]["content"] == f"[tool result] {line_tools.COUNT}: error\n{NOTHING_RAN}"
 
 
 def test_a_packages_page_may_word_a_parameter_curio_adds(account):
