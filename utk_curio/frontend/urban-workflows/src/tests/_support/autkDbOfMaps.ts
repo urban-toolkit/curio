@@ -44,10 +44,13 @@ class AutkDb {
         return { crs: WORKSPACE_CRS, precisionGrid: 0.01 };
     }
 
+    /** The points autk-grammar's one query moves out of degrees: a list of their longitudes and one of their latitudes, each answered by its place. */
     async rawQuery({ query }: { query: string }) {
-        const [, longitude, latitude] = /ST_Point\(([^,]+), ([^)]+)\)/.exec(query)!;
-        const [x, y] = inWorkspace(Number(longitude), Number(latitude));
-        return [{ x, y }];
+        const [longitudes, latitudes] = [...query.matchAll(/unnest\(\[([^\]]*)\]::DOUBLE\[\]\)/g)].map(([, numbers]) => numbers.split(", ").map(Number));
+        return longitudes.map((longitude, i) => {
+            const [x, y] = inWorkspace(longitude, latitudes[i]);
+            return { i, x, y };
+        });
     }
 
     async loadGeojson({ outputTableName, geojsonObject, coordinateFormat, layerType }: any): Promise<void> {

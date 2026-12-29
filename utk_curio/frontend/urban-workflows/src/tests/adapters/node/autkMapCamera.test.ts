@@ -467,7 +467,7 @@ describe("a camera's center", () => {
   /** autk-db, standing in: its transform puts any center at (*x*, *y*) of World Mercator. */
   const transformingTo = (x: number, y: number) => ({
     getWorkspaceConfiguration: () => ({ crs: "EPSG:3395" }),
-    rawQuery: async () => [{ x, y }],
+    rawQuery: async () => [{ i: 0, x, y }],
   });
   const centered = (center: number[]) => oneMap({ center, pitch: 30 });
 
