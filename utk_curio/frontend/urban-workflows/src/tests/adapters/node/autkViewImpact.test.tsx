@@ -324,6 +324,18 @@ describe('any other pass a node leaves out is named in its line', () => {
     await node.run({ compute: [sky], map: { layerRefs: [{ dataRef: 'city' }] } });
     expect(node.lastOutput()).toEqual({ code: 'success', content: 'sky: this pass did not run, since spots has no rows.' });
   });
+
+  test('in a map of a basemap alone with nothing wired in, where one that sees from places fails', async () => {
+    const map = { basemap: { source: 'osmLight' }, camera: { center: [-74.01, 40.71], zoom: 15 }, layerRefs: [] };
+    const older = mountAutkNode('left-out-of-a-basemap', undefined, { input: '' });
+    await older.run({ compute: [sky], map });
+    expect(older.lastOutput()).toEqual({ code: 'success', content: 'sky: this pass did not run, since this node holds no table spots.' });
+
+    const node = mountAutkNode('impact-over-a-basemap', undefined, { input: '' });
+    await node.run({ compute: [byClass()], map });
+    expect(node.lastOutput()).toEqual({ code: 'error', content: 'change: this pass cannot run, since this node holds no table eyes.' });
+    expect(mockRuns).toHaveLength(1);
+  });
 });
 
 describe('a node that computes and draws', () => {

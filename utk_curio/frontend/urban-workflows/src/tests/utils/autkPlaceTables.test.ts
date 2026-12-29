@@ -15,7 +15,7 @@
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 
 import {
-  INPUT_ROW, documentTableRefs, drawnRows, heightUses, passLeftOut, passesAtHand, rowsAsGiven, tablesToLoad, writtenTables,
+  INPUT_ROW, documentTableRefs, drawnRows, heightUses, noPassRuns, passLeftOut, passesAtHand, rowsAsGiven, tablesToLoad, writtenTables,
 } from "../../utils/autkInput";
 
 const CITY = { id: "city", dataRef: "city", afterRef: "city_with_tower", type: "buildings", objectIdProperty: "building_id" };
@@ -160,6 +160,18 @@ describe("a pass a node leaves out is told", () => {
     expect(passLeftOut({ ...sky, viewpoints: { dataRef: "eyes", direction: { bearing: "b" } } }, holds)).toBeNull();
     expect(passLeftOut({ ...sky, aggregation: { type: "classes", by: "class" } }, holds)).toBeNull();
     expect(passLeftOut({ ...sky, layers: [{ ...GROUND, classProperty: "class" }] }, holds)).toBeNull();
+  });
+
+  test("when the node loads no table at all, where one that is never left out fails", () => {
+    const leftOut: string[] = [];
+    noPassRuns([sky, { type: "windows", dataRef: "city", floors: 2, outputTableName: "panes", workspace: "east" }], leftOut);
+    expect(leftOut).toEqual([
+      "sky: this pass did not run, since this node holds no table eyes.", "east/panes: this pass did not run, since this node holds no table east/city.",
+    ]);
+    const fails = (pass: object, words: string) => expect(() => noPassRuns([pass], [])).toThrow(words);
+    fails(impact({ workspace: "east" }), "east/change: this pass cannot run, since this node holds no table east/eyes.");
+    fails({ ...sky, aggregation: { type: "classes", by: "class" } }, "sky: this pass cannot run, since this node holds no table eyes.");
+    fails({ type: "impcat", outputTableName: "change" }, "change: this pass cannot run, since this node holds no table it names.");
   });
 });
 

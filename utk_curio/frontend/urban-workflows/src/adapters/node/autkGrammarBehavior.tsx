@@ -31,8 +31,8 @@ import {
 import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
-    loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem, tableKeyOf,
-    tablePositions, tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
+    loadableSource, madeTables, noPassRuns, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem,
+    tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -2410,6 +2410,8 @@ export const useAutkGrammarBehavior = (
                     if (!rasterGone()) showToast(outcome.message, 'error');
                     return;
                 }
+                // A basemap draws with no table at all, and no pass runs then.
+                if (spec.data.length === 0 && Array.isArray(spec.compute)) noPassRuns(spec.compute, leftOut);
 
                 // Each plot the document did not size fills its own pane (see
                 // utils/autkPlotSizing): at the pane's width, which autk-plot

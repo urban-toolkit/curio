@@ -170,7 +170,11 @@ describe('a pass that measures what is seen from places looks out over tables in
   /** What the server answers for each: its recorded answer, and the part of one that says the unit (backend/tests/test_coordinate_systems.py). */
   const IS_FEET = recorded['EPSG:3435'] as unknown as CoordinateSystem;
   const IS_METRES: CoordinateSystem = {
-    definition: { type: 'ProjectedCRS', name: 'ETRS89 / UTM zone 32N', coordinate_system: { axis: [{ unit: 'metre' }, { unit: 'metre' }] } }, places: [],
+    definition: {
+      type: 'ProjectedCRS', name: 'ETRS89 / UTM zone 32N',
+      coordinate_system: { subtype: 'Cartesian', axis: [{ name: 'Easting', direction: 'east', unit: 'metre' }, { name: 'Northing', direction: 'north', unit: 'metre' }] },
+    },
+    places: [],
   };
   const UNKNOWN = 'a system not known to be in metres, and what is seen from a place is in metres';
   /** The walls, and a camera at *place* that looks north. */

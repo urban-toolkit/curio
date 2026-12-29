@@ -477,8 +477,31 @@ export function passLeftOut(pass: any, holds: (key: string) => boolean): string 
       : !holds(autkTableKey(autkWorkspaceOf(pass), source)) ? `this node holds no table ${autkTableKey(autkWorkspaceOf(pass), source)}.`
         : null;
   if (why === null) return null;
-  const writes = typeof pass?.outputTableName === "string" && pass.outputTableName ? pass.outputTableName : named ? source : "compute";
-  return `${autkTableKey(autkWorkspaceOf(pass), writes)}: this pass did not run, since ${why}`;
+  return `${passName(pass)}: this pass did not run, since ${why}`;
+}
+
+/** What a node calls *pass* where it says something of it: the key of the table it writes, else of the one it computes over. */
+function passName(pass: any): string {
+  const name = [pass?.outputTableName, passSource(pass)].find((table) => typeof table === "string" && table !== "");
+  return autkTableKey(autkWorkspaceOf(pass), name ?? "compute");
+}
+
+/**
+ * What a node that draws says of *passes* when its run loads no table at all,
+ * as under a map of a basemap alone: autk-grammar's run has no database then,
+ * and runs none of them without a word. Each is told in *leftOut*, as a
+ * compute step tells one whose table it does not hold (`passLeftOut`), and one
+ * that is never left out fails here in words.
+ */
+export function noPassRuns(passes: readonly any[], leftOut: string[]): void {
+  for (const pass of passes) {
+    const told = passLeftOut(pass, () => false);
+    if (told === null) {
+      const [table = "it names"] = documentTableRefs({ compute: [pass] });
+      throw new Error(`${passName(pass)}: this pass cannot run, since this node holds no table ${table}.`);
+    }
+    leftOut.push(told);
+  }
 }
 
 /**
