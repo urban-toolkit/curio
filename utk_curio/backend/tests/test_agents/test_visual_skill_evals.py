@@ -309,6 +309,18 @@ def test_the_agents_that_look_may_answer_a_visual_question_and_the_node_builder_
     assert "node.content.write" in skill_evals._writes("agent.curio.node-builder@1")
 
 
+def test_the_tools_of_the_shipped_packages_are_among_those_an_agent_that_looks_may_hold(tmp_path, monkeypatch):
+    """Those that read, and those that change what a map draws, a setting or
+    a selection."""
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+    from utk_curio.backend.tests._support import tools_test_package as line_tools
+
+    line_tools.copied(line_tools.shipped_with(tmp_path / "shipped", monkeypatch))
+
+    assert all(map(skill_evals._looks, (*line_tools.READS, *line_tools.CHANGES)))
+    assert not any(map(skill_evals._looks, (f"{line_tools.LINE_TOOLS_ID}/none", "test.other/count", "package.install")))
+
+
 def test_a_check_of_a_visual_run_is_none_of_the_text_sets(tmp_path):
     """``evals/evals.json`` is read as it was: a check of what a tab showed,
     which no text run has, is refused there."""

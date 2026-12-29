@@ -239,6 +239,13 @@ def offered_names(tree: ast.Module) -> list[str] | None:
     return None if names is None else list(dict.fromkeys(names))
 
 
+def listed_names(source: str, module: str) -> list[str] | None:
+    """The names the ``__all__`` of *source*, the module *module*, lists
+    (:func:`offered_names`), whether or not each is a function. Raises
+    :class:`FunctionSourceError` when *source* does not parse."""
+    return offered_names(_parse(source, module))
+
+
 def _bindings(tree: ast.Module) -> dict[str, object]:
     """What each name of the module's top level is bound to last, as the module
     runs: a function's definition, ``(the ImportFrom, the name it imports)``,

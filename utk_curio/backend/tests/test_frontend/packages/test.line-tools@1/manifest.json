@@ -1,0 +1,148 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-10-20T12:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {}
+  },
+  "description": "Test package: tools and a skill for Curio's agents, beside one node. Its tools count the rows a node gave, set a widget to that count, find the short lines of a layer a map draws, take them out and select them. It declares no library.",
+  "id": "test.line-tools",
+  "license": "MIT",
+  "name": "Line Tools",
+  "permissions": [],
+  "publisher": "Curio tests",
+  "templates": [
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Count the rows of the table it gets.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": false,
+      "icon": null,
+      "id": "row-count",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "DATAFRAME",
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "label": "Row Count",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "VALUE"
+          ]
+        }
+      ],
+      "source": "sources/row-count.py"
+    }
+  ],
+  "tools": [
+    {
+      "id": "count",
+      "label": "Count rows",
+      "description": "Counts the rows of what a node gave",
+      "effect": "read",
+      "takes": "output",
+      "function": "line_tools:count_rows"
+    },
+    {
+      "id": "short-lines",
+      "label": "Find short lines",
+      "description": "Finds the lines of a layer a map draws that are shorter than a length",
+      "effect": "read",
+      "takes": "lines",
+      "function": "line_tools:short_lines",
+      "parameters": {
+        "under": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 100
+        }
+      },
+      "rows": {
+        "name": "found",
+        "kinds": [
+          "short",
+          "tiny"
+        ]
+      }
+    },
+    {
+      "id": "drop-short",
+      "label": "Take out short lines",
+      "description": "Takes out the lines of a layer that are shorter than a length",
+      "effect": "change",
+      "takes": "lines",
+      "function": "line_tools:drop_short",
+      "parameters": {
+        "under": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 100
+        },
+        "keep": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 20,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "under"
+      ],
+      "saves": true
+    },
+    {
+      "id": "set-to-count",
+      "label": "Set a widget to the count",
+      "description": "Sets a widget of a node to how many rows the node gave",
+      "effect": "change",
+      "takes": "output",
+      "function": "line_tools:set_to_count",
+      "parameters": {
+        "widget": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      },
+      "required": [
+        "widget"
+      ]
+    },
+    {
+      "id": "pick-short",
+      "label": "Select short lines",
+      "description": "Selects the lines of a layer a map draws that are shorter than a length",
+      "effect": "change",
+      "takes": "lines",
+      "function": "line_tools:pick_short",
+      "parameters": {
+        "under": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "under"
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

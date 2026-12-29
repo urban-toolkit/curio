@@ -99,13 +99,27 @@ def test_the_base_entry_holds_a_page_for_each():
 def test_a_run_is_told_of_each_tool_what_the_tools_page_says(monkeypatch):
     """Each tool's description, its native description and the text of each
     of its parameters are its section of ``tools.md``; the texts several tools
-    take are its ``parameters`` section. No text of the page goes unused."""
+    take are its ``parameters`` section, and the parameters Curio adds to a
+    package's tool have theirs in ``package-tool``, as has what a selection
+    takes of such a tool. That section alone words messages again, each one of
+    ``messages.md`` with values it gives. No text of the page goes unused."""
     from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import agent_text
+    from utk_curio.backend.app.packages.domain import tools as package_tools
 
     _fresh_loader(monkeypatch)
     texts = tools.tool_texts()
-    assert set(texts) == {*tools.REGISTRY, tools.DELEGATE_TOOL, tools.SHARED_PARAMETERS}
+    assert set(texts) == {*tools.REGISTRY, tools.DELEGATE_TOOL, tools.PACKAGE_TOOL, tools.SHARED_PARAMETERS}
+    assert [name for name, text in texts.items() if text.messages] == [tools.PACKAGE_TOOL], (
+        "a tool of Curio's says its messages itself")
+    curios = agent_text.sections(agent_text.MESSAGES_PAGE)
+    for name, text in texts[tools.PACKAGE_TOOL].messages.items():
+        assert agent_text.places(text) <= agent_text.places(curios[name]) and text != curios[name], name
     shared = dict(texts[tools.SHARED_PARAMETERS].parameters)
+    added = texts[tools.PACKAGE_TOOL]
+    assert (added.description, added.native_description) == ("", None)
+    assert {*added.parameters, "nodeId"} == {*package_tools.CURIO_PARAMETERS, tools.ROWS_OF_A_TOOL}
+    assert "nodeId" in shared
     used_shared = set()
     for tool_id, contract in tools.REGISTRY.items():
         text = texts[tool_id]

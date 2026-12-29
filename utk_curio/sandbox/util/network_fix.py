@@ -41,6 +41,7 @@ import numpy as np
 
 from utk_curio.sandbox.util import js_values, network_check, network_tools
 from utk_curio.sandbox.util.feature_edits import _id_key
+from utk_curio.sandbox.util.map_layers import PlacesById
 from utk_curio.sandbox.util.network_check import ON_A_LINE
 from utk_curio.sandbox.util.network_tools import corner_key
 
@@ -304,10 +305,7 @@ class Mending:
         self.part_of: dict = {}
         self.gone, self.gone_metres = 0, 0.0
         self._groups, self._ids, self._held, self._new_ids = groups, ids, held, new_ids
-        self._places: dict = {}
-        for of, line_id in enumerate(ids):
-            for name in (_id_key(line_id), ("text", js_values.string(line_id))):
-                self._places.setdefault(name, []).append(of)
+        self._places = PlacesById(ids)
         self._pairs: set = set()
         self._gone_by: dict = {}
         self._begin()
@@ -372,7 +370,7 @@ class Mending:
         """``(places, count)``: the lines the id *wanted* names, by that very id
         or by its text when none has it, as their places in the layer, and how
         many of its rows hold the id."""
-        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted))) or []
+        places = self._places.of(wanted)
         return places, max(len(places), self._held[_id_key(self._ids[places[0]])]) if places else 0
 
     def _draft(self, at) -> _Draft:

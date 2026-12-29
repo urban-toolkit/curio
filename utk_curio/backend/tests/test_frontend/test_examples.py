@@ -206,6 +206,15 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # Urban Pulse on two cities, a scenario each: its photos and its known
+    # places loaded, Activity Grids and Find Pulses, the pulses named, a Map
+    # Editor of the regions, one grid for the map, and the map. Similar Pulses
+    # reads both, and three charts are linked to each other and to the maps.
+    ("48-urban-pulse-city-rhythms.json", 23, 35,
+     {"curio.builtin/data-loading": 4, "curio.activity-pulses/activity-grids": 2,
+      "curio.activity-pulses/find-pulses": 2, "curio.activity-pulses/similar-pulses": 1,
+      "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
+      "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
     # The lots of Downtown Brooklyn, year by year: a package's node links those
     # that cover the same ground, and nine Python steps work out what eight
     # charts and three maps draw. Seven interaction edges link the views: each
@@ -254,6 +263,10 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # In each city the pulses and the places that name them, the activity and
+    # the time chosen, and the map of both; Similar Pulses, and the rows of the
+    # beats at the time chosen.
+    "48-urban-pulse-city-rhythms.json": 8,
     # The three nodes in view, of what the settings choose and of the lots of
     # one block, the filter and the lots to plot.
     "52-downtown-brooklyn-lots.json": 5,
@@ -261,7 +274,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 52))
+KEPT_FOR_PORTS = set(range(43, 52)) - {48}
 
 
 def test_examples_present():
@@ -276,6 +289,29 @@ def test_examples_present():
     assert prefixes == [n for n in range(1, len(prefixes) + len(KEPT_FOR_PORTS) + 1) if n not in KEPT_FOR_PORTS], (
         f"Example prefixes have gaps or duplicates, or one kept for a port has landed: {prefixes}"
     )
+
+
+def test_no_dashboard_tile_covers_another():
+    """The tiles a shipped dataflow pins lie beside each other, and none is under
+    the least size, since the page opens such a tile at its own default, over
+    its neighbors."""
+    with open(os.path.join(REPO_ROOT, "utk_curio", "frontend", "urban-workflows", "src", "constants.ts"), encoding="utf-8") as fh:
+        constants = fh.read()
+    least = [int(re.search(rf"export const {name} = (\d+);", constants).group(1)) for name in ("MIN_NODE_WIDTH", "MIN_NODE_HEIGHT")]
+    dashboards = 0
+    for path in sorted(glob.glob(os.path.join(EXAMPLES_DIR, "*.json")) + glob.glob(os.path.join(EXAMPLES_DIR, "dataflows", "*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            nodes = (json.load(fh).get("dataflow") or {}).get("nodes") or []
+        place = ("dashboardX", "dashboardY", "dashboardWidth", "dashboardHeight")
+        tiles = {node["id"]: [node[key] for key in place] for node in nodes if node.get("dashboardPinned") and all(key in node for key in place)}
+        dashboards += bool(tiles)
+        name = os.path.basename(path)
+        small = [tile for tile, (_, _, width, height) in tiles.items() if width < least[0] or height < least[1]]
+        assert not small, f"{name}: tiles under {least[0]} by {least[1]}: {small}"
+        covered = [(one, other) for one, (x, y, width, height) in tiles.items() for other, (left, top, wide, high) in tiles.items()
+                   if one < other and x < left + wide and left < x + width and y < top + high and top < y + height]
+        assert not covered, f"{name}: tiles that cover each other: {covered}"
+    assert dashboards >= 6, f"only {dashboards} shipped dataflows place their tiles"
 
 
 def test_each_example_has_markdown_walkthrough():

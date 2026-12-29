@@ -78,8 +78,8 @@ describe("AgentReviewCard (an install's review, memo dev/41)", () => {
 });
 
 describe("AgentReviewCard: a review of a change saved before agents edited the dataflow directly", () => {
-  /** Every tool whose work now lands as the agent's change; the first test
-   * holds it to the shared file (contracts/agentChanges.json). */
+  /** Every tool whose work now lands as the agent's change, which the first
+   * test holds to the page's rule. */
   const CHANGE_TOOLS = [
     "dashboard.write", "dataflow.plan.write", "network.fix", "node.content.write", "node.create",
     "node.settings.write", "scenario.duplicate", "view.select",
@@ -102,9 +102,11 @@ describe("AgentReviewCard: a review of a change saved before agents edited the d
     status,
   });
 
-  it("the kinds here are the tools the shared file names", () => {
-    const { AGENT_CHANGE_TOOLS } = require("../../services/agents/agentChanges");
-    expect([...AGENT_CHANGE_TOOLS].sort()).toEqual(CHANGE_TOOLS);
+  it("each kind here lands as a change, and no install does", () => {
+    const { landsAsAChange } = require("../../services/agents/agentChanges");
+    const { ACCOUNT_INSTALL_TOOLS } = require("../../services/agents/agentEditors");
+    expect(CHANGE_TOOLS.filter(landsAsAChange)).toEqual(CHANGE_TOOLS);
+    expect([...ACCOUNT_INSTALL_TOOLS, "project.install"].filter(landsAsAChange)).toEqual([]);
   });
 
   it.each(CHANGE_TOOLS)(

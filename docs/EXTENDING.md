@@ -49,6 +49,7 @@ packages/<packageId>@<major>/
 ├── sources/        ← Python / JS starters, or the TSX behavior hooks
 ├── scripts/        ← REQUIRED for custom UI: the compiled behaviors.js bundle
 ├── skills/         ← optional: what the package tells Curio's agents, one folder per skill (§9)
+├── tools.md        ← what agents are told of the tools the manifest defines for them (§10)
 └── starters/       ← optional per-template starter snippets
 ```
 
@@ -453,7 +454,7 @@ My Node's route is a single handler in [`api/routes.py`](../utk_curio/backend/ap
 
 Deep Umbra and Spatial Join's package are bundled in-repo under [`packages/`](../packages/); a package of your own goes there too. Seeding covers `curio.builtin@1` plus, when Curio starts with `--with-examples`, whatever the shipped example dataflows declare as dependencies (`example_dep_package_ids` in [`backend/app/packages/application/seeding.py`](../utk_curio/backend/app/packages/application/seeding.py)). Example 24 declares `model.scout.deep-umbra@1`, so Deep Umbra is installed with the examples. A package in neither set is one users opt in to by clicking **Add to project** in the catalog. Generally:
 
-- **Bundled-and-auto-installed** → `curio.builtin@1`, which every user must have, and, with `--with-examples`, the packages a shipped dataflow declares (`curio.weather@1`, `curio.media@1`, `curio.parcel-history@1`, `curio.rasterization@1`, `curio.segmentation@1`, `curio.vega-lite@1`, and the model packages `model.curio.ddrnet23-slim@1`, `model.curio.sam3@1`, `model.curio.tile2net@1`, `model.scout.deep-umbra@1` and `model.scout.weather-gnn@1`).
+- **Bundled-and-auto-installed** → `curio.builtin@1`, which every user must have, and, with `--with-examples`, the packages a shipped dataflow declares (`curio.activity-pulses@1`, `curio.weather@1`, `curio.media@1`, `curio.parcel-history@1`, `curio.rasterization@1`, `curio.segmentation@1`, `curio.vega-lite@1`, and the model packages `model.curio.ddrnet23-slim@1`, `model.curio.sam3@1`, `model.curio.tile2net@1`, `model.scout.deep-umbra@1` and `model.scout.weather-gnn@1`).
 - **Bundled-and-installable** → optional first-party packages like `ai.utk.uhvi@1` and `curio.building-proposals@1`. Visible in the catalog without a remote registry roundtrip.
 - **Remote** → publishing through Curio's catalog endpoint, for third-party packages. Same manifest schema.
 
@@ -655,8 +656,10 @@ you. See [`docs/AUTHORING-NODES.md`](AUTHORING-NODES.md) for the walkthrough.
 - [ ] `packages/<id>@<major>/manifest.json`: templates with behavior keys, port shapes, palette ordering, and an `iconRef` naming any Font Awesome solid or brands icon (§6 step 7).
 - [ ] `packages/<id>@<major>/README.md`: shown in the catalog. Cover setup, env vars, costs.
 - [ ] `packages/<id>@<major>/integrity.json`: regenerate after every edit with `python scripts/regen_integrity.py packages/<id>@<major>` (§6 step 8).
+- [ ] `packages/SHIPPED.md`: once the package is added to git, run `python scripts/shipped_packages.py`, which lists the packages git holds.
 - [ ] *(If a dataflow that uses it belongs under a tag or a data type its code does not show)* `dataflowCategories` in the manifest (§1).
 - [ ] *(If a template draws a view)* `view` in the template (§1), the behavior's `picture` and `select` registered beside its hook (§4.4), and a views skill (§9).
+- [ ] *(If agents have to ask its method something, or to change something with it)* `tools` in the manifest, and their page, `tools.md` (§10).
 
 **Behavior hooks in the package** (the normal case: no Curio rebuild needed)
 
@@ -879,7 +882,7 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
   - **The file** has the fields above but `trigger_queries`, and refuses any other. Each test case has a `dataflow` whose every node runs on the server, and can hold:
     - `selected`: what the person selected before asking, a list in the shape a tab tells it: each a `node`, its `view` when the node has several, the `field`, how many `rows` or `tiles`, and their `keys`;
     - `network`: `{"node": "<a map's id>", "layer": "<name>", "tolerance": <metres>}`, its `layer` optional: the map whose lines are checked again after the run, at a tolerance `network.check` takes, from 0.5 to 10.
-  - **Who answers:** an agent whose manifest delegates to none and holds only tools that read, look, select, try or mend (`LOOKS` in [`skill_evals.py`](../utk_curio/backend/app/agents/evaluation/skill_evals.py)), so no model writes code that runs. The View Analyst, the Evaluator and the Network Fixer do.
+  - **Who answers:** an agent whose manifest delegates to none and holds only tools that read, look, select, try or mend, or a shipped package's (`_looks` in [`skill_evals.py`](../utk_curio/backend/app/agents/evaluation/skill_evals.py)), so no model writes code that runs. The View Analyst, the Evaluator and the Network Fixer do.
   - **Its checks** are those above, a `tool` check's `args` reading the arguments of every call, a read's among them, and three more:
     - `selection`: a `view` of `node` holds exactly `values`, in any order, in `field` when named; `"values": []` is no agent's selection there;
     - `picture`: the model was sent a picture of `node`, of its `view` or its `row` when named. Its `node` can list several nodes, any of which counts, such as a Simple View and the node that feeds it, whose rows are the same;
@@ -919,3 +922,133 @@ CURIO_EVAL_BASE_URL='<base URL>' CURIO_EVAL_API_KEY='<key>' CURIO_EVAL_MODEL='<m
     Each skill's floor in [`skill_eval_floors.json`](../scripts/skill_eval_floors.json), 15 points under its baseline, shows on the report beside its pass rate and fails nothing.
 
   `test_skill_evals.py` holds every skill's `evals/evals.json` to the rules above, `test_visual_skill_evals.py` covers the visual set's file, checks and faults, `test_visual_answers.py` works out again what its answers and their assertions take from the data Curio ships, and `test_visual_skill_evals_e2e.py` runs it in Chrome.
+
+## 10. Defining a tool
+
+A skill tells Curio's agents how to use your package. A **tool** is a function of the package that they call: it answers them, or it gives a change of the dataflow, which Curio makes. Define one when an agent has to ask your method something, or change something, that [Curio's own tools](AGENT-TOOLS.md) cannot. [Tools from packages](AGENT-TOOLS.md#tools-from-packages) says which agents hold it and what people see of it.
+
+The examples below are those of [`test.line-tools@1`](../utk_curio/backend/tests/test_frontend/packages/test.line-tools@1/), a test package with a tool of each kind.
+
+**The smallest tool** counts the rows a node gave. It is three things:
+
+1. a function, in a module of the package's `sources/`, which the module's `__all__` names:
+
+   ```python
+   def count_rows(value):
+       """How many rows *value*, what a node gave, has."""
+       return {"summary": f"{len(value):,} rows."}
+   ```
+
+2. an entry in the manifest's `tools`:
+
+   ```json
+   "tools": [
+     {
+       "id": "count",
+       "label": "Count rows",
+       "description": "Counts the rows of what a node gave",
+       "effect": "read",
+       "takes": "output",
+       "function": "line_tools:count_rows"
+     }
+   ]
+   ```
+
+3. a section of `tools.md`, beside the manifest, named by the tool's id, which tells agents what it does:
+
+   ```markdown
+   ## count
+
+   Count the rows of what a node gave. Params: {"nodeId": "..."}, the node, which defaults to the one this agent is attached to. Returns summary, a sentence for the user. It changes nothing.
+   ```
+
+An agent on a dataflow that uses the package calls `test.line-tools/count` with a node's id, and reads:
+
+```json
+{"summary": "1,204 rows. Read from the dataflow's last results.", "nodeId": "trees", "source": "last"}
+```
+
+**The manifest.** A package defines at most 8 tools, each with these fields ([`node-package.v4.json`](schemas/node-package.v4.json) is the full reference):
+
+| Field | What it says |
+|---|---|
+| `id` | The tool's id, in a template's form, and none of the package's templates'. Agents call it as `<packageId>/<id>` |
+| `label`, `description` | For people, a line each: its name, at most 60 characters, and what it does, at most 160 |
+| `effect` | `read`, for a tool that answers, or `change`, for one that changes the dataflow |
+| `takes` | What its function gets first. `output`: what a node gave, as a node below it gets it in `input_0`. `lines`: one layer of lines a map draws, such as streets, with the edits its Map Editor holds, run or not |
+| `function` | `<module>:<name>`: a module the package ships, and a name its `__all__` lists |
+| `parameters` | The function's other parameters, each a JSON Schema by its name: a `type` (`string`, `number`, `integer`, `boolean`, `array` or `object`) with its `enum`, its bounds (`minimum`, `maximum`, `minLength`, `maxItems` and the like), its `items` or its `properties` and their `required`, or `oneOf`, the shapes one object may have. Curio checks every call by them |
+| `required` | The parameters every call gives, by name: each one the function has no default for |
+| `rows` | For a read that lists what it found: `name`, what the answer calls the rows, and, when they have some, `kinds`, one of which a call may ask for |
+| `saves` | For a change of lines: with `true`, a call may give `save`, which turns on the Map Editor's **Save output dataset** |
+
+Curio adds the parameters that say where a call works and what it lists, so a tool declares none of these:
+
+| A call of | Gets |
+|---|---|
+| Any tool | `nodeId` |
+| A tool on lines | `view`, `layer` and `key` |
+| A change on an output | `view` and `layer`, for what it selects |
+| A read that lists rows | `from`, and `kind` when its rows have kinds |
+| A change that `saves` | `save` |
+
+A tool that lists rows declares neither `tool` nor `kinds` either: `view.select` takes them to select its rows. A tool's own parameters take at most 8,000 characters in all, as JSON.
+
+**The page.** A tool's section of `tools.md` starts with what it does, its params with their bounds, and what it returns. A model that calls tools by a block of text reads that text alone. Agents read the page as you wrote it. A section may hold three parts after it:
+
+- `### Parameters`: a line `- <name>: <text>` for each parameter, with its bounds, since a model is offered the types alone. A parameter that several tools take has its line once, in a section `## parameters` of the page.
+- `### Native`: a shorter description, for a model that calls tools natively and gets each parameter's text beside it. One over 1,024 characters needs it.
+- `### Messages`: a line `- <id>: <text>` for each of Curio's [messages](../agents/agent.curio.builtin@1/messages.md) that the tool says in its own words, such as `network.no-input`. A text may hold the places its message has, such as `{above}`.
+
+**What the function gets.** First what the tool takes, then each parameter of the call by its name. For `output`, that is the value itself. For `lines`, an object, of which a simple tool needs the table alone:
+
+| | |
+|---|---|
+| `lines.table` | A GeoDataFrame, a row for each line that has a length, every column of it, in the layer's own coordinate system |
+| `lines.key`, `lines.ids`, `lines.names` | The column that names each line, what it holds of each row, and the same as people read it |
+| `lines.node`, `lines.editor` | The names of the map and of the Map Editor that feeds it, `None` when none does |
+| `lines.find(id)` | The positions in `lines.table`, from 0, of the rows whose line *id* names, whether it is given as a number or a text |
+| `lines.cut(text, most=120)` | A text of the data as an answer holds it, cut where white space stands |
+
+And for a change:
+
+| | |
+|---|---|
+| `lines.new_ids` | Ids no line has: `next(lines.new_ids)` is one |
+| `lines.room`, `lines.size(edits, label)` | How many characters of edits the Map Editor's list has room for, and how many *edits* take of it |
+| `lines.earlier` | The table as it would be with the lines this agent took out in earlier calls |
+| `lines.made` | What the tool's calls changed there for the message so far, in order, each a dict: its `label`, how many `edits` it was, and how many lines it `added` and `removed` |
+
+A layer has at most 10,000 lines with 185,000 corners.
+
+**What a read returns** is a dict:
+
+- `summary`: the sentence the agent writes to the user, at most 2,000 characters. Curio adds which results were read.
+- `facts`: what the answer says beside it, each by a name of its own: none of `summary`, `nodeId`, `view`, `editor`, `layer`, `key`, `selects`, `source`, `note` and `next`, nor the name of its rows, which Curio answers.
+- `rows`: all it found, each `{"kind", "places", "tell"}`: its kind, the positions of its lines in the table the function got, from 0, and a dict of what the answer says of it, or a function that gives that dict. Curio adds each row's number `n` and its `kind`, so the dict holds neither. It answers 100 rows at a time, and `view.select` selects their lines on the map, however many.
+- `card`: what the chat shows: a `title`, at most 120 characters, and up to 8 `rows`, each a `name` of at most 60 characters, a `text` of at most 200 and a `value`, a number or a text of at most 40. The chat writes the number 2026 as 2,026, so give a year as a text.
+- `later`: what a later turn of the chat reads in the answer's place, at most 500 characters. It goes on from "It found": `3 lines shorter than 5 metres, of 40`.
+
+The facts and the rows of one answer take at most 28,000 characters together.
+
+**What a change returns** is a dict with one of these:
+
+- `changes`, from a tool on lines: edits for the list of the Map Editor that feeds the map, at most 250 changes, each a row on the card with an **Undo** of its own:
+
+  ```python
+  {"title": f"Took out {line}", "label": "short", "edits": [{"op": "remove", "ids": [line]}]}
+  ```
+
+  `title`, at most 2,000 characters, is the row, and `label`, at most 60, goes with the edits into the list, after the agent's name. An edit redraws a line, `{"op": "geometry", "ids": [id], "geometry": <GeoJSON>}`, adds one, `{"op": "add", "id": <a new id>, "geometry": <GeoJSON>}`, or removes some, as above. A shape is in the coordinate system of `lines.table`. A new line that is a part of one of `lines.table` names that one in `from`, and takes its values. A change that ends a line on another gives that other one's id in the list `on`, `"on": ["w17"]`, and one that redraws a line only to give it a corner gives its id in the list `cornered`. Each is of a line that is there once the change is made. By them Curio knows which change builds on which, and asks a person to undo the later one first.
+- `settings`: settings of the node the call names, as `node.settings.write` takes them: `{"widgets": {"threshold": 4}}`.
+- `select`: rows to select in the view the call names, by their positions in the table the function got, from 0. The table's own index may hold other numbers, so take them as `numpy.flatnonzero(value["height"] > 30).tolist()` does.
+
+Beside it, `summary`, at most 8,000 characters; `title`, the card's, at most 120 characters, with `{node}` where the node's name goes, which `changes` need; and `next`, what the agent does then, at most 2,000. Beside `changes` also `later`, which a later turn reads in place of the titles, such as `3 short lines taken out`, `soFar`, a sentence of at most 1,000 characters that comes last, and `left`, up to 100 places left as they are, each `{"lines": [ids], "why": "kept, as asked"}` with at most 100 lines and, as `why`, a phrase that goes on from their ids, at most 120 characters. The places left take at most 16,000 characters in all, and the titles 150,000, or 20,000 when there is no `later`.
+
+Curio makes a change whole or not at all, on the dataflow as it is once the function answered. One of something else than a line of that layer, a setting that node takes or a row that view draws is refused. So is one worked out on lines, rows or a view that a run or a person changed while the function worked. The agent reads which it was. Once a person stops the turn, nothing lands.
+
+**A call it does not answer** returns `{"refused": "<why, in words for the agent>"}`, at most 2,000 characters, or 8,000 from a change, with `"parameters": True` when a call with other parameters would do.
+
+**How a call runs.** On Curio's server, as the package's nodes do, with the package's modules and libraries, for whoever asked the agent. It has 1,024 MB of memory and the time of a node run (`--exec-timeout`), and what it returns takes at most 2 MB. Calls of one account run one after the other. It reads what everyone in the dataflow sees: the last results, whoever ran them, or else the saved output. What it prints is dropped. An error it raises reaches the agent, with the line of your module it came from.
+
+**The checks.** Curio refuses a package whose tools break these rules when it is installed, imported, published or built, and says which tool and which field. [`test_package_tools.py`](../utk_curio/backend/tests/test_packages/test_package_tools.py) holds the rules, and [`test_package_tool_calls.py`](../utk_curio/backend/tests/test_agents/test_package_tool_calls.py) and [`test_package_tool_changes.py`](../utk_curio/backend/tests/test_agents/test_package_tool_changes.py) follow a call from the agent to its card. Test your own tool as the rest of your method, by calling its function: `types.SimpleNamespace(table=..., ids=..., names=...)` stands for the lines.

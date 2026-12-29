@@ -31,6 +31,9 @@ export interface AgentCard {
   inCatalog?: boolean;
   /** The tools it uses in a chat, what it reads before what it changes and what it proposes to install. */
   tools?: AgentTool[];
+  /** Which tools of the packages its dataflow uses its chat holds beside them:
+   *  all of them, or those that read; null for an agent with no chat. */
+  packageTools?: "all" | "reads" | null;
   /** What another agent, Solve or the agent itself can ask it to do. */
   modes?: AgentMode[];
   /** When each of its prompt files runs, in the order to show them. */
@@ -41,6 +44,8 @@ export interface AgentCard {
 export interface AgentTool {
   id: string;
   label: string;
+  /** The package that defines it, for a package's tool the agent's manifest names. */
+  package?: { dirName: string; name: string };
 }
 
 /** One mode of an agent: the capabilities it covers, the prompt file it runs,

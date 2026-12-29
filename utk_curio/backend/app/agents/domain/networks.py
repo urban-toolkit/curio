@@ -83,18 +83,26 @@ def summary(answer: dict, results: str, editor: str | None) -> str:
                                        parts=f"{answer['counts']['part']:,}"))
     if answer["openEnds"]:
         told.append(agent_text.message("network.summary-open-ends", count=f"{answer['openEnds']:,}"))
-    read = (agent_text.message("view-select.source-last") if results == "last"
-            else agent_text.message("view-select.source-saved"))
-    if answer["edits"]:
-        told.append(agent_text.message("network.summary-with-edits", results=read, editor=editor,
-                                       edits=f"{answer['edits']:,}"))
-    else:
-        told.append(agent_text.message("network.summary-results", results=read))
-    if answer["editsUnmatched"]:
-        told.append(agent_text.message("network.summary-edits-skipped", count=f"{answer['editsUnmatched']:,}"))
-    if answer["sharedIds"]:
-        told.append(agent_text.message("network.summary-shared-ids", count=f"{answer['sharedIds']:,}"))
-    return " ".join(told)
+    return " ".join([*told, *what_was_read(answer, results, editor)])
+
+
+def what_was_read(read: dict, results: str, editor: str | None) -> list:
+    """What closes the summary of an answer on the lines a map draws, of a
+    check or of a package's tool: which of the dataflow's *results* it read
+    (``node_outputs.ForEveryone.kind``), with how many ``edits`` of the Map
+    Editor *editor*, how many of them a run skips (``editsUnmatched``), and how
+    many lines share their id with another (``sharedIds``), as *read* counts
+    them."""
+    source = (agent_text.message("view-select.source-last") if results == "last"
+              else agent_text.message("view-select.source-saved"))
+    told = [agent_text.message("network.summary-with-edits", results=source, editor=editor,
+                               edits=f"{read['edits']:,}") if read["edits"]
+            else agent_text.message("network.summary-results", results=source)]
+    if read["editsUnmatched"]:
+        told.append(agent_text.message("network.summary-edits-skipped", count=f"{read['editsUnmatched']:,}"))
+    if read["sharedIds"]:
+        told.append(agent_text.message("network.summary-shared-ids", count=f"{read['sharedIds']:,}"))
+    return told
 
 
 def listed(problem: dict) -> dict:

@@ -27,7 +27,7 @@ Every node Curio knows about belongs to a **package**, identified by a reverse-d
                                ai.utk.uhvi@1
 ```
 
-A package is a folder with a `manifest.json` (the contract), an optional `sources/` directory (one starter file per node kind, and the Python modules those starters import), an optional `skills/` directory (what the package tells Curio's agents, see [the manifest](#6-the-manifest)), and a few small sibling files (`README.md`, `LICENSE`, `integrity.json`). The manifest declares the **kinds** the package provides, and each kind becomes a draggable node in the palette.
+A package is a folder with a `manifest.json` (the contract), an optional `sources/` directory (one starter file per node kind, and the Python modules those starters import), an optional `skills/` directory (what the package tells Curio's agents, see [the manifest](#6-the-manifest)), and a few small sibling files (`README.md`, `LICENSE`, `integrity.json`, and `tools.md` when it defines tools for the agents). The manifest declares the **kinds** the package provides, and each kind becomes a draggable node in the palette.
 
 ### What ships with Curio
 
@@ -39,6 +39,7 @@ A package is a folder with a `manifest.json` (the contract), an optional `source
 | `curio.parcel-history@1` | Parcel History, the lots of a city followed from one year to the next: **Link Lots Across Years** takes a table with a row for each lot and year, links the lots of a block that cover the same ground, and says which split, which merged and which only took a new number, by the rule of Autark's Urban Chronicles. Read-only, depends on `geopandas`, `numpy`, `pandas`, `scipy` and `shapely`, and installed when Curio starts with `--with-examples`. Its skill, `parcel-history`, tells the agents how to use its node. See its [README](../packages/curio.parcel-history@1/README.md). |
 | `curio.vega-lite@1` | Vega-Lite, fifteen Vega-Lite charts that compare scenarios, each taking one input per scenario: **Lines with a band**, **Curves by group**, **Bars with error bars**, **Ensemble strips**, **Stacked bars with totals**, **Donuts**, **Weighted matrix**, **Dots with a range**, **Bars**, **Grouped bars**, **Lines**, **Points**, **Pie**, **Lollipops** and **Table**. Each chart reads its inputs stacked, as the dataset its chip `[!! inputs !!]` names, and draws its scenarios in their boxes' colors through its scenario chips, and the columns it plots and how it combines them are widgets ([Comparing scenarios](USAGE.md#comparing-scenarios)). Read-only, with no Python libraries, and installed when Curio starts with `--with-examples`. Its skill, `vega-lite-charts`, tells the agents how to use its charts. See its [README](../packages/curio.vega-lite@1/README.md). |
 | `curio.segmentation@1` | Segmentation, the code a segmentation model's node runs and no node of its own: `segment_images`, in its module `semantic_segmentation`, labels every pixel of a collection's images with a Model Catalog model and gives each image its classes' shares and an overlay. DDRNet23-Slim's Image Segmentation calls it, and so does the node of a segmentation model added from the Discovery Catalog; their packages name it, so adding either adds it. Read-only, depends on `numpy`, `pandas` and `pillow`, and installed when Curio starts with `--with-examples`. See its [README](../packages/curio.segmentation@1/README.md). |
+| `curio.activity-pulses@1` | Activity Pulses, the method of the paper Urban Pulse for any events with a place and a time: **Activity Grids** counts the events around each cell of a grid, once for each hour, weekday and month; **Find Pulses** finds the places that stand out in those grids, and when each does; and **Similar Pulses** finds the places that keep the same rhythm as those in a drawn region, in the same area or in another. Read-only, depends on `gudhi`, `scipy`, `rasterio`, `geopandas`, `shapely`, `numpy` and `pandas`, and installed when Curio starts with `--with-examples`. Its skill, `activity-pulses`, tells the agents how to load events for it and how to use its nodes. See its [README](../packages/curio.activity-pulses@1/README.md). |
 | `curio.building-proposals@1` | Building Proposals, designs for new buildings: **Stack Blocks** stands one to six blocks on each outline a column marks in a layer of buildings, such as one drawn in a [Map Editor](USAGE.md#the-map-editor-node), and gives the layer back with them, and with each design's total height and floor area. Read-only, depends on `geopandas`, `numpy`, `pandas`, `pyproj` and `shapely`, and added from the catalog drawer: no example uses it yet, so `--with-examples` does not install it. Its skill, `building-proposals`, tells the agents how to use its node. See its [README](../packages/curio.building-proposals@1/README.md). |
 
 The Node Catalog's drawer and page list node packages only. Model packages (kind `model`), such as the `model.curio.ddrnet23-slim@1`, `model.scout.deep-umbra@1`, `model.scout.weather-gnn@1`, `model.curio.sam3@1` and `model.curio.tile2net@1` that ship with Curio, are the [Model Catalog](MODEL-CATALOG.md)'s: you add, remove and publish them there, the same way. Their nodes are not in the Node Catalog dropdown either: a model's node comes from dropping its card from the Model Catalog drawer onto the canvas.
@@ -244,7 +245,7 @@ A package is portable: you can export it, send it, and the recipient can import 
 
 Open the **Node Catalog** dropdown in the Tools panel and click the **download** icon on your package's row (**Export package**). It saves the package as `<packageId>@<major>.curio.zip`.
 
-The archive holds `manifest.json`, `sources/`, `skills/`, `README.md`, `LICENSE`, and `scripts/`, so a custom-UI package's compiled `behaviors.js` travels with it and the recipient needs no build step. `integrity.json` is left out; the recipient's install regenerates it.
+The archive holds `manifest.json`, `sources/`, `skills/`, `tools.md`, `README.md`, `LICENSE`, and `scripts/`, so a custom-UI package's compiled `behaviors.js` travels with it and the recipient needs no build step. `integrity.json` is left out; the recipient's install regenerates it.
 
 Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder, which matters if you zip a package by hand. The installer ignores the archive's own name and takes the destination from the manifest.
 
@@ -256,7 +257,7 @@ Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder
 
 The `/catalog/nodes` page has the same **Import package** button in its header.
 
-The manifest is validated before the package is installed, and so is each of its skills. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification); the message names the file and what is wrong with it. **Publish** checks the same.
+The manifest is validated before the package is installed, and so is each of its skills and its tools. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification), or a tool its files do not hold as the manifest says; the message names the file or the tool and what is wrong with it. **Publish** checks the same.
 
 The packages the archive's package needs ([`dependencies.packages`](#6-the-manifest)) that your account lacks come with it from the shared catalog. When one is in neither your account nor the catalog, the archive is refused and the message names it: import that one first.
 
@@ -323,6 +324,10 @@ metadata:
 
 A skill names only its own package's templates, and an agent reads it as its author wrote it. A skill can also name, in `curio-asks`, words of a person's chat message that hand it to the chat ([EXTENDING §9](EXTENDING.md#9-writing-a-skill)). Name your skills after your package: a skill named like one of Curio's, or like one that a package before it in the dataflow's lockfile ships, is left out, with a warning in the backend's log. Rasterization's skill, [`rasterization`](../packages/curio.rasterization@1/skills/rasterization/SKILL.md), and the Vega-Lite package's, [`vega-lite-charts`](../packages/curio.vega-lite@1/skills/vega-lite-charts/SKILL.md), are examples.
 
+A package can also define up to 8 **tools** the agents call, in `tools`, each a function of the modules in its `sources/` that reads or changes the dataflow. `tools.md`, beside the manifest, tells agents what each tool does. [EXTENDING §10](EXTENDING.md#10-defining-a-tool) says how to write one, field by field, and [Tools from packages](AGENT-TOOLS.md#tools-from-packages) which agents hold it.
+
+**View details** on a package lists its tools and its skills under **For agents**, each with what it does and a chip: **Reads**, **Changes** or **Skill**. The review before a package is added lists them too.
+
 A package you save or import lands in your package store:
 
 ```
@@ -332,6 +337,7 @@ A package you save or import lands in your package store:
     <template-id>.{py,js,...}
   skills/
     <name>/SKILL.md
+  tools.md                       ← when the package defines tools
   integrity.json                 ← SHA-256 of every shipped file
 ```
 

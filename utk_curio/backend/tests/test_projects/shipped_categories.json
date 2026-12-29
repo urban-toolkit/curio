@@ -479,6 +479,18 @@
       "Rasters"
     ]
   },
+  "48-urban-pulse-city-rhythms": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Topology"
+    ],
+    "data_type": [
+      "Geometries",
+      "Rasters"
+    ]
+  },
   "52-downtown-brooklyn-lots": {
     "tags": [
       "Autark",

@@ -1,0 +1,43 @@
+{
+  "paper": "https://doi.org/10.1109/TVCG.2016.2598585",
+  "upstreams": [
+    {
+      "upstream": "https://github.com/VIDA-NYU/urban-pulse",
+      "commit": "33d839d364dd4da3b2fd548bc79311d18376a492",
+      "license": "BSD-3-Clause",
+      "files": {
+        "ComputePulse/Scalars/ScalarFunction.cpp": "452306f459de0be2d667b7b60ff29c155a7e5148e3c0f9318bc5d52e62e682ad",
+        "ComputePulse/common/utils.cpp": "ccdbb4e0e61bfdc805ce88f62e0afcf98ba500d2fcaf95739d4ab608bedbc3ea",
+        "ComputePulse/Pulse/src/hope/it/works/ct/MergeTrees.java": "44979c337e607a97cf0d527e981a556a9223a820b4c32ecba5489448cecd04a8",
+        "ComputePulse/Pulse/src/hope/it/works/ct/SimplifyCT.java": "33f567776c173300ed40d09e0e790b7410310ec3d2189e4cb3d694766b96b89a",
+        "ComputePulse/Pulse/src/hope/it/works/pulse/UrbanPulse.java": "c5a4737b860ba448d81b66b37f79f356c1fa0ce4bba370c5776de346924d08dd",
+        "ComputePulse/Pulse/src/hope/it/works/pulse/CombinedPulse.java": "41b7254632d2de496c3611731091818bba70f6aba107de9b9b47814d2ff955cb"
+      }
+    },
+    {
+      "upstream": "https://github.com/urban-toolkit/autark",
+      "commit": "12fb678011d9ac8c99afa9388b521122c8b72f75",
+      "license": "MIT",
+      "files": {
+        "usecases/scripts/urban_pulse_python/scalars.py": "690172d022c8bd86ce2f67b1a0403aa775288a6959acbccfaaac20a74c28fcd4",
+        "usecases/scripts/urban_pulse_python/topology_ttk.py": "c1e7ca2ef0fa68757aa4e331814bd97c1c871f82c44553908aed7fdb2135b4bd",
+        "usecases/scripts/urban_pulse_python/simplify.py": "80e3ec111a30e76301f1fe62b5a2728081684185d02bb97e56e5212aee294fef",
+        "usecases/scripts/urban_pulse_python/combine.py": "787c00635a3a713de2e25da997a669d9c4b1a5fc7e1e0bfc714ee66ed7ce556d",
+        "usecases/src/pulse/similarity.ts": "b693edf4777eeb54a000d2d0fb2c3deaa0ba8b0b870cc07cffb1d50f4365a200",
+        "usecases/src/pulse/selection.ts": "9d3b1536b12baf2637a979b33b3bd1a5940da2baa06ac5966e6c837062d0cd17"
+      }
+    }
+  ],
+  "adaptations": [
+    "The method is written anew on libraries: scipy for the density and for joining peaks, GUDHI for the peaks and their persistence, where the first code has its own merge trees and Autark the TTK library. No file is copied.",
+    "Kept from both codes: at each time step the ten peaks that stand out most count as significant, from a persistence of 0.01 up, where the paper's text says 0.2 and no limit. Both are settings of Find Pulses.",
+    "Kept from both codes: peaks are one place up to two cells apart from west to east and one from south to north, where the paper says within 100 m.",
+    "Kept from both codes: a photo counts in every cell of a square of 21 by 21 around it, where the paper stops at 500 m. A photo weighs less than 1e-10 there.",
+    "As Autark: every peak at a pulse's own cells is a maximum beat. The first code lets no time step have more of them than the sparsest one before it, so the few peaks of a quiet hour cap every later hour, weekday and month.",
+    "As the paper: two pulses are compared over every resolution, the one of all events included, which both codes leave out.",
+    "Mended: a cell is placed at its middle, where its density is measured. Both codes place it at its southwest corner.",
+    "Mended: a time step with no event, or the same value everywhere, has no peak.",
+    "Mended: the conditions are whole, and seasons turn around south of the equator. The first code's weekend is Saturday alone, its week ends on Thursday and its spring is April and May.",
+    "The place is an input. The first code and Autark take the bounds, the time zone and the names of two cities as settings; here the node that loads the events hands on their area and local times."
+  ]
+}

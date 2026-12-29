@@ -4,7 +4,11 @@ What a run is told of each tool it is granted, one section per tool by its id. A
 paragraph is the tool's description; `### Native` replaces it for a run that calls tools natively;
 `### Parameters` gives the text of each parameter, by its path in the tool's parameters (`nodes.ref`
 is the `ref` of each entry of `nodes`, and `widgets[]` an entry of `widgets`). The section
-`parameters` holds the texts of the parameters several tools take.
+`parameters` holds the texts of the parameters several tools take. A tool a node package defines is
+told in the `tools.md` of its package, in this same form, and the section `package-tool` holds the
+texts of the parameters Curio adds to it. `### Messages` gives a tool's own words for messages of
+`messages.md`, by their ids. A message that speaks of a check of a network or of its fixes is said in
+those of `package-tool` for a package's tool that has no words of its own for it.
 
 ## dataflow.read
 
@@ -396,6 +400,50 @@ Delegate one specialized capability to the agent that handles it, and receive it
 
 - capability: The capability to delegate.
 - inputs: What the delegate needs for the task, as a JSON object.
+
+## package-tool
+
+### Parameters
+
+- view: The view, by its id, in a node of several.
+- layer: The layer, by its title or its table, when the map draws several.
+- key: The column that names each line, when neither the map nor its {{template.label:curio.builtin/edit-features}} names one.
+- kind: The one kind of row to list. Every kind when left out.
+- from: The number of the first row to list: next, in an earlier answer.
+- save: true turns on the {{template.label:curio.builtin/edit-features}}'s Save output dataset, so that its next run keeps the edited layer in the Data Catalog. Give it alone.
+- problems.tool: With "tool" inside problems, view.select selects the lines in the rows that tool lists, however many. tool is the id of one of your tools of a package that list rows of the lines a map draws. kinds are then that tool's, for rows that have some. key is the column that names each line, and every other key is that tool's own parameter.
+
+### Messages
+
+- network.which-editor: not run: {node} draws the edits of several {{template.label:curio.builtin/edit-features}} nodes. Give layer, the one of lines you mean, or nodeId, one of {editors}.
+- network.no-lines: no layer that {node} draws is made of lines alone, so this tool has none to work on. Give nodeId, another map that draws the lines, or tell the user to give them a layer of their own.
+- network.nothing-feeds: no node feeds {node}, so the server holds no lines of it. Tell the user to connect the node that gives the lines.
+- network.no-input: the server holds no output of what feeds {node}, so there are no lines to read. Tell the user to run {above}, then call this tool again.
+- network.no-editor-either: If the user wants lines changed here, tell them this too: such a change goes into a {{template.label:curio.builtin/edit-features}}, and none feeds {node} its lines. The {{agent.name:agent.curio.node-builder}} can add one before {node}, and the user connects it.
+- network.browser-only: only a browser holds what feeds {node}, so its lines cannot be read here. Tell the user to give it the lines from a node that runs on the server, such as {{template.label:curio.builtin/data-loading}}.
+- network.private-no-saved: a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads what this tool answers. The dataflow has no other output to read instead. Tell {name} that once {owner} runs and saves the dataflow, you can call this tool on its saved output.
+- network.unreadable-editor: {editor} cannot read its own code, so its edits are not known. Tell the user to put the code right, or to ask the {{agent.name:agent.curio.node-builder}} to, then call this tool again. The node says: {problem}
+- network.edits-failed: the edits of {editor} do not apply to what feeds it, so its lines are not known. Tell the user to put that right in the node, then call this tool again. Its next run would say: {why}
+- network.too-large: {node} draws {lines} lines of {corners} corners, and a tool takes at most {most_lines} lines and {most_corners} corners. Tell the user to keep a smaller area in the node that makes them.
+- network.summary-results: Read from {results}.
+- network.summary-with-edits: Read from {results}, with the edits switched on in {editor} ({edits}).
+- network-fix.no-editor: nothing changed. The lines go from {above} straight into {node}, and this tool writes its changes only into a {{template.label:curio.builtin/edit-features}} between the two. The chat shows the user how to put one there: say so in a sentence, and that they can ask you again then.
+- network-fix.other-key: nothing changed: the edits {editor} holds of this layer name its lines by {editor_key}, not by {key}. Call this tool again with key {editor_key}, and with ids of that column. When it does not take {editor_key} as the key, tell the user that those edits have to leave the list before you can write here.
+- network-fix.not-applied: nothing changed: after the edits {editor} holds already, what this tool gave does not come out as it was worked out, as after an edit that changes a line's id. Tell the user to look for such an edit in its list.
+- network-fix.not-composed: nothing changed: {editor} does not take the edits this tool gave. Tell the user that they cannot be written there.
+- network-fix.changed-meanwhile: {editor} took other edits while you worked, so it keeps them and nothing changed: call this tool again
+- network-fix.input-changed: what feeds {editor} changed while you worked, so nothing changed: call this tool again
+- network-fix.private-no-saved: a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads what this tool writes, so nothing changed. The dataflow has no other output to work on instead. Tell {name} that once {owner} runs and saves the dataflow, you can call this tool on its saved output.
+- network-fix.landed: Everyone in the dataflow sees the changes, and each can be undone from this chat, or all at once.
+- network-fix.drawn-already: The changes are drawn already in {nodes}.
+- network-fix.saves: each run of the node by the user keeps its lines in the user's Data Catalog, under Saved outputs, by the node's name. {run}
+- network-fix.saves-for-owner: each run of the node by {owner}, who owns this dataflow, keeps its lines in {owner}'s Data Catalog, under Saved outputs, by the node's name. A run of {name}'s own saves nothing. {file}
+- network-fix.file: Each run of {node} writes the lines to a file, which its Download button saves.
+- change.settings-written: The settings of node {node_id} changed, for everyone in the dataflow; the user can undo it from this chat
+- change.changed-meanwhile: node {node_id} was edited while you worked, so nothing was selected in it: call this tool again
+- view-select.not-a-view: {node} draws no view, so nothing changed: this tool selects rows in a node that draws them, such as a Vega-Lite chart. Give nodeId, one that does.
+- view-select.no-point-selection: {view} has no point selection, so it takes no selection and nothing changed. Tell the user to add a point selection over the column that names each row to its params, such as {"name": "pick", "select": {"type": "point", "fields": ["building_id"]}}.
+- view-select.problems-values: Values of {field} the rows hold: {count}. A row that holds none is not selected, and rows that share one are selected together.
 
 ## parameters
 

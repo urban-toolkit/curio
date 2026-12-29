@@ -45,6 +45,12 @@ from utk_curio.backend.app.packages.domain.package_id import (
     PackageId,
     TEMPLATE_ID_RE,
 )
+from utk_curio.backend.app.packages.domain.tools import (
+    FIELD as TOOLS,
+    ToolManifest,
+    ToolsError,
+    parse_tools,
+)
 
 
 #: The manifest's own ``version`` (the schema's ``version`` pattern): semver,
@@ -529,6 +535,9 @@ class PackageManifest:
     # any node of this package, or that loads its model, shows on the
     # Projects rail (``domain/dataflow_categories.py``).
     dataflow_categories: dict[str, list[str]] | None = None
+    # ``tools``: what the package defines for the agents on a dataflow that
+    # uses it to call (``domain/tools.py``), in the manifest's order.
+    tools: tuple[ToolManifest, ...] = ()
 
     @property
     def dir_name(self) -> str:
@@ -665,6 +674,10 @@ def package_manifest_from_dict(raw: object, *, manifest_path: Path, dir_name: st
     kind, model = _parse_kind_and_model(raw, where=str(manifest_path))
     _refuse_templates_curio_writes(templates, model, where=str(manifest_path))
     dataflow_categories = _parse_dataflow_categories(raw.get(DATAFLOW_CATEGORIES), where=str(manifest_path))
+    try:
+        tools = parse_tools(raw.get(TOOLS), templates=[t.template_id for t in templates])
+    except ToolsError as exc:
+        raise ManifestError(f"{manifest_path}.{exc}") from exc
 
     return PackageManifest(
         package_id=package_id,
@@ -690,6 +703,7 @@ def package_manifest_from_dict(raw: object, *, manifest_path: Path, dir_name: st
         kind=kind,
         model=model,
         dataflow_categories=dataflow_categories,
+        tools=tools,
     )
 
 

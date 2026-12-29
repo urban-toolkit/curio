@@ -1,0 +1,113 @@
+/* What a package gives Curio's agents: in its details, a row a tool or a
+   skill, its name, what it does and its chip, then who holds them; in the
+   review before it is added, the names and the chips. */
+
+.chip {
+  flex: none;
+  padding: 1px 9px;
+  border-radius: var(--curio-radius-pill);
+  background: var(--curio-surface-muted);
+  color: var(--curio-text-body);
+  font-size: var(--curio-font-size-sm);
+  line-height: 18px;
+}
+
+/* ── In the package's details ────────────────────────────────────────────── */
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--curio-font-size-md);
+  color: var(--curio-text-primary);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--curio-border);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.name {
+  width: 190px;
+  flex: none;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* A skill's own words can run to a paragraph: two lines of them here, as on
+   the Skill Catalog's cards, and all of them in the skill's details. */
+.text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+  color: var(--curio-text-body);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.note {
+  margin: 8px 0 0;
+  font-size: var(--curio-font-size-md);
+  line-height: 1.5;
+  color: var(--curio-text-secondary);
+}
+
+/* ── In the review before the package is added ───────────────────────────── */
+
+.review {
+  margin: 0 0 16px;
+}
+
+.reviewRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--curio-border);
+  border-radius: var(--curio-radius-md);
+  overflow: hidden;
+}
+
+.reviewRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--curio-border);
+  background: var(--curio-card-bg);
+  font-size: var(--curio-font-size-md);
+  color: var(--curio-text-primary);
+}
+
+.reviewRow:last-child {
+  border-bottom: 0;
+}
+
+.reviewName {
+  flex: 1;
+  min-width: 0;
+}
+
+.reviewSkill {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--curio-font-mono);
+  font-size: var(--curio-font-size-sm);
+}
+
+.reviewNote {
+  margin: 8px 0 0;
+  font-size: var(--curio-font-size-sm);
+  line-height: 1.5;
+  color: var(--curio-text-secondary);
+}

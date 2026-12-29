@@ -28,6 +28,10 @@ Key invariants enforced here (the point of this module):
   instruction's (``prompts.instruction.skills``) to every run of the
   instruction: the agent's chat, and each capability with no instruction of
   its own. No other prompt names skills.
+* A package's tool in ``tools`` and a package's skill in a ``skills`` list
+  are named ``<packageId>/<name>`` (``tool_names.of_package``): the agent
+  holds them in every dataflow, from the package as it ships with Curio
+  (``application/run_tools.py``, ``application/skill_runs.py``).
 * A manifest of ``kind`` ``base`` is the base entry Curio ships, no agent:
   it never loads as one.
 
@@ -44,7 +48,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from utk_curio.backend.app.agents.domain import agent_text, skills as skill_format
+from utk_curio.backend.app.agents.domain import agent_text, skills as skill_format, tool_names
+from utk_curio.backend.app.agents.domain.tool_names import CAPABILITY_ID_RE
 from utk_curio.common import shared_constants
 
 # ── identifier grammars ─────────────────────────────────────────────────────
@@ -56,11 +61,7 @@ AGENT_ID_RE = re.compile(rf"^agent\.{_SEG}(?:\.{_SEG}){{1,4}}$")
 # The major in an agent's folder name, as in a node package's.
 MAJOR_RE = re.compile(r"^(?:0|[1-9][0-9]{0,3})$")
 
-# Semantic capability id: two or more dot-separated lowercase segments, e.g.
-# 'node.explain', 'dataset.fetch.author', 'package.recommend'. Deliberately
-# excludes underscores, slashes, '.txt' and '.md' so a prompt filename can never
-# double as a capability id.
-CAPABILITY_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$")
+# A capability's id and a tool's: ``tool_names``.
 
 # Semver-style version (matches the node-package rule).
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$")
@@ -150,15 +151,17 @@ def _require_bool(raw: object, *, where: str) -> bool:
 
 def _skill_names(raw: object, *, where: str) -> tuple[str, ...]:
     """A ``skills`` list: skill names, each a name as the Agent Skills format
-    has it (``skills.is_name``) and each once."""
+    has it (``skills.is_name``), or a package's skill, ``<packageId>/<name>``
+    (``tool_names.of_package``), and each once."""
     if not isinstance(raw, list):
         raise AgentManifestError(f"{where} must be a list of skill names")
     names: list[str] = []
     for i, name in enumerate(raw):
-        if not skill_format.is_name(name):
+        packaged = tool_names.of_package(name) if isinstance(name, str) else None
+        if not skill_format.is_name(packaged[1] if packaged else name):
             raise AgentManifestError(
                 f"{where}[{i}] {name!r} is no skill's name: 1 to {skill_format.NAME_MAX} lowercase letters, "
-                "digits and single hyphens"
+                "digits and single hyphens, a package's skill after the package's id and a slash"
             )
         if name in names:
             raise AgentManifestError(f"{where}: duplicate skill {name!r}")
@@ -356,14 +359,16 @@ class ToolRequirement:
         if not isinstance(raw, dict):
             raise AgentManifestError(f"{where}: expected object, got {type(raw).__name__}")
         tool_id = _require_str(raw.get("id"), where=f"{where}.id")
-        # Tool ids share the capability-id grammar (dotted lowercase; DEC-017
-        # — server-allowlisted typed ids, never paths or executable names).
-        if not CAPABILITY_ID_RE.match(tool_id) or any(
-            s in tool_id for s in _FORBIDDEN_CAPABILITY_SUBSTRINGS
+        # A tool of Curio's shares the capability-id grammar (dotted lowercase;
+        # DEC-017: typed ids the server resolves, never paths or executable
+        # names); a package's tool is named by its package and its own id.
+        packaged = tool_names.of_package(tool_id) is not None
+        if not tool_names.TOOL_ID_RE.match(tool_id) or (
+            not packaged and any(s in tool_id for s in _FORBIDDEN_CAPABILITY_SUBSTRINGS)
         ):
             raise AgentManifestError(
-                f"{where}.id {tool_id!r} must be dot-separated lowercase segments "
-                f"matching {CAPABILITY_ID_RE.pattern}"
+                f"{where}.id {tool_id!r} must be dot-separated lowercase segments, or a package's tool, "
+                f"<packageId>/<toolId>, matching {tool_names.TOOL_ID_RE.pattern}"
             )
         required_raw = raw.get("required", False)
         if not isinstance(required_raw, bool):

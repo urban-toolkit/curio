@@ -1,0 +1,119 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-14T00:00:00Z",
+  "dataflowCategories": {
+    "tags": ["Topology"],
+    "dataTypes": ["Rasters", "Geometries"]
+  },
+  "dependencies": {
+    "js": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "gudhi": ">=3.11",
+      "numpy": "",
+      "pandas": ">=3.0.2",
+      "rasterio": ">=1.4",
+      "scipy": ">=1.13",
+      "shapely": ">=2.1"
+    }
+  },
+  "description": "The method of Urban Pulse (IEEE TVCG, 2017) for any events with a place and a time, such as photos, trips or calls. Activity Grids spreads the events over a grid, once for each hour, weekday and month. Find Pulses finds the places that stand out in those grids, with the GUDHI library, and their beats: when each is busy. Similar Pulses finds the places that keep the same rhythm as those in a drawn region, in the same area or in another.",
+  "id": "curio.activity-pulses",
+  "license": "MIT",
+  "name": "Activity Pulses",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "How much goes on around each place, at each hour, weekday and month: the density of events on a grid, once for all of them, once for each hour of the day, each day of the week and each month of the year. Its input is what a loading node hands on, a dict of events, points with a column time that holds dates and times on the local clock, and area, the shape to cover, with a name and a short name; or the points alone, whose own box is then the area. An event weighs 1 at its own place and less the farther a cell lies from it, by a Gaussian. Its output is one raster in EPSG:3857 with a band for each time step, described by its resolution and its step, such as hour 14, weekday Mon or month Jan, the first being all. Its widgets are cell, the size of a cell in metres (50), reach, how far from its place an event weighs 1/e, in metres (100), and only, the condition an event has to meet (All, Weekdays, Weekend, a season or a part of the day), which leaves out the bands of the resolution it splits.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:braille",
+      "id": "activity-grids",
+      "inputPorts": [{"cardinality": "1", "types": ["JSON", "GEODATAFRAME"]}],
+      "label": "Activity Grids",
+      "outputPorts": [{"cardinality": "1", "types": ["RASTER"]}],
+      "paletteOrder": 0,
+      "source": "sources/activity-grids.py",
+      "widgets": [
+        {"name": "cell", "type": "number", "label": "Size of a cell", "default": 50, "options": {"min": 1, "step": 10, "units": "m"}},
+        {"name": "reach", "type": "number", "label": "Reach of an event", "default": 100, "options": {"min": 1, "step": 10, "units": "m"}},
+        {
+          "name": "only",
+          "type": "choice",
+          "label": "Only",
+          "default": "All",
+          "options": {
+            "choices": ["All", "Weekdays", "Weekend", "Spring", "Summer", "Fall", "Winter", "Morning", "Afternoon", "Evening", "Night"],
+            "display": "dropdown"
+          }
+        }
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "The places that stand out from what lies around them, the pulses, and their beats. Its input is a raster with a band for each time step, as Activity Grids gives it, or any raster of a measure of 0 or more whose bands are described by a resolution and a step, such as hour 14. A peak of a band counts as significant when it stands out far enough, by its persistence, which the GUDHI library finds, and significant peaks at neighboring cells are one place. Returns, each named by key: pulses, a row for each place, by rank, with pulse_id, pulse (its number by rank after the area's short name), number, area, cells, rank, a rank for each resolution (rank_all, rank_hour, rank_weekday, rank_month) and the middles of its cells as its points; and beats, a row for each place and time step, with pulse_id, pulse, resolution, step, label, events, significant, maximum, share, the value as a share of the resolution's greatest, and activity, the value itself. Its widgets are most, how many peaks of a time step count at most (10, and 0 for no limit), and least, how far a peak has to stand out, as a share of its resolution's greatest value (0.01).",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:heart-pulse",
+      "id": "find-pulses",
+      "inputPorts": [{"cardinality": "1", "types": ["RASTER"]}],
+      "label": "Find Pulses",
+      "outputPorts": [{"cardinality": "1", "types": ["JSON"]}],
+      "paletteOrder": 1,
+      "source": "sources/find-pulses.py",
+      "widgets": [
+        {"name": "most", "type": "number", "label": "At most", "default": 10, "options": {"min": 0, "step": 1, "units": "peaks each time"}},
+        {"name": "least", "type": "number", "label": "Persistence from", "default": 0.01, "options": {"min": 0, "max": 0.99, "step": 0.01}}
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Which places keep the same rhythm as those in a drawn region. Its inputs, one circle each, are what Find Pulses gives for each area, or for each condition of one area, with any layers of areas beside it, such as the regions drawn in a Map Editor: its code lists them, input_0 and input_1, and a third one is added there. The pulses with a cell in a region are the references, and each other pulse goes to the reference whose beats are nearest to its own. Returns two tables, (pulses, beats), the first of which a chart reads: pulses, those of every input, with is_reference, reference and reference_id, the reference nearest to each, distance, how far apart their beats are, 0 for the same rhythm, and nearness, the place of each in its reference's order, from 1; and beats, the beats of them all. Its widgets are look_in, where matches come from (Other areas, The same area or All areas), and compare_by, the resolutions whose beats count (all, hour, weekday, month).",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:code-compare",
+      "id": "similar-pulses",
+      "inputPorts": [{"cardinality": "[1,n]", "types": ["JSON"]}],
+      "label": "Similar Pulses",
+      "outputPorts": [{"cardinality": "[1,n]", "types": ["GEODATAFRAME", "DATAFRAME"]}],
+      "paletteOrder": 2,
+      "source": "sources/similar-pulses.py",
+      "widgets": [
+        {
+          "name": "look_in",
+          "type": "choice",
+          "label": "Look in",
+          "default": "Other areas",
+          "options": {"choices": ["Other areas", "The same area", "All areas"], "display": "dropdown"}
+        },
+        {
+          "name": "compare_by",
+          "type": "checkbox-group",
+          "label": "Compare by",
+          "default": ["all", "hour", "weekday", "month"],
+          "options": {"choices": ["all", "hour", "weekday", "month"]}
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

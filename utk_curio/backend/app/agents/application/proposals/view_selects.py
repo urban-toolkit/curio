@@ -27,6 +27,8 @@ counted.
 ``problems`` selects the lines in the problems of a network, by their kinds, as
 ``network.check`` finds them (:func:`_mint_problems`): the lines are found again
 on the data the check reads, so a selection of thousands is one short call.
+With ``tool`` inside it, they are the lines in the rows a package's tool lists
+(:func:`_mint_rows_of_a_tool`).
 
 A layer of a map that a Map Editor feeds is read as the map draws it before
 any run, from the Map Editor's stored input with the edits its code holds
@@ -47,14 +49,18 @@ import json
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.agents.application import networks
 from utk_curio.backend.app.agents.application import node_outputs
+from utk_curio.backend.app.agents.application import package_calls
+from utk_curio.backend.app.agents.application import run_tools as agents_run_tools
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
+from utk_curio.backend.app.agents.application.errors import Refused as _Refused
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import view_tiles
 from utk_curio.backend.app.agents.domain import agent_text, labels
@@ -89,25 +95,16 @@ MUTATION = "node-selection-applied"
 _OF_THE_CALL = ("no-column", "two-columns", "not-comparable", "key-not-comparable", "too-many", "key-too-long")
 
 
-class _Refused(Exception):
-    """Nothing changes: *text* says why, a refusal of the call's parameters
-    when *params*, and *keyless* are the views the call may mean when all
-    they lack is a key field (:func:`_and_then`)."""
-
-    def __init__(self, text: str, *, params: bool = False, keyless: tuple = ()):
-        super().__init__(text)
-        self.text = text
-        self.params = params
-        self.keyless = keyless
-
-
 @dataclass(frozen=True)
 class _Way:
     """What the call asks: ``values``, ``where``, ``top``, ``problems`` or
-    ``clear``, with what it gives."""
+    ``clear``, with what it gives; for the ``problems`` of a package's *tool*,
+    its contract, with what its own call would ask (``asked``) and the
+    ``kinds`` of row, every one when empty."""
 
     mode: str
     given: object = None
+    tool: Optional[agents_tools.PackageTool] = None
 
 
 @dataclass(frozen=True)
@@ -175,8 +172,9 @@ def _once(values: list) -> list:
     return kept
 
 
-def _way(params: dict) -> _Way:
-    """What the call asks, its parameters checked."""
+def _way(params: dict, loop_ctx: dict) -> _Way:
+    """What the call asks in the run *loop_ctx* is of, its parameters
+    checked."""
     unknown = sorted(str(key) for key in set(params) - set(PARAMS))
     if unknown and "problems" in params and set(unknown) <= _OF_PROBLEMS:
         raise _not_problems()
@@ -197,7 +195,13 @@ def _way(params: dict) -> _Way:
         return _values(params["values"])
     if given == ["where"]:
         return _where(params["where"])
-    return _top(params["top"]) if given == ["top"] else _problems(params["problems"])
+    if given == ["top"]:
+        return _top(params["top"])
+    problems = params["problems"]
+    if isinstance(problems, dict) and problems.get("tool") not in (None, networks.TOOL):
+        return _rows_of_a_tool(problems, loop_ctx)
+    return _problems({key: value for key, value in problems.items() if key != "tool"}
+                     if isinstance(problems, dict) else problems)
 
 
 def _values(raw) -> _Way:
@@ -247,6 +251,29 @@ def _problems(raw) -> _Way:
     if asked is None:
         raise _not_problems()
     return _Way("problems", {**asked, **({} if kinds is None else {"kinds": kinds})})
+
+
+def _rows_of_a_tool(raw: dict, loop_ctx: dict) -> _Way:
+    """The rows of a package's tool the ``problems`` *raw* name: one of the
+    tools the run's ``view.select`` says it takes (``run_tools.for_chat``),
+    ``kinds`` of its rows, the ``key`` that names each line and the tool's own
+    parameters, checked as a call of it is."""
+    held = {contract.id: contract for contract in getattr(agents_run_tools.of_run(loop_ctx)[TOOL], "listing", ())}
+    contract = held.get(raw["tool"]) if isinstance(raw["tool"], str) else None
+    if contract is None and held:
+        raise _Refused(agent_text.message("view-select.which-tool", tools=", ".join(held)), params=True)
+    if contract is None:
+        raise _Refused(agent_text.message("view-select.no-such-tool"), params=True)
+    kinds, its_own = raw.get("kinds"), contract.tool.rows.kinds
+    if kinds is not None and not its_own:
+        raise _Refused(agent_text.message("view-select.no-kinds-of-a-tool", tool=contract.id), params=True)
+    if kinds is not None and not (isinstance(kinds, list) and kinds and all(kind in its_own for kind in kinds)):
+        raise _Refused(agent_text.message("view-select.kinds-of-a-tool", tool=contract.id, kinds=", ".join(its_own)),
+                       params=True)
+    with package_calls.in_its_words(contract):
+        asked = package_calls.asked_of(
+            contract, {key: value for key, value in raw.items() if key not in ("tool", "kinds")}, ("key",))
+    return _Way("problems", {"asked": asked, "kinds": list(dict.fromkeys(kinds or ()))}, contract)
 
 
 def _not_problems() -> _Refused:
@@ -325,7 +352,7 @@ def _autark_view(workflow, node: dict, name: str, params: dict, one_tables: Opti
     a plot's ``selectFields``, or those of the map's layer, the only one
     ``layer`` may mean when several can be selected (``layers_meant``), each
     table as it is written, or with *one_tables* as a tab reads it."""
-    from utk_curio.sandbox.reads.networks import layers_meant
+    from utk_curio.sandbox.util.map_layers import layers_meant
 
     views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node["id"]))
     if views is None:
@@ -697,7 +724,7 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     (:func:`land`). Returns the tool's ``(status, text, card)``."""
     try:
         return _mint(user_key, project_id, loop_ctx, req)
-    except (_Refused, networks.Refused) as refused:
+    except _Refused as refused:
         if refused.params:
             return agents_tool_rounds._refuse_params(refused.text)
         return "refused", refused.text, None
@@ -706,9 +733,10 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
 def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.common import redaction
 
     params = req.get("params") or {}
-    way = _way(params)
+    way = _way(params, loop_ctx)
     node_id = agents_tools._resolve_node_id(loop_ctx.get("target"), params)
     if not node_id:
         raise _Refused(agent_text.message("tools.no-node-id"), params=True)
@@ -721,6 +749,9 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     name = labels.node_label(node, templates=template_labels(user_key, project_id))
     if way.mode == "clear":
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
+    if way.tool is not None:
+        with package_calls.in_its_words(way.tool):
+            return _mint_rows_of_a_tool(user_key, project_id, loop_ctx, spec, params, way)
     if way.mode == "problems":
         return _mint_problems(user_key, project_id, loop_ctx, spec, params, way)
     workflow = parse_workflow_dict(spec)
@@ -738,6 +769,8 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     if view.tiles is not None:
         return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
     view, source, values, shown, tie = read(view)
+    keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
+    values, tie = redaction.redact_tree(values, keys), redaction.redact_tree(tie, keys)
     lines = [_picked(way, view, values, source)]
     tied = _tied(way, view, values, tie) if tie else None
     if tied:
@@ -751,49 +784,24 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
     lines it counts, whatever else that map selects and whether or not a Map
     Editor feeds it. For an agent that holds the check alone."""
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
-    from utk_curio.backend.app.projects import output_reads
     from utk_curio.common import redaction
 
     if networks.TOOL not in loop_ctx["granted"]:
         raise _Refused(agent_text.message("view-select.no-check"))
     named = networks.named_by(user_key, project_id, loop_ctx, spec, params)
-    node_id, workflow = named.drawn.node_id, parse_workflow_dict(spec)
-    if node_id is None:
-        raise _Refused(agent_text.message("network.no-map", editor=named.name))
-    name = named.name_of(node_id)
-
-    def of_the_field(_feed, code: str, meta: dict) -> Optional[str]:
-        """The refusal of the field the map selects the lines by, which it names as ``column``."""
-        if not isinstance(meta.get("column"), str):
-            return None
-        by = _View(shared_selections.NODE_VIEW, name, meta["column"], None)
-        return _refusal_of(output_reads.MatchRefused(400, code, "", meta), by,
-                           agent_text.message("view-select.source-lines"))
-
+    node_id = _map_of(named)
     asked = way.given if params.get("layer") is None else {**way.given, "layer": params["layer"]}
-    found = networks.find(user_key, project_id, loop_ctx, spec, named, {"problems": asked}, of_the_field)
+    found = networks.find(user_key, project_id, loop_ctx, spec, named, {"problems": asked}, _of_the_field(named))
     answer = redaction.redact_tree(found.answer, found.keys)
-    table = named.drawn.table_of(answer["layer"], answer.get("workspace"))
-    if table is None or not table.fields:
-        raise _Refused(agent_text.message("view-select.no-select-fields", view=name))
-    views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node_id))
-    if len(views) > 1 and not table.view:
-        raise _Refused(agent_text.message("view-select.map-has-no-id", node=name))
-    key, view_name = _one_view(views, table.view, name)[:2]
-    view = _View(key, view_name, table.fields[0], networks.part_of(table.name), answer["layer"], table=table)
+    view, source = _in_its_map(parse_workflow_dict(spec), named, found, answer)
     kinds = [kind for kind in domain_networks.KINDS if kind in way.given.get("kinds", domain_networks.KINDS)]
     if not answer["picked"]:
-        raise _Refused(agent_text.message("view-select.no-problems", view=view_name, tolerance=answer["tolerance"],
+        raise _Refused(agent_text.message("view-select.no-problems", view=view.name, tolerance=answer["tolerance"],
                                           kinds=", ".join(map(domain_networks.name, kinds))))
-
-    def match(held, ask):
-        return networks.ask(workflow, found.who, named.drawn, found.feed, [table], held, {"match": ask})
-
-    source = _Source(found.results.kind, found.results, match)
     words = _source_words(source)
     values = [value for value in answer["values"] if shared_selections.is_value(value)]
     if not values:
-        raise _Refused(agent_text.message("view-select.none-match", source=words, view=view_name))
+        raise _Refused(agent_text.message("view-select.none-match", source=words, view=view.name))
     counts = domain_networks.by_kind({kind: answer["counts"][kind] for kind in kinds})
     lines = [agent_text.message("view-select.picked-problems", count=f"{answer['picked']:,}", counts=counts,
                                 tolerance=answer["tolerance"], source=words, field=view.field, values=_named(values))]
@@ -803,12 +811,165 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
                       _shown_of(view, source, values), found.who, lines)
 
 
+def _map_of(named: networks.Named) -> str:
+    """The node of the map that draws the lines *named* names. Refused for the
+    lines of a Map Editor no map shows."""
+    if named.drawn.node_id is None:
+        raise _Refused(agent_text.message("network.no-map", editor=named.name))
+    return named.drawn.node_id
+
+
+def _of_the_field(named: networks.Named):
+    """What words the sandbox's refusal of the field the map of *named* selects
+    its lines by, which it names as ``column``; None for any other."""
+    from utk_curio.backend.app.projects import output_reads
+
+    def words(_feed, code: str, meta: dict) -> Optional[str]:
+        if not isinstance(meta.get("column"), str):
+            return None
+        by = _View(shared_selections.NODE_VIEW, named.name_of(named.drawn.node_id), meta["column"], None)
+        return _refusal_of(output_reads.MatchRefused(400, code, "", meta), by,
+                           agent_text.message("view-select.source-lines"))
+
+    return words
+
+
+def _in_its_map(workflow, named: networks.Named, found: networks.Found, read: dict) -> tuple:
+    """``(view, source)``: the view of the map *named* names that draws the
+    lines *found* read, by the layer and the workspace *read* gives, and what a
+    selection in it reads of the same stored outputs. Refused for a map that
+    selects those lines by no field, and for one of several without an id."""
+    node_id = named.drawn.node_id
+    name = named.name_of(node_id)
+    table = named.drawn.table_of(read["layer"], read.get("workspace"))
+    if table is None or not table.fields:
+        raise _Refused(agent_text.message("view-select.no-select-fields", view=name))
+    views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node_id))
+    if len(views) > 1 and not table.view:
+        raise _Refused(agent_text.message("view-select.map-has-no-id", node=name))
+    key, view_name = _one_view(views, table.view, name)[:2]
+
+    def match(held, ask):
+        return networks.ask(workflow, found.who, named.drawn, found.feed, [table], held, {"match": ask})
+
+    return (_View(key, view_name, table.fields[0], networks.part_of(table.name), read["layer"], table=table),
+            _Source(found.results.kind, found.results, match))
+
+
+def _mint_rows_of_a_tool(user_key: str, project_id: str, loop_ctx: dict, spec: dict, params: dict, way: _Way):
+    """The lines in the rows a package's tool lists of the lines the call
+    names, of the kinds it asks for, in the map that draws them
+    (:func:`select_lines`). The tool finds them again
+    (``package_calls.find_lines``)."""
+    from utk_curio.common import redaction
+
+    contract, asked, kinds = way.tool, way.given["asked"], way.given["kinds"]
+    named = networks.named_by(user_key, project_id, loop_ctx, spec, params)
+    view = named.name_of(_map_of(named))
+    found = package_calls.find_lines(user_key, project_id, loop_ctx, contract, spec, named, asked,
+                                     package_calls.function_of(contract, asked, picks=kinds))
+    answer = redaction.redact_tree(found.answer["answer"], found.keys)
+    package_calls.raise_its_refusal(answer)
+    of_kinds = ", ".join(kinds or contract.tool.rows.kinds) or contract.tool.rows.name
+    if not answer["places"]:
+        raise _Refused(agent_text.message("view-select.no-rows-of-a-tool", tool=contract.id, view=view, kinds=of_kinds))
+
+    def says(count: str, source: str, field: str, values: str) -> str:
+        return agent_text.message("view-select.picked-rows-of-a-tool", tool=contract.id, kinds=of_kinds, count=count,
+                                  source=source, field=field, values=values)
+
+    return select_lines(user_key, project_id, loop_ctx, spec, named, found, asked, answer["places"], says)
+
+
+def select_lines(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: networks.Named,
+                 found: networks.Found, asked: dict, rows: list, says, of: Optional[dict] = None):
+    """The lines a package's tool gave by their *rows*, places among the lines
+    it was handed, which *found* read as its call *asked*, selected in the map
+    that draws them. The layer they are of and the values the map selects them
+    by are read again (``at_rows`` in ``sandbox/reads/networks.py``). *says*
+    words which lines they are, handed how many, where they were read, the
+    field they are selected by and its values; *of* is as
+    :func:`_mint_rows` takes it."""
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.common import redaction
+
+    node_id = _map_of(named)
+    answer = redaction.redact_tree(networks.again(named, found, {"rows": {
+        "layer": named.layer, "key": asked.get("key"), "rows": rows}}, _of_the_field(named)), found.keys)
+    view, source = _in_its_map(parse_workflow_dict(spec), named, found, answer)
+    values = [value for value in answer["values"] if shared_selections.is_value(value)]
+    return _mint_picked(user_key, project_id, loop_ctx, spec, node_id, view, source, values, answer["picked"], says,
+                        found.who, _shown_of(view, source, values) if values else 0, of,
+                        networks.changed_since(user_key, project_id, spec, named, found))
+
+
+def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node: dict, name: str, params: dict,
+                gave, rows: list, says, of: dict):
+    """The *rows* a package's tool gave of what the node *name* gave
+    (``package_calls.Gave``), selected in the view of it *params* name, as
+    :func:`select_lines` selects lines. Refused when the view draws other
+    rows than those the tool was handed: once the node gave something else,
+    and in a layer that never drew them, which the refusal of a view that
+    names no key field says too (:func:`_and_then`)."""
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.common import redaction
+
+    workflow = parse_workflow_dict(spec)
+    changed = package_calls.changed_since(user_key, project_id, node["id"], gave)
+
+    def drawing(view: _View) -> tuple:
+        """``(view, source, why)``: *view* with its rows, and *why* they are
+        others by now. Refused when it never drew those the tool was handed."""
+        view, source = _stored(user_key, project_id, spec, workflow, node["id"], view, gave.who)
+        same = node_outputs.files_of(source.found) == node_outputs.files_of(gave.results)
+        why = None if same else changed(spec)
+        if not same and why is None:
+            raise _Refused(agent_text.message("view-select.draws-other-rows", view=view.name, node=name), params=True)
+        return view, source, why
+
+    try:
+        view, source, why = drawing(_view(user_key, workflow, node, name, params))
+    except _Refused as refused:
+        raise _and_then(refused, drawing) from None
+    if why is not None:
+        raise _Refused(why)
+    try:
+        values, shown, _tie, _layer = _matched(_Way("places", rows), view, source)
+    except output_reads.MatchRefused as refused:
+        raise _Refused(_refusal_of(refused, view, _source_words(source))) from None
+    values = redaction.redact_tree(values, gave.keys)
+    return _mint_picked(user_key, project_id, loop_ctx, spec, node["id"], view, source, values, len({*rows}), says,
+                        gave.who, shown, of, changed)
+
+
+def _mint_picked(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, source: _Source,
+                 values: list, picked: int, says, who: dict, shown: Optional[int], of: Optional[dict], changed):
+    """The *picked* rows a package's tool gave, by the *values* they hold, as
+    :func:`_mint_rows` selects them, unless the node holds another document
+    than *spec*'s as they land, or *changed* says that the rows are others."""
+    words = _source_words(source)
+    if not values:
+        raise _Refused(agent_text.message("view-select.none-match", source=words, view=view.name))
+    lines = [says(f"{picked:,}", words, view.field, _named(values))]
+    if len(values) != picked:
+        lines.append(agent_text.message("view-select.problems-values", count=f"{len(values):,}", field=view.field))
+
+    def unless(now: dict) -> Optional[str]:
+        its, was = (agents_changes._node(one, node_id).get("content") for one in (now, spec))
+        return changed(now) if its == was else agent_text.message("change.changed-meanwhile", node_id=repr(node_id))
+
+    return _mint_rows(user_key, project_id, loop_ctx, spec, node_id, view, source, values, shown, who, lines, of, unless)
+
+
 def _mint_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, source: _Source,
-               values: list, shown: Optional[int], who: dict, lines: list):
+               values: list, shown: Optional[int], who: dict, lines: list, of: Optional[dict] = None, unless=None):
     """*values*, picked on *source*'s data, selected in *view* of the node
     *node_id*: *lines* says which, and this adds why not from the results only
     the asker reads, when there are some, how many of them the asker's view
-    shows (*shown*) and whether their tags follow."""
+    shows (*shown*) and whether their tags follow. *of* is what the card says
+    of a package's tool that selects them (``package_changes.card_of``), and
+    *unless* why they do not land after all (``changes.as_it_is_now``)."""
     if source.found is not None and source.found.private is not None:
         lines.append(agent_text.message("view-select.why-private", name=who["name"]))
     if source.kind != UNCHECKED:
@@ -822,13 +983,15 @@ def _mint_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_
     # their sign-in) stands for it.
     if not agents_room.a_tab_of_the_asker(project_id, loop_ctx):
         lines.append(agent_text.message("view-select.tags-stay", name=who["name"]))
-    summary = agent_text.message("view-select.summary", count=f"{len(values):,}", view=view.name)
-    part = {"tool": TOOL, "summary": summary, "view": view.key, "field": view.field, "count": len(values),
+    of = of or {"tool": TOOL}
+    summary = of.get("summary") or agent_text.message(
+        "view-select.summary", count=f"{len(values):,}", view=view.name)
+    part = {**of, "summary": summary, "view": view.key, "field": view.field, "count": len(values),
             "source": source.kind}
     entry = {"field": view.field, "values": values, **({"layer": view.layer} if view.layer else {}),
              **_agent_fields(user_key, spec, loop_ctx)}
-    landing = {"tool": TOOL, "summary": summary, "nodeId": node_id, "view": view.key, "viewName": view.name,
-               "entry": entry, "lines": lines}
+    landing = {"tool": of["tool"], "kind": agents_changes.SELECTION, "summary": summary, "nodeId": node_id,
+               "view": view.key, "viewName": view.name, "entry": entry, "lines": lines, "unless": unless}
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
 
 
@@ -940,16 +1103,20 @@ def _now() -> str:
 
 
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
-    """``view.select``, landed: the view's selection written into its node of
-    *spec*, the dataflow the mint read, as the agent's change, in one write
-    with a point of the history of its own, every entry through
-    ``shared_selections.capped``. A node removed meanwhile takes nothing."""
+    """A selection, landed: the view's selection written into its node of the
+    dataflow as it is now (``changes.as_it_is_now``), as the agent's change,
+    in one write with a point of the history of its own, every entry through
+    ``shared_selections.capped``. Its Undo puts back what the view held then,
+    which another agent may have selected since the mint read *spec*."""
     attachment_id = loop_ctx.get("attachment_id")
     node_id, view = proposal["nodeId"], proposal["view"]
+    spec, why = agents_changes.as_it_is_now(user_key, project_id, loop_ctx, proposal)
+    if why is not None:
+        return "refused", why, None
     node = agents_changes._node(spec, node_id)
     before = shared_selections.entries(node.get("metadata")).get(view)
-    change = agents_changes.new_change(TOOL, proposal["summary"], nodeId=node_id, view=view, before=before,
-                                       after=None)
+    change = agents_changes.new_change(proposal["tool"], proposal["summary"], agents_changes.SELECTION, nodeId=node_id,
+                                       view=view, before=before, after=None)
     if proposal["entry"] is not None:
         try:
             change["after"] = shared_selections.capped({**proposal["entry"], "changeId": change["changeId"],
