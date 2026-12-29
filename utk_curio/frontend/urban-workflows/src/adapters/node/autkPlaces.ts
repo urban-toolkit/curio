@@ -30,7 +30,7 @@
  * tables as they come, measured there.
  */
 import type { Feature, FeatureCollection } from 'geojson';
-import { seesFromPlaces } from '../../contracts/autkGrammar';
+import { listOf, seesFromPlaces } from '../../contracts/autkGrammar';
 import { documentTableRefs, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
 import { firstCoordinate, unitOf, utmZoneAt } from '../../utils/geoCrs';
 import { GRID_DEGREES, GRID_METERS } from '../../utils/geoPrecision';
@@ -47,8 +47,6 @@ export const AREA_TABLE = '__curio_area';
 
 /** The system autk-db keeps a workspace in when nothing says another. */
 const OWN_SYSTEM = 'EPSG:3395';
-
-const listOf = (held: any): any[] => (held == null ? [] : Array.isArray(held) ? held : [held]);
 
 const isTable = (source: Source): boolean => source?.type === 'geojson' && source.geojsonObject != null;
 
@@ -255,7 +253,7 @@ type SectionLoad = {
     sources: any[];
     workspaces: any[] | undefined;
     /** *layers*, the tables the load gave, each in the workspace its source is written in. */
-    asWritten<L extends { workspace?: string }>(layers: L[]): L[];
+    broughtBack<L extends { workspace?: string }>(layers: L[]): L[];
     /** *text*, what the load said, with each table named as it is written. */
     said(text: string): string;
 };
@@ -266,7 +264,7 @@ type SectionLoad = {
  * each table to the first one too. So where the document sees from places, a
  * table of a file (`bringsShapes`) loads in a workspace of its own, with
  * nothing to cut it to, and comes back in the one it is written in
- * (`asWritten`), in the system the document writes for that one, else as its
+ * (`broughtBack`), in the system the document writes for that one, else as its
  * file has it (`systemOfFile`), as a table of the node's input comes. One that
  * another source of the section joins onto, updates or queries is read there,
  * and stays: where the document reads it and another table is loaded before it,
@@ -316,7 +314,7 @@ export function loadedAlone(spec: any, sources: any[], workspaces: any[] | undef
     return {
         sources: load,
         workspaces: alone.length > 0 ? [...(workspaces ?? []), ...alone] : workspaces,
-        asWritten: (layers) => layers.map((layer) => {
+        broughtBack: (layers) => layers.map((layer) => {
             const { workspace, ...rest } = layer;
             if (workspace === undefined || !homes.has(workspace)) return layer;
             const home = homes.get(workspace);

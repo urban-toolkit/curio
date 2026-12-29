@@ -2028,7 +2028,7 @@ export const useAutkGrammarBehavior = (
                         { elements: loadOptions.elements, signal },
                     );
                 }
-                return section.asWritten(layers).map((layer) => (layer.type === 'buildings'
+                return section.broughtBack(layers).map((layer) => (layer.type === 'buildings'
                     ? { ...layer, geojson: withReadableHeights(layer.geojson) }
                     : layer));
             };

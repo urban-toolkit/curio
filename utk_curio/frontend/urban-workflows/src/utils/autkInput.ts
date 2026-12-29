@@ -26,7 +26,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { autkMapTiles, inputTableName, seesFromPlaces } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces } from "../contracts/autkGrammar";
 import {
   autkTableKey,
   autkWorkspaceOf,
@@ -100,11 +100,6 @@ export type PreparedAutkInput = {
   emptyReason?: NodeEmptyReason;
   detail?: string;
 };
-
-function asList<T>(value: T | T[] | undefined | null): T[] {
-  if (value == null) return [];
-  return Array.isArray(value) ? value : [value];
-}
 
 /**
  * Every table the document reads in the browser, by key (`autkTableKey`): map

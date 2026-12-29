@@ -206,7 +206,7 @@ describe("the load of a document's own data section", () => {
         { name: '__curio_alone_3', coordinateFormat: 'EPSG:4326', precisionGrid: 1e-7 },
         { name: '__curio_alone_4', coordinateFormat: UTM, precisionGrid: 0.01 },
       ]);
-      expect(load.asWritten([{ name: 'map_surface' }, { name: 'city', workspace: '__curio_alone_1' }])).toEqual([{ name: 'map_surface' }, { name: 'city' }]);
+      expect(load.broughtBack([{ name: 'map_surface' }, { name: 'city', workspace: '__curio_alone_1' }])).toEqual([{ name: 'map_surface' }, { name: 'city' }]);
       expect(load.said('missing: __curio_alone_2/city_with_tower (geojson: 404)')).toBe('missing: city_with_tower (geojson: 404)');
     }
   });
@@ -219,7 +219,7 @@ describe("the load of a document's own data section", () => {
     // Nothing is seen from places in the west.
     expect(workspacesOf(load.sources)).toEqual(['__curio_alone_0', '__curio_alone_1', 'west']);
     expect(load.workspaces).toEqual([...workspaces, { ...workspaces[0], name: '__curio_alone_0' }, { ...workspaces[1], name: '__curio_alone_1' }]);
-    expect(load.asWritten([{ name: 'a', workspace: '__curio_alone_0' }, { name: 'b', workspace: '__curio_alone_1' }, { name: 'c', ...west }]))
+    expect(load.broughtBack([{ name: 'a', workspace: '__curio_alone_0' }, { name: 'b', workspace: '__curio_alone_1' }, { name: 'c', ...west }]))
       .toEqual([{ name: 'a' }, { name: 'b', ...east }, { name: 'c', ...west }]);
     expect(load.said('__curio_alone_1/city is gone')).toBe('east/city is gone');
   });
