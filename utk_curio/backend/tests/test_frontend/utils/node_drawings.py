@@ -425,7 +425,10 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
 
     A camera that writes a ``center`` opens its map there, wherever its layers
     are: such a map is read as it opens, and so is one over a photo, and then its
-    view must look at that center. *view* is the map's place among the node's
+    view must look at that center. One that stands at a row of a table
+    (``standAt``) puts the eye there whatever the framed view was: its map is
+    read at that framed view alone, and where it stands is its own test's
+    (test_autark_view_impact_e2e.py). *view* is the map's place among the node's
     maps.
     """
     element = autark_view_element(node_id, view)
@@ -454,6 +457,8 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
         page.evaluate(_AUTK_SHOW_FRAMED_JS, [node_id, False])
     if problem:
         return f"{problem}, at the view it was framed at before its camera turned it"
+    if opened.get("stand"):
+        return None
     return _turn_problem(node_id, framed, seen(), first=view, canvas_height=autark_canvas_height(page, node_id, view))
 
 

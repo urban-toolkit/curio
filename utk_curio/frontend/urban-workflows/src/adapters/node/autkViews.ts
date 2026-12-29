@@ -23,8 +23,8 @@
  * and the views a redraw keeps (`autkMapView.keepMapViews`).
  */
 import type { ViewArrangement, ViewPane } from '@urban-toolkit/autk-grammar';
-import { autkViewProblem } from '../../contracts/autkGrammar';
-import { autkWorkspaceOf } from './autkDataCompile';
+import { autkViewProblem, listOf } from '../../contracts/autkGrammar';
+import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
 import { grammarMaps } from './autkMapDrawing';
 
 /** A document's views as autk-grammar's `arrangeViews` places them: one pane per view, maps first. */
@@ -52,20 +52,14 @@ export function workspaceOfLayer(spec: any, layer: string | undefined): string |
     return autkWorkspaceOf(plot ?? mapEntries(spec)[0] ?? plotEntries(spec)[0]);
 }
 
-/** *value* as a list: none is an empty list, and one object a list of one. */
-function asList(value: unknown): any[] {
-    if (value === undefined || value === null) return [];
-    return Array.isArray(value) ? value : [value];
-}
-
 /** The maps *spec* draws, in its order: a `map` written as one object is the one entry. */
 export function mapEntries(spec: any): any[] {
-    return asList(spec?.map);
+    return listOf<any>(spec?.map);
 }
 
 /** The plots *spec* draws, in its order: a `plot` written as one object is the one entry. */
 export function plotEntries(spec: any): any[] {
-    return asList(spec?.plot);
+    return listOf<any>(spec?.plot);
 }
 
 /** The pane *panes* gives view *index* of kind *kind*, or undefined. */
@@ -249,6 +243,30 @@ export function viewTargets(
 export function pickLayerOf(entry: any): string | undefined {
     const refs: any[] = Array.isArray(entry?.layerRefs) ? entry.layerRefs : [];
     return refs.find((ref) => ref?.isPick)?.dataRef ?? refs[0]?.dataRef;
+}
+
+/**
+ * Which of a node's input tables a selection that names none of them lands on,
+ * as a chart's names none: by its key, among *inputs*, theirs in their order.
+ *
+ * In a document of one map, the table of the layer marked `isPick`; with none
+ * marked, the input's first table where the map draws it, else the table of
+ * the map's first layer. In a document of one plot, the plot's. A table a pass
+ * wrote stands for the input table whose rows it holds (*rowsOf*, by key). One
+ * that holds none of theirs, as the buildings an impact pass counts, or that
+ * the document loads itself, is none of them, and the selection lands nowhere
+ * rather than on a row of another table. In a document of several views, the
+ * input's first.
+ */
+export function unnamedLandsOn(spec: any, inputs: readonly string[], rowsOf: (key: string) => string): string | undefined {
+    const [maps, plots] = [mapEntries(spec), plotEntries(spec)];
+    if (maps.length + plots.length !== 1) return inputs[0];
+    const [view] = [...maps, ...plots];
+    const drawn = (maps.length > 0 ? listOf<any>(view?.layerRefs) : [view]).map((ref) => ({
+        marked: Boolean(ref?.isPick), table: rowsOf(autkTableKey(autkWorkspaceOf(view), String(ref?.dataRef))),
+    }));
+    const lands = drawn.find(({ marked }) => marked) ?? drawn.find(({ table }) => table === inputs[0]) ?? drawn[0];
+    return lands !== undefined && inputs.includes(lands.table) ? lands.table : undefined;
 }
 
 /** A view a selection was made in: a map or a plot of the document, by its place among the views of its kind. */

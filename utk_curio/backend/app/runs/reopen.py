@@ -55,17 +55,22 @@ log = logging.getLogger(__name__)
 BY_KEY, BY_MADE, LAST = "key", "made", "last"
 
 
-def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
+def _datasets_by_node(codes: dict, project_id: str, owner, seen: Optional[dict] = None) -> dict:
     """``{node id: dataset identities}`` (``kept.datasets_read``) for each
     code in *codes*, every dataset they name resolved in one pass, as a run
     resolves a node's (``node_exec.resolve_dataset_paths``), a layer group's
     id as its layers: the owner's, or that of the editor who has it
-    (``node_exec.resolve_members_datasets``)."""
+    (``node_exec.resolve_members_datasets``). The folders and files they name
+    by a path are looked at together, but those *seen* holds already."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.domain.layer_group import ids_read
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
+    from utk_curio.backend.app.execution import named_paths
     from utk_curio.backend.app.execution.node_exec import MAX_EXEC_DATASET_IDS, resolve_members_datasets
 
+    seen = {} if seen is None else seen
+    outside = {node_id: named_paths.in_code(code) for node_id, code in codes.items()}
+    seen.update(named_paths.look({path for paths in outside.values() for path in paths}.difference(seen), waits=False))
     named = {node_id: dataset_ids_in_code(code, limit=MAX_EXEC_DATASET_IDS) for node_id, code in codes.items()}
     formats: dict = {}
     # A shipped dataset a pip install leaves out is fetched as it resolves;
@@ -78,6 +83,7 @@ def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
         node_id: kept.datasets_read(
             codes[node_id], project_id, owner,
             paths={dataset_id: paths[dataset_id] for dataset_id in ids_read(ids, formats) if dataset_id in paths},
+            seen={path: seen[path] for path in outside[node_id]},
         )
         for node_id, ids in named.items()
     }
@@ -148,10 +154,15 @@ class _Steps:
     picks (``options.pickedBy``) is told by *entries*, the outputs kept there,
     the last made or reused first: which of its choices a run takes, only the
     input's value says, which an open does not read (:meth:`keyed`), and a copy
-    reads for a result a page made (:meth:`pick`). Raises
+    reads for a result a page made (:meth:`pick`). *seen* is what the walks of
+    one open or one copy found at the folders and files the nodes name by their
+    path (``named_paths.look``), each looked at once for all of them. Raises
     ``run_engine.PlanError`` for a dataflow that cannot be planned."""
 
-    def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool, entries: list = ()):
+    def __init__(
+        self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool, entries: list = (),
+        seen: Optional[dict] = None,
+    ):
         from utk_curio.backend.app.execution.run_engine import codes_to_pick, sent_code
 
         self.plan = _planned(user_key, project_id, spec)
@@ -181,7 +192,7 @@ class _Steps:
         codes.update({
             (node_id, place): call.code for node_id, calls in self.picks.items() for place, call in enumerate(calls)
         })
-        self.datasets = _datasets_by_node(codes, project_id, owner)
+        self.datasets = _datasets_by_node(codes, project_id, owner, seen)
         self.packages = kept.packages_key(kept.packages_fingerprint(user_key))
         # An editor's step may name packages of his own.
         self.stores = kept.members_keys(project_id)
@@ -323,9 +334,9 @@ class _Under(NamedTuple):
     steps: Optional[_Steps]
 
     @classmethod
-    def of(cls, project_id: str, spec: dict, *, browser: bool) -> Optional["_Under"]:
+    def of(cls, project_id: str, spec: dict, *, browser: bool, seen: dict) -> Optional["_Under"]:
         """Those under *project_id*, whose dataflow is *spec*; None for one that
-        is no such copy."""
+        is no such copy. *seen* is :class:`_Steps`'."""
         from utk_curio.backend.app.projects.services import _owner_user_dir_key
 
         copied = kept.copied_dataflow(project_id)
@@ -333,7 +344,7 @@ class _Under(NamedTuple):
             return None
         entries = kept.dataflow_outputs(copied.id)
         return cls(entries, _Steps(
-            copied.owner, _owner_user_dir_key(copied), copied.id, spec, browser=browser, entries=entries,
+            copied.owner, _owner_user_dir_key(copied), copied.id, spec, browser=browser, entries=entries, seen=seen,
         ) if entries else None)
 
 
@@ -425,12 +436,13 @@ def last_results(
     if not isinstance(spec, dict):
         return list(saved)
     entries, saved = kept.dataflow_outputs(kept_on, member), _saved_there(kept_on, spec, saved)
+    seen: dict = {}
     try:
-        under = _Under.of(kept_on, spec, browser=stale)
+        under = _Under.of(kept_on, spec, browser=stale, seen=seen)
         if not entries and not (under and under.entries):
             return list(saved)
         # What only a browser makes shows on a canvas alone.
-        steps = _Steps(owner, user_key, project_id, spec, browser=stale, entries=entries)
+        steps = _Steps(owner, user_key, project_id, spec, browser=stale, entries=entries, seen=seen)
     except PlanError:
         return list(saved)
     found, left_out = _results(steps, entries, saved, stale=stale, under=under)
@@ -518,8 +530,9 @@ def copy_results(
     # What each node shows in the page: what the page names, else its last result on *project*.
     on_page = {entry.node_id: passed_on(json.loads(entry.output or "{}")) for entry in reversed(entries)}
     on_page.update({ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""} for ref in tab})
+    seen: dict = {}
     try:
-        under = _Under.of(project.id, spec, browser=True)
+        under = _Under.of(project.id, spec, browser=True, seen=seen)
         names = {
             name for entry in [*entries, *(under.entries if under else ())]
             for name in _names_of(entry.output_path, entry.artifact_ids)
@@ -528,9 +541,9 @@ def copy_results(
         if not names and not tab:
             return True
         original = _Steps(
-            project.owner, _owner_user_dir_key(project), project.id, spec, browser=True, entries=entries,
+            project.owner, _owner_user_dir_key(project), project.id, spec, browser=True, entries=entries, seen=seen,
         )
-        copy = _Steps(user, account, copy_id, spec, browser=True)
+        copy = _Steps(user, account, copy_id, spec, browser=True, seen=seen)
     except PlanError:
         return True
 
@@ -616,10 +629,12 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
     one whose choice of data *copy* could not tell (:meth:`_Steps.pick`), nor
     any below one that did not: its node would show it as made from what the
     copy shows above it. The walk of the copy gives each its key: one it has
-    none for shows out of date."""
+    none for shows out of date, and so does one whose code names a folder or a
+    file by its path, since nothing tells what its run saw there."""
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import artifact_row
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.execution import named_paths
     from utk_curio.backend.app.runs.models import naive_utc_now
     from utk_curio.common.kept_sessions import new_session_id
 
@@ -647,7 +662,9 @@ def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -
         if not brought:
             kept.forget_sessions([to])
             continue
-        found[ref.node_id] = BY_KEY, folders, {
+        # The codes of the choices of a picked one name the same paths.
+        code = (copy.calls.get(ref.node_id) or copy.picks[ref.node_id][0]).code
+        found[ref.node_id] = LAST if named_paths.in_code(code) else BY_KEY, folders, {
             "node_id": ref.node_id, "step_key": "", "made_from": None, "session_id": to,
             "output": json.dumps({"path": ref.filename, "dataType": ref.data_type or ""}),
             "output_path": ref.filename, "artifact_ids": json.dumps(held["ids"]), "size_bytes": held["bytes"],

@@ -1,0 +1,46 @@
+{
+  "skill_name": "openstreetmap",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer changes the widgets of the OpenStreetMap Buildings node buildings with node.settings.write.",
+        "The bounds it writes are [-74.012, 40.706, -74.0095, 40.7075]: west, south, east and north, the longitudes below 0.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes changes height only in the rows where it is missing.",
+        "The height it gives such a row is the median of the known heights, counted from the row's base: min_height plus the median.",
+        "The answer puts the new node between the node buildings and the map, by its connections or by telling the user to make them."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the building_id column.",
+        "The table holds one row for each building, with the highest height of its pieces, and never a row for each piece.",
+        "The answer connects the node buildings to the new node, or tells the user to."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds an OpenStreetMap Buildings node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example fills in the heights that OpenStreetMap Buildings leaves empty, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connections and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "No shipped example ranks the buildings OpenStreetMap Buildings gives, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    }
+  ]
+}

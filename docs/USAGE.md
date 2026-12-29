@@ -601,16 +601,18 @@ changed: the code, a widget value, a selection or a connection of its node or of
 a node above it.
 
 A run uses the stored result of a code node that nothing changed, instead of
-running its code again. Its code, inputs, packages and the datasets it reads are
-those of its last result, however old, or of another from the last 7 days, on
+running its code again. Its code, inputs, packages, the datasets it reads and
+the [folders it names](#a-folder-that-something-else-writes) are those of its
+last result, however old, or of another from the last 7 days, on
 the same version of Curio, whether you, the dataflow's owner or an editor they
 invited made it. The node's output panel says when the result was made.
 
 **Shift+click** on **Run this node** runs the node's code again though nothing
 changed. Use it on a node whose code reads what can change by itself, such as a
-web API, the clock, random numbers, a file by its URL or a file by a path that
-is no dataset. The outputs below it stay in use until the next **Run All**,
-which runs those nodes again.
+web API, the clock, random numbers or a file by its URL. For a file or a folder
+on the computer Curio runs on, name it as
+[below](#a-folder-that-something-else-writes) instead. The outputs below the
+node stay in use until the next **Run All**, which runs those nodes again.
 
 On a dataflow you only watch, a node of a package that the dataflow's owner has
 and you do not never runs its code: **Run this node** shows its stored result, or
@@ -644,9 +646,9 @@ A dataflow opened while it runs shows the run going on. Opened afterwards, in
 any browser and after signing in again, it shows what was left: each node its
 last result, and the charts and maps drawn from those results. An Autark map or
 plot that also loads data or runs a pass draws its own last result. No node
-runs. One whose code, inputs, packages or datasets changed since it ran shows
-its last result without the check mark beside its title, and the next run that
-needs it makes it again. A node with no such result shows its saved output, if
+runs. One whose code, inputs, packages, datasets or folders changed since it ran
+shows its last result without the check mark beside its title, and the next run
+that needs it makes it again. A node with no such result shows its saved output, if
 its **Save output dataset** toggle is on, and otherwise waits for a run. A
 [dashboard](#dashboards) shows its saved outputs.
 
@@ -659,6 +661,39 @@ the owner's runs.
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
 closes.
+
+### A folder that something else writes
+
+A simulation, sensors or a nightly export can write files while the dataflow is
+closed. A Python node that names their folder, or one file, is out of date once
+something there changed:
+
+```python
+folder = curio_data_path("/data/wrf/records")
+folder = curio_data_path([!! folder !!])   # the same, from a Text widget
+```
+
+`curio_data_path` gives the path back, and the node's code reads what is there.
+Curio looks at the folder as the dataflow opens, and in a run when the node's
+turn comes, before its code starts. A file in the folder, or in a folder inside
+it, that is new, gone, or has another size or time takes the check mark off the
+node. **Run All** then runs it and the nodes below it. When nothing changed,
+**Run All** uses their stored results.
+
+- Give the whole path, as text in the call or from a Text widget. A path that
+  the code puts together stops the node, with a message that says so.
+- A folder that is not there, or that holds more than 10,000 files, stops the
+  node before its code runs.
+- Curio runs nothing by itself. While the dataflow stays open, **Run All** looks
+  at the folder each time, and so does **Run this node** on the node that names
+  it.
+- A link inside the folder counts by its own size and time, and is not
+  followed. A folder inside it that Curio may not open counts the same way.
+- When the disk takes more than two seconds to answer, the dataflow opens with
+  the node out of date. A run waits for the disk, and the node says so.
+- The folder is on the computer Curio runs on. A Curio started with `--deploy`
+  reads files through the [Data Catalog](DATA-CATALOG.md) instead, and the call
+  says so.
 
 ### Running stale nodes automatically
 
@@ -1689,7 +1724,7 @@ When several selections reach a Data Pool, the two selects at the top of the poo
 
 The chosen modes are saved with the dataflow.
 
-An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of the map's first input table, whichever layer that is.
+An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of that layer. With none marked, it highlights those of the first table that reaches the node, if the map draws that table, or else those of the map's first layer. It is matched with the rows that reach the node, so link a chart of what a node computes, such as a [change of view](#view-impact), to a map in the node after it. On an Autark node of several views, a selection highlights the features of the first table that reaches the node.
 
 An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. To a Data Pool, each view linked by its own dot is a visualization of its own. A node of one view has its own dot alone, and a view without an `id` has no dot.
 
@@ -1800,6 +1835,8 @@ interaction dot of its own, which links that view alone (see
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
   is cut to its load's area, and the tables one map draws lie in one area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
+  A node that measures what is seen from places, or stands at a place or draws
+  windows, clips none (see [View impact](#view-impact)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
 - A map draws tables with geometry, and a raster by one of its bands. A
@@ -1912,7 +1949,10 @@ kept in, its maps draw in, and its lengths are measured in, such as a
 heatmap's `near.distance`, and `precisionGrid` is the grid every coordinate is
 rounded to, in that CRS's units. An entry with no `name` sets the default
 workspace. A workspace without an entry keeps EPSG:3395, World Mercator, and a
-grid of 0.01 m. The node hands each table on in its workspace's CRS.
+grid of 0.01 m, but where the node measures what is seen from places, or its map
+stands at one: there it works in meters by itself (see
+[View impact](#view-impact)). The node hands each table on in its workspace's
+CRS.
 
 ```json
 {
@@ -1960,9 +2000,9 @@ running the node says why.
 
 ### Compute passes
 
-Each entry of `compute` is a pass, run in order: a GPGPU pass and a render
-pass on the GPU, a windows pass and a clusters pass on the CPU. A pass of
-another `type` fails the node, which names the type. A GPGPU pass, one
+Each entry of `compute` is a pass, run in order: a GPGPU pass, a render pass
+and an impact pass on the GPU, a windows pass and a clusters pass on the CPU. A
+pass of another `type` fails the node, which names the type. A GPGPU pass, one
 with no `type`, runs a WGSL function over every feature of the table its
 `dataRef` names, and writes the result to each feature as `compute.<column>`,
 under the names `outputColumnName` or `outputColumns` give. A pass writes into
@@ -1994,7 +2034,9 @@ that table, unless it names a new one:
   `loop = [!! input_0:loop_road_sun !!]`. A document that only draws its input
   hands that input on as it came.
 - A pass over a table with no rows does not run, and the table it would write
-  has no rows.
+  has no rows. Nor does a compute step's pass over a table the step does not
+  have, or a pass under a map of a basemap alone. The line under the node names
+  each pass left out, and why.
 - A pass the GPU cannot run fails the node, and the node's error names the
   table the pass writes.
 - In a compute step without [writeBack](#writeback) or [after](#after), a pass
@@ -2028,17 +2070,39 @@ sky it sees through the buildings:
   height. A layer of another type, such as `points`, fails the node, which
   names the layer. A layer whose table has no rows draws nothing, and the pass
   runs without it.
-- A viewpoint looks out from its feature's centroid, on the ground, in the
+- A viewpoint looks out from its feature's centroid, on the ground, or from a
+  point's own height when its coordinates hold one, in the
   directions `sampling` sets: `directions` around it and `pitchDeg` above the
   horizon. With `"strategy": {"type": "building-windows", "floors": 3}`, the
   viewpoints are windows along each building's facades instead, three rows of
   them, and the table holds one point per window.
+- `direction`, in place of `sampling`, has each viewpoint look its own way:
+  `bearing` names the column of its compass heading, in degrees clockwise from
+  north, and `pitch` the column of its tilt above the horizon; or `vector` the
+  column of a direction `[x, y, z]`, such as a window's `normal`. `turns`,
+  such as `[-30, 0, 30]`, is a look turned by each of those angles, and a
+  viewpoint's counts are over all its looks.
 - With `"aggregation": {"type": "classes"}`, each feature gets in
   `compute.render.classes` the share of its frames each layer type covers,
   from 0 to 1. `includeBackground` counts what no layer covers as one more
   class, named by `backgroundLayerType`. With `{"type": "objects"}`, each
   feature gets in `compute.render.objects` the share of its frames that show
   each object of a layer that names its `objectIdProperty`.
+- With `"by": "class"`, a count of classes goes by a column in place of the
+  layers' types: `classProperty` on a layer names the column of its rows'
+  classes, and a layer without it counts under its `id`:
+
+  ```json
+  {
+    "type": "render", "outputTableName": "views",
+    "layers": [
+      {"id": "city", "dataRef": "city", "type": "buildings", "classProperty": "use"},
+      {"id": "water", "dataRef": "water", "type": "water"}
+    ],
+    "viewpoints": {"dataRef": "windows", "direction": {"vector": "normal", "turns": [-30, 0, 30]}},
+    "aggregation": {"type": "classes", "by": "class", "includeBackground": true, "backgroundLayerType": "sky"}
+  }
+  ```
 - `camera` sets each frame's field of view and how near and far it draws, and
   `tileSize` the frames' size in pixels.
 - The new table has the type of its viewpoints' table, or `points` for
@@ -2046,11 +2110,101 @@ sky it sees through the buildings:
   viewpoints' table; a pick on windows names the windows.
 - A compute step hands the new table on after the tables it holds.
 
+### View impact
+
+A pass with `"type": "impact"` draws two cities from the same places and
+measures what changes between them: what each place sees of the sky, the water
+or the buildings with a design and without it, or how much of each building is
+seen. Each layer's `dataRef` is its table in the first city, and `afterRef` the
+one that takes its place in the second. A layer without `afterRef` stands in
+both:
+
+```json
+{
+  "compute": [{
+    "type": "impact", "outputTableName": "view_change",
+    "layers": [
+      {"id": "buildings", "dataRef": "city", "afterRef": "city_with_design", "type": "buildings"},
+      {"id": "ground", "dataRef": "ground", "type": "polygons"}
+    ],
+    "viewpoints": {"dataRef": "eyes", "direction": {"bearing": "bearing", "pitch": "pitch"}},
+    "aggregation": {"type": "classes", "includeBackground": true, "backgroundLayerType": "sky"}
+  }],
+  "map": {"layerRefs": [{"dataRef": "city_with_design"}, {"dataRef": "view_change", "getFnv": "compute.change_sky"}]}
+}
+```
+
+- It takes a [render pass](#render-passes)'s keys, `direction` and `"by":
+  "class"` among them.
+- Counting classes, its table holds a row for each viewpoint. Of each class,
+  such as `sky`, `before_sky` and `after_sky` are its share of the view in each
+  city, from 0 to 1, `change_sky` the change in percentage points, and
+  `result_sky` is `loss`, `gain` or `same`.
+- Counting objects, `"aggregation": {"type": "objects"}`, it holds a row for
+  each building of either city, of the layers whose `objectIdProperty` names
+  the column of their ids. Rows of one id are the pieces of one building. The
+  same four columns say its `looks`, the share of all looks that show it, and
+  its `pixels`, its share of all their pixels: `before_looks`,
+  `change_pixels`. `stands` says whether it is in `both` cities, or only
+  `before` or `after`, and `layer` names its layer. A row holds the building
+  with every piece at its own height, as the second city has it, or as the
+  first had one that is gone, so a map draws it.
+- `limit` is how far a measure may change, in percentage points, and stay the
+  `same`: `{"classes": 5}`, or `{"looks": 2, "pixels": 0}`. Unless it says,
+  1 point for classes and looks, and 0.001 for pixels.
+- A layer of one city alone has `null` in place of its other table:
+  `{"id": "tower", "dataRef": null, "afterRef": "tower", "type": "buildings"}`.
+  A table with no rows is read so.
+- Each of these columns is at the top of the rows the node hands on,
+  `change_sky` beside `compute.change_sky`. A building that has a `layer`
+  column of its own keeps it.
+- In `buildings` layers, a piece with no height stands 6 m tall.
+
+An impact pass, a render pass with `direction` or `"by": "class"`, and a map
+whose camera [stands at a place](#the-maps-camera) work in meters:
+
+- A compute step reads its tables as they come: in one coordinate system, in
+  meters. Tables in degrees, in feet or in several systems fail it, and a
+  country's own grid in meters, such as EPSG:25832, does not. A file its own
+  `data` loads comes in its own system when that is a zone of UTM, World
+  Mercator or Web Mercator, and else in degrees, unless the step's
+  [`workspaces`](#workspaces) name a system: name a zone of UTM there.
+- A node that draws a map or a plot, and a compute step with
+  [writeBack](#writeback) or [after](#after), works in the system the table of
+  the places came in, or, when that is in degrees, in the zone of UTM of the
+  middle one of the places, or of the one its map stands at. An entry of
+  [`workspaces`](#workspaces) names another for its workspace, and one in feet
+  or in degrees fails the node: name a zone of UTM. So does a node whose places
+  are in a system Autark does not know to be in meters, which says what to
+  write.
+- OpenStreetMap layers, and every table an Autark node before this one loaded,
+  come in World Mercator, which widens the ground and not the heights, 1.3
+  times at New York, as Web Mercator, EPSG:3857, does. Set the `workspaces` of
+  the node that loads them to a zone of UTM. Without that, a compute step over
+  them, and a node that draws whose places are among them, measures over the
+  wider ground.
+- Autark clips none of the tables such a node reads, nor the files its own
+  `data` loads. A table that another source of its `data` joins onto, updates
+  or queries can be clipped there, unless it is loaded first: the node fails,
+  and names it. A node that only loads data clips every table to its first, so
+  load each of two cities in a node of its own, or both in the node that
+  compares them.
+- So does a map in the node after the one that compares, which can leave the
+  change out. Draw the change in the node that compares; or draw it over the
+  ground without the buildings; or, for all three, have the ground first among
+  the tables the step is given and in the map. The order that counts is that of
+  the tables that reach the step, not that of `layerRefs`, and a map loads only
+  the tables it names.
+- The node fails, and says why, when it does not have a table that the pass or
+  the map's camera names, when such a table cannot be read, or when the one that
+  holds the places has no rows.
+
 ### Windows and clusters passes
 
 A pass with `"type": "windows"` places the windows of a buildings table in a
 new table, `outputTableName`, one point a window: `floors` rows of them up
-each facade, where a render pass's `building-windows` viewpoints stand. A pass
+each facade, where a render pass's `building-windows` viewpoints stand, or as
+many rows as `rowHeight`, in meters, fits best into each. A pass
 with `"type": "clusters"` writes each row's cluster in
 `compute.<outputColumnName>`: rows whose geometries touch, directly or through
 other rows, share one, numbered from 0 in the order of each cluster's first
@@ -2068,8 +2222,24 @@ into a new one, `outputTableName`.
 ```
 
 - Each window's properties name its building, `sourceFeatureIndex`, its floor,
-  `floorIndex`, from 0 at the bottom, and its size. The windows table is drawn
-  and handed on as points, unless `layerType` says another.
+  `floorIndex`, from 0 at the bottom, the way it faces, `normal`, and its size.
+  `columns` lists columns of the building each of its windows carries too, and
+  `indexColumnName` names one that numbers the windows from 0. The windows
+  table is drawn and handed on as points, unless `layerType` says another.
+- A map layer with `"layerType": "windows"` draws the table upright on the
+  walls, each window at its own size and in its value's color, with a roof over
+  them. `replaces` names a column the windows and the map's buildings share,
+  such as one `columns` carried, and those buildings are hidden. A double-click
+  picks the window under it, and one on a roof clears the picks:
+
+  ```json
+  {
+    "compute": [{"type": "windows", "dataRef": "city", "rowHeight": 3.5, "columns": ["building_id"],
+                 "outputTableName": "facades"}],
+    "map": {"layerRefs": [{"dataRef": "city"}, {"dataRef": "facades", "layerType": "windows",
+                                                "replaces": "building_id", "isPick": true, "getFnv": "floorIndex"}]}
+  }
+  ```
 - A compute step hands both tables on after the tables it holds, the cluster
   ids also as a column of their own, `block` beside `compute.block`.
 
@@ -2501,6 +2671,13 @@ reference lines and points, with their labels, over a bar, scatter, bubble or
 line plot. A table's `columnFormats` gives columns of its `axis` a d3-format
 specifier each.
 
+An entry of the `axis` of a `parallel-coordinates` plot or a `table` can be a
+group of columns, every one whose name starts with a text, in the table's
+order, each titled by what follows it:
+`"axis": ["view_id", {"startsWith": "change_", "except": ["ground"]}]`.
+`except` leaves columns out by what follows the text. In parallel coordinates,
+`domain` gives every axis of the group the same ends, such as `[0, 1]`.
+
 ```json
 {
   "plot": {
@@ -2610,6 +2787,30 @@ key on the map stops it. A map with a route and a `terrain` does not run.
     "camera": {"route": {"path": [[-87.638, 41.878], [-87.63, 41.88], [-87.622, 41.882]],
                          "bbox": [-87.64, 41.876, -87.62, 41.884], "driveSeconds": 20}},
     "layerRefs": [{"dataRef": "input_0"}]
+  }
+}
+```
+
+`standAt` puts the eye at a row of a table, in place of every other field of
+the camera: at the row's point, as high in meters as the point's third
+coordinate, looking the way `direction` names, as a render pass's `direction`
+does, without `turns`. `key` names a column and `picked` the value there of the
+row to stand at, or a list, whose first value counts: with a
+[selection tag](#selection-tags), `"picked": [!! selection views !!]`, a new run
+of the map stands at the row you picked in a chart. Without `picked`, or with an
+empty list, it stands at the first row.
+`fov` is the angle the map's height spans, 45 degrees by default: with the
+`fov` of a pass's `camera`, the square in the middle of the map is the picture
+that pass counted. The mouse moves on from there, and R stands there again.
+A value no row has, a point with no height and a map with a `terrain` fail the
+node.
+
+```json
+{
+  "map": {
+    "camera": {"standAt": {"dataRef": "views", "key": "view_id", "picked": ["v12"],
+                           "direction": {"bearing": "bearing", "pitch": "pitch"}, "fov": 60}},
+    "layerRefs": [{"dataRef": "ground"}, {"dataRef": "city"}]
   }
 }
 ```

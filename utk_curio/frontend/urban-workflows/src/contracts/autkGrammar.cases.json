@@ -438,6 +438,21 @@
       "says": null
     },
     {
+      "name": "an impact pass whose second city is the document's own GeoTIFF is not run yet",
+      "spec": { "data": [{ "type": "geotiff", "geotiffFileUrl": "a.tif", "outputTableName": "after" }], "compute": [{ "type": "impact", "outputTableName": "change", "layers": [{ "id": "city", "dataRef": "input_0", "afterRef": "after", "type": "buildings", "objectIdProperty": "building_id" }], "viewpoints": { "dataRef": "input_1" }, "aggregation": { "type": "objects" } }] },
+      "says": "This spec uses a compute pass over the raster \"after\" at compute[0], which Curio does not run yet."
+    },
+    {
+      "name": "a render pass whose viewpoints look their own way over the document's own GeoTIFF is not run yet",
+      "spec": { "data": [{ "type": "geotiff", "geotiffFileUrl": "a.tif", "outputTableName": "ground" }], "compute": [{ "type": "render", "outputTableName": "views", "layers": [{ "id": "city", "dataRef": "input_0", "type": "buildings" }, { "id": "ground", "dataRef": "ground", "type": "polygons" }], "viewpoints": { "dataRef": "input_1", "direction": { "bearing": "bearing" } }, "aggregation": { "type": "classes" } }] },
+      "says": "This spec uses a compute pass over the raster \"ground\" at compute[0], which Curio does not run yet."
+    },
+    {
+      "name": "an impact pass over tables of rows, one side with none, is run beside the document's own GeoTIFF",
+      "spec": { "data": [{ "type": "geotiff", "geotiffFileUrl": "a.tif", "outputTableName": "heat" }], "compute": [{ "type": "impact", "outputTableName": "change", "layers": [{ "id": "tower", "dataRef": null, "afterRef": "input_0", "type": "buildings" }], "viewpoints": { "dataRef": "input_1" }, "aggregation": { "type": "classes" } }] },
+      "says": null
+    },
+    {
       "name": "an OpenStreetMap table the document loads, read as elements by every view of it, is run",
       "spec": { "data": [{ "type": "osm", "pbfFileUrl": "a.pbf", "outputTableName": "t", "autoLoadLayers": { "layers": ["roads"] } }], "map": { "layerRefs": [{ "dataRef": "t_roads", "osmElements": true }] }, "plot": { "dataRef": "t_roads", "mark": "table", "axis": ["osm_id"], "osmElements": true } },
       "says": null

@@ -31,8 +31,8 @@ import {
 import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
-    loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
-    tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
+    loadableSource, madeTables, noPassRuns, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem,
+    tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -104,11 +104,12 @@ import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
+import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
 import {
     holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
-    plotEntryOf, plotKey, receivedByView, showSheet, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
+    plotEntryOf, plotKey, receivedByView, showSheet, unnamedLandsOn, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
     type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
 } from './autkViews';
 import { viewDots } from './handleHelpers';
@@ -1625,9 +1626,13 @@ export const useAutkGrammarBehavior = (
         let spec: any = checked.spec;
         // As its dataflow opens, a map with nothing wired in finds all it
         // draws in its stored result, what its passes wrote too: none runs.
+        // What it sees from places (autkPlaces) is asked of it with those
+        // passes, whose tables it draws, as when they ran.
+        let asSeen = (document: any): any => document;
         if (opensWith && !data.input) {
-            const { compute: _passes, ...drawn } = spec;
+            const { compute, ...drawn } = spec;
             spec = drawn;
+            asSeen = (document) => ({ ...document, compute });
         }
         const grammarModule = checked.grammarModule ?? null;
         const arrangement = checked.arrangement ?? null;
@@ -1905,6 +1910,8 @@ export const useAutkGrammarBehavior = (
         // "the spec names no tables", which must not follow an empty-render
         // verdict that already said what went wrong.
         let summaryListsItems = false;
+        // Each compute pass the run leaves out, in words, which the node says.
+        const leftOut: string[] = [];
         // Whether the node holds this run's grammar (grammarRef): the last
         // run's maps are gone, so a run that fails before then leaves none.
         let wired = false;
@@ -1921,6 +1928,10 @@ export const useAutkGrammarBehavior = (
             // The tables of the input the data section reads, as the node
             // reads its input, for the in-browser loader.
             const inputTables = sectionInputs.length > 0 ? preparedInput?.sources ?? [] : [];
+            // The section as either loads it: as it is written, but for one
+            // that sees from places, whose tables load whole (autkPlaces).
+            const section = loadedAlone(asSeen(spec), specDataSources, loadOptions.workspaces);
+            const sectionOptions = { ...loadOptions, workspaces: section.workspaces };
             if (opensWith && specDataSources.length > 0 && !spec.compute?.length) {
                 // Its stored result holds the section's tables, and with an
                 // input wired in the input's too, which come from the input.
@@ -1928,7 +1939,7 @@ export const useAutkGrammarBehavior = (
                 backendLayers = (await materializeBackendLayers(null, { path: opensWith, dataType: 'dict' }))
                     .filter((layer) => !data.input || own.has(autkTableKey(layer.workspace, layer.name)));
             } else if (specDataSources.length > 0) {
-                const resolvedForBackend = resolveDataSourceUrls({ data: specDataSources }, true).data;
+                const resolvedForBackend = resolveDataSourceUrls({ data: section.sources }, true).data;
                 // The load the sandbox runs is the authored data sources, with
                 // the document's workspaces and the tables its views read as
                 // OpenStreetMap elements, and, for a section that reads tables
@@ -1940,8 +1951,8 @@ export const useAutkGrammarBehavior = (
                 // sent the tabs, whose names the page gave the tables.
                 const sentInput = sectionInputs.length > 0 ? tabsAlone(data.input) : '';
                 const cacheKey = sectionInputs.length > 0
-                    ? JSON.stringify([resolvedForBackend, loadOptions, executionInputRef(sentInput)])
-                    : JSON.stringify([resolvedForBackend, loadOptions]);
+                    ? JSON.stringify([resolvedForBackend, sectionOptions, executionInputRef(sentInput)])
+                    : JSON.stringify([resolvedForBackend, sectionOptions]);
                 // What a node that only loads data tells of its load
                 // (`namesItsLoad`). One made before the room named the tab a
                 // watcher told nothing, so it is asked for again.
@@ -1954,19 +1965,19 @@ export const useAutkGrammarBehavior = (
                 } else {
                     try {
                         if (!data.jsInterpreter) throw new Error('No JS interpreter available for backend data load.');
-                        const code = compileDataSpecToAutkDbJs(resolvedForBackend, loadOptions);
+                        const code = compileDataSpecToAutkDbJs(resolvedForBackend, sectionOptions);
                         backendRef = await runDataInBackend(data.jsInterpreter, code, data.nodeId, sentInput, told);
                         dataCacheRef.current = { key: cacheKey, ref: backendRef, told: !!told };
                     } catch (e: any) {
                         // Graceful fallback: load the data in-browser (the original
                         // path) so the node still works if the sandbox is down.
-                        const backendReason = e?.message ?? String(e);
+                        const backendReason = section.said(e?.message ?? String(e));
                         console.warn('[autk-grammar] backend data load failed; falling back to in-browser AutkDb:', backendReason);
-                        const resolvedForFrontend = resolveDataSourceUrls({ data: specDataSources }, false).data;
+                        const resolvedForFrontend = resolveDataSourceUrls({ data: section.sources }, false).data;
                         dataCacheRef.current = null;
                         try {
                             backendLayers = await loadSpecLayers(
-                                { data: resolvedForFrontend, workspaces: loadOptions.workspaces }, inputTables,
+                                { data: resolvedForFrontend, workspaces: section.workspaces }, inputTables,
                                 { elements: loadOptions.elements, signal },
                             );
                         } catch (fe: any) {
@@ -1978,7 +1989,7 @@ export const useAutkGrammarBehavior = (
                             // (never warns), so a recurrence would otherwise show
                             // up as the in-browser loader's opaque error with no
                             // hint at the real (backend) cause.
-                            const fallbackReason = fe?.message ?? String(fe);
+                            const fallbackReason = section.said(fe?.message ?? String(fe));
                             const combined =
                                 `autk data load failed: backend: ${backendReason}; `
                                 + `in-browser fallback: ${fallbackReason}`;
@@ -1996,7 +2007,7 @@ export const useAutkGrammarBehavior = (
             // cache and load in-browser so the node draws and computes instead of
             // silently working on nothing. Only applies to the backend-ref path
             // (backendLayers == null means we did not already fall back). Each
-            // layer keeps the workspace it was loaded into. A buildings layer
+            // layer keeps the workspace its source is written in. A buildings layer
             // holds its heights where autk-map and a pass read them, as one of
             // the input does (withReadableHeights); a building with no height
             // holds none, and is as tall as the document uses it (a map's
@@ -2011,13 +2022,13 @@ export const useAutkGrammarBehavior = (
                 if (layers.length === 0 && backendLayers == null) {
                     console.warn('[autk-grammar] backend layers empty/unresolvable; falling back to in-browser AutkDb');
                     dataCacheRef.current = null;
-                    const resolvedForFrontend = resolveDataSourceUrls({ data: specDataSources }, false).data;
+                    const resolvedForFrontend = resolveDataSourceUrls({ data: section.sources }, false).data;
                     layers = await loadSpecLayers(
-                        { data: resolvedForFrontend, workspaces: loadOptions.workspaces }, inputTables,
+                        { data: resolvedForFrontend, workspaces: section.workspaces }, inputTables,
                         { elements: loadOptions.elements, signal },
                     );
                 }
-                return layers.map((layer) => (layer.type === 'buildings'
+                return section.broughtBack(layers).map((layer) => (layer.type === 'buildings'
                     ? { ...layer, geojson: withReadableHeights(layer.geojson) }
                     : layer));
             };
@@ -2107,10 +2118,12 @@ export const useAutkGrammarBehavior = (
                 // so one written from another's holds its rows too. By key:
                 // a pass reads and writes tables of its own workspace. A
                 // render pass's building windows are counted as the buildings'
-                // rows: there are none when there are no buildings.
+                // rows: there are none when there are no buildings. The
+                // buildings an impact pass counts are those of either city.
                 const written = writtenTables(spec);
-                for (const { name, from, workspace } of written) {
-                    const source = tableRows.get(autkTableKey(workspace, from));
+                for (const { name, from, also = [], workspace } of written) {
+                    const sources = [from, ...also].flatMap((table) => tableRows.get(autkTableKey(workspace, table)) ?? []);
+                    const source = sources.find(({ rows }) => typeof rows === 'number' && rows > 0) ?? sources[0];
                     if (source) tableRows.set(autkTableKey(workspace, name), { ...source });
                 }
                 // A table a source after compute makes (a heatmap, a SQL
@@ -2176,16 +2189,25 @@ export const useAutkGrammarBehavior = (
                 // these already clipped layers holds (see utils/geoPrecision).
                 // The sources after compute follow them as the document writes
                 // them, their file URLs resolved for the browser: the grammar's
-                // run phases them itself, after its passes.
+                // run phases them itself, after its passes. What the document
+                // sees from places (autkPlaces) has its tables whole, a line
+                // around them loaded first, in a system in metres. A table
+                // whose rows a map reads as given is not put on the grid.
                 const uses = heightUses(spec);
+                const asGiven = rowsAsGiven(spec);
+                const workspaces = workspacesForPlaces(asSeen(spec), handed);
                 spec = {
                     ...spec,
+                    ...(workspaces ? { workspaces } : {}),
                     data: [
-                        ...handed.map((source) => snapSourceToGrid(heightsAtUse(source, uses))),
+                        ...await areaLines(asSeen(spec), handed),
+                        ...handed.map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
                         ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
                 };
+                // The CRS each workspace of the run keeps its tables in.
+                const crsOf = workspaceCrsOf(workspaces);
                 if (dataSectionSources.length === 0 && !basemaps.draws.includes(true)) {
                     console.warn(
                         '[autk-grammar] render node has no data sources left: the '
@@ -2229,7 +2251,9 @@ export const useAutkGrammarBehavior = (
                     // draw nothing, is left out of its pass (passesAtHand). A
                     // pass that runs writes its table, in its own workspace.
                     if (Array.isArray(spec.compute)) {
-                        const passes = passesAtHand(spec.compute, knownNames, availableNames);
+                        const passes = passesAtHand(spec.compute, knownNames, availableNames, {
+                            leftOut, unusable: refusedTables, problem: preparedInput?.inputProblem,
+                        });
                         for (const { name, workspace } of writtenTables({ compute: passes })) {
                             availableNames.add(autkTableKey(workspace, name));
                         }
@@ -2268,6 +2292,16 @@ export const useAutkGrammarBehavior = (
                             },
                         };
                     });
+                    // A map whose camera stands at a row of a table that has
+                    // none here has nowhere to stand, which fails the run.
+                    for (const { entry } of maps) {
+                        const places = entry?.camera?.standAt;
+                        if (typeof places?.dataRef !== 'string') continue;
+                        const key = mapRefKey(entry, places);
+                        if (!knownNames.has(key) || availableNames.has(key)) continue;
+                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
+                        throw new Error(`The map's camera stands at a row of ${key}, which ${why}`.trim());
+                    }
                     // A plot bound to an unavailable layer has nothing to draw:
                     // drop it rather than fail resolving the missing table.
                     plots = plots.filter(({ entry }) => {
@@ -2376,6 +2410,8 @@ export const useAutkGrammarBehavior = (
                     if (!rasterGone()) showToast(outcome.message, 'error');
                     return;
                 }
+                // A basemap draws with no table at all, and no pass runs then.
+                if (spec.data.length === 0 && Array.isArray(spec.compute)) noPassRuns(spec.compute, leftOut);
 
                 // Each plot the document did not size fills its own pane (see
                 // utils/autkPlotSizing): at the pane's width, which autk-plot
@@ -2441,7 +2477,7 @@ export const useAutkGrammarBehavior = (
                     // Each attempt of the run reads anew (withExtensionRetry).
                     readBackFailure = null;
                     try {
-                        readBacks = await readBackAfterCompute(db, enterWorkspace, afterPasses, workspaceCrsOf(loadOptions.workspaces));
+                        readBacks = await readBackAfterCompute(db, enterWorkspace, afterPasses, crsOf);
                     } catch (e) {
                         readBacks = new Map();
                         readBackFailure = computeFailure('compute', e);
@@ -2483,10 +2519,11 @@ export const useAutkGrammarBehavior = (
                         g = new AutkGrammar(targets, {
                             // A raster loads into it too (autkRasters), entering its
                             // workspace when the document keeps tables in more than
-                            // the default one (autkUsesWorkspaces).
-                            wrapDataAdapter: (adapter) => database.handedTo(drawsRasters
+                            // the default one (autkUsesWorkspaces). Each table it
+                            // sees from places is counted once loaded (autkPlaces).
+                            wrapDataAdapter: (adapter) => database.handedTo(countedLoads(drawsRasters
                                 ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
-                                : adapter),
+                                : adapter, asSeen(spec))),
                             // Each pass the run computes is checked, as a compute
                             // step's is (autkComputeScopes): one the GPU refuses
                             // fails the run, named by the table it writes. It
@@ -2812,7 +2849,6 @@ export const useAutkGrammarBehavior = (
                     const input = handsOnInput && data.input
                         ? inputTablesOf(autkSourcesFrom(await readInput(data.input), spec, { alias: false }))
                         : [];
-                    const crsOf = workspaceCrsOf(loadOptions.workspaces);
                     const tables = await handOnTables({
                         held: withRows(heldTables(input, ownLayers), '[autk-grammar] not handing on empty table(s): '),
                         passes: Array.isArray(spec.compute) ? spec.compute : [],
@@ -2843,8 +2879,9 @@ export const useAutkGrammarBehavior = (
                 // A partial drop still drew something; say what it lost rather
                 // than leaving the console as the only record. It rides as the
                 // success output, since a render node's body is its map, with
-                // why a map goes without its image.
-                const note = [partialRenderNote(renderCounts), ...unread].filter(Boolean).join(' ');
+                // each compute pass it left out and why a map goes without its
+                // image.
+                const note = [partialRenderNote(renderCounts), ...leftOut, ...unread].filter(Boolean).join(' ');
                 if (note) summary = note;
                 if (!preview) unread.forEach(reportMapProblem);
                 if (drawing?.sheet) await showRedrawn(grammar, drawing, lit);
@@ -2946,8 +2983,16 @@ export const useAutkGrammarBehavior = (
                         // The passes run over the layers that have features, as
                         // a map node's do (passesAtHand): one over a dropped
                         // layer does not run, and a render layer of one is left
-                        // out of its pass. Each by key, in its workspace.
-                        const runs = passesAtHand(passes, held, new Set(layers.map(layerKey)));
+                        // out of its pass. Each by key, in its workspace. One
+                        // that sees from places and cannot is a failure.
+                        let runs: any[] = [];
+                        try {
+                            runs = passesAtHand(passes, held, new Set(layers.map(layerKey)), {
+                                leftOut, unusable: new Set(computeInput?.unusable), problem: computeInput?.inputProblem,
+                            });
+                        } catch (err) {
+                            throw new Error(computeFailedMessage([describeError(err)]));
+                        }
                         // Its sources after compute run once its passes have,
                         // on the database the passes kept their results in
                         // (autkComputeBlocks), their file URLs resolved for
@@ -2957,6 +3002,7 @@ export const useAutkGrammarBehavior = (
                                 after: resolveDataSourceUrls({ data: afterPasses }, false).data,
                                 workspaces: spec.workspaces,
                                 signal,
+                                leftOut,
                             },
                         );
                         if (computeFailures.length > 0) {
@@ -2975,6 +3021,7 @@ export const useAutkGrammarBehavior = (
                             autkTableKey(l.workspace, l.name), loadedRows(l), l.type === RASTER_TABLE ? 'cells' : 'rows',
                         )),
                     );
+                    if (leftOut.length > 0) summary += `. ${leftOut.join(' ')}`;
                     summaryListsItems = layers.length > 0;
                     runCounts = {
                         rowsIn,
@@ -3334,7 +3381,8 @@ export const useAutkGrammarBehavior = (
     // Per layer: a multi-layer wrapper carries flags on the layer the brush was
     // for, and an Autark pick names its layer, so a roads-only brush lights up
     // roads alone. A selection that names no layer (a Vega chart's) lands on the
-    // first, as the Data Pool does. The newest selection takes the place of the
+    // table the node's one view says (autkViews `unnamedLandsOn`), and in a node
+    // of several on the input's first. The newest selection takes the place of the
     // one before it, but a Map Editor node's own pick only on the layer picked
     // on: what a chart lit on another stays (`heard`).
     //
@@ -3382,8 +3430,14 @@ export const useAutkGrammarBehavior = (
         // Each layer by key (tableKeyOf): a selection that names its layer
         // lands on the first layer of that name, and an Autark node of
         // several views sends a select per view, each on its own layer
-        // (utils/autkSelects).
-        const direct = landing(whole, (named) => tableKeyOf(layers.find((l) => l.outputTableName === named) ?? layers[0]));
+        // (utils/autkSelects). One that names none of them, as a chart's names
+        // none, lands where the node's one view has it (autkViews
+        // `unnamedLandsOn`), or on none.
+        const unnamed = unnamedLandsOn(spec, layers.map(tableKeyOf), (key) => writtenFromRef.current[key] ?? key);
+        const direct = landing(whole, (named) => {
+            const layer = layers.find((l) => l.outputTableName === named);
+            return layer ? tableKeyOf(layer) : unnamed;
+        });
         // The rows a view receives alone, by the key of the table they land
         // on, matched against the input table that holds that table's rows.
         const featuresOf = (key: string) =>

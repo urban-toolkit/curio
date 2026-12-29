@@ -62,12 +62,23 @@ export const computeDevice = {
  * `autkCoreBuild`.
  */
 function inErrorScopes(label: string, run: () => Promise<any>): Promise<any> {
-  const { GpuPipeline } = jest.requireActual(`${AUTARK}/autk-compute/dist/autk-compute.umd.cjs`);
+  const { GpuPipeline } = computeBuild();
   return new GpuPipeline().submitInErrorScopes(computeDevice, label, run);
 }
 
-/** autk-compute, as the stand-in: its pipelines and its engine, every one on its shared device. */
+/** autk-compute's own build, as CommonJS. */
+function computeBuild(): any {
+  return jest.requireActual(`${AUTARK}/autk-compute/dist/autk-compute.umd.cjs`);
+}
+
+/**
+ * autk-compute, as the stand-in: its pipelines and its engine, every one on its
+ * shared device, and its own functions that find where a pass looks from and
+ * each of its looks, which need no GPU.
+ */
 export const autkComputeModule = {
+  generateViewOrigins: (...given: any[]) => computeBuild().generateViewOrigins(...given),
+  expandCameraSamples: (...given: any[]) => computeBuild().expandCameraSamples(...given),
   ComputeGpgpu: class {
     run(params: any) {
       return inErrorScopes('ComputeGpgpu', () => computeRuns.gpgpu(params));
@@ -87,6 +98,42 @@ export const autkComputeModule = {
     }
   },
 };
+
+/** What a stand-in render run says one row's looks saw: each class's share, or each object's, of the looks and of their pixels. */
+export type Seen = { classes?: Record<string, number>; objects?: Record<string, { looks: number; pixels: number }> };
+
+/**
+ * Has each render run see what *seen* says of it, for a suite whose passes
+ * count by class or by object: *row* is the place of a viewpoint in its table,
+ * and *params* what autk-compute was handed, whose layers are the city it
+ * draws. An object is named `<layer>:<id>`, as autk-compute names one. The
+ * grammar's own question of what autk-compute can do, one look at a hut, is
+ * answered as the packed build answers it.
+ */
+export function rendersSee(seen: (params: any, row: number) => Seen): void {
+  computeRuns.render.mockImplementation(async (params: any) => {
+    const asked = params.layers.some((layer: any) => layer.id === 'hut');
+    const counts = params.aggregation.type;
+    const { collection } = params.viewpoints;
+    return {
+      ...collection,
+      features: collection.features.map((feature: any, row: number) => {
+        const { classes = {}, objects = {} } = asked ? { classes: { hut: 1 }, objects: { 'hut:0': { looks: 1, pixels: 1 } } } : seen(params, row);
+        const render = counts === 'classes' ? { sampleCount: 1, classes } : {
+          sampleCount: 1,
+          objects: Object.fromEntries(Object.entries(objects).map(([name, { looks, pixels }]) => [
+            name.split(':').map(encodeURIComponent).join(':'), { sampleRatio: looks, coverage: { fraction: pixels } },
+          ])),
+        };
+        return { ...feature, properties: { ...feature.properties, compute: { ...feature.properties?.compute, render } } };
+      }),
+    };
+  });
+}
+
+/** The render runs of a pass, with what autk-compute was handed, without the grammar's own question of what it can do. */
+export const rendersOfPasses = (): any[] =>
+  computeRuns.render.mock.calls.map(([params]) => params).filter((params) => !params.layers.some((layer: any) => layer.id === 'hut'));
 
 /** The autk-grammar build the app bundles, as CommonJS. */
 export function grammarBuild(): any {

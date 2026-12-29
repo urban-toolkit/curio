@@ -14,8 +14,10 @@
  *   that hide their legend or their layer menu alone (a `showUi` object),
  *   maps of every map, layer and camera key 5.7.4 adds that a node runs, a
  *   plot linked to a map by a link that highlights it, plots of every mark
- *   with every plot key 5.7.4 adds, the marks it adds among them, and a map
- *   whose basemap's tiles people select, by every basemap key 5.7.5 adds: the
+ *   with every plot key 5.7.4 adds, the marks it adds among them, a map
+ *   whose basemap's tiles people select, by every basemap key 5.7.5 adds, maps
+ *   whose camera stands at a row of a table, one of them of windows, and plots
+ *   whose axis opens a group of columns: the
  *   node hands the grammar each key as the document writes it, whatever it
  *   adds (a plot's size, the tables it reads), but for the table a map's trips
  *   are read from, which it makes of the trips in the one the document names.
@@ -28,6 +30,10 @@
  * - A compute step's windows and clusters passes: they run on autk-core's
  *   CPU code, the build the app bundles, and their tables are handed on as
  *   those passes write them, in a table of their own or in place.
+ * - A compute step's passes that measure what is seen from places, over tables
+ *   in metres: render passes that look each row's own way and count by class,
+ *   and `impact` passes, each city drawn as the pass says, with what changes
+ *   between them judged by the pass's limit.
  *
  * utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for
  * each key, and backend/tests/test_agents/test_autk_every_key_documents.py runs
@@ -59,7 +65,7 @@ import path from 'path';
 import { applyComputeBlocks } from '../../../adapters/node/autkComputeBlocks';
 import { grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
-import { computeRuns, resetComputeStandIns } from '../../_support/autkComputeStandIns';
+import { computeRuns, rendersOfPasses, rendersSee, resetComputeStandIns } from '../../_support/autkComputeStandIns';
 
 type Case = { name: string; document: any };
 
@@ -257,5 +263,107 @@ describe('a compute step hands autk-compute every key of its passes', () => {
     const lines = table('lines');
     expect(lines?.type).toBe('polylines');
     expect(lines.geojson.features.map((f: any) => f.properties.compute.network)).toEqual([0, 1, 2]);
+  });
+
+  describe('seen from places', () => {
+    /** Zone 16 of UTM, in the workspace `city`: two eyes, a block of two rows, and the city with a second block. */
+    const metres = (name: string, type: string, features: object[]) => ({
+      name, type, workspace: 'city',
+      geojson: { type: 'FeatureCollection', crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::32616' } }, features },
+    });
+    const block = (building_id: string, x: number, height: number) => ({
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [[[x, 100], [x + 30, 100], [x + 30, 112], [x, 112], [x, 100]]] },
+      properties: { building_id, class: 'building', height },
+    });
+    const CITY = [
+      metres('blocks', 'buildings', [block('a', 500_000, 10), block('a', 500_030, 20)]),
+      metres('blocks_after', 'buildings', [block('b', 500_090, 40), block('a', 500_000, 10), block('a', 500_030, 20)]),
+      metres('eyes', 'points', [[0, 0], [90, 30]].map(([bearing, pitch], i) => ({
+        type: 'Feature', geometry: { type: 'Point', coordinates: [500_010 + i, 50, 2] },
+        properties: { bearing, pitch, normal: [0, i === 0 ? -1 : 1, 0] },
+      }))),
+    ];
+    /** The rows of the table *name* a step hands on, and its type. */
+    async function handsOn(compute: any[], name: string) {
+      const failures: string[] = [];
+      const out = await applyComputeBlocks(CITY as any, compute, failures);
+      expect(failures).toEqual([]);
+      const table: any = out.find((layer: any) => layer.name === name && layer.workspace === 'city');
+      return { type: table?.type, rows: table?.geojson.features.map((f: any) => f.properties) as any[] };
+    }
+    const direction = ({ eye, lookAt }: any) => lookAt.map((value: number, axis: number) => Math.round((value - eye[axis]) * 1e4) / 1e4);
+    const hasB = (params: any) => params.layers.some((layer: any) => layer.collection.features.some((f: any) => f.properties.building_id === 'b' && f.geometry.geometries?.length !== 0));
+    /** Each row's three looks: its own way, and 30 degrees to either side. */
+    const LOOKS = [[-0.5, 0.866, 0], [0, 1, 0], [0.5, 0.866, 0], [0.75, 0.433, 0.5], [0.866, 0, 0.5], [0.75, -0.433, 0.5]];
+
+    // A bearing, a tilt and turns, a vector, and the class of each row.
+    test('render passes by direction and class', async () => {
+      rendersSee(() => ({ classes: { building: 0.25, sky: 0.75 } }));
+      const { compute } = documentOf(FIXTURE.passes, "render passes that look each row's own way and count by class");
+      const { type, rows } = await handsOn(compute, 'views');
+      expect([type, rows.map((row) => row.compute.render.classes)]).toEqual(['points', [{ building: 0.25, sky: 0.75 }, { building: 0.25, sky: 0.75 }]]);
+
+      const [views, normals] = rendersOfPasses();
+      expect(views.viewpoints.samples.map(direction)).toEqual(LOOKS);
+      expect(views.viewpoints.samples.map((look: any) => look.collectionIndex)).toEqual([0, 0, 0, 1, 1, 1]);
+      expect(views.layers.map((layer: any) => [layer.type, layer.countAs])).toEqual([['buildings', 'building']]);
+      expect(views.aggregation).toMatchObject({ type: 'classes', includeBackground: true, backgroundLayerType: 'sky' });
+      expect(normals.viewpoints.samples.map(direction)).toEqual([[0, -1, 0], [0, 1, 0]]);
+    });
+
+    // Both cities, how each is seen and counted, the limit of a change, and the table each pass writes.
+    test('impact passes', async () => {
+      // The new block takes half the frame, and a hundredth of a point of the pixels of the other.
+      rendersSee((params) => ({
+        classes: { building: hasB(params) ? 0.75 : 0.25, buildings: hasB(params) ? 0.75 : 0.25, sky: hasB(params) ? 0.25 : 0.75 },
+        objects: { 'blocks:a': { looks: 1, pixels: hasB(params) ? 0.2499 : 0.25 }, ...(hasB(params) ? { 'blocks:b': { looks: 0.5, pixels: 0.5 } } : {}) },
+      }));
+      const { compute } = documentOf(FIXTURE.passes, 'impact passes of every pass key');
+      const pass = (name: string) => compute.filter(({ outputTableName }: any) => outputTableName === name);
+
+      // By class, each row its own way: half a view is within a limit of 60 points.
+      const sky = await handsOn(pass('sky_change'), 'sky_change');
+      expect([sky.type, sky.rows.map((row) => [row.before_sky, row.after_sky, row.change_sky, row.result_sky])])
+        .toEqual(['polylines', [[0.75, 0.25, -50, 'same'], [0.75, 0.25, -50, 'same']]]);
+      const [before, after] = rendersOfPasses();
+      expect([before, after].map((city) => city.layers.map((layer: any) => [layer.countAs, layer.collection.features.length]))).toEqual([[['building', 2]], [['building', 3]]]);
+      for (const city of [before, after]) {
+        expect(city.viewpoints.samples.map(direction)).toEqual(LOOKS);
+        expect([city.camera, city.tileSize]).toEqual([{ fov: 60, clip: { near: 0.5, far: 2000 } }, 32]);
+      }
+
+      // By building, four looks around each eye: a loss of a hundredth of a point is past a limit of 0.
+      computeRuns.render.mockClear();
+      const blocks = await handsOn(pass('block_change'), 'block_change');
+      expect([blocks.type, blocks.rows.map((row) => [row.building_id, row.stands, row.result_looks, row.result_pixels])])
+        .toEqual(['buildings', [['a', 'both', 'same', 'loss'], ['b', 'after', 'same', 'gain']]]);
+      const { samples } = rendersOfPasses()[0].viewpoints;
+      expect(samples).toHaveLength(8);
+      const [east, north, up] = direction(samples[0]);
+      expect([Math.abs(east), Math.abs(north), up].map((value) => Math.round(value * 1e3) / 1e3)).toEqual([0.696, 0.696, 0.174]);
+
+      // From windows, which autk-compute places, and by a vector, in a city that was empty.
+      computeRuns.render.mockClear();
+      expect((await handsOn(pass('window_change'), 'window_change')).type).toBe('points');
+      expect(rendersOfPasses().map((city) => city.viewpoints.strategy)).toEqual(Array(2).fill({ type: 'building-windows', floors: 2 }));
+      computeRuns.render.mockClear();
+      const normals = await handsOn(pass('normal_change'), 'normal_change');
+      expect(normals.rows.map((row) => [row.before_buildings, row.after_buildings])).toEqual([[0, 0.25], [0, 0.25]]);
+      expect(rendersOfPasses().map((city) => city.viewpoints.samples.map(direction))).toEqual([[[0, -1, 0], [0, 1, 0]]]);
+    });
+
+    // Rows as high as the wall has room for, a number for each window, and its building's own column.
+    test('windows of a row height', async () => {
+      const { compute } = documentOf(FIXTURE.passes, 'a windows pass of rows by their height, with a number and columns of its building for each window');
+      const { type, rows } = await handsOn(compute, 'facades');
+      expect(type).toBe('points');
+      expect(rows.map((row) => row.window)).toEqual(rows.map((_, at) => at));
+      expect(new Set(rows.map((row) => row.building_id))).toEqual(new Set(['a']));
+      // Ten metres hold three rows of 3.33 m, and twenty hold six.
+      const heights = new Set(rows.map((row) => `${row.sourceFeatureIndex}: ${row.height.toFixed(2)} m, row ${row.floorIndex}`));
+      expect(heights.size).toBe(9);
+      expect([...heights].every((said) => said.includes('3.33 m'))).toBe(true);
+    });
   });
 });

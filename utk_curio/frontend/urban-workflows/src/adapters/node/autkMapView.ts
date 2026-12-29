@@ -55,6 +55,13 @@
  * its own, setting the camera at every frame until it ends: it plays on over
  * Curio's framing, as the run started it.
  *
+ * A camera's `standAt` puts the eye at a row of a table, looking the row's way
+ * through a lens of its own, whatever the view was: the grammar's run finds
+ * the place among the rows as their source gave them and keeps it with the map
+ * it draws, and `applyCamera` stands there again on the R key. A new pick is a
+ * new document, and a draw of it a new run of the grammar, which finds the new
+ * place itself. A redraw that keeps the view keeps its lens too.
+ *
  * A map in terrain mode (`terrain`) keeps the view its terrain fits, turned by
  * its camera, as the grammar's run left it, with the run's own tour: Curio
  * does not frame it on its layers. autk-map fits a terrain at the size the
@@ -145,9 +152,29 @@ function routeKey(map: any): string | undefined {
     return JSON.stringify([path, bbox, driveSeconds, turnSeconds, riseSeconds, eyeHeight, lookAhead]);
 }
 
-/** Whether *view* was taken under the camera *map*'s entry writes now: its zoom, pitch and bearing, its center, its tour and its route. */
+/** The place *map*'s camera stands at (`standAt`: its table, the row picked, its direction and its lens), as a key; none when it stands at none. */
+function standKey(map: any): string | undefined {
+    const stand = (map?.[SPEC_CAMERA] as SpecCamera | undefined)?.camera?.standAt as any;
+    if (!stand || typeof stand !== 'object') return undefined;
+    const { dataRef, key, picked, direction, fov } = stand;
+    return JSON.stringify([dataRef, key, picked, direction?.bearing, direction?.pitch, direction?.vector, fov]);
+}
+
+/** The system *map*'s workspace is kept in, as a key; none for autk-db's own, World Mercator. */
+function systemKey(map: any): string | undefined {
+    const crs = map?.workspaceCrs;
+    return typeof crs === 'string' && crs !== 'EPSG:3395' ? crs : undefined;
+}
+
+/**
+ * Whether *view* was taken under the camera *map*'s entry writes now: its
+ * zoom, pitch and bearing, its center, its tour, its route and the place it
+ * stands at. A view of another system is no view of this map: its numbers are
+ * of another place here.
+ */
 const sameCamera = (view: MapView, map: any): boolean =>
-    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map) && view.route === routeKey(map);
+    view.camera === cameraKey(map) && view.center === centerKey(map) && view.tour === tourKey(map) && view.route === routeKey(map)
+    && view.stand === standKey(map) && view.crs === systemKey(map);
 
 /**
  * What tells the person that something failed on a map once its run has
@@ -549,15 +576,19 @@ export function frameMaps(grammar: any, report?: MapProblem): void {
 /**
  * Where a map's camera stands, the origin of the world it stands in, the
  * camera its entry wrote when it was drawn, when it wrote one (`cameraKey`:
- * its zoom, pitch and bearing; `centerKey`, `tourKey` and `routeKey`: its
- * center, its tour and its route, when it wrote them), the view Curio framed
+ * its zoom, pitch and bearing; `centerKey`, `tourKey`, `routeKey` and
+ * `standKey`: its center, its tour, its route and the place it stands at, when
+ * it wrote them), the angle of its lens over the map's height, in radians, for
+ * a camera that stands at a place, the system of its workspace, when that is
+ * not autk-db's own, the view Curio framed
  * it at before that camera turned it, when it did, the scale that camera's
  * zoom was turned at, when it writes a zoom (`ZoomScale`), and the map's key
  * in the document it was drawn from, when that was given.
  */
 export type MapView = {
     eye: number[]; lookAt: number[]; up: number[]; origin: number[] | null; camera?: string;
-    center?: string; tour?: string; route?: string; framed?: FramedView; zoomScale?: ZoomScale; key?: string | number;
+    center?: string; tour?: string; route?: string; stand?: string; fovy?: number; crs?: string; framed?: FramedView;
+    zoomScale?: ZoomScale; key?: string | number;
 };
 
 /**
@@ -601,6 +632,13 @@ export function mapViews(grammar: any, panes?: ViewPanes | null): Array<MapView 
             if (tour !== undefined) view.tour = tour;
             const route = routeKey(map);
             if (route !== undefined) view.route = route;
+            const stand = standKey(map);
+            if (stand !== undefined) {
+                view.stand = stand;
+                view.fovy = camera.getFovyRadians();
+            }
+            const crs = systemKey(map);
+            if (crs !== undefined) view.crs = crs;
             const framed = map[FRAMED_VIEW] as FramedView | undefined;
             if (framed) view.framed = { eye: [...framed.eye], lookAt: [...framed.lookAt], up: [...framed.up] };
             const scale = map[ZOOM_SCALE] as ZoomScale | undefined;
@@ -629,6 +667,9 @@ function putBackView(map: any, view: MapView): boolean {
     );
     const moved = (point: number[]) => point.map((value, i) => value + shift(i));
     camera.resetCamera([...view.up], moved(view.lookAt), moved(view.eye));
+    // resetCamera sets autk-map's own lens, of 45 degrees: a map that stands
+    // at a place keeps its own, as the grammar's applyCamera sets it.
+    if (view.fovy !== undefined) camera.restoreState({ ...camera.saveState(), fovyRadians: view.fovy });
     if (view.framed) {
         const framed: FramedView = { eye: moved(view.framed.eye), lookAt: moved(view.framed.lookAt), up: [...view.framed.up] };
         map[FRAMED_VIEW] = framed;

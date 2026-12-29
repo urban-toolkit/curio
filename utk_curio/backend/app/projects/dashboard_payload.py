@@ -353,8 +353,9 @@ def producers_feeding(spec: dict, node_ids: Iterable[str],
 
 
 #: The keys an Autark document names a table by: a layer's, a plot's or a
-#: pass's, the map a plot links to, and the layer a uniform is read from.
-_TABLE_KEYS = frozenset({"dataRef", "mapRef", "layer"})
+#: pass's, the one that takes a layer's place in an impact pass's second city,
+#: the map a plot links to, and the layer a uniform is read from.
+_TABLE_KEYS = frozenset({"dataRef", "afterRef", "mapRef", "layer"})
 
 
 def _names_a_table_by_a_widget(document: dict) -> bool:
