@@ -26,8 +26,10 @@ const PRECEDENCE = ['internal', 'out-of-memory', 'validation'] as const;
 type Scope = (typeof PRECEDENCE)[number];
 
 // Where autk-compute's rejection starts each scope's error: after the name of
-// its pipeline at the start ("ComputeGpgpu: "), and on each line after.
-const SCOPE_ERROR = /(?:^\w+: |\n)GPU (validation|out-of-memory|internal) error: /g;
+// its step at the start ("ComputeGpgpu: ", "directional occlusion: "), which
+// autk-grammar puts the pass before ('Shade pass "shade": directional
+// occlusion: '), and on each line after.
+const SCOPE_ERROR = /(?:^[^\n]*?: |\n)GPU (validation|out-of-memory|internal) error: /g;
 
 function firstLine(text: string): string {
     return (text.split('\n').find((line) => line.trim()) ?? text).trim();

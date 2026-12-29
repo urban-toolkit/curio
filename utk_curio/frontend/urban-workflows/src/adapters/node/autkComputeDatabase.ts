@@ -17,7 +17,8 @@
  * - each layer the step holds loaded as a GeoJSON source, in the order a map
  *   node hands its tables to the grammar (utils/autkInput `tablesToLoad`), on
  *   the 1 cm grid it hands them on (utils/geoPrecision); a raster, and a table
- *   with no geometry, which no pass or source reads, stay out; a buildings
+ *   with no geometry, which no pass or source reads but a shade pass its sun
+ *   (utils/autkInput `sunsAlone`), stay out; a buildings
  *   layer with each building with no height `DEFAULT_BUILDING_HEIGHT` m tall
  *   above its base, as the step's passes read it with no database
  *   (utils/buildingHeight `withDefaultHeight`), each such part marked with the
@@ -56,7 +57,7 @@
 import { seesFromPlaces } from '../../contracts/autkGrammar';
 import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
-import { heightUses, passLeftOut, passSource, tablesToLoad } from '../../utils/autkInput';
+import { heightUses, passLeftOut, passSource, sunsAlone, tablesToLoad } from '../../utils/autkInput';
 import { deriveBuildingHeight, withDefaultHeight } from '../../utils/buildingHeight';
 import {
     GRAMMAR_RASTER_SOURCES,
@@ -199,8 +200,9 @@ export async function computeOnADatabase(
         // no height at the default and marked with the height it held. One in a
         // system Autark cannot place it by fails the step, in words.
         const { asBuildings } = heightUses({ compute: passes.filter(seesFromPlaces) });
+        const suns = sunsAlone(spec);
         const loadable = layers
-            .filter((layer) => layer.type !== RASTER_TABLE && hasGeometry(layer.geojson))
+            .filter((layer) => layer.type !== RASTER_TABLE && (hasGeometry(layer.geojson) || suns.has(keyOf(layer))))
             .map((layer) => ({
                 type: 'geojson',
                 geojsonObject: layer.type === 'buildings' || asBuildings.has(keyOf(layer)) ? withMarkedDefaults(layer.geojson) : layer.geojson,

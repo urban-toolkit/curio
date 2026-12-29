@@ -8,9 +8,9 @@ import {
     documentTableRefs, heightUses, passKind, passLeftOut, passSource, withDefaultHeights, withHeightsAsHeld,
 } from '../../utils/autkInput';
 import { firstCoordinate, systemCode, systemOfLayer, unitOf } from '../../utils/geoCrs';
-import { autkWorkspaceOf } from './autkDataCompile';
+import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
 import { checkedPasses } from './autkComputeScopes';
-import { handOnTables, withLiftedComparison } from './autkHandOn';
+import { handOnTables, withLiftedComparison, withLiftedShade } from './autkHandOn';
 
 /**
  * A layer a compute step holds, in the workspace it names when it is not the
@@ -23,7 +23,8 @@ type Layer = { name: string; type: string; geojson: FeatureCollection; workspace
  * The CRS a compute step's database says it keeps its tables in: autk-db's
  * default, World Mercator. A pass compares it only with a data adapter's
  * cache, which a step does not hand its passes, so it reads every table from
- * its own cache as the step holds it.
+ * its own cache as the step holds it. A shade pass measures by it, and is told
+ * the one its own tables are in.
  */
 const HELD_TABLES_CRS = 'EPSG:3395';
 
@@ -56,16 +57,19 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // the step says so in its line (*afterCompute.leftOut*, utils/autkInput
 // `passLeftOut`): chained compute nodes can target different layers, and a pass
 // left out is far less surprising than aborting the whole pipeline. A pass that
-// measures what is seen from places (`seesFromPlaces`: an impact pass, a render
-// pass with a direction or a count by class), and one of a type autk-grammar
-// does not know, is never left out: what it lacks is a failure. A section that
+// measures what is seen from places (`seesFromPlaces`: an impact or a shade
+// pass, a render pass with a direction or a count by class), and one of a type
+// autk-grammar does not know, is never left out: what it lacks is a failure. A
+// section that
 // writes a key autk-grammar 5 renamed, or one a node does not run yet
 // (contracts/autkGrammar), runs no pass and is a failure, named.
 //
 // A pass computes over the coordinates of its tables as they come, so one that
 // reads tables in more than one coordinate system, or looks out over tables
 // not known to be in metres, does not run and is a failure, which names each
-// table with its system (`systemsProblem`).
+// table with its system (`systemsProblem`). A shade pass moves what it measures
+// to metres itself, so its tables may be in any one system autk-core knows,
+// degrees among them, and its rows go on with the shapes they came with.
 //
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
@@ -76,7 +80,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 //
 // A step whose passes keep a result in autk-db (`writeBack`), or with sources
 // that run after its passes (*afterCompute.after*, autkDataCompile
-// sourcesAfterPasses), runs on a database of its own, as autk-grammar's run
+// sourcesAfterPasses), but for a step that measures shade and only drops
+// tables then (`dropsAlone`), runs on a database of its own, as autk-grammar's run
 // runs a document, the document's workspaces (*afterCompute.workspaces*) set
 // up first (autkComputeDatabase), its passes reading the heights as here. That
 // database is asked for on behalf of the run *afterCompute.signal* is.
@@ -97,7 +102,8 @@ export async function applyComputeBlocks(
         failures.push(keyProblem);
         return layers;
     }
-    if (after.length > 0 || passes.some((pass) => Boolean(pass?.writeBack))) {
+    const drops = passes.some((pass) => passKind(pass) === 'shade') && dropsAlone(after);
+    if ((after.length > 0 && !drops) || passes.some((pass) => Boolean(pass?.writeBack))) {
         const { computeOnADatabase } = await import('./autkComputeDatabase');
         const handed = await computeOnADatabase(
             layers, passes, after, { workspaces: afterCompute.workspaces, compute: passes, data: after }, failures, afterCompute.signal,
@@ -129,7 +135,8 @@ export async function applyComputeBlocks(
     // The adapter is handed no data adapter's cache: the step's tables are all
     // in its own cache, which a pass reads first.
     const adapter = checkedPasses(createComputeAdapter(cache, types));
-    const db = heldTables(types, HELD_TABLES_CRS);
+    let crs = HELD_TABLES_CRS;
+    const db = heldTables(types, () => crs);
     // The passes that ran, in order: what wrote each table handed on.
     const ran: any[] = [];
     for (const pass of passes) {
@@ -152,6 +159,7 @@ export async function applyComputeBlocks(
             continue;
         }
         const before = { table: cache.get(key), type: types.get(key) };
+        crs = (passKind(pass) === 'shade' ? shapesRead(pass, systems)[0]?.id : undefined) ?? HELD_TABLES_CRS;
         try {
             await adapter.resolveCompute(db, pass);
         } catch (e) {
@@ -178,9 +186,11 @@ export async function applyComputeBlocks(
         // Also lift them to top-level properties so later passes can reference
         // the column by its bare name (e.g. `height_m`), as the nodes below do
         // (autkHandOn `withLiftedColumns`, which hands every table on so), and
-        // an impact pass's comparison with them (`withLiftedComparison`).
+        // an impact pass's comparison and a shade pass's measures with them
+        // (`withLiftedComparison`, `withLiftedShade`).
         const kind = passKind(pass);
         if (kind === 'impact') cache.set(key, withLiftedComparison(result));
+        if (kind === 'shade') cache.set(key, withLiftedShade(result));
         const outCols: string[] = kind === 'render' || kind === 'impact' ? []
             : (pass.outputColumns ?? (pass.outputColumnName ? [pass.outputColumnName] : []));
         if (outCols.length > 0 && Array.isArray(result.features)) {
@@ -194,6 +204,14 @@ export async function applyComputeBlocks(
             }
         }
     }
+    // Each table a source after compute drops is one the step holds by then, as autk-db holds one it drops.
+    const present = new Set([...layers.map((layer) => autkTableKey(autkWorkspaceOf(layer), layer.name)), ...cache.keys()]);
+    for (const source of after) {
+        const workspace = autkWorkspaceOf(source);
+        if (present.delete(autkTableKey(workspace, source.dataRef))) continue;
+        const where = workspace === undefined ? 'the default workspace' : `the workspace "${workspace}"`;
+        failures.push(`drop after compute: Drop of "${source.dataRef}": ${where} holds no table of that name.`);
+    }
     // A table no pass wrote is handed on as the step holds it. One a pass
     // wrote is in the CRS of the table it was computed from, which it says
     // when it says none of its own (a render pass's windows are a new
@@ -202,6 +220,7 @@ export async function applyComputeBlocks(
     const handed = await handOnTables({
         held: layers,
         passes: ran,
+        after,
         computed: (name, workspace) => {
             const key = tableKey(workspace, name);
             const collection = cache.get(key);
@@ -215,6 +234,9 @@ export async function applyComputeBlocks(
     });
     return handed.map((layer) => ({ ...layer, type: layer.type ?? 'polygons' }) as Layer);
 }
+
+/** Whether *after*, a step's sources after compute, only drop tables, which needs no database: none of them reads or makes one. */
+const dropsAlone = (after: readonly any[]): boolean => after.length > 0 && after.every((source) => source?.type === 'drop');
 
 /**
  * The coordinate system a table is in: what tells it from another's, how a
@@ -273,25 +295,40 @@ function readingShapes(pass: any): any {
 }
 
 /**
- * Why *pass* cannot compute over the tables whose shapes it reads
- * (utils/autkInput `documentTableRefs`), in words: *systems* has them in more
- * than one coordinate system, or in one not known to be in metres, which a
- * pass that measures what is seen from places (`seesFromPlaces`) cannot look
- * out over: the height it looks from and those of the buildings are in metres.
- * Null when it can.
+ * The tables whose shapes *pass* reads (utils/autkInput `documentTableRefs`),
+ * by key, each with the system *systems* has it in: not one without a shape,
+ * and not a shade pass's sun, whose rows it reads alone.
  */
-async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Promise<string | null> {
-    const read = documentTableRefs({ compute: [readingShapes(pass)] }).flatMap((key) => {
+function shapesRead(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Array<TableSystem & { key: string }> {
+    return documentTableRefs({ compute: [readingShapes(pass)] }, { suns: false }).flatMap((key) => {
         const system = systems.get(key);
         return system ? [{ key, ...system }] : [];
     });
+}
+
+/**
+ * Why *pass* cannot compute over the tables whose shapes it reads
+ * (`shapesRead`), in words: they are in more than one coordinate system, or in
+ * one a pass that measures what is seen from places (`seesFromPlaces`) cannot
+ * measure in. The height it looks from and those of the buildings are in
+ * metres, so it is one not known to be, but for a shade pass, which moves its
+ * tables to metres itself, from any system autk-core knows. Null when it can.
+ */
+async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Promise<string | null> {
+    const read = shapesRead(pass, systems);
     let why = 'different coordinate systems';
     if (new Set(read.map(({ id }) => id)).size <= 1) {
         // In one system all of them, so the first says what they are in.
         const [system] = read;
         if (system === undefined || !seesFromPlaces(pass) || system.unit === 'metres') return null;
-        if (system.unit === null && await serverSaysMetres(system.id)) return null;
-        why = `${system.unit === null ? 'a system not known to be in metres' : 'degrees'}, and what is seen from a place is in metres`;
+        if (passKind(pass) === 'shade') {
+            const { isSupportedCrs } = await import('@urban-toolkit/autk-core');
+            if (isSupportedCrs(system.id)) return null;
+            why = 'a system Autark cannot move to metres here, and shade is measured in metres';
+        } else {
+            if (system.unit === null && await serverSaysMetres(system.id)) return null;
+            why = `${system.unit === null ? 'a system not known to be in metres' : 'degrees'}, and what is seen from a place is in metres`;
+        }
     }
     return `this pass reads tables in ${why}: ${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
         + 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the '
@@ -301,20 +338,21 @@ async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSyste
 /**
  * The database a compute step's passes read, as autk-grammar's compute
  * adapter reads one: the tables the step holds, of the types *types* gives,
- * the workspace a pass enters its own, kept in autk-db's CRS (*crs*, autk-db's
- * `WorkspaceConfiguration.crs`), which a GPGPU pass reads before it reads a
- * table. The adapter reads a table from its cache first, which holds them all,
+ * the workspace a pass enters its own, kept in the CRS *crs* says as the pass
+ * runs (autk-db's `WorkspaceConfiguration.crs`), which a GPGPU pass reads before
+ * it reads a table, and a shade pass before it measures. The adapter reads a
+ * table from its cache first, which holds them all,
  * so one it asks this database for is a table the step does not hold, which
  * fails its pass as autk-db fails a read of a table it does not hold.
  */
-function heldTables(types: Map<string, string>, crs: string) {
+function heldTables(types: Map<string, string>, crs: () => string) {
     let workspace: string | undefined;
     return {
         getCurrentWorkspace: () => workspace,
         setWorkspace: async (name: string) => {
             workspace = name;
         },
-        getWorkspaceConfiguration: () => ({ crs }),
+        getWorkspaceConfiguration: () => ({ crs: crs() }),
         getTablesMetadata: () => [...types].map(([name, type]) => ({ name, type })),
         getLayer: async (name: string): Promise<FeatureCollection> => {
             throw new Error(`Table ${name} not found.`);
