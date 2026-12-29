@@ -108,8 +108,8 @@ import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './aut
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
 import {
-    holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, pickTableOfOneView,
-    plotEntries, plotEntryOf, plotKey, receivedByView, showSheet, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
+    holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
+    plotEntryOf, plotKey, receivedByView, showSheet, unnamedLandsOn, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
     type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
 } from './autkViews';
 import { viewDots } from './handleHelpers';
@@ -3379,7 +3379,7 @@ export const useAutkGrammarBehavior = (
     // Per layer: a multi-layer wrapper carries flags on the layer the brush was
     // for, and an Autark pick names its layer, so a roads-only brush lights up
     // roads alone. A selection that names no layer (a Vega chart's) lands on the
-    // table the node's one view picks on, as on a view's own dot, and in a node
+    // table the node's one view says (autkViews `unnamedLandsOn`), and in a node
     // of several on the input's first. The newest selection takes the place of the
     // one before it, but a Map Editor node's own pick only on the layer picked
     // on: what a chart lit on another stays (`heard`).
@@ -3429,12 +3429,13 @@ export const useAutkGrammarBehavior = (
         // lands on the first layer of that name, and an Autark node of
         // several views sends a select per view, each on its own layer
         // (utils/autkSelects). One that names none of them, as a chart's names
-        // none, lands on the table a node's one view picks on, or on the input
-        // table that one holds the rows of; else on the input's first.
-        const picksOn = pickTableOfOneView(spec);
-        const holdsPicked = picksOn === undefined ? undefined : writtenFromRef.current[picksOn] ?? picksOn;
-        const landsOn = layers.find((l) => tableKeyOf(l) === holdsPicked) ?? layers[0];
-        const direct = landing(whole, (named) => tableKeyOf(layers.find((l) => l.outputTableName === named) ?? landsOn));
+        // none, lands where the node's one view has it (autkViews
+        // `unnamedLandsOn`), or on none.
+        const unnamed = unnamedLandsOn(spec, layers.map(tableKeyOf), (key) => writtenFromRef.current[key] ?? key);
+        const direct = landing(whole, (named) => {
+            const layer = layers.find((l) => l.outputTableName === named);
+            return layer ? tableKeyOf(layer) : unnamed;
+        });
         // The rows a view receives alone, by the key of the table they land
         // on, matched against the input table that holds that table's rows.
         const featuresOf = (key: string) =>

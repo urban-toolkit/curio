@@ -15,7 +15,7 @@ export function inputTableName(position: number): string {
 }
 
 /** *value* as a list: none (or null) is an empty list, and one value a list of one. */
-function listOf(value: unknown): unknown[] {
+export function listOf<T>(value: T | T[] | null | undefined): T[] {
   if (value == null) return [];
   return Array.isArray(value) ? value : [value];
 }
