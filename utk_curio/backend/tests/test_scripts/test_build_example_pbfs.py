@@ -15,13 +15,14 @@ changes nothing. A shipped spec whose area is a box (``queryArea.bbox``) loads
 the box its extract is cut at.
 
 The script is loaded inside each test: it must load without pyosmium, which
-is not one of Curio's dependencies.
+Curio installs only with its OpenStreetMap package, so the load hides it.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,10 +42,12 @@ SCOUT_ROUTING_BOX = (41.859, -87.662, 41.898, -87.613)
 def _script():
     spec = importlib.util.spec_from_file_location("_scripts_build_example_pbfs", SCRIPT)
     module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except SystemExit as exc:
-        raise AssertionError(f"the script must load without pyosmium: {exc}") from None
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "osmium", None)
+        try:
+            spec.loader.exec_module(module)
+        except (ImportError, SystemExit) as exc:
+            raise AssertionError(f"the script must load without pyosmium: {exc}") from None
     return module
 
 

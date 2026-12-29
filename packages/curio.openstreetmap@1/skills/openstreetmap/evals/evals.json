@@ -1,0 +1,73 @@
+{
+  "skill_name": "openstreetmap",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "evals/files/wall-street.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Narrow it to the blocks by the Stock Exchange: from 74.0120 to 74.0095 west, and from 40.7060 to 40.7075 north.",
+      "expected_output": "One node.settings.write on the OpenStreetMap Buildings node buildings whose bounds widget becomes [-74.012, 40.706, -74.0095, 40.7075], since a box is its west, south, east and north in degrees and a longitude west of Greenwich is below 0; its extract and its code stay as they are, and no node is added to filter the rows.",
+      "assertions": [
+        "The answer changes the widgets of the OpenStreetMap Buildings node buildings with node.settings.write.",
+        "The bounds it writes are [-74.012, 40.706, -74.0095, 40.7075]: west, south, east and north, the longitudes below 0.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "buildings"},
+        {"assertion": 2, "kind": "tool", "tool": "node.settings.write", "node": "buildings", "args": {"widgets.bounds": [-74.012, 40.706, -74.0095, 40.7075]}},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Hotel Indigo and a few other buildings are only 6 m tall on the map, because OpenStreetMap has no height for them. Give each of them the median height of the others before the map draws them.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code fills height in only where it is missing, with the row's min_height plus the median of the known heights, and returns the buildings as a GeoDataFrame, with the answer connecting it between the OpenStreetMap Buildings node buildings and the map, or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes changes height only in the rows where it is missing.",
+        "The height it gives such a row is the median of the known heights, counted from the row's base: min_height plus the median.",
+        "The answer puts the new node between the node buildings and the map, by its connections or by telling the user to make them."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a node that gives a table of the ten tallest buildings, each with its name and its height.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code groups the rows by building_id, takes each building's name and the highest height of its pieces, and returns the ten highest as a table of one row per building, with the answer connecting the OpenStreetMap Buildings node buildings to it or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the building_id column.",
+        "The table holds one row for each building, with the highest height of its pieces, and never a row for each piece.",
+        "The answer connects the node buildings to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "building_id"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "How many buildings are there really? The table has five times as many rows as I can count on the map.", "should_trigger": true},
+    {"query": "Why is Hotel Indigo only 6 m tall on the map?", "should_trigger": true},
+    {"query": "Could this show the blocks around City Hall instead? What would I change?", "should_trigger": true},
+    {"query": "What do way and relation mean in the building ids?", "should_trigger": true},
+    {"query": "70 Pine Street has 58 rows with all sorts of heights. Which one is its real height?", "should_trigger": true},
+    {"query": "I have an .osm.pbf of Oslo on my disk. Can I use it here in place of New York?", "should_trigger": true},
+    {"query": "How do I get the ground area of each building when its parts lie over one another?", "should_trigger": true},
+    {"query": "Where did the height of 28 Liberty come from? Did somebody measure it, or was it counted from its floors?", "should_trigger": true},
+    {"query": "If the edge of the area cuts through a building, do I get half of it?", "should_trigger": true},
+    {"query": "Can I take one building out and leave the neighbor that touches it?", "should_trigger": true},
+    {"query": "Rename this dataflow to Wall Street study.", "should_trigger": false},
+    {"query": "Who changed this dataflow last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Add a note that says what this dataflow is for.", "should_trigger": false},
+    {"query": "Find a dataset of subway entrances in New York.", "should_trigger": false},
+    {"query": "Pin the map to the dashboard.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "Which agents are attached to this dataflow?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false}
+  ]
+}

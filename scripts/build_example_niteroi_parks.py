@@ -14,8 +14,8 @@ example 37 reaches) and its coordinates keep ``PLACES`` decimals (about 1 m),
 so the file stays small; the features are sorted by element, and nothing in
 the file depends on when it was built.
 
-Authoring only: Curio never imports this script, and pyosmium is not one of
-Curio's dependencies.
+Authoring only: Curio never imports this script, and installs pyosmium only
+with its OpenStreetMap package.
 
     conda run -n curio pip install osmium     # once
     conda run -n curio python scripts/build_example_niteroi_parks.py

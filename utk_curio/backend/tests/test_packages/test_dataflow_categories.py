@@ -50,6 +50,8 @@ SHIPPED = {
     ("curio.media@1", "split-video"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries", "Video"]},
     ("curio.media@1", "mosaic-rasters"): {"dataTypes": ["Rasters"]},
     ("curio.media@1", "mosaic-map"): {"dataTypes": ["Rasters"]},
+    # OpenStreetMap Buildings: its code is a call into its package's module.
+    ("curio.openstreetmap@1", "openstreetmap-buildings"): {"dataTypes": ["Geometries", "OpenStreetMap"]},
     ("curio.parcel-history@1", "link-lots"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Geometries"]},
     # Rasterization: SCOUT on every node, Rasters on its two raster nodes. The
     # Vega-Lite package declares none: its charts are not SCOUT's.

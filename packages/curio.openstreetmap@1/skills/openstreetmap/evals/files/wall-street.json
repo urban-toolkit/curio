@@ -1,0 +1,73 @@
+{
+  "dataflow": {
+    "name": "The buildings around Wall Street",
+    "description": "The buildings around Wall Street in Lower Manhattan, from the OpenStreetMap extract Curio ships, on a map.",
+    "task": "Show the buildings around Wall Street.",
+    "timestamp": 0,
+    "provenance_id": "wall-street",
+    "packages": [
+      "curio.openstreetmap@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "title": "Buildings",
+        "x": 0,
+        "y": 0,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings around Wall Street from Lower Manhattan's extract.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/lower_mnt.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": [],
+              "value": [
+                -74.0125,
+                40.705,
+                -74.0075,
+                40.7085
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "wall-street-map",
+        "type": "curio.builtin/autk-grammar",
+        "title": "Wall Street map",
+        "x": 800,
+        "y": 0,
+        "content": "{\n  \"map\": {\n    \"id\": \"wall-street\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"buildings\",\n        \"title\": \"Buildings\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the buildings on a map.",
+        "metadata": {
+          "keywords": []
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-buildingsout-wall-street-mapin",
+        "source": "buildings",
+        "sourceHandle": "out",
+        "target": "wall-street-map",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}

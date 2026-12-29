@@ -3467,6 +3467,26 @@ def test_forked_children_of_two_packages_each_import_their_own_module(isolated, 
     assert seen == ["a", "b", "a"]
 
 
+@pytest.mark.parametrize("isolated", [4096], indirect=True)
+def test_a_forked_child_reads_an_openstreetmap_extract(isolated, workspace):
+    """The OpenStreetMap package's module reads an extract Curio ships, at the
+    default budget. osmium unpacks the file in threads of its own, which the
+    child's filter has to let start."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    sources = os.path.join(os.path.dirname(DDRNET), "curio.openstreetmap@1", "sources")
+    result = run_isolated(
+        isolated,
+        "    from openstreetmap_buildings import read_buildings\n"
+        "    return read_buildings('docs/examples/data/west_loop.osm.pbf')\n",
+        package_modules={"root": os.path.abspath(sources), "names": ["openstreetmap_buildings"]},
+        launch_dir=str(workspace),
+    )
+    assert result["stderr"] == "", result["stderr"]
+    rows = load_from_duckdb(result["output"]["path"])
+    assert rows["building_id"].nunique() > 100 and rows["osm_type"].isin(["way", "relation"]).all()
+
+
 def test_the_execution_user_imports_modules_whose_store_it_cannot_reach(isolated_dropped, tmp_path):
     """The package store is 0700 root-owned under isolation, so the execution
     user reads the modules through their staged links in its scratch
