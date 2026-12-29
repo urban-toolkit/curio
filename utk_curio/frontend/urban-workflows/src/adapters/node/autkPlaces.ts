@@ -35,7 +35,7 @@
  * would lie some metres off.
  */
 import type { Feature, FeatureCollection } from 'geojson';
-import { listOf, seesFromPlaces, sunTable } from '../../contracts/autkGrammar';
+import { listOf, seesFromPlaces, sunTable, writesRaster } from '../../contracts/autkGrammar';
 import { documentTableRefs, passKind, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
 import { firstCoordinate, isUtmZone, mercatorDegrees, unitOf, utmZoneAt } from '../../utils/geoCrs';
 import { GRID_DEGREES, GRID_METERS } from '../../utils/geoPrecision';
@@ -422,4 +422,25 @@ export function countedLoads<A extends { resolveSource(context: any, source: any
             return db;
         },
     };
+}
+
+/**
+ * What a node says of each table a shade pass of *spec* measured by a column
+ * of the sun's (`by`) that a map of *spec* lists as a layer: its rows have no
+ * shape once the column has several values, and the map draws none of them.
+ * *made* gives what each pass wrote, by its key.
+ */
+export async function rowsNoMapDraws(spec: any, made: any): Promise<string[]> {
+    const layers = new Set(listOf(spec?.map).flatMap((map) => listOf(map?.layerRefs).map((ref) => autkTableKey(autkWorkspaceOf(map), ref?.dataRef))));
+    const said: string[] = [];
+    for (const pass of listOf(spec?.compute)) {
+        const key = autkTableKey(autkWorkspaceOf(pass), pass?.outputTableName);
+        if (!isShade(pass) || pass.by === undefined || writesRaster(pass) || !layers.has(key)) continue;
+        if (((await made?.[key])?.features ?? []).some((row: any) => row?.geometry != null)) continue;
+        said.push(
+            `${key} has a row for each value of ${pass.by}, and those rows have no shape, so the map draws none of them. `
+            + "Draw them in this node's plot or in a chart, or measure without by.",
+        );
+    }
+    return said;
 }

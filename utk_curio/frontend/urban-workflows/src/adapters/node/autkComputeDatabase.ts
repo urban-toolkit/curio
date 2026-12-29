@@ -230,7 +230,9 @@ export async function computeOnADatabase(
         } catch (e) {
             return failed('workspaces', e);
         }
-        for (const source of [...first, ...sources]) {
+        // A sun has no shape, and autk-db empties such a table once its workspace has an extent: it goes before the line.
+        const isSun = (source: (typeof sources)[number]) => suns.has(keyOfSource(source));
+        for (const source of [...sources.filter(isSun), ...first, ...sources.filter((source) => !isSun(source))]) {
             try {
                 await loads.resolveSource(db, snapSourceToGrid(source) as any);
             } catch (e) {

@@ -105,7 +105,7 @@ import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
-import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './autkPlaces';
+import { areaLines, countedLoads, loadedAlone, rowsNoMapDraws, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
 import {
@@ -2196,16 +2196,22 @@ export const useAutkGrammarBehavior = (
                 // run phases them itself, after its passes. What the document
                 // sees from places (autkPlaces) has its tables whole, a line
                 // around them loaded first, in a system in metres. A table
-                // whose rows a map reads as given is not put on the grid.
+                // whose rows a map reads as given is not put on the grid. A
+                // shade pass's sun has no shape, and autk-db empties such a
+                // table once its workspace has an extent: it goes before them.
                 const uses = heightUses(spec);
                 const asGiven = rowsAsGiven(spec);
                 const workspaces = workspacesForPlaces(asSeen(spec), handed);
+                const suns = sunsAlone(spec);
+                const isSun = (source: any) => suns.has(tableKeyOf(source));
                 spec = {
                     ...spec,
                     ...(workspaces ? { workspaces } : {}),
                     data: [
+                        ...handed.filter(isSun),
                         ...await areaLines(asSeen(spec), handed),
-                        ...handed.map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
+                        ...handed.filter((source) => !isSun(source))
+                            .map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
                         ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
@@ -2887,9 +2893,10 @@ export const useAutkGrammarBehavior = (
                 // A partial drop still drew something; say what it lost rather
                 // than leaving the console as the only record. It rides as the
                 // success output, since a render node's body is its map, with
-                // each compute pass it left out and why a map goes without its
-                // image.
-                const note = [partialRenderNote(renderCounts), ...leftOut, ...unread].filter(Boolean).join(' ');
+                // each compute pass it left out, the rows a map has no shape to
+                // draw of and why a map goes without its image.
+                const unshaped = await rowsNoMapDraws(spec, (grammar as any)?.data);
+                const note = [partialRenderNote(renderCounts), ...leftOut, ...unshaped, ...unread].filter(Boolean).join(' ');
                 if (note) summary = note;
                 if (!preview) unread.forEach(reportMapProblem);
                 if (drawing?.sheet) await showRedrawn(grammar, drawing, lit);
