@@ -100,7 +100,7 @@ def test_the_autark_skill_says_how_each_is_written():
     from utk_curio.backend.app.agents.domain import contracts
 
     schema = contracts.load_autk_schema()
-    _description, (impact, *_more) = contracts._compute_passes(schema)["impact"]
+    impact = contracts._compute_passes(schema)["impact"][1][0]
     line = _line('  - "type": "impact": ')
     for field in [*(name for name in impact["required"] if name != "type"), "afterRef", "objectIdProperty", "limit"]:
         assert f'"{field}"' in line, (field, line)
