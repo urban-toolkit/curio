@@ -1626,9 +1626,13 @@ export const useAutkGrammarBehavior = (
         let spec: any = checked.spec;
         // As its dataflow opens, a map with nothing wired in finds all it
         // draws in its stored result, what its passes wrote too: none runs.
+        // What it sees from places (autkPlaces) is asked of it with those
+        // passes, whose tables it draws, as when they ran.
+        let asSeen = (document: any): any => document;
         if (opensWith && !data.input) {
-            const { compute: _passes, ...drawn } = spec;
+            const { compute, ...drawn } = spec;
             spec = drawn;
+            asSeen = (document) => ({ ...document, compute });
         }
         const grammarModule = checked.grammarModule ?? null;
         const arrangement = checked.arrangement ?? null;
@@ -1926,7 +1930,7 @@ export const useAutkGrammarBehavior = (
             const inputTables = sectionInputs.length > 0 ? preparedInput?.sources ?? [] : [];
             // The section as either loads it: as it is written, but for one
             // that sees from places, whose tables load whole (autkPlaces).
-            const section = loadedAlone(spec, specDataSources, loadOptions.workspaces);
+            const section = loadedAlone(asSeen(spec), specDataSources, loadOptions.workspaces);
             const sectionOptions = { ...loadOptions, workspaces: section.workspaces };
             if (opensWith && specDataSources.length > 0 && !spec.compute?.length) {
                 // Its stored result holds the section's tables, and with an
@@ -2191,12 +2195,12 @@ export const useAutkGrammarBehavior = (
                 // whose rows a map reads as given is not put on the grid.
                 const uses = heightUses(spec);
                 const asGiven = rowsAsGiven(spec);
-                const workspaces = workspacesForPlaces(spec, handed);
+                const workspaces = workspacesForPlaces(asSeen(spec), handed);
                 spec = {
                     ...spec,
                     ...(workspaces ? { workspaces } : {}),
                     data: [
-                        ...await areaLines(spec, handed),
+                        ...await areaLines(asSeen(spec), handed),
                         ...handed.map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
                         ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
@@ -2517,7 +2521,7 @@ export const useAutkGrammarBehavior = (
                             // sees from places is counted once loaded (autkPlaces).
                             wrapDataAdapter: (adapter) => database.handedTo(countedLoads(drawsRasters
                                 ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
-                                : adapter, spec)),
+                                : adapter, asSeen(spec))),
                             // Each pass the run computes is checked, as a compute
                             // step's is (autkComputeScopes): one the GPU refuses
                             // fails the run, named by the table it writes. It
