@@ -82,10 +82,13 @@ const toolFeature = (geometry: object) => ({ type: "Feature", geometry, properti
 const toolLine = (points: readonly XY[], coordinates: LayerCoordinates) =>
   toolFeature({ type: "LineString", coordinates: points.map((xy) => onMap(xy, coordinates)) });
 
-/** A line for each ring of *shape*, an area's closed; none for a ring of one point, which autk-map draws nothing of. */
+/** Whether *points* are a line: autk-map draws nothing of one place, such as a shape's first corner with the pointer still on it. */
+const isLine = (points: readonly XY[]): boolean => points.some(([x, y]) => x !== points[0][0] || y !== points[0][1]);
+
+/** A line for each ring of *shape*, an area's closed; none for a ring that is one place. */
 function outlines(shape: Geometry, coordinates: LayerCoordinates): object[] {
   const { rings, closed } = toRings(shape);
-  return rings.flatMap((ring, r) => (ring.length >= 2 ? [toolLine(closed[r] ? [...ring, ring[0]] : ring, coordinates)] : []));
+  return rings.flatMap((ring, r) => (isLine(ring) ? [toolLine(closed[r] ? [...ring, ring[0]] : ring, coordinates)] : []));
 }
 
 /** What a tool layer draws: its features, and their text, by which a change of them is told; no text with nothing to draw. */
@@ -109,8 +112,8 @@ function linesLit(lit: readonly Geometry[], coordinates: LayerCoordinates): Draw
 
 /**
  * What each tool layer draws for *tools*, in the map's units. A line has two
- * points at least and an area three corners in each ring: autk-map draws
- * nothing of less.
+ * places at least and an area three corners in each ring: autk-map draws
+ * nothing of less, and refuses a layer it draws nothing of.
  */
 function toolLayers(tools: MapEditTools, coordinates: LayerCoordinates): Record<string, Drawn> {
   const everywhere = (value: any): any => (typeof value[0] === "number" ? onMap(value as XY, coordinates) : value.map(everywhere));
@@ -129,7 +132,7 @@ function toolLayers(tools: MapEditTools, coordinates: LayerCoordinates): Record<
     }
     shapes.push(...outlines(shape, coordinates));
   }
-  if (tools.path.length >= 2) shapes.push(toolLine(tools.path, coordinates));
+  if (isLine(tools.path)) shapes.push(toolLine(tools.path, coordinates));
   corners.push(...tools.corners.map(point));
   return {
     [LINES]: tools.lit ? linesLit(tools.lit, coordinates) : drawn([]),

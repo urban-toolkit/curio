@@ -1,0 +1,36 @@
+{
+ "id": "data.urban-pulse.san-francisco-photos",
+ "name": "Photos on Flickr, San Francisco",
+ "version": "1.0.0",
+ "format": "bundle",
+ "description": "The place and time of 406,802 photos on Flickr, taken from January 2010 to April 2014 but for one of December 2014, in the box that Urban Pulse (Miranda and others, IEEE TVCG, 2017) studies in San Francisco: 37.6542 to 37.8361 north and 122.344 to 122.534 west, which is the city with Alcatraz and Treasure Island, Daly City south of it and the tip of Marin County north of it. Loads as a dict: events, a point for each photo with its time on the clock of its camera, which is local; area, the box, with its name and a short name; and places, 24 places people know, each with its name.",
+ "publisher": "Urban Pulse",
+ "license": "No license stated",
+ "tags": [
+  "san-francisco",
+  "photos",
+  "flickr",
+  "events",
+  "points",
+  "bundle"
+ ],
+ "dataFile": "data/bundle.json",
+ "compatibility": {
+  "major": 1
+ },
+ "sourceLabel": "Urban Pulse (VIDA-NYU), from Flickr",
+ "rowCount": null,
+ "featureCount": null,
+ "schema": null,
+ "createdAt": "2026-11-14T00:00:00Z",
+ "updatedAt": "2026-11-14T00:00:00Z",
+ "sourceUpdatedAt": null,
+ "sourceEncoding": null,
+ "groupId": null,
+ "layerName": null,
+ "producerNodeId": null,
+ "producerNodeType": null,
+ "producerDataflowId": null,
+ "producerDataflowName": null,
+ "upstreamInputs": null
+}

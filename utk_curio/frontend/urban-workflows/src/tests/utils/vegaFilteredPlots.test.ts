@@ -4,7 +4,7 @@
  * own selection back would take the rows it has yet to reach from under the
  * pointer. Every other select marks the rows it picked in its own chart too.
  */
-import { brushesInFilteredPlots } from "../../utils/vegaSelects";
+import { brushesInFilteredPlots, showsSelectedRows } from "../../utils/vegaSelects";
 
 const BRUSH = { name: "brush", select: { type: "interval", encodings: ["x"] } };
 const DETAIL = { name: "detail", select: "interval" };
@@ -65,6 +65,23 @@ test.each<[string, object]>([
   ["one that filters by its own brush", plot({ params: [BRUSH], transform: [{ filter: { param: "brush" } }] })],
 ])("a brush is not: %s", (_, spec) => {
   expect([...brushesInFilteredPlots(spec)]).toEqual([]);
+});
+
+test.each<[string, object, boolean]>([
+  ["those of one that shows the selected ones alone", filtered(), true],
+  [
+    "those of one with a plot that does, by a column made from the flag above it",
+    { transform: [LIT], vconcat: [plot(), { facet: { row: { field: "k" } }, spec: plot({ transform: [{ filter: "datum.lit" }] }) }] },
+    true,
+  ],
+  [
+    "not those of one that colors them by the flag",
+    plot({ encoding: { color: { condition: { test: "datum.interacted === '1'", value: "red" }, value: "grey" } } }),
+    false,
+  ],
+  ["nor of one that filters them by another column", plot({ transform: [LIT, { filter: "datum.v > 1" }] }), false],
+])("a selection changes the rows a chart draws: %s", (_, spec, changes) => {
+  expect(showsSelectedRows(spec)).toBe(changes);
 });
 
 // Linked straight to another view, a chart gets its own selections back but
