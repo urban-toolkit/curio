@@ -20,7 +20,9 @@ rather than two that can drift.
 
 from __future__ import annotations
 
+import ast
 import re
+from pathlib import PurePosixPath, PureWindowsPath
 
 from utk_curio.common import shared_constants
 
@@ -85,6 +87,35 @@ def dataset_ids_in_code(code: object, *, limit: int = MAX_DATASET_IDS) -> list[s
         if len(ids) >= limit:
             break
     return ids
+
+
+def is_whole_path(text: object) -> bool:
+    """Whether *text* is the path of a folder or a file from the root or from a
+    drive: ``/data/records``, ``C:/data/records``. No catalog's id is
+    (:data:`ITEM_ID`)."""
+    return isinstance(text, str) and (PurePosixPath(text).is_absolute() or PureWindowsPath(text).is_absolute())
+
+
+def local_paths_in_code(code: object, *, limit: int = MAX_DATASET_IDS) -> list[str]:
+    """The folders and files outside Curio that *code*, a Python node's, names:
+    each whole path a ``curio_data_path("<path>")`` call holds as text, read as
+    Python reads that text.
+
+    The code is parsed, so a call in a comment names nothing: a path that is
+    not there stops its node. Neither does an empty text, nor a path the code
+    puts together, which the call itself refuses as the node runs.
+    """
+    if not isinstance(code, str) or "curio_data_path" not in code:
+        return []
+    from utk_curio.backend.app.execution.tile_calls import _parsed
+
+    parsed = _parsed(code)
+    named = [
+        node.args[0].value for node in ast.walk(parsed[0])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "curio_data_path"
+        and node.args and isinstance(node.args[0], ast.Constant) and is_whole_path(node.args[0].value)
+    ] if parsed else []
+    return list(dict.fromkeys(named))[:limit]
 
 
 def node_code(node: object) -> str:

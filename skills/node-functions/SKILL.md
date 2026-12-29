@@ -34,9 +34,9 @@ Reads a dataset the way its format is read: a CSV file as a DataFrame, a GeoJSON
 
 Engines: python.
 
-Gives the path of a dataset's file, for code that reads the file its own way, such as `pd.read_csv(curio_data_path("<id>"), sep=";")`.
+Gives the path of a dataset's file, to read it your own way, such as `pd.read_csv(curio_data_path("<id>"), sep=";")`. Also takes the whole path of a folder or a file outside Curio: once it changes, the node is out of date.
 
-- `dataset_id` (a Data Catalog dataset): the dataset's id.
+- `dataset_id` (a Data Catalog dataset): its id, or a path.
 
 ### curio_load_collection(dataset_id)
 

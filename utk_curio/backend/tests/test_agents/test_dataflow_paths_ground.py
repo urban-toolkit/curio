@@ -16,6 +16,11 @@ Such a file is no source where a run of the same Solve found none: the next
 round that keeps its path is refused for its source, and the loader's Dataset
 Finder is asked. Nor is it the source of a loader whose own is known, which
 loads that one.
+
+The path a node gives ``curio_data_path``, of a folder or a file outside Curio,
+passes the same check, a widget's too: nobody gave the agent the path it makes
+up. The folder that a node's own widget holds stays the node's when an agent
+changes its code.
 """
 from __future__ import annotations
 
@@ -351,6 +356,58 @@ def test_the_file_a_loaders_own_code_reads_does_not_ground_the_loader(tmp_curio)
     assert grounding._node_own_source(loader, ctx) is None
     ctx.user_paths = {TREES}
     assert grounding._node_own_source(loader, ctx) is not None
+
+
+# -- a folder outside Curio, which a node names by its path -------------------
+
+#: The folder a model writes its runs in, and code that lists it, from its text and from a widget.
+RUNS = "/data/model/runs"
+LISTS_RUNS = f'import os\nreturn os.listdir(curio_data_path("{RUNS}"))'
+LISTS_A_WIDGETS = "import os\nreturn os.listdir(curio_data_path([!! folder !!]))"
+FOLDER = {"name": "folder", "type": "text", "default": RUNS}
+
+
+@pytest.mark.parametrize("tail, tool", [
+    (_write_tail(LISTS_RUNS), "node.content.write"),
+    (grounding_routes._create_tail(LISTS_A_WIDGETS, node_type=CA, title="Runs", widgets=[FOLDER]), "node.create"),
+], ids=["in-its-code", "in-a-widget"])
+def test_an_agent_names_no_folder_that_nobody_gave_it(client, loop, monkeypatch, tail, tool):
+    body, calls = _asked(client, loop, monkeypatch, [tail, "I could not."])
+
+    assert grounding_routes._changes(body) == []
+    [refused] = grounding_routes._tool_results(calls[-1], tool)
+    assert f"{RUNS!r} (line 2): a local file Curio cannot see" in refused, refused
+
+
+def test_an_agent_may_name_the_folder_the_user_typed(client, loop, monkeypatch):
+    token, project = loop
+    att = grounding_routes._attach(client, token, project, NB)
+    calls = grounding_routes._script(monkeypatch, [_write_tail(LISTS_RUNS), "Changed it."])
+
+    body = grounding_routes._run(client, token, project, att, f"Count the files in {RUNS}, please.")
+
+    assert [change["tool"] for change in grounding_routes._changes(body)] == ["node.content.write"], (
+        calls[-1][-1]["content"])
+    assert _by_id(_saved(client, token, project))["count"]["content"] == LISTS_RUNS
+
+
+@pytest.mark.parametrize("names_it, written", [
+    (_node("runs", CA, LISTS_RUNS, "list the runs"), "count"),
+    (_node("runs", CA, LISTS_A_WIDGETS, "list the runs", FOLDER), "runs"),
+], ids=["another-nodes-code", "its-own-widget"])
+def test_an_agent_may_name_a_folder_that_the_dataflow_names(
+    client, user_and_token, tmp_curio, monkeypatch, names_it, written,
+):
+    user, token = user_and_token
+    project = _project(client, user, token, [names_it, _node("count", CA, "return input_0", "count the rows")])
+    grounding_routes._install(client, token, project, NB)
+    code = f"{names_it['content']}[:3]"
+
+    body, calls = _asked(client, (token, project), monkeypatch, [_write_tail(code, written), "Changed it."])
+
+    assert [change["tool"] for change in grounding_routes._changes(body)] == ["node.content.write"], (
+        calls[-1][-1]["content"])
+    assert _by_id(_saved(client, token, project))[written]["content"] == code
 
 
 # -- a file that is not there -------------------------------------------------

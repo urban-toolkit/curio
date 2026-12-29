@@ -55,6 +55,22 @@ class TestDatasetPathResolver(unittest.TestCase):
         )
         self.assertIn("is not available in this environment", result["stderr"])
 
+    def test_a_folders_path_is_given_back_and_one_the_code_puts_together_says_how_to_write_it(self):
+        """The backend looks for a path in the code, before it runs, so it
+        finds none that a variable holds."""
+        def ran(code, folder, paths):
+            return execute_code(
+                f"    import os\n    folder = {folder!r}\n    {code}\n", "", "PYTHON_COMPUTATION", "",
+                save_dataset=False, dataset_paths=paths,
+            )
+
+        with tempfile.TemporaryDirectory() as folder:
+            written = ran(f"return len(os.listdir(curio_data_path({folder!r})))", folder, {folder: folder})
+            together = ran("return curio_data_path(folder)", folder, {})
+        self.assertEqual((written["stderr"], written["output"]["dataType"]), ("", "int"))
+        self.assertIn(f"Curio did not find the path {folder} in this node's code.", together["stderr"])
+        self.assertIn('write it whole, as text in the call, such as curio_data_path("/data/records")', together["stderr"])
+
     def test_resolver_unit_contract(self):
         resolver = _make_curio_data_path({"d1": "/data/d1.csv"})
         self.assertEqual(resolver("d1"), "/data/d1.csv")

@@ -27,7 +27,7 @@ from utk_curio.backend.app.discovery.application.exec_collections import (
     resolve_exec_collections,
     visitor_field,
 )
-from utk_curio.backend.app.execution import run_tiles
+from utk_curio.backend.app.execution import named_paths, run_tiles
 from utk_curio.backend.app.execution.run_stop import RunStop
 from utk_curio.backend.app.execution.run_tiles import Brought, Looked
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
@@ -1109,7 +1109,7 @@ def as_compiled_here(run: NodeRun) -> NodeRun:
 
 
 def _step_key_of(
-    user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
+    user, run: NodeRun, *, language: str, owners=None, datasets: dict | None = None, made: dict | None = None,
     kept_on: str | None = None, stores=(),
 ) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
@@ -1117,9 +1117,9 @@ def _step_key_of(
     (its code, its engine, its input and its wired circles); the packages of
     the dataflow's owner, with those an editor she invited runs the step with
     of his own (``kept.packages_key``, *owners* :func:`owners_packages_for`);
-    and the datasets its code reads, from *dataset_paths* when its run
-    resolved them, on *kept_on*, the dataflow the run keeps on: *run*'s, unless
-    it is given, a hosted guest's own copy of it.
+    and the datasets its code reads (``kept.datasets_read``), *datasets* when
+    its run told them, on *kept_on*, the dataflow the run keeps on: *run*'s,
+    unless it is given, a hosted guest's own copy of it.
     So the owner's run and an editor's of one step share a key.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
@@ -1136,7 +1136,8 @@ def _step_key_of(
     owner = owners.store_key if owners is not None else runner
     call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
     step, made_by = what_made(run, language=language)
-    datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user, paths=dataset_paths)
+    if datasets is None:
+        datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
     reads = {"packages": packages, "datasets": datasets} if step is run else {"packages": "", "datasets": {}}
@@ -1150,12 +1151,14 @@ def _step_key_of(
 
 
 def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
-                     language: str, used_keys: bool, dataset_paths: dict | None,
+                     language: str, used_keys: bool, datasets: dict | None,
                      names=(), saved=None, media_dir: str | None = None, owners=None, reads=None) -> None:
     """Keep the output of a kept run (:func:`_kept_run`) on the dataflow it
     keeps on, under the key a viewer's run of the same step computes
-    (:func:`_step_key_of`), or forget its session when it made none. Whoever
-    opens the dataflow reads it, but one the runner's saved keys made, or
+    (:func:`_step_key_of`), or forget its session when it made none. *datasets*
+    is what its code was about to read, told before it ran, and None when that
+    could not be told: no output is then kept. Whoever opens
+    the dataflow reads it, but one the runner's saved keys made, or
     anything it read, which is the runner's alone. It says what its run read
     (*reads*, :func:`_what_it_read`). It names its
     run's own folder, *media_dir*, whose files count in its size, and the
@@ -1173,6 +1176,8 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     if not (isinstance(output, dict) and output.get("path")):
         _forget_kept_run(kept_run)
         return
+    if datasets is None:
+        return
     private_to = kept_run.made_by if (kept_run.private or used_keys) else None
     kept_on = kept_run.kept_on or run.dataflow_id
     try:
@@ -1182,8 +1187,7 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
                   "could not be read now", flush=True)
             return
         key, made_from = _step_key_of(
-            user, run, language=language, owners=owners, dataset_paths=dataset_paths, made=kept_run.made,
-            kept_on=kept_on,
+            user, run, language=language, owners=owners, datasets=datasets, made=kept_run.made, kept_on=kept_on,
         )
         if private_to is None and kept_run.made_by != kept.OWNER_ONLY:
             named = folders.union(filter(None, [kept_of(media_dir)]))
@@ -1896,6 +1900,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if saved_inputs and step is run:
         body["saved_paths"] = saved_inputs
     dataset_paths = None
+    # What is at the folders and files outside Curio the code names, by path.
+    seen = None
     collections = None
     exec_secrets = None
     user_key = None
@@ -1923,7 +1929,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         # the node and its time limit starts. A download that fails ends the
         # run here, with its own error, where the sandbox would only say "not
         # available". A run on the server shows how far each has come on the
-        # node, and that they are over once this block ends.
+        # node, and that they are over once this block ends. The folders and
+        # files the code names are looked at after them, as the code is about
+        # to start: what a node above wrote is there by then.
         with left_out_files.failures() as unavailable, left_out_files.downloading():
             if map_tiles.refused is None:
                 dataset_paths = resolve_dataset_paths(run.code, run.dataflow_id, user, dataset_formats)
@@ -1932,15 +1940,17 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
                     exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id)
                 if looked is not None and not unavailable:
                     map_tiles = looked.bring(lambda: _stopped(run))
-        words = list(unavailable.values())
-        if map_tiles.refused is not None:
+            no_tiles = map_tiles.refused is not None
+            seen = {} if no_tiles or unavailable else named_paths.look(named_paths.in_code(run.code))
+        words = [*unavailable.values(), *named_paths.problems(seen)]
+        if no_tiles:
             words.append(str(map_tiles.refused))
         if words and _stopped(run):
             return _stopped_answer(run, input_ref, kept_run=kept_run)
         if words:
             return _unavailable_reply(
                 user, run, input_ref, words, started=t0, journal_on=journal_on,
-                summary=FILE_NOT_DOWNLOADED if unavailable else TILES_NOT_BROUGHT,
+                summary=FILE_NOT_DOWNLOADED if unavailable else TILES_NOT_BROUGHT if no_tiles else PATH_NOT_READ,
                 reads=_what_it_read(user, run, access.names, owners=owners, journal_on=journal_on,
                                     dataset_ids=list(dataset_paths or {})),
             ), 200
@@ -1960,7 +1970,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         exec_secrets = resolve_secrets(run.code, user)
         package_modules = resolve_package_modules(run.node_type, user_key, run.dataflow_id, owners=owners)
         body.update({
-            "dataset_paths": dataset_paths,
+            # A path the code names is given as it is, and is no dataset's id:
+            # what the run read (:func:`_what_it_read`) leaves it out.
+            "dataset_paths": {**(dataset_paths or {}), **{path: path for path in seen}},
             "dataset_formats": dataset_formats,
             "user_key": user_key,
             "collections": collections,
@@ -1995,6 +2007,16 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if run.stop is not None:
         # What the sandbox ends the run by (/stop), for a run that has a stop.
         body["stop_key"] = run.stop.key
+    # What the output is kept by, told before the code runs: a file that
+    # changes while it runs is new the next time.
+    datasets = None
+    if kept_run is not None:
+        try:
+            datasets = kept.datasets_read(
+                what_made(run, language=language)[1].code, kept_run.kept_on, user, paths=dataset_paths, seen=seen,
+            )
+        except Exception as e:  # noqa: BLE001 - the run goes on, and its output is not kept
+            print(f"[node_exec] what node {run.node_id} reads could not be told: {e.__class__.__name__}", flush=True)
     t1 = time.perf_counter()
     # The gauge wraps only the sandbox round trip, which is where a node
     # actually spends its time. Counting the surrounding parse and JSON work
@@ -2080,7 +2102,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if kept_run is not None:
         _keep_run_output(
             user, run, kept_run, output, language=language,
-            used_keys=bool(exec_secrets), dataset_paths=dataset_paths,
+            used_keys=bool(exec_secrets), datasets=datasets,
             names=access.names, saved=saved_inputs, media_dir=media_dir, owners=owners,
             # What a browser made rests on what its own code loads too, which
             # nothing here knows.
@@ -2159,6 +2181,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 #: (:func:`_unavailable_reply`).
 FILE_NOT_DOWNLOADED = "A file Curio downloads on first use could not be downloaded"
 TILES_NOT_BROUGHT = "A node did not get the map tiles its code asks for"
+PATH_NOT_READ = "A node names a folder or a file that Curio could not read"
 
 
 def _unavailable_reply(
@@ -2168,8 +2191,10 @@ def _unavailable_reply(
     """The reply of a Python run whose code reads what could not be
     downloaded for it: a file Curio downloads on first use, which the pip
     package leaves out, the weights a model package's ``fetch`` names, or
-    map tiles (:func:`look_at_tiles`). A failed run whose error is *words*, the
-    download's own, recorded as a failed run is, in the runtime journal of
+    map tiles (:func:`look_at_tiles`). Or one whose code names a folder or a
+    file outside Curio that cannot be read (``named_paths.problems``). A failed
+    run whose error is *words*, the download's own or the look's, recorded as a
+    failed run is, in the runtime journal of
     *journal_on* (:func:`_journal_on`), with what it read (*reads*), and in the
     error list as *summary*. The sandbox is not asked to run code that would
     fail at that read."""
