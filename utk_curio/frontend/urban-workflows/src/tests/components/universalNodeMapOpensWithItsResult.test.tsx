@@ -264,6 +264,40 @@ test("an unwired map draws every table of its stored result, what its passes wro
   expect(doneOfARun(data)).toEqual(NOTHING);
 });
 
+test("an unwired map that compares two cities seen from places draws them whole again, in the system they were seen in", async () => {
+  // A row in each table, in zone 18 of UTM: the design stands on an empty lot and the eye in the street, so without the line
+  // around them all autk-db cuts both, and the comparison, to the city it loads first.
+  const EAST = { city: 0, city_with_design: 60, eyes: 40, view_change: 40 };
+  const seen = (name: keyof typeof EAST) => ({
+    ...layer(name, name),
+    data: {
+      type: "FeatureCollection", crs: { type: "name", properties: { name: "urn:ogc:def:crs:EPSG::32618" } },
+      features: [{ type: "Feature", geometry: { type: "Point", coordinates: [583330 + EAST[name], 4507340] }, properties: { name } }],
+    },
+  });
+  inputsByPath.current[STORED] = {
+    dataType: "dict",
+    data: { dataType: "outputs", data: [seen("city"), seen("city_with_design"), seen("eyes"), seen("view_change")] },
+  };
+  const file = (outputTableName: string) =>
+    ({ type: "geojson", geojsonFileUrl: `docs/examples/data/${outputTableName}.geojson`, outputTableName, coordinateFormat: "EPSG:32618" });
+  const impact = {
+    type: "impact", outputTableName: "view_change", viewpoints: { dataRef: "eyes" }, aggregation: { type: "classes" },
+    layers: [{ id: "buildings", dataRef: "city", afterRef: "city_with_design", type: "buildings" }],
+  };
+
+  const { data } = await openTheMap({
+    data: [file("city"), file("city_with_design"), file("eyes")], compute: [impact], ...draws("city_with_design", "view_change"),
+  });
+
+  expect(grammarRuns).toHaveLength(1);
+  const { spec } = grammarRuns[0];
+  expect(spec.data.map((source: any) => source.outputTableName)).toEqual(["__curio_area", "city", "city_with_design", "eyes", "view_change"]);
+  expect(spec.workspaces).toEqual([{ coordinateFormat: "EPSG:32618", precisionGrid: 0.01 }]);
+  expect(spec.compute).toBeUndefined();
+  expect(doneOfARun(data)).toEqual(NOTHING);
+});
+
 test.each([
   ["up to date", {}, (code: string) => runKeyOf(code, undefined, undefined)],
   ["out of date", { output: { ...OPENED, runKey: OUT_OF_DATE }, executedCode: OUT_OF_DATE }, () => OUT_OF_DATE],

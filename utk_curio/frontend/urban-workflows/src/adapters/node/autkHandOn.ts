@@ -22,13 +22,15 @@
  * A table a pass wrote is that pass's result, as the node's run computed it:
  * no pass runs again to hand it on. It is copied before anything of it changes,
  * since the views of a node that draws read the same object. The columns its
- * passes computed are lifted to the top of each feature (`withLiftedColumns`),
- * in a table a source after compute wrote too, which is read back from the
- * run's database as it then stands.
+ * passes computed are lifted to the top of each feature (`withLiftedColumns`,
+ * and `withLiftedComparison` for those of an impact pass), in a table a source
+ * after compute wrote too, which is read back from the run's database as it
+ * then stands.
  * It says the CRS its coordinates are in: the one of the table it was computed
  * from, for a compute step with no database, else its workspace's. It is a
  * table of its pass's `layerType`, else of `points` for windows, else of the
- * type of the table it was computed from (utils/autkInput `writtenTables`).
+ * type an impact pass draws the buildings it counts as, else of the type of
+ * the table it was computed from (utils/autkInput `writtenTables`).
  * Where it holds the rows of a buildings table the node held, each building
  * holds the height it held again (the caller's `heights`).
  *
@@ -141,7 +143,8 @@ export function withRows<T extends HandOnTable>(tables: readonly T[], said: stri
  * The columns *passes* compute, which a node lifts to the top of the features
  * of a table they wrote: each GPGPU, windows or clusters pass's
  * `outputColumns`, else its `outputColumnName`. A render pass's shares stay
- * under `compute.render`.
+ * under `compute.render`. An impact pass names no column: its classes do
+ * (`withLiftedComparison`).
  */
 export function computedColumns(passes: readonly any[]): string[] {
     const columns: string[] = [];
@@ -175,6 +178,38 @@ export function withLiftedColumns(fc: any, columns: readonly string[]): any {
         if (lifted.length === 0) return feature;
         changed = true;
         return { ...feature, properties: { ...properties, ...Object.fromEntries(lifted.map((column) => [column, computed[column]])) } };
+    });
+    return changed ? { ...fc, features: next } : fc;
+}
+
+/**
+ * What an impact pass computes, by the names it gives its columns: a class's
+ * or a building's measure in the city as it was and as it is after, the change
+ * between them and whether that is a loss or a gain.
+ */
+const COMPARISON = /^(before|after|change|result)_/;
+
+/**
+ * *fc*, a table an impact pass wrote or one computed from it, with what the
+ * pass computed at the top of each feature too: the columns of its comparison
+ * (`COMPARISON`) and, of a building, in which cities it stands (`stands`), each
+ * in place of what an earlier pass left there, and the pass's layer it is of
+ * (`layer`), but in a table that has a column of that name of its own. The
+ * same object when it changes none.
+ */
+export function withLiftedComparison(fc: any): any {
+    const features: any[] = Array.isArray(fc?.features) ? fc.features : [];
+    let changed = false;
+    const next = features.map((feature) => {
+        const properties = feature?.properties;
+        const computed = properties?.compute;
+        if (computed == null || typeof computed !== 'object') return feature;
+        const lifted = Object.entries(computed).filter(([column, value]) => (
+            COMPARISON.test(column) || column === 'stands' ? properties[column] !== value : column === 'layer' && !(column in properties)
+        ));
+        if (lifted.length === 0) return feature;
+        changed = true;
+        return { ...feature, properties: { ...properties, ...Object.fromEntries(lifted) } };
     });
     return changed ? { ...fc, features: next } : fc;
 }
@@ -234,16 +269,23 @@ export async function handOnTables(run: HandOnRun): Promise<HandOnTable[]> {
     const rowsOf = new Map<string, string>();
     const originOf = new Map<string, string>();
     const typeOf = new Map<string, string | undefined>(held.map((table) => [keyOf(table), table.type]));
-    for (const { name, from, holdsRows, layerType, workspace } of written) {
+    // Those an impact pass wrote, and those computed from one, whose rows hold its comparison.
+    const compared = new Set<string>();
+    for (const { name, from, holdsRows, compared: compares, layerType, workspace } of written) {
         const key = autkTableKey(workspace, name);
         const fromKey = autkTableKey(workspace, from);
         rowsOf.set(key, holdsRows ? rowsOf.get(fromKey) ?? fromKey : '');
         originOf.set(key, originOf.get(fromKey) ?? fromKey);
         typeOf.set(key, layerType ?? typeOf.get(fromKey));
+        if (compares || compared.has(fromKey)) compared.add(key);
     }
     const wroteAfter = new Set([...requestedLayerTables([...after]), ...sectionChangedTables([...after])]);
     const dropped = droppedBy(after);
     const columns = computedColumns(passes);
+    const lifted = (key: string, collection: any) => {
+        const own = withLiftedColumns(collection, columns);
+        return compared.has(key) ? withLiftedComparison(own) : own;
+    };
     const handed: HandOnTable[] = [];
     const listed = new Set<string>();
     const handOn = async (name: string, workspace: string | undefined, was?: HandOnTable) => {
@@ -256,7 +298,7 @@ export async function handOnTables(run: HandOnRun): Promise<HandOnTable[]> {
         if (wroteAfter.has(key) && run.readBack) {
             const read = await run.readBack(name, workspace);
             if (read) {
-                const geojson = withLiftedColumns(read.geojson, columns);
+                const geojson = lifted(key, read.geojson);
                 const table = geojson === read.geojson ? read : { ...read, geojson };
                 handed.push(run.heights ? run.heights(table, undefined, 'read back') : table);
                 return;
@@ -264,7 +306,7 @@ export async function handOnTables(run: HandOnRun): Promise<HandOnTable[]> {
         }
         const result = rowsOf.has(key) ? await run.computed(name, workspace) : undefined;
         if (result?.collection) {
-            const collection = withLiftedColumns(result.collection, columns);
+            const collection = lifted(key, result.collection);
             const crs = run.crs(collection, workspace, heldByKey.get(originOf.get(key) ?? ''));
             const table: HandOnTable = {
                 name,

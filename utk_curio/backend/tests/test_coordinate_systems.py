@@ -77,6 +77,21 @@ def test_a_code_of_another_authority_answers_as_epsgs_does(ask):
     assert [pytest.approx(place, abs=1e-3) for place in by_epsg["places"]] == system["places"]
 
 
+@pytest.mark.parametrize("code, unit", [
+    ("EPSG:25832", "metre"), ("EPSG:2154", "metre"), ("EPSG:2263", "US survey foot"),
+])
+def test_a_definition_says_what_its_axes_measure_in(ask, code, unit):
+    """Germany's and France's own grids and New York's State Plane system. A
+    compute step whose pass measures what is seen from places runs over tables
+    in a system the page does not know where each axis says ``metre``
+    (``autkComputeBlocks.ts``, ``serverSaysMetres``)."""
+    status, system = ask(code)
+
+    assert status == 200, system
+    said = [axis["unit"] for axis in system["definition"]["coordinate_system"]["axis"]]
+    assert [held if isinstance(held, str) else held["name"] for held in said] == [unit, unit]
+
+
 def test_the_places_are_all_over_the_systems_area_across_the_180th_meridian_too(ask):
     """New Zealand's longitude and latitude (EPSG:4167), whose area goes from
     160.6 east to 171.2 west, and from 55.9 to 25.9 south."""

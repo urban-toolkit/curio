@@ -1082,6 +1082,20 @@ class TestARasterDrawnAsMapTiles:
 
         assert asked == [("photo", None)]
 
+    def test_a_raster_travels_when_a_widget_names_an_impact_passs_second_city(self):
+        document = {"map": tiles_map("input_0"), "compute": [{
+            "type": "impact", "outputTableName": "change",
+            "layers": [{"id": "city", "dataRef": None, "afterRef": "[!! design !!]", "type": "buildings"}],
+            "viewpoints": {"dataRef": "eyes"}, "aggregation": {"type": "classes"},
+        }]}
+
+        _, asked = page_of(
+            [python("photo"), node("map", "curio.builtin/autk-grammar", code=json.dumps(document), dashboardPinned=True)],
+            [edge("photo", "map")],
+        )
+
+        assert asked == [("photo", None)]
+
     def test_a_raster_stays_out_when_a_widget_sets_how_a_layer_looks(self):
         # A slider's chip, which stands on its own where the number goes.
         document = (

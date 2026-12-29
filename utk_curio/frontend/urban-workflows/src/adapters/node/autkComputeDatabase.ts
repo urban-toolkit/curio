@@ -12,7 +12,8 @@
  * to one another as a map node's run wires its adapters, each pass checked as
  * a map node's is (`checkedPasses`), with no view to draw:
  *
- * - the document's workspaces set up (`resolveWorkspaces`);
+ * - the document's workspaces set up (`resolveWorkspaces`), or those of what
+ *   its passes see from places, whose tables load whole (autkPlaces);
  * - each layer the step holds loaded as a GeoJSON source, in the order a map
  *   node hands its tables to the grammar (utils/autkInput `tablesToLoad`), on
  *   the 1 cm grid it hands them on (utils/geoPrecision); a raster, and a table
@@ -23,8 +24,8 @@
  *   height it held (`HELD_HEIGHT`), which stays in the database;
  * - its passes, each checked (autkComputeScopes), each reading its table as
  *   autk-db keeps it and a `fromFeature` table as the source gave it, as a map
- *   node's passes do; a pass whose table the step does not hold is skipped, as
- *   the step skips it without a database;
+ *   node's passes do; a pass whose table the step does not hold is left out, as
+ *   the step leaves it out without a database;
  * - then its sources after compute, in their order, which read what the
  *   passes kept in autk-db: a heatmap is made and read back one raster at a
  *   time, as the loaders make one (autkLayerMaterialize `grammarRaster`).
@@ -52,9 +53,10 @@
  * coordinates autk-db keeps it in. A pass or a source that fails is a failure,
  * named, and the step hands on the layers it was given.
  */
+import { seesFromPlaces } from '../../contracts/autkGrammar';
 import { coordinateFormatOf } from '../../utils/geoCrs';
 import { snapSourceToGrid } from '../../utils/geoPrecision';
-import { tablesToLoad } from '../../utils/autkInput';
+import { heightUses, passLeftOut, passSource, tablesToLoad } from '../../utils/autkInput';
 import { deriveBuildingHeight, withDefaultHeight } from '../../utils/buildingHeight';
 import {
     GRAMMAR_RASTER_SOURCES,
@@ -64,6 +66,7 @@ import {
 } from './autkDataCompile';
 import { RASTER_TABLE, grammarRaster } from './autkLayerMaterialize';
 import { checkedPasses } from './autkComputeScopes';
+import { areaLines, countedLoads, workspacesForPlaces } from './autkPlaces';
 import { RunCancelled, closeAutkDb, isRunCancelled, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { hasFeatures } from './autkRunDescriptions';
@@ -82,6 +85,7 @@ export const COMPUTE_DATABASE_MISSING =
     + "createComputeSteps, which Curio's compute step (adapters/node/autkComputeDatabase.ts) runs them with.";
 
 const keyOf = (layer: { name: string; workspace?: string }): string => autkTableKey(layer.workspace, layer.name);
+const keyOfSource = (source: { outputTableName: string; workspace?: string }): string => autkTableKey(source.workspace, source.outputTableName);
 
 /** Whether a feature of *collection* has a geometry: a table autk-db can load as a layer. */
 function hasGeometry(collection: any): boolean {
@@ -140,11 +144,6 @@ function withoutMarks(fc: any, restore: boolean): any {
     return changed ? { ...fc, features: next } : fc;
 }
 
-/** The table a pass computes over: a render pass's viewpoints, any other pass's `dataRef`. */
-function passSource(pass: any): unknown {
-    return pass?.type === 'render' ? pass?.viewpoints?.dataRef : pass?.dataRef;
-}
-
 /**
  * The compute step (see the module's description) on a database the page
  * gives (autkDbClose `newAutkDb`), asked for on behalf of the run *signal*
@@ -152,7 +151,8 @@ function passSource(pass: any): unknown {
  * database's DuckDB-Wasm worker fails fails in the words of the worker's
  * `error` event. A step whose run is gone ends its database at once, records
  * no failure, and ends as a run given up (`RunCancelled`) once what it had
- * under way has settled.
+ * under way has settled. Each pass the step leaves out is told in *leftOut*
+ * (utils/autkInput `passLeftOut`).
  */
 export async function computeOnADatabase(
     layers: Layer[],
@@ -161,6 +161,7 @@ export async function computeOnADatabase(
     spec: { workspaces?: unknown; [key: string]: unknown },
     failures: string[],
     signal?: AbortSignal,
+    leftOut: string[] = [],
 ): Promise<Layer[]> {
     const [grammar, { DEFAULT_WORKSPACE_CRS }] = await Promise.all([
         import('@urban-toolkit/autk-grammar'),
@@ -175,8 +176,7 @@ export async function computeOnADatabase(
     }
     const steps = grammar.createComputeSteps();
     const checked = checkedPasses(steps);
-    const workspaces = Array.isArray(spec.workspaces) && spec.workspaces.length > 0 ? spec.workspaces : null;
-    const crsOf = workspaceCrsOf(workspaces);
+    const loads = countedLoads(steps, spec);
     // `init()` downloads the DuckDB spatial extension; a flaky fetch is worth
     // another instance rather than a failed node (#318). A failed attempt
     // ends its own database.
@@ -194,32 +194,45 @@ export async function computeOnADatabase(
     // ends the database at once when the step's run is gone (autkDbClose
     // `whileItsWorkerLives`).
     const computeAndRead = async (): Promise<Layer[]> => {
-        if (workspaces) {
-            try {
-                await steps.resolveWorkspaces(db, workspaces as any);
-            } catch (e) {
-                return failed('workspaces', e);
-            }
-        }
         // The layers the step holds, as the sources a map node hands the
         // grammar: a buildings layer as its passes read it, each building with
         // no height at the default and marked with the height it held. One in a
         // system Autark cannot place it by fails the step, in words.
+        const { asBuildings } = heightUses({ compute: passes.filter(seesFromPlaces) });
         const loadable = layers
             .filter((layer) => layer.type !== RASTER_TABLE && hasGeometry(layer.geojson))
             .map((layer) => ({
                 type: 'geojson',
-                geojsonObject: layer.type === 'buildings' ? withMarkedDefaults(layer.geojson) : layer.geojson,
+                geojsonObject: layer.type === 'buildings' || asBuildings.has(keyOf(layer)) ? withMarkedDefaults(layer.geojson) : layer.geojson,
                 outputTableName: layer.name,
                 ...(layer.type && layer.type !== 'polygons' ? { layerType: layer.type } : {}),
                 ...(layer.workspace ? { workspace: layer.workspace } : {}),
             }));
+        const sources: Array<(typeof loadable)[number] & { coordinateFormat: string }> = [];
         for (const source of tablesToLoad(loadable, spec, loadable)) {
             try {
-                const coordinateFormat = coordinateFormatOf(source.geojsonObject, source.outputTableName);
-                await steps.resolveSource(db, snapSourceToGrid({ ...source, coordinateFormat }) as any);
+                sources.push({ ...source, coordinateFormat: coordinateFormatOf(source.geojsonObject, source.outputTableName) });
             } catch (e) {
-                return failed(autkTableKey(autkWorkspaceOf(source), source.outputTableName), e);
+                return failed(keyOfSource(source), e);
+            }
+        }
+        // The document's workspaces, or those of what its passes see from
+        // places, whose tables go whole (autkPlaces).
+        let first: any[];
+        let crsOf: Record<string, string>;
+        try {
+            const workspaces = workspacesForPlaces(spec, sources);
+            crsOf = workspaceCrsOf(workspaces);
+            if (workspaces) await steps.resolveWorkspaces(db, workspaces as any);
+            first = await areaLines(spec, sources);
+        } catch (e) {
+            return failed('workspaces', e);
+        }
+        for (const source of [...first, ...sources]) {
+            try {
+                await loads.resolveSource(db, snapSourceToGrid(source) as any);
+            } catch (e) {
+                return failed(keyOfSource(source), e);
             }
         }
         // The passes, over the tables the step holds and those earlier passes
@@ -227,11 +240,13 @@ export async function computeOnADatabase(
         const present = new Set(layers.map(keyOf));
         const ran: any[] = [];
         for (const pass of passes) {
-            const gpgpu = pass?.type === undefined || pass?.type === 'gpgpu';
-            const source = passSource(pass);
-            if (!pass || typeof source !== 'string' || !source || (gpgpu && !pass.wgslFunction)) continue;
+            const left = passLeftOut(pass, (key) => present.has(key));
+            if (left !== null) {
+                leftOut.push(left);
+                continue;
+            }
             const workspace = autkWorkspaceOf(pass);
-            if (!present.has(autkTableKey(workspace, source))) continue;
+            const source = String(passSource(pass) ?? '');
             try {
                 await checked.resolveCompute(db, pass);
             } catch (e) {
