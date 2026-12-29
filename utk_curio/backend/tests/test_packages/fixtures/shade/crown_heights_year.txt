@@ -1,0 +1,78 @@
+import datetime
+import math
+from zoneinfo import ZoneInfo
+
+import geopandas as gpd
+import pyproj
+from astral import Observer
+from astral.sun import azimuth, elevation
+from shapely.geometry import Point
+from suntime import Sun
+
+# Every day of 2027 cut into the steps the GPU step walks. A day counts from
+# 1.5 hours after its sunrise to 1.5 hours before its sunset (suntime), in New
+# York time, in steps of 10 minutes, the last one shorter. At the middle
+# of each step astral gives the sun's azimuth and its elevation, with
+# refraction. One point per day, at the site: its date, its window
+# (window_from, window_to) and the minutes it counts (window_min), and where
+# its steps start among the year's (first_step) and how many there are
+# (step_count).
+YEAR = 2027
+LATITUDE, LONGITUDE = 40.6696, -73.9558  # the site, 1550 Bedford Avenue
+NEW_YORK = ZoneInfo("America/New_York")
+STEP = datetime.timedelta(minutes=10)
+MARGIN = datetime.timedelta(hours=1.5)
+
+# The ground cells are in metres in the site's UTM zone, whose north is not
+# quite true north: turn the sun's azimuth by the angle between the two.
+utm = gpd.GeoSeries([Point(LONGITUDE, LATITUDE)], crs=4326).estimate_utm_crs()
+to_grid = pyproj.Transformer.from_crs(4326, utm, always_xy=True)
+x0, y0 = to_grid.transform(LONGITUDE, LATITUDE)
+x1, y1 = to_grid.transform(LONGITUDE, LATITUDE + 0.01)
+turn = math.degrees(math.atan2(x1 - x0, y1 - y0))
+
+
+def clock(moment):
+    """*moment* as a New York clock reads it, to the minute: 8:46 AM EST."""
+    moment = (moment + datetime.timedelta(seconds=30)).replace(second=0, microsecond=0)
+    noon = "AM" if moment.hour < 12 else "PM"
+    return f"{moment.hour % 12 or 12}:{moment.minute:02d} {noon} {moment.tzname()}"
+
+
+sun = Sun(LATITUDE, LONGITUDE)
+observer = Observer(latitude=LATITUDE, longitude=LONGITUDE)
+days, steps, day = [], [], datetime.date(YEAR, 1, 1)
+while day.year == YEAR:
+    start = sun.get_sunrise_time(day, NEW_YORK) + MARGIN
+    end = sun.get_sunset_time(day, NEW_YORK) - MARGIN
+    # suntime works in UTC, where a summer sunset in New York falls on the next
+    # day: a window that does not run forward is a wrong day, not an empty one.
+    if not start < end:
+        raise ValueError(f"suntime gave {day} no window: {start} to {end}")
+    first, moment = len(steps), start
+    while moment < end:
+        length = min(STEP, end - moment)
+        middle = moment + length / 2
+        toward = math.radians(azimuth(observer, middle) + turn)
+        steps.append([
+            math.sin(toward),  # toward east
+            math.cos(toward),  # toward north
+            1 / math.tan(math.radians(elevation(observer, middle))),
+            length.total_seconds() / 60,
+        ])
+        moment += length
+    days.append({
+        "date": day.isoformat(),
+        "window_from": clock(start),
+        "window_to": clock(end),
+        "window_min": (end - start).total_seconds() / 60,
+        "first_step": first,
+        "step_count": len(steps) - first,
+    })
+    day += datetime.timedelta(days=1)
+year = gpd.GeoDataFrame(days, geometry=[Point(LONGITUDE, LATITUDE)] * len(days), crs=4326)
+# Every step of the year on the first point (toward east, toward north, cot of
+# the elevation, minutes), for the GPU step that walks each day's.
+year["steps"] = [steps] + [None] * (len(year) - 1)
+year.metadata = {"layerType": "points"}
+return year
