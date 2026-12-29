@@ -1689,7 +1689,7 @@ When several selections reach a Data Pool, the two selects at the top of the poo
 
 The chosen modes are saved with the dataflow.
 
-An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of that layer, or of the map's first layer when none is marked. On an Autark node of several views, it highlights those of the first table the node reads.
+An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A person picks on the layer marked `"isPick": true`. A selection from a chart or a Simple View highlights the features of that layer. With none marked, it highlights those of the first table that reaches the node, if the map draws that table, or else those of the map's first layer. It is matched with the rows that reach the node, so link a chart of what a node computes, such as a [change of view](#view-impact), to a map in the node after it. On an Autark node of several views, a selection highlights the features of the first table that reaches the node.
 
 An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. To a Data Pool, each view linked by its own dot is a visualization of its own. A node of one view has its own dot alone, and a view without an `id` has no dot.
 
@@ -1800,8 +1800,8 @@ interaction dot of its own, which links that view alone (see
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
   is cut to its load's area, and the tables one map draws lie in one area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
-  A node that measures what is seen from places, or draws it, clips none (see
-  [View impact](#view-impact)).
+  A node that measures what is seen from places, or stands at a place or draws
+  windows, clips none (see [View impact](#view-impact)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
 - A map draws tables with geometry, and a raster by one of its bands. A
@@ -1914,7 +1914,10 @@ kept in, its maps draw in, and its lengths are measured in, such as a
 heatmap's `near.distance`, and `precisionGrid` is the grid every coordinate is
 rounded to, in that CRS's units. An entry with no `name` sets the default
 workspace. A workspace without an entry keeps EPSG:3395, World Mercator, and a
-grid of 0.01 m. The node hands each table on in its workspace's CRS.
+grid of 0.01 m, but where the node measures what is seen from places, or its map
+stands at one: there it works in meters by itself (see
+[View impact](#view-impact)). The node hands each table on in its workspace's
+CRS.
 
 ```json
 {
@@ -1997,7 +2000,8 @@ that table, unless it names a new one:
   hands that input on as it came.
 - A pass over a table with no rows does not run, and the table it would write
   has no rows. Nor does a compute step's pass over a table the step does not
-  have. The line under the node names each pass left out, and why.
+  have, or a pass under a map of a basemap alone. The line under the node names
+  each pass left out, and why.
 - A pass the GPU cannot run fails the node, and the node's error names the
   table the pass writes.
 - In a compute step without [writeBack](#writeback) or [after](#after), a pass
@@ -2125,28 +2129,39 @@ An impact pass, a render pass with `direction` or `"by": "class"`, and a map
 whose camera [stands at a place](#the-maps-camera) work in meters:
 
 - A compute step reads its tables as they come: in one coordinate system, in
-  meters. Tables in degrees, or in several systems, fail it. The files its own
-  `data` loads come in the system each file is in, or in the one its
-  [`workspaces`](#workspaces) names.
+  meters. Tables in degrees, in feet or in several systems fail it, and a
+  country's own grid in meters, such as EPSG:25832, does not. A file its own
+  `data` loads comes in its own system when that is a zone of UTM, World
+  Mercator or Web Mercator, and else in degrees, unless the step's
+  [`workspaces`](#workspaces) name a system: name a zone of UTM there.
 - A node that draws a map or a plot, and a compute step with
   [writeBack](#writeback) or [after](#after), works in the system the table of
-  the places came in, or, when that is in degrees, in the zone of UTM the
-  places lie in. [`workspaces`](#workspaces) names another. A node whose
-  places are in a system Autark does not know to be in meters fails, and says
-  what to write.
+  the places came in, or, when that is in degrees, in the zone of UTM of the
+  middle one of the places, or of the one its map stands at. An entry of
+  [`workspaces`](#workspaces) names another for its workspace: name one in
+  meters, as a zone of UTM is. A node whose places are in a system Autark does
+  not know to be in meters, such as one in feet, fails, and says what to write.
 - OpenStreetMap layers, and every table an Autark node before this one loaded,
   come in World Mercator, which widens the ground and not the heights, 1.3
-  times at New York. Set the `workspaces` of the node that loads them to a zone
-  of UTM. Without that, a compute step over them, and a node that draws whose
-  places are among them, measures over the wider ground.
+  times at New York, as Web Mercator, EPSG:3857, does. Set the `workspaces` of
+  the node that loads them to a zone of UTM. Without that, a compute step over
+  them, and a node that draws whose places are among them, measures over the
+  wider ground.
 - Autark clips none of the tables such a node reads, nor the files its own
   `data` loads. A table that another source of its `data` joins onto, updates
   or queries can be clipped there, unless it is loaded first: the node fails,
   and names it. A node that only loads data clips every table to its first, so
   load each of two cities in a node of its own, or both in the node that
   compares them.
-- The node fails, and says why, when it has no such table, when the table
-  cannot be read, or when the viewpoints have no rows.
+- So does a map in the node after the one that compares, which can leave the
+  change out. Draw the change in the node that compares; or draw it over the
+  ground without the buildings; or, for all three, have the ground first among
+  the tables the step is given and in the map. The order that counts is that of
+  the tables that reach the step, not that of `layerRefs`, and a map loads only
+  the tables it names.
+- The node fails, and says why, when it does not have a table that the pass or
+  the map's camera names, when such a table cannot be read, or when the one that
+  holds the places has no rows.
 
 ### Windows and clusters passes
 
