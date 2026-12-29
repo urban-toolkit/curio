@@ -74,7 +74,9 @@ same code, the first time a node needs them or at such a start: :func:`download_
 
 The map tiles a node's code asks for download before it runs as well
 (``execution/run_tiles.py``). They say how far they have come to the same
-reporter, counted in tiles, and why while they wait (:func:`tile_meter`).
+reporter, counted in tiles, and why while they wait (:func:`tile_meter`). So
+does a run that waits for the disk of a path its code names (:func:`say`,
+``execution/named_paths.py``).
 """
 
 from __future__ import annotations
@@ -236,7 +238,7 @@ class _Reporter:
         self.report = report
         self.reported = False
 
-    def send(self, progress: Progress | None) -> None:
+    def send(self, progress: Progress | Waiting | None) -> None:
         if progress is not None:
             self.reported = True
         try:
@@ -280,6 +282,24 @@ def downloading():
         if reporter is not None and reporter.reported:
             reporter.reported = False
             reporter.send(None)
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """What a run waits for that is no download, as :class:`Progress` says how
+    far one has come."""
+
+    message: str
+    done: int = 0
+    total: int | None = None
+
+
+def say(message: str) -> None:
+    """Have the run's reporter, if any (:func:`reporting`), say *message*, what
+    the run waits for, until its :func:`downloading` block ends."""
+    reporter = _progress.get()
+    if reporter is not None:
+        reporter.send(Waiting(message))
 
 
 class _Meter:

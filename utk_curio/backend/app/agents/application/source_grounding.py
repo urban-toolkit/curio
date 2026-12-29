@@ -16,7 +16,9 @@ The rules (all runtime-enforced; prompt wording only teaches them):
   them is a path an agent made up) or the Data Catalog resolved it (an installed
   dataset's real path, the same truth ``catalog.search`` serves); the portable
   ``curio_data_path("<id>")`` call the loader recipe emits is grounded
-  when the id is a dataset of this project's catalog;
+  when the id is a dataset of this project's catalog, and a folder's or a
+  file's whole path in the id's place (:data:`PATH_CALL`), a chip's too, as
+  any local path is, or when the node's own code names it now;
 - a path only the dataflow's nodes read is no source where a run of the same
   Solve found no file there (:func:`found_no_file`), nor of a loader whose
   source is known (:func:`_dataflow_refusal`);
@@ -146,7 +148,7 @@ _URL_SCHEMES = ("http://", "https://")
 # execution and lineage find the same ids; the page of the functions node code
 # calls says which they are, and test_node_functions.py pins the two together.
 from utk_curio.backend.app.datasets.domain.code_refs import DATASET_PATH_CALL_RE, ITEM_ID  # noqa: E402,F401
-from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids  # noqa: E402
+from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids, is_whole_path  # noqa: E402
 # The first segments of the ids Curio gives an account's own datasets and its
 # layer groups, which a goal may write (:func:`written_dataset_ids`).
 from utk_curio.backend.app.datasets.domain.constants import (  # noqa: E402
@@ -206,7 +208,7 @@ class SourceRef:
     line: int
     partial: bool = False  # the constant prefix of an f-string
     piece: bool = False  # a text the code adds another to, as in ``folder + ".csv"``
-    call: str = "curio_load_data"  # for a "catalog-id": which call named it
+    call: str = "curio_load_data"  # for a "catalog-id", or a path PATH_CALL names: which call named it
 
 
 @dataclass(frozen=True)
@@ -277,6 +279,10 @@ class GroundingContext:
     #: leaving out a pick (:func:`_picks_left_out`). None reads nothing.
     read_catalog: Callable[[], tuple[dict, dict] | None] | None = None
     user_paths: set[str] = field(default_factory=set)
+    #: The folders and files the user typed from the root or a drive
+    #: (:func:`whole_paths`), a lone ``/data`` among them, which may be a
+    #: skill's name and so is none of ``user_paths``.
+    user_folders: set[str] = field(default_factory=set)
     #: Reads the local paths the dataflow's nodes read now
     #: (``grounding._dataflow_paths``), asked only for a path nothing else
     #: grounds: one of them is grounded too, unless :func:`_dataflow_refusal`
@@ -547,6 +553,9 @@ def _parse_python(code: str) -> tuple[ast.AST, int] | None:
 #: value IS — not a list of schema hosts to trust.
 SCHEMA_DECLARATION_KEY = "$schema"
 _SCHEMA_KEY_RE = re.compile(r'"\$schema"\s*:\s*$')
+#: ``curio_data_path("/data/records")`` names a folder or a file outside Curio
+#: by its whole path, in a dataset's id's place: a local path, judged as one.
+PATH_CALL = "curio_data_path"
 #: ``part="RAIN.nc"`` in a ``curio_load_data`` call names a file inside a
 #: catalog dataset (a bundle), not a path on disk; both scanners skip it.
 PART_CALL = "curio_load_data"
@@ -596,6 +605,11 @@ def _in_part_keyword(code: str, start: int, part_calls: list[int]) -> bool:
     return depth == 1
 
 
+def _kind_of_item(call: str | None, item: str) -> str:
+    """The kind of source a call of a Data Catalog function names by *item*."""
+    return "path" if call == PATH_CALL and is_whole_path(item) else "catalog-id"
+
+
 def _scan_python(code: str, loaders: frozenset[str]) -> list[SourceRef] | None:
     parsed = _parse_python(code)
     if parsed is None:
@@ -604,7 +618,8 @@ def _scan_python(code: str, loaders: frozenset[str]) -> list[SourceRef] | None:
     refs: list[SourceRef] = []
     # Constant children of an f-string are scanned through the f-string —
     # never a second time as bare constants; the id inside a
-    # ``curio_data_path("<id>")`` call is a catalog reference, not a path.
+    # ``curio_data_path("<id>")`` call is a catalog reference, not a path,
+    # unless it is one (``_kind_of_item``).
     fstring_children: set[int] = set()
     call_ids: set[int] = set()
     schema_values: set[int] = set()
@@ -630,8 +645,9 @@ def _scan_python(code: str, loaders: frozenset[str]) -> list[SourceRef] | None:
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 call_ids.add(id(first))
+                item = first.value.strip()
                 refs.append(SourceRef(
-                    "catalog-id", first.value.strip(), max(1, getattr(node, "lineno", 1) - offset),
+                    _kind_of_item(_call_name(node), item), item, max(1, getattr(node, "lineno", 1) - offset),
                     call=_call_name(node),
                 ))
             # ``curio_load_data("<id>", part="RAIN.nc")`` names a file inside
@@ -1351,6 +1367,13 @@ def user_paths(texts: list[str] | tuple[str, ...]) -> set[str]:
     return out
 
 
+def whole_paths(texts: list[str] | tuple[str, ...]) -> set[str]:
+    """Every path the user typed from the root or a drive, a folder's too, which
+    has no file name to tell it by (:func:`classify_literal`)."""
+    tokens = (token.rstrip(_TRAILING_PUNCT) for text in texts or () for token in _TOKEN_SPLIT_RE.split(str(text)))
+    return {token for token in tokens if is_whole_path(token) and token.strip("/\\")}
+
+
 # #411: a dataset id as free text writes it: letters and digits joined by dots,
 # dashes or underscores, perhaps with an ``@<version>`` suffix.
 _DATASET_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]*")
@@ -1958,13 +1981,23 @@ def _catalog_match(literal: str, ctx: GroundingContext) -> CatalogRef | None:
 
 def _user_match(literal: str, ctx: GroundingContext) -> bool:
     wanted = _norm_path(literal)
-    return any(_norm_path(p) == wanted for p in ctx.user_paths)
+    return any(_norm_path(p) == wanted for p in ctx.user_paths | ctx.user_folders)
 
 
 def _dataflow_match(literal: str, ctx: GroundingContext) -> bool:
     """Whether a node of the dataflow already reads the path *literal*."""
     wanted = _norm_path(literal)
     return ctx.dataflow_paths is not None and any(_norm_path(p) == wanted for p in ctx.dataflow_paths())
+
+
+def _held_match(ref: SourceRef, ctx: GroundingContext) -> bool:
+    """Whether the node's own code names the path of *ref* in a
+    :data:`PATH_CALL` now, its widgets' values written in: the folder a person
+    gave its widget stays the node's when an agent changes its code."""
+    return ref.call == PATH_CALL and any(
+        call.name == PATH_CALL and call.item == ref.literal
+        for call in function_calls(ctx.current_content, "python", chips=ctx.chips)
+    )
 
 
 def _dataflow_refusal(literal: str, ctx: GroundingContext, where: str) -> str | None:
@@ -2180,7 +2213,7 @@ def _judge_refs(
                 })
             elif _user_match(ref.literal, ctx):
                 source_refs.append({"kind": "user-path", "value": ref.literal[:_VALUE_MAX_CHARS]})
-            elif not ref.piece and _dataflow_match(ref.literal, ctx):
+            elif not ref.piece and (_dataflow_match(ref.literal, ctx) or _held_match(ref, ctx)):
                 refusal = _dataflow_refusal(ref.literal, ctx, where)
                 if refusal is not None:
                     violations.append(refusal)
@@ -2442,12 +2475,13 @@ def check_grounding(code: object, engine: str | None, ctx: GroundingContext) -> 
     calls = function_calls(code, engine, functions, ctx.chips)
     refs = scan_sources(code, engine)
     # A Data Catalog id a chip names, resolved as the run resolves it, is
-    # judged as one the code writes; the scan reads the code's own literals.
-    written = {(ref.call, ref.literal) for ref in refs if ref.kind == "catalog-id"}
+    # judged as one the code writes, and so is a PATH_CALL's path; the scan
+    # reads the code's own literals.
+    written = {(ref.call, ref.literal) for ref in refs if ref.kind == "catalog-id" or ref.call == PATH_CALL}
     for call in calls:
         if call.kind in DATA_CATALOG_KINDS and call.item and (call.name, call.item) not in written:
             written.add((call.name, call.item))
-            refs.append(SourceRef("catalog-id", call.item, call.line, call=call.name))
+            refs.append(SourceRef(_kind_of_item(call.name, call.item), call.item, call.line, call=call.name))
     read_again = _read_catalog_for(refs, ctx)
     violations, source_refs, catalog_reads = _judge_refs(refs, ctx, functions)
     violations.extend(_unrequested_catalog_reads(catalog_reads, ctx))  # #411

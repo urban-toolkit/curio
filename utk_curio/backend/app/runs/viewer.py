@@ -784,32 +784,37 @@ def _run_events(
         except Exception:  # noqa: BLE001 - the try says it could not read this output
             log.warning("an agent's try could not read step %s on dataflow %s", node_id, project_id, exc_info=True)
 
+    def key_in(place, step, call) -> str:
+        """The step's key in *place*, one of the places above, by what its code
+        reads now."""
+        dataflow, packages, account, _theirs = place
+        return call_key(
+            call, packages=packages, node_type=step.node_type,
+            datasets=datasets_read(call.code, dataflow, db.session.get(User, account)),
+        )
+
     def looked_up(step, call, private):
-        """The step's key, and the reply of the output kept under it, or None.
-        A step whose key holds an output answers with it and runs nothing, as
-        a step of the owner's run does (``service._run_thread``)."""
-        keys = []
-        for dataflow, packages, account, theirs in places:
-            keys.append(call_key(
-                call, packages=packages, node_type=step.node_type,
-                datasets=datasets_read(call.code, dataflow, db.session.get(User, account)),
-            ))
-            reused = kept_reply(dataflow, keys[-1], private)
+        """The reply of the output kept under the step's key, or None. A step
+        whose key holds an output answers with it and runs nothing, as a step
+        of the owner's run does (``service._run_thread``)."""
+        for place in places:
+            key = key_in(place, step, call)
+            reused = kept_reply(place[0], key, private)
             if reused is None:
                 continue
             # Read in the session of the viewer's run that kept it, which
             # the try never forgets.
-            held_in = kept_session(dataflow, keys[-1]) if trial is not None and step.node_id in reads else None
+            held_in = kept_session(place[0], key) if trial is not None and step.node_id in reads else None
             if held_in:
-                tried(step.node_id, reused.get("output") or {}, held_in, theirs)
-            return keys[0], reused
-        return keys[0], None
+                tried(step.node_id, reused.get("output") or {}, held_in, place[3])
+            return reused
+        return None
 
     def stored(step, code, input_ref):
         """The answer of a node no installed package provides, which nothing
         here can run: the output kept under its key, or None."""
         private = private_to if step.node_id in tainted else None
-        return looked_up(step, step_call(plan, step, code, input_ref), private)[1]
+        return looked_up(step, step_call(plan, step, code, input_ref), private)
 
     def execute(step, code, input_ref):
         jobs.hold_point()
@@ -818,7 +823,7 @@ def _run_events(
         if call.engine == "python" and secret_names(call.code):
             return {"stdout": [], "stderr": NO_KEYS_MESSAGE, "output": {"path": "", "dataType": "str"}}
         private = private_to if step.node_id in tainted else None
-        key, reused = looked_up(step, call, private)
+        reused = looked_up(step, call, private)
         if reused is not None:
             return reused
         session_id = new_session_id()
@@ -840,6 +845,9 @@ def _run_events(
             if call.engine != "javascript":
                 node_run = node_exec.with_its_tiles(owner, session_id, node_run)
             with _SLOTS:
+                # What the output is kept by, told again now that its turn came:
+                # what changes while the code runs is new the next time.
+                key = key_in(places[0], step, call) if trial is None else None
                 reply, _status = run_node(owner, session_id, node_run)
         except BaseException:
             media_dirs.forget_kept(user_key, [kept_media])

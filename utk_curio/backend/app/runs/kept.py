@@ -266,17 +266,24 @@ def _file_identity(path: str) -> list:
         return ["missing"]
 
 
-def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = None) -> dict:
+def datasets_read(
+    code: str, project_id: str, user, *, paths: Optional[dict] = None, seen: Optional[dict] = None,
+) -> dict:
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
     dataset under the same id changes its identity, and so does a download of
     a collection's files (:func:`_downloaded`), whose rows then name them.
     *paths* are those a run resolved (``node_exec.resolve_dataset_paths``),
     which its output is kept by. Without them, as a lookup asks, each is
     *user*'s, or that of the member of the dataflow who has it
-    (``node_exec.resolve_members_datasets``)."""
+    (``node_exec.resolve_members_datasets``).
+
+    A folder or a file outside Curio that *code* names is beside them, by its
+    path: *seen* is what a look found there (``named_paths.look``), made here
+    without it. One no look could read is the same as no other, so a result
+    made from it is always out of date."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
-    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.execution import named_paths, node_exec
 
     if paths is None:
         ids = dataset_ids_in_code(code, limit=node_exec.MAX_EXEC_DATASET_IDS)
@@ -285,10 +292,16 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
         # progress is told when that is over (``left_out_files.downloading``).
         with left_out_files.downloading():
             paths = node_exec.resolve_members_datasets(ids, project_id, user, {})
+    if seen is None:
+        with left_out_files.downloading():
+            seen = named_paths.look(named_paths.in_code(code))
     owner = owner_key(project_id) if project_id and paths else None
     return {
-        dataset_id: [*_file_identity(str(path)), *_downloaded(dataset_id, owner)]
-        for dataset_id, path in sorted(paths.items())
+        **{
+            dataset_id: [*_file_identity(str(path)), *_downloaded(dataset_id, owner)]
+            for dataset_id, path in sorted(paths.items())
+        },
+        **{path: found if isinstance(found, list) else secrets.token_hex(16) for path, found in seen.items()},
     }
 
 

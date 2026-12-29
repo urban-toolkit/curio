@@ -322,7 +322,8 @@ def dataset_paths():
     Response: ``{"paths": {"<id>": "<absolute path>"}, "formats": {...},
     "collections": {...}, "mediaDir": ..., "models": {...},
     "modelWeights": {...}, "packageModules": ..., "tiles": {...},
-    "tilesRefused": ...}``: ``formats`` as
+    "tilesRefused": ...}``: ``paths`` with each folder and file outside Curio
+    the code names, by its own path (``named_paths.in_code``), ``formats`` as
     ``/processPythonCode`` sends them for ``curio_load_data``, ``collections``
     and ``mediaDir`` as ``resolve_exec_collections`` gives them for
     ``curio_load_collection`` calls, ``models`` as ``node_exec.resolve_models_for``
@@ -342,7 +343,7 @@ def dataset_paths():
         read_account_for,
         resolve_exec_collections,
     )
-    from utk_curio.backend.app.execution import run_starter, run_tiles
+    from utk_curio.backend.app.execution import named_paths, run_starter, run_tiles
     from utk_curio.backend.app.execution.node_exec import (
         parse_input_slots,
         resolve_dataset_paths,
@@ -367,6 +368,7 @@ def dataset_paths():
 
     formats: dict = {}
     paths = resolve_dataset_paths(code, body.get("dataflow_id"), g.user, formats)
+    paths.update((path, path) for path in named_paths.in_code(code))
     user_key = _user_dir_key(g.user) if g.user is not None else GUEST_KEY
     collections, media_dir = resolve_exec_collections(
         code, user_key, user=g.user, dataflow_id=body.get("dataflow_id"),

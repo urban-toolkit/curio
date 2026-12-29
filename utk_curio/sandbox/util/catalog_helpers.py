@@ -17,7 +17,9 @@
     windows it if it is a GeoTIFF.
 ``curio_data_path("<id>")``
     The dataset's file, for a reader of your own (``pd.read_csv(..., sep=";")``,
-    ``netCDF4.Dataset(...)``).
+    ``netCDF4.Dataset(...)``). A folder or a file outside Curio, named by its
+    whole path instead, is given back as it is: the backend looked at it before
+    the run (``execution/named_paths.py``).
 ``curio_load_collection("<id>")``
     A collection's index, one row per file with a readable ``path``.
 ``curio_load_tiles(photo, bounds=(west, south, east, north))``
@@ -65,7 +67,7 @@ from typing import Any, Callable
 LAYER_GROUP_FORMAT = "layer-group"
 
 #: The most datasets a run reads by the ids its code names, as the backend's
-#: scan finds them (``code_refs.MAX_DATASET_IDS``)...
+#: scan finds them (``code_refs.MAX_DATASET_IDS``), with the paths it names...
 MAX_NAMED_DATASETS = 32
 #: ...and the most layers of the layer groups among them it reads besides.
 MAX_GROUP_LAYERS = 256
@@ -544,6 +546,12 @@ def dataset_refs(paths, formats) -> tuple[dict, dict]:
     }
     read_as.update((key, layer_group_entry(layers)) for key, layers in groups.items())
     return kept, read_as
+
+
+def names_a_path(name) -> bool:
+    """Whether *name*, given to ``curio_data_path``, is a folder's or a file's
+    path: a dataset's id holds no slash."""
+    return "/" in str(name) or "\\" in str(name)
 
 
 def install_catalog_helpers(

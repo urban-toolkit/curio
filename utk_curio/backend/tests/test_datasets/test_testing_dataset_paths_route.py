@@ -125,6 +125,13 @@ class TestResolvesTheCommittedCatalog:
             account_of(guest)
         )
 
+    def test_a_folder_the_code_names_by_its_path_comes_as_that_path(self, client, tmp_path):
+        """A run gives the sandbox the paths a node's code names beside its
+        datasets (``named_paths``): without them the harness's own run of such
+        a node fails."""
+        code = f'return curio_data_path("{tmp_path.as_posix()}")'
+        assert _post(client, {"code": code}).get_json()["paths"] == {tmp_path.as_posix(): tmp_path.as_posix()}
+
     def test_code_without_a_call_costs_nothing(self, client):
         resp = _post(client, {"code": "return 1 + 1"})
         assert resp.status_code == 200
