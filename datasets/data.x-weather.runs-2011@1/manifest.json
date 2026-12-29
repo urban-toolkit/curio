@@ -1,0 +1,28 @@
+{
+  "id": "data.x-weather.runs-2011",
+  "name": "The 160 weather runs of January 2011",
+  "version": "1.0.0",
+  "format": "csv",
+  "description": "The 160 runs of the WRF weather model whose rain and K-index are in data.x-weather.rain-2011 and data.x-weather.k-index-2011: one row for each run, its number and the scheme it uses for each of five processes, cloud microphysics, cumulus convection, surface layer, land surface and planetary boundary layer. Every mix of the 15 schemes is there once. From x-weather (https://github.com/carolvfs/x-weather, branch gh-pages at 7da40d5bf44, folder data). Paper: Souza et al., Visualizing simulation ensembles of extreme weather events, Computers & Graphics 104, 2022, https://doi.org/10.1016/j.cag.2022.01.007.",
+  "publisher": "x-weather (carolvfs/x-weather)",
+  "license": "",
+  "tags": [
+    "weather",
+    "simulation",
+    "ensemble",
+    "wrf",
+    "rio de janeiro",
+    "2011",
+    "x-weather"
+  ],
+  "dataFile": "data/runs-2011.csv",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "x-weather",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "updatedAt": "2026-11-17T00:00:00Z",
+  "rowCount": 160,
+  "featureCount": null,
+  "schema": null
+}

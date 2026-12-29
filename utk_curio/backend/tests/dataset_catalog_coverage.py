@@ -495,6 +495,39 @@ _GEOTIFF_VEGA_SPEC = json.dumps(
 )
 
 
+# The same counts of a raster with more bands than bars can tell apart, such as
+# one of a band for each run and time of a simulation (plan_for picks it past
+# MOST_BARS bands): a line over the bands' numbers.
+_GEOTIFF_MANY_BANDS_VEGA_SPEC = json.dumps(
+    {
+        "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+        "description": "Valid (non-nodata, finite) pixel count over the raster's many bands.",
+        "transform": [{"calculate": "toNumber(datum.band)", "as": "number"}],
+        "mark": "line",
+        "encoding": {
+            "x": {"field": "number", "type": "quantitative", "axis": {"title": "Band"}},
+            "y": {
+                "field": "valid_pixels",
+                "type": "quantitative",
+                "axis": {"title": "Valid pixels"},
+            },
+        },
+    },
+    indent=2,
+)
+
+#: The most bands the geotiff recipe draws as a bar each.
+MOST_BARS = 100
+
+
+def _band_count(data_file: Path) -> int:
+    """How many bands a GeoTIFF has, read off its header."""
+    import rasterio
+
+    with rasterio.open(data_file) as src:
+        return src.count
+
+
 def _geotiff_expectations(data_file: Path) -> dict[str, str]:
     """Decode every band of the committed raster and count its valid pixels.
 
@@ -723,6 +756,9 @@ GEOJSON_POINTS_PLAN = FormatPlan(
     expectations=_geojson_points_expectations,
 )
 
+#: The geotiff recipe of a raster of many bands: another chart of the same table.
+GEOTIFF_MANY_BANDS_PLAN = replace(FORMAT_PLANS["geotiff"], vega_spec=_GEOTIFF_MANY_BANDS_VEGA_SPEC)
+
 
 def plan_for(dataset: CatalogDataset) -> FormatPlan:
     """Return the recipe for *dataset*, or fail with what to go and write.
@@ -743,6 +779,8 @@ def plan_for(dataset: CatalogDataset) -> FormatPlan:
         )
     if dataset.manifest.format == "geojson" and _only_points(dataset.data_file):
         return GEOJSON_POINTS_PLAN
+    if dataset.manifest.format == "geotiff" and _band_count(dataset.data_file) > MOST_BARS:
+        return GEOTIFF_MANY_BANDS_PLAN
     if photo := photo_of(dataset):
         from utk_curio.backend.app.discovery.domain.request_form import picture_tile
 

@@ -1,0 +1,161 @@
+run,Cloud Microphysics,Cumulus Convection,Surface Layer,Land Surface,Planetary Boundary Layer
+1,WSM6,BMJ,MM5,Noah MP,MRF
+2,WSM6,Grell-Freitas,MM5,Noah MP,MRF
+3,WSM6,Grell-3D,MM5,Noah MP,MRF
+4,WSM6,Grell-Devenyi,MM5,Noah MP,MRF
+5,WSM6,Kain-Fritsch,MM5,Noah MP,MRF
+6,Kessler,BMJ,MM5,Noah MP,MRF
+7,Goddard,BMJ,MM5,Noah MP,MRF
+8,Eta (Ferrier),BMJ,MM5,Noah MP,MRF
+9,Kessler,Grell-Devenyi,MM5,Noah MP,MRF
+10,Goddard,Grell-Devenyi,MM5,Noah MP,MRF
+11,Eta (Ferrier),Grell-Devenyi,MM5,Noah MP,MRF
+12,Eta (Ferrier),BMJ,MM5 Old,Noah MP,MRF
+13,Kessler,BMJ,MM5 Old,Noah MP,MRF
+14,Eta (Ferrier),BMJ,MM5 Old,Noah MP,MYNN3
+15,Eta (Ferrier),BMJ,MM5,Noah MP,MYNN3
+16,Goddard,Grell-Devenyi,MM5 Old,Dudhia,MYNN3
+17,Goddard,Kain-Fritsch,MM5 Old,Dudhia,MYNN3
+18,Eta (Ferrier),BMJ,MM5 Old,Dudhia,MRF
+19,Eta (Ferrier),Grell-3D,MM5,Noah MP,MRF
+20,Eta (Ferrier),Grell-Freitas,MM5,Noah MP,MRF
+21,Eta (Ferrier),Kain-Fritsch,MM5,Noah MP,MRF
+22,Eta (Ferrier),Grell-Freitas,MM5,Noah MP,MYNN3
+23,Eta (Ferrier),Grell-3D,MM5,Noah MP,MYNN3
+24,Eta (Ferrier),Grell-Devenyi,MM5,Noah MP,MYNN3
+25,Eta (Ferrier),Kain-Fritsch,MM5,Noah MP,MYNN3
+26,Eta (Ferrier),BMJ,MM5,Dudhia,MRF
+27,Eta (Ferrier),Grell-Freitas,MM5,Dudhia,MRF
+28,Eta (Ferrier),Grell-3D,MM5,Dudhia,MRF
+29,Eta (Ferrier),Grell-Devenyi,MM5,Dudhia,MRF
+30,Eta (Ferrier),Kain-Fritsch,MM5,Dudhia,MRF
+31,Eta (Ferrier),BMJ,MM5,Dudhia,MYNN3
+32,Eta (Ferrier),Grell-Freitas,MM5,Dudhia,MYNN3
+33,Eta (Ferrier),Grell-3D,MM5,Dudhia,MYNN3
+34,Eta (Ferrier),Grell-Devenyi,MM5,Dudhia,MYNN3
+35,Eta (Ferrier),Kain-Fritsch,MM5,Dudhia,MYNN3
+36,Eta (Ferrier),Grell-Freitas,MM5 Old,Noah MP,MRF
+37,Eta (Ferrier),Grell-3D,MM5 Old,Noah MP,MRF
+38,Eta (Ferrier),Grell-Devenyi,MM5 Old,Noah MP,MRF
+39,Eta (Ferrier),Kain-Fritsch,MM5 Old,Noah MP,MRF
+40,Eta (Ferrier),Grell-Freitas,MM5 Old,Noah MP,MYNN3
+41,Eta (Ferrier),Grell-3D,MM5 Old,Noah MP,MYNN3
+42,Eta (Ferrier),Grell-Devenyi,MM5 Old,Noah MP,MYNN3
+43,Eta (Ferrier),Kain-Fritsch,MM5 Old,Noah MP,MYNN3
+44,Eta (Ferrier),Grell-Freitas,MM5 Old,Dudhia,MRF
+45,Eta (Ferrier),Grell-3D,MM5 Old,Dudhia,MRF
+46,Eta (Ferrier),Grell-Devenyi,MM5 Old,Dudhia,MRF
+47,Eta (Ferrier),Kain-Fritsch,MM5 Old,Dudhia,MRF
+48,Eta (Ferrier),BMJ,MM5 Old,Dudhia,MYNN3
+49,Eta (Ferrier),Grell-Freitas,MM5 Old,Dudhia,MYNN3
+50,Eta (Ferrier),Grell-3D,MM5 Old,Dudhia,MYNN3
+51,Eta (Ferrier),Grell-Devenyi,MM5 Old,Dudhia,MYNN3
+52,Eta (Ferrier),Kain-Fritsch,MM5 Old,Dudhia,MYNN3
+53,WSM6,BMJ,MM5,Noah MP,MYNN3
+54,WSM6,Grell-Freitas,MM5,Noah MP,MYNN3
+55,WSM6,Grell-3D,MM5,Noah MP,MYNN3
+56,WSM6,Grell-Devenyi,MM5,Noah MP,MYNN3
+57,WSM6,Kain-Fritsch,MM5,Noah MP,MYNN3
+58,WSM6,BMJ,MM5,Dudhia,MRF
+59,WSM6,Grell-Freitas,MM5,Dudhia,MRF
+60,WSM6,Grell-3D,MM5,Dudhia,MRF
+61,WSM6,Grell-Devenyi,MM5,Dudhia,MRF
+62,WSM6,Kain-Fritsch,MM5,Dudhia,MRF
+63,WSM6,BMJ,MM5,Dudhia,MYNN3
+64,WSM6,Grell-Freitas,MM5,Dudhia,MYNN3
+65,WSM6,Grell-3D,MM5,Dudhia,MYNN3
+66,WSM6,Grell-Devenyi,MM5,Dudhia,MYNN3
+67,WSM6,Kain-Fritsch,MM5,Dudhia,MYNN3
+68,WSM6,BMJ,MM5 Old,Noah MP,MRF
+69,WSM6,Grell-Freitas,MM5 Old,Noah MP,MRF
+70,WSM6,Grell-3D,MM5 Old,Noah MP,MRF
+71,WSM6,Grell-Devenyi,MM5 Old,Noah MP,MRF
+72,WSM6,Kain-Fritsch,MM5 Old,Noah MP,MRF
+73,WSM6,BMJ,MM5 Old,Noah MP,MYNN3
+74,WSM6,Grell-Freitas,MM5 Old,Noah MP,MYNN3
+75,WSM6,Grell-3D,MM5 Old,Noah MP,MYNN3
+76,WSM6,Grell-Devenyi,MM5 Old,Noah MP,MYNN3
+77,WSM6,Kain-Fritsch,MM5 Old,Noah MP,MYNN3
+78,WSM6,BMJ,MM5 Old,Dudhia,MRF
+79,WSM6,Grell-Freitas,MM5 Old,Dudhia,MRF
+80,WSM6,Grell-3D,MM5 Old,Dudhia,MRF
+81,WSM6,Grell-Devenyi,MM5 Old,Dudhia,MRF
+82,WSM6,Kain-Fritsch,MM5 Old,Dudhia,MRF
+83,WSM6,BMJ,MM5 Old,Dudhia,MYNN3
+84,WSM6,Grell-Freitas,MM5 Old,Dudhia,MYNN3
+85,WSM6,Grell-3D,MM5 Old,Dudhia,MYNN3
+86,WSM6,Grell-Devenyi,MM5 Old,Dudhia,MYNN3
+87,WSM6,Kain-Fritsch,MM5 Old,Dudhia,MYNN3
+88,Kessler,Grell-Freitas,MM5,Noah MP,MRF
+89,Kessler,Grell-3D,MM5,Noah MP,MRF
+90,Kessler,Kain-Fritsch,MM5,Noah MP,MRF
+91,Kessler,BMJ,MM5,Noah MP,MYNN3
+92,Kessler,Grell-Freitas,MM5,Noah MP,MYNN3
+93,Kessler,Grell-3D,MM5,Noah MP,MYNN3
+94,Kessler,Grell-Devenyi,MM5,Noah MP,MYNN3
+95,Kessler,Kain-Fritsch,MM5,Noah MP,MYNN3
+96,Kessler,BMJ,MM5,Dudhia,MRF
+97,Kessler,Grell-Freitas,MM5,Dudhia,MRF
+98,Kessler,Grell-3D,MM5,Dudhia,MRF
+99,Kessler,Grell-Devenyi,MM5,Dudhia,MRF
+100,Kessler,Kain-Fritsch,MM5,Dudhia,MRF
+101,Kessler,BMJ,MM5,Dudhia,MYNN3
+102,Kessler,Grell-Freitas,MM5,Dudhia,MYNN3
+103,Kessler,Grell-3D,MM5,Dudhia,MYNN3
+104,Kessler,Grell-Devenyi,MM5,Dudhia,MYNN3
+105,Kessler,Kain-Fritsch,MM5,Dudhia,MYNN3
+106,Kessler,Grell-Freitas,MM5 Old,Noah MP,MRF
+107,Kessler,Grell-3D,MM5 Old,Noah MP,MRF
+108,Kessler,Grell-Devenyi,MM5 Old,Noah MP,MRF
+109,Kessler,Kain-Fritsch,MM5 Old,Noah MP,MRF
+110,Kessler,BMJ,MM5 Old,Noah MP,MYNN3
+111,Kessler,Grell-Freitas,MM5 Old,Noah MP,MYNN3
+112,Kessler,Grell-3D,MM5 Old,Noah MP,MYNN3
+113,Kessler,Grell-Devenyi,MM5 Old,Noah MP,MYNN3
+114,Kessler,Kain-Fritsch,MM5 Old,Noah MP,MYNN3
+115,Kessler,BMJ,MM5 Old,Dudhia,MRF
+116,Kessler,Grell-Freitas,MM5 Old,Dudhia,MRF
+117,Kessler,Grell-3D,MM5 Old,Dudhia,MRF
+118,Kessler,Grell-Devenyi,MM5 Old,Dudhia,MRF
+119,Kessler,Kain-Fritsch,MM5 Old,Dudhia,MRF
+120,Kessler,BMJ,MM5 Old,Dudhia,MYNN3
+121,Kessler,Grell-Freitas,MM5 Old,Dudhia,MYNN3
+122,Kessler,Grell-3D,MM5 Old,Dudhia,MYNN3
+123,Kessler,Grell-Devenyi,MM5 Old,Dudhia,MYNN3
+124,Kessler,Kain-Fritsch,MM5 Old,Dudhia,MYNN3
+125,Goddard,Grell-Freitas,MM5,Noah MP,MRF
+126,Goddard,Grell-3D,MM5,Noah MP,MRF
+127,Goddard,Kain-Fritsch,MM5,Noah MP,MRF
+128,Goddard,BMJ,MM5,Noah MP,MYNN3
+129,Goddard,Grell-Freitas,MM5,Noah MP,MYNN3
+130,Goddard,Grell-3D,MM5,Noah MP,MYNN3
+131,Goddard,Grell-Devenyi,MM5,Noah MP,MYNN3
+132,Goddard,Kain-Fritsch,MM5,Noah MP,MYNN3
+133,Goddard,BMJ,MM5,Dudhia,MRF
+134,Goddard,Grell-Freitas,MM5,Dudhia,MRF
+135,Goddard,Grell-3D,MM5,Dudhia,MRF
+136,Goddard,Grell-Devenyi,MM5,Dudhia,MRF
+137,Goddard,Kain-Fritsch,MM5,Dudhia,MRF
+138,Goddard,BMJ,MM5,Dudhia,MYNN3
+139,Goddard,Grell-Freitas,MM5,Dudhia,MYNN3
+140,Goddard,Grell-3D,MM5,Dudhia,MYNN3
+141,Goddard,Grell-Devenyi,MM5,Dudhia,MYNN3
+142,Goddard,Kain-Fritsch,MM5,Dudhia,MYNN3
+143,Goddard,BMJ,MM5 Old,Noah MP,MRF
+144,Goddard,Grell-Freitas,MM5 Old,Noah MP,MRF
+145,Goddard,Grell-3D,MM5 Old,Noah MP,MRF
+146,Goddard,Grell-Devenyi,MM5 Old,Noah MP,MRF
+147,Goddard,Kain-Fritsch,MM5 Old,Noah MP,MRF
+148,Goddard,BMJ,MM5 Old,Noah MP,MYNN3
+149,Goddard,Grell-Freitas,MM5 Old,Noah MP,MYNN3
+150,Goddard,Grell-3D,MM5 Old,Noah MP,MYNN3
+151,Goddard,Grell-Devenyi,MM5 Old,Noah MP,MYNN3
+152,Goddard,Kain-Fritsch,MM5 Old,Noah MP,MYNN3
+153,Goddard,BMJ,MM5 Old,Dudhia,MRF
+154,Goddard,Grell-Freitas,MM5 Old,Dudhia,MRF
+155,Goddard,Grell-3D,MM5 Old,Dudhia,MRF
+156,Goddard,Grell-Devenyi,MM5 Old,Dudhia,MRF
+157,Goddard,Kain-Fritsch,MM5 Old,Dudhia,MRF
+158,Goddard,BMJ,MM5 Old,Dudhia,MYNN3
+159,Goddard,Grell-Freitas,MM5 Old,Dudhia,MYNN3
+160,Goddard,Grell-3D,MM5 Old,Dudhia,MYNN3
