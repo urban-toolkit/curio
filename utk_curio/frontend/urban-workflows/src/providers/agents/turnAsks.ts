@@ -129,14 +129,15 @@ export function liveAskOf(attachmentId: string, view: AgentAskView): LiveAsk {
 }
 
 /** One tool_result event as the turn's record keeps it (dev/41): a granted
- * call that did not succeed carries its reason, and an egress refusal says so
- * (#447). */
+ * call that did not succeed carries its reason, a package's tool's its name
+ * for people, and an egress refusal says so (#447). */
 export function toolCallOf(payload: Record<string, unknown>): AgentToolCall {
   return {
     tool: typeof payload.tool === "string" ? payload.tool : "",
     status: typeof payload.status === "string" ? payload.status : "",
     ...(typeof payload.reason === "string" && payload.reason ? { reason: payload.reason } : {}),
     ...(payload.egress === true ? { egress: true } : {}),
+    ...(typeof payload.label === "string" && payload.label ? { label: payload.label } : {}),
   };
 }
 

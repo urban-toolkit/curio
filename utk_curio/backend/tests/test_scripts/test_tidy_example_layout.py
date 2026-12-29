@@ -203,7 +203,7 @@ def test_no_two_scenario_boxes_of_a_numbered_example_overlap():
     around its members (the frame's room on every side and its header above),
     with the tidy script's own node sizes, leaves every other box clear: a
     node that sits in two boxes' frames reads as part of both scenarios.
-    Example 06 is the numbered example with scenario boxes."""
+    Examples 06 and 48 are the numbered examples with scenario boxes."""
     import glob
     from itertools import combinations
 
@@ -237,7 +237,7 @@ def test_no_two_scenario_boxes_of_a_numbered_example_overlap():
                 f"{os.path.basename(path)}: the {a} and {b} boxes overlap by "
                 f"{max(width, 0):.0f} by {max(height, 0):.0f} px"
             )
-    assert with_boxes == ["06-back-bay-road-sunlight.json"], with_boxes
+    assert with_boxes == ["06-back-bay-road-sunlight.json", "48-urban-pulse-city-rhythms.json"], with_boxes
 
 
 # ---------------------------------------------------------------------------

@@ -234,6 +234,9 @@ class TestReachability:
             # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
             # out, and the export's file name and part.
             "42-west-loop-sidewalk-review",
+            # The time, the place asked about in each city, and the settings of
+            # Activity Pulses' nodes and of the chart of beats.
+            "48-urban-pulse-city-rhythms",
             # What the maps and the charts show, the rule that links lots, the
             # filters, what two charts plot, a block's rank and a lot's age.
             "52-downtown-brooklyn-lots",

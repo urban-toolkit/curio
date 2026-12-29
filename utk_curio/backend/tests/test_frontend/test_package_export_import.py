@@ -30,11 +30,13 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support import tools_test_package as line_tools
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, UI_TEST_PACKAGE_NAME
 
 from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     api_json,
+    catalog_test_package,
     open_tools_palette,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -423,4 +425,64 @@ def test_export_from_the_drawer_in_dataflow_tab(
     expect(
         page.get_by_label("Notifications").get_by_text("Couldn't export")
     ).to_have_count(0)
+
+
+def test_a_package_says_what_it_gives_agents_before_it_is_added_and_after(
+    app_frontend: "FrontendPage", current_server: str, page, uninstall_packages,
+):
+    """A package's details and the review before it is added list the tools it
+    defines for Curio's agents and the skills it ships, each with its chip.
+    The details say who holds them, and a skill's name opens the skill's own
+    details over them. The review says where the tools run. Once added, the
+    account's copy lists the same.
+    """
+    with catalog_test_package(current_server, line_tools.LINE_TOOLS):
+        result = _enter_dataflow(page, app_frontend, current_server, username="pkg_for_agents_user")
+        token, project_id = result["token"], result["project"]["id"]
+        drawer = _open_drawer_from_menu(page)
+        card = drawer.locator(f'article[data-pkg-dir="{line_tools.LINE_TOOLS}"]')
+        expect(card).to_be_visible(timeout=30000)
+
+        card.get_by_role("button", name=f"View {line_tools.LINE_TOOLS_NAME} details").click()
+        details = page.get_by_role("dialog", name="Package details")
+        tools = line_tools.manifest()["tools"]
+        expect(details.get_by_role("heading", name=f"For agents ({len(tools) + 1})")).to_be_visible(timeout=15000)
+        section = details.locator('[data-curio-for-agents="true"]')
+        chips = {"read": "Reads", "change": "Changes"}
+        for row, tool in zip(section.get_by_role("listitem").all(), tools):
+            for text in (tool["label"], tool["description"], chips[tool["effect"]]):
+                expect(row.get_by_text(text, exact=True)).to_be_visible()
+        expect(section.get_by_role("listitem")).to_have_count(len(tools) + 1)
+        expect(section).to_contain_text(
+            "Every agent on a dataflow that uses this package has the tools that read, and the skill."
+        )
+        section.get_by_role("button", name=line_tools.SKILL).click()
+        skill = page.get_by_role("dialog", name="Skill details")
+        expect(skill.get_by_role("heading", name=line_tools.SKILL)).to_be_visible(timeout=15000)
+        page.keyboard.press("Escape")
+        expect(skill).to_have_count(0)
+        expect(details).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(details).to_have_count(0)
+
+        card.get_by_role("button", name="Add to project").click()
+        review = page.locator('[data-curio-add-review="true"]').filter(
+            has=page.get_by_role("heading", name=f'Add "{line_tools.LINE_TOOLS_NAME}"')
+        )
+        expect(review).to_be_visible(timeout=20000)
+        rows = review.locator('[data-curio-for-agents="true"]').get_by_role("listitem")
+        expect(rows).to_have_text([
+            *(f"{tool['label']}{chips[tool['effect']]}" for tool in tools), f"{line_tools.SKILL}Skill",
+        ])
+        expect(review).to_contain_text(
+            "The tools run on this Curio's server, as the package's nodes do, and get none of your keys."
+        )
+        uninstall_packages(token, line_tools.LINE_TOOLS, project_id)
+        review.get_by_role("button", name="Add to project").click()
+        expect(card.get_by_role("button", name="Remove from project")).to_be_visible(timeout=120000)
+
+        held = [row for row in api_json(f"{current_server}/api/packages", token)["packages"]
+                if row["dirName"] == line_tools.LINE_TOOLS]
+        assert [tool["id"] for row in held for tool in row["tools"]] == [tool["id"] for tool in tools], held
+        assert [skill["name"] for row in held for skill in row["skills"]] == [line_tools.SKILL], held
 

@@ -8,14 +8,17 @@ and names an element of ``niteroi.osm.pbf`` (read with ``_support/osm_pbf.py``,
 no pyosmium) whose tags are a park's as autk-db's parks layer reads them.
 
 The script is loaded inside each test: it must load without pyosmium, which
-is not one of Curio's dependencies.
+Curio installs only with its OpenStreetMap package, so the load hides it.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from utk_curio.backend.tests._support.osm_pbf import read_pbf
 
@@ -28,10 +31,12 @@ EXTRACT = REPO_ROOT / "docs" / "examples" / "data" / "niteroi.osm.pbf"
 def _script():
     spec = importlib.util.spec_from_file_location("_scripts_build_example_niteroi_parks", SCRIPT)
     module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except SystemExit as exc:
-        raise AssertionError(f"the script must load without pyosmium: {exc}") from None
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, "osmium", None)
+        try:
+            spec.loader.exec_module(module)
+        except (ImportError, SystemExit) as exc:
+            raise AssertionError(f"the script must load without pyosmium: {exc}") from None
     return module
 
 

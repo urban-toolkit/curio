@@ -8,6 +8,7 @@ import { isModelPackage, packagesApi, primaryCategory } from "../../../services/
 import type { OfferedModulePayload, PackagePayload } from "../../../services/packages";
 import { modelInfoRows } from "../../models/catalog/modelFacts";
 import { DocText } from "../../editing/widgets/DocText";
+import { PackageForAgents } from "./PackageForAgents";
 import styles from "../../agents/catalog/AgentDetailModal.module.css";
 import browseStyles from "../../../pages/catalog/CatalogBrowseLayout.module.css";
 import moduleStyles from "./PackageDetailModal.module.css";
@@ -208,9 +209,10 @@ function ModulesSection({ dirName, modules }: { dirName: string; modules: string
  * functions its modules offer, read as it opens. The one
  * thing it adds over the drawer is the COMPLETE node list: the drawer caps it
  * at `TEMPLATE_PREVIEW_LIMIT` and collapses the rest into "…and N more", which
- * is exactly the detail someone opening a details view is looking for. Every
- * package lists the modules it ships, which its nodes import, with the
- * functions each offers (`ModulesSection`).
+ * is exactly the detail someone opening a details view is looking for. A
+ * package that gives Curio's agents a tool or a skill lists them after its
+ * nodes (`PackageForAgents`). Every package lists the modules it ships, which
+ * its nodes import, with the functions each offers (`ModulesSection`).
  */
 export const PackageDetailModal: React.FC<PackageDetailModalProps> = ({
   pkg,
@@ -415,6 +417,8 @@ export const PackageDetailModal: React.FC<PackageDetailModalProps> = ({
             </ul>
           </section>
         ) : null}
+
+        <PackageForAgents pkg={pkg} />
 
         {modules.length > 0 ? <ModulesSection dirName={pkg.dirName} modules={modules} /> : null}
 

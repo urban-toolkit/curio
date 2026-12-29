@@ -110,6 +110,11 @@ export function brushesInFilteredPlots(spec: unknown): Set<string> {
   return new Set(madeInFilteredPlots(spec).filter(({ select }) => (select.type ?? select) === "interval").map(({ name }) => name));
 }
 
+/** Whether a view of a chart shows only selected rows, so that a new selection changes what it draws, and how much room that takes. */
+export function showsSelectedRows(spec: unknown): boolean {
+  return viewPaths(spec).some((path) => filtersBySelection(path.flatMap(({ transform }) => (Array.isArray(transform) ? transform : []))));
+}
+
 /**
  * The selects of a chart, by name, whose selection it leaves to the views
  * linked to it: those made in a plot that shows only selected rows

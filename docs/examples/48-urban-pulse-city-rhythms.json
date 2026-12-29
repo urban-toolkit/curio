@@ -1,0 +1,1196 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York",
+        "San Francisco"
+      ],
+      "topic": [
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "new-york-photos",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 876,
+        "width": 570,
+        "height": 300,
+        "content": "# The photos with their local times, the area they cover, and its known places.\nreturn curio_load_data(\"data.urban-pulse.new-york-photos\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the photos with their local times, and the area they cover.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Photos"
+      },
+      {
+        "id": "new-york-places",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 1256,
+        "width": 570,
+        "height": 330,
+        "content": "places = curio_load_data(\"data.urban-pulse.new-york-photos\", part=\"places.geojson\")\n\n# The place asked about, as a region of 200 m around it. None asks about no place.\nasked = places[places[\"name\"] == [!! asked !!]]\naround = asked.to_crs(places.estimate_utm_crs()).buffer(200).to_crs(4326)\nreturn {\"places\": places, \"regions\": asked.set_geometry(around)}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the places people know, and the one asked about as a region around it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "asked",
+              "type": "choice",
+              "label": "Ask about",
+              "default": "Rockefeller Center",
+              "options": {
+                "choices": [
+                  "None",
+                  "9/11 Memorial",
+                  "Bethesda Fountain",
+                  "Botanical Garden",
+                  "Bryant Park",
+                  "Charging Bull",
+                  "City Hall",
+                  "Dumbo",
+                  "Empire State Building",
+                  "Flatiron Building",
+                  "Governors Island",
+                  "Grand Central Terminal",
+                  "Intrepid Museum",
+                  "Javits Center",
+                  "Madison Square Garden",
+                  "Metropolitan Museum of Art",
+                  "Museum of Modern Art",
+                  "Natural History Museum",
+                  "Rockefeller Center",
+                  "Statue of Liberty",
+                  "The Cloisters",
+                  "Times Square",
+                  "Union Square",
+                  "Washington Square Park",
+                  "Yankee Stadium",
+                  "Zuccotti Park"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Known places",
+        "dashboardX": 0,
+        "dashboardY": 334,
+        "dashboardWidth": 545,
+        "dashboardHeight": 150,
+        "dashboardPinned": true
+      },
+      {
+        "id": "new-york-activity",
+        "type": "curio.activity-pulses/activity-grids",
+        "x": 690,
+        "y": 876,
+        "width": 570,
+        "height": 330,
+        "content": "\"\"\"Activity Grids: how much goes on around each place, at each hour, weekday and month.\n\nInput: what a loading node hands on, {\"events\": points with a column time, on\nthe local clock, \"area\": the shape to cover, with its name and a short name},\nor the points alone.\nOutput: a raster with a band for each time step, such as \"hour 14\", which Find\nPulses reads and an Autark map draws a band of.\nThe Widgets tab sets the size of a cell, how far an event reaches, and which\npart of the week, the year or the day counts.\nThe first step of Urban Pulse (IEEE TVCG, 2017).\n\"\"\"\nfrom activity_pulses.grids import activity_grids\n\nreturn activity_grids(\n    input_0,\n    cell=float([!! cell !!]),\n    reach=float([!! reach !!]),\n    only=[!! only !!],\n    output_file=curio_output_file,\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Spread the photos over a grid, once for each hour, weekday and month.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "cell",
+              "type": "number",
+              "label": "Size of a cell",
+              "default": 50,
+              "options": {
+                "min": 1,
+                "step": 10,
+                "units": "m"
+              }
+            },
+            {
+              "name": "reach",
+              "type": "number",
+              "label": "Reach of an event",
+              "default": 100,
+              "options": {
+                "min": 1,
+                "step": 10,
+                "units": "m"
+              }
+            },
+            {
+              "name": "only",
+              "type": "choice",
+              "label": "Only",
+              "default": "All",
+              "options": {
+                "choices": [
+                  "All",
+                  "Weekdays",
+                  "Weekend",
+                  "Spring",
+                  "Summer",
+                  "Fall",
+                  "Winter",
+                  "Morning",
+                  "Afternoon",
+                  "Evening",
+                  "Night"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Activity"
+      },
+      {
+        "id": "new-york-pulses",
+        "type": "curio.activity-pulses/find-pulses",
+        "x": 1380,
+        "y": 876,
+        "width": 570,
+        "height": 330,
+        "content": "\"\"\"Find Pulses: the places that stand out from what lies around them, and their beats.\n\nInput: a raster with a band for each time step, as Activity Grids gives it.\nOutput: {\"pulses\": a row for each place, with its cells and its ranks,\n\"beats\": a row for each place and time step: whether the place is a\nsignificant maximum then, whether it is a maximum at all, and how much goes on}.\nThe Widgets tab sets how many peaks of a time step count at most, and how far\none has to stand out, as a share of the greatest value.\nThe second step of Urban Pulse (IEEE TVCG, 2017).\n\"\"\"\nfrom activity_pulses.pulses import find_pulses\n\nreturn find_pulses(input_0, most=int([!! most !!]), least=float([!! least !!]))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the places that stand out, and when each does.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "most",
+              "type": "number",
+              "label": "At most",
+              "default": 10,
+              "options": {
+                "min": 0,
+                "step": 1,
+                "units": "peaks each time"
+              }
+            },
+            {
+              "name": "least",
+              "type": "number",
+              "label": "Persistence from",
+              "default": 0.01,
+              "options": {
+                "min": 0,
+                "max": 0.99,
+                "step": 0.01
+              }
+            }
+          ]
+        },
+        "title": "Pulses"
+      },
+      {
+        "id": "new-york-names",
+        "type": "curio.builtin/python-computation",
+        "x": 2070,
+        "y": 876,
+        "width": 570,
+        "height": 330,
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"].dropna(subset=[\"name\"])\nmetres = pulses.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"].convert_dtypes().astype(str)  # a name can be a number\nnames = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Name each pulse after the known place nearest to it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Names"
+      },
+      {
+        "id": "new-york-regions",
+        "type": "curio.builtin/edit-features",
+        "x": 2760,
+        "y": 876,
+        "width": 640,
+        "height": 560,
+        "content": "return curio_edit_features(input_0, [\n], key=\"name\", layer=\"regions\", new_layers=[{\"name\": \"drawn\", \"geometry\": \"Polygon\", \"properties\": []}], crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add a layer for regions people draw on the map, beside the region of the place asked about. The pulses inside them are the references.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Regions"
+      },
+      {
+        "id": "new-york-now",
+        "type": "curio.builtin/python-computation",
+        "x": 1380,
+        "y": 1286,
+        "width": 570,
+        "height": 330,
+        "content": "from pathlib import Path\n\nimport rasterio\n\n# One grid of the activity, for the map: the time chosen, as a share of the\n# greatest value at any time of its kind, hour, weekday or month.\ngrids, time = input_0, input_1\nif time not in grids.descriptions:\n    raise ValueError(f\"The activity has no grid for {time}. Choose another time, or All in Activity Grids.\")\nalike = [band for band, name in enumerate(grids.descriptions, 1) if name.split()[0] == time.split()[0]]\nshare = grids.read(grids.descriptions.index(time) + 1) / max(grids.read(band).max() for band in alike)\nshare[share < 0.01] = 0  # no value, so the streets show there\n\npath = curio_output_file(f\"{Path(grids.name).stem}-{time.replace(' ', '-')}.tif\")\nwith rasterio.open(path, \"w\", **{**grids.profile, \"count\": 1}) as raster:\n    raster.write(share, 1)\n    raster.set_band_description(1, time)\nreturn rasterio.open(path)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the grid of the chosen time for the map.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Activity at this time"
+      },
+      {
+        "id": "new-york-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3520,
+        "y": 876,
+        "width": 900,
+        "height": 750,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#b4008f\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos, share of the greatest: darkest from 0.2 up\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the activity at the chosen time, the pulses and the regions.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Pulse map",
+        "dashboardX": 0,
+        "dashboardY": 494,
+        "dashboardWidth": 545,
+        "dashboardHeight": 480,
+        "dashboardPinned": true
+      },
+      {
+        "id": "san-francisco-photos",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 1770,
+        "width": 570,
+        "height": 300,
+        "content": "# The photos with their local times, the area they cover, and its known places.\nreturn curio_load_data(\"data.urban-pulse.san-francisco-photos\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the photos with their local times, and the area they cover.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Photos"
+      },
+      {
+        "id": "san-francisco-places",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 2150,
+        "width": 570,
+        "height": 330,
+        "content": "places = curio_load_data(\"data.urban-pulse.san-francisco-photos\", part=\"places.geojson\")\n\n# The place asked about, as a region of 200 m around it. None asks about no place.\nasked = places[places[\"name\"] == [!! asked !!]]\naround = asked.to_crs(places.estimate_utm_crs()).buffer(200).to_crs(4326)\nreturn {\"places\": places, \"regions\": asked.set_geometry(around)}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the places people know, and the one asked about as a region around it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "asked",
+              "type": "choice",
+              "label": "Ask about",
+              "default": "None",
+              "options": {
+                "choices": [
+                  "None",
+                  "Academy of Sciences",
+                  "Alcatraz",
+                  "Castro Theatre",
+                  "City Hall",
+                  "City Lights Bookstore",
+                  "Clarion Alley",
+                  "Cliff House",
+                  "Coit Tower",
+                  "Conservatory of Flowers",
+                  "DNA Lounge",
+                  "Dolores Park",
+                  "Ferry Building",
+                  "Golden Gate Bridge",
+                  "Great American Music Hall",
+                  "Japan Center",
+                  "Moscone Center",
+                  "Oracle Park",
+                  "Palace of Fine Arts",
+                  "Pier 39",
+                  "San Francisco Zoo",
+                  "Treasure Island",
+                  "Twin Peaks",
+                  "Union Square",
+                  "de Young Museum"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Known places",
+        "dashboardX": 595,
+        "dashboardY": 334,
+        "dashboardWidth": 545,
+        "dashboardHeight": 150,
+        "dashboardPinned": true
+      },
+      {
+        "id": "san-francisco-activity",
+        "type": "curio.activity-pulses/activity-grids",
+        "x": 690,
+        "y": 1770,
+        "width": 570,
+        "height": 330,
+        "content": "\"\"\"Activity Grids: how much goes on around each place, at each hour, weekday and month.\n\nInput: what a loading node hands on, {\"events\": points with a column time, on\nthe local clock, \"area\": the shape to cover, with its name and a short name},\nor the points alone.\nOutput: a raster with a band for each time step, such as \"hour 14\", which Find\nPulses reads and an Autark map draws a band of.\nThe Widgets tab sets the size of a cell, how far an event reaches, and which\npart of the week, the year or the day counts.\nThe first step of Urban Pulse (IEEE TVCG, 2017).\n\"\"\"\nfrom activity_pulses.grids import activity_grids\n\nreturn activity_grids(\n    input_0,\n    cell=float([!! cell !!]),\n    reach=float([!! reach !!]),\n    only=[!! only !!],\n    output_file=curio_output_file,\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Spread the photos over a grid, once for each hour, weekday and month.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "cell",
+              "type": "number",
+              "label": "Size of a cell",
+              "default": 50,
+              "options": {
+                "min": 1,
+                "step": 10,
+                "units": "m"
+              }
+            },
+            {
+              "name": "reach",
+              "type": "number",
+              "label": "Reach of an event",
+              "default": 100,
+              "options": {
+                "min": 1,
+                "step": 10,
+                "units": "m"
+              }
+            },
+            {
+              "name": "only",
+              "type": "choice",
+              "label": "Only",
+              "default": "All",
+              "options": {
+                "choices": [
+                  "All",
+                  "Weekdays",
+                  "Weekend",
+                  "Spring",
+                  "Summer",
+                  "Fall",
+                  "Winter",
+                  "Morning",
+                  "Afternoon",
+                  "Evening",
+                  "Night"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Activity"
+      },
+      {
+        "id": "san-francisco-pulses",
+        "type": "curio.activity-pulses/find-pulses",
+        "x": 1380,
+        "y": 1770,
+        "width": 570,
+        "height": 330,
+        "content": "\"\"\"Find Pulses: the places that stand out from what lies around them, and their beats.\n\nInput: a raster with a band for each time step, as Activity Grids gives it.\nOutput: {\"pulses\": a row for each place, with its cells and its ranks,\n\"beats\": a row for each place and time step: whether the place is a\nsignificant maximum then, whether it is a maximum at all, and how much goes on}.\nThe Widgets tab sets how many peaks of a time step count at most, and how far\none has to stand out, as a share of the greatest value.\nThe second step of Urban Pulse (IEEE TVCG, 2017).\n\"\"\"\nfrom activity_pulses.pulses import find_pulses\n\nreturn find_pulses(input_0, most=int([!! most !!]), least=float([!! least !!]))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the places that stand out, and when each does.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "most",
+              "type": "number",
+              "label": "At most",
+              "default": 10,
+              "options": {
+                "min": 0,
+                "step": 1,
+                "units": "peaks each time"
+              }
+            },
+            {
+              "name": "least",
+              "type": "number",
+              "label": "Persistence from",
+              "default": 0.01,
+              "options": {
+                "min": 0,
+                "max": 0.99,
+                "step": 0.01
+              }
+            }
+          ]
+        },
+        "title": "Pulses"
+      },
+      {
+        "id": "san-francisco-names",
+        "type": "curio.builtin/python-computation",
+        "x": 2070,
+        "y": 1770,
+        "width": 570,
+        "height": 330,
+        "content": "import geopandas as gpd\n\n# Each pulse takes the name of the known place nearest to it, within 250 m, and\n# a place names one pulse, the nearest. The others keep their number.\npulses, places = input_0[\"pulses\"], input_1[\"places\"].dropna(subset=[\"name\"])\nmetres = pulses.estimate_utm_crs()\nnear = gpd.sjoin_nearest(pulses.to_crs(metres), places.to_crs(metres), max_distance=250, distance_col=\"away\")\nnear = near.sort_values(\"away\").drop_duplicates(\"pulse_id\").drop_duplicates(\"name\")\nnames = near.set_index(\"pulse_id\")[\"name\"].convert_dtypes().astype(str)  # a name can be a number\nnames = pulses[\"pulse_id\"].map(names).fillna(pulses[\"pulse\"])\n\nreturn {\"pulses\": pulses.assign(name=names), \"beats\": input_0[\"beats\"], \"regions\": input_1[\"regions\"]}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Name each pulse after the known place nearest to it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Names"
+      },
+      {
+        "id": "san-francisco-regions",
+        "type": "curio.builtin/edit-features",
+        "x": 2760,
+        "y": 1770,
+        "width": 640,
+        "height": 560,
+        "content": "return curio_edit_features(input_0, [\n], key=\"name\", layer=\"regions\", new_layers=[{\"name\": \"drawn\", \"geometry\": \"Polygon\", \"properties\": []}], crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add a layer for regions people draw on the map, beside the region of the place asked about. The pulses inside them are the references.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Regions"
+      },
+      {
+        "id": "san-francisco-now",
+        "type": "curio.builtin/python-computation",
+        "x": 1380,
+        "y": 2180,
+        "width": 570,
+        "height": 330,
+        "content": "from pathlib import Path\n\nimport rasterio\n\n# One grid of the activity, for the map: the time chosen, as a share of the\n# greatest value at any time of its kind, hour, weekday or month.\ngrids, time = input_0, input_1\nif time not in grids.descriptions:\n    raise ValueError(f\"The activity has no grid for {time}. Choose another time, or All in Activity Grids.\")\nalike = [band for band, name in enumerate(grids.descriptions, 1) if name.split()[0] == time.split()[0]]\nshare = grids.read(grids.descriptions.index(time) + 1) / max(grids.read(band).max() for band in alike)\nshare[share < 0.01] = 0  # no value, so the streets show there\n\npath = curio_output_file(f\"{Path(grids.name).stem}-{time.replace(' ', '-')}.tif\")\nwith rasterio.open(path, \"w\", **{**grids.profile, \"count\": 1}) as raster:\n    raster.write(share, 1)\n    raster.set_band_description(1, time)\nreturn rasterio.open(path)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the grid of the chosen time for the map.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Activity at this time"
+      },
+      {
+        "id": "san-francisco-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3520,
+        "y": 1770,
+        "width": 900,
+        "height": 750,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#b4008f\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Photos, share of the greatest: darkest from 0.2 up\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateGreens\",\n        \"colorMapRange\": [\n          0,\n          0.2\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0.5,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.5\n        },\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Place asked about\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"drawn\",\n        \"title\": \"Regions drawn\",\n        \"color\": \"#333333\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111111\"\n      },\n      {\n        \"dataRef\": \"pulses\",\n        \"title\": \"Pulses, the 100 m around their cells\",\n        \"color\": \"[!! scenario input_0 !!]\",\n        \"opacity\": 0.9,\n        \"pointSize\": 100,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"pulse_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the activity at the chosen time, the pulses and the regions.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Pulse map",
+        "dashboardX": 595,
+        "dashboardY": 494,
+        "dashboardWidth": 545,
+        "dashboardHeight": 480,
+        "dashboardPinned": true
+      },
+      {
+        "id": "pulse-guide",
+        "type": "curio.builtin/note",
+        "x": 0,
+        "y": 270,
+        "width": 570,
+        "height": 480,
+        "content": "**Which place in San Francisco keeps the rhythm of Rockefeller Center?**\n\n- **Time** sets the hour, weekday or month that the maps and the beats show.\n- **Known places** asks about a place. On the canvas, a region drawn in **Regions** asks about any other.\n- **Similarity** has the pulses of the other city by how far their rhythm is from the reference's.\n- Brush in **Ranks**, or click in **Similarity**, to read the beats of those pulses and find them on the maps.\n\nA pulse is a place that stands out from what lies around it. Its beats say when.\n",
+        "goal": "Say what the dataflow shows and how to use it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Places with the same rhythm",
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 670,
+        "dashboardHeight": 270,
+        "dashboardPinned": true
+      },
+      {
+        "id": "chosen-time",
+        "type": "curio.builtin/python-computation",
+        "x": 0,
+        "y": 2618,
+        "width": 570,
+        "height": 260,
+        "content": "return [!! time !!]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the hour, the weekday or the month that the maps and the beats show.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "time",
+              "type": "choice",
+              "label": "Time",
+              "default": "hour 14",
+              "options": {
+                "choices": [
+                  "hour 00",
+                  "hour 01",
+                  "hour 02",
+                  "hour 03",
+                  "hour 04",
+                  "hour 05",
+                  "hour 06",
+                  "hour 07",
+                  "hour 08",
+                  "hour 09",
+                  "hour 10",
+                  "hour 11",
+                  "hour 12",
+                  "hour 13",
+                  "hour 14",
+                  "hour 15",
+                  "hour 16",
+                  "hour 17",
+                  "hour 18",
+                  "hour 19",
+                  "hour 20",
+                  "hour 21",
+                  "hour 22",
+                  "hour 23",
+                  "weekday Mon",
+                  "weekday Tue",
+                  "weekday Wed",
+                  "weekday Thu",
+                  "weekday Fri",
+                  "weekday Sat",
+                  "weekday Sun",
+                  "month Jan",
+                  "month Feb",
+                  "month Mar",
+                  "month Apr",
+                  "month May",
+                  "month Jun",
+                  "month Jul",
+                  "month Aug",
+                  "month Sep",
+                  "month Oct",
+                  "month Nov",
+                  "month Dec"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Time",
+        "dashboardX": 680,
+        "dashboardY": 0,
+        "dashboardWidth": 210,
+        "dashboardHeight": 270,
+        "dashboardPinned": true
+      },
+      {
+        "id": "similar-rhythms",
+        "type": "curio.activity-pulses/similar-pulses",
+        "x": 3685,
+        "y": 420,
+        "width": 570,
+        "height": 330,
+        "content": "\"\"\"Similar Pulses: which places keep the same rhythm as those in a drawn region.\n\nInput: for each area, or each condition of one, what Find Pulses gives, with\nany layers of areas beside it, such as the regions drawn in a Map Editor. For\na third one, add input_2 to the list.\nOutput: two tables, (pulses, beats): the pulses of every area, each with the\nreference nearest to it and how far apart their beats are, which a chart\nreads, and the beats of them all. The pulses in a region are the references.\nThe Widgets tab sets where to look for matches and which beats to compare.\nThe search of Urban Pulse (IEEE TVCG, 2017).\n\"\"\"\nfrom activity_pulses.similar import similar_pulses\n\nreturn similar_pulses([input_0, input_1], look_in=[!! look_in !!], compare_by=[!! compare_by !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the pulses whose beats are nearest to those of the references.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "look_in",
+              "type": "choice",
+              "label": "Look in",
+              "default": "Other areas",
+              "options": {
+                "choices": [
+                  "Other areas",
+                  "The same area",
+                  "All areas"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "compare_by",
+              "type": "checkbox-group",
+              "label": "Compare by",
+              "default": [
+                "all",
+                "hour",
+                "weekday",
+                "month"
+              ],
+              "options": {
+                "choices": [
+                  "all",
+                  "hour",
+                  "weekday",
+                  "month"
+                ]
+              }
+            }
+          ]
+        },
+        "title": "Similar",
+        "dashboardX": 900,
+        "dashboardY": 0,
+        "dashboardWidth": 240,
+        "dashboardHeight": 270,
+        "dashboardPinned": true
+      },
+      {
+        "id": "beat-rows",
+        "type": "curio.builtin/python-computation",
+        "x": 4655,
+        "y": 1502,
+        "width": 570,
+        "height": 330,
+        "content": "# A row for each pulse and time step, with what the chart says of the pulse, and\n# its ranks, by which a brush in Ranks finds it. The chart draws the kind of time\n# chosen, hour, weekday or month, and its filter can ask about any of them.\n(pulses, beats), time = input_0, input_1\nranks = [column for column in (\"rank\", \"rank_hour\", \"rank_weekday\", \"rank_month\") if column in pulses]\nabout = pulses[[\"pulse_id\", \"name\", \"area\", \"area_number\", \"number\", *ranks, \"is_reference\", \"reference_id\", \"reference\", \"distance\", \"nearness\"]]\nrows = beats[beats[\"resolution\"] != \"all\"].drop(columns=\"pulse\").merge(about, on=\"pulse_id\")\nrows[\"time\"] = rows[\"resolution\"] + \" \" + rows[\"label\"]\nrows[\"of_kind\"] = rows[\"resolution\"] == time.split()[0]\nrows[\"chosen\"] = rows[\"time\"] == time\nreturn rows\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the beats of every pulse, and mark the kind of time chosen.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Beat rows"
+      },
+      {
+        "id": "rank-panes",
+        "type": "curio.builtin/vis-vega",
+        "x": 4540,
+        "y": 0,
+        "width": 800,
+        "height": 340,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"Each pulse by its rank over the hours, the weekdays and the months, beside its rank over all. A brush in one pane lights the same pulses in the others.\",\n  \"params\": [\n    {\n      \"name\": \"brush\",\n      \"select\": {\n        \"type\": \"interval\"\n      },\n      \"views\": [\n        \"by_hour\",\n        \"by_weekday\",\n        \"by_month\"\n      ]\n    },\n    {\n      \"name\": \"pick\",\n      \"select\": {\n        \"type\": \"point\",\n        \"fields\": [\n          \"pulse_id\"\n        ]\n      },\n      \"views\": [\n        \"by_hour\",\n        \"by_weekday\",\n        \"by_month\"\n      ]\n    }\n  ],\n  \"hconcat\": [\n    {\n      \"name\": \"by_hour\",\n      \"width\": 190,\n      \"height\": 190,\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"rank_hour\",\n          \"type\": \"quantitative\",\n          \"title\": \"Rank by hour\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              1.85\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4\n          }\n        },\n        \"y\": {\n          \"field\": \"rank\",\n          \"type\": \"quantitative\",\n          \"title\": \"Rank over all\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              3.7\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4,\n            \"labels\": true\n          }\n        },\n        \"color\": {\n          \"field\": \"area\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"legend\": {\n            \"orient\": \"top\",\n            \"labelLimit\": 240\n          },\n          \"sort\": {\n            \"field\": \"area_number\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#3567c7\",\n              \"#e86a3c\",\n              \"#2f8f4a\",\n              \"#7a4bd1\",\n              \"#c0392b\",\n              \"#2e6874\",\n              \"#996300\",\n              \"#a3417a\"\n            ]\n          }\n        },\n        \"opacity\": {\n          \"condition\": [\n            {\n              \"param\": \"brush\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 1\n            }\n          ],\n          \"value\": 0.45\n        },\n        \"size\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 140\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 140\n            }\n          ],\n          \"value\": 45\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#b4008f\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#b4008f\"\n            }\n          ],\n          \"value\": null\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"name\",\n            \"title\": \"Pulse\"\n          },\n          {\n            \"field\": \"area\",\n            \"title\": \"Area\"\n          },\n          {\n            \"field\": \"rank\",\n            \"title\": \"Rank over all\",\n            \"format\": \".2f\"\n          },\n          {\n            \"field\": \"rank_hour\",\n            \"title\": \"Rank by hour\",\n            \"format\": \".2f\"\n          }\n        ]\n      }\n    },\n    {\n      \"name\": \"by_weekday\",\n      \"width\": 190,\n      \"height\": 190,\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"rank_weekday\",\n          \"type\": \"quantitative\",\n          \"title\": \"Rank by weekday\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              1.85\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4\n          }\n        },\n        \"y\": {\n          \"field\": \"rank\",\n          \"type\": \"quantitative\",\n          \"title\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              3.7\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4,\n            \"labels\": false\n          }\n        },\n        \"color\": {\n          \"field\": \"area\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"legend\": {\n            \"orient\": \"top\",\n            \"labelLimit\": 240\n          },\n          \"sort\": {\n            \"field\": \"area_number\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#3567c7\",\n              \"#e86a3c\",\n              \"#2f8f4a\",\n              \"#7a4bd1\",\n              \"#c0392b\",\n              \"#2e6874\",\n              \"#996300\",\n              \"#a3417a\"\n            ]\n          }\n        },\n        \"opacity\": {\n          \"condition\": [\n            {\n              \"param\": \"brush\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 1\n            }\n          ],\n          \"value\": 0.45\n        },\n        \"size\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 140\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 140\n            }\n          ],\n          \"value\": 45\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#b4008f\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#b4008f\"\n            }\n          ],\n          \"value\": null\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"name\",\n            \"title\": \"Pulse\"\n          },\n          {\n            \"field\": \"area\",\n            \"title\": \"Area\"\n          },\n          {\n            \"field\": \"rank\",\n            \"title\": \"Rank over all\",\n            \"format\": \".2f\"\n          },\n          {\n            \"field\": \"rank_weekday\",\n            \"title\": \"Rank by weekday\",\n            \"format\": \".2f\"\n          }\n        ]\n      }\n    },\n    {\n      \"name\": \"by_month\",\n      \"width\": 190,\n      \"height\": 190,\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"rank_month\",\n          \"type\": \"quantitative\",\n          \"title\": \"Rank by month\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              1.85\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4\n          }\n        },\n        \"y\": {\n          \"field\": \"rank\",\n          \"type\": \"quantitative\",\n          \"title\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              3.7\n            ]\n          },\n          \"axis\": {\n            \"grid\": false,\n            \"tickCount\": 4,\n            \"labels\": false\n          }\n        },\n        \"color\": {\n          \"field\": \"area\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"legend\": {\n            \"orient\": \"top\",\n            \"labelLimit\": 240\n          },\n          \"sort\": {\n            \"field\": \"area_number\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#3567c7\",\n              \"#e86a3c\",\n              \"#2f8f4a\",\n              \"#7a4bd1\",\n              \"#c0392b\",\n              \"#2e6874\",\n              \"#996300\",\n              \"#a3417a\"\n            ]\n          }\n        },\n        \"opacity\": {\n          \"condition\": [\n            {\n              \"param\": \"brush\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 1\n            }\n          ],\n          \"value\": 0.45\n        },\n        \"size\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 140\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 140\n            }\n          ],\n          \"value\": 45\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#b4008f\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#b4008f\"\n            }\n          ],\n          \"value\": null\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"name\",\n            \"title\": \"Pulse\"\n          },\n          {\n            \"field\": \"area\",\n            \"title\": \"Area\"\n          },\n          {\n            \"field\": \"rank\",\n            \"title\": \"Rank over all\",\n            \"format\": \".2f\"\n          },\n          {\n            \"field\": \"rank_month\",\n            \"title\": \"Rank by month\",\n            \"format\": \".2f\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Set each pulse's rank by hour, by weekday and by month beside its rank over all.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Ranks",
+        "dashboardX": 1180,
+        "dashboardY": 0,
+        "dashboardWidth": 740,
+        "dashboardHeight": 330,
+        "dashboardPinned": true
+      },
+      {
+        "id": "distance-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 4540,
+        "y": 420,
+        "width": 800,
+        "height": 330,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"A row for each reference, with every pulse it is the nearest reference of at the distance between their beats. More than four references share one row.\",\n  \"view\": {\n    \"stroke\": null\n  },\n  \"transform\": [\n    {\n      \"calculate\": \"datum.is_reference ? 1 : 0\",\n      \"as\": \"asked\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"sum\",\n          \"field\": \"asked\",\n          \"as\": \"references\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"datum.references > 4 ? 'every reference' : datum.reference_id\",\n      \"as\": \"row\"\n    },\n    {\n      \"calculate\": \"datum.references === 2 ? 3 : datum.references === 3 || datum.references === 4 ? 1 : 5\",\n      \"as\": \"named\"\n    }\n  ],\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"distance\",\n      \"type\": \"quantitative\",\n      \"title\": \"Distance between the beats (0: the same rhythm)\",\n      \"scale\": {\n        \"domainMin\": 0\n      },\n      \"axis\": {\n        \"grid\": false,\n        \"tickMinStep\": 1,\n        \"format\": \"d\"\n      }\n    },\n    \"y\": {\n      \"field\": \"row\",\n      \"type\": \"nominal\",\n      \"axis\": null,\n      \"scale\": {\n        \"type\": \"band\"\n      },\n      \"bandPosition\": 0.85\n    }\n  },\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"pulse_id\"\n            ]\n          }\n        }\n      ],\n      \"mark\": {\n        \"type\": \"point\",\n        \"filled\": true,\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"color\": {\n          \"field\": \"area_number\",\n          \"type\": \"nominal\",\n          \"legend\": null,\n          \"scale\": {\n            \"domain\": [\n              1,\n              2,\n              3,\n              4,\n              5,\n              6,\n              7,\n              8\n            ],\n            \"range\": [\n              \"#3567c7\",\n              \"#e86a3c\",\n              \"#2f8f4a\",\n              \"#7a4bd1\",\n              \"#c0392b\",\n              \"#2e6874\",\n              \"#996300\",\n              \"#a3417a\"\n            ]\n          }\n        },\n        \"opacity\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 1\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 1\n            }\n          ],\n          \"value\": 0.6\n        },\n        \"size\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 160\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 160\n            }\n          ],\n          \"value\": 70\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#b4008f\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#b4008f\"\n            }\n          ],\n          \"value\": null\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"name\",\n            \"title\": \"Pulse\"\n          },\n          {\n            \"field\": \"area\",\n            \"title\": \"Area\"\n          },\n          {\n            \"field\": \"distance\",\n            \"title\": \"Distance\",\n            \"format\": \".2f\"\n          },\n          {\n            \"field\": \"reference\",\n            \"title\": \"From\"\n          },\n          {\n            \"field\": \"nearness\",\n            \"title\": \"Its place in the order\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"filter\": \"datum.is_reference\"\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"place\"\n            }\n          ],\n          \"groupby\": [\n            \"row\"\n          ]\n        },\n        {\n          \"filter\": \"datum.place === 1\"\n        },\n        {\n          \"calculate\": \"datum.references > 4 ? datum.references + ' references' : datum.name\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": -5,\n        \"dy\": -16,\n        \"fontSize\": 12,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"says\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"filter\": \"datum.nearness\"\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"place\"\n            }\n          ],\n          \"sort\": [\n            {\n              \"field\": \"distance\"\n            }\n          ],\n          \"groupby\": [\n            \"row\"\n          ]\n        },\n        {\n          \"filter\": \"datum.place <= datum.named\"\n        },\n        {\n          \"calculate\": \"datum.name + ', ' + format(datum.distance, '.2f') + (datum.references > 4 ? ' from ' + datum.reference : '')\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": -5,\n        \"dy\": {\n          \"expr\": \"-15 * (datum.named - datum.place) - 16\"\n        },\n        \"fontSize\": 12\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"says\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.nearness ? 1 : 0\",\n          \"as\": \"matched\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"sum\",\n              \"field\": \"asked\",\n              \"as\": \"asked\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"matched\",\n              \"as\": \"matched\"\n            }\n          ],\n          \"groupby\": [\n            \"area\",\n            \"area_number\"\n          ]\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ],\n          \"sort\": [\n            {\n              \"field\": \"area_number\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.area + ': ' + (datum.asked ? datum.asked + (datum.asked > 1 ? ' references' : ' reference') : datum.matched ? '' : 'no reference') + (datum.asked && datum.matched ? ', ' : '') + (datum.matched ? datum.matched + ' pulses compared' : '')\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"top\",\n        \"dy\": {\n          \"expr\": \"16 * (datum.line - 1)\"\n        },\n        \"fontSize\": 12,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": \"width\"\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"text\": {\n          \"field\": \"says\"\n        },\n        \"color\": {\n          \"field\": \"area_number\",\n          \"type\": \"nominal\",\n          \"legend\": null,\n          \"scale\": {\n            \"domain\": [\n              1,\n              2,\n              3,\n              4,\n              5,\n              6,\n              7,\n              8\n            ],\n            \"range\": [\n              \"#3567c7\",\n              \"#e86a3c\",\n              \"#2f8f4a\",\n              \"#7a4bd1\",\n              \"#c0392b\",\n              \"#2e6874\",\n              \"#996300\",\n              \"#a3417a\"\n            ]\n          }\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"max\",\n              \"field\": \"references\",\n              \"as\": \"references\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"!datum.references\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"color\": \"#666666\",\n        \"fontSize\": 12,\n        \"text\": \"Ask about a known place, or draw a region around a pulse.\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": 0\n        }\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Set the pulses by how far their beats are from the reference's.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Similarity",
+        "dashboardX": 0,
+        "dashboardY": 1010,
+        "dashboardWidth": 1140,
+        "dashboardHeight": 260,
+        "dashboardPinned": true
+      },
+      {
+        "id": "beat-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 5460,
+        "y": 1252,
+        "width": 800,
+        "height": 830,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The beats of some pulses: how much goes on around each at each hour, weekday or month, over a circle that says whether the pulse is a maximum then.\",\n  \"params\": [\n    {\n      \"name\": \"show\",\n      \"value\": [!! show !!]\n    },\n    {\n      \"name\": \"order\",\n      \"value\": [!! order !!]\n    },\n    {\n      \"name\": \"values\",\n      \"value\": [!! values !!]\n    },\n    {\n      \"name\": \"times\",\n      \"value\": [!! times !!]\n    },\n    {\n      \"name\": \"there\",\n      \"value\": [!! there !!]\n    }\n  ],\n  \"transform\": [\n    {\n      \"calculate\": \"datum.interacted === '1' ? 1 : 0\",\n      \"as\": \"picked\"\n    },\n    {\n      \"calculate\": \"datum.is_reference ? 0 : datum.nearness || 1e6\",\n      \"as\": \"near\"\n    },\n    {\n      \"calculate\": \"indexof(times, datum.time) >= 0 ? 1 : 0\",\n      \"as\": \"filtered\"\n    },\n    {\n      \"calculate\": \"datum.filtered && (there === 'Significant there' ? datum.significant : there === 'A maximum there' ? datum.maximum : !datum.maximum) ? 1 : 0\",\n      \"as\": \"meets\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"picked\",\n          \"as\": \"any_picked\"\n        },\n        {\n          \"op\": \"min\",\n          \"field\": \"near\",\n          \"as\": \"nearest\"\n        },\n        {\n          \"op\": \"distinct\",\n          \"field\": \"pulse_id\",\n          \"as\": \"pulses\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"datum.nearest === 0\",\n      \"as\": \"any_asked\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"sum\",\n          \"field\": \"filtered\",\n          \"as\": \"of\"\n        },\n        {\n          \"op\": \"sum\",\n          \"field\": \"meets\",\n          \"as\": \"met\"\n        }\n      ],\n      \"groupby\": [\n        \"pulse_id\"\n      ]\n    },\n    {\n      \"calculate\": \"datum.is_reference ? datum.rank : 0\",\n      \"as\": \"own_rank\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"own_rank\",\n          \"as\": \"asker_rank\"\n        }\n      ],\n      \"groupby\": [\n        \"reference_id\"\n      ]\n    },\n    {\n      \"calculate\": \"datum.of_kind && (datum.any_picked ? datum.picked : !datum.any_asked || show === 'The strongest' ? datum.number < 5 : show === 'The references' ? datum.is_reference : datum.near <= 5) && datum.met === datum.of ? 1 : 0\",\n      \"as\": \"shown\"\n    }\n  ],\n  \"vconcat\": [\n    {\n      \"width\": 640,\n      \"height\": 34,\n      \"view\": {\n        \"stroke\": null\n      },\n      \"layer\": [\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"datum.shown && datum.step === 0 ? 1 : 0\",\n              \"as\": \"one\"\n            },\n            {\n              \"aggregate\": [\n                {\n                  \"op\": \"sum\",\n                  \"field\": \"one\",\n                  \"as\": \"shown\"\n                },\n                {\n                  \"op\": \"max\",\n                  \"field\": \"pulses\",\n                  \"as\": \"pulses\"\n                },\n                {\n                  \"op\": \"max\",\n                  \"field\": \"any_picked\",\n                  \"as\": \"any_picked\"\n                },\n                {\n                  \"op\": \"max\",\n                  \"field\": \"of_kind\",\n                  \"as\": \"any_of_kind\"\n                }\n              ]\n            },\n            {\n              \"calculate\": \"(datum.any_picked ? 'Picked: ' : 'Shown: ') + datum.shown + ' of ' + datum.pulses + ' pulses' + (datum.shown ? '' : datum.any_of_kind ? '. None is as the menus ask.' : '. None has beats of this kind of time.')\",\n              \"as\": \"says\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"baseline\": \"top\",\n            \"color\": \"#666666\",\n            \"fontSize\": 12\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 0\n            },\n            \"y\": {\n              \"value\": 0\n            },\n            \"text\": {\n              \"field\": \"says\"\n            }\n          }\n        },\n        {\n          \"transform\": [\n            {\n              \"filter\": \"datum.chosen\"\n            },\n            {\n              \"aggregate\": [\n                {\n                  \"op\": \"max\",\n                  \"field\": \"events\",\n                  \"as\": \"events\"\n                }\n              ],\n              \"groupby\": [\n                \"area\",\n                \"area_number\",\n                \"time\"\n              ]\n            },\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"line\"\n                }\n              ],\n              \"sort\": [\n                {\n                  \"field\": \"area_number\"\n                }\n              ]\n            },\n            {\n              \"calculate\": \"datum.area + ', ' + datum.time + ': ' + format(datum.events, ',') + ' photos'\",\n              \"as\": \"says\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"right\",\n            \"baseline\": \"top\",\n            \"fontSize\": 12,\n            \"fontWeight\": 600\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 640\n            },\n            \"y\": {\n              \"field\": \"line\",\n              \"type\": \"quantitative\",\n              \"axis\": null,\n              \"scale\": {\n                \"domain\": [\n                  1,\n                  2\n                ],\n                \"range\": [\n                  0,\n                  16\n                ]\n              }\n            },\n            \"text\": {\n              \"field\": \"says\"\n            },\n            \"color\": {\n              \"field\": \"area_number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#3567c7\",\n                  \"#e86a3c\",\n                  \"#2f8f4a\",\n                  \"#7a4bd1\",\n                  \"#c0392b\",\n                  \"#2e6874\",\n                  \"#996300\",\n                  \"#a3417a\"\n                ]\n              }\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"transform\": [\n        {\n          \"filter\": \"datum.shown\"\n        },\n        {\n          \"calculate\": \"order === 'By similarity' && datum.any_asked\",\n          \"as\": \"by_reference\"\n        },\n        {\n          \"calculate\": \"datum.by_reference ? -datum.asker_rank : 0\",\n          \"as\": \"group\"\n        },\n        {\n          \"calculate\": \"datum.by_reference && datum.reference_id || ''\",\n          \"as\": \"asker\"\n        },\n        {\n          \"calculate\": \"datum.by_reference ? datum.near : datum.number\",\n          \"as\": \"first\"\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"dense_rank\",\n              \"as\": \"place\"\n            }\n          ],\n          \"sort\": [\n            {\n              \"field\": \"group\"\n            },\n            {\n              \"field\": \"asker\"\n            },\n            {\n              \"field\": \"first\"\n            },\n            {\n              \"field\": \"area_number\"\n            },\n            {\n              \"field\": \"pulse_id\"\n            }\n          ]\n        },\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"max\",\n              \"field\": \"activity\",\n              \"as\": \"greatest\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"values === 'Photos' ? datum.activity / datum.greatest : datum.share\",\n          \"as\": \"high\"\n        },\n        {\n          \"calculate\": \"datum.significant ? 'Significant maximum' : datum.maximum ? 'Maximum' : 'No maximum'\",\n          \"as\": \"beat\"\n        }\n      ],\n      \"facet\": {\n        \"row\": {\n          \"field\": \"pulse_id\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"place\",\n            \"op\": \"min\"\n          },\n          \"header\": null\n        }\n      },\n      \"spacing\": 26,\n      \"spec\": {\n        \"width\": 640,\n        \"height\": 62,\n        \"view\": {\n          \"stroke\": null\n        },\n        \"encoding\": {\n          \"x\": {\n            \"field\": \"label\",\n            \"type\": \"ordinal\",\n            \"sort\": {\n              \"field\": \"step\",\n              \"op\": \"min\"\n            },\n            \"scale\": {\n              \"type\": \"band\"\n            },\n            \"title\": \"Local time\",\n            \"axis\": {\n              \"orient\": \"top\",\n              \"offset\": 16,\n              \"labelAngle\": 0,\n              \"ticks\": false,\n              \"domain\": false\n            }\n          }\n        },\n        \"layer\": [\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.chosen\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"rect\",\n              \"color\": \"#000000\",\n              \"opacity\": 0.07\n            },\n            \"encoding\": {\n              \"y\": {\n                \"value\": 0\n              },\n              \"y2\": {\n                \"value\": 62\n              }\n            }\n          },\n          {\n            \"mark\": {\n              \"type\": \"area\",\n              \"opacity\": 0.18\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"high\",\n                \"type\": \"quantitative\",\n                \"axis\": null,\n                \"scale\": {\n                  \"domain\": [\n                    0,\n                    1\n                  ],\n                  \"range\": [\n                    40,\n                    2\n                  ]\n                }\n              },\n              \"color\": {\n                \"field\": \"area_number\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    1,\n                    2,\n                    3,\n                    4,\n                    5,\n                    6,\n                    7,\n                    8\n                  ],\n                  \"range\": [\n                    \"#3567c7\",\n                    \"#e86a3c\",\n                    \"#2f8f4a\",\n                    \"#7a4bd1\",\n                    \"#c0392b\",\n                    \"#2e6874\",\n                    \"#996300\",\n                    \"#a3417a\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"mark\": {\n              \"type\": \"line\",\n              \"strokeWidth\": 1.6\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"high\",\n                \"type\": \"quantitative\"\n              },\n              \"color\": {\n                \"field\": \"area_number\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    1,\n                    2,\n                    3,\n                    4,\n                    5,\n                    6,\n                    7,\n                    8\n                  ],\n                  \"range\": [\n                    \"#3567c7\",\n                    \"#e86a3c\",\n                    \"#2f8f4a\",\n                    \"#7a4bd1\",\n                    \"#c0392b\",\n                    \"#2e6874\",\n                    \"#996300\",\n                    \"#a3417a\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"mark\": {\n              \"type\": \"circle\",\n              \"size\": 105,\n              \"opacity\": 1,\n              \"stroke\": \"#8a938a\",\n              \"strokeWidth\": 0.8\n            },\n            \"encoding\": {\n              \"y\": {\n                \"value\": 52\n              },\n              \"fill\": {\n                \"field\": \"beat\",\n                \"type\": \"nominal\",\n                \"title\": null,\n                \"legend\": {\n                  \"orient\": \"top\",\n                  \"symbolStrokeColor\": \"#8a938a\",\n                  \"symbolSize\": 110\n                },\n                \"scale\": {\n                  \"domain\": [\n                    \"Significant maximum\",\n                    \"Maximum\",\n                    \"No maximum\"\n                  ],\n                  \"range\": [\n                    \"#1b6e36\",\n                    \"#c7e9c0\",\n                    \"#ffffff\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.step === 0\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"text\",\n              \"align\": \"left\",\n              \"baseline\": \"bottom\",\n              \"fontSize\": 12,\n              \"fontWeight\": 600\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 0\n              },\n              \"y\": {\n                \"value\": -3\n              },\n              \"text\": {\n                \"field\": \"name\"\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.step === 0 && datum.nearness\"\n              },\n              {\n                \"calculate\": \"'distance ' + format(datum.distance, '.2f') + ' from ' + datum.reference\",\n                \"as\": \"far\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"text\",\n              \"align\": \"right\",\n              \"baseline\": \"bottom\",\n              \"fontSize\": 11,\n              \"color\": \"#666666\"\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 640\n              },\n              \"y\": {\n                \"value\": -3\n              },\n              \"text\": {\n                \"field\": \"far\"\n              }\n            }\n          },\n          {\n            \"params\": [\n              {\n                \"name\": \"pointed\",\n                \"select\": {\n                  \"type\": \"point\",\n                  \"fields\": [\n                    \"pulse_id\"\n                  ],\n                  \"on\": \"pointerover\",\n                  \"clear\": false\n                }\n              }\n            ],\n            \"mark\": {\n              \"type\": \"rect\",\n              \"fill\": \"transparent\"\n            },\n            \"encoding\": {\n              \"y\": {\n                \"value\": -16\n              },\n              \"y2\": {\n                \"value\": 62\n              },\n              \"tooltip\": [\n                {\n                  \"field\": \"name\",\n                  \"title\": \"Pulse\"\n                },\n                {\n                  \"field\": \"area\",\n                  \"title\": \"Area\"\n                },\n                {\n                  \"field\": \"time\",\n                  \"title\": \"Local time\"\n                },\n                {\n                  \"field\": \"activity\",\n                  \"title\": \"Photos around it, weighed\",\n                  \"format\": \",.0f\"\n                },\n                {\n                  \"field\": \"share\",\n                  \"title\": \"Share of the greatest\",\n                  \"format\": \".0%\"\n                },\n                {\n                  \"field\": \"beat\",\n                  \"title\": \"Beat\"\n                },\n                {\n                  \"field\": \"rank\",\n                  \"title\": \"Rank over all\",\n                  \"format\": \".2f\"\n                }\n              ]\n            }\n          }\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show when each pulse beats: the picked ones, or the references and their nearest.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "show",
+              "type": "choice",
+              "label": "Show",
+              "default": "The references and their nearest",
+              "options": {
+                "choices": [
+                  "The references and their nearest",
+                  "The references",
+                  "The strongest"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "order",
+              "type": "choice",
+              "label": "Order",
+              "default": "By similarity",
+              "options": {
+                "choices": [
+                  "By similarity",
+                  "By rank"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "values",
+              "type": "choice",
+              "label": "Values",
+              "default": "Share of the greatest",
+              "options": {
+                "choices": [
+                  "Share of the greatest",
+                  "Photos"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "times",
+              "type": "multi-select",
+              "label": "Only pulses that at",
+              "default": [],
+              "options": {
+                "choices": [
+                  "hour 00",
+                  "hour 01",
+                  "hour 02",
+                  "hour 03",
+                  "hour 04",
+                  "hour 05",
+                  "hour 06",
+                  "hour 07",
+                  "hour 08",
+                  "hour 09",
+                  "hour 10",
+                  "hour 11",
+                  "hour 12",
+                  "hour 13",
+                  "hour 14",
+                  "hour 15",
+                  "hour 16",
+                  "hour 17",
+                  "hour 18",
+                  "hour 19",
+                  "hour 20",
+                  "hour 21",
+                  "hour 22",
+                  "hour 23",
+                  "weekday Mon",
+                  "weekday Tue",
+                  "weekday Wed",
+                  "weekday Thu",
+                  "weekday Fri",
+                  "weekday Sat",
+                  "weekday Sun",
+                  "month Jan",
+                  "month Feb",
+                  "month Mar",
+                  "month Apr",
+                  "month May",
+                  "month Jun",
+                  "month Jul",
+                  "month Aug",
+                  "month Sep",
+                  "month Oct",
+                  "month Nov",
+                  "month Dec"
+                ]
+              }
+            },
+            {
+              "name": "there",
+              "type": "choice",
+              "label": "are",
+              "default": "Significant there",
+              "options": {
+                "choices": [
+                  "Significant there",
+                  "A maximum there",
+                  "No maximum there"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Beats",
+        "dashboardX": 1180,
+        "dashboardY": 340,
+        "dashboardWidth": 740,
+        "dashboardHeight": 930,
+        "dashboardPinned": true
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-new-york-photosout-new-york-activityin",
+        "source": "new-york-photos",
+        "sourceHandle": "out",
+        "target": "new-york-activity",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-activityout-new-york-pulsesin",
+        "source": "new-york-activity",
+        "sourceHandle": "out",
+        "target": "new-york-pulses",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-pulsesout-new-york-namesin",
+        "source": "new-york-pulses",
+        "sourceHandle": "out",
+        "target": "new-york-names",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-placesout-new-york-namesin_1",
+        "source": "new-york-places",
+        "sourceHandle": "out",
+        "target": "new-york-names",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-new-york-namesout-new-york-regionsin",
+        "source": "new-york-names",
+        "sourceHandle": "out",
+        "target": "new-york-regions",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-activityout-new-york-nowin",
+        "source": "new-york-activity",
+        "sourceHandle": "out",
+        "target": "new-york-now",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-new-york-nowin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "new-york-now",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-new-york-regionsout-new-york-mapin",
+        "source": "new-york-regions",
+        "sourceHandle": "out",
+        "target": "new-york-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-nowout-new-york-mapin_1",
+        "source": "new-york-now",
+        "sourceHandle": "out",
+        "target": "new-york-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-new-york-regionsout-similar-rhythmsin",
+        "source": "new-york-regions",
+        "sourceHandle": "out",
+        "target": "similar-rhythms",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-photosout-san-francisco-activityin",
+        "source": "san-francisco-photos",
+        "sourceHandle": "out",
+        "target": "san-francisco-activity",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-activityout-san-francisco-pulsesin",
+        "source": "san-francisco-activity",
+        "sourceHandle": "out",
+        "target": "san-francisco-pulses",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-pulsesout-san-francisco-namesin",
+        "source": "san-francisco-pulses",
+        "sourceHandle": "out",
+        "target": "san-francisco-names",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-placesout-san-francisco-namesin_1",
+        "source": "san-francisco-places",
+        "sourceHandle": "out",
+        "target": "san-francisco-names",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-namesout-san-francisco-regionsin",
+        "source": "san-francisco-names",
+        "sourceHandle": "out",
+        "target": "san-francisco-regions",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-activityout-san-francisco-nowin",
+        "source": "san-francisco-activity",
+        "sourceHandle": "out",
+        "target": "san-francisco-now",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-san-francisco-nowin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "san-francisco-now",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-regionsout-san-francisco-mapin",
+        "source": "san-francisco-regions",
+        "sourceHandle": "out",
+        "target": "san-francisco-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-nowout-san-francisco-mapin_1",
+        "source": "san-francisco-now",
+        "sourceHandle": "out",
+        "target": "san-francisco-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-regionsout-similar-rhythmsin_1",
+        "source": "san-francisco-regions",
+        "sourceHandle": "out",
+        "target": "similar-rhythms",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-similar-rhythmsout-rank-panesin",
+        "source": "similar-rhythms",
+        "sourceHandle": "out",
+        "target": "rank-panes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-similar-rhythmsout-distance-chartin",
+        "source": "similar-rhythms",
+        "sourceHandle": "out",
+        "target": "distance-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-similar-rhythmsout-beat-rowsin",
+        "source": "similar-rhythms",
+        "sourceHandle": "out",
+        "target": "beat-rows",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-beat-rowsin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "beat-rows",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-beat-rowsout-beat-chartin",
+        "source": "beat-rows",
+        "sourceHandle": "out",
+        "target": "beat-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-new-york-regionsin/out-new-york-mapin/out",
+        "type": "Interaction",
+        "source": "new-york-regions",
+        "sourceHandle": "in/out",
+        "target": "new-york-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-san-francisco-regionsin/out-san-francisco-mapin/out",
+        "type": "Interaction",
+        "source": "san-francisco-regions",
+        "sourceHandle": "in/out",
+        "target": "san-francisco-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-rank-panesin/out-beat-chartin/out",
+        "type": "Interaction",
+        "source": "rank-panes",
+        "sourceHandle": "in/out",
+        "target": "beat-chart",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-rank-panesin/out-new-york-mapin/out",
+        "type": "Interaction",
+        "source": "rank-panes",
+        "sourceHandle": "in/out",
+        "target": "new-york-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-rank-panesin/out-san-francisco-mapin/out",
+        "type": "Interaction",
+        "source": "rank-panes",
+        "sourceHandle": "in/out",
+        "target": "san-francisco-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-distance-chartin/out-beat-chartin/out",
+        "type": "Interaction",
+        "source": "distance-chart",
+        "sourceHandle": "in/out",
+        "target": "beat-chart",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-distance-chartin/out-new-york-mapin/out",
+        "type": "Interaction",
+        "source": "distance-chart",
+        "sourceHandle": "in/out",
+        "target": "new-york-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-distance-chartin/out-san-francisco-mapin/out",
+        "type": "Interaction",
+        "source": "distance-chart",
+        "sourceHandle": "in/out",
+        "target": "san-francisco-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-beat-chartin/out-new-york-mapin/out",
+        "type": "Interaction",
+        "source": "beat-chart",
+        "sourceHandle": "in/out",
+        "target": "new-york-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-beat-chartin/out-san-francisco-mapin/out",
+        "type": "Interaction",
+        "source": "beat-chart",
+        "sourceHandle": "in/out",
+        "target": "san-francisco-map",
+        "targetHandle": "in/out"
+      }
+    ],
+    "name": "Urban Pulse: places with the same rhythm in two cities",
+    "description": "Which place in San Francisco keeps the rhythm of Rockefeller Center? Urban Pulse finds the places that stand out in a city, its pulses, and when each does, here from the places and times of 903,477 photos. Each city is a scenario: its photos are spread over a grid for each hour, weekday and month, its pulses are found and named, and a map draws them over the activity at the time chosen. The pulses inside a region, the one of the place asked about or one drawn on the map, are the references, and the pulses of the other city are set by how far their beats are from theirs. A brush in the ranks shows the beats of its pulses and lights them on both maps. The maps, the charts and their menus are pinned to the dashboard.",
+    "task": "Find the places of one city that keep the rhythm of a place in another.",
+    "timestamp": 0,
+    "provenance_id": "urban-pulse-city-rhythms",
+    "packages": [
+      "curio.activity-pulses@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.urban-pulse.new-york-photos",
+        "dirName": "data.urban-pulse.new-york-photos@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-27T00:00:00Z"
+      },
+      {
+        "datasetId": "data.urban-pulse.san-francisco-photos",
+        "dirName": "data.urban-pulse.san-francisco-photos@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-27T00:00:00Z"
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "s-new-york",
+        "name": "New York",
+        "color": "#3567c7",
+        "description": "The photos of New York, and the place asked about there.",
+        "nodes": [
+          "new-york-photos",
+          "new-york-places",
+          "new-york-activity",
+          "new-york-pulses",
+          "new-york-names",
+          "new-york-regions",
+          "new-york-now",
+          "new-york-map"
+        ],
+        "set": "set-cities",
+        "context": [
+          "chosen-time"
+        ],
+        "outcomes": [
+          "similar-rhythms",
+          "beat-rows",
+          "rank-panes",
+          "distance-chart",
+          "beat-chart"
+        ]
+      },
+      {
+        "id": "s-san-francisco",
+        "name": "San Francisco",
+        "color": "#e86a3c",
+        "description": "The photos of San Francisco, and the place asked about there.",
+        "nodes": [
+          "san-francisco-photos",
+          "san-francisco-places",
+          "san-francisco-activity",
+          "san-francisco-pulses",
+          "san-francisco-names",
+          "san-francisco-regions",
+          "san-francisco-now",
+          "san-francisco-map"
+        ],
+        "set": "set-cities",
+        "context": [
+          "chosen-time"
+        ],
+        "outcomes": [
+          "similar-rhythms",
+          "beat-rows",
+          "rank-panes",
+          "distance-chart",
+          "beat-chart"
+        ]
+      }
+    ],
+    "scenarioSets": [
+      {
+        "id": "set-cities",
+        "name": "Two cities"
+      }
+    ]
+  }
+}

@@ -17,6 +17,9 @@
  * a highlight is when the pointer leaves it, the newest of the others that no
  * newer selection of another view took the place of.
  *
+ * And how tall a chart of several views is once the rows it draws change in
+ * place: as tall as a first draw of them.
+ *
  * useVega runs here on the vega and vega-lite the app bundles, so the brush is
  * theirs, and a drag sets the signal the pointer sets. utils/vegaBrushes.test.ts
  * tries every kind of axis.
@@ -670,6 +673,50 @@ describe("a chart with a click and another select", () => {
 
     await chart.receive(NO_AGENTS);
     expect(newest(chart)).toEqual({ brush: { ...brush, agentChange: null } });
+  });
+});
+
+describe("a chart with a view of its own for each category", () => {
+  const FACETS = {
+    facet: { row: { field: "k", type: "nominal" } },
+    spec: { width: 100, height: 20, mark: "point", encoding: { x: { field: "v", type: "quantitative" } } },
+  };
+  const PICKED_ALONE = { ...FACETS, transform: FILTERED.transform };
+  const TWELVE = [...ROWS, ...ROWS.map(({ v, w, k }) => ({ v: v + 6, w, k: k.toUpperCase() }))];
+  /** The selection of another view, along a direct link. */
+  const linked = (...k: string[]): Partial<Given> => ({
+    interactions: [{
+      nodeId: "other", details: { pick: { type: VisInteractionType.POINT, data: k.map((one) => ({ k: one })), priority: 1 } }, priority: 1,
+    }],
+  });
+  const tall = () => document.querySelector<HTMLCanvasElement>("#vegachart canvas")!.height;
+
+  test.each<[string, object, Partial<Given>, Partial<Given>]>([
+    ["new rows", FACETS, {}, { input: frame(TWELVE) }],
+    ["the rows picked in a linked view, when it shows those alone", PICKED_ALONE, linked("b"), linked("b", "c", "d", "e")],
+    [
+      "the rows picked behind a Data Pool, when it shows those alone",
+      PICKED_ALONE, { input: pooled([1], "other") }, { input: pooled([1, 2, 3, 4], "other") },
+    ],
+  ])("is as tall for %s as a first draw of them", async (_, spec, few, more) => {
+    const chart = await drawn(spec);
+    await chart.receive(few);
+    const before = tall();
+    await chart.receive(more);
+    const inPlace = tall();
+    expect(views).toHaveLength(1);
+    expect(inPlace).toBeGreaterThan(before);
+
+    await chart.draw(spec);
+    expect(inPlace).toBe(tall());
+  });
+
+  test("guard: keeps its size while a selection only lights its rows, whatever room the lit ones take", async () => {
+    const size = { condition: { test: "datum.interacted === '1'", value: 900 }, value: 30 };
+    const chart = await drawn({ ...FACETS, spec: { ...FACETS.spec, encoding: { ...FACETS.spec.encoding, size } } });
+    const before = tall();
+    await chart.receive({ input: pooled([0, 5], "other") });
+    expect(tall()).toBe(before);
   });
 });
 

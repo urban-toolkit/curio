@@ -259,14 +259,17 @@ function article(word: string): string {
  * heights" (an Autark node's view after its node, "Selected 12 buildings in
  * Loop map, view city"), "Cleared the selection in Building heights" (a
  * selection taken off, which selects none), "7 fixes in Sidewalk network,
- * fixed", "Turned on Save output of Sidewalk network, fixed". Without its
- * node, a code, a settings, a selection or a network change says the change's
- * own summary, which the agents read too. */
+ * fixed", "Turned on Save output of Sidewalk network, fixed". The title a
+ * package's tool gives its change stands for any of these, with the node's name
+ * in it for `{node}`. Without its node, a code, a settings, a selection or a
+ * network change, or a package's, says the change's own summary, which the
+ * agents read too. */
 export function changeTitle(
   part: PlanDisplay &
-    Pick<AgentChangePart, "kind" | "summary" | "nodeType" | "view" | "field" | "count" | "network">,
+    Pick<AgentChangePart, "kind" | "summary" | "title" | "nodeType" | "view" | "field" | "count" | "network">,
   nodeName: string | null,
 ): string {
+  if (part.title) return nodeName ? part.title.split("{node}").join(nodeName) : part.summary;
   if (part.kind === "plan" && part.plan) return planTitle(part);
   if (part.kind === "content" && nodeName) return `Replaced the code of ${nodeName}`;
   if (part.kind === "settings" && nodeName) return `Changed the settings of ${nodeName}`;

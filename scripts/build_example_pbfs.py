@@ -19,8 +19,8 @@ area: a place Nominatim finds (its bounding box) or a fixed box.
   each ``queryArea.areas`` entry of the specs that load the file.
 - The header records the box and the date of the OpenStreetMap data.
 
-Authoring only: Curio never imports this script, and pyosmium is not one of
-Curio's dependencies.
+Authoring only: Curio never imports this script, and installs pyosmium only
+with its OpenStreetMap package.
 
     conda run -n curio pip install osmium     # once
     conda run -n curio python scripts/build_example_pbfs.py [area ...]

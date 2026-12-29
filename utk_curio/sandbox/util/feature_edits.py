@@ -1464,7 +1464,7 @@ def edited_layers(
     *new_layers* the node makes, all as :func:`edit_features` takes them. What
     the edits did, and each one skipped, is said through *say*, called with a
     line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
-    its log counts them instead (``reads/networks.py``)."""
+    its log counts them instead (``map_layers.py``)."""
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
     if not by_input:
         _call_by_place({0: layers})

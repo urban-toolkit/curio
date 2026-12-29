@@ -1,7 +1,7 @@
 """Playwright E2E: every scenario Curio ships drops from a project that never
 ran, and runs where it lands.
 
-The shipped dataflows with scenarios are example 06 and the test dataflows
+The shipped dataflows with scenarios are examples 06 and 48 and the test dataflows
 ``scenarios``, ``chicago-loop-shadow-towers``, ``quad-cities-flood-vulnerability``, ``chicago-rain-wind-routing``,
 ``lower-manhattan-park-shade``, ``scenario-comparison-charts`` and
 ``crown-heights-1550-bedford-shadow``; there is one test per scenario. Each
@@ -23,7 +23,8 @@ scenario has no saved output in the copy. Then, in an empty dataflow:
    those last nodes, and lists the layers it is fed there. A frame of the
    whole dataflow is taken.
 
-A test whose dataflow has an Autark node runs on the GPU runner
+The street map under a map is answered in the page (``street_tiles``). A test
+whose dataflow has an Autark node runs on the GPU runner
 (``runner_split.SHIPPED_DROPS_MODULE``), the others on the CPU runners.
 
 Run::
@@ -71,6 +72,7 @@ from .utils import (
     save_dataflow_and_settle_header,
     save_node_closeup,
     save_workflow_test_screenshot,
+    street_tiles,
     stub_login_and_enter_workflow,
     wait_for_drawer_closed,
     wait_for_node_run_to_end,
@@ -86,6 +88,7 @@ pytestmark = pytest.mark.accounts
 #: The shipped dataflows that hold scenarios.
 SHIPPED = (
     "docs/examples/06-back-bay-road-sunlight.json",
+    "docs/examples/48-urban-pulse-city-rhythms.json",
     "docs/examples/dataflows/scenarios.json",
     "docs/examples/dataflows/chicago-loop-shadow-towers.json",
     "docs/examples/dataflows/quad-cities-flood-vulnerability.json",
@@ -169,6 +172,13 @@ _OUTPUT_JS = """(id) => {
     const output = node && node.data && node.data.output;
     return output ? { code: output.code, content: String(output.content || '') } : null;
 }"""
+
+
+@pytest.fixture(autouse=True)
+def _streets(page):
+    """The street map under a scenario's map, answered in the page, so no request leaves the stack."""
+    with street_tiles(page):
+        yield
 
 
 @pytest.mark.examples

@@ -168,6 +168,50 @@ def test_node_code_runs_as_its_accounts_own_uid():
     assert seen[OTHER_KEY] == [2_990_002] * 6, "the run of %s switched to %s" % (OTHER_KEY, seen[OTHER_KEY])
 
 
+def test_a_call_of_a_packages_tool_runs_as_the_account_that_asks():
+    """On what a node of another account gave, as the owner of a dataflow
+    asks of an editor's result. The function it calls here is Python's own
+    ``eval``, so the text the node returned says what the call looks up."""
+    looks_up = ("{'summary': 'Looked.', 'facts': "
+                "{'ids': [*__import__('os').getresuid(), *__import__('os').getresgid()]}}")
+    made = assert_ran(run_node("return %r" % looks_up, user_key=OTHER_KEY), "the other account's text")["output"]
+
+    reply = _request("/tool", {
+        "file_path": made["path"], "dataType": made["dataType"], "input_slots": [0], "user_key": USER_KEY,
+        "tool": {"module": "builtins", "function": "eval", "takes": "output"},
+    })
+
+    assert reply.get("answer") == {"summary": "Looked.", "facts": {"ids": [2_990_001] * 6}}, reply
+
+
+def test_a_call_of_a_packages_tool_reads_the_lines_another_accounts_run_made():
+    """The tool of the test package that finds short lines, on a layer a map
+    would draw of them, its modules staged for the account that asks."""
+    made = assert_ran(run_node("""
+        import geopandas as gpd
+        from shapely.geometry import LineString
+        ends = {"long": 100, "short": 3}
+        return gpd.GeoDataFrame(
+            {"segment_id": list(ends)}, crs=32616,
+            geometry=[LineString([(445000, 4636000), (445000, 4636000 + metres)]) for metres in ends.values()],
+        )
+    """, user_key=OTHER_KEY), "the other account's lines")["output"]
+    package = LAUNCH_DIR + "/utk_curio/backend/tests/test_frontend/packages/test.line-tools@1/sources"
+
+    reply = _request("/tool", {
+        "file_path": made["path"], "dataType": made["dataType"], "input_slots": [0], "user_key": USER_KEY,
+        "package_modules": {"root": package, "names": ["line_tools"]},
+        "tool": {
+            "module": "line_tools", "function": "short_lines", "takes": "lines", "parameters": {"under": 5},
+            "rows": {"name": "found", "kinds": ["short", "tiny"]},
+            "map": {"oneTable": [True], "layers": [{"table": "input_0"}]}, "key": "segment_id",
+        },
+    })
+
+    assert reply.get("read", {}).get("key") == "segment_id", reply
+    assert reply["answer"]["rows"] == [{"n": 1, "kind": "short", "line": "short", "metres": 3.0}], reply
+
+
 def test_a_run_cannot_reach_another_accounts_folder():
     """A run lists, reads and writes nothing in another account's folder."""
     result = assert_ran(run_node("""

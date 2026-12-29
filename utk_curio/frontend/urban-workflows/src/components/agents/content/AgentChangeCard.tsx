@@ -3,6 +3,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
 import type { AgentChangePart, AgentPlanTypedNode } from "../../../services/agents";
 import styles from "./AgentReviewCard.module.css";
+import { TitleFrom } from "./TitleFrom";
 import { NetworkFixes } from "./reviewCard/NetworkFixes";
 import { NetworkSave } from "./reviewCard/NetworkSave";
 import { PlanDetails } from "./reviewCard/PlanDetails";
@@ -46,7 +47,9 @@ function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
  * (REQ-SEC-002), never markup. Its title says what it did, to the node its
  * header names: "Replaced the code of CPL branches", "Changed the settings
  * of Pools", "Added a Python Computation node". No chip names its kind; its
- * accessible name keeps the change's own summary, which the agents read.
+ * accessible name keeps the change's own summary, which the agents read. A
+ * change a package's tool made is drawn as any of its kind, under the title the
+ * tool gives, and names the package under it.
  *
  * A node's code or new node shows, each on one line, its source and its
  * check, Verification holding every round and its code, then its code's
@@ -228,9 +231,13 @@ export const AgentChangeCard: React.FC<{
     ) : null;
   return (
     <div className={styles.card} role="group" aria-label={`Change: ${part.summary}`} data-change-status={part.status}>
-      <div className={`${styles.header} ${tintClassName ?? ""}`}>
+      <div className={`${styles.header} ${part.package ? styles.headerFrom : ""} ${tintClassName ?? ""}`}>
         <span className={styles.accentDot} aria-hidden="true" />
-        <span>{changeTitle(part, nodeName)}</span>
+        {part.package ? (
+          <TitleFrom title={changeTitle(part, nodeName)} packageName={part.package} />
+        ) : (
+          <span>{changeTitle(part, nodeName)}</span>
+        )}
       </div>
       {isPlan ? (
         <>

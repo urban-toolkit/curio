@@ -572,6 +572,26 @@ def test_at_gives_the_one_row_at_a_position_whole_and_refuses_one_past_the_end(h
     assert (status, body["error"]) == (400, "bad-read")
 
 
+def test_places_give_the_key_each_row_there_holds_once(here):
+    """With ``places``, a match gives the key values of the rows at those
+    positions, as view.select reads those of the lines a package's tool lists,
+    and how many rows they are; a place that is no row of the table, a column
+    it does not have, and another way beside the places are refused."""
+    art_id = _stored(_buildings())
+
+    assert _match(art_id, {"field": "building_id", "places": [4, 1, 0]}) == (
+        200, {"field": "building_id", "values": [1142, 1207], "rows": 3})
+    assert _match(art_id, {"field": "building_id", "places": []}) == (
+        200, {"field": "building_id", "values": [], "rows": 0})
+    for places in ([5], [-1], [True], ["0"], [1.0], [None], 0, "0", None):
+        status, body = _match(art_id, {"field": "building_id", "places": places})
+        assert (status, body["error"]) == (400, "bad-read"), places
+    status, body = _match(art_id, {"field": "roof", "places": [0]})
+    assert (status, body["error"], body["meta"]) == (400, "no-column", {"column": "roof"})
+    status, body = _match(art_id, {"field": "building_id", "places": [0], "values": [1142]})
+    assert (status, body["error"]) == (400, "bad-read")
+
+
 @pytest.mark.parametrize("kept", ["in-the-store", "a-saved-output"])
 def test_a_match_is_read_in_a_child(read_children, monkeypatch, kept):
     """``/output-match`` of a table, stored or a dataflow's saved output,

@@ -89,8 +89,8 @@ def test_skills_ref_validates_every_skill_a_shipped_package_ships():
         for folder in skill_folders(root)
     }
     assert list(folders) == [
-        "curio.building-proposals@1/building-proposals", "curio.ensembles@1/ensembles",
-        "curio.parcel-history@1/parcel-history",
+        "curio.activity-pulses@1/activity-pulses", "curio.building-proposals@1/building-proposals",
+        "curio.ensembles@1/ensembles", "curio.openstreetmap@1/openstreetmap", "curio.parcel-history@1/parcel-history",
         "curio.rasterization@1/rasterization", "curio.vega-lite@1/vega-lite-charts",
         "model.curio.sam3@1/sam3-tracking", "model.curio.tile2net@1/tile2net",
     ], list(folders)

@@ -37,6 +37,9 @@ SHIPPED = {
     # UHVI Zonal Stats and UTCI from raster + weather: what the imports in
     # their code gave before it became a call into their package's module.
     ("ai.utk.uhvi@1", "uhvi-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
+    # Activity Pulses finds the peaks of its grids by their persistence, and
+    # draws the places as points.
+    ("curio.activity-pulses@1", None): {"tags": ["Topology"], "dataTypes": ["Rasters", "Geometries"]},
     # Stack Blocks: its code is a call into its package's module, as Spatial Join's is.
     ("curio.building-proposals@1", "stack-blocks"): {"dataTypes": ["Geometries"]},
     ("curio.builtin@1", "spatial-join"): {"dataTypes": ["Geometries"]},
@@ -50,6 +53,8 @@ SHIPPED = {
     ("curio.media@1", "split-video"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries", "Video"]},
     ("curio.media@1", "mosaic-rasters"): {"dataTypes": ["Rasters"]},
     ("curio.media@1", "mosaic-map"): {"dataTypes": ["Rasters"]},
+    # OpenStreetMap Buildings: its code is a call into its package's module.
+    ("curio.openstreetmap@1", "openstreetmap-buildings"): {"dataTypes": ["Geometries", "OpenStreetMap"]},
     ("curio.parcel-history@1", "link-lots"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Geometries"]},
     # Rasterization: SCOUT on every node, Rasters on its two raster nodes. The
     # Vega-Lite package declares none: its charts are not SCOUT's.

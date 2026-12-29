@@ -222,8 +222,9 @@ ALLOWED = {
            "removal with isolation off of the folders node code's DuckDB spilled in that processes which ended left; "
            "where the platform has no descriptor-relative calls, for that removal by path",
     ),
-    ("sandbox/isolation/runner.py", "execute_isolated"): (
-        5, "has a run's scratch folder made and its work folder readied by the module, and names both for the run",
+    ("sandbox/isolation/runner.py", "_ready_for"): (
+        5, "has the scratch folder of a run, or of a call of a package's tool, made and its work folder readied by "
+           "the module, and names both for it",
     ),
     ("sandbox/isolation/supervisor.py", "make_scratch_dir"): (
         1, "has a run's scratch folder made in exec-scratch by the module, and names it for the run",
@@ -234,11 +235,12 @@ ALLOWED = {
     ("sandbox/isolation/supervisor.py", "user_work_dir"): (
         1, "names an account's work folder in exec-scratch",
     ),
-    ("sandbox/reads/__init__.py", "_read_here"): (
-        1, "has a read's folder made, and names it for the read",
-    ),
     ("sandbox/reads/__init__.py", "_read_in_a_child"): (
         1, "has a read's folder made, and names it for the read",
+    ),
+    ("sandbox/reads/__init__.py", "folder_here"): (
+        1, "has the folder of a read, or of a call of a package's tool, that the server's process makes made, and "
+           "names it for it",
     ),
     ("sandbox/util/results.py", "_curios_folders"): (
         1, "names exec-scratch, beside the shared data folder, through the module, among the folders of Curio's whose "

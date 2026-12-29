@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-28T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "numpy": "",
+      "osmium": ">=4.3",
+      "pandas": ">=3.0.2",
+      "shapely": ">=2.1"
+    }
+  },
+  "description": "OpenStreetMap's data from an extract, an .osm.pbf file, ready for the nodes after it. Its OpenStreetMap Buildings node gives each building one id and the pieces it stands as, each with its height and base in meters: the parts that OpenStreetMap maps, and its outline only where none of them describes the ground. A height that OpenStreetMap does not give is left empty.",
+  "id": "curio.openstreetmap",
+  "license": "MIT",
+  "name": "OpenStreetMap",
+  "permissions": [
+    "filesystem.read"
+  ],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "behavior": "code",
+      "category": "data",
+      "dataflowCategories": {
+        "dataTypes": ["Geometries", "OpenStreetMap"]
+      },
+      "description": "Load the buildings of an OpenStreetMap extract, one building_id for each building. It takes no input: its widgets are extract, the path of an .osm.pbf file, such as docs/examples/data/lower_mnt.osm.pbf, one of those that come with Curio, and bounds, an optional box as [west, south, east, north] in degrees, which keeps the buildings that reach into it, each whole. Output: a GeoDataFrame in longitude and latitude with a row for each piece of a building, a part of it or what its parts leave of its outline: building_id, the same for every piece of a building and at every run; osm_type and osm_id, which name the piece on openstreetmap.org; name, or the address; height and min_height, the piece's top and base in meters above the ground; and height_from, mapped for a height OpenStreetMap gives or levels for one counted at 3.4 m a level. A height OpenStreetMap does not give is empty, and the run says how many are: an Autark map draws such a piece 6 m tall, so a node after this one fills them in or leaves them out. An Autark map draws the rows as buildings, and a Map Editor edits them by building_id.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:building",
+      "id": "openstreetmap-buildings",
+      "inputPorts": [],
+      "label": "OpenStreetMap Buildings",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME"]
+        }
+      ],
+      "paletteOrder": 0,
+      "source": "sources/openstreetmap-buildings.py",
+      "starterIsContent": true,
+      "widgets": [
+        {
+          "name": "extract",
+          "type": "text",
+          "label": "Path of the extract (.osm.pbf)",
+          "default": ""
+        },
+        {
+          "name": "bounds",
+          "type": "number-list",
+          "label": "Box: west, south, east, north",
+          "default": []
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

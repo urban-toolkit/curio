@@ -171,15 +171,18 @@ describe("the installs a dataflow's owner reviews", () => {
 });
 
 describe("the tools whose work lands as the agent's change", () => {
-  test("a review lands as a change exactly when the file names its tool, and no install does", () => {
-    // Read here, so a checkout without the file or the module fails this test alone.
-    expect(fs.existsSync(path.join(CONTRACTS, "agentChanges.json"))).toBe(true);
-    const { AGENT_CHANGE_TOOLS, landsAsAChange } = require("../../services/agents/agentChanges");
-    const { tools } = shared("agentChanges");
-    expect(tools.length).toBeGreaterThan(0);
-    for (const tool of tools) expect(landsAsAChange(tool)).toBe(true);
-    expect([...AGENT_CHANGE_TOOLS].sort()).toEqual([...tools].sort());
-    for (const tool of [...shared("agentInstalls").tools, "project.install"]) {
+  test("a tool's work lands as a change unless a person reviews it, as each of the file's installs", () => {
+    // Read here, so a checkout without the module fails this test alone.
+    const { landsAsAChange } = require("../../services/agents/agentChanges");
+    // Every tool of the server's registry that changes something and installs nothing, and a package's
+    // (test_shared_constants.py holds the registry to the same rule).
+    for (const tool of [
+      "dashboard.write", "dataflow.plan.write", "network.fix", "node.content.write", "node.create",
+      "node.settings.write", "scenario.duplicate", "view.select", "test.line-tools/drop-short",
+    ]) {
+      expect(landsAsAChange(tool)).toBe(true);
+    }
+    for (const tool of [...shared("agentInstalls").tools, "project.install", null, undefined]) {
       expect(landsAsAChange(tool)).toBe(false);
     }
   });
