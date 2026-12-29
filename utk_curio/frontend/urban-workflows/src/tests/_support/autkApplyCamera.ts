@@ -38,18 +38,21 @@ export type AutkCoreAtLoad = {
   EARTH_RADIUS: number;
   crsScaleAt: (crs: string, at: number[]) => { x: number; y: number };
   valueAtPath: (held: unknown, path: string) => unknown;
+  isSupportedCrs: (crs: unknown) => boolean;
+  crsMetresPerUnit: (crs: string) => number | null;
 };
 
 /**
  * autk-core's stub for a suite that reads the grammar's build: the real
  * `ColorMapInterpolator`, the one export the build reads as it loads, the
  * real `EARTH_RADIUS` and `crsScaleAt`, which `applyCamera` reads for a zoom,
- * and the real `valueAtPath`, by which a camera that stands at a row reads the
- * row's columns.
+ * and, for a camera that stands at a row, the real `valueAtPath`, by which it
+ * reads the row's columns, and `isSupportedCrs` and `crsMetresPerUnit`, by
+ * which it asks that the workspace is in meters.
  */
 export function autkCoreAtLoad(): AutkCoreAtLoad {
-  const { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath } = jest.requireActual(AUTK_CORE_BUILD) as AutkCoreAtLoad;
-  return { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath };
+  const { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath, isSupportedCrs, crsMetresPerUnit } = jest.requireActual(AUTK_CORE_BUILD) as AutkCoreAtLoad;
+  return { ColorMapInterpolator, EARTH_RADIUS, crsScaleAt, valueAtPath, isSupportedCrs, crsMetresPerUnit };
 }
 
 /**
