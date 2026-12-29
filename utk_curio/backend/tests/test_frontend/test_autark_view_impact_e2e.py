@@ -9,6 +9,8 @@ shares of a view can be worked out by hand or ray by ray:
   ``workspaces``;
 - so do views over files a node loads itself, which autk-db would cut to the
   first of them, whether in meters or in longitude and latitude;
+- a document whose own ``workspaces`` is in feet, or in degrees, fails, saying
+  what to write: a pass there, and a map that stands at a place;
 - a building of two heights, a tower on a podium, given as two rows of one
   ``building_id``, is one row of an ``impact`` pass that counts buildings. A
   compute step hands that row on through the sandbox, and a map in the next
@@ -316,6 +318,38 @@ def test_the_files_a_node_loads_itself_are_seen_whole_too(app_frontend, current_
         [row] = [f["properties"] for f in _stored(page, current_server, token, project_id, node_id)["seen"]["data"]["features"]]
         saw[node_id] = [row["before_sky"], row["after_sky"], row["change_sky"], row["result_sky"]]
     assert saw == dict.fromkeys((STEP, BOTH, WRITTEN), [1, 0.5, -50, "loss"]), f"by hand, the wall takes half the sky: {saw}"
+
+
+def test_a_workspace_in_feet_or_in_degrees_fails_a_pass_and_a_map_that_stands_at_a_place(app_frontend, current_server, page):
+    # A document's own `workspaces` is taken as it is written: New York's State Plane system, in feet, for a pass, whose step runs
+    # on a database, and longitude and latitude for a map. Heights are in meters, so neither shows a view as it is.
+    scene = """return {
+    "wall": table([building("wall", 0, 50, 100, 60, 60.0)], "buildings"),
+    "eyes": table([eye("ahead", 0, 0, 2, 0, 0)]),
+}
+"""
+    feet = {
+        "workspaces": [{"coordinateFormat": "EPSG:2263", "precisionGrid": 0.01}],
+        "compute": [{
+            "type": "impact", "outputTableName": "seen", "writeBack": True, "viewpoints": {"dataRef": "eyes", "direction": LOOK}, "aggregation": SKY,
+            "layers": [{"id": "wall", "dataRef": None, "afterRef": "wall", "type": "buildings"}],
+        }],
+    }
+    degrees = {
+        "workspaces": [{"coordinateFormat": "EPSG:4326", "precisionGrid": 1e-7}],
+        "map": {"camera": {"standAt": {"dataRef": "eyes", "direction": LOOK}}, "layerRefs": [{"dataRef": "wall"}]},
+    }
+    flow = _flow("Autark workspaces not in meters", scene, _autark(KEPT, 640, 0, feet), _autark(MAP, 640, 700, degrees), fed_by={MAP: SCENE})
+    _open(page, app_frontend, current_server, flow, "autark_workspaces_not_in_meters")
+    to_write = "set its coordinateFormat in workspaces to a CRS in meters, such as EPSG:32618, the UTM zone of the place."
+    for node_id, why in ((KEPT, 'Impact pass "seen": heights are in meters, and the workspace is in EPSG:2263, whose unit is a foot'),
+                         (MAP, "camera.standAt: heights are in meters, and the workspace is in EPSG:4326, whose unit is a degree")):
+        watch_run_all(page)
+        play_node(page, node_id)
+        wait_for_run_all_to_end(page, timeout_ms=node_execution_timeout_ms(AUTK))
+        status = wait_for_node_settled(page, node_id, node_type=AUTK)
+        said = read_node_error_text(node_locator(page, node_id)) or ""
+        assert status == "error" and why in said and to_write in said, f"{node_id} ended {status!r}, saying {said!r}"
 
 
 def test_a_building_of_two_heights_is_one_row_of_an_impact_pass_and_the_next_map_raises_each_part_to_its_own(

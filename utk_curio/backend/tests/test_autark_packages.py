@@ -29,7 +29,7 @@ more:
 - autk-plot 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
   urban-toolkit/autark#175 (axis titles in their place at any scale of the
   page, and brushes on parallel coordinates that take what they cover);
-- autk-grammar 5.7.5-curio.2, release 5.7.5 with urban-toolkit/autk-grammar#55
+- autk-grammar 5.7.5-curio.3, release 5.7.5 with urban-toolkit/autk-grammar#55
   (a density plot of groups titles its axes by its numbers and their density)
   and the keys of a view: the ``impact`` pass, a render pass's looks by the
   columns of its rows and its count by class, a windows pass by the height of a
@@ -125,7 +125,7 @@ GRAMMAR_VERSION = "5.7.5"
 #: urban-toolkit/autark#164, urban-toolkit/autark#174 and
 #: urban-toolkit/autark#175; autk-plot 5.0.0-curio.1, release 5.0.0 with
 #: autk-plot's changes of urban-toolkit/autark#175; and autk-grammar
-#: 5.7.5-curio.2, release 5.7.5 with urban-toolkit/autk-grammar#55 and the keys
+#: 5.7.5-curio.3, release 5.7.5 with urban-toolkit/autk-grammar#55 and the keys
 #: of a view. For each its tarball in ``VENDOR``, its version, its npm
 #: integrity, and the dependencies of its release on npm, which it keeps.
 VENDORED = {
@@ -176,9 +176,9 @@ VENDORED = {
         },
     },
     "autk-grammar": {
-        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.2.tgz",
-        "version": "5.7.5-curio.2",
-        "integrity": "sha512-D4dUjC8kwFhEZOP0FM6dm6wfkddNYWq3qdsK4QNrlDRs12jlHjYnJVNRuGcXa3MuLWXPO3QF8YFbmq8R7nT9/Q==",
+        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.3.tgz",
+        "version": "5.7.5-curio.3",
+        "integrity": "sha512-wrEI1WSq0lvBiWPx36/nIKz6RysTNg+x2QSmR1ickgzONf+xpSTzjf4LF8S2DeucEqU5yIgHH1AypK7Q4kR8zw==",
         "dependencies": {
             "@types/geojson": "^7946.0.16",
             "@urban-toolkit/autk-compute": "^5.0.0",

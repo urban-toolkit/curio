@@ -89,7 +89,8 @@ function placeAmong(features: readonly any[], stand: any): number[] | null {
  * its own, or the zone of UTM of one of them (`placeAmong`, for *stand*) when
  * it is in degrees. Throws, in words, for any other, which Autark cannot tell
  * the unit of. The words name a zone of UTM for *workspace*, and never the
- * table's own system: what a document names there is measured in as it is.
+ * table's own system, which may be in feet: autk-grammar refuses a workspace
+ * that is not in metres.
  */
 function systemOfPlaces(source: Source, stand: any, workspace: string | undefined): string {
     const format = String(source.coordinateFormat ?? '').toUpperCase();

@@ -2173,9 +2173,10 @@ whose camera [stands at a place](#the-maps-camera) work in meters:
   [writeBack](#writeback) or [after](#after), works in the system the table of
   the places came in, or, when that is in degrees, in the zone of UTM of the
   middle one of the places, or of the one its map stands at. An entry of
-  [`workspaces`](#workspaces) names another for its workspace: name one in
-  meters, as a zone of UTM is. A node whose places are in a system Autark does
-  not know to be in meters, such as one in feet, fails, and says what to write.
+  [`workspaces`](#workspaces) names another for its workspace, and one in feet
+  or in degrees fails the node: name a zone of UTM. So does a node whose places
+  are in a system Autark does not know to be in meters, which says what to
+  write.
 - OpenStreetMap layers, and every table an Autark node before this one loaded,
   come in World Mercator, which widens the ground and not the heights, 1.3
   times at New York, as Web Mercator, EPSG:3857, does. Set the `workspaces` of

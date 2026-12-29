@@ -1567,7 +1567,7 @@
       "type": "object"
     },
     "CameraStand": {
-      "description": "A place to see the map from: a row of a table, whose point is the eye, at its own height, looking the way its columns say. The mouse moves on from there. The run reads the row as a GeoJSON source gave it, though autk-db cut it from its own copy, and puts its point in the CRS of the map's workspace.\n\nThe map shows a place in true proportions only in a CRS whose unit on the ground is a meter there, as heights are, such as its UTM zone, which `workspaces` sets. World Mercator, autk-db's default, draws a street in New York 1.32 times too wide.",
+      "description": "A place to see the map from: a row of a table, whose point is the eye, at its own height, looking the way its columns say. The mouse moves on from there. Of a GeoJSON source the run finds every row, and of any other source the rows autk-db kept. It puts the row's point in the CRS of the map's workspace.\n\nHeights are in meters, so a run refuses a workspace in degrees or in feet. World Mercator, autk-db's default, is in meters, but draws a street in New York 1.32 times too wide. The place's UTM zone, which `workspaces` sets, shows it in true proportions.",
       "if": {
         "required": [
           "picked"
@@ -3887,7 +3887,7 @@
       "type": "object"
     },
     "ImpactComputeSpec": {
-      "description": "What changes in view from one city to another, such as when a tower is built: the pass renders both from the same looks, as a render pass does, and compares what they show. Its result is stored as the table `outputTableName`, whose rows hold four columns for each measure under `compute`: `before_<measure>` and `after_<measure>`, from 0 to 1, `change_<measure>`, in percentage points, and `result_<measure>`, which is `loss`, `gain` or `same`.\n\nCounting `classes`, the result has the viewpoints' rows, and a measure for each class of either city. Counting `objects`, it has a row for each building, those of the first city and then those of the second alone, and two measures: `looks`, the share of all looks that show it, and `pixels`, its share of all their pixels. `stands` then says whether it stands in `both`, `before` or `after`, and `layer` names its layer. A row has the shape and the columns of the second city, or of the first for a building that is gone, with each piece's own height in `parts`. Read by the Autark adapter only.",
+      "description": "What changes in view from one city to another, such as when a tower is built: the pass renders both from the same looks, as a render pass does, and compares what they show. Its result is stored as the table `outputTableName`, whose rows hold four columns for each measure under `compute`: `before_<measure>` and `after_<measure>`, from 0 to 1, `change_<measure>`, in percentage points, and `result_<measure>`, which is `loss`, `gain` or `same`.\n\nCounting `classes`, the result has the viewpoints' rows, and a measure for each class of either city. Counting `objects`, it has a row for each building, those of the first city and then those of the second alone, and two measures: `looks`, the share of all looks that show it, and `pixels`, its share of all their pixels. `stands` then says whether it stands in `both`, `before` or `after`, and `layer` names its layer. A row has the shape and the columns of the second city, or of the first for a building that is gone, with each piece's own height in `parts`.\n\nIts tables are read whole: of a GeoJSON source every row, and of any other source the rows autk-db kept. Its workspace is in meters, as heights are: a run refuses one in degrees or in feet. Read by the Autark adapter only.",
       "if": {
         "type": "object"
       },
@@ -3908,7 +3908,8 @@
           "contains": {
             "required": [
               "afterRef"
-            ]
+            ],
+            "type": "object"
           },
           "description": "The layers of the two cities. One at least has an `afterRef`, or the cities are the same.",
           "items": {
@@ -3939,7 +3940,7 @@
         },
         "viewpoints": {
           "$ref": "#/definitions/RenderViewpointsSpec",
-          "description": "Where both cities are seen from. A building that changes is best left out of a table of windows that look out."
+          "description": "Where both cities are seen from. A building that changes is best left out of a table of windows that look out. A run refuses a row without a place, such as an empty point."
         },
         "workspace": {
           "$ref": "#/definitions/WorkspaceName",
@@ -3986,7 +3987,8 @@
                     },
                     "required": [
                       "by"
-                    ]
+                    ],
+                    "type": "object"
                   }
                 }
               }
@@ -3998,8 +4000,10 @@
                     "contains": {
                       "required": [
                         "classProperty"
-                      ]
-                    }
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
                   }
                 }
               }
@@ -4021,7 +4025,8 @@
                           "pixels"
                         ]
                       }
-                    ]
+                    ],
+                    "type": "object"
                   }
                 },
                 "required": [
@@ -4036,7 +4041,8 @@
                     "type": {
                       "const": "objects"
                     }
-                  }
+                  },
+                  "type": "object"
                 }
               }
             },
@@ -4050,8 +4056,10 @@
                           "contains": {
                             "required": [
                               "objectIdProperty"
-                            ]
-                          }
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       }
                     }
@@ -4061,7 +4069,8 @@
                       "limit": {
                         "required": [
                           "classes"
-                        ]
+                        ],
+                        "type": "object"
                       }
                     },
                     "required": [
@@ -4082,13 +4091,15 @@
                         "type": {
                           "const": "building-windows"
                         }
-                      }
+                      },
+                      "type": "object"
                     }
                   },
                   "required": [
                     "sampling",
                     "strategy"
-                  ]
+                  ],
+                  "type": "object"
                 }
               }
             }
@@ -4109,9 +4120,68 @@
                   },
                   "required": [
                     "backgroundLayerType"
-                  ]
+                  ],
+                  "type": "object"
                 }
               }
+            }
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "properties": {
+                    "viewpoints": {
+                      "not": {
+                        "propertyNames": {
+                          "enum": [
+                            "dataRef",
+                            "strategy",
+                            "sampling",
+                            "direction"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "aggregation": {
+                      "not": {
+                        "propertyNames": {
+                          "enum": [
+                            "type",
+                            "by",
+                            "includeBackground",
+                            "backgroundLayerType"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "camera": {
+                      "not": {
+                        "propertyNames": {
+                          "enum": [
+                            "fov",
+                            "clip"
+                          ]
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "camera"
+                  ]
+                }
+              ]
             }
           }
         ]
@@ -7055,7 +7125,7 @@
               "type": "string"
             },
             "by": {
-              "description": "What a pixel counts under: `type`, the type of the layer it shows, the default, or `class`, the class of its row, by the layer's `classProperty`, or the layer's `id` without one. Layers that share a class add up. A run refuses a row without a class, and more than 254 classes. With the autk-compute of Autark 5.0.0, which counts by type alone, it refuses `class`.",
+              "description": "What a pixel counts under: `type`, the type of the layer it shows, the default, or `class`, the class of its row, by the layer's `classProperty`, or the layer's `id` without one. Layers that share a class add up. A pass that sets it reads its rows whole, and needs a workspace in meters, as one with a `direction` does. A run refuses a row without a class, and more than 254 classes. With the autk-compute of Autark 5.0.0, which counts by type alone, it refuses `class`.",
               "enum": [
                 "type",
                 "class"
@@ -7122,20 +7192,7 @@
     "RenderComputeSpec": {
       "description": "A render-based compute pass: from each viewpoint of a table it renders the layers in several directions on the GPU and counts what each frame shows (a visibility or sky-view metric). The result, the viewpoints table's features (one point per window with the `building-windows` strategy) with the metrics in `feature.properties.compute.render`, is stored as the table `outputTableName`. Read by the Autark adapter only.",
       "if": {
-        "properties": {
-          "aggregation": {
-            "not": {
-              "properties": {
-                "by": {
-                  "const": "class"
-                }
-              },
-              "required": [
-                "by"
-              ]
-            }
-          }
-        }
+        "type": "object"
       },
       "properties": {
         "aggregation": {
@@ -7194,17 +7251,66 @@
         "aggregation"
       ],
       "then": {
-        "not": {
-          "properties": {
-            "layers": {
-              "contains": {
-                "required": [
-                  "classProperty"
-                ]
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "aggregation": {
+                  "not": {
+                    "properties": {
+                      "by": {
+                        "const": "class"
+                      }
+                    },
+                    "required": [
+                      "by"
+                    ],
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "properties": {
+                  "layers": {
+                    "contains": {
+                      "required": [
+                        "classProperty"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                }
               }
             }
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "limit"
+                  ]
+                },
+                {
+                  "properties": {
+                    "layers": {
+                      "contains": {
+                        "required": [
+                          "afterRef"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  }
+                }
+              ]
+            }
           }
-        }
+        ]
       },
       "type": "object"
     },
@@ -7264,7 +7370,7 @@
         },
         "direction": {
           "$ref": "#/definitions/ViewDirection",
-          "description": "The way each viewpoint looks, by its own columns, in place of `sampling`, such as the `normal` of a windows table. The eye is the feature's point, at its own height, and every row a GeoJSON source gave is read, though autk-db cut some from its own copy. A run refuses a row whose columns hold no direction. With the autk-compute of Autark 5.0.0, which has no such looks, it refuses the key."
+          "description": "The way each viewpoint looks, by its own columns, in place of `sampling`, such as the `normal` of a windows table. The eye is the feature's point, as high as its third coordinate says, or on the ground, at z = 0, without one. The viewpoints and the layers are read whole: of a GeoJSON source every row, and of any other source the rows autk-db kept. A run refuses a row whose columns hold no direction, and a workspace in degrees or in feet, since heights are in meters. With the autk-compute of Autark 5.0.0, which has no such looks, it refuses the key."
         },
         "sampling": {
           "description": "The directions each viewpoint looks in, around the horizon. Read with the `centroid` strategy only.",
@@ -7337,7 +7443,8 @@
                     "type": {
                       "const": "building-windows"
                     }
-                  }
+                  },
+                  "type": "object"
                 }
               },
               "required": [

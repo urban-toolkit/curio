@@ -64,24 +64,26 @@ It was built and packed as autk-map was. Its `dist/` is 5.0.0's file for file bu
 
 ## autk-grammar
 
-`urban-toolkit-autk-grammar-5.7.5-curio.2.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with six commits on top, packed at `0b004b22c17fb9163d4323ba8ee4271d43dfbc47`:
+`urban-toolkit-autk-grammar-5.7.5-curio.3.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with six commits on top, packed at `12e6ac884ded1291282d222c004c28f029eddba6`:
 
 - the one of urban-toolkit/autk-grammar#55, `d8bf5bdc99ee6709d705814fa6c9abdf363b2988`: a density plot of groups with no `axisLabels` titles its axes by its numbers and by their density. 5.7.5 titles them by the groups and the numbers;
 - `fbb37a3`: an entry of a plot's `axis` can be a group of columns, `{ "startsWith": "share_" }`, on parallel coordinates and tables;
-- `e9aa044`: a windows pass takes `rowHeight` in place of `floors`, `columns` and `indexColumnName`, and a map draws its table with each window upright on its wall (`layerType: "windows"`, `replaces`);
-- `afcc4fc`: a map's camera stands at a row of a table (`camera.standAt`);
-- `b898c45`: a render pass looks each row's own way (`viewpoints.direction`) and counts by class (`aggregation.by`, `classProperty`);
-- `0b004b2`: the `impact` pass, which compares what is seen in two cities from the same places.
+- `d8a1052`: a windows pass takes `rowHeight` in place of `floors`, `columns` and `indexColumnName`, and a map draws its table with each window upright on its wall (`layerType: "windows"`, `replaces`);
+- `f46daf7`: a map's camera stands at a row of a table (`camera.standAt`);
+- `71aa768`: a render pass looks each row's own way (`viewpoints.direction`) and counts by class (`aggregation.by`, `classProperty`);
+- `12e6ac8`: the `impact` pass, which compares what is seen in two cities from the same places.
 
-It was built with Node 26 from that commit's lockfile: `npm ci`, then the builds of `grammar` and `adapters/autk`. Its version was set to `5.7.5-curio.2` in `adapters/autk`'s `package.json`, then `npm pack`. Its dependencies are 5.7.5's.
+A map that stands at a row, and a pass with any of the last two commits' keys, refuse a workspace that is not in meters.
 
-- SHA-256: `049b1c40a87507ac5218b265f07d950e41fe1ad188e49c29ae24a8eefd52e44d`
-- npm integrity: `sha512-D4dUjC8kwFhEZOP0FM6dm6wfkddNYWq3qdsK4QNrlDRs12jlHjYnJVNRuGcXa3MuLWXPO3QF8YFbmq8R7nT9/Q==`
+It was built with Node 26 from that commit's lockfile: `npm ci`, then the builds of `grammar` and `adapters/autk`. Its version was set to `5.7.5-curio.3` in `adapters/autk`'s `package.json`, then `npm pack`. Its dependencies are 5.7.5's.
 
-Curio's copy of the grammar's schema, `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json`, is this tarball's, written by `python scripts/sync_autk_schema.py --tarball utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.5-curio.2.tgz`. Its record names the tarball, and the script's `--check` compares the copy with it.
+- SHA-256: `f5dd551c24e49e660dc5e165adfafdd7fa14b012cc8dabcb37c079ba30e61101`
+- npm integrity: `sha512-wrEI1WSq0lvBiWPx36/nIKz6RysTNg+x2QSmR1ickgzONf+xpSTzjf4LF8S2DeucEqU5yIgHH1AypK7Q4kR8zw==`
+
+Curio's copy of the grammar's schema, `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json`, is this tarball's, written by `python scripts/sync_autk_schema.py --tarball utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.5-curio.3.tgz`. Its record names the tarball, and the script's `--check` compares the copy with it.
 
 ## Who installs them
 
-The frontend's tree alone installs autk-compute, autk-map, autk-plot and autk-grammar from here: its `package.json` names each tarball as `file:vendor/autark/<tarball>`, and its `overrides` give autk-grammar, which asks for autk-compute, autk-map and autk-plot `^5.0.0`, these copies too. The repository's tree runs no pass and draws no map and no plot. It takes autk-grammar 5.7.5 from npm, for its data entry, which 5.7.5-curio.2 leaves as it was, and keeps the 5.0.0 of autk-compute, autk-map and autk-plot that autk-grammar brings. A pip install carries the page as it was built, so `MANIFEST.in` leaves these four out.
+The frontend's tree alone installs autk-compute, autk-map, autk-plot and autk-grammar from here: its `package.json` names each tarball as `file:vendor/autark/<tarball>`, and its `overrides` give autk-grammar, which asks for autk-compute, autk-map and autk-plot `^5.0.0`, these copies too. The repository's tree runs no pass and draws no map and no plot. It takes autk-grammar 5.7.5 from npm, for its data entry, which 5.7.5-curio.3 leaves as it was, and keeps the 5.0.0 of autk-compute, autk-map and autk-plot that autk-grammar brings. A pip install carries the page as it was built, so `MANIFEST.in` leaves these four out.
 
 Once a release holds a package's changes, Curio installs that release from npm again and its tarball goes, and with the last one this folder. For autk-grammar, `python scripts/sync_autk_schema.py --version <release>` then copies the release's schema.
