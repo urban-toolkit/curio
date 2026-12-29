@@ -79,6 +79,7 @@ NOT_SCANNED = {
     "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",
+    "scripts/build_x_weather_datasets.py": "builds the datasets of x-weather's published runs",
     "scripts/scout/crop_routing_data.py": "cuts SCOUT's weather into datasets and its roads into the Weather GNN's fixture",
     "scripts/scout/export_deep_umbra.py": "exports SCOUT's Deep Umbra model into its package",
     "scripts/scout/scout_checkout.py": "names the SCOUT files the scripts beside it read, and what they write",

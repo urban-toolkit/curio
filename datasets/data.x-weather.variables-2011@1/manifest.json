@@ -1,0 +1,28 @@
+{
+  "id": "data.x-weather.variables-2011",
+  "name": "Variables of the weather runs of January 2011",
+  "version": "1.0.0",
+  "format": "parquet",
+  "description": "What to know of each variable of x-weather's 160 weather runs that ships with Curio, one row each: its name, its unit, what a value means, the lowest value it can have (empty when it has none), the limits worth asking about, where its intervals part, and the range its lines are drawn in, each a list. The limits, the intervals and the ranges are those of x-weather's own menus and charts. From x-weather (https://github.com/carolvfs/x-weather, branch gh-pages at 7da40d5bf44, and its branch main at 990d2f9c56f). Paper: Souza et al., Visualizing simulation ensembles of extreme weather events, Computers & Graphics 104, 2022, https://doi.org/10.1016/j.cag.2022.01.007.",
+  "publisher": "x-weather (carolvfs/x-weather)",
+  "license": "",
+  "tags": [
+    "weather",
+    "simulation",
+    "ensemble",
+    "wrf",
+    "rio de janeiro",
+    "2011",
+    "x-weather"
+  ],
+  "dataFile": "data/variables-2011.parquet",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "x-weather",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "updatedAt": "2026-11-17T00:00:00Z",
+  "rowCount": 2,
+  "featureCount": null,
+  "schema": null
+}

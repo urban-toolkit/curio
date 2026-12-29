@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[4]
 #: The files the pip package leaves out, the one place a test writes them:
-#: the data files of eleven datasets, the zip of Cook County's map tiles that
+#: the data files of thirteen datasets, the zip of Cook County's map tiles that
 #: come with Curio, Deep Umbra's weights, and DDRNet23-Slim's graph with the
 #: external data beside it.
 #: ``test_left_out_files.py`` checks that the manifests name exactly these.
@@ -40,6 +40,8 @@ EXPECTED = (
     "datasets/data.scout.flood-depth-2080-2100-no-nbs@1/data/flood-depth-2080-2100-no-nbs.tif",
     "datasets/data.scout.flood-nbs-classes@1/data/flood-nbs-classes.tif",
     "datasets/data.utk.milan-mrt@1/data/milan-mrt.tif",
+    "datasets/data.x-weather.k-index-2011@1/data/k-index-2011.tif",
+    "datasets/data.x-weather.rain-2011@1/data/rain-2011.tif",
     "discovery/source.cookcounty.aerial-imagery-2025@1/tiles/"
     "c5b8e418a3e7db917ad624cb11cffa519df743fab7f8b7d50044ddd6149af772.zip",
     "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.data",

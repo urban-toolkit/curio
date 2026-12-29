@@ -43,6 +43,9 @@ SHIPPED = {
     # Stack Blocks: its code is a call into its package's module, as Spatial Join's is.
     ("curio.building-proposals@1", "stack-blocks"): {"dataTypes": ["Geometries"]},
     ("curio.builtin@1", "spatial-join"): {"dataTypes": ["Geometries"]},
+    # Ensembles: the runs both nodes read are rasters.
+    ("curio.ensembles@1", "ensemble-map"): {"dataTypes": ["Rasters"]},
+    ("curio.ensembles@1", "ensemble-over-time"): {"dataTypes": ["Rasters"]},
     ("curio.media@1", "video-frames"): {
         "tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries", "Imagery", "Video"],
     },

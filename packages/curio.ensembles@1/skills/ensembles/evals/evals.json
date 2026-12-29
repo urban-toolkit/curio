@@ -1,0 +1,98 @@
+{
+  "skill_name": "ensembles",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "packages/curio.ensembles@1/skills/ensembles/evals/files/storm-runs.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Add a map of the rain that 9 in 10 of the Kessler cloud microphysics runs stay under, at 1 am on January 12.",
+      "expected_output": "One node.create of an Ensemble Map whose code is the template's call with runs=input_0[\"rain\"], table=input_0[\"runs\"] and output_file=curio_output_file, and whose widgets hold the settings: Group by Cloud Microphysics, Group Kessler, Time 2011-01-12T01:00:00-02:00, Measure quantile and Quantile 90; the answer says to connect Storm runs to the new node.",
+      "assertions": [
+        "The answer makes one node.create of type curio.ensembles/ensemble-map, not a node of another template.",
+        "The code it writes imports ensemble_map from ensembles and returns one ensemble_map call whose runs are the rain of the loading node's dict and whose table is its table of the runs, each read from input_0 by its key.",
+        "The call takes the 90% quantile of the runs whose Cloud Microphysics is Kessler, at 1 am on January 12, 2011, each of these typed in the code or held by the widget of the node that the code reads it from.",
+        "The call passes output_file=curio_output_file.",
+        "The answer says to connect the Storm runs node, under any name that tells it, to the new node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.ensembles/ensemble-map", "count": 1},
+        {"assertion": 4, "kind": "code", "type": "curio.ensembles/ensemble-map", "pattern": "\\boutput_file\\s*=\\s*curio_output_file\\b"}
+      ]
+    },
+    {
+      "id": 2,
+      "agent": "agent.curio.dataflow-builder@1",
+      "dataflow": "packages/curio.ensembles@1/skills/ensembles/evals/files/two-runs-on-two-circles.json",
+      "prompt": "The Mean rain node stopped. It says: The table of the runs is a table with a column run, and not a dict. Can you fix it? More runs will come, and I don't want to change its code for each one.",
+      "expected_output": "A dataflow plan that gathers the runs with one Simple View: it adds one curio.builtin/vis-simple node wired from First run and Second run, one data edge each, removes the two connections that go straight from a run to Mean rain, and wires the Simple View to Mean rain in their place, with no Python node that gathers the runs and Mean rain's code left as it is; the answer says that the second run was on circle 1, where the node takes the table of the runs, and that the Simple View hands all the runs on together, so another run is one more connection to it.",
+      "assertions": [
+        "The plan adds a curio.builtin/vis-simple node fed by both runs, one data edge from each.",
+        "The plan wires that Simple View to the Mean rain node.",
+        "The plan leaves no run connected straight to the Mean rain node: it removes both of those connections.",
+        "The answer writes no code that gathers the runs: it adds no Python Computation node and leaves the Mean rain node's code as it is.",
+        "The answer says that the second run was on circle 1 (input_1), where the node takes the table of the runs, and that the Simple View hands the runs on together."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/vis-simple", "count": 1},
+        {"assertion": 1, "kind": "edge-added", "from": "curio.builtin/data-loading", "to": "curio.builtin/vis-simple", "interaction": false},
+        {"assertion": 2, "kind": "edge-added", "from": "curio.builtin/vis-simple", "to": "curio.ensembles/ensemble-map", "interaction": false},
+        {"assertion": 4, "kind": "node-added", "type": "curio.builtin/python-computation", "absent": true},
+        {"assertion": 4, "kind": "tool", "tool": "node.content.write", "node": "mean-rain", "absent": true}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Where the town of Nova Friburgo is, the Heavy rain map says 9.375. So there was a 9.4% chance of 10 mm of rain there at 1 am?",
+      "expected_output": "The answer says no: 9.375% is 3 of the 32 runs with the BMJ scheme, a count of runs and not a probability, because the runs differ in options that someone chose and are no random draws; it changes nothing.",
+      "assertions": [
+        "The answer says that the number is the share of the 32 runs with the BMJ scheme that reach 10 mm in that cell, 3 of them.",
+        "The answer says that this share is not the chance of that rain.",
+        "The answer gives a reason for it: the runs were set up by someone's choice of options and are not random draws, or they share the faults of one model.",
+        "The answer changes nothing in the dataflow."
+      ],
+      "checks": [
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "agent": "agent.curio.dataflow-builder@1",
+      "prompt": "Plan a line chart of the mean rain over time, one line for each cumulus scheme, with a band of two standard deviations around it.",
+      "expected_output": "A dataflow plan with a curio.ensembles/ensemble-over-time node wired from Storm runs, grouped by Cumulus Convection, then a Python Computation node that hands on its groups table, then a Vega-Lite chart of time by value, a line for each group with a band from low to high; no Python node computes a statistic over the runs.",
+      "assertions": [
+        "The plan adds a node of type curio.ensembles/ensemble-over-time, wired from the Storm runs node.",
+        "The plan puts a Python Computation node between it and the chart, and the chart is not wired to the Ensemble Over Time node itself.",
+        "That Python node's intent says it hands on the table groups, and no Python node of the plan computes a mean or a spread over the runs.",
+        "The chart's intent says a line for each group with a band from low to high."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.ensembles/ensemble-over-time", "count": 1},
+        {"assertion": 1, "kind": "edge-added", "from": "curio.builtin/data-loading", "to": "curio.ensembles/ensemble-over-time", "interaction": false},
+        {"assertion": 2, "kind": "edge-added", "from": "curio.ensembles/ensemble-over-time", "to": "curio.builtin/python-computation", "interaction": false},
+        {"assertion": 2, "kind": "edge-added", "from": "curio.ensembles/ensemble-over-time", "to": "curio.builtin/vis-vega", "absent": true}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "How do I get, for each cell, how many of the Kessler runs have 20 mm or more at 1 am?", "should_trigger": true},
+    {"query": "Which node gives the rain over Nova Friburgo hour by hour, with a line for each cumulus scheme and a band around it?", "should_trigger": true},
+    {"query": "The Heavy rain map is 0 nearly everywhere when I set the limit to 40. Is something broken, or is it the limit?", "should_trigger": true},
+    {"query": "Does a 25 in one cell of the Heavy rain map mean a 25% chance of 10 mm there?", "should_trigger": true},
+    {"query": "Can I count only the runs whose K-index also reaches 35? What would I have to wire, and where?", "should_trigger": true},
+    {"query": "whats the difference between the mean map and the 90% quantile map of the same runs? which one for the worst case", "should_trigger": true},
+    {"query": "I want the map of a single run, number 45. Can the same node do that?", "should_trigger": true},
+    {"query": "I drew a polygon in a Map Editor. How do I make the rain statistics count only the cells inside it?", "should_trigger": true},
+    {"query": "I load two more runs with nodes of their own. How do I hand all of them to the map node together?", "should_trigger": true},
+    {"query": "Which table do I chart to see, run by run, at what times each of the 160 runs has 10 mm somewhere?", "should_trigger": true},
+    {"query": "Color the Heavy rain map from white to dark blue.", "should_trigger": false},
+    {"query": "Rename the Storm runs node to Loading.", "should_trigger": false},
+    {"query": "Pin the Heavy rain map to the dashboard.", "should_trigger": false},
+    {"query": "Make the limit a slider from 5 to 40.", "should_trigger": false},
+    {"query": "Who changed the Heavy rain node last?", "should_trigger": false},
+    {"query": "Which license does the rain dataset have, and who made it?", "should_trigger": false},
+    {"query": "Add a note that says which night the landslides were.", "should_trigger": false},
+    {"query": "Load the municipalities of Rio de Janeiro and draw their outlines on a map.", "should_trigger": false},
+    {"query": "Explain what the Storm runs node returns.", "should_trigger": false},
+    {"query": "Is there a dataset of river levels for the same days in the Data Catalog?", "should_trigger": false}
+  ]
+}

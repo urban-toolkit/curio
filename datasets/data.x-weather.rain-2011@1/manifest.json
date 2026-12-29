@@ -1,0 +1,34 @@
+{
+  "id": "data.x-weather.rain-2011",
+  "name": "Rain in 160 weather runs, January 2011",
+  "version": "1.0.0",
+  "format": "geotiff",
+  "description": "Rain (mm, total of the 3 hours that end at the time shown) in 160 runs of the WRF weather model over the mountains north of Rio de Janeiro, for the storm of the night of 11 January 2011. One band for each run and time, 4,000 in all: each band's tags say its run, 1 to 160, and its time, 25 of them three hours apart, on the local clock with its distance from GMT. 57 by 96 cells of about 1 km in EPSG:4326. The file holds scaled whole numbers: a stored number times the band's scale, 0.0025, is the value in mm. Ensemble Map and Ensemble Over Time apply that scale; other code multiplies by it, and a map wired straight to the file shows the stored numbers. Gaps, stored as 65535: none. The runs' schemes are in data.x-weather.runs-2011, the variable's limits and intervals in data.x-weather.variables-2011. From x-weather (https://github.com/carolvfs/x-weather, branch gh-pages at 7da40d5bf44, folder data), with two faults of the published files mended (scripts/build_x_weather_datasets.py). Paper: Souza et al., Visualizing simulation ensembles of extreme weather events, Computers & Graphics 104, 2022, https://doi.org/10.1016/j.cag.2022.01.007.",
+  "publisher": "x-weather (carolvfs/x-weather)",
+  "license": "",
+  "tags": [
+    "weather",
+    "simulation",
+    "ensemble",
+    "wrf",
+    "rio de janeiro",
+    "2011",
+    "x-weather",
+    "rain",
+    "raster",
+    "geotiff"
+  ],
+  "dataFile": "data/rain-2011.tif",
+  "downloadOnFirstUse": [
+    "data/rain-2011.tif"
+  ],
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "x-weather",
+  "createdAt": "2026-11-17T00:00:00Z",
+  "updatedAt": "2026-11-17T00:00:00Z",
+  "rowCount": null,
+  "featureCount": null,
+  "schema": null
+}
