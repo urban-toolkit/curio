@@ -279,6 +279,9 @@ export const AutkGrammar = jest.fn().mockImplementation((targets: Record<string,
       // autk-db's CRS, and a load whose table the export above stands for.
       database.getWorkspaceConfiguration = () => ({ crs: 'EPSG:3395', precisionGrid: 0.01 });
       database.loadGeojson = async () => undefined;
+      // The tables of the workspace it is in, each of its source's type.
+      database.getTablesMetadata = () => sources.filter((s) => workspaceOf(s) === database.workspace)
+        .map((s) => ({ name: s.outputTableName, type: s.layerType ?? 'polygons' }));
       // A read once the database has ended fails, as one of a destroyed AutkDb does.
       database.getLayer = async (name: string) => {
         if ((dbDestroy as any)?.mock?.calls?.length > 0) throw new Error('the database was destroyed');

@@ -1,0 +1,70 @@
+{
+  "about": [
+    "A block whose shade is worked out by hand, in metres from a corner in Lower Manhattan (crs, corner), measured on squares of 2 m.",
+    "A tower 40 m tall stands 20 m south of the yard, outside everything that is measured. A shed with no height, which a node takes to be 6 m tall, stands against the south side of the court.",
+    "The sun is due south and 45 degrees up for an hour, so a shadow is as long as its building is tall: 20 by 20 m of the yard (100 of its 400 squares), and 6 m into the court (30 of its 100).",
+    "Then it is in the north-west for half an hour, and shades neither. Then it is due south for half an hour, high enough that a shadow is three quarters as long: 20 by 10 m of the yard (50 squares), and 4.5 m into the court (20).",
+    "So the yard is in shade (100 x 60 + 50 x 30) / 400 = 18.75 of the 120 minutes, and the court (30 x 60 + 20 x 30) / 100 = 24. A square's longest unbroken shade is the first hour's: 100 x 60 / 400 = 15, and 30 x 60 / 100 = 18.",
+    "The street runs through the yard 5 m from its south side: half of its 40 m is in shade both times. Two people stand 30 m into the yard, past the tower's shadow: a face is in shade while the sun is behind it.",
+    "Of the 500 squares the tower shades 15 minutes a day on average and the shed 4.8, over 2,000 square metres and 120 minutes: 250 and 80 square metres at a time.",
+    "autkShade.test.tsx and autkEveryKey.test.tsx (rays in place of the graphics card) and test_autark_shade_e2e.py (a browser's own card) read it."
+  ],
+  "crs": "EPSG:32618",
+  "corner": [583330, 4507340],
+  "city": [
+    { "box": [10, -40, 30, -20], "building_id": "tower", "height": 40 },
+    { "box": [60, -10, 80, 0], "building_id": "shed", "height": null }
+  ],
+  "yards": [
+    { "box": [0, 0, 40, 40], "name": "yard" },
+    { "box": [60, 0, 80, 20], "name": "court" }
+  ],
+  "street": [{ "line": [[0, 5], [40, 5]], "name": "street" }],
+  "eyes": [
+    { "point": [20, 30, 1.6], "name": "looks south", "way": [0, -1, 0] },
+    { "point": [20, 30, 1.6], "name": "looks north", "way": [0, 1, 0] }
+  ],
+  "sun": [
+    { "azimuth": 180, "elevation": 45, "minutes": 60, "day": "2026-12-21", "hour": 11 },
+    { "azimuth": 300, "elevation": 30, "minutes": 30, "day": "2026-12-21", "hour": 12 },
+    { "azimuth": 180, "elevation": 53.13010235415598, "minutes": 30, "day": "2026-12-21", "hour": 13 }
+  ],
+  "measured": {
+    "inside": [
+      { "name": "yard", "shade_minutes": 18.75, "longest_shade_minutes": 15, "sun_minutes": 101.25, "shade_share": 0.15625, "open_ground": 1600 },
+      { "name": "court", "shade_minutes": 24, "longest_shade_minutes": 18, "sun_minutes": 96, "shade_share": 0.2, "open_ground": 400 }
+    ],
+    "by_hour": [
+      { "name": "yard", "hour": 11, "shade_minutes": 15 },
+      { "name": "yard", "hour": 12, "shade_minutes": 0 },
+      { "name": "yard", "hour": 13, "shade_minutes": 3.75 },
+      { "name": "court", "hour": 11, "shade_minutes": 18 },
+      { "name": "court", "hour": 12, "shade_minutes": 0 },
+      { "name": "court", "hour": 13, "shade_minutes": 6 }
+    ],
+    "along": [{ "name": "street", "shade_minutes": 45, "longest_shade_minutes": 30, "sun_minutes": 75, "shade_share": 0.375 }],
+    "points": [
+      { "name": "looks south", "shade_minutes": 30, "longest_shade_minutes": 30, "sun_minutes": 90, "shade_share": 0.25 },
+      { "name": "looks north", "shade_minutes": 90, "longest_shade_minutes": 60, "sun_minutes": 30, "shade_share": 0.75 }
+    ],
+    "surfaces": [{ "building_id": "tower", "faces": 3600 }, { "building_id": "shed", "faces": 560 }],
+    "casters": [
+      { "building_id": "tower", "rank": 1, "shade_minutes": 15, "shade_area": 250, "share": 0.7575757575757576 },
+      { "building_id": "shed", "rank": 2, "shade_minutes": 4.8, "shade_area": 80, "share": 0.24242424242424243 }
+    ],
+    "cells": {
+      "box": [0, 0, 80, 40],
+      "open": 500,
+      "at": [
+        { "at": [21, 5], "shade_minutes": 90, "longest_shade_minutes": 60 },
+        { "at": [21, 15], "shade_minutes": 60, "longest_shade_minutes": 60 },
+        { "at": [21, 25], "shade_minutes": 0, "longest_shade_minutes": 0 },
+        { "at": [5, 5], "shade_minutes": 0, "longest_shade_minutes": 0 },
+        { "at": [61, 1], "shade_minutes": 90, "longest_shade_minutes": 60 },
+        { "at": [61, 5], "shade_minutes": 60, "longest_shade_minutes": 60 },
+        { "at": [61, 7], "shade_minutes": 0, "longest_shade_minutes": 0 },
+        { "at": [51, 5], "shade_minutes": null, "longest_shade_minutes": null }
+      ]
+    }
+  }
+}

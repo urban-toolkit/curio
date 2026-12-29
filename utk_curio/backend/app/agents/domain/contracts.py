@@ -1272,10 +1272,10 @@ def _pass_words(schema: dict, kind: str) -> str:
 def _pass_lines(schema: dict) -> list[str]:
     """The ``autark`` skill's lines on each kind of compute pass but the
     GPGPU one: a render pass, with how its viewpoints look their own way and
-    how it counts by class, an ``impact`` pass, those the grammar runs on the
-    CPU, with the windows' rows and columns, and what a node asks of the tables
-    a pass sees from places. A line of a pass or a key *schema*, the schema of
-    what a node runs, does not hold is left out."""
+    how it counts by class, an ``impact`` and a ``shade`` pass, those the
+    grammar runs on the CPU, with the windows' rows and columns, and what a
+    node asks of the tables a pass sees from places. A line of a pass or a key
+    *schema*, the schema of what a node runs, does not hold is left out."""
     lines: list[str] = []
     passes = _compute_passes(schema)
 
@@ -1288,17 +1288,18 @@ def _pass_lines(schema: dict) -> list[str]:
         lines.append("  - " + _render_words(render))
         if takes(RENDER_PASS, "viewpoints.direction"):
             lines.append("    - " + _autk_words("looks"))
-    impact = passes.get(IMPACT_PASS, ("", []))[1]
-    if impact:
-        required = [field for field in impact[0].get("required", []) if field != "type"]
-        lines.append("  - " + _autk_words("impact", fields=_every(required)))
+    for kind in (IMPACT_PASS, SHADE_PASS):
+        branches = passes.get(kind, ("", []))[1]
+        if branches:
+            required = [field for field in branches[0].get("required", []) if field != "type"]
+            lines.append("  - " + _autk_words(kind, fields=_every(required)))
     for kind in AUTK_CPU_PASSES:
         words = _pass_words(schema, kind)
         if words:
             lines.append(f"  - {words}")
         if takes(kind, "rowHeight"):
             lines.append("    - " + _autk_words("window-keys"))
-    if impact:
+    if IMPACT_PASS in passes:
         lines.append("  - " + _autk_words("places"))
     return lines
 

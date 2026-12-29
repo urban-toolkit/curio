@@ -20,6 +20,7 @@
  * The grammar build reads autk-db too, which each suite stands in itself.
  */
 import * as path from 'path';
+import { onTheCard, pictures, rays } from './shadeByRays';
 
 /** Autark's packages, as the app installs them. */
 const AUTARK = path.resolve(__dirname, '../../../node_modules/@urban-toolkit');
@@ -35,6 +36,10 @@ type Scope = 'validation' | 'internal' | 'out-of-memory';
 export const computeRuns = {
   gpgpu: jest.fn(async (params: any): Promise<any> => params.collection),
   render: jest.fn(async (params: any): Promise<any> => params.viewpoints.collection),
+  /** Each set of pictures a shade pass takes from the sun, by how many points, how many directions and how fine. */
+  sun: jest.fn((_asked: { points: number; directions: number; resolution: number }) => undefined),
+  /** Each question a shade pass asks by rays: from how many points, toward how many directions, and for which buildings. */
+  rays: jest.fn((_asked: { points: number; directions: number; query: any }) => undefined),
 };
 
 /** The GPU error each error scope reports when it is popped; none unless a suite sets one. */
@@ -73,8 +78,9 @@ function computeBuild(): any {
 
 /**
  * autk-compute, as the stand-in: its pipelines and its engine, every one on its
- * shared device, and its own functions that find where a pass looks from and
- * each of its looks, which need no GPU.
+ * shared device, its own functions that find where a pass looks from and
+ * each of its looks, which need no GPU, and what a `shade` pass asks of it,
+ * answered by rays (_support/shadeByRays).
  */
 export const autkComputeModule = {
   generateViewOrigins: (...given: any[]) => computeBuild().generateViewOrigins(...given),
@@ -88,7 +94,30 @@ export const autkComputeModule = {
     run(params: any) {
       return inErrorScopes('ComputeRender', () => computeRuns.render(params));
     }
+    async prepare(city: any) {
+      const scene = pictures(city);
+      return {
+        ...scene,
+        runGpu(card: unknown, options: any) {
+          computeRuns.sun({ points: city.receivers.length / 3, directions: options.sampling.directions.length, resolution: options.resolution });
+          return inErrorScopes('directional occlusion', () => scene.runGpu(card, options));
+        },
+      };
+    }
   },
+  ComputeRaycast: class {
+    async prepare(city: any) {
+      const scene = rays(city);
+      return {
+        ...scene,
+        run(options: any) {
+          computeRuns.rays({ points: options.origins.length / 3, directions: options.sampling.directions.length, query: options.query });
+          return scene.run(options);
+        },
+      };
+    }
+  },
+  GpuWorkspace: { run: onTheCard },
   AutkComputeEngine: class {
     gpgpuPipeline(params: any) {
       return inErrorScopes('ComputeGpgpu', () => computeRuns.gpgpu(params));
@@ -163,6 +192,8 @@ export function resetComputeStandIns(): void {
   computeRuns.gpgpu.mockImplementation(async (params: any) => params.collection);
   computeRuns.render.mockReset();
   computeRuns.render.mockImplementation(async (params: any) => params.viewpoints.collection);
+  computeRuns.sun.mockClear();
+  computeRuns.rays.mockClear();
   gpuErrors.next = {};
   scopes.length = 0;
   computeDevice.pushErrorScope.mockClear();
