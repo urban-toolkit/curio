@@ -9,8 +9,11 @@ at a row of a table (``standAt``) and opens a group of columns in a plot's
 ``axis``. So the ``autark`` skill says how each is written, and what a node asks
 of the tables, the reply schema a provider holds a reply to keeps each key, in
 both flavors, and the agents' document check takes each, and refuses, in the
-grammar's words or the schema's, what the grammar's run refuses. Everything is
-imported inside each test, so a checkout without it fails each test on its own.
+grammar's words or the schema's, the mistakes below as the grammar's run does.
+It does not refuse all that a run refuses: what hangs on the rows, such as a
+column no building has, and a column a window has of its own, the run alone
+tells. Everything is imported inside each test, so a checkout without it fails
+each test on its own.
 """
 from __future__ import annotations
 
@@ -170,8 +173,33 @@ def test_the_passes_the_check_knows_are_the_schemas():
     pytest.param({"map": {"camera": {"standAt": {**STAND, "picked": ["a"]}}, "layerRefs": LAYERS}},
                  'map.camera.standAt: missing "key"', id="a-pick-in-no-column"),
     pytest.param({"plot": {"mark": "bar", "dataRef": "input_0", "axis": [{"startsWith": "a_"}, "n"]}}, "plot.axis[0]", id="a-group-on-a-bar-chart"),
+    pytest.param(
+        {"compute": [{**IMPACT, "aggregation": {"type": "objects"}, "layers": [{**LAYER, "objectIdProperty": "building_id"}] * 2}]},
+        'Impact pass "change": ComputeRender: duplicate layer id "city" is not allowed for object aggregation.',
+        id="two-layers-of-one-id-counted-by-building",
+    ),
+    pytest.param(
+        {"compute": [{**IMPACT, "aggregation": {**IMPACT["aggregation"], "backgroundLayerType": "buildings"}}]},
+        'Impact pass "change": "buildings" is a class of layer "city" and the name of the background: rename one.',
+        id="a-background-named-as-a-layers-type",
+    ),
+    pytest.param(
+        {"compute": [{"type": "windows", "dataRef": "input_0", "outputTableName": "w", "rowHeight": 3, "columns": ["building_id"], "indexColumnName": "building_id"}]},
+        'Windows pass "w": indexColumnName "building_id" is a column the windows have already: give their numbers another name.',
+        id="windows-numbered-in-a-column-they-carry",
+    ),
+    pytest.param(
+        {"plot": {"id": "views", "mark": "table", "dataRef": "input_0", "axis": [{"startsWith": "a_"}], "axisLabels": ["x"]}},
+        'Plot "views": axisLabels cannot be set beside a group of columns in axis, which titles its own.',
+        id="titles-beside-a-group",
+    ),
+    pytest.param(
+        {"plot": {"mark": "parallel-coordinates", "dataRef": "input_0", "axis": [{"startsWith": "a_", "domain": [1, 0]}]}},
+        'Plot "input_0": domain of the group of columns "a_" must hold two numbers, [low, high], with low less than high, not [1,0].',
+        id="a-domain-from-high-to-low",
+    ),
 ])
-def test_the_document_check_refuses_what_the_run_refuses(document, said):
+def test_the_document_check_refuses_a_mistake_as_the_run_does(document, said):
     from utk_curio.backend.app.agents.domain import document_validation as dv
 
     result = dv.validate(AUTK, json.dumps(document))

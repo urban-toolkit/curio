@@ -764,18 +764,53 @@ def _legend_refusal(view: object, index: int) -> str | None:
 def _pass_refusal(held: object) -> str | None:
     """What autk-grammar's compute adapter refuses of the compute pass *held*,
     in its words, else None, of what its schema does not refuse or refuses in
-    words that do not say it: a ``type`` it does not know (``AUTK_PASSES``),
-    and a key of an ``impact`` pass on a ``render`` pass, which compares no
-    two cities: a layer's ``afterRef``, else ``limit``."""
+    words that do not say it: a ``type`` it does not know (``AUTK_PASSES``);
+    a key of an ``impact`` pass on a ``render`` pass, which compares no two
+    cities, a layer's ``afterRef``, else ``limit``; two layers of one ``id`` in
+    an ``impact`` pass that counts buildings, and its background named as a
+    type it counts; and windows numbered in a column they carry. What hangs on
+    the rows, and a column a window has of its own, the run alone refuses."""
     if not isinstance(held, dict):
         return None
-    if "type" in held and held["type"] not in AUTK_PASSES:
-        return _fill(AUTK_GRAMMAR_REFUSES["unknownPassType"], type="null" if held["type"] is None else str(held["type"]))
-    if held.get("type") != RENDER_PASS:
+    kind, table = held.get("type"), str(held.get("outputTableName"))
+    if "type" in held and kind not in AUTK_PASSES:
+        return _fill(AUTK_GRAMMAR_REFUSES["unknownPassType"], type="null" if kind is None else str(kind))
+    layers = [layer for layer in _listed(held.get("layers")) if isinstance(layer, dict)]
+    if kind == RENDER_PASS:
+        second = next((layer for layer in layers if "afterRef" in layer), None)
+        key = f'the afterRef of layer "{second.get("id")}"' if second else "limit" if "limit" in held else None
+        return _fill(AUTK_GRAMMAR_REFUSES["renderCompares"], table=table, key=key) if key else None
+    if kind == IMPACT_PASS:
+        counts = held.get("aggregation") if isinstance(held.get("aggregation"), dict) else {}
+        ids = [layer.get("id") for layer in layers]
+        twice = next((name for at, name in enumerate(ids) if name in ids[:at]), None)
+        if counts.get("type") == "objects" and twice is not None:
+            return _fill(AUTK_GRAMMAR_REFUSES["layerIdTwice"], table=table, layer=str(twice))
+        background = counts.get("backgroundLayerType") if counts.get("includeBackground") and counts.get("by") != "class" else None
+        named = next((layer for layer in layers if background is not None and layer.get("type") == background), None)
+        if named:
+            return _fill(AUTK_GRAMMAR_REFUSES["backgroundIsClass"], table=table, background=str(background), layer=str(named.get("id")))
+    if kind == "windows" and held.get("indexColumnName") in [str(column).split(".")[0] for column in _listed(held.get("columns"))]:
+        return _fill(AUTK_GRAMMAR_REFUSES["windowNumbersTaken"], table=table, column=str(held["indexColumnName"]))
+    return None
+
+
+def _axis_refusal(view: object) -> str | None:
+    """What autk-grammar's plot adapter refuses of the groups of columns in the
+    ``axis`` of the plot *view*, in its words, else None, of what its schema
+    does not say: ``axisLabels`` beside one, and a ``domain`` from high to low."""
+    groups = [entry for entry in _listed(view.get("axis")) if isinstance(entry, dict)] if isinstance(view, dict) else []
+    if not groups:
         return None
-    layer = next((layer for layer in _listed(held.get("layers")) if isinstance(layer, dict) and "afterRef" in layer), None)
-    key = f'the afterRef of layer "{layer.get("id")}"' if layer else "limit" if "limit" in held else None
-    return _fill(AUTK_GRAMMAR_REFUSES["renderCompares"], table=str(held.get("outputTableName")), key=key) if key else None
+    plot = str(_plot_name(view))
+    if "axisLabels" in view:
+        return _fill(AUTK_GRAMMAR_REFUSES["labelsBesideGroup"], plot=plot)
+    for group in groups:
+        ends = group.get("domain")
+        if isinstance(ends, list) and len(ends) == 2 and all(type(end) in (int, float) for end in ends) and ends[0] >= ends[1]:
+            return _fill(AUTK_GRAMMAR_REFUSES["groupDomain"], plot=plot, group=json.dumps(group.get("startsWith")),
+                         domain=json.dumps(ends, separators=(",", ":")))
+    return None
 
 
 def autk_origin_refusal(document: object) -> str | None:
@@ -813,10 +848,11 @@ def autk_grammar_refusal(document: object) -> str | None:
     (autk-grammar 5.5.1), and which 5.7.0's schema refuses too, in other
     words. The sources in the order of ``data``. Then what its compute adapter
     refuses of a pass (``_pass_refusal``), the passes in the order of
-    ``compute``. Last what its map adapter refuses of a map: a camera that
+    ``compute``. Then what its map adapter refuses of a map: a camera that
     stands at a place (``standAt``) on a map with ``terrain``, and its
     ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``), which its schema only
-    describes, the maps in the order of ``map``. What
+    describes, the maps in the order of ``map``. Last what its plot adapter
+    refuses of a plot's groups of columns (``_axis_refusal``). What
     it refuses of a map that nothing places is ``autk_origin_refusal``."""
     if not isinstance(document, dict):
         return None
@@ -855,6 +891,10 @@ def autk_grammar_refusal(document: object) -> str | None:
         if isinstance(camera, dict) and camera.get("standAt") and view.get("terrain"):
             return _fill(AUTK_GRAMMAR_REFUSES["standOnTerrain"], map=str(index))
         refusal = _legend_refusal(view, index)
+        if refusal:
+            return refusal
+    for view in _listed(document.get("plot")):
+        refusal = _axis_refusal(view)
         if refusal:
             return refusal
     return None
