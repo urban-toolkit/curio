@@ -1,0 +1,32 @@
+{
+"type": "FeatureCollection",
+"name": "places",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"xy_coordinate_resolution": 0.0001,
+"features": [
+{ "type": "Feature", "properties": { "name": "Academy of Sciences" }, "geometry": { "type": "Point", "coordinates": [ -122.4661, 37.7699 ] } },
+{ "type": "Feature", "properties": { "name": "Alcatraz" }, "geometry": { "type": "Point", "coordinates": [ -122.423, 37.8267 ] } },
+{ "type": "Feature", "properties": { "name": "Castro Theatre" }, "geometry": { "type": "Point", "coordinates": [ -122.435, 37.762 ] } },
+{ "type": "Feature", "properties": { "name": "City Hall" }, "geometry": { "type": "Point", "coordinates": [ -122.4193, 37.7793 ] } },
+{ "type": "Feature", "properties": { "name": "City Lights Bookstore" }, "geometry": { "type": "Point", "coordinates": [ -122.4065, 37.7976 ] } },
+{ "type": "Feature", "properties": { "name": "Clarion Alley" }, "geometry": { "type": "Point", "coordinates": [ -122.421, 37.763 ] } },
+{ "type": "Feature", "properties": { "name": "Cliff House" }, "geometry": { "type": "Point", "coordinates": [ -122.5139, 37.7785 ] } },
+{ "type": "Feature", "properties": { "name": "Coit Tower" }, "geometry": { "type": "Point", "coordinates": [ -122.4058, 37.8024 ] } },
+{ "type": "Feature", "properties": { "name": "Conservatory of Flowers" }, "geometry": { "type": "Point", "coordinates": [ -122.4603, 37.7726 ] } },
+{ "type": "Feature", "properties": { "name": "DNA Lounge" }, "geometry": { "type": "Point", "coordinates": [ -122.4127, 37.771 ] } },
+{ "type": "Feature", "properties": { "name": "Dolores Park" }, "geometry": { "type": "Point", "coordinates": [ -122.4269, 37.7596 ] } },
+{ "type": "Feature", "properties": { "name": "Ferry Building" }, "geometry": { "type": "Point", "coordinates": [ -122.3937, 37.7955 ] } },
+{ "type": "Feature", "properties": { "name": "Golden Gate Bridge" }, "geometry": { "type": "Point", "coordinates": [ -122.4782, 37.8172 ] } },
+{ "type": "Feature", "properties": { "name": "Great American Music Hall" }, "geometry": { "type": "Point", "coordinates": [ -122.4188, 37.785 ] } },
+{ "type": "Feature", "properties": { "name": "Japan Center" }, "geometry": { "type": "Point", "coordinates": [ -122.4297, 37.7851 ] } },
+{ "type": "Feature", "properties": { "name": "Moscone Center" }, "geometry": { "type": "Point", "coordinates": [ -122.4016, 37.7842 ] } },
+{ "type": "Feature", "properties": { "name": "Oracle Park" }, "geometry": { "type": "Point", "coordinates": [ -122.3893, 37.7786 ] } },
+{ "type": "Feature", "properties": { "name": "Palace of Fine Arts" }, "geometry": { "type": "Point", "coordinates": [ -122.4484, 37.8029 ] } },
+{ "type": "Feature", "properties": { "name": "Pier 39" }, "geometry": { "type": "Point", "coordinates": [ -122.4104, 37.8098 ] } },
+{ "type": "Feature", "properties": { "name": "San Francisco Zoo" }, "geometry": { "type": "Point", "coordinates": [ -122.503, 37.7331 ] } },
+{ "type": "Feature", "properties": { "name": "Treasure Island" }, "geometry": { "type": "Point", "coordinates": [ -122.3745, 37.8219 ] } },
+{ "type": "Feature", "properties": { "name": "Twin Peaks" }, "geometry": { "type": "Point", "coordinates": [ -122.4477, 37.7544 ] } },
+{ "type": "Feature", "properties": { "name": "Union Square" }, "geometry": { "type": "Point", "coordinates": [ -122.4075, 37.788 ] } },
+{ "type": "Feature", "properties": { "name": "de Young Museum" }, "geometry": { "type": "Point", "coordinates": [ -122.4687, 37.7715 ] } }
+]
+}

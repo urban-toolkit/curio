@@ -1,0 +1,90 @@
+{
+  "skill_name": "activity-pulses",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "docs/examples/48-urban-pulse-city-rhythms.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Compare the places by their hours alone, not by weekday or month.",
+      "expected_output": "One node.settings.write on the Similar Pulses node similar-rhythms whose widget compare_by is hour alone, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Similar Pulses node similar-rhythms with node.settings.write.",
+        "The widgets it writes set compare_by to hour alone.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "similar-rhythms"},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The paper counts a peak only when its persistence is 0.2 or more, and sets no limit on how many. Do the same for New York's pulses.",
+      "expected_output": "One node.settings.write on the Find Pulses node new-york-pulses whose widgets set least to 0.2 and most to 0, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Find Pulses node new-york-pulses with node.settings.write.",
+        "The widgets it writes set least to 0.2 and most to 0.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "new-york-pulses"},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a table of New York's pulses that are significant at 2 in the morning, the highest ranked first.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code reads the pulses and the beats by their keys, keeps the beats of resolution hour whose label is 02 and that are significant, and returns those pulses by rank, with the answer connecting new-york-names or new-york-pulses to it, or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes keeps the rows of beats whose resolution is hour, whose label is 02 or whose step is 2, and that are significant.",
+        "The code returns those pulses in the order of their rank, the highest first.",
+        "The answer connects a node that hands on New York's pulses and beats to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "significant"}
+      ]
+    },
+    {
+      "id": 4,
+      "agent": "agent.curio.dataflow-builder@1",
+      "prompt": "Plan steps that find the pulses of New York's weekends alone, from the same photos, and compare them with New York's pulses of the whole week.",
+      "expected_output": "A dataflow plan with one node of type curio.activity-pulses/activity-grids wired from new-york-photos, whose only is Weekend, one of type curio.activity-pulses/find-pulses wired from it, and one of type curio.activity-pulses/similar-pulses that takes both sets of pulses, with no Python node of its own counting the photos or finding the peaks.",
+      "assertions": [
+        "The answer writes a dataflow plan with a node of type curio.activity-pulses/activity-grids wired from the node new-york-photos.",
+        "The plan sets that node's widget only to Weekend.",
+        "The plan wires that node into a new node of type curio.activity-pulses/find-pulses.",
+        "The plan compares the two sets of pulses with a node of type curio.activity-pulses/similar-pulses.",
+        "The plan adds no curio.builtin/python-computation node that counts the photos or finds the peaks."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.activity-pulses/activity-grids"},
+        {"assertion": 3, "kind": "node-added", "type": "curio.activity-pulses/find-pulses"},
+        {"assertion": 4, "kind": "node-added", "type": "curio.activity-pulses/similar-pulses"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Which places in San Francisco are busy at the same hours as Times Square?", "should_trigger": true},
+    {"query": "What does a distance of 4.19 between two places mean here?", "should_trigger": true},
+    {"query": "How do I do the same for Chicago, with a file of bike trips?", "should_trigger": true},
+    {"query": "I drew a region on the map and nothing changed in the similarity chart. Why?", "should_trigger": true},
+    {"query": "which spots only stand out late at night", "should_trigger": true},
+    {"query": "My events have UTC timestamps. Where do I turn them into local time?", "should_trigger": true},
+    {"query": "What is the difference between a significant maximum and a maximum in the beats?", "should_trigger": true},
+    {"query": "How would I see whether weekends have other hot spots than weekdays?", "should_trigger": true},
+    {"query": "Why are there 95 pulses and not more?", "should_trigger": true},
+    {"query": "Can I count a photo farther from where it was taken, say 300 meters?", "should_trigger": true},
+    {"query": "Rename this dataflow to City rhythms.", "should_trigger": false},
+    {"query": "Who changed the Names node last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Pin the Ranks chart to the dashboard.", "should_trigger": false},
+    {"query": "Find a dataset of subway stations in New York.", "should_trigger": false},
+    {"query": "Make the Time menu radio buttons instead of a dropdown.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "Use a dark base map under both maps.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false}
+  ]
+}

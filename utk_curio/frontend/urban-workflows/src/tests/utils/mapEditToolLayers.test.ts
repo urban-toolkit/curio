@@ -6,7 +6,8 @@
  * changes with every move, and its lines only when one enters it or leaves it.
  *
  * The map stands in for autk-map 5's: a layer loaded is added last to its
- * layers, over the others, and a layer removed leaves them.
+ * layers, over the others, a layer removed leaves them, and a layer whose lines
+ * have no length is refused.
  */
 import type { Geometry } from "../../utils/editFeatures/editFeatures";
 import { DEGREES, MAP_METRES } from "../../utils/editFeatures/layerCoordinates";
@@ -16,6 +17,11 @@ import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/ma
 const LINES = "Map Editor: lines";
 const AREA = "Map Editor: area";
 const SHAPE = "Map Editor: shape";
+const CORNERS = "Map Editor: corners";
+
+/** Whether a feature is a line whose points are all one place. */
+const hasNoLength = ({ geometry }: { geometry: { type: string; coordinates: any } }): boolean =>
+  geometry.type === "LineString" && geometry.coordinates.every(([x, y]: [number, number]) => x === geometry.coordinates[0][0] && y === geometry.coordinates[0][1]);
 
 /** A map with no layers yet, which keeps the id of each layer it loads in *loads*. */
 function toolMap() {
@@ -26,6 +32,7 @@ function toolMap() {
     loads,
     layerManager: { layers },
     loadCollection: jest.fn((id: string, { collection }: { collection: { features: any[] } }) => {
+      if (collection.features.every(hasNoLength)) throw new Error(`Layer "${id}" was not created: its features gave an empty polylines mesh.`);
       loads.push(id);
       layers.push({ layerInfo: { id }, features: collection.features });
     }),
@@ -47,6 +54,15 @@ const dragging = (lit: readonly Geometry[], right: number): MapEditTools => ({
   shapes: [{ type: "Polygon", coordinates: [[[0, 0], [right, 0], [right, 10], [0, 10], [0, 0]]] }],
   path: [],
   corners: [],
+  midpoints: [],
+  hidden: null,
+});
+
+/** The tools while a shape is drawn: its corners so far, then the pointer. */
+const drawing = (corners: [number, number][], pointer: [number, number]): MapEditTools => ({
+  shapes: [],
+  path: [...corners, pointer],
+  corners,
   midpoints: [],
   hidden: null,
 });
@@ -81,6 +97,25 @@ test("a box dragged on loads its lines again only when one enters it or leaves i
   // Let go, the map keeps none of them.
   showMapEditTools(map, null, MAP_METRES);
   expect(map.layers).toEqual([]);
+});
+
+test("a shape's first corner shows while the pointer is still on it, and its line once the pointer moves", () => {
+  const warned = jest.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const map = toolMap();
+    showMapEditTools(map, drawing([[1, 1]], [1, 1]), MAP_METRES);
+    expect(layersOf(map)).toEqual([CORNERS]);
+
+    showMapEditTools(map, drawing([[1, 1]], [3, 2]), MAP_METRES);
+    expect(layersOf(map)).toEqual([SHAPE, CORNERS]);
+
+    // The second corner, with the pointer on it: the line stays.
+    showMapEditTools(map, drawing([[1, 1], [3, 2]], [3, 2]), MAP_METRES);
+    expect(layersOf(map)).toEqual([SHAPE, CORNERS]);
+    expect(warned).not.toHaveBeenCalled();
+  } finally {
+    warned.mockRestore();
+  }
 });
 
 test("one list of lines is drawn again once their coordinates go to the map another way", () => {

@@ -300,7 +300,7 @@ class NoBackendTestIsLostTest(unittest.TestCase):
         nothing: this session collected no e2e test.
         """
         unit = sorted(job for job in self.listed if job.startswith("unit-"))
-        self.assertEqual(unit, [f"unit-backend-{k}" for k in range(1, self.PARTS + 1)])
+        self.assertEqual(unit, sorted(f"unit-backend-{k}" for k in range(1, self.PARTS + 1)))
         others = {job: keys for job, keys in self.listed.items() if not job.startswith("unit-")}
         self.assertEqual(others, {job: [] for job in others})
         for k, piece in enumerate(self.pieces, 1):
