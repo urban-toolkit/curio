@@ -332,28 +332,43 @@ def _workspace_of(held: object) -> str | None:
 
 def sees_from_places(held: object) -> bool:
     """Whether the compute pass *held* measures what is seen from places: an
-    ``impact`` pass, and a ``render`` pass whose viewpoints look their own way
-    (``direction``) or that counts by class (``by``, a layer's
+    ``impact`` pass, a ``shade`` pass, which asks of each place whether a
+    building hides the sun there, and a ``render`` pass whose viewpoints look
+    their own way (``direction``) or that counts by class (``by``, a layer's
     ``classProperty``). ``seesFromPlaces`` is the node's twin."""
-    if not isinstance(held, dict) or held.get("type") not in ("impact", "render"):
+    if not isinstance(held, dict) or held.get("type") not in ("impact", "shade", "render"):
         return False
     writes = lambda entry, key: isinstance(entry, dict) and key in entry  # noqa: E731
-    return held["type"] == "impact" or writes(held.get("viewpoints"), "direction") or writes(held.get("aggregation"), "by") or any(
+    return held["type"] != "render" or writes(held.get("viewpoints"), "direction") or writes(held.get("aggregation"), "by") or any(
         writes(layer, "classProperty") for layer in _list_of(held.get("layers")))
 
 
-def _tables_of_rows(held: object) -> list[str]:
-    """The tables of the compute pass *held* that may be no raster: its
-    ``dataRef``, and all that a pass sees from places (``sees_from_places``):
-    its viewpoints and its layers' in either city. ``tablesOfRows`` is the
-    node's twin."""
+def _writes_raster(held: dict) -> bool:
+    """Whether the compute pass *held* writes a raster: a ``shade`` pass over
+    the ``cells`` of its areas. ``writesRaster`` is the node's twin."""
+    receivers = held.get("receivers")
+    strategy = receivers.get("strategy") if isinstance(receivers, dict) else None
+    return held.get("type") == "shade" and isinstance(strategy, dict) and strategy.get("type") == "cells"
+
+
+def _tables_of_rows(held: object) -> list[tuple[str, str | None]]:
+    """The tables of the compute pass *held* that may be no raster, each with
+    the workspace it is read in: its ``dataRef``, and all that a pass sees from
+    places (``sees_from_places``): its viewpoints, a ``shade`` pass's
+    receivers, its layers' in either city, and a ``shade`` pass's sun, in the
+    workspace ``sun`` names, else the pass's. ``tablesOfRows`` is the node's
+    twin."""
     if not isinstance(held, dict):
         return []
-    tables = [held.get("dataRef")]
+    names = [held.get("dataRef")]
     if sees_from_places(held):
-        tables = [_field_of(held.get("viewpoints"), "dataRef")]
-        tables += [_field_of(layer, key) for layer in _list_of(held.get("layers")) for key in ("dataRef", "afterRef")]
-    return [table for table in tables if isinstance(table, str)]
+        names = [_field_of(held.get(key), "dataRef") for key in ("viewpoints", "receivers")]
+        names += [_field_of(layer, key) for layer in _list_of(held.get("layers")) for key in ("dataRef", "afterRef")]
+    tables = [(name, _workspace_of(held)) for name in names]
+    if held.get("type") == "shade" and isinstance(sun := held.get("sun"), dict):
+        own = sun if sun.get("workspace") is not None else held
+        tables.append((sun.get("dataRef"), _workspace_of(own)))
+    return [(name, workspace) for name, workspace in tables if isinstance(name, str)]
 
 
 def autk_raster_pass_problem(document: object, rasters) -> str | None:
@@ -361,7 +376,8 @@ def autk_raster_pass_problem(document: object, rasters) -> str | None:
     else None: the first pass whose ``dataRef``, in the pass's workspace, is one
     of *rasters* (each ``{"name", "workspace"}``, the workspace left out for the
     default one), or one of the tables a pass sees from places
-    (``_tables_of_rows``), with where it is written, as a key a node does not
+    (``_tables_of_rows``), or the raster a pass before it wrote
+    (``_writes_raster``), with where it is written, as a key a node does not
     run yet is told (the file's ``rasterPass``). A pass computes one value for
     each feature of the table it reads, and a raster holds all its cells in one
     feature, of which nothing is seen. ``autkRasterPassProblem`` is the node's
@@ -369,10 +385,18 @@ def autk_raster_pass_problem(document: object, rasters) -> str | None:
     if not isinstance(document, dict):
         return None
     held_rasters = {(raster.get("name"), _workspace_of(raster)) for raster in rasters}
+    # The rasters the passes before this one wrote: a later pass can write rows under the name of one.
+    made: set[tuple[str, str | None]] = set()
     for path, held in _objects_at(document, "compute[]"):
         for table in _tables_of_rows(held):
-            if (table, _workspace_of(held)) in held_rasters:
-                return _not_run_yet(_fill(_AUTK_GRAMMAR["rasterPass"], table=table), path)
+            if table in held_rasters or table in made:
+                return _not_run_yet(_fill(_AUTK_GRAMMAR["rasterPass"], table=table[0]), path)
+        written = _field_of(held, "outputTableName")
+        if written is None:
+            continue
+        made.discard((written, _workspace_of(held)))
+        if _writes_raster(held):
+            made.add((written, _workspace_of(held)))
     return None
 
 
@@ -511,9 +535,8 @@ def autk_flow_data_problem(document: object) -> str | None:
         return None
 
     def over(held: object) -> str | None:
-        table = _field_of(held, "dataRef")
-        viewpoints = held.get("viewpoints") if isinstance(held, dict) else None
-        return table if table is not None else _field_of(viewpoints, "dataRef")
+        sources = [held, *(held.get(key) for key in ("viewpoints", "receivers"))] if isinstance(held, dict) else []
+        return next((table for source in sources if (table := _field_of(source, "dataRef")) is not None), None)
 
     for path, view in _objects_at(document, "map[]"):
         table = _field_of(view.get("flowData") if isinstance(view, dict) else None, "dataRef")
@@ -553,9 +576,9 @@ def autk_key_problem(document: object) -> str | None:
     then a map's trips read from a table a compute pass writes
     (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
     both as elements and row by row (``autk_osm_elements_problem``), then a
-    compute pass over a raster the document's own data writes
-    (``autk_raster_pass_problem``), and last tiles selected on a map with
-    terrain (``autk_tiles_on_terrain_problem``).
+    compute pass over a raster the document's own data, or a pass before it,
+    writes (``autk_raster_pass_problem``), and last tiles selected on a map
+    with terrain (``autk_tiles_on_terrain_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -761,6 +784,47 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
+def _shade_refusal(held: dict, table: str) -> str | None:
+    """What autk-grammar's compute adapter refuses of the keys of the
+    ``shade`` pass *held*, which writes *table*, in its words, else None, of
+    what its schema does not refuse or refuses in words that do not say it: a
+    ``normal`` beside a strategy that asks none; over walls and roofs
+    (``surfaces``), a layer raised by a ``heightScale`` without its buildings'
+    ids; the raster of ``cells`` drawn as another type or written back; and,
+    counting who casts the shade (``casters``), a strategy other than
+    ``inside``, a ``by``, a layer without ids, ``measures`` and ``resolution``."""
+    receivers = held.get("receivers")
+    strategy = receivers.get("strategy") if isinstance(receivers, dict) else None
+    strategy = strategy if isinstance(strategy, dict) else {}
+    kind = strategy.get("type")
+    layers = [layer for layer in _listed(held.get("layers")) if isinstance(layer, dict)]
+
+    def says(rule: str, **values: str) -> str:
+        return _fill(AUTK_GRAMMAR_REFUSES[rule], table=table, **values)
+
+    if kind != "points" and "normal" in strategy:
+        return says("shadeKey", where=f'strategy "{kind}"', key="normal", takes="type and spacing")
+    raised = next((layer for layer in layers if "heightScale" in layer and "objectIdProperty" not in layer), None)
+    if kind == "surfaces" and raised:
+        return says("shadeScaleWithoutIds", layer=str(raised.get("id")))
+    if kind == "cells" and held.get("layerType", "raster") != "raster":
+        return says("shadeRasterType", type=str(held["layerType"]))
+    if kind == "cells" and held.get("writeBack"):
+        return says("shadeRasterKept")
+    counts = held.get("aggregation")
+    if not isinstance(counts, dict) or counts.get("type") != "casters":
+        return None
+    if kind != "inside":
+        return says("castersGround")
+    if "by" in held:
+        return says("castersBy")
+    if any("objectIdProperty" not in layer for layer in layers):
+        return says("castersWithoutIds")
+    unread = next((key for key in held if key in ("measures", "resolution")), None)
+    return says("shadeKey", where="a pass of casters", key=unread, takes=(
+        "type, workspace, outputTableName, layerType, writeBack, layers, sun, receivers and aggregation")) if unread else None
+
+
 def _pass_refusal(held: object) -> str | None:
     """What autk-grammar's compute adapter refuses of the compute pass *held*,
     in its words, else None, of what its schema does not refuse or refuses in
@@ -768,8 +832,10 @@ def _pass_refusal(held: object) -> str | None:
     a key of an ``impact`` pass on a ``render`` pass, which compares no two
     cities, a layer's ``afterRef``, else ``limit``; two layers of one ``id`` in
     an ``impact`` pass that counts buildings, and its background named as a
-    type it counts; and windows numbered in a column they carry. What hangs on
-    the rows, and a column a window has of its own, the run alone refuses."""
+    type it counts; the keys of a ``shade`` pass that do not go together
+    (``_shade_refusal``); and windows numbered in a column they carry. What
+    hangs on the rows, and a column a window has of its own, the run alone
+    refuses."""
     if not isinstance(held, dict):
         return None
     kind, table = held.get("type"), str(held.get("outputTableName"))
@@ -790,6 +856,8 @@ def _pass_refusal(held: object) -> str | None:
         named = next((layer for layer in layers if background is not None and layer.get("type") == background), None)
         if named:
             return _fill(AUTK_GRAMMAR_REFUSES["backgroundIsClass"], table=table, background=str(background), layer=str(named.get("id")))
+    if kind == SHADE_PASS:
+        return _shade_refusal(held, table)
     if kind == "windows" and held.get("indexColumnName") in [str(column).split(".")[0] for column in _listed(held.get("columns"))]:
         return _fill(AUTK_GRAMMAR_REFUSES["windowNumbersTaken"], table=table, column=str(held["indexColumnName"]))
     return None
@@ -1175,12 +1243,16 @@ def _render_words(render: dict) -> str:
 #: what changes between them.
 IMPACT_PASS = "impact"
 
+#: The ``type`` of a shade pass: where buildings cast shade, for how long, or
+#: which of them cast it.
+SHADE_PASS = "shade"
+
 #: The compute passes autk-grammar runs on the CPU, by their ``type``: the
 #: ``autark`` skill gives a line to each, after the render pass's.
 AUTK_CPU_PASSES = ("windows", "clusters")
 
 #: Every ``type`` a compute pass can have. autk-grammar's run refuses another.
-AUTK_PASSES = (GPGPU_PASS, RENDER_PASS, IMPACT_PASS, *AUTK_CPU_PASSES)
+AUTK_PASSES = (GPGPU_PASS, RENDER_PASS, IMPACT_PASS, SHADE_PASS, *AUTK_CPU_PASSES)
 
 
 def _pass_words(schema: dict, kind: str) -> str:
