@@ -143,7 +143,8 @@ def storm():
     """x-weather's runs as the Data Catalog holds them, and the region of its paper's Figure 5."""
     with rasterio.open(_dataset("data.x-weather.rain-2011")) as rain, \
             rasterio.open(_dataset("data.x-weather.k-index-2011")) as k_index:
-        left, top, right, bottom = *(rain.transform * (34, 15)), *(rain.transform * (74, 43))
+        left, top = rain.transform * (34, 15)
+        right, bottom = rain.transform * (74, 43)
         yield SimpleNamespace(
             rain=rain, k_index=k_index, region=layer(box(left, bottom, right, top), crs=rain.crs),
             runs=pd.read_csv(_dataset("data.x-weather.runs-2011")),
@@ -898,7 +899,8 @@ def test_the_skills_example_runs(ensembles, raster, output_file):
     given = [{"rain": raster(), "runs": table(), "variables": known}, layer(Point(500_500, 4_998_500))]
     made = run_node("ensemble-map", given, [0, 1], output_file, code=call, group_by="ice", group="thin", time=FIRST,
                     variable="Rain")
-    assert cells(made)[2] == 10 and cells(made, 2)[2] == 2 and np.isnan(np.delete(cells(made), 2)).all()
+    others = np.delete(cells(made), 2)
+    assert cells(made)[2] == 10 and cells(made, 2)[2] == 2 and np.isnan(others).all()
     assert made.units == ("mm", "runs")
 
 
