@@ -15,9 +15,11 @@ urban-toolkit/autark#161 (``destroy()`` ends a database's DuckDB-Wasm worker at
 once), which autk-grammar's data adapter uses too. The frontend's vendors four
 more:
 
-- autk-compute 5.0.0-curio.1, release 5.0.0 whose render pipeline also takes
+- autk-compute 5.0.0-curio.2, release 5.0.0 whose render pipeline also takes
   the looks themselves (``viewpoints.samples``), a class a layer's pixels count
-  under (``countAs``) and a count of each object's pixels (``coverage``);
+  under (``countAs``) and a count of each object's pixels (``coverage``), and
+  with what Autark's main draws a city from the sun with and sends rays through
+  it (``ComputeRender.prepare``, ``ComputeRaycast``, ``GpuWorkspace``);
 - autk-map 5.0.0-curio.5, release 5.0.0 with urban-toolkit/autark#162 (a map's
   tiles can be selected), urban-toolkit/autark#163 (a tile's address can name
   the tile by its edges, ``{bbox-epsg-3857}``), urban-toolkit/autark#164 (no
@@ -29,13 +31,14 @@ more:
 - autk-plot 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
   urban-toolkit/autark#175 (axis titles in their place at any scale of the
   page, and brushes on parallel coordinates that take what they cover);
-- autk-grammar 5.7.5-curio.3, release 5.7.5 with urban-toolkit/autk-grammar#55
+- autk-grammar 5.7.5-curio.4, release 5.7.5 with urban-toolkit/autk-grammar#55
   (a density plot of groups titles its axes by its numbers and their density)
   and the keys of a view: the ``impact`` pass, a render pass's looks by the
   columns of its rows and its count by class, a windows pass by the height of a
   row, a layer of windows, a camera that stands at a row and a plot's ``axis``
-  by the start of its columns' names. Its passes, maps and plots use that
-  autk-compute, that autk-map and that autk-plot.
+  by the start of its columns' names; and the ``shade`` pass, the minutes
+  buildings keep the sun off a place and which of them do. Its passes, maps and
+  plots use that autk-compute, that autk-map and that autk-plot.
 
 The repo root's tree runs no pass and draws no map and no plot: it takes
 autk-grammar 5.7.5 from npm, and holds the 5.0.0 of autk-compute, autk-map and
@@ -118,21 +121,23 @@ AUTARK_VERSION = "5.0.0"
 GRAMMAR_VERSION = "5.7.5"
 
 #: The Autark packages Curio vendors until their releases hold their changes:
-#: autk-compute 5.0.0-curio.1, release 5.0.0 with three options more of its
-#: render pipeline; autk-db 5.0.0-curio.1, release 5.0.0 with
+#: autk-compute 5.0.0-curio.2, release 5.0.0 with three options more of its
+#: render pipeline and with its main's pictures from the sun and rays; autk-db
+#: 5.0.0-curio.1, release 5.0.0 with
 #: urban-toolkit/autark#161; autk-map 5.0.0-curio.5, release 5.0.0 with
 #: urban-toolkit/autark#162, urban-toolkit/autark#163,
 #: urban-toolkit/autark#164, urban-toolkit/autark#174 and
 #: urban-toolkit/autark#175; autk-plot 5.0.0-curio.1, release 5.0.0 with
 #: autk-plot's changes of urban-toolkit/autark#175; and autk-grammar
-#: 5.7.5-curio.3, release 5.7.5 with urban-toolkit/autk-grammar#55 and the keys
-#: of a view. For each its tarball in ``VENDOR``, its version, its npm
-#: integrity, and the dependencies of its release on npm, which it keeps.
+#: 5.7.5-curio.4, release 5.7.5 with urban-toolkit/autk-grammar#55, the keys of
+#: a view and the ``shade`` pass. For each its tarball in ``VENDOR``, its
+#: version, its npm integrity, and the dependencies of its release on npm, which
+#: it keeps.
 VENDORED = {
     "autk-compute": {
-        "tarball": "urban-toolkit-autk-compute-5.0.0-curio.1.tgz",
-        "version": "5.0.0-curio.1",
-        "integrity": "sha512-49vhc9aisJBrQqM1lWAvfwD3ZbISE9+RtsMnpE7aR9fbwsEUwetA6qZeUKdo+tM1qG6lTgKMuDpJUfSCPIstaA==",
+        "tarball": "urban-toolkit-autk-compute-5.0.0-curio.2.tgz",
+        "version": "5.0.0-curio.2",
+        "integrity": "sha512-V08z4npsy/U2x/uac1GXe69k+DS9qCXOIEfsdLB8tW9T/KJiFroR1VwUVgaGYDEvAzAK1nRvDv4v/o2+hQNb7w==",
         "dependencies": {
             "@types/geojson": "^7946.0.16",
             "@urban-toolkit/autk-core": "5.0.0",
@@ -176,9 +181,9 @@ VENDORED = {
         },
     },
     "autk-grammar": {
-        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.3.tgz",
-        "version": "5.7.5-curio.3",
-        "integrity": "sha512-wrEI1WSq0lvBiWPx36/nIKz6RysTNg+x2QSmR1ickgzONf+xpSTzjf4LF8S2DeucEqU5yIgHH1AypK7Q4kR8zw==",
+        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.4.tgz",
+        "version": "5.7.5-curio.4",
+        "integrity": "sha512-qejU/Gv2muyMdLbydMJr6oxINfckzSp17OaJ/l0ycRm3tQql+qxXNVkTDix5JYk72lnjxZ/Qna6X8fqF8CjZPQ==",
         "dependencies": {
             "@types/geojson": "^7946.0.16",
             "@urban-toolkit/autk-compute": "^5.0.0",
@@ -614,10 +619,11 @@ def test_the_grammar_draws_with_the_one_copy_of_autk_map_whose_tiles_can_be_sele
 def test_the_grammar_computes_with_the_one_copy_of_autk_compute_that_looks_and_counts_as_its_passes_ask():
     """autk-grammar's own range of autk-compute, ``^5.0.0``, takes the 5.0.0
     on npm, which knows no looks of a row's own, no class and no count of a
-    building's pixels: with it a run refuses ``viewpoints.direction``,
-    ``aggregation.by`` ``class`` and an ``impact`` pass that counts objects. The
-    copy the frontend's lockfile gives the grammar is the vendored one, and the
-    tree holds no other."""
+    building's pixels, and draws nothing from the sun: with it a run refuses
+    ``viewpoints.direction``, ``aggregation.by`` ``class``, an ``impact`` pass
+    that counts objects and every ``shade`` pass. The copy the frontend's
+    lockfile gives the grammar is the vendored one, and the tree holds no
+    other."""
     entries = _read(FRONTEND / "package-lock.json")["packages"]
     trees = "node_modules/@urban-toolkit/autk-compute"
     grammars = f"node_modules/@urban-toolkit/{GRAMMAR}/{trees}"
@@ -625,7 +631,8 @@ def test_the_grammar_computes_with_the_one_copy_of_autk_compute_that_looks_and_c
     vendored = VENDORED["autk-compute"]
     assert (taken.get("version"), taken.get("integrity")) == (vendored["version"], vendored["integrity"]), (
         f"the frontend lockfile gives autk-grammar autk-compute {taken.get('version')}, not the vendored "
-        f"{vendored['version']}: the grammar would refuse every pass that looks each row's own way or counts by class"
+        f"{vendored['version']}: the grammar would refuse every shade pass, and every pass that looks each row's own way or "
+        f"counts by class"
     )
     assert _autark_copies(entries)["autk-compute"] == [trees]
 
