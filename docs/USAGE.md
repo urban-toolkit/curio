@@ -601,16 +601,18 @@ changed: the code, a widget value, a selection or a connection of its node or of
 a node above it.
 
 A run uses the stored result of a code node that nothing changed, instead of
-running its code again. Its code, inputs, packages and the datasets it reads are
-those of its last result, however old, or of another from the last 7 days, on
+running its code again. Its code, inputs, packages, the datasets it reads and
+the [folders it names](#a-folder-that-something-else-writes) are those of its
+last result, however old, or of another from the last 7 days, on
 the same version of Curio, whether you, the dataflow's owner or an editor they
 invited made it. The node's output panel says when the result was made.
 
 **Shift+click** on **Run this node** runs the node's code again though nothing
 changed. Use it on a node whose code reads what can change by itself, such as a
-web API, the clock, random numbers, a file by its URL or a file by a path that
-is no dataset. The outputs below it stay in use until the next **Run All**,
-which runs those nodes again.
+web API, the clock, random numbers or a file by its URL. For a file or a folder
+on the computer Curio runs on, name it as
+[below](#a-folder-that-something-else-writes) instead. The outputs below the
+node stay in use until the next **Run All**, which runs those nodes again.
 
 On a dataflow you only watch, a node of a package that the dataflow's owner has
 and you do not never runs its code: **Run this node** shows its stored result, or
@@ -644,9 +646,9 @@ A dataflow opened while it runs shows the run going on. Opened afterwards, in
 any browser and after signing in again, it shows what was left: each node its
 last result, and the charts and maps drawn from those results. An Autark map or
 plot that also loads data or runs a pass draws its own last result. No node
-runs. One whose code, inputs, packages or datasets changed since it ran shows
-its last result without the check mark beside its title, and the next run that
-needs it makes it again. A node with no such result shows its saved output, if
+runs. One whose code, inputs, packages, datasets or folders changed since it ran
+shows its last result without the check mark beside its title, and the next run
+that needs it makes it again. A node with no such result shows its saved output, if
 its **Save output dataset** toggle is on, and otherwise waits for a run. A
 [dashboard](#dashboards) shows its saved outputs.
 
@@ -659,6 +661,39 @@ the owner's runs.
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
 closes.
+
+### A folder that something else writes
+
+A simulation, sensors or a nightly export can write files while the dataflow is
+closed. A Python node that names their folder, or one file, is out of date once
+something there changed:
+
+```python
+folder = curio_data_path("/data/wrf/records")
+folder = curio_data_path([!! folder !!])   # the same, from a Text widget
+```
+
+`curio_data_path` gives the path back, and the node's code reads what is there.
+Curio looks at the folder as the dataflow opens, and in a run when the node's
+turn comes, before its code starts. A file in the folder, or in a folder inside
+it, that is new, gone, or has another size or time takes the check mark off the
+node. **Run All** then runs it and the nodes below it. When nothing changed,
+**Run All** uses their stored results.
+
+- Give the whole path, as text in the call or from a Text widget. A path that
+  the code puts together stops the node, with a message that says so.
+- A folder that is not there, or that holds more than 10,000 files, stops the
+  node before its code runs.
+- Curio runs nothing by itself. While the dataflow stays open, **Run All** looks
+  at the folder each time, and so does **Run this node** on the node that names
+  it.
+- A link inside the folder counts by its own size and time, and is not
+  followed. A folder inside it that Curio may not open counts the same way.
+- When the disk takes more than two seconds to answer, the dataflow opens with
+  the node out of date. A run waits for the disk, and the node says so.
+- The folder is on the computer Curio runs on. A Curio started with `--deploy`
+  reads files through the [Data Catalog](DATA-CATALOG.md) instead, and the call
+  says so.
 
 ### Running stale nodes automatically
 

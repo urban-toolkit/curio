@@ -442,6 +442,14 @@ class TestDatasetPaths(ChildTestCase):
         self.assertFalse(result["ok"])
         self.assertIn("Data Catalog", result["stderr"])
 
+    def test_a_folders_path_says_that_files_come_through_the_data_catalog(self):
+        result = self.run_code("    return curio_data_path('/data/records')\n", dataset_paths={})
+        self.assertFalse(result["ok"])
+        self.assertIn(
+            "This Curio reads no folder or file by its path, and this node names /data/records. Add the file to the "
+            "Data Catalog, and give curio_data_path the id of its dataset.", result["stderr"],
+        )
+
 
 class TestStoreHelpersAreNotReachable(unittest.TestCase):
     """Node code gets no store helper: an isolated node's namespace has none

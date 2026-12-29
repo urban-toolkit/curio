@@ -1168,12 +1168,20 @@ def _make_dataset_path_resolver(staged, scratch_dir):
 
     The in-process path injects a closure over absolute paths. Here the files
     were linked into the scratch directory, so the closure resolves to those
-    instead; user code sees a working path either way.
+    instead; user code sees a working path either way. A folder or a file
+    outside Curio is never among them: files come through the Data Catalog here.
     """
+    from utk_curio.sandbox.util.catalog_helpers import names_a_path
+
     mapping = dict(staged)
 
     def curio_data_path(dataset_id):
         name = mapping.get(str(dataset_id))
+        if name is None and names_a_path(dataset_id):
+            raise RuntimeError(
+                f"This Curio reads no folder or file by its path, and this node names {dataset_id}. Add the file to "
+                "the Data Catalog, and give curio_data_path the id of its dataset."
+            )
         if name is None:
             raise RuntimeError(
                 f"Dataset '{dataset_id}' is not available in this environment - "
