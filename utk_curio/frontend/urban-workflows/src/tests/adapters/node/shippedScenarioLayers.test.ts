@@ -4,9 +4,10 @@
  * writes its input's scenario chip, `"color": "[!! scenario input_1 !!]"`,
  * which the editor resolves to the color of the box that input comes from
  * (utils/references/codeReferences). Over every dataflow in docs/examples, the
- * maps that write one are the routing example's alone, its two routes, each
- * writing its own input's: the two layers Curio's hidden recolor drew in their
- * boxes' colors before the chips, so no shipped map changes color.
+ * maps that write one are Urban Pulse's two, whose pulses take their city's, and
+ * the routing example's, its two routes, each writing its own input's: the two
+ * layers Curio's hidden recolor drew in their boxes' colors before the chips, so
+ * no map shipped before them changes color.
  *
  * Curio's `scenario` layer key is gone: no shipped document, dataflow or
  * package file, writes it.
@@ -76,8 +77,9 @@ function parsed(text: unknown): unknown {
 
 const ROUTING = "docs/examples/dataflows/chicago-rain-wind-routing.json";
 const ROUTES_MAP = "6c0e8a4d-3b9f-4d21-a7e5-9f2b6d1c8e40";
+const RHYTHMS = "docs/examples/48-urban-pulse-city-rhythms.json";
 
-test("the shipped maps that write a scenario chip are the routing map alone, each route writing its own input's", () => {
+test("the shipped maps that write a scenario chip are Urban Pulse's and the routing map, each layer writing its own input's", () => {
   const autark = autarkTypes();
   expect(autark.has("curio.builtin/autk-grammar")).toBe(true);
   const chip = /\[!!\s*scenario\s+[^\]]*?\s*!!\]/g;
@@ -89,6 +91,8 @@ test("the shipped maps that write a scenario chip are the routing map alone, eac
     }
   }
   expect(written).toEqual([
+    `${RHYTHMS} new-york-map [!! scenario input_0 !!]`,
+    `${RHYTHMS} san-francisco-map [!! scenario input_0 !!]`,
     `${ROUTING} ${ROUTES_MAP} [!! scenario input_1 !!]`,
     `${ROUTING} ${ROUTES_MAP} [!! scenario input_2 !!]`,
   ]);

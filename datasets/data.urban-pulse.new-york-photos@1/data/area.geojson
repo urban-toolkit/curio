@@ -1,0 +1,9 @@
+{
+"type": "FeatureCollection",
+"name": "area",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:OGC:1.3:CRS84" } },
+"xy_coordinate_resolution": 0.0001,
+"features": [
+{ "type": "Feature", "properties": { "name": "New York", "short": "nyc" }, "geometry": { "type": "Polygon", "coordinates": [ [ [ -73.8769, 40.6746 ], [ -73.8769, 40.8941 ], [ -74.0492, 40.8941 ], [ -74.0492, 40.6746 ], [ -73.8769, 40.6746 ] ] ] } }
+]
+}

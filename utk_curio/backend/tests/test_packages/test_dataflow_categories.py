@@ -37,6 +37,9 @@ SHIPPED = {
     # UHVI Zonal Stats and UTCI from raster + weather: what the imports in
     # their code gave before it became a call into their package's module.
     ("ai.utk.uhvi@1", "uhvi-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
+    # Activity Pulses finds the peaks of its grids by their persistence, and
+    # draws the places as points.
+    ("curio.activity-pulses@1", None): {"tags": ["Topology"], "dataTypes": ["Rasters", "Geometries"]},
     # Stack Blocks: its code is a call into its package's module, as Spatial Join's is.
     ("curio.building-proposals@1", "stack-blocks"): {"dataTypes": ["Geometries"]},
     ("curio.builtin@1", "spatial-join"): {"dataTypes": ["Geometries"]},
