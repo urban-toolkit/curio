@@ -33,6 +33,7 @@ Its data comes with Curio, so nothing is downloaded. The slowest node, **Buildin
 
 ```mermaid
 flowchart LR
+  Q[Where is it sunny at lunchtime? · Note]
   subgraph Loading
     B[Buildings · OpenStreetMap Buildings]
     P[The park · Data Loading<br/>with its clock]
@@ -47,16 +48,40 @@ flowchart LR
   A --> R
   K --> C[Benches in the park · Python]
   P --> C
-  P --> M1[Shade on the ground · Measure Shade] --> V1[The park, square by square · autk-grammar]
-  R --> M2[Shade along the streets · Measure Shade] --> V2[The sunniest streets, and their map · Vega-Lite, autk-grammar]
-  C --> M3[Shade on the benches, step by step · Measure Shade] --> V3[Benches through the hours · Vega-Lite]
-  C --> M4[Shade on the benches · Measure Shade] --> V4[Benches on the map · autk-grammar]
-  N --> M5[Shade on walls and roofs · Measure Shade] --> V5[Walls and roofs in 3D · autk-grammar]
-  P --> M6[Who shades the park · Shade Casters] --> V6[The buildings that shade it most, and their map · Vega-Lite, autk-grammar]
+  P --> F[Far around the park · Python]
+  subgraph C1[Case 1, a park · Note]
+    M1[Shade on the ground · Measure Shade] --> V1[The park, square by square · autk-grammar]
+  end
+  subgraph C2[Case 2, streets · Note]
+    M2[Shade along the streets · Measure Shade] --> V2[The sunniest streets · Vega-Lite]
+    M2 --> W2[Streets on the map · autk-grammar]
+    V2 <-. Interaction .-> W2
+  end
+  subgraph C3[Case 3, a few spots · Note]
+    M3[Shade on the benches, step by step · Measure Shade] --> V3[Benches through the hours · Vega-Lite]
+    M4[Shade on the benches · Measure Shade] --> V4[Benches on the map · autk-grammar]
+    V3 <-. Interaction .-> V4
+  end
+  subgraph C4[Case 4, buildings · Note]
+    M5[Shade on walls and roofs · Measure Shade] --> V5[Walls and roofs in 3D · autk-grammar]
+  end
+  subgraph C5[Case 5, who causes it · Note]
+    M6[Who shades the park · Shade Casters] --> V6[The buildings that shade it most · Vega-Lite]
+    M6 --> W6[Those buildings on the map · autk-grammar]
+    V6 <-. Interaction .-> W6
+  end
+  P --> M1
+  R --> M2
+  C --> M3
+  C --> M4
+  N --> M5
+  P --> M6
+  F --> W6
 ```
 
-The drawing leaves out what all six Shade nodes share: **Buildings** goes to the top circle of each, and **Day and
-hours** to the middle one. It also leaves out what the maps draw around what they measure.
+Each case stands under a note of its own, which the drawing writes as the name of its box. The drawing leaves out what
+all six Shade nodes share: **Buildings** goes to the top circle of each, and **Day and hours** to the middle one. It also
+leaves out what the maps draw around what they measure.
 
 ## Step 1: Load the buildings and the places
 
@@ -73,11 +98,8 @@ connection.
 **The buildings reach far past the park,** since a tower's shadow does. All the buildings of the file give the same
 minutes here.
 
-**The park brings its clock.** Its loader sets one column, which **Sun Steps** reads:
-
-```python
-park["time_zone"] = "America/New_York"
-```
+**The park brings its clock.** Its loader sets one column, `park["time_zone"] = "America/New_York"`, which **Sun Steps**
+reads.
 
 **Around the park** is the ground within 100 m of it, a distance its widget sets, and the maps show it. Three short
 Python nodes keep what lies there: the 14 streets in it, a row for each, the 74 buildings that reach into it, and the 47
