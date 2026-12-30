@@ -186,7 +186,9 @@ for each measure, by its name, so a map colors it by
 - **OpenStreetMap Buildings and Stack Blocks** give `building_id`, and an Autark
   node that loads OpenStreetMap does too.
 - **Any coordinate system** that has a code will do, in degrees, in meters or in
-  feet, and the three inputs need not share one.
+  feet, and the three inputs need not share one. For a dashboard that people open
+  without an account, hand the node degrees, a UTM zone of WGS 84 or World
+  Mercator: the page asks Curio's server about any other, which takes a sign-in.
 - **An input of several layers,** such as an Autark node that loads a city, needs
   the name of the one to use. On the **Grammar** tab, open **Inputs** and put the
   layer's tag where the input's stands: `[!! input_0:table_osm_buildings !!]` in
