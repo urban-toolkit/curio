@@ -1835,8 +1835,9 @@ interaction dot of its own, which links that view alone (see
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
   is cut to its load's area, and the tables one map draws lie in one area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
-  A node that measures what is seen from places, or stands at a place or draws
-  windows, clips none (see [View impact](#view-impact)).
+  A node that measures what is seen from places or the shade on them, or stands
+  at a place or draws windows, clips none (see [View impact](#view-impact) and
+  [Shade](#shade)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
 - A map draws tables with geometry, and a raster by one of its bands. A
@@ -1882,10 +1883,13 @@ interaction dot of its own, which links that view alone (see
   the `bounds` of `curio_load_data` (see the [Data Catalog](DATA-CATALOG.md)),
   or, when it is an image, draw it as map tiles (see
   [Large rasters as map tiles](#large-rasters-as-map-tiles)).
-  It needs a CRS with an EPSG code and a north-up grid. A plot or a compute step
-  does not read a raster, and a document whose compute pass names one, in the
-  pass's own workspace, does not run: the node's error names the pass and the
-  raster. Compute over a raster's cells in a Python node.
+  It needs a CRS with an EPSG code and a north-up grid. A map of a raster in a
+  zone of UTM opens in that zone, so each cell is drawn where it was measured,
+  unless [`workspaces`](#workspaces) names another system or the map's node also
+  computes, other than shade. A plot or a compute step does not read a raster,
+  and a document whose compute pass names one, in the pass's own workspace, does
+  not run: the node's error names the pass and the raster. Compute over a
+  raster's cells in a Python node.
 - A raster the node hands on reaches a Python node as a `rasterio` dataset on
   the same grid: its bands, origin, cell size and CRS. It keeps its table's
   name in its `metadata`, as a table does, so a layer chip names it, as in
@@ -1949,10 +1953,11 @@ kept in, its maps draw in, and its lengths are measured in, such as a
 heatmap's `near.distance`, and `precisionGrid` is the grid every coordinate is
 rounded to, in that CRS's units. An entry with no `name` sets the default
 workspace. A workspace without an entry keeps EPSG:3395, World Mercator, and a
-grid of 0.01 m, but where the node measures what is seen from places, or its map
-stands at one: there it works in meters by itself (see
-[View impact](#view-impact)). The node hands each table on in its workspace's
-CRS.
+grid of 0.01 m, but where the node measures what is seen from places or the
+shade on them, its map stands at a place, or its map draws a raster in a zone of
+UTM: there it works in meters by itself (see [View impact](#view-impact),
+[Shade](#shade) and [Its input](#its-input)). The node hands each table on in
+its workspace's CRS.
 
 ```json
 {
@@ -2000,10 +2005,10 @@ running the node says why.
 
 ### Compute passes
 
-Each entry of `compute` is a pass, run in order: a GPGPU pass, a render pass
-and an impact pass on the GPU, a windows pass and a clusters pass on the CPU. A
-pass of another `type` fails the node, which names the type. A GPGPU pass, one
-with no `type`, runs a WGSL function over every feature of the table its
+Each entry of `compute` is a pass, run in order: a GPGPU pass, a render pass,
+an impact pass and a shade pass on the GPU, a windows pass and a clusters pass
+on the CPU. A pass of another `type` fails the node, which names the type. A
+GPGPU pass, one with no `type`, runs a WGSL function over every feature of the table its
 `dataRef` names, and writes the result to each feature as `compute.<column>`,
 under the names `outputColumnName` or `outputColumns` give. A pass writes into
 that table, unless it names a new one:
@@ -2198,6 +2203,131 @@ whose camera [stands at a place](#the-maps-camera) work in meters:
 - The node fails, and says why, when it does not have a table that the pass or
   the map's camera names, when such a table cannot be read, or when the one that
   holds the places has no rows.
+
+### Shade
+
+A pass with `"type": "shade"` measures where buildings cast shade and for how
+long: on the ground of a park, along a street, at a window, or on walls and
+roofs. It needs three tables: the buildings, a list of where the sun stands
+step by step, and what to measure. For each step it looks at the city from the
+sun, and a place that a building hides is in shade for as long as the step is.
+
+This document runs as it is, in an `Autark` node with nothing connected to it.
+It loads the southern tip of Manhattan and colors each 2 m square of its parks
+by its minutes in shade between 9 AM and 3 PM on December 21:
+
+```json
+{
+  "data": [
+    {"type": "osm", "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf", "outputTableName": "tip",
+     "queryArea": {"bbox": [-74.0194, 40.7, -74.0085, 40.7085]},
+     "autoLoadLayers": {"layers": ["surface", "parks", "buildings"]}},
+    {"type": "json", "outputTableName": "sun", "jsonObject": [
+      {"hour": 9.5, "azimuth": 145.5, "elevation": 17.7, "minutes": 60, "day": "December 21"},
+      {"hour": 10.5, "azimuth": 159, "elevation": 23, "minutes": 60, "day": "December 21"},
+      {"hour": 11.5, "azimuth": 173.8, "elevation": 25.6, "minutes": 60, "day": "December 21"},
+      {"hour": 12.5, "azimuth": 189.1, "elevation": 25.3, "minutes": 60, "day": "December 21"},
+      {"hour": 13.5, "azimuth": 203.7, "elevation": 22.1, "minutes": 60, "day": "December 21"},
+      {"hour": 14.5, "azimuth": 216.9, "elevation": 16.4, "minutes": 60, "day": "December 21"}
+    ]}
+  ],
+  "compute": [{
+    "type": "shade", "outputTableName": "park_shade",
+    "layers": [{"id": "buildings", "dataRef": "tip_buildings", "type": "buildings", "objectIdProperty": "building_id"}],
+    "sun": {"dataRef": "sun"},
+    "receivers": {"dataRef": "tip_parks", "strategy": {"type": "cells", "spacing": 2}}
+  }],
+  "map": {"layerRefs": [
+    {"dataRef": "park_shade", "getFnv": "shade_minutes", "title": "Minutes in shade, 9 AM to 3 PM", "legend": true},
+    {"dataRef": "tip_buildings"}
+  ]}
+}
+```
+
+**The sun.** The table `sun` names has a row for each step, in the order of
+time. It needs no shapes, so a plain table will do:
+
+| Column | Holds |
+|---|---|
+| `azimuth` | Where the sun stands at the middle of the step, in degrees clockwise from north: 180 is south |
+| `elevation` | How high it stands above the horizon, in degrees. At 0 or below it is down, and the step is neither shade nor sun |
+| `minutes` | How long the step is |
+| `day` | The day it is on, a text or a number |
+
+Sun Steps, the node of the [Shade package](../packages/curio.shade@1/README.md),
+makes this table for a place, over the days and hours you pick. A column with
+another name is named in `sun`, as in `{"dataRef": "sun", "day": "date"}`.
+
+**What to measure.** `receivers` names a table, and `strategy` how its rows are
+measured. `spacing` is in meters:
+
+| `strategy` | Measures | The new table |
+|---|---|---|
+| `{"type": "cells", "spacing": 2}` | The open ground of areas, in squares | A raster |
+| `{"type": "inside", "spacing": 2}` | The same squares, area by area | The areas, each with the mean of its squares |
+| `{"type": "along", "spacing": 5}` | Lines, in pieces no longer than that | The lines |
+| `{"type": "points"}` | Points, at their own height | The points |
+| `{"type": "surfaces", "spacing": 5}` | The walls and roofs of buildings | A row for each building. `"objectIdProperty": "building_id"`, beside `strategy`, names the column of their ids |
+
+A point faces up, unless `normal` in its `strategy` names a column of the way
+it faces, such as the `normal` of a window (see
+[Windows and clusters passes](#windows-and-clusters-passes)): it is then in
+shade while the sun is behind it.
+
+**What it gives.** Each row of the new table has these columns, also at the top
+of the rows the node hands on, `shade_minutes` beside `compute.shade_minutes`:
+
+- `shade_minutes`, the minutes in shade a day, on average over the days;
+- `longest_shade_minutes`, the longest shade without a break on any one day;
+- `sun_minutes`, the other minutes the sun is up;
+- `shade_share`, the part of the time the sun is up that is in shade, from 0
+  to 1;
+- `open_ground`, the square meters measured of an area, or `faces`, those of a
+  building's walls and roofs.
+
+A raster has a band named after each measure, `shade_minutes` and
+`longest_shade_minutes` unless the pass lists other `measures`. A map colors it
+by one, `"getFnv": "shade_minutes"`, and a Python node finds the names in the
+`descriptions` of its `rasterio` dataset.
+
+- `"by": "month"` measures the steps of each month apart, or of each value of
+  any other column of the sun's table, such as an hour. A raster gets a band for
+  each (`shade_minutes_7`), and any other table a row for each place and value.
+  Those rows have no shape, since they would lie over one another: a chart, or a
+  plot of the same node, draws them, and a map does not, which the node says.
+- `"aggregation": {"type": "casters"}`, with `inside`, tells who casts the
+  shade: a row for each building that shades the areas, the most first, with its
+  `shade_minutes`, the `shade_area` it covers in square meters and its `share`
+  of all the shade there. Where several buildings stand between a place and the
+  sun, each counts, or with `"rule": "nearest"` the first one alone.
+- `heightScale` on a layer changes its buildings' heights: `2` is twice as tall.
+- `tolerance` in `sun` counts directions of the sun that are that close, in
+  degrees, as one. A year of steps has thousands: within 2 degrees a place is
+  about 2 minutes a day off. Each row says the tolerance it was measured with,
+  `sun_tolerance`, so compare only results of the same one.
+- In `buildings` layers, a piece with no height stands 6 m tall.
+
+The pass measures in meters whatever its tables come in:
+
+- They can be in degrees, in a zone of UTM or in World Mercator, as
+  OpenStreetMap layers come. In a compute step they are all in one of these: in
+  feet, or in two systems, they fail it, and the node says what to do.
+- A raster's cells are square in the zone of UTM of the areas. A map of it opens
+  in that zone, in the node that measured it and in the next one. When the
+  document's own [`workspaces`](#workspaces) puts the map in another system, the
+  node fails and says which one to write.
+- Autark clips none of the tables such a node reads, nor the files its own
+  `data` loads, so a tower outside the areas still shades them. A node that only
+  loads data clips every table to its first (see [Its input](#its-input)): load
+  first one that reaches over every building whose shade can fall on the areas.
+- The node fails, and says why, when it does not have a table the pass names,
+  when none of its layers has a building, and when the sun's table is empty, is
+  out of the order of time or never has the sun up.
+
+A compute step that only measures hands on its new table alone when it drops
+the others once the pass has run:
+`{"type": "drop", "dataRef": "input_0", "after": "compute"}` (see
+[after](#after)).
 
 ### Windows and clusters passes
 
