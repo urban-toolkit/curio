@@ -16,6 +16,7 @@ from collections import deque
 from utk_curio import shipped
 from utk_curio.backend.app.execution.code_references import (
     CodeReferenceError,
+    choices_from,
     normalize_selections,
     normalize_widgets,
     picked_slots,
@@ -426,6 +427,11 @@ class WorkflowSpec:
         left as written and its problem listed rather than raised: what a check
         of a document an agent proposes reads, since the node may be wired
         after the proposal."""
+        if picked:
+            # A menu's refusal names the node its list comes from, as that node's header does.
+            for slot, source in zip(self.input_slots(node.id), self.upstream_nodes(node.id)):
+                if slot in picked:
+                    picked = {**picked, slot: {"label": self.node_label(source), **picked[slot]}}
         return code_references_and_problems(
             node.content if content is None else content,
             node.widgets,
@@ -815,25 +821,33 @@ _NOT_A_TEXT = ("dataframe", "geodataframe", "raster")
 
 def picked_inputs(widgets, refs: dict, read) -> dict:
     """``{circle: {"dataType", "value"?}}`` for each circle a dataset widget
-    among *widgets* is picked by (``code_references.picked_slots``) that has
+    among *widgets* is picked by or a menu lists
+    (``code_references.picked_slots``) that has
     an edge: the data type of what *refs* (``{circle: reference}``) holds on
     it, and its value, ``read(circle, reference)``, unless it is a table or a
     raster. What a run reads before it writes the node's code, so the
-    widget writes the dataset that value picks (``code_references._picked``).
+    widget writes the dataset that value picks (``code_references._picked``),
+    and a menu's pick is looked up in its list. A menu's circle always has a
+    value, None when nothing reached it or nobody reads it: a run never
+    writes a pick it did not look up.
     Raises ``CodeReferenceError`` when a read fails, saying why, never with
     what the circle holds."""
+    menus = {address[0] for address in map(choices_from, widgets) if address is not None}
     out: dict = {}
     for slot in picked_slots(widgets):
         ref = refs.get(slot)
         if not isinstance(ref, dict):
+            if slot in menus:
+                out[slot] = {"value": None}
             continue
         kind = str(ref.get("dataType") or "")
-        entry: dict = {"dataType": kind}
+        entry: dict = {"dataType": kind, **({"value": None} if slot in menus else {})}
         if kind.lower() not in _NOT_A_TEXT and read is not None:
             try:
                 entry["value"] = read(slot, ref)
             except Exception as exc:  # noqa: BLE001 - the node's own failure, said as it is
-                raise CodeReferenceError(f"input_{slot} could not be read to pick a dataset: {exc}") from exc
+                what = "for the choices of a menu" if slot in menus else "to pick a dataset"
+                raise CodeReferenceError(f"input_{slot} could not be read {what}: {exc}") from exc
         out[slot] = entry
     return out
 

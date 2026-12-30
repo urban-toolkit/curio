@@ -8,6 +8,13 @@ every widget of a pinned node, except the kinds ``contracts/dashboardRuns.json``
 keeps read-only, a text or a file, whose free value could name another of the
 owner's datasets or files.
 Each value is checked as the Widgets tab checks it (``check_widget_value``).
+A menu (``code_references.is_menu``) lists what another node hands on, so its
+pick is any short text here, and its own step looks it up in the list this run
+made, before the node's code runs (``run_engine.picked_values``). So a change
+of one menu is not refused for another's old pick, and no text of a visitor's
+reaches the code unless it is in the list. Below what the visitor's page made
+(``browserOutputs``), whose list the page could write, only the saved pick is
+looked up.
 
 What runs: the saved dataflow with the values laid over it in memory, planned
 as a server run plans one (``run_engine.plan_run``). Its targets are the nodes
@@ -270,6 +277,16 @@ def _control_values(controls: dict) -> dict:
     from utk_curio.backend.app.execution.code_references import effective_value
 
     return {f"{node_id}/{name}": effective_value(widget) for (node_id, name), widget in controls.items()}
+
+
+def _menus_picked_in(controls: dict, values: dict) -> frozenset:
+    """The nodes with a menu that *values* gives another pick than the saved one."""
+    from utk_curio.backend.app.execution.code_references import effective_value, is_menu
+
+    return frozenset(
+        node_id for (node_id, name), widget in controls.items()
+        if is_menu(widget) and name in (values.get(node_id) or {}) and values[node_id][name] != effective_value(widget)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -670,7 +687,7 @@ def start_viewer_run(
         app, project_id, runs.user_id, plan, user_key,
         kept_on=kept_on, sign_in=sign_in,
         private_to=digest(token) if tab else None, tainted=_below(plan, tab),
-        trial=trial, reads=frozenset(targets) if trial is not None else frozenset(),
+        picked_in=_menus_picked_in(controls, values or {}), trial=trial, reads=frozenset(targets) if trial is not None else frozenset(),
         reader=page_reader(project_id, kept_on) if trial is not None else None,
         started_by=trial.started_by if trial is not None else run_starter.at(address),
     )
@@ -714,7 +731,7 @@ def _forget_finished_runs() -> None:
 def _run_events(
     app, project_id: str, owner_id: int, plan, user_key: str,
     *, kept_on: Optional[str] = None, sign_in: Optional[str] = None,
-    private_to: Optional[str] = None, tainted: frozenset = frozenset(),
+    private_to: Optional[str] = None, tainted: frozenset = frozenset(), picked_in: frozenset = frozenset(),
     trial: Optional[Try] = None, reads: frozenset = frozenset(), reader: Optional[str] = None,
     started_by: Optional[Asker] = None,
 ) -> Iterator[tuple[str, dict]]:
@@ -726,7 +743,8 @@ def _run_events(
     run's end, as what is too big to keep goes; *trial*'s stop cancels the
     run and ends the steps the sandbox runs. A step in
     *tainted* is built on what a page sent: what it makes is kept for that
-    page alone (*private_to*). What a step makes that is too big for the
+    page alone (*private_to*), and a menu of it takes no pick of the visitor's
+    (*picked_in*, the nodes with one). What a step makes that is too big for the
     dashboard to keep (``kept.keep``) goes at the run's end
     (``kept.forget_unkept``), once its later steps have read it, and so does
     what a step makes whose saved input's record cannot be read now
@@ -895,9 +913,11 @@ def _run_events(
 
     def read(step, input_ref, slot):
         # The value on one of the step's circles, for a dataset widget it
-        # picks, read as the step's own run reads that input: as the
-        # dataflow's own, in a kept session of the step's, for the account
-        # the step runs as (execute above).
+        # picks or a menu it lists, read as the step's own run reads that
+        # input: as the dataflow's own, in a kept session of the step's, for
+        # the account the step runs as (execute above).
+        if step.node_id in tainted and step.node_id in picked_in:
+            raise node_exec.InputReadError("the visitor's page made them, so only the saved pick is looked up there")
         owner = db.session.get(User, owner_id)
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=project_id,

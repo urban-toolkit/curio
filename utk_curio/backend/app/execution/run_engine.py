@@ -42,7 +42,7 @@ import contextlib
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import islice, product
 from typing import Callable, Iterator, Optional
 
@@ -53,6 +53,7 @@ from utk_curio.backend.app.execution.code_references import (
     is_picked,
     picked_by,
     picked_choices,
+    with_picks_as_saved,
 )
 from utk_curio.backend.app.execution.run_plan import (
     ancestors,
@@ -137,11 +138,13 @@ def passed_on(output: dict) -> dict:
     return {k: v for k, v in output.items() if k in _INPUT_KEYS}
 
 
-def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None) -> str:
+def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None, node=None) -> str:
     """*step*'s code as a run sends it: its widgets, its wired circles and its
     selection tags written in, as the canvas and the headless runner resolve
     them, a dataset widget an input picks as the dataset the value *picked*
-    holds for that circle picks (``workflow_spec.picked_inputs``). Python is
+    holds for that circle picks (``workflow_spec.picked_inputs``), and a menu's
+    pick as it is saved, once it is in the list *picked* holds. *node* stands
+    in for the plan's own. Python is
     indented as ``PythonInterpreter.ts`` posts it;
     JavaScript goes as written, as ``JavaScriptInterpreter.ts`` posts it (an
     indented ``import`` is no longer a module's own), and so does an Autark
@@ -150,14 +153,15 @@ def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None) -> str:
     nothing."""
     document = step.autk_data or step.role == "browser"
     language = "json" if document else "javascript" if step.engine == "javascript" else "python"
-    node = next(n for n in plan.spec.nodes if n.id == step.node_id)
+    node = node or next(n for n in plan.spec.nodes if n.id == step.node_id)
     code = plan.spec.node_code(node, language, step.content, picked=picked)
     return play_indent(code) if language == "python" else code
 
 
 def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     """What *step*'s run reads of the circles a dataset widget of its node is
-    picked by, before it writes the node's code: each one's data type, and
+    picked by or a menu lists, before it writes the node's code: each one's
+    data type, and
     the value ``read(step, input_ref, circle)`` gives (``workflow_spec.picked_inputs``),
     the caller's read as the step's own run would read that input. Empty
     for a node with no such widget. Raises ``CodeReferenceError`` when a read
@@ -182,8 +186,10 @@ def codes_to_pick(plan: "Plan", step: "Step") -> list[str]:
     for its widgets written in, in the order the widgets give them: what a run
     of it sends is one of these, for whoever tells a result by its code and
     reads no input. At most :data:`MAX_PICKS`, and none for a node whose
-    inputs pick nothing."""
+    inputs pick nothing. A menu beside them is written with its pick as it is
+    saved."""
     node = next(n for n in plan.spec.nodes if n.id == step.node_id)
+    node = replace(node, widgets=with_picks_as_saved(node.widgets))
     widgets = [w for w in node.widgets if w.get("type") == "dataset" and is_picked(w)]
     addresses = [picked_by(widget) for widget in widgets]
     if step.autk_data or not widgets or None in addresses:
@@ -198,7 +204,7 @@ def codes_to_pick(plan: "Plan", step: "Step") -> list[str]:
                 held[key] = value
         # Two widgets one circle picks take no pair of choices it cannot hold.
         with contextlib.suppress(CodeReferenceError):
-            codes.append(sent_code(plan, step, picked))
+            codes.append(sent_code(plan, step, picked, node))
     return codes
 
 
