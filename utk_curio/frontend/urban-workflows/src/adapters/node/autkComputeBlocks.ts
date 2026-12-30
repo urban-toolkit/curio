@@ -60,9 +60,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // measures what is seen from places (`seesFromPlaces`: an impact or a shade
 // pass, a render pass with a direction or a count by class), and one of a type
 // autk-grammar does not know, is never left out: what it lacks is a failure. A
-// section that
-// writes a key autk-grammar 5 renamed, or one a node does not run yet
-// (contracts/autkGrammar), runs no pass and is a failure, named.
+// section that writes a key autk-grammar 5 renamed, or one a node does not run
+// yet (contracts/autkGrammar), runs no pass and is a failure, named.
 //
 // A pass computes over the coordinates of its tables as they come, so one that
 // reads tables in more than one coordinate system, or looks out over tables
@@ -80,11 +79,11 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 //
 // A step whose passes keep a result in autk-db (`writeBack`), or with sources
 // that run after its passes (*afterCompute.after*, autkDataCompile
-// sourcesAfterPasses), but for a step that measures shade and only drops
-// tables then (`dropsAlone`), runs on a database of its own, as autk-grammar's run
-// runs a document, the document's workspaces (*afterCompute.workspaces*) set
-// up first (autkComputeDatabase), its passes reading the heights as here. That
-// database is asked for on behalf of the run *afterCompute.signal* is.
+// sourcesAfterPasses), but for one that measures shade and only drops tables
+// then (`dropsAlone`), runs on a database of its own, as autk-grammar's run runs
+// a document, the document's workspaces (*afterCompute.workspaces*) set up first
+// (autkComputeDatabase), its passes reading the heights as here. That database
+// is asked for on behalf of the run *afterCompute.signal* is.
 export async function applyComputeBlocks(
     layers: Layer[],
     computeBlocks: any[],
@@ -341,9 +340,9 @@ async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSyste
  * the workspace a pass enters its own, kept in the CRS *crs* says as the pass
  * runs (autk-db's `WorkspaceConfiguration.crs`), which a GPGPU pass reads before
  * it reads a table, and a shade pass before it measures. The adapter reads a
- * table from its cache first, which holds them all,
- * so one it asks this database for is a table the step does not hold, which
- * fails its pass as autk-db fails a read of a table it does not hold.
+ * table from its cache first, which holds them all, so one it asks this
+ * database for is a table the step does not hold, which fails its pass as
+ * autk-db fails a read of a table it does not hold.
  */
 function heldTables(types: Map<string, string>, crs: () => string) {
     let workspace: string | undefined;

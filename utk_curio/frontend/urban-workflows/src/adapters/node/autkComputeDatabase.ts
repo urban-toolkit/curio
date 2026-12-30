@@ -18,11 +18,11 @@
  *   node hands its tables to the grammar (utils/autkInput `tablesToLoad`), on
  *   the 1 cm grid it hands them on (utils/geoPrecision); a raster, and a table
  *   with no geometry, which no pass or source reads but a shade pass its sun
- *   (utils/autkInput `sunsAlone`), stay out; a buildings
- *   layer with each building with no height `DEFAULT_BUILDING_HEIGHT` m tall
- *   above its base, as the step's passes read it with no database
- *   (utils/buildingHeight `withDefaultHeight`), each such part marked with the
- *   height it held (`HELD_HEIGHT`), which stays in the database;
+ *   (utils/autkInput `sunsAlone`), stay out; a buildings layer with each
+ *   building with no height `DEFAULT_BUILDING_HEIGHT` m tall above its base, as
+ *   the step's passes read it with no database (utils/buildingHeight
+ *   `withDefaultHeight`), each such part marked with the height it held
+ *   (`HELD_HEIGHT`), which stays in the database;
  * - its passes, each checked (autkComputeScopes), each reading its table as
  *   autk-db keeps it and a `fromFeature` table as the source gave it, as a map
  *   node's passes do; a pass whose table the step does not hold is left out, as
