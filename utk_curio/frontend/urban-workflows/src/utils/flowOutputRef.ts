@@ -142,12 +142,12 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const r = input as Record<string, unknown>;
   if (Array.isArray(r.gathered)) return { dataType: "outputs", data: r.gathered };
-  if (r.data === undefined) return input;
+  if (r.data === undefined) return r.tabsOf ? rowsAlone(r) : input;
   const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
   if (!named(r.filename) && !named(r.path)) {
     if (!gathersInputs(r)) return input;
     const held = r.data as unknown[];
-    const data = held.map((each) => (gathersInputs(each) ? executionInputRef(each) : each));
+    const data = held.map((each: any) => (gathersInputs(each) ? executionInputRef(each) : each?.tabsOf ? rowsAlone(each) : each));
     return data.every((each, at) => each === held[at]) ? input : { dataType: "outputs", data };
   }
   const ref: Record<string, unknown> = {};
@@ -189,14 +189,15 @@ const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefi
 
 /**
  * The one stored output a Data Pool of *input* shows the tabs of, which it
- * names beside them (`tabsOf`) when it may hold several: the tabs are not all
- * it holds, nor counted as it counts them, once a table has no rows. A second
- * pool names the first's.
+ * names beside them (`tabsOf`) when it may hold several, as its type says, or
+ * *found*, what the pool read, when it was restored with none: the tabs are not
+ * all it holds, nor counted as it counts them, once a table has no rows. A
+ * second pool names the first's.
  */
-export function outputOfTabs(input: any): unknown {
+export function outputOfTabs(input: any, found?: unknown): unknown {
   if (input?.tabsOf) return input.tabsOf;
   const ref = storedInputRef(input) as { dataType?: unknown; data?: unknown } | "" | null;
-  if (!ref || ref.data !== undefined || !MAY_HOLD_SEVERAL.has(ref.dataType)) return undefined;
+  if (!ref || ref.data !== undefined || !MAY_HOLD_SEVERAL.has(ref.dataType || found)) return undefined;
   return { path: sandboxArtifactId(ref), ...(ref.dataType ? { dataType: ref.dataType } : {}) };
 }
 

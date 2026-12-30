@@ -175,7 +175,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
         tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
       const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
       const gathered = Array.isArray(given?.data) ? given.data : null;
-      const tabsOf = outputOfTabs(data.input);
+      const tabsOf = outputOfTabs(data.input, reads[0]?.read?.dataType);
       const names = {
         ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),
       };

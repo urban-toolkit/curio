@@ -32,6 +32,8 @@ LAYERS = "art-layers"
 BACK_BAY_LAYERS = [
     "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings",
 ]
+#: The two buildings the Edit Features node of example 06 removes.
+TWO_BUILDINGS = (29623484, 29628154)
 EXAMPLE_34 = REPO / "docs" / "examples" / "34-autark-park-access-heatmap.json"
 #: The tables example 34's data node makes: the tip's layers, then its heatmap.
 TIP_TABLES = ["tip_surface", "tip_parks", "tip_water", "tip_roads", "park_access"]
@@ -143,6 +145,24 @@ def _node_content(dataflow, node_id):
     return next(n["content"] for n in dataflow["nodes"] if n["id"] == node_id)
 
 
+def _left_by(body) -> dict:
+    """The buildings each layer still has, by their ids, once the sandbox runs
+    the Map Editor's request *body* on the layers its file holds, each with the
+    same three: those example 06 removes, and another."""
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.input_names import split_inputs
+
+    def layer(name) -> dict:
+        features = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-71.08, 42.35]}, "properties": {"building_id": one}}
+                    for one in (*TWO_BUILDINGS, 1)]
+        return {"name": name, "type": name.removeprefix("table_osm_"), "geojson": {"type": "FeatureCollection", "features": features}}
+
+    names = {"curio_edit_features": edit_features}
+    exec(f"def run(input_0):\n{body['code']}", names)
+    done = names["run"](**split_inputs([layer(name) for name in BACK_BAY_LAYERS], body["input_slots"], body["dataType"]))
+    return {one["layerName"]: [feature["properties"]["building_id"] for feature in one["data"]["features"]] for one in done["data"]}
+
+
 def test_example_06s_loader_runs_on_the_server_as_the_browser_runs_it(client, user_and_token, sandbox, recorded):
     from utk_curio.common.autk_data_compiler import compile_data_spec
 
@@ -177,10 +197,13 @@ def test_example_06s_loader_runs_on_the_server_as_the_browser_runs_it(client, us
     assert (saved.filename, saved.data_type) == (LAYERS, "list")
 
     # The pool hands the layers on: the only node the run can execute next is
-    # below it (the Edit Features node), and it reads them.
+    # below it (the Edit Features node), and it reads them, as the pool's tabs.
+    # Its edit takes example 06's two buildings out of the buildings alone.
     assert steps["whatif-pool"]["status"] == "forwarded"
-    for body in sandbox.bodies("/exec"):
-        assert (body["file_path"], body["dataType"]) == (LAYERS, "list"), body
+    [body] = sandbox.bodies("/exec")
+    assert (body["file_path"], body["dataType"]) == (LAYERS, "tabs"), body
+    assert _left_by(body) == {
+        name: [1] if name == "table_osm_buildings" else [*TWO_BUILDINGS, 1] for name in BACK_BAY_LAYERS}
     # Only the browser computes the shadows, so the run waits for a tab.
     for compute in ("whatif-baseline-compute", "whatif-modified-compute"):
         assert steps[compute]["role"] == "browser", steps[compute]

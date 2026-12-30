@@ -2,6 +2,7 @@ import {
   flowOutputRefFromRaw,
   normalizeFlowInput,
   executionInputRef,
+  outputOfTabs,
   sandboxArtifactId,
   storedInputRef,
   tabsAlone,
@@ -218,9 +219,23 @@ describe('executionInputRef', () => {
     ]) {
       expect(executionInputRef(tabsAlone(held))).toEqual(sent);
     }
-    // What a Python node is sent of them is as ever.
+    // What a Python node is sent of them is as ever, on a circle of its own or one of several.
+    const ofADict = { ...RUN, tabsOf: RUN };
     expect(executionInputRef(pool)).toEqual(several(NORTH, RUN));
     expect(executionInputRef(ofATuple)).toEqual({ dataType: 'dataframe', filename: 'art_1' });
+    expect(executionInputRef(ofADict)).toEqual(RUN);
+    expect(executionInputRef(several(ofATuple, ofADict))).toEqual(several(TAB, RUN));
+  });
+
+  test('a Data Pool names the one output it shows when that may hold several tables, by its type or by what was read', () => {
+    const LIST = { path: 'art_5', dataType: 'list' };
+    expect(outputOfTabs(LIST, 'list')).toEqual(LIST);
+    // A second pool names the first's.
+    expect(outputOfTabs({ ...TAB, tabsOf: LIST }, 'dataframe')).toEqual(LIST);
+    expect(outputOfTabs({ path: 'art_5' }, 'outputs')).toEqual({ path: 'art_5' });
+    for (const [one, read] of [[NORTH, 'dataframe'], [{ path: 'art_4' }, 'raster'], [{ path: 'art_1' }, 'dataframe'], [several(NORTH, RUN), 'dataframe']]) {
+      expect(outputOfTabs(one, read)).toBeUndefined();
+    }
   });
 });
 
