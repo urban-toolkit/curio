@@ -274,6 +274,15 @@ def test_the_shade_worked_out_by_hand_comes_out_of_a_step_a_map_and_a_database(a
         _play(page, node_id)
         handed[node_id] = _stored(page, current_server, token, project_id, node_id)
 
+    # Each node hands on what it was given, the sun's rows among it, and every table it measured: none is missing below.
+    given = {"yards", "city", "street", "sun", "degrees_yards", "degrees_city", "mercator_yards", "mercator_city"}
+    assert {node_id: set(layers) for node_id, layers in handed.items()} == {
+        STEP: given | {each["outputTableName"] for each in MEASURED},
+        BOTH: given | {"inside", "cells", "casters"},
+        WRITTEN: {"yards", "city", "sun", "inside"},
+        KEPT: given | {"inside", "listed"},
+    }
+
     problems = []
     for node_id, layers in handed.items():
         for name in {"inside", "in_degrees", "in_mercator"} & set(layers):
