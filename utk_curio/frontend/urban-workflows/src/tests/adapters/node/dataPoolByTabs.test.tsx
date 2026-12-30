@@ -59,11 +59,13 @@ import { loadEditor } from "../../../components/editing/Editor";
 import { reuseFor } from "../../../providers/flow/serverRunSteps";
 import { JavaScriptInterpreter } from "../../../JavaScriptInterpreter";
 import { PythonInterpreter } from "../../../PythonInterpreter";
-import { namedFrames, readAutkInput } from "../../../utils/autkInput";
+import { autkSourcesFrom, namedFrames, readAutkInput } from "../../../utils/autkInput";
+import { exportParts } from "../../../utils/dataExportParts";
+import { withEveryTab } from "../../../utils/poolNumbers";
 import { drawnInput } from "../../../utils/editFeatures/mapEditsPreview";
 import type { GrammarInput } from "../../../utils/grammarInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
-import { prepareVegaInputs } from "../../../utils/vegaInput";
+import { prepareVegaInputs, rowsDrawn } from "../../../utils/vegaInput";
 import cases from "../../../hook/dataPoolHandOn.cases.json";
 import { listedPackage, shippedManifest } from "../../_support/shippedPackages";
 
@@ -203,9 +205,17 @@ const ONE = cases.byTabs.map((c) => [c.name, c] as const);
 
 const BY_TABS: Array<[string, Reader]> = [["a Map Editor", MAP_EDITOR], ["a Data Export", DATA_EXPORT], ["a Data Summary", DATA_SUMMARY]];
 
+/** What a Data Summary is sent of the pool of *sent*: its inputs, for the one tab it shows. */
+function ofOneTab({ held, pool, tabs }: any): unknown {
+  if (!held && !pool) return tabs;
+  return { dataType: "tab", data: held ? [held] : pool.data };
+}
+
 describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
   test.each(BY_TABS)("%s played in the page is sent the tabs", async (_node, { type }) => {
-    expect(await played(type, normalizeFlowInput(await pooled(c.handedOn)))).toEqual(c.sent.tabs);
+    const sent = type === DATA_SUMMARY.type ? ofOneTab(c.sent) : c.sent.tabs;
+
+    expect(await played(type, normalizeFlowInput(await pooled(c.handedOn)))).toEqual(sent);
   });
 
   // What the pool holds, of which the server gives the node the tabs.
@@ -227,12 +237,36 @@ describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
     expect(calls(await readAutkInput(normalizeFlowInput(await pooled(c.handedOn))))).toEqual(c.calls);
   });
 
-  // The rows an agent reads of a chart (test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab).
-  test("a chart draws the first tab, or nothing once a tab is no table", async () => {
-    const { datasets } = await prepareVegaInputs(normalizeFlowInput(await pooled(c.handedOn)), { mark: "point" });
-    const tables = (c.receives as any[]).every((tab) => !Array.isArray(tab));
+  test.each(Object.entries(c.calls) as Array<[string, string[]]>)(
+    "an edit of %s, before any run, marks that layer alone and moves no name", async (layerName, ids) => {
+      const held = normalizeFlowInput(await pooled(c.handedOn));
+      const settings = { key: "name", layer: layerName, edits: [{ op: "set" as const, column: "seen", value: "yes", ids }] };
+      const feed = { nodeId: "editor", position: 0, several: false, input: held, circles: 1, settings };
+      const drawn = await drawnInput(await readAutkInput(held), [feed], readAutkInput);
 
-    expect(datasets[0]?.values.map(({ name }) => name)).toEqual(tables ? (c.receives[0] as any).name : undefined);
+      expect(calls(drawn, true)).toEqual({ [layerName]: ids });
+      expect(calls(drawn)).toEqual(c.calls);
+    },
+  );
+
+  const tables = (c.receives as any[]).every((tab) => !Array.isArray(tab));
+
+  // The rows an agent reads of a chart (test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab).
+  test("a chart that names none draws the first tab, one with no rows too, or nothing once a tab is no table", async () => {
+    const { datasets } = await prepareVegaInputs(normalizeFlowInput(await pooled(c.handedOn)), { mark: "point" });
+
+    expect(datasets[0]?.values.map(({ name }) => name)).toEqual(tables ? (c.receives[0] as any).name ?? [] : undefined);
+  });
+
+  test("a chart that names a tab draws its rows, and none of another's for one with none", async () => {
+    const held = normalizeFlowInput(await pooled(c.handedOn));
+    for (const [number, tab] of (tables ? c.receives as any[] : []).entries()) {
+      const spec = { data: { name: `input_${number}` }, mark: "point" };
+      const { rows, counts } = rowsDrawn(await prepareVegaInputs(held, spec), spec);
+
+      expect(rows.map(({ name }) => name)).toEqual(tab.name ?? []);
+      expect(counts.emptyRefs ?? []).toEqual(rows.length === 0 ? [`input_${number}`] : []);
+    }
   });
 });
 
@@ -294,6 +328,38 @@ test("a second pool names the inputs of the first, by whose tabs its own are tol
   expect(await played(DATA_EXPORT.type, second)).toEqual({ dataType: "tabs", data: inputs });
   expect(executionInputRef(second)).toEqual({ dataType: "outputs", data: inputs });
   expect(calls(await readAutkInput(second))).toEqual({ input_0: ["Loop"], input_1: ["Grant Park", "Maggie Daley Park"], input_2: ["Chicago River"] });
+});
+
+test("a second pool counts the tables with no rows of the first, alone and before another input", async () => {
+  const [bare] = cases.byTabs;
+  const first = normalizeFlowInput(await pooled(bare.handedOn));
+  const river = { path: "art-river", dataType: "geodataframe" };
+
+  expect(calls(await readAutkInput(normalizeFlowInput(await pooled(first))))).toEqual(bare.calls);
+  const both = normalizeFlowInput(await pooled({ dataType: "outputs", data: [first, river] }));
+  expect(calls(await readAutkInput(both))).toEqual({ ...bare.calls, input_3: ["Chicago River"] });
+  expect(await played(MAP_EDITOR.type, both)).toEqual({ dataType: "tabs", data: [bare.sent.pool, river] });
+});
+
+test("a table keeps its number when a filter empties another, and a map, a chart and an export read no other in its place", async () => {
+  const pool = (...names: string[]) => ({ dataType: "outputs", data: names.map((name) => ({ path: `art-${name}`, dataType: "geodataframe" })) });
+  const parks = ["Grant Park", "Maggie Daley Park"];
+  for (const [filtered, left] of [[["loop", "parks", "river"], ["bare", "parks", "river"]], [["loop", "parks"], ["bare", "parks"]]]) {
+    for (const names of [filtered, left]) {
+      const held = normalizeFlowInput(await pooled(pool(...names)));
+      expect(calls(await readAutkInput(held)).input_1).toEqual(parks);
+      const spec = { data: { name: "input_1" }, mark: "point" };
+      expect(rowsDrawn(await prepareVegaInputs(held, spec), spec).rows.map(({ name }) => name)).toEqual(parks);
+      // Named as the zip a run writes names its parts, which holds the empty one.
+      expect(exportParts(withEveryTab(held))?.map(({ label }) => label)).toEqual(names.map((_name, at) => `Geo table · part ${at + 1}`));
+    }
+    // What named the table that is empty now reads none, and says so.
+    const read = await readAutkInput(normalizeFlowInput(await pooled(pool(...left))));
+    const { sources } = autkSourcesFrom(read, {}, { noRows: true });
+    expect(sources.map(({ outputTableName, geojsonObject }) => [outputTableName, (geojsonObject as any).features.length])).toEqual(
+      left.map((name, at) => [`input_${at}`, { bare: 0, parks: 2, river: 1 }[name]]),
+    );
+  }
 });
 
 test("a second pool of one tuple names it as the first does, and so does a node on two circles", async () => {

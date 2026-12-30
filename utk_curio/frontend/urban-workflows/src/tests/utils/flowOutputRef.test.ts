@@ -201,24 +201,41 @@ describe('executionInputRef', () => {
     expect(executionInputRef(bundle)).toBe(bundle);
   });
 
-  test('sends the inputs of a Data Pool, on a circle of its own or a view\'s, as those whose tabs a node goes by', () => {
+  test('sends the inputs of a Data Pool, on a circle of its own or a view\'s, as those whose tabs a node goes by, by how it reads them', () => {
     const byTabs = (...data: unknown[]) => ({ dataType: 'tabs', data });
+    const ofOne = (...data: unknown[]) => ({ dataType: 'tab', data });
+    const LIST = { path: 'art_5', dataType: 'list' };
     const pool = { ...several(TAB, OTHER), gathered: [NORTH, RUN] };
+    const ofTables = { ...several(TAB, OTHER), gathered: [NORTH, OTHER] };
     // The one table a pool of one tuple shows, which is not all the tuple holds.
     const TUPLE = { path: 'art_1', dataType: 'outputs' };
     const ofATuple = { ...TAB, tabsOf: TUPLE };
-    for (const [held, sent] of [
-      [pool, byTabs(NORTH, RUN)],
-      [{ ...TAB, gathered: [NORTH, RUN] }, byTabs(NORTH, RUN)],
-      [several(several(pool, NORTH), OTHER), several(several(byTabs(NORTH, RUN), NORTH), OTHER)],
-      [ofATuple, byTabs(TUPLE)],
-      [several(ofATuple, OTHER), several(byTabs(TUPLE), OTHER)],
-      // The tabs themselves of a pool whose inputs no stored output holds, and any other input, are sent as they were.
-      [several(TAB, OTHER), several(TAB, OTHER)],
-      [TAB, { dataType: 'dataframe', filename: 'art_1' }], [NORTH, NORTH], [several(NORTH, TAB), several(NORTH, TAB)], ['', ''],
+    const ofAList = { ...TAB, tabsOf: LIST };
+    // A table with no rows, which stands before the one tab.
+    const EMPTY = { dataType: 'dataframe', data: { station: [] as string[] } };
+    const afterEmpty = { ...OTHER, noRows: [{ at: 0, tab: EMPTY }] };
+    // Each, as a node gets them in a list, each as an input of its own, or the one the pool shows.
+    for (const [held, counted, each, one] of [
+      [pool, byTabs(NORTH, RUN), byTabs(NORTH, RUN), ofOne(NORTH, RUN)],
+      [{ ...TAB, gathered: [NORTH, RUN] }, byTabs(NORTH, RUN), byTabs(NORTH, RUN), ofOne(NORTH, RUN)],
+      // Inputs of one table each count as the pool does.
+      [ofTables, several(NORTH, OTHER), several(NORTH, OTHER), ofOne(NORTH, OTHER)],
+      [several(several(pool, NORTH), OTHER), several(several(byTabs(NORTH, RUN), NORTH), OTHER), several(several(byTabs(NORTH, RUN), NORTH), OTHER),
+        several(several(ofOne(NORTH, RUN), NORTH), OTHER)],
+      // A tuple's places are its own; in a list the pool makes no tab of a value.
+      [ofATuple, TUPLE, byTabs(TUPLE), ofOne(TUPLE)],
+      [ofAList, byTabs(LIST), byTabs(LIST), ofOne(LIST)],
+      [several(ofAList, OTHER), several(byTabs(LIST), OTHER), several(byTabs(LIST), OTHER), several(ofOne(LIST), OTHER)],
+      // The tabs themselves of a pool whose inputs no stored output holds, those with no rows in their places, and any
+      // other input, are sent as they were.
+      [several(TAB, OTHER), several(TAB, OTHER), several(TAB, OTHER), several(TAB, OTHER)],
+      [afterEmpty, several(EMPTY, OTHER), several(EMPTY, OTHER), OTHER],
+      ...[TAB, NORTH, several(NORTH, TAB), ''].map((input) => [input, ...Array(3).fill(input === TAB ? { dataType: 'dataframe', filename: 'art_1' } : input)]),
     ]) {
-      expect(executionInputRef(tabsAlone(held))).toEqual(sent);
+      expect([counted, each, one]).toEqual((['counted', 'each', 'one'] as const).map((how) => executionInputRef(tabsAlone(held, how))));
     }
+    expect(executionInputRef(afterEmpty)).toEqual(OTHER);
+    expect(executionInputRef(several(afterEmpty, NORTH))).toEqual(several(OTHER, NORTH));
     // What a Python node is sent of them is as ever, on a circle of its own or one of several.
     const ofADict = { ...RUN, tabsOf: RUN };
     expect(executionInputRef(pool)).toEqual(several(NORTH, RUN));

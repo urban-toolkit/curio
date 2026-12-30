@@ -7,7 +7,7 @@
  * attaching geometry unconditionally would inline all of it into
  * `spec.data.values` and re-ship it through `changeset()` on every brush.
  */
-import { injectInputs, prepareVegaInput, prepareVegaInputs, rowsInHand, usesNamedDatasets } from "../../utils/vegaInput";
+import { injectInputs, prepareVegaInput, prepareVegaInputs, rowsDrawn, rowsInHand, usesNamedDatasets } from "../../utils/vegaInput";
 import { readsInputs } from "../../utils/vegaDatasets";
 import { resolveReferences } from "../../utils/references/codeReferences";
 import { inputScopeFor } from "../../utils/references/inputScope";
@@ -162,6 +162,42 @@ describe("several inputs (#662)", () => {
       .toEqual([["60601", 0, 0], ["60602", 1, 0]]);
     // Row indexes restart for each input.
     expect(datasets[1].values.map((v: any) => [v.__row_index__, v.__input__])).toEqual([[0, 1], [1, 1]]);
+  });
+
+  test("what arrived is the rows of the inputs the spec draws, with those that have none told apart", async () => {
+    const none = { dataType: "dataframe", data: { zip: {}, pop: {} } };
+    const table = both.data[0];
+    const drawnBy = async (spec: any, ...data: any[]) => rowsDrawn(await prepareVegaInputs({ dataType: "outputs", data }, spec), spec);
+    const bars = (name?: string) => ({ ...(name ? { data: { name } } : {}), mark: "bar", encoding: { x: { field: "zip" } } });
+
+    // The first input when the spec names none, else the one it names, whatever the first holds.
+    expect(await drawnBy(bars(), none, table)).toMatchObject({ rows: [], counts: { emptyRefs: ["input_0"], rowRefs: ["input_1"], layersDrawn: 0 } });
+    expect(await drawnBy(bars("input_1"), none, table)).toMatchObject({ rows: [{ zip: "60601" }, { zip: "60602" }], counts: { emptyRefs: [] } });
+    expect(await drawnBy(bars("input_1"), table, none)).toMatchObject({ rows: [], counts: { emptyRefs: ["input_1"], rowRefs: ["input_0"] } });
+    // Each view's own, or the nearest above it, and a lookup's.
+    const layers = { data: { name: "input_1" }, layer: [bars(), bars("input_0")] };
+    expect(await drawnBy(layers, none, table)).toMatchObject({
+      rows: [{ zip: "60601" }, { zip: "60602" }], counts: { emptyRefs: ["input_0"], layersRequested: 2, layersResolved: 2, layersDrawn: 1 },
+    });
+    const looks = { ...bars(), transform: [{ lookup: "zip", from: { data: { name: "input_1" }, key: "zip", fields: ["pop"] } }] };
+    expect((await drawnBy(looks, table, none)).counts.emptyRefs).toEqual(["input_1"]);
+  });
+
+  test("the one tab of a Data Pool is every view's, but for a table with no rows that keeps its number", async () => {
+    const [table] = both.data;
+    const empty = { dataType: "dataframe", data: { zip: [] as string[] } };
+    const named = (name: string) => ({ data: { name }, mark: "bar" });
+    const datasets = async (noRows: number, spec: any) => {
+      const read = await prepareVegaInputs({ ...table, noRows: [{ at: noRows, tab: empty }] }, spec);
+      return read.datasets.map(({ name, values }) => [name, values.length]);
+    };
+
+    // After it: one input, as it always was, unless a view names the empty one.
+    expect(await datasets(1, { mark: "bar" })).toEqual([["input_0", 2]]);
+    expect(await datasets(1, named("input_1"))).toEqual([["input_0", 2], ["input_1", 0]]);
+    // Before it: the first input is the empty one.
+    expect(await datasets(0, { mark: "bar" })).toEqual([["input_0", 0], ["input_1", 2]]);
+    expect(await datasets(0, named("input_1"))).toEqual([["input_0", 0], ["input_1", 2]]);
   });
 
   test("geometry is attached to an input only when a view draws it", async () => {
