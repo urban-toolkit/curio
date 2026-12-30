@@ -197,18 +197,26 @@ def _view_of(user_key: str, spec: dict, node: dict, view: Optional[str], layer: 
     return found.on(ones), None
 
 
-def _of_the_view(user_key: str, project_id: str, spec: dict, node_id: str, view, reader) -> Source:
+def _of_the_view(user_key: str, project_id: str, spec: dict, node_id: str, view, reader) -> list:
     """Where ``view.select`` finds the rows *view* (:func:`_view_of`) shows
-    *reader*; refused for a view whose rows only a browser holds."""
+    *reader*, in the order to look: its stored rows, then what its map draws
+    now of a Map Editor above it, which may hand several tables on in one
+    output, none of them the view's by its place. Refused for a view whose
+    rows only a browser holds."""
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
 
-    alone = {"asker": reader, "owns": True}
-    _view, source = view_selects._stored(user_key, project_id, spec, parse_workflow_dict(spec), node_id, view, alone)
-    held = source.found.held if source.found is not None else None
-    if held is None:
+    asked = (user_key, project_id, spec, parse_workflow_dict(spec), node_id, view, {"asker": reader, "owns": True})
+    _view, stored = view_selects._stored(*asked)
+    sources = []
+    for one in (stored, *view_selects._drawn(*asked)):
+        held = one.found.held if one.found is not None else None
+        if held is not None:
+            read = next((read for read in held.reads if read.last), held.reads[0])
+            whole = functools.partial(one.match, held) if one is not stored or stored.whole else None
+            sources.append(Source(read, reader, held.dataflow, None, whole))
+    if not sources:
         raise Refused(agent_text.message("output-rows.not-on-the-server", view=repr(view.name)))
-    one = next((read for read in held.reads if read.last), held.reads[0])
-    return Source(one, reader, held.dataflow, None, functools.partial(source.match, held) if source.whole else None)
+    return sources
 
 
 def _selected(node: dict, view: Optional[str]) -> dict:
@@ -276,7 +284,7 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
             if found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.tiles", view=repr(found.name), field=entry["field"],
                                                  values=view_tiles.first(entry["values"], MAX_ROWS)))
-            source = _of_the_view(user_key, project_id, spec, node_id, found, reader)
+            sources = _of_the_view(user_key, project_id, spec, node_id, found, reader)
             match = {"field": entry["field"], "values": entry["values"]}
         elif way == "values" and "field" not in match:
             # On a view, the column the call names none of is its key field,
@@ -284,14 +292,14 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
             found, _words = _view_of(user_key, spec, node, view, None, shown.ref)
             if found is None or found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.values-column"), params=True)
-            source = _of_the_view(user_key, project_id, spec, node_id, found, reader)
+            sources = _of_the_view(user_key, project_id, spec, node_id, found, reader)
             match = {**match, "field": found.field}
         else:
             name, part = _named_part(node_id, names, part)
             one = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
-            source = Source(one, reader, shown.dataflow, part)
+            sources = [Source(one, reader, shown.dataflow, part)]
         keys = askers.saved_key_values(askers.keys_account(user_key, reader))
-        found = _rows(source, match, keys)
+        source, found = _first_rows(sources, match, keys)
     except Refused as refused:
         return ("refused" if refused.params else "error"), str(refused)
     record = {"nodeId": node_id, "source": "last" if source.read.last else "saved",
@@ -306,6 +314,18 @@ def _asked(way: str, match: dict) -> dict:
     if way in ("where", "top"):
         return {way: match[way]}
     return {way: {"column": match.get("field"), "values": len(match.get("values") or [])}}
+
+
+def _first_rows(sources: list, match: dict, keys) -> tuple:
+    """The first of *sources* that gives the rows *match* names, with them
+    (:func:`_rows`); refused in the words of the first when none does."""
+    said = None
+    for source in sources:
+        try:
+            return source, _rows(source, match, keys)
+        except Refused as refused:
+            said = said or refused
+    raise said
 
 
 def _rows(source: Source, match: dict, keys) -> dict:

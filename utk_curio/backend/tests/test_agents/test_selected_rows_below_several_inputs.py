@@ -8,7 +8,8 @@ count the inputs, and the second table of the first one is ``input_0_1``. A
 chart that names none draws the first. So ``view.select``, and ``node.output.read`` with ``selected`` or
 with values of the view's key field, find the table by that count and not by
 the place of a stored input, whether a play of each node above made the inputs
-or a Run All did.
+or a Run All did. Below a Map Editor of such a pool, the rows are those its map
+draws, with the edits its code holds, a run of it or none since.
 
 alice's dataflow and the fake sandbox are ``test_view_select.py``'s, whose
 answers the sandbox's own reads make (``sandbox/reads/networks.py`` and
@@ -23,12 +24,14 @@ import json
 import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests.test_agents._map_networks import editor_code
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play
 from utk_curio.backend.tests.test_agents.test_node_output_rows import _column, _positions, _read
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - flow, sandbox and script are fixtures
     AUTARK,
     CHART,
     CODE,
+    EDITOR,
     HEIGHTS,
     _ask,
     _held,
@@ -42,6 +45,8 @@ from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401
 )
 
 POOL, VIEW = "curio.builtin/data-pool", "curio.builtin/vis-simple"
+#: How high the edit of a Map Editor there makes the tallest building.
+RAISED = 300.0
 #: What the pool gathers: its first table has no rows, and keeps its number.
 OF_A_POOL = ("none", "low", "towers")
 #: What a pool gathers of a table with no rows and an output of two tables.
@@ -63,9 +68,14 @@ SHOWN = {
     "a-plot-below-a-view": (OF_A_VIEW, (VIEW,), "plot", "input_0_1", 105),
     "a-chart-below-a-view-of-a-pool": (("low", "none"), (POOL, VIEW), "chart", None, 3),
     "a-chart-below-a-view": (("low", "towers"), (VIEW,), "chart", None, 3),
+    "a-map-below-a-map-editor-of-a-pool": (OF_A_POOL, (POOL, EDITOR), "map", "input_2", 105),
+    "its-first-layer": (("low", "none", "towers"), (POOL, EDITOR), "map", "input_0", 3),
+    "a-map-below-a-map-editor-of-a-pair": (OF_A_PAIR, (POOL, EDITOR), "map", "input_2", 105),
+    "a-map-below-a-map-editor-of-a-view": (OF_A_VIEW, (VIEW, EDITOR), "map", "input_0_1", 105),
 }
 each_view_by_each_route = pytest.mark.parametrize(
-    "case, route", [(case, route) for case in SHOWN for route in ("run-this-node", "run-all")])
+    "case, route", [(case, route) for case, (_fed, between, *_shows) in SHOWN.items()
+                    for route in ("run-this-node", "run-all") if route == "run-all" or EDITOR not in between])
 
 
 @pytest.fixture()
@@ -109,10 +119,15 @@ def _shown(client, flow, case, route) -> tuple:  # noqa: F811
     for node_id in gathers:
         _joins(flow, node_id, CODE, node_id.title(), _content(node_id))
     for at, node_type in enumerate(between):
-        _joins(flow, f"between-{at}", node_type, f"Between {at}", "", fed_by=above)
-        above = f"between-{at}"
-    layers = [{"dataRef": name, "selectFields": ["building_id"]} for name in ("input_0", table)]
-    document = {"map": {"map": {"layerRefs": layers}}, "plot": {"plot": layers[1]}, "chart": HEIGHTS}[kind]
+        code, above_it, above = "", above, f"between-{at}"
+        if node_type == EDITOR:
+            raised = {"op": "set", "ids": [tallest], "column": "height_m", "value": RAISED, "layer": table}
+            code = f"# node {above}\n" + editor_code(raised, key="building_id")
+            # Its last run was before the edit, and handed each input on in its place.
+            flow.sandbox["tables"][above] = ([outputs[node_id][0] for node_id in gathers], "outputs")
+        _joins(flow, above, node_type, f"Between {at}", code, fed_by=above_it)
+    layers = [{"dataRef": name, "selectFields": ["building_id"]} for name in dict.fromkeys(("input_0", table))]
+    document = {"map": {"map": {"layerRefs": layers}}, "plot": {"plot": layers[-1]}, "chart": HEIGHTS}[kind]
     _joins(flow, "shown", CHART if kind == "chart" else AUTARK, "Shown", json.dumps(document), fed_by=above)
     if route == "run-all":
         _ran_all(client, flow)
@@ -174,3 +189,4 @@ def test_the_rows_of_a_selection_are_read_from_the_table_it_is_in(client, flow, 
         place = (tallest - 1) % 100
         assert (found["source"], found["count"], _column(found, "building_id"), _positions(found)) == (
             "last", 2, [tallest, tallest + 1], [place, place + 1]), params
+        assert _column(found, "height_m") == [RAISED if EDITOR in SHOWN[case][1] else 250.0, 150.0], params

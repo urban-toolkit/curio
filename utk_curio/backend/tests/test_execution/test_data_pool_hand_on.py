@@ -22,6 +22,8 @@ same dataflow (``run_engine.run_events``) runs here on the outputs in the store.
 An edit by each name the page's map gives a layer (``calls``), which the Jest
 half checks, must land on that layer by every route, below a Data Pool and below
 a Simple View (``views``). A Python node of the same dataflow gets the inputs.
+Once a connection above goes, an edit by the name the canvas gives it then
+(``utils/references/followedNames.cases.json``) must land where it did before.
 
 A dataflow saved before its outputs carried their type restores each as its
 path alone (``normalizeFlowInput`` of a string), and a node it feeds sends that:
@@ -34,6 +36,7 @@ import re
 import shutil
 import tempfile
 import textwrap
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -42,6 +45,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 FRONTEND_SRC = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows" / "src"
 CASES_FILE = FRONTEND_SRC / "hook" / "dataPoolHandOn.cases.json"
 WIRE_FILE = FRONTEND_SRC / "utils" / "raster" / "rasterWire.cases.json"
+FOLLOWED_FILE = FRONTEND_SRC / "utils" / "references" / "followedNames.cases.json"
 #: The GeoTIFF the sandbox's raster tests read: 40 x 30 cells in EPSG:32616.
 RASTER = Path(__file__).resolve().parents[1] / "test_frontend" / "data" / "autark_raster_utm16n.tif"
 
@@ -208,6 +212,8 @@ def _stored(kind: str, folder: Path) -> str:
         value = {"bare": layer("bare"), "center": layer("loop"), "lakefront": layer("parks")}
     elif kind == "osm":
         value = [record("roads", layer("bare")), record("parks", layer("parks"))]
+    elif kind == "park":
+        value = [record("parks", layer("parks"))]
     else:
         raise AssertionError(f"no output of kind {kind!r}")
     try:
@@ -445,10 +451,10 @@ def _given_to(plan, made: dict, readers) -> dict:
     return {node_id: handed[node_id] for node_id in readers}
 
 
-def _handed_to_an_editor(below: dict, reuse=None) -> dict:
+def _handed_to_an_editor(below: dict, *others: dict, reuse=None) -> dict:
     """What a run on the server hands a Map Editor below *below*, a Data Pool or
     a view of what feeds each of its circles, one of the two again or an output
-    (the cases' ``below``). With *reuse*, what the canvas says it holds, the run
+    (the cases' ``below``), and *others*, one on each circle after it. With *reuse*, what the canvas says it holds, the run
     is the owner's Run this node of the editor, which reuses it."""
     from utk_curio.backend.app.execution import run_engine
 
@@ -464,7 +470,8 @@ def _handed_to_an_editor(below: dict, reuse=None) -> dict:
             edges.append({"id": f"{node_id}-{at}", "source": add(each), "target": node_id, "targetHandle": f"in_{at}" if at else "in"})
         return node_id
 
-    edges.append({"id": "to-editor", "source": add(below), "target": "editor", "targetHandle": "in"})
+    edges += [{"id": f"to-editor-{at}", "source": add(each), "target": "editor", "targetHandle": f"in_{at}" if at else "in"}
+              for at, each in enumerate((below, *others))]
     nodes.append({"id": "editor", "type": MAP_EDITOR, "content": "return 1"})
     asked = {} if reuse is None else {"target_node_ids": ["editor"], "reuse": {**made, "node-0": reuse}}
     plan = run_engine.plan_run({"dataflow": {"nodes": nodes, "edges": edges}}, templates=ROSTER, **asked)
@@ -523,14 +530,18 @@ EDIT = textwrap.indent(textwrap.dedent("""\
 """), "    ")
 
 
-def _lands(calls: dict, sent) -> dict:
+def _lands(calls: dict, sent, circles: int = 1) -> dict:
     """The features marked in each layer, by the name of *calls* an edit of that
-    layer's last feature names it by, or what the run says as it fails."""
+    layer's last feature names it by, or what the run says as it fails: a run of
+    a Map Editor of so many *circles*."""
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
-    lands = {}
+    lands, code = {}, EDIT
+    if circles > 1:
+        each = ", ".join(f"input_{circle}" for circle in range(circles))
+        code = EDIT.replace("input_0, [", f"[{each}], [").replace("layer=LAYER,", "layer=LAYER, by_input=True,")
     for name, features in calls.items():
-        result = _ran(EDIT.replace("LAYER", repr(name)).replace("FEATURES", repr(features[-1:])), sent, [0])
+        result = _ran(code.replace("LAYER", repr(name)).replace("FEATURES", repr(features[-1:])), sent, list(range(circles)))
         failed = result["stderr"].strip()
         lands[name] = failed.splitlines()[-1] if failed else load_from_duckdb(result["output"]["path"])
     return lands
@@ -638,6 +649,69 @@ def test_an_edit_lands_on_its_layer_below_a_pool_of_views_of_pools_and_of_a_pool
         assert lands == dict.fromkeys(routes, _on_its_own_layer(case["calls"])), case["name"]
 
 
+def test_an_edit_lands_on_its_layer_where_a_view_of_several_feeds_one_of_the_map_editors_circles(store):
+    """By the name its map gives it, which calls all that a circle brings by that circle: an agent's read calls it so too."""
+    from utk_curio.sandbox.util.map_layers import MapLayers
+
+    for case in _cases("circles"):
+        case = _case_in_the_store(case, store)
+        circles, calls = case["circles"], case["calls"]
+        sent = _handed_to_an_editor(*circles)
+        value, data_type = _as_a_read_gets(sent, store)
+        drawn = MapLayers(value, {"slots": list(range(len(circles))), "dataType": data_type, "oneTable": ["path" in one for one in circles]})
+
+        assert _lands(calls, sent, len(circles)) == _on_its_own_layer(calls), case["name"]
+        tables = {one.table: one.layer.table() for one in drawn.shown()}
+        assert {name: table["name"].tolist() for name, table in tables.items() if len(table)} == calls, case["name"]
+
+
+def _without(below: dict, goes: list) -> dict:
+    """*below*, a case's, once the connection that *goes* leads down to went."""
+    [(kind, each)] = below.items()
+    at, *further = goes
+    return {kind: [*each[:at], *([_without(each[at], further)] if further else []), *each[at + 1:]]}
+
+
+def _told(below: dict) -> dict:
+    """What the canvas says a pool or a view of *below* holds."""
+    held = [_told(one) for one in below.get("pool") or below.get("view") or []]
+    return below if not held else held[0] if len(held) == 1 else {"dataType": "outputs", "data": held}
+
+
+def test_an_edit_stays_on_its_table_once_a_connection_above_went(store):
+    """By the name the canvas gives it then, whoever runs the Map Editor. One
+    whose table went marks nothing, and the run says why."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    every = [name for places in PLACES.values() for name, _at in places]
+
+    def marks(layer: str, sent: dict):
+        result = _ran(EDIT.replace("LAYER", repr(layer)).replace("FEATURES", repr(every)), sent, [0])
+        failed = result["stderr"].strip()
+        return failed.splitlines()[-1] if failed else [marked for marked in load_from_duckdb(result["output"]["path"]) if marked]
+
+    for case in json.loads(FOLLOWED_FILE.read_text(encoding="utf-8"))["cases"]:
+        if not case["calls"]:
+            continue
+        case = _case_in_the_store(case, store)
+        was, left = case["below"], _without(case["below"], case["goes"])
+        held = _told(left)
+        routes = {
+            "Run All": _handed_to_an_editor(left), "Run this node": _handed_to_an_editor(left, reuse=held),
+            "a play in the page": {**held, "dataType": "tabs"} if "pool" in left and "data" in held else held,
+        }
+        for name, now in {**case["names"], **case.get("edits", {})}.items():
+            [features] = marks(name, _handed_to_an_editor(was))
+            for route, sent in routes.items():
+                then, where = marks(now or "input_?", sent), f"{case['name']}: {name}, {route}"
+                if now is None:
+                    assert "input_?: the edge for this input was deleted" in then, where
+                elif features in case["calls"].values():
+                    assert then == [features], where
+                else:
+                    assert f"has no layer {now}" in then, where
+
+
 def test_a_run_told_the_tabs_of_a_pool_gives_those_with_no_rows_to_the_nodes_that_go_by_them(store):
     """The owner's Run this node, where the canvas tells the tabs in the place
     of the pool's inputs. Any other node gets those with rows, as it does by a
@@ -731,6 +805,39 @@ def test_a_data_exports_part_stays_on_its_table_when_a_filter_empties_another(st
             if "loop" not in names:
                 exported, said = wrote(sent, "Geo table · part 1")
                 assert exported == [] and any("'Geo table · part 1' has no rows" in line for line in said), f"{names}: {route}"
+
+
+def test_a_data_export_writes_the_layers_of_a_pools_one_autark_node_as_its_tabs(store):
+    """Each in a file of its own, named as its tab, in a zip, or the one its
+    Part picks; a pool's only tab as itself. Fed by the Autark node with no
+    pool between, it writes the one JSON it did."""
+    def wrote(sent, part="") -> tuple:
+        result = _ran(f"    return curio_export(input_0, 'picked', part={part!r})", sent, [0])
+        assert result["stderr"] == "", result["stderr"]
+        [file] = store.rglob("picked.*")
+        if file.suffix == ".zip":
+            with zipfile.ZipFile(file) as archive:
+                held = {name: [each["properties"]["name"] for each in json.loads(archive.read(name))["features"]]
+                        for name in archive.namelist() if name != "bundle.json"}
+        else:
+            held = json.loads(file.read_text(encoding="utf-8"))
+        file.unlink()
+        return file.suffix, held
+
+    parks = [name for name, _at in PLACES["parks"]]
+    for kind in ("osm", "park"):
+        layers = {"path": _stored(kind, store), "dataType": "list"}
+        sent = {"pool": layers, "tabs": {"dataType": "tabs", "data": [layers]}}
+        for route, handed in _by_each_route(layers, sent, "curio.builtin/data-export").items():
+            ending, held = wrote(handed)
+            if kind == "osm":
+                assert (ending, held) == (".zip", {"roads.geojson": [], "parks.geojson": parks}), route
+            else:
+                assert (ending, [each["properties"]["name"] for each in held["features"]]) == (".geojson", parks), route
+            ending, held = wrote(handed, "parks")
+            assert (ending, [each["properties"]["name"] for each in held["features"]]) == (".geojson", parks), route
+        ending, held = wrote(layers)
+        assert (ending, held[-1]["name"]) == (".json", "parks"), kind
 
 
 #: What a node reads on its circle, in the shape it has: each list, tuple, dict

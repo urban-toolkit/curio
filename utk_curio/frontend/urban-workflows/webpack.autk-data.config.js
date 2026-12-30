@@ -1,8 +1,9 @@
 /**
- * Webpack config for the Autark data compiler a run on the server uses.
+ * Webpack config for the page's own code the server runs in Node.
  *
  * It bundles `src/adapters/node/autkDataCompileServer.ts`, with the
- * `autkDataCompile.ts` the browser compiles an Autark data section with, into
+ * `autkDataCompile.ts` the browser compiles an Autark data section with and the
+ * `followedNames.ts` the canvas has names follow a deleted connection by, into
  * `dist/autk-data-compile.cjs`, a script Node runs on its own
  * (`utk_curio/common/autk_data_compiler.py`). It ships in `dist/` beside the
  * page, so a pip install has it with no TypeScript sources.

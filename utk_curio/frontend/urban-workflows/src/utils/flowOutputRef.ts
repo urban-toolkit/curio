@@ -222,7 +222,7 @@ export function mayHoldSeveral(input: unknown): boolean {
 }
 
 /** The data types of a stored output that may hold several tables (`WRAPPER_KINDS` in execution/node_exec.py). */
-const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefined]);
+export const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefined]);
 /** Those of one that may be a list, of whose values a Data Pool makes no tab. */
 const LISTS = new Set<unknown>(["list", "", undefined]);
 

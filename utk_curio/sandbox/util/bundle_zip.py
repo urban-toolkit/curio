@@ -168,7 +168,13 @@ def pick(data, part):
     """The one part of the tuple, list or dict *data* that *part* names: by
     its label, by its key in a dict, or by its position from 0, as a number or
     as text (a Part widget's). One value has no parts, and a name no part has
-    is refused with the parts there are."""
+    is refused with the parts there are. ``input_?`` is a part whose edge was
+    deleted (``utils/references/followedNames.ts``)."""
+    if part == "input_?":
+        raise ValueError(
+            "part input_?: the edge for this input was deleted. "
+            "Pick another part, or export the data without part, curio_export(data, name)."
+        )
     if not isinstance(data, (tuple, list, dict)):
         raise ValueError(
             f"part names one part of a tuple, list or dict, and the data is {_named(data)}: "

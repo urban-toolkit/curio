@@ -202,9 +202,11 @@ def export(data, name, output_file, part=None) -> str:
     output folder (*output_file* is the node's ``curio_output_file``) and
     return the file's name. A Data Pool's only tab is no part of several: it is
     written as itself. The run says of a part with no rows that it has none."""
-    from utk_curio.sandbox.util import bundle_zip
-    from utk_curio.sandbox.util.stored_inputs import PoolTabs
+    from utk_curio.sandbox.util import bundle_zip, pool_tabs
+    from utk_curio.sandbox.util.stored_inputs import PoolsLayers, PoolTabs
 
+    if isinstance(data, PoolsLayers):
+        data = pool_tabs.of_layers(data)
     of = None
     if part is not None and part != "":
         of, data = data, bundle_zip.pick(data, part)

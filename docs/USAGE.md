@@ -181,7 +181,7 @@ Curio's frontend will be available at http://localhost:8080 by default.
 
 A pip install keeps the datasets, Discovery sources, models and node packages that Curio's catalogs ship, its scripts, DuckDB's extensions, and the example dataflows, the example data they read and the Example storage folder from `docs/` in `utk_curio/_shipped/` in site-packages. It puts nothing in site-packages but `utk_curio/` and its metadata.
 
-Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
+Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from. An agent or a program needs Node.js too, to remove an edge when a chart, a map or a Data Export below it calls a table by its number, such as `input_1`, or a Map Editor below it has edits.
 
 The pip package leaves out seventeen files that Curio downloads on first use: the data of thirteen Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations, SCOUT's seven flood rasters, and the rain and the K-index of x-weather's 160 runs), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. A start with `--with-examples` downloads all seventeen. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
 
@@ -508,8 +508,9 @@ input holds several parts. Its code, on the
 **Code** tab, `return curio_export(input_0, [!! file_name !!], part=[!! part !!])`,
 writes the data wired into it to a file: a table as CSV, a GeoDataFrame as
 GeoJSON or a raster as GeoTIFF. A bundle, or several values that hold a table
-or a raster (a node's tuple, list or dict), is one zip: a file per part, named
-after the part's label, and a `bundle.json`, the zip the Data Catalog's
+or a raster (a node's tuple, list or dict, or a Data Pool's tabs), is one zip: a
+file per part, named after the part's label, and a `bundle.json`, the zip the
+Data Catalog's
 [Export](DATA-CATALOG.md#5-previews-schema-and-export) gives for the same
 parts. Once the node has run, the button names the file,
 and **Download** saves it. When the node's result is out of date,
@@ -1217,8 +1218,22 @@ name for the deleted input becomes `[!! input_? !!]` and stops the run until
 you replace it. Deleting the edge of a node's only input, or of its last, moves
 no circle, so the code is kept as written, and the next edge into that circle
 is read by it. A chip for a circle with no edge, or for a column its input does
-not have, is drawn in red and stops the run with a message naming it. An agent
-or a program that removes an edge moves no circle.
+not have, is drawn in red and stops the run with a message naming it.
+
+The nodes below follow too. An edge deleted into a Data Pool, a Simple View or
+a map renumbers the tables after it, and what names one of those by its number
+in a node below, through further pools and views, keeps that table: a Vega-Lite
+or Autark spec, a Map Editor's edits and a Data Export's **Part**. What named
+the deleted table reads `input_?` there, and stops the run until you replace it.
+So can a name after an input that has not run yet, which may hold several tables.
+Python and JavaScript code that reads a pool's list by place, such as
+`input_0[1]`, is kept as written.
+
+An agent or a program that removes an edge moves no circle, so code is kept as
+written. A Vega-Lite or Autark spec counts the inputs that are connected, and a
+Data Pool its tables, so there the names follow as they do when you delete the
+edge. After a Python tuple, list or dict, or the layers of an Autark node, a name
+can read `input_?` though its table is still there. Name the table again then.
 
 ### Input names
 
@@ -1922,7 +1937,13 @@ interaction dot of its own, which links that view alone (see
   so on, bring its `surface` the same way.
 - Autark clips every table after the first to the box around the first, and to
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
-  is cut to its load's area, and the tables one map draws lie in one area.
+  is cut to its load's area, and the tables one map draws lie in one area. A row
+  that touches nothing of the first is not drawn, such as a tree between
+  buildings when the buildings are the node's first input. To draw every row,
+  connect a layer that covers them all to the node's first input, and name it in
+  the map, with `"isSkip": true` on its layer when it should not show. The
+  `surface` of an OpenStreetMap load still goes before it, so a map with a layer
+  of that load stays cut to the load's area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
   A node that measures what is seen from places or the shade on them, or stands
   at a place or draws windows, clips none (see [View impact](#view-impact) and
