@@ -155,8 +155,8 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
 - **Other weights:** set the twelve numbers of **Month weights**.
 
 On the dashboard, a visitor with no account can change the days, the measures, the scenarios to compare and the weights.
-The Shade nodes then run in the visitor's own browser, so they need WebGPU there. Without it, the charts and tables keep
-what was saved. The two maps of the proposed cities are on the canvas alone.
+New days run the Shade nodes in the visitor's own browser, which needs WebGPU for them. Without it, the charts and tables
+keep what was saved. The two maps of the proposed cities are on the canvas alone.
 
 ## How it differs from the paper
 

@@ -30,7 +30,7 @@
         "dashboardX": 0,
         "dashboardY": 0,
         "dashboardWidth": 560,
-        "dashboardHeight": 480
+        "dashboardHeight": 440
       },
       {
         "id": "the-area",
@@ -154,10 +154,10 @@
         },
         "title": "Month weights",
         "dashboardPinned": true,
-        "dashboardX": 1000,
-        "dashboardY": 245,
-        "dashboardWidth": 440,
-        "dashboardHeight": 235
+        "dashboardX": 950,
+        "dashboardY": 1690,
+        "dashboardWidth": 940,
+        "dashboardHeight": 190
       },
       {
         "id": "days-and-hours",
@@ -276,7 +276,7 @@
         "dashboardX": 570,
         "dashboardY": 0,
         "dashboardWidth": 420,
-        "dashboardHeight": 480
+        "dashboardHeight": 440
       },
       {
         "id": "twelve-months",
@@ -1028,10 +1028,10 @@
         },
         "title": "Shade to show",
         "dashboardPinned": true,
-        "dashboardX": 1000,
-        "dashboardY": 0,
-        "dashboardWidth": 440,
-        "dashboardHeight": 235
+        "dashboardX": 18,
+        "dashboardY": 870,
+        "dashboardWidth": 900,
+        "dashboardHeight": 190
       },
       {
         "id": "shade-map",
@@ -1060,10 +1060,10 @@
         },
         "title": "Shade",
         "dashboardPinned": true,
-        "dashboardX": 0,
-        "dashboardY": 800,
-        "dashboardWidth": 940,
-        "dashboardHeight": 620
+        "dashboardX": 18,
+        "dashboardY": 1070,
+        "dashboardWidth": 900,
+        "dashboardHeight": 570
       },
       {
         "id": "study-area-shade",
@@ -1129,10 +1129,10 @@
         },
         "title": "Change in shade",
         "dashboardPinned": true,
-        "dashboardX": 1450,
-        "dashboardY": 0,
-        "dashboardWidth": 440,
-        "dashboardHeight": 235
+        "dashboardX": 0,
+        "dashboardY": 1690,
+        "dashboardWidth": 465,
+        "dashboardHeight": 190
       },
       {
         "id": "what-changed",
@@ -1175,10 +1175,10 @@
         },
         "title": "Shade to show",
         "dashboardPinned": true,
-        "dashboardX": 1450,
-        "dashboardY": 245,
-        "dashboardWidth": 440,
-        "dashboardHeight": 235
+        "dashboardX": 475,
+        "dashboardY": 1690,
+        "dashboardWidth": 465,
+        "dashboardHeight": 190
       },
       {
         "id": "change-map",
@@ -1208,9 +1208,9 @@
         "title": "Shade added and removed",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 1430,
+        "dashboardY": 1890,
         "dashboardWidth": 940,
-        "dashboardHeight": 620
+        "dashboardHeight": 570
       },
       {
         "id": "totals-table",
@@ -1229,9 +1229,9 @@
         "title": "Totals",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 490,
+        "dashboardY": 450,
         "dashboardWidth": 1890,
-        "dashboardHeight": 300
+        "dashboardHeight": 360
       },
       {
         "id": "who-casts-it",
@@ -1316,10 +1316,10 @@
         },
         "title": "Who shades the area",
         "dashboardPinned": true,
-        "dashboardX": 950,
-        "dashboardY": 800,
-        "dashboardWidth": 940,
-        "dashboardHeight": 620
+        "dashboardX": 966,
+        "dashboardY": 870,
+        "dashboardWidth": 924,
+        "dashboardHeight": 770
       },
       {
         "id": "top-buildings",
@@ -1337,10 +1337,10 @@
         },
         "title": "Top buildings",
         "dashboardPinned": true,
-        "dashboardX": 0,
-        "dashboardY": 2060,
-        "dashboardWidth": 623,
-        "dashboardHeight": 360
+        "dashboardX": 1000,
+        "dashboardY": 0,
+        "dashboardWidth": 890,
+        "dashboardHeight": 440
       },
       {
         "id": "shade-each-month",
@@ -1475,10 +1475,10 @@
         },
         "title": "Shade by month",
         "dashboardPinned": true,
-        "dashboardX": 633,
-        "dashboardY": 2060,
-        "dashboardWidth": 623,
-        "dashboardHeight": 360
+        "dashboardX": 0,
+        "dashboardY": 2470,
+        "dashboardWidth": 940,
+        "dashboardHeight": 330
       },
       {
         "id": "weighted-shade",
@@ -1496,10 +1496,10 @@
         },
         "title": "Weighted shade",
         "dashboardPinned": true,
-        "dashboardX": 1266,
-        "dashboardY": 2060,
-        "dashboardWidth": 624,
-        "dashboardHeight": 360
+        "dashboardX": 950,
+        "dashboardY": 2470,
+        "dashboardWidth": 940,
+        "dashboardHeight": 330
       },
       {
         "id": "score-by-weight",
@@ -1532,9 +1532,9 @@
         "title": "Score of each spot",
         "dashboardPinned": true,
         "dashboardX": 950,
-        "dashboardY": 1430,
+        "dashboardY": 1890,
         "dashboardWidth": 940,
-        "dashboardHeight": 620
+        "dashboardHeight": 570
       }
     ],
     "edges": [

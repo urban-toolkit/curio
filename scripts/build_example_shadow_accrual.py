@@ -589,14 +589,16 @@ SCENARIOS = [
     ("half", "Half as tall", "The seven towers half as tall, each on the ground its floor area then takes.",
      ["half-proposal", "half-city", "half-tower", "half-shade"], [*SHARED, "city-ground"], COMPARED),
 ]
-#: The dashboard: where each pinned node stands, x, y, width and height. The two maps of the proposed cities stay on the canvas:
-#: each draws a whole city of its own, 22 MB together, of the 25 MB that a dashboard's page may carry.
+#: The dashboard: where each pinned node stands, x, y, width and height, each map under its own controls. The page draws a frame
+#: around the two tiles of "As built", 18 wide and 46 above them. The two maps of the proposed cities stay on the canvas: each
+#: draws a whole city of its own, 22 MB together, of the 25 MB that a dashboard's page may carry.
 LAYOUT = {
-    "the-question": (0, 0, 560, 480), "days-and-hours": (570, 0, 420, 480),
-    "what-to-show": (1000, 0, 440, 235), "month-weights": (1000, 245, 440, 235), "change-in-shade": (1450, 0, 440, 235), "what-changed": (1450, 245, 440, 235),
-    "totals-table": (0, 490, 1890, 300),
-    "shade-map": (0, 800, 940, 620), "casters-map": (950, 800, 940, 620), "change-map": (0, 1430, 940, 620), "score-map": (950, 1430, 940, 620),
-    "top-buildings": (0, 2060, 623, 360), "shade-by-month": (633, 2060, 623, 360), "weighted-shade": (1266, 2060, 624, 360),
+    "the-question": (0, 0, 560, 440), "days-and-hours": (570, 0, 420, 440), "top-buildings": (1000, 0, 890, 440),
+    "totals-table": (0, 450, 1890, 360),
+    "what-to-show": (18, 870, 900, 190), "shade-map": (18, 1070, 900, 570), "casters-map": (966, 870, 924, 770),
+    "change-in-shade": (0, 1690, 465, 190), "what-changed": (475, 1690, 465, 190), "change-map": (0, 1890, 940, 570),
+    "month-weights": (950, 1690, 940, 190), "score-map": (950, 1890, 940, 570),
+    "shade-by-month": (0, 2470, 940, 330), "weighted-shade": (950, 2470, 940, 330),
 }
 
 
