@@ -14,7 +14,8 @@ before they were deleted:
   one order and with the same shapes, numbers nested in a column of dicts
   subtracted too (example 06's roads, whose ``osm_id``, which Compare's
   inputs did not have, is taken as it is, and whose numeric tags, which
-  Compare's inputs held as text, example 06's node keeps as they are);
+  Compare's inputs held as text, example 06's node keeps as they are, with
+  what the sun's steps say of every road alike);
 - :func:`stacked_rows`, its stacked table, each input's rows under its
   scenario's id and name, read without their geometry.
 
@@ -64,10 +65,10 @@ def _without_numbers(value):
     return None if _is_number_value(value) else value
 
 
-def _cell_change(before, after):
+def _cell_change(before, after, kept=()):
     """``(cell, differs)`` for one row's cell of a column of dicts: *after*'s
     dict, then the keys only *before*'s holds, each number both hold
-    *after*'s minus *before*'s."""
+    *after*'s minus *before*'s, but those *kept* names, which are *after*'s."""
     if not isinstance(before, dict) or not isinstance(after, dict):
         if _no_value(before) and _no_value(after):
             return None, False
@@ -80,8 +81,8 @@ def _cell_change(before, after):
             continue
         old, new = before[key], after[key]
         if isinstance(old, dict) and isinstance(new, dict):
-            cell[key], inner = _cell_change(old, new)
-        elif _is_number_value(old) and _is_number_value(new):
+            cell[key], inner = _cell_change(old, new, kept)
+        elif key not in kept and _is_number_value(old) and _is_number_value(new):
             old_empty, new_empty = _no_value(old), _no_value(new)
             cell[key] = None if old_empty or new_empty else float(new) - float(old)
             inner = old_empty != new_empty or (not old_empty and not new_empty and float(new) != float(old))
@@ -96,8 +97,8 @@ def roads_change(before, after, *, kept=()):
     """*after*'s layer minus *before*'s, two layers with no key column in one
     order and with the same shapes, each row matched to the row in its place:
     the geometry first and ``change`` second, then the other columns in their
-    order. Each number column but ``osm_id`` and the columns *kept* names, and
-    each number in a column of dicts, is *after*'s value minus *before*'s;
+    order. Each number column but ``osm_id``, and each number in a column of
+    dicts, but those *kept* names, is *after*'s value minus *before*'s;
     ``change`` says ``changed`` where any value differs, else ``unchanged``;
     every other value, each road's ``osm_id`` and *kept*'s columns among them,
     and the shape, is *after*'s. With nothing *kept* it is Compare Scenarios'
@@ -120,7 +121,7 @@ def roads_change(before, after, *, kept=()):
             columns[column] = new - old
             differs |= ((old.isna() != new.isna()) | (old.notna() & new.notna() & (new != old))).to_numpy()
         elif _holds_dicts(was[column], now[column]):
-            pairs = [_cell_change(old, new) for old, new in zip(was[column], now[column])]
+            pairs = [_cell_change(old, new, kept) for old, new in zip(was[column], now[column])]
             columns[column] = pd.Series([cell for cell, _ in pairs], dtype=object)
             differs |= np.asarray([flag for _, flag in pairs], dtype=bool)
         else:

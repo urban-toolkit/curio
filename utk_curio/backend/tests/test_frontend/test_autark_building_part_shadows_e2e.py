@@ -1,28 +1,35 @@
-"""Every polygon of a building part casts its shadow in the shadow examples' pass.
+"""Every polygon of a building part, and every building part, reaches a WGSL pass that loops over them.
 
 OpenStreetMap maps some buildings as one element of several polygons, such as
 an elevated station's two platforms, one on each side of the tracks. Curio's
 loaders hand on such a part as one row, a MultiPolygon, as autk-db keeps it.
-The shadow pass of examples 06, 07 and 38 reads every building part of a table
-as the box of its outline (`geometry.coordinates.0`, packed by autk-grammar's
+The shadow pass of example 38 and of the test dataflows ``autark-grammar-wgsl-pass``
+and ``autark-grammar-wgsl-widget`` (examples 07 and 06 until they took the Shade
+package's nodes) reads every building part of a table as the box of its outline (`geometry.coordinates.0`, packed by autk-grammar's
 batched `fromFeature`), so each polygon of a part must cast the shadow a part of
 that one polygon casts.
 
 An Autark node's data section loads a scene of the Chicago Loop in EPSG:3395
 metres: a building part of two squares 400 m apart, 60 m tall; a tower of the
 same square, a part of one polygon, 400 m further east; a road 10 m north of
-each square; and a road in the open. Example 07's pass, as the example ships
-it, runs over the roads and the building parts, in the two places a pass runs:
+each square; and a road in the open. The test dataflow's pass, as it ships,
+runs over the roads and the building parts, in the two places a pass runs:
 
-- a compute step of its own, between the data node and a map node, as
-  examples 06 and 07 run it;
+- a compute step of its own, between the data node and a map node, as the two
+  test dataflows run it;
 - the node that draws its map, as example 38 runs it.
 
 Each road's minutes of sun are read from the features the map drew
 (``window.__curio_mapFeatureAt``): the roads by the part's two squares get the
 minutes of the road by the tower, which a square of the same size at the same
-distance shades, and less sun than the road in the open. No frame is taken.
-The maps need WebGPU, so this test runs on CI's GPU job.
+distance shades, and less sun than the road in the open.
+
+The last test runs ``autark-grammar-wgsl-widget`` as it ships: its pass takes a
+uniform from the node's slider, and autk-grammar packs each of Back Bay's 2,102
+building parts for it, more than the 2,000 it once stopped at (#757). With every
+building twice as tall, no road gets more sun, and some get less.
+
+No frame is taken. The maps need WebGPU, so these tests run on CI's GPU job.
 
 Run::
 
@@ -54,9 +61,12 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 AUTARK_TYPE = "curio.builtin/autk-grammar"
-#: Example 07, whose compute step runs the shadow pass this test runs.
-EXAMPLE_07 = "07-autark-gpu-shader.json"
-EXAMPLE_07_PASS = "sh-compute"
+#: The test dataflow whose compute step runs the shadow pass this test runs.
+WGSL_PASS = "dataflows/autark-grammar-wgsl-pass.json"
+WGSL_PASS_STEP = "sh-compute"
+#: The test dataflow whose pass a slider sets: its loader, its step and its map.
+WGSL_WIDGET = "dataflows/autark-grammar-wgsl-widget.json"
+BACK_BAY_STEP, BACK_BAY_MAP = "whatif-baseline-compute", "whatif-baseline-map"
 #: How long the small dataflow's run may take.
 RUN_MS = 240000
 
@@ -111,9 +121,9 @@ DATA = [
 
 
 def _example_pass() -> dict:
-    """Example 07's shadow pass as the example ships it, over this scene's roads and building parts."""
-    dataflow = json.loads(Path(REPO_ROOT, "docs", "examples", EXAMPLE_07).read_text(encoding="utf-8"))["dataflow"]
-    content = next(node["content"] for node in dataflow["nodes"] if node["id"] == EXAMPLE_07_PASS)
+    """The test dataflow's shadow pass as it ships, over this scene's roads and building parts."""
+    dataflow = json.loads(Path(REPO_ROOT, "docs", "examples", WGSL_PASS).read_text(encoding="utf-8"))["dataflow"]
+    content = next(node["content"] for node in dataflow["nodes"] if node["id"] == WGSL_PASS_STEP)
     (shadow,) = json.loads(content)["compute"]
     shadow = copy.deepcopy(shadow)
     assert shadow["uniformMatrices"]["ring"]["fromFeature"]["path"] == "geometry.coordinates.0", shadow
@@ -226,3 +236,54 @@ def test_a_shadow_pass_shades_the_road_by_each_polygon_of_a_building_part(
         f"a building part of two polygons does not shade the roads by its polygons as a part of one polygon "
         f"shades the road by it: {evidence} minutes of sun"
     )
+
+
+#: How autk-grammar's console messages about a batched compute begin. It logs
+#: one only when it leaves features out: those past its cap, or those missing a
+#: ``required`` path.
+_BATCHED_COMPUTE = "[autk-grammar] batched compute"
+
+
+def _record_batched_left_out(page):
+    """Every console message from now on in which autk-grammar says a batched
+    compute left features out, and a function that stops the recording."""
+    seen: list[str] = []
+
+    def _console(message) -> None:
+        if _BATCHED_COMPUTE in message.text:
+            seen.append(message.text)
+
+    page.on("console", _console)
+    return seen, lambda: page.remove_listener("console", _console)
+
+
+def _at_height_factor(value: float) -> dict:
+    """The test dataflow whose pass reads a slider, with the slider at *value*."""
+    spec = json.loads(Path(REPO_ROOT, "docs", "examples", WGSL_WIDGET).read_text(encoding="utf-8"))
+    (step,) = [node for node in spec["dataflow"]["nodes"] if node["id"] == BACK_BAY_STEP]
+    (slider,) = step["metadata"]["widgets"]
+    assert slider["name"] == "height_factor" and '"height_factor": [!! height_factor !!]' in step["content"], slider
+    slider["value"] = value
+    return spec
+
+
+def test_a_pass_set_by_a_slider_reads_every_building_part(
+    app_frontend: "FrontendPage", current_server: str, page, record_property,
+):
+    """Back Bay's 2,102 building parts all reach the shader (#757), at both
+    heights the slider is put at. Twice as tall, no road gets more sun, and
+    some get less."""
+    from .test_autark_views_e2e import _drawn_sun, _open_spec
+
+    left_out, stop = _record_batched_left_out(page)
+    sun = {}
+    for factor in (1, 2):
+        _open_spec(page, app_frontend, current_server, _at_height_factor(factor), f"Back Bay, {factor} times as tall")
+        assert_autark_map_drawn(page, BACK_BAY_MAP, timeout=120000, attach_as=f"Back Bay's roads, {factor} times as tall")
+        sun[factor] = _drawn_sun(page, BACK_BAY_MAP, "table_osm_roads", 0, f"the map at {factor}")
+        record_property(f"back_bay_mean_sun_minutes_at_{factor}", round(sum(sun[factor]) / len(sun[factor]), 1))
+    stop()
+    assert not left_out, "the shader did not read every building part it was handed: " + "; ".join(left_out)
+    assert len(sun[1]) == len(sun[2])
+    assert all(tall <= built for built, tall in zip(sun[1], sun[2])), "a road gets more sun from a taller city"
+    assert sum(sun[2]) < sum(sun[1]), "the slider changes no road's sun"

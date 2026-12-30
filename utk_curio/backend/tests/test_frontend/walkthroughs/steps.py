@@ -49,7 +49,7 @@ def first_node_of_type(example: str, node_type: str, *, containing: str = "") ->
     id from the spec it was opened on rather than guessing from display text.
 
     ``containing`` narrows further by a substring of the node's authored spec
-    (its ``content``). Type alone is often too coarse: 07-autark-gpu-shader has
+    (its ``content``). Type alone is often too coarse: autark-grammar-wgsl-pass has
     four ``autk-grammar`` nodes and only one of them declares a ``map``, so the
     WebGPU guard - which fires only for map/plot/compute specs - would never be
     reached on the first match.

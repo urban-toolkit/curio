@@ -1,0 +1,162 @@
+"""Examples 06, 07 and 35 against exact geometry, on the CPU.
+
+Example 07 says how many minutes of sun each road of the Chicago Loop gets on
+the June solstice, and example 06 the same for Boston's Back Bay in three
+scenarios, both with the Shade package's nodes. Example 35 says how much sky each
+street around Wall Street sees. A graphics card measures all of it, so the
+numbers are worked out here without one, by where a straight line to the sun, or
+a line of sight, meets a building (``_support/road_sun.py``): on the layers the
+examples' own loaders hand on, made as a run on the server makes them with no
+socket, on the sun's steps their own Sun Steps node lists, and at the settings
+their own Measure Shade nodes and render pass hold.
+
+The browser tests hold the graphics card to these numbers
+(``test_frontend/test_road_sun_e2e.py``, ``test_example06_scenarios_e2e.py``).
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import numpy as np
+import pytest
+
+from utk_curio.backend.tests._support import road_sun as by
+
+HOURS = 13 * 60
+
+
+def _named(frames: list, name: str):
+    (found,) = [frame for frame in frames if (getattr(frame, "metadata", None) or {}).get("name") == name]
+    return found
+
+
+@pytest.fixture(scope="module")
+def loop(tmp_path_factory):
+    return by.frames(by.layers_on_the_server(by.LOOP, "sh-data", tmp_path_factory.mktemp("loop")))
+
+
+@pytest.fixture(scope="module")
+def back_bay(tmp_path_factory):
+    return by.frames(by.layers_on_the_server(by.BACK_BAY, "whatif-data", tmp_path_factory.mktemp("back-bay")))
+
+
+def _tower(west: float, south: float, side: float, height: float, base: float = 0.0) -> tuple:
+    import shapely
+
+    return np.array([shapely.box(west, south, west + side, south + side)]), np.array([base]), np.array([height])
+
+
+# ---------------------------------------------------------------------------
+# The method, where the answer is known
+# ---------------------------------------------------------------------------
+
+def test_a_tower_of_100_m_shades_100_m_under_a_sun_at_45_degrees():
+    """With the sun in the south at 45 degrees, the ground north of the tower is
+    in shade up to 100 m from its north side, and what stands east of it is not.
+    Raised on a base of 40 m, the tower leaves the first 40 m in the sun."""
+    noon = [{"azimuth": 180.0, "elevation": 45.0, "minutes": 60}]
+    north = np.array([[10.0, 20.0 + far] for far in (1, 50, 99, 101, 150)] + [[30.0, 60.0]])
+    assert by.minutes_in_the_sun(north, _tower(0, 0, 20, 100), noon, 0.0).tolist() == [0, 0, 0, 60, 60, 60]
+    assert by.minutes_in_the_sun(north, _tower(0, 0, 20, 100, base=40), noon, 0.0).tolist() == [60, 0, 0, 60, 60, 60]
+    # Inside a footprint that stands on the ground there is no sun.
+    assert by.minutes_in_the_sun(np.array([[10.0, 10.0]]), _tower(0, 0, 20, 100), noon, 0.0).tolist() == [0]
+
+
+def test_a_long_wall_100_m_high_and_100_m_away_hides_half_a_frame():
+    """A frame that looks 45 degrees up through 90 degrees has the horizon at its
+    foot and the zenith at its head. A long wall as high as it is far reaches 45
+    degrees, the middle of the frame, so it hides the lower half of the frame
+    that faces it."""
+    import shapely
+
+    wall = np.array([shapely.box(-1000, 100, 1000, 110)]), np.array([0.0]), np.array([100.0])
+    assert by.sky_shares(np.array([[0.0, 0.0]]), wall, 64, directions=1).tolist() == [0.5]
+
+
+# ---------------------------------------------------------------------------
+# The examples
+# ---------------------------------------------------------------------------
+
+def _measure(example: str, node_id: str) -> dict:
+    """The settings a Measure Shade node of *example* holds: along the roads, one
+    result for all the hours."""
+    held = by.widgets_of(by.node_of(example, node_id))
+    assert (held["measure_on"], held["by"], held["measures"], held["id_column"]) == ("along", "period", ["sun_minutes"], "building_id"), held
+    return held
+
+
+def _steps(example: str, node_id: str, frames: list, zone: str):
+    """The sun's steps *example* lists, which count 13 hours of its solstice by
+    the city's own clock, that a point of its loader names."""
+    steps = by.run_node(example, node_id, frames, "sun_steps")
+    assert _named(frames, "place")["time_zone"].tolist() == [zone]
+    assert steps["minutes"].sum() == HOURS and set(steps["day"]) == {"2027-06-21"}
+    assert (steps["counted_from"].iloc[0][:7], steps["counted_to"].iloc[0][:7]) == ("7:00 AM", "8:00 PM")
+    return steps
+
+
+def test_the_loops_roads_get_as_many_minutes_of_sun_as_example_07_says(loop):
+    held = _measure(by.LOOP, "sh-compute")
+    assert held["height_factor"] == 1
+    steps = _steps(by.LOOP, "sh-sun", loop, "America/Chicago")
+    minutes = by.road_minutes(_named(loop, "table_osm_roads"), _named(loop, "table_osm_buildings"), steps, held["spacing"])
+    assert len(minutes) == 2120 and not np.isnan(minutes).any()
+    assert minutes.min() == 0 and minutes.max() == pytest.approx(HOURS)
+    assert minutes.mean() == pytest.approx(by.LOOP_SUN, abs=0.01)
+
+
+def test_back_bays_roads_get_as_many_minutes_of_sun_as_example_06_says(back_bay):
+    """In each scenario: as built, twice as tall, and without the two towers its
+    Map Editor node takes out. One of the roads is a single point, which has no
+    length to measure."""
+    from utk_curio.sandbox.util.stored_inputs import read_stored
+
+    steps = _steps(by.BACK_BAY, "whatif-sun", back_bay, "America/New_York")
+    edited = read_stored(by.run_node(by.BACK_BAY, "whatif-towers-edit", back_bay))
+    built, without = _named(back_bay, "table_osm_buildings"), _named(edited, "table_osm_buildings")
+    assert len(built) - len(without) == 7, "the two towers have seven parts"
+    roads = _named(back_bay, "table_osm_roads")
+    found = {}
+    for name, node_id, buildings in (("Baseline", "whatif-baseline-compute", built), ("Twice as tall", "whatif-modified-compute", built),
+                                     ("Two towers removed", "whatif-towers-compute", without)):
+        held = _measure(by.BACK_BAY, node_id)
+        assert held["height_factor"] == (2 if name == "Twice as tall" else 1), name
+        found[name] = by.road_minutes(roads, buildings, steps, held["spacing"], held["height_factor"])
+        assert np.isnan(found[name]).tolist() == (roads.geom_type == "Point").tolist() and np.isnan(found[name]).sum() == 1
+    assert {name: round(float(np.nanmean(minutes)), 2) for name, minutes in found.items()} == pytest.approx(by.BACK_BAY_SUN, abs=0.01)
+    # A taller city takes sun from a road and never gives it any, within the
+    # six hours either way the map of the change has a color for.
+    lost = found["Baseline"] - found["Twice as tall"]
+    assert np.nanmin(lost) >= 0 and 300 < np.nanmax(lost) <= 360
+    assert np.nanmin(found["Two towers removed"] - found["Baseline"]) >= 0
+
+
+def test_the_streets_around_wall_street_see_as_much_sky_as_example_35_says(tmp_path_factory):
+    layers = by.frames(by.layers_on_the_server(by.WALL_STREET, "sky-data", tmp_path_factory.mktemp("wall-street")))
+    streets, buildings = _named(layers, "wall_st_roads"), _named(layers, "wall_st_buildings")
+    # The loader keeps them in the meters of the city's zone of UTM, which the pass measures in.
+    assert streets.crs.to_epsg() == buildings.crs.to_epsg() == 32618 == streets.estimate_utm_crs().to_epsg()
+    (sky,) = json.loads(by.node_of(by.WALL_STREET, "sky-measure")["content"])["compute"]
+    assert sky["viewpoints"] == {"dataRef": "wall_st_roads", "sampling": {"directions": 4, "pitchDeg": 45}} and "camera" not in sky
+    middles = streets.geometry.centroid
+    shares = by.sky_shares(np.stack([middles.x, middles.y], axis=1), by.prisms(buildings, streets.crs), 16)
+    assert len(shares) == 176
+    assert shares.mean() == pytest.approx(by.WALL_STREET_SKY, abs=0.001)
+
+
+# ---------------------------------------------------------------------------
+# What the walkthroughs say
+# ---------------------------------------------------------------------------
+
+def test_the_walkthroughs_say_the_same():
+    """The mean minutes the walkthroughs give, to a whole minute, and the mean
+    share of sky, to a hundredth."""
+    def said(example: str) -> str:
+        return re.sub(r"\s+", " ", (by.EXAMPLES / example).with_suffix(".md").read_text(encoding="utf-8"))
+
+    assert "375 minutes" in said(by.LOOP) and abs(by.LOOP_SUN - 375) < 1
+    for name, minutes in by.BACK_BAY_SUN.items():
+        (row,) = re.findall(rf"\| {name} \|[^|]*\|[^|]*\|[^|]*\| (\d+) \|", said(by.BACK_BAY))
+        assert abs(int(row) - minutes) < 1, (name, row)
+    assert "0.39" in said(by.WALL_STREET) and round(by.WALL_STREET_SKY, 2) == 0.39

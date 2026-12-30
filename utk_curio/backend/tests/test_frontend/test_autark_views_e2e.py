@@ -21,17 +21,19 @@ and linked by its `links`.
    (``record_property``), the numbers the example's walkthrough states, with
    how many roads get each number of minutes and a digest of every road's
    minutes in the order its map draws them, which runs on other GPUs match
-   road for road. Its Loop gets the sun example 07 finds with the same shader
-   on the same roads: the share of roads a building shades and the mean
-   minutes of sun, each near example 07's, which the test runs after it and
-   whose roads' minutes it records the same way.
+   road for road. Its Loop gets the sun the test dataflow
+   ``autark-grammar-wgsl-pass`` finds with the same shader on the same roads:
+   the share of roads a building shades and the mean minutes of sun, each near
+   that dataflow's, which the test runs after it and whose roads' minutes it
+   records the same way.
 5. What an Autark node that draws and also loads data or runs passes hands on:
    what it loads and computes, as a compute step does. A Python node added
    after example 38's node, to the example as the test loads it, reads the
    node's 12 tables by name, the Loop's roads with the minutes of sun its map
-   drew, near those example 07's compute step hands on for the same roads; and
-   one added after example 35's sky map reads the share of sky each street
-   sees. The size of what example 38's node keeps in the sandbox and the time
+   drew, near those the test dataflow's compute step hands on for the same
+   roads; and one added after example 35's sky map reads the share of sky each
+   street sees, both as the example ships, a map after the step that measures,
+   and with the two in one node, which computes and draws. The size of what example 38's node keeps in the sandbox and the time
    it takes are recorded on the test, on its first draw and on a redraw for a
    color edit.
 
@@ -391,11 +393,12 @@ def test_a_node_of_two_views_pinned_to_a_dashboard_draws_both_in_its_one_tile(
 
 EXAMPLE_38 = "38-autark-solstice-sun-two-cities.json"
 EXAMPLE_38_NODE = "two-cities-sun"
-#: Example 07, which runs the same shadow shader on the same Loop extract, and
+#: The test dataflow that runs the same shadow shader on the same Loop extract
+#: in a step of its own (example 07 until it took the Shade package's nodes), and
 #: its map of the roads with their minutes of sun.
-EXAMPLE_07 = "07-autark-gpu-shader.json"
-EXAMPLE_07_MAP = "sh-map"
-#: How near example 38's Loop must come to example 07's: the same roads, the
+WGSL_PASS = "dataflows/autark-grammar-wgsl-pass.json"
+WGSL_PASS_MAP = "sh-map"
+#: How near example 38's Loop must come to that dataflow's: the same roads, the
 #: same buildings and the same shader give the same minutes of sun.
 SUN_MEAN_TOLERANCE = 0.03
 SHADED_SHARE_TOLERANCE = 0.03
@@ -430,8 +433,8 @@ def _minutes_digest(values: list) -> str:
     return hashlib.sha256(",".join(_minutes(value) for value in values).encode("utf-8")).hexdigest()
 
 
-def _drawn_sun(page, node_id: str, table: str, view, label: str) -> list:
-    read = page.evaluate(_DRAWN_VALUES_JS, [node_id, table, view, "sunlight"])
+def _drawn_sun(page, node_id: str, table: str, view, label: str, column: str = "sunlight") -> list:
+    read = page.evaluate(_DRAWN_VALUES_JS, [node_id, table, view, column])
     values = read["values"]
     assert read["drawn"] > 0 and len(values) == read["drawn"], (
         f"{label} drew {read['drawn']} roads, {len(values)} of them with their minutes of sun"
@@ -463,8 +466,8 @@ def test_example_38_draws_each_view_in_its_pane_and_records_each_area_s_sun(
     app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
     """Each view of example 38 draws in its own pane, and its Loop gets the sun
-    example 07 finds on the same roads: the share of roads a building shades
-    and the mean minutes of sun, each near example 07's."""
+    the test dataflow of the shader finds on the same roads: the share of roads
+    a building shades and the mean minutes of sun, each near that one's."""
     _open_example(page, app_frontend, current_server, EXAMPLE_38, "Back Bay or the Loop")
     frame_nodes(page, [EXAMPLE_38_NODE])
     problems = []
@@ -485,23 +488,23 @@ def test_example_38_draws_each_view_in_its_pane_and_records_each_area_s_sun(
         record_property(f"{view}_roads_by_sun_minutes", _minutes_counts(values))
         record_property(f"{view}_sun_minutes_sha256", _minutes_digest(values))
 
-    _open_example(page, app_frontend, current_server, EXAMPLE_07, "Example 07")
-    assert_autark_map_drawn(page, EXAMPLE_07_MAP, timeout=120000)
-    values_07 = _drawn_sun(page, EXAMPLE_07_MAP, "table_osm_roads", 0, "example 07's map")
-    example_07 = _sun_numbers(values_07)
-    record_property("example_07_roads", example_07["roads"])
-    record_property("example_07_mean_sun_minutes", round(example_07["mean"], 1))
-    record_property("example_07_shaded_share", round(example_07["shaded_share"], 3))
-    record_property("example_07_roads_by_sun_minutes", _minutes_counts(values_07))
-    record_property("example_07_sun_minutes_sha256", _minutes_digest(values_07))
+    _open_example(page, app_frontend, current_server, WGSL_PASS, "The shader in a step of its own")
+    assert_autark_map_drawn(page, WGSL_PASS_MAP, timeout=120000)
+    values_apart = _drawn_sun(page, WGSL_PASS_MAP, "table_osm_roads", 0, "the test dataflow's map")
+    apart = _sun_numbers(values_apart)
+    record_property("wgsl_pass_roads", apart["roads"])
+    record_property("wgsl_pass_mean_sun_minutes", round(apart["mean"], 1))
+    record_property("wgsl_pass_shaded_share", round(apart["shaded_share"], 3))
+    record_property("wgsl_pass_roads_by_sun_minutes", _minutes_counts(values_apart))
+    record_property("wgsl_pass_sun_minutes_sha256", _minutes_digest(values_apart))
     loop = areas["loop"]
-    assert abs(loop["shaded_share"] - example_07["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
-        f"example 38's Loop has {loop['shaded_share']:.1%} of its {loop['roads']} roads shaded, example 07 "
-        f"{example_07['shaded_share']:.1%} of its {example_07['roads']}, on the same roads with the same shader"
+    assert abs(loop["shaded_share"] - apart["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
+        f"example 38's Loop has {loop['shaded_share']:.1%} of its {loop['roads']} roads shaded, the test dataflow "
+        f"{apart['shaded_share']:.1%} of its {apart['roads']}, on the same roads with the same shader"
     )
-    assert abs(loop["mean"] - example_07["mean"]) <= SUN_MEAN_TOLERANCE * example_07["mean"], (
-        f"example 38's Loop roads get {loop['mean']:.0f} minutes of sun on average, example 07's "
-        f"{example_07['mean']:.0f}, on the same roads with the same shader"
+    assert abs(loop["mean"] - apart["mean"]) <= SUN_MEAN_TOLERANCE * apart["mean"], (
+        f"example 38's Loop roads get {loop['mean']:.0f} minutes of sun on average, the test dataflow's "
+        f"{apart['mean']:.0f}, on the same roads with the same shader"
     )
 
 
@@ -530,11 +533,11 @@ AFTER_38_CODE = (
     "rows += [{'what': 'sun', 'name': 'loop_road_sun', 'value': float(minutes)} for minutes in loop['sunlight']]\n"
     "return pd.DataFrame(rows)\n"
 )
-#: Example 35, its sky map, whose render pass writes `street_sky`, each street
-#: with its shares of what it sees, and the Python node the test adds after it,
-#: which returns the share of sky of each street.
+#: Example 35, the step whose render pass writes `street_sky`, each street with
+#: its shares of what it sees, its sky map, and the Python node the test adds
+#: after it, which returns the share of sky of each street.
 EXAMPLE_35 = "35-autark-sky-seen-from-the-street.json"
-EXAMPLE_35_MAP = "sky-map"
+EXAMPLE_35_LOAD, EXAMPLE_35_MEASURE, EXAMPLE_35_MAP = "sky-data", "sky-measure", "sky-map"
 AFTER_35 = "after-sky-map"
 AFTER_35_CODE = (
     "import pandas as pd\n\n"
@@ -639,8 +642,8 @@ def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_
     app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
     """A Python node after example 38's node reads its 12 tables by name, and
-    the Loop's roads with the minutes of sun its map drew, near those example
-    07's compute step hands on for the same roads. What the node keeps in the
+    the Loop's roads with the minutes of sun its map drew, near those the test
+    dataflow of the shader hands on from a step of its own for the same roads. What the node keeps in the
     sandbox, and how long that takes, is recorded on its first draw and on a
     redraw for a color edit."""
 
@@ -697,32 +700,49 @@ def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_
     record_property("example_38_hand_on_mb_redraw", _megabytes(redraw_posts))
     record_property("example_38_hand_on_ms_redraw", round(sum(post["ms"] for post in redraw_posts)))
 
-    # The Loop's sun is the sun example 07's compute step hands on for the same
-    # roads with the same shader, which its map draws.
-    _open_example(page, app_frontend, current_server, EXAMPLE_07, "Example 07")
-    assert_autark_map_drawn(page, EXAMPLE_07_MAP, timeout=120000)
-    example_07 = _sun_numbers(_drawn_sun(page, EXAMPLE_07_MAP, "table_osm_roads", 0, "example 07's map"))
+    # The Loop's sun is the sun the test dataflow's compute step hands on for
+    # the same roads with the same shader, which its map draws.
+    _open_example(page, app_frontend, current_server, WGSL_PASS, "The shader in a step of its own")
+    assert_autark_map_drawn(page, WGSL_PASS_MAP, timeout=120000)
+    apart = _sun_numbers(_drawn_sun(page, WGSL_PASS_MAP, "table_osm_roads", 0, "the test dataflow's map"))
     handed = _sun_numbers(handed_sun)
-    assert abs(handed["shaded_share"] - example_07["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
+    assert abs(handed["shaded_share"] - apart["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
         f"the Loop example 38's node hands on has {handed['shaded_share']:.1%} of its {handed['roads']} roads "
-        f"shaded, example 07 {example_07['shaded_share']:.1%} of its {example_07['roads']}"
+        f"shaded, the test dataflow {apart['shaded_share']:.1%} of its {apart['roads']}"
     )
-    assert abs(handed["mean"] - example_07["mean"]) <= SUN_MEAN_TOLERANCE * example_07["mean"], (
+    assert abs(handed["mean"] - apart["mean"]) <= SUN_MEAN_TOLERANCE * apart["mean"], (
         f"the Loop roads example 38's node hands on get {handed['mean']:.0f} minutes of sun on average, "
-        f"example 07's {example_07['mean']:.0f}"
+        f"the test dataflow's {apart['mean']:.0f}"
     )
 
 
+def _sky_measured_where_it_is_drawn(spec: dict) -> dict:
+    """Example 35 with its render pass in the node that draws the map, which
+    then loads nothing, computes and draws."""
+    flow = spec["dataflow"]
+    nodes = {node["id"]: node for node in flow["nodes"]}
+    passes, drawn = (json.loads(nodes[node_id]["content"]) for node_id in (EXAMPLE_35_MEASURE, EXAMPLE_35_MAP))
+    assert list(passes) == ["compute"] and list(drawn) == ["map"], (list(passes), list(drawn))
+    nodes[EXAMPLE_35_MAP]["content"] = json.dumps({**passes, **drawn}, indent=2)
+    flow["nodes"] = [node for node in flow["nodes"] if node["id"] != EXAMPLE_35_MEASURE]
+    flow["edges"] = [edge for edge in flow["edges"] if EXAMPLE_35_MEASURE not in (edge["source"], edge["target"])]
+    flow["edges"].append(_data_edge(EXAMPLE_35_LOAD, EXAMPLE_35_MAP))
+    return spec
+
+
+@pytest.mark.parametrize("measured", ["in_a_step_of_its_own", "where_it_is_drawn"])
 def test_a_python_node_after_example_35s_sky_map_reads_each_streets_share_of_sky(
-    app_frontend: "FrontendPage", current_server: str, page,
+    app_frontend: "FrontendPage", current_server: str, page, measured: str,
 ):
     """Example 35's sky map hands on each street with the share of sky it
-    sees, the table its render pass writes: every street its map draws."""
+    sees, the table a render pass writes: every street its map draws. As the
+    example ships, the map hands on what the step before it measured. With the
+    pass in the map's own node, it hands on the table its pass writes."""
 
-    _open_spec(
-        page, app_frontend, current_server,
-        _with_python_after(EXAMPLE_35, EXAMPLE_35_MAP, AFTER_35, AFTER_35_CODE), "Sky seen from the street, read on",
-    )
+    spec = _with_python_after(EXAMPLE_35, EXAMPLE_35_MAP, AFTER_35, AFTER_35_CODE)
+    if measured == "where_it_is_drawn":
+        spec = _sky_measured_where_it_is_drawn(spec)
+    _open_spec(page, app_frontend, current_server, spec, "Sky seen from the street, read on")
     shares = _python_read(page, AFTER_35, f"example 35's sky map {EXAMPLE_35_MAP}")["sky"]
     assert shares and all(isinstance(share, (int, float)) and 0 <= share <= 1 for share in shares), (
         f"the Python node after example 35's sky map read the shares of sky {shares[:20]}"

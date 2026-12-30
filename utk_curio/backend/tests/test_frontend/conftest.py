@@ -112,6 +112,12 @@ WORKFLOW_FILES = [
     # a Map Editor node to the map it is linked to.
     "docs/examples/dataflows/chicago-loop-layers.json",
 
+    # The WGSL passes examples 07 and 06 had before the Shade package's nodes:
+    # one dispatch that loops over every building part, and the same with a
+    # uniform that a widget sets. They test the Autark grammar, not shade.
+    "docs/examples/dataflows/autark-grammar-wgsl-pass.json",
+    "docs/examples/dataflows/autark-grammar-wgsl-widget.json",
+
     # Curated examples shown in docs/README.md. These are the showcase
     # workflows — including the modular autk-grammar GPU/compute chains — so
     # they belong in the browser matrix, not just the structural checks in

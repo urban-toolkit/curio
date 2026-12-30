@@ -11,9 +11,10 @@ an echo of the empty selection a press starts with cleared the rectangle too.
 Since #541 the echo names the chart it came from, and that chart skips it.
 
 The dataflow here is the reporter's: example 07 as it was then, its views fed
-and linked through a Data Pool, plus their histogram. Example 07 has since
-linked its two views directly, with no pool, so the pool is put back here: the
-echo this guards comes only from a pool. Each
+and linked through a Data Pool, plus their histogram. Its shader and its two
+views are the test dataflow ``autark-grammar-wgsl-pass`` now, which links the
+views directly, with no pool, so the pool is put back here: the echo this
+guards comes only from a pool. Each
 histogram is brushed in one fast drag, outwards from its left edge, the way a
 hand moves, so that echoes land between moves. Every bar's fill is watched
 through the drag: from nothing lit, a bar may light once and must stay lit. The
@@ -22,7 +23,7 @@ Both histograms are brushed, each twice.
 
 Every brush runs and the failures are reported together.
 
-Example 07 runs a WebGPU shader, so this needs a WebGPU adapter: CI's GPU job.
+The dataflow runs a WebGPU shader, so this needs a WebGPU adapter: CI's GPU job.
 
 Run::
 
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.accounts
 
-EXAMPLE = "07-autark-gpu-shader.json"
+EXAMPLE = "dataflows/autark-grammar-wgsl-pass.json"
 POOL = "sh-pool"
 COMPUTE = "sh-compute"
 MAP = "sh-map"
@@ -272,7 +273,7 @@ def test_a_histogram_brush_lights_its_bars_steadily(
     for node in spec["dataflow"]["nodes"]:
         node_locator(page, node["id"]).wait_for(state="visible", timeout=45000)
     adapter = webgpu_adapter(page)
-    assert adapter, f"this browser has no WebGPU adapter, and example 07 runs a WebGPU shader: {adapter}"
+    assert adapter, f"this browser has no WebGPU adapter, and the dataflow runs a WebGPU shader: {adapter}"
 
     run_all_and_wait(page, timeout_ms=300000)
     dismiss_toasts(page)
