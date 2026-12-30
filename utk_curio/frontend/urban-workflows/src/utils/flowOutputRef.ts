@@ -255,6 +255,21 @@ export function storedInputRef(input: unknown): unknown {
 }
 
 /**
+ * The inputs of a Data Pool of *input*, when they are several, as references
+ * (`storedInputRef`), by which it names them beside its tabs (`gathered`); null
+ * for one input, or when one has no stored output. An input that is itself a
+ * pool of one output goes by that output's type (`tabsOf`), as in a run on the
+ * server, and not by the type of the one table with rows it shows.
+ */
+export function gatheredRefs(input: unknown): unknown[] | null {
+  const ref = storedInputRef(input) as { data?: unknown } | "" | null;
+  if (!ref || !Array.isArray(ref.data)) return null;
+  const { gathered, data } = input as { gathered?: unknown; data?: unknown };
+  const held: any[] = !Array.isArray(gathered) && Array.isArray(data) ? data : [];
+  return ref.data.map((each, at) => held[at]?.tabsOf ?? each);
+}
+
+/**
  * Whether *raw* carries its rows inline, as a typed payload with no `path`,
  * whether or not it also names the artifact they were read from (`filename`):
  * a Data Pool's output, with the `interacted` flags it set on them. Such rows

@@ -3,7 +3,7 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { outputOfTabs, rowsAlone, sandboxArtifactId, storedInputRef } from "../utils/flowOutputRef";
+import { gatheredRefs, outputOfTabs, rowsAlone, sandboxArtifactId } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
 import { inputsOf, readInputTabs, tabsInAll } from "../utils/inputTabs";
@@ -179,8 +179,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
       const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
       const namesAnother = reads.some(({ tabs }, at) => tabs.some((tab) =>
         tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
-      const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
-      const gathered = Array.isArray(given?.data) ? given.data : null;
+      const gathered = namesAnother ? null : gatheredRefs(data.input);
       const tabsOf = outputOfTabs(data.input, reads[0]?.read?.dataType);
       const names = {
         ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),

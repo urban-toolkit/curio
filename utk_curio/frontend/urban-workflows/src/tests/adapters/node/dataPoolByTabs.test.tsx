@@ -101,6 +101,7 @@ const READ: Record<string, any> = {
   "art-parks": PARKS,
   "art-pair": { dataType: "outputs", data: [LOOP, PARKS] },
   "art-three": { dataType: "outputs", data: [layer(), LOOP, PARKS] },
+  "art-half": { dataType: "outputs", data: [layer(), PARKS] },
   "art-counted": { dataType: "list", data: [NUMBER, LOOP, PARKS] },
   "art-none": { dataType: "list", data: [] },
   "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
@@ -249,6 +250,15 @@ describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
     },
   );
 
+  test("a second pool counts as this one does, alone and before another input", async () => {
+    const first = normalizeFlowInput(await pooled(c.handedOn));
+    const river = { path: "art-river", dataType: "geodataframe" };
+    const both = await pooled({ dataType: "outputs", data: [first, river] });
+
+    expect(calls(await readAutkInput(normalizeFlowInput(await pooled(first))))).toEqual(c.calls);
+    expect(calls(await readAutkInput(normalizeFlowInput(both)))).toEqual({ ...c.calls, [`input_${c.receives.length}`]: ["Chicago River"] });
+  });
+
   const tables = (c.receives as any[]).every((tab) => !Array.isArray(tab));
 
   // The rows an agent reads of a chart (test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab).
@@ -330,16 +340,18 @@ test("a second pool names the inputs of the first, by whose tabs its own are tol
   expect(calls(await readAutkInput(second))).toEqual({ input_0: ["Loop"], input_1: ["Grant Park", "Maggie Daley Park"], input_2: ["Chicago River"] });
 });
 
-test("a second pool counts the tables with no rows of the first, alone and before another input", async () => {
-  const [bare] = cases.byTabs;
-  const first = normalizeFlowInput(await pooled(bare.handedOn));
-  const river = { path: "art-river", dataType: "geodataframe" };
+test.each(ONE.filter(([, c]) => "pool" in c.sent))(
+  "a second pool names what a pool of %s holds as a run on the server does, before another input", async (_name, { handedOn, sent }) => {
+    const first = normalizeFlowInput(await pooled(handedOn));
+    const river = { path: "art-river", dataType: "geodataframe" };
+    const both = normalizeFlowInput(await pooled({ dataType: "outputs", data: [first, river] }));
+    // A pool of one output by that output's type, not by that of the one table it shows.
+    const inputs = [sent.held ?? sent.pool, river];
 
-  expect(calls(await readAutkInput(normalizeFlowInput(await pooled(first))))).toEqual(bare.calls);
-  const both = normalizeFlowInput(await pooled({ dataType: "outputs", data: [first, river] }));
-  expect(calls(await readAutkInput(both))).toEqual({ ...bare.calls, input_3: ["Chicago River"] });
-  expect(await played(MAP_EDITOR.type, both)).toEqual({ dataType: "tabs", data: [bare.sent.pool, river] });
-});
+    expect(await played(MAP_EDITOR.type, both)).toEqual({ dataType: "tabs", data: inputs });
+    expect(executionInputRef(both)).toEqual({ dataType: "outputs", data: inputs });
+  },
+);
 
 test("a table keeps its number when a filter empties another, and a map, a chart and an export read no other in its place", async () => {
   const pool = (...names: string[]) => ({ dataType: "outputs", data: names.map((name) => ({ path: `art-${name}`, dataType: "geodataframe" })) });

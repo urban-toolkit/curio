@@ -223,6 +223,17 @@
       "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
     },
     {
+      "name": "one tuple of a layer with no features and one more",
+      "handedOn": {"path": "art-half", "dataType": "outputs"},
+      "sent": {
+        "pool": {"filename": "art-half", "dataType": "geodataframe"},
+        "held": {"path": "art-half", "dataType": "outputs"},
+        "tabs": {"path": "art-half", "dataType": "outputs"}
+      },
+      "receives": [{"name": []}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
       "name": "one list of a number and two layers",
       "handedOn": {"path": "art-counted", "dataType": "list"},
       "sent": {

@@ -214,8 +214,15 @@ function toldApart(tabs: any[]): Pick<InputRead, 'tabs' | 'noRows'> {
   };
 }
 
-/** The tabs of the input *w*, told apart, with those of tables with no rows a pool before this one names beside it. */
-const tabsRead = (w: any, tabs: any[]) => toldApart(everyTab(tabs, w?.noRows));
+/**
+ * The tabs of the input *w*, told apart, with those of tables with no rows a
+ * pool before this one names beside it. The artifact of a pool's one input, a
+ * tuple, a list or a dict read again, holds those among its own.
+ */
+function tabsRead(w: any, tabs: any[]): Pick<InputRead, 'tabs' | 'noRows'> {
+  const own = toldApart(tabs);
+  return own.noRows.length > 0 ? own : toldApart(everyTab(tabs, w?.noRows));
+}
 
 /** The tabs *reads*, those of the inputs of *input*, give in all, told apart, each numbered among them all. */
 export function tabsInAll(input: any, reads: readonly InputRead[]): Pick<InputRead, 'tabs' | 'noRows'> {

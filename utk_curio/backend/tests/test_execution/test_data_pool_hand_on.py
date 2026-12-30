@@ -402,23 +402,25 @@ LOADS = {"data": [{"type": "heatmap", "joinDataRef": "input_1", "outputTableName
                    "near": {"distance": 200}, "grid": {"rows": 2, "columns": 2}}]}
 
 
-def _handed_by_the_server(handed_on: dict, readers: dict, *between, reuse=None) -> dict:
+def _handed_by_the_server(handed_on: dict, readers: dict, *between, reuse=None, also=None) -> dict:
     """What a run on the server hands each of *readers*, ``{node id: type}``,
     below *between*, a Data Pool or a view and what else hands its data down to
-    them: one node for each output *handed_on* names feeds the first. With
-    *reuse*, what the canvas says that one holds, the run is the owner's Run
-    this node of the readers, which reuses it."""
+    them: one node for each output *handed_on* names feeds the first, and one of
+    the output *also* the last's next circle. With *reuse*, what the canvas says
+    the first holds, the run is the owner's Run this node of the readers, which
+    reuses it."""
     from utk_curio.backend.app.execution import run_engine
 
     given = handed_on["data"] if isinstance(handed_on.get("data"), list) else [handed_on]
-    made = {f"source-{at}": ref for at, ref in enumerate(given)}
+    made = {**{f"source-{at}": ref for at, ref in enumerate(given)}, **({"also": also} if also else {})}
     chain = [f"between-{at}" for at in range(len(between))]
     nodes = [{"id": node_id, "type": PYTHON, "content": "return 1"} for node_id in made]
     nodes += [{"id": node_id, "type": node_type, "content": ""} for node_id, node_type in zip(chain, between)]
     nodes += [{"id": node_id, "type": node_type, "content": json.dumps(LOADS) if "autk" in node_type else "return 1"}
               for node_id, node_type in readers.items()]
-    wires = [(source, chain[0], f"in_{at}" if at else "in") for at, source in enumerate(made)]
+    wires = [(source, chain[0], f"in_{at}" if at else "in") for at, source in enumerate(made) if source != "also"]
     wires += [(above, below, "in") for above, below in zip(chain, chain[1:])]
+    wires += [("also", chain[-1], "in_1")] if also else []
     wires += [(chain[-1], node_id, "in") for node_id in readers]
     edges = [{"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": circle} for source, target, circle in wires]
     handed: dict = {}
@@ -568,7 +570,9 @@ def test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab(store):
 
 
 def test_an_edit_lands_on_the_layer_its_map_calls_by_that_name_whoever_runs_the_map_editor(store):
-    """Below the pool, straight or through a view, and below a second pool."""
+    """Below the pool, straight or through a view, and below a second pool,
+    alone and before another input, whose table counts after them all."""
+    river = {"path": _stored("river", store), "dataType": "geodataframe"}
     for case in _stored_cases(store):
         calls, routes = case["calls"], {}
         for between in ((POOL,), (POOL, VIEW), (POOL, POOL)):
@@ -578,6 +582,11 @@ def test_an_edit_lands_on_the_layer_its_map_calls_by_that_name_whoever_runs_the_
         routes["a play in the page"] = case["sent"]["tabs"]
 
         assert {route: _lands(calls, sent) for route, sent in routes.items()} == dict.fromkeys(routes, _on_its_own_layer(calls)), case["name"]
+
+        calls = {**calls, f"input_{len(case['receives'])}": ["Chicago River"]}
+        for route, reuse in (("Run All", None), ("Run this node", _held(case))):
+            handed = _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, POOL, POOL, reuse=reuse, also=river)["editor"]
+            assert _lands(calls, handed) == _on_its_own_layer(calls), f"{case['name']}, before another input: {route}"
 
 
 def test_below_a_simple_view_an_edit_lands_on_the_layer_its_map_counts_by_input(store):
