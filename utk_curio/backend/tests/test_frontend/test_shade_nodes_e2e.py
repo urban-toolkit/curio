@@ -40,6 +40,7 @@ from playwright.sync_api import expect
 
 from .test_autark_shade_e2e import PYTHON, _block, _code, _rows
 from .test_autark_view_impact_e2e import _autark, _node, _open, _stored
+from .test_map_edits_e2e import _wait_for_new_outcome
 from .test_widget_tags_e2e import _open_tab
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
@@ -49,7 +50,7 @@ from .utils import (
     dismiss_toasts,
     load_artifact_as_dict,
     node_locator,
-    play_node_and_wait_for_its_run,
+    play_node,
     run_all_and_wait,
     save_node_closeup,
     wait_for_node_done,
@@ -229,8 +230,10 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     save_node_closeup(page, STEM, INSIDE, test_name="measure-shade-widgets", still=True, sweep_toasts=True)
 
     # With every building half as tall, the same day leaves the yards more sun.
+    before = page.evaluate(_OUTPUT_ARTIFACT_JS, READS)
     _set(page, INSIDE, "height_factor", "Building heights times", 0.5)
-    assert play_node_and_wait_for_its_run(page, READS, node_type=PYTHON, timeout_ms=180000) == "done"
+    play_node(page, READS)
+    assert _wait_for_new_outcome(page, READS, before, node_type=PYTHON, timeout_ms=180000) == "success"
     lower, _buildings = _by_count(suns, tall=0.5)
     assert lower["yard"] < yards["yard"] - 10 * MINUTES, (lower, yards)
     assert not (problems := _far(json.loads(made(READS)), "name", lower)), "\n".join(problems)
