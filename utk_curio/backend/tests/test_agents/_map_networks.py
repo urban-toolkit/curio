@@ -20,23 +20,35 @@ def editor_code(*edits, key: str, new_layers: tuple = ()) -> str:
     return f"return curio_edit_features(input_0, {list(edits)!r}, key={key!r}{made})\n"
 
 
+def names_in(file_path) -> list:
+    """The stored outputs that *file_path*, a body's, names, those a Data Pool
+    or a view gathered on one circle among them."""
+    from utk_curio.sandbox.util.stored_inputs import leaves, request_list
+
+    return [file_path] if isinstance(file_path, str) else [ref["path"] for ref in leaves(request_list(file_path))]
+
+
 def answered(frames: dict, body: dict, folder: str) -> tuple[int, dict]:
     """The status and the JSON the sandbox answers the *body* of ``/network``
     with. A stored output *frames* holds no value for, and one the body says
     neither the saved file nor the session of, is not found."""
     from utk_curio.sandbox.reads import ReadRefused, networks
     from utk_curio.sandbox.util.input_names import parse_slots
+    from utk_curio.sandbox.util.stored_inputs import request_list
+
+    def value_of(given):
+        if isinstance(given, list):
+            return type(given)(map(value_of, given))
+        return frames[given if isinstance(given, str) else given["path"]]
 
     body = json.loads(json.dumps(body))
-    one = isinstance(body["file_path"], str)
-    names = [body["file_path"]] if one else [ref["path"] for ref in body["file_path"]]
+    given, names = body["file_path"], names_in(body["file_path"])
     missing = [name for name in names if name not in frames or name not in body["saved_paths"]]
     if missing:
         return 404, {"error": "not-found", "message": f"no stored output {', '.join(missing)}"}
-    values = [frames[name] for name in names]
     options = {**body["network"], "slots": parse_slots(body["input_slots"]), "dataType": body["dataType"]}
     try:
-        answer = networks.answered(values[0] if one else values, options, folder)
+        answer = networks.answered(value_of(given if isinstance(given, str) else request_list(given)), options, folder)
     except ReadRefused as refused:
         return refused.status, json.loads(json.dumps(
             {"error": refused.code, "message": str(refused), "meta": refused.meta}))

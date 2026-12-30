@@ -282,6 +282,38 @@ class TestRunThroughNode:
             report["nodes"]["b"]["output"]["path"],
         ], c_payload["file_path"]
 
+    def test_a_map_editor_below_a_pool_is_sent_the_input_a_run_on_the_server_gives_it(self, tmp_curio):
+        """An agent's run of a node that goes by the pool's tabs counts them as
+        every run does (``run_engine.step_input``), through a view too."""
+        from utk_curio.backend.app.execution import node_exec, run_engine
+
+        roster = {f"curio.builtin/{name}": {"executable": True, "engine": "python"} for name in ("python-computation", "edit-features")}
+        for chain in (["pool"], ["pool", "view"]):
+            spec = _spec(
+                [_node("a"), _node("b"), _node("pool", "curio.builtin/data-pool", ""), _node("view", "curio.builtin/vis-simple", ""),
+                 _node("editor", "curio.builtin/edit-features", "return curio_edit_features(input_0, [])")],
+                [{"id": "e1", "source": "a", "target": "pool", "targetHandle": "in"},
+                 {"id": "e2", "source": "b", "target": "pool", "targetHandle": "in_1"},
+                 *({"id": f"e-{source}", "source": source, "target": target, "targetHandle": "in"}
+                   for source, target in zip(chain, [*chain[1:], "editor"]))],
+            )
+            exec_fn = _RecordingExec()
+            report = runner.run_through_node(KEY, PID, spec, "editor", exec_fn=exec_fn, templates=roster)
+            assert report["ok"] is True, report
+            made, handed = {node_id: report["nodes"][node_id]["output"] for node_id in "ab"}, {}
+
+            def execute(step, _code, input_ref):
+                handed[step.node_id] = input_ref
+                return {"output": made.get(step.node_id) or {"path": "made", "dataType": "dict"}}
+
+            for _event in run_engine.run_events(run_engine.plan_run(spec, templates=roster), execute):
+                pass
+            sent = node_exec.parse_input_ref(handed["editor"])
+            payload = exec_fn.calls[-1][1]
+            assert (payload["file_path"], payload["dataType"]) == (sent["path"], sent["dataType"]), chain
+            # Not the inputs, as a Python node there is sent them.
+            assert payload["file_path"] != [made["a"], made["b"]], chain
+
     def test_inputs_gathered_by_a_pool_arrive_on_one_circle_of_several_as_the_list_of_them(self, tmp_curio):
         """Its place holds the bundle a run on the server hands the node
         (``run_engine.node_input``), beside the output on the other circle."""

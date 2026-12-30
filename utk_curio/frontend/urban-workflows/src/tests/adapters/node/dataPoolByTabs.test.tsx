@@ -1,18 +1,23 @@
 /**
- * What is sent of a Data Pool of several inputs for a node that goes by the
- * tables, layers or tabs its input holds: a Map Editor, whose edits call a
- * layer by its place on the map, a Data Export, whose Part list holds the
- * tabs, a Data Summary, which summarizes the one table there, an Autark node
- * whose data section reads tables of its input, and a node whose dataset
- * widget the input picks. Each is sent the pool's tabs, played in the page or
- * by the owner's Run this node (`reuseFor`), where a Python or JavaScript node
- * is sent the pool's inputs, each whole.
+ * What is sent of a Data Pool for a node that goes by the tables, layers or
+ * tabs its input holds: a Map Editor, whose edits call a layer by its place on
+ * the map, a Data Export, whose Part list holds the tabs, a Data Summary,
+ * which summarizes the one table there, an Autark node whose data section
+ * reads tables of its input, and a node whose dataset widget the input picks.
+ * Played in the page, each is sent the pool's inputs under the type by which
+ * the server gives it the pool's tabs of them, where a Python or JavaScript
+ * node is sent the inputs, each whole. The owner's Run this node (`reuseFor`)
+ * says what the pool holds, and the server gives each node its own.
+ *
+ * And what a map below the pool, or below a view, calls each layer: an edit
+ * names the layer so, and the server must count the layers as the page does.
  *
  * The pool and the nodes are the canvas's own (registry/builtinBehaviors, the
  * shipped templates); the server is a fake behind `fetch`. The cases are the
- * `byTabs` of `hook/dataPoolHandOn.cases.json`, whose other half
- * `test_execution/test_data_pool_hand_on.py` reads what was sent. What an
- * Autark node's data section posts is in autkWatchedLoad.test.tsx.
+ * `byTabs` and the `views` of `hook/dataPoolHandOn.cases.json`, whose other
+ * half, `test_execution/test_data_pool_hand_on.py`, reads what was sent and
+ * makes the edits. What an Autark node's data section posts is in
+ * autkWatchedLoad.test.tsx.
  */
 import React from "react";
 import { act, render, renderHook, waitFor } from "@testing-library/react";
@@ -52,7 +57,11 @@ import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
 import CodeEditor from "../../../components/editing/CodeEditor";
 import { loadEditor } from "../../../components/editing/Editor";
 import { reuseFor } from "../../../providers/flow/serverRunSteps";
+import { JavaScriptInterpreter } from "../../../JavaScriptInterpreter";
 import { PythonInterpreter } from "../../../PythonInterpreter";
+import { namedFrames, readAutkInput } from "../../../utils/autkInput";
+import { drawnInput } from "../../../utils/editFeatures/mapEditsPreview";
+import type { GrammarInput } from "../../../utils/grammarInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
 import cases from "../../../hook/dataPoolHandOn.cases.json";
 import { listedPackage, shippedManifest } from "../../_support/shippedPackages";
@@ -79,12 +88,20 @@ const layer = (...features: Array<[string, number[]]>) => ({
 });
 const LOOP = layer(["Loop", [-87.62, 41.88]]);
 const PARKS = layer(["Grant Park", [-87.62, 41.87]], ["Maggie Daley Park", [-87.61, 41.88]]);
-/** What `/get` answers for each output of the cases. */
+const NUMBER = { dataType: "int", data: 5 };
+/** A layer's record in an Autark data node's list, as `/get` answers a dict of a list. */
+const record = (name: string, { data }: { data: unknown }) => ({ dataType: "dict", data: { name, type: "points", geojson: data } });
+/** What `/get` answers for each output of the cases: a table's columns are lists. */
 const READ: Record<string, any> = {
   "art-bare": layer(),
   "art-loop": LOOP,
   "art-parks": PARKS,
   "art-pair": { dataType: "outputs", data: [LOOP, PARKS] },
+  "art-three": { dataType: "outputs", data: [layer(), LOOP, PARKS] },
+  "art-counted": { dataType: "list", data: [NUMBER, LOOP, PARKS] },
+  "art-none": { dataType: "list", data: [] },
+  "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
+  "art-osm": { dataType: "list", data: [record("roads", layer()), record("parks", PARKS)] },
   "art-river": layer(["Chicago River", [-87.63, 41.89]]),
   "art-scan": {
     dataType: "dict",
@@ -96,8 +113,8 @@ const READ: Record<string, any> = {
       ],
     },
   },
-  "art-south": { dataType: "dataframe", data: { station: { 0: "Garfield", 1: "Pullman" } } },
-  "art-empty": { dataType: "dataframe", data: { station: {} } },
+  "art-south": { dataType: "dataframe", data: { station: ["Garfield", "Pullman"] } },
+  "art-empty": { dataType: "dataframe", data: { station: [] } },
   "art-text": { dataType: "str", data: "a note" },
 };
 
@@ -125,7 +142,8 @@ async function pooled(handedOn: unknown): Promise<any> {
 /** The input a play in the page of a node of *nodeType* sends the server, the node holding *input*. */
 async function played(nodeType: string, input: unknown): Promise<unknown> {
   const data: any = {
-    nodeId: "reader", nodeType, input, inputTypes: [], outputCallback: jest.fn(), pythonInterpreter: new PythonInterpreter(),
+    nodeId: "reader", nodeType, input, inputTypes: [], outputCallback: jest.fn(),
+    pythonInterpreter: new PythonInterpreter(), jsInterpreter: new JavaScriptInterpreter(),
   };
   const props = (dirty: number) => ({
     setOutputCallback: jest.fn(), data, output: { code: "exec", content: "" }, nodeType: nodeType as any,
@@ -135,13 +153,15 @@ async function played(nodeType: string, input: unknown): Promise<unknown> {
   const view = render(<CodeEditor {...props(0)} />);
   await act(async () => { view.rerender(<CodeEditor {...props(1)} />); });
   view.unmount();
-  const posted = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith("/processPythonCode"));
+  const route = nodeType === JAVASCRIPT.type ? "/processJavaScriptCode" : "/processPythonCode";
+  const posted = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).endsWith(route));
   expect(posted).toHaveLength(1);
   return JSON.parse(posted[0][1].body).input;
 }
 
 type Reader = { type: string; code?: string; widgets?: unknown[]; circle?: string };
 const PYTHON: Reader = { type: "curio.builtin/python-computation@1", code: "return input_0" };
+const JAVASCRIPT: Reader = { type: "curio.builtin/js-computation@1", code: "return input_0" };
 const MAP_EDITOR: Reader = { type: "curio.builtin/edit-features@1", code: "return curio_edit_features(input_0, [])" };
 const DATA_EXPORT: Reader = { type: "curio.builtin/data-export@1", code: "return curio_export(input_0)" };
 const DATA_SUMMARY: Reader = { type: "curio.builtin/data-summary@1", code: "return input_0.describe()" };
@@ -187,37 +207,62 @@ describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
     expect(await played(type, normalizeFlowInput(await pooled(c.handedOn)))).toEqual(c.sent.tabs);
   });
 
+  // What the pool holds, of which the server gives the node the tabs.
   test.each([...BY_TABS, ["an Autark node that loads data", AUTARK_LOAD] as [string, Reader]])(
-    "%s run by the owner's Run this node is given the tabs", async (_node, reader) => {
-      expect(given(await pooled(c.handedOn), reader)).toEqual(c.sent.tabs);
+    "%s run by the owner's Run this node is given what the pool holds", async (_node, reader) => {
+      expect(given(await pooled(c.handedOn), reader)).toEqual(c.sent.held ?? c.sent.pool ?? c.sent.tabs);
     },
   );
 
-  test("a Python node is sent what the case says, by both", async () => {
+  test.each<[string, Reader]>([["a Python node", PYTHON], ["a JavaScript node", JAVASCRIPT]])("%s is sent what the case says, by both", async (_node, reader) => {
     const held = await pooled(c.handedOn);
     const sent = c.sent.pool ?? c.sent.tabs;
 
-    expect(await played(PYTHON.type, normalizeFlowInput(held))).toEqual(sent);
-    expect(given(held, PYTHON)).toEqual(sent);
+    expect(await played(reader.type, normalizeFlowInput(held))).toEqual(sent);
+    expect(given(held, reader)).toEqual(c.sent.held ?? sent);
+  });
+
+  test("the map calls each layer that has features as the case says, by which an edit names it", async () => {
+    expect(calls(await readAutkInput(normalizeFlowInput(await pooled(c.handedOn))))).toEqual(c.calls);
+  });
+});
+
+/** What a map whose input is *read* calls each layer that has features, with the names of those, and the ones an edit marked. */
+function calls(read: GrammarInput, marked = false): Record<string, string[]> {
+  const features = (payload: any) => payload.features.filter((f: any) => !marked || f.properties.seen).map((f: any) => f.properties.name);
+  return Object.fromEntries(namedFrames(read.frames).flatMap(({ frame: { dataType, payload }, name }) => (
+    dataType === "geodataframe" && features(payload).length > 0 ? [[name, features(payload)]] : []
+  )));
+}
+
+describe.each(cases.views.map((c) => [c.name, c] as const))("below a Simple View of %s", (_name, c) => {
+  const names: Array<[string, string[]]> = Object.entries(c.calls);
+
+  test("the map calls each layer that has features as the case says", async () => {
+    expect(calls(await readAutkInput(c.handedOn))).toEqual(c.calls);
+  });
+
+  test.each(names)("an edit of %s, before any run, marks that layer alone and moves no name", async (layerName, ids) => {
+    const own = await readAutkInput(c.handedOn);
+    const settings = { key: "name", layer: layerName, edits: [{ op: "set" as const, column: "seen", value: "yes", ids }] };
+    const drawn = await drawnInput(own, [{ nodeId: "editor", position: 0, several: false, input: c.handedOn, circles: 1, settings }], readAutkInput);
+
+    expect(calls(drawn, true)).toEqual({ [layerName]: ids });
+    expect(calls(drawn)).toEqual(c.calls);
   });
 });
 
 describe("what the owner's Run this node gives of the pool, by which nodes the run runs", () => {
   const [bare] = cases.byTabs;
 
-  test("a Map Editor below a chart that nobody drew yet is given the tabs through it, and a Python node the inputs", async () => {
-    const held = await pooled(bare.handedOn);
-
-    expect(given(held, MAP_EDITOR, CHART)).toEqual(bare.sent.tabs);
-    expect(given(held, PYTHON, CHART)).toEqual(bare.sent.pool);
-  });
-
-  test("a run holds one output of the pool, so a Python node it runs beside a Map Editor is given the tabs too", async () => {
-    const held = await pooled(bare.handedOn);
-
-    expect(given(held, PYTHON, MAP_EDITOR)).toEqual(bare.sent.tabs);
+  test.each<[string, Reader, Reader]>([
+    ["a Map Editor below a chart that nobody drew yet", MAP_EDITOR, CHART],
+    ["a Python node below one", PYTHON, CHART],
+    ["a Python node it runs beside a Map Editor", PYTHON, MAP_EDITOR],
     // An Autark pass runs in the tab, on what its node holds there.
-    expect(given(held, PYTHON, AUTARK_PASS)).toEqual(bare.sent.pool);
+    ["a Python node it runs beside an Autark pass", PYTHON, AUTARK_PASS],
+  ])("%s is given the inputs, whatever else reads the pool: the server gives each node its own", async (_node, reader, other) => {
+    expect(given(await pooled(bare.handedOn), reader, other)).toEqual(bare.sent.pool);
   });
 
   const [text] = cases.several.filter((c) => c.name === "a table with no rows and a text");
@@ -231,11 +276,23 @@ describe("what the owner's Run this node gives of the pool, by which nodes the r
   });
 });
 
-test("the tabs of a second pool are the first's alone, whose inputs the second names", async () => {
+test("a second pool names the inputs of the first, by whose tabs its own are told", async () => {
   const [, pair] = cases.byTabs;
   const first = normalizeFlowInput(await pooled(pair.handedOn));
   const second = normalizeFlowInput(await pooled({ dataType: "outputs", data: [first, { path: "art-text", dataType: "str" }] }));
+  const inputs = [pair.sent.pool, { path: "art-text", dataType: "str" }];
 
-  expect(await played(DATA_EXPORT.type, second)).toEqual({ dataType: "outputs", data: [...pair.sent.tabs.data, { path: "art-text", dataType: "str" }] });
-  expect(executionInputRef(second)).toEqual({ dataType: "outputs", data: [pair.sent.pool, { path: "art-text", dataType: "str" }] });
+  expect(await played(DATA_EXPORT.type, second)).toEqual({ dataType: "tabs", data: inputs });
+  expect(executionInputRef(second)).toEqual({ dataType: "outputs", data: inputs });
+  expect(calls(await readAutkInput(second))).toEqual({ input_0: ["Loop"], input_1: ["Grant Park", "Maggie Daley Park"], input_2: ["Chicago River"] });
+});
+
+test("a second pool of one tuple names it as the first does, and so does a node on two circles", async () => {
+  const [tuple] = cases.byTabs.filter((c) => c.name.startsWith("one tuple"));
+  const second = normalizeFlowInput(await pooled(normalizeFlowInput(await pooled(tuple.handedOn))));
+  const text = { path: "art-text", dataType: "str" };
+
+  expect(await played(MAP_EDITOR.type, second)).toEqual(tuple.sent.tabs);
+  (global.fetch as jest.Mock).mockClear();
+  expect(await played(MAP_EDITOR.type, { dataType: "outputs", data: [second, text] })).toEqual({ dataType: "outputs", data: [tuple.sent.tabs, text] });
 });

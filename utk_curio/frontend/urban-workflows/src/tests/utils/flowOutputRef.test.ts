@@ -200,19 +200,27 @@ describe('executionInputRef', () => {
     expect(executionInputRef(bundle)).toBe(bundle);
   });
 
-  test('sends the tabs of what holds a Data Pool, on a circle of its own or a view\'s, for a node that goes by them', () => {
-    const tabs = several(TAB, OTHER);
-    const pool = { ...tabs, gathered: [NORTH, RUN] };
+  test('sends the inputs of a Data Pool, on a circle of its own or a view\'s, as those whose tabs a node goes by', () => {
+    const byTabs = (...data: unknown[]) => ({ dataType: 'tabs', data });
+    const pool = { ...several(TAB, OTHER), gathered: [NORTH, RUN] };
+    // The one table a pool of one tuple shows, which is not all the tuple holds.
+    const TUPLE = { path: 'art_1', dataType: 'outputs' };
+    const ofATuple = { ...TAB, tabsOf: TUPLE };
     for (const [held, sent] of [
-      [pool, tabs],
-      [{ ...TAB, gathered: [NORTH, RUN] }, { dataType: 'dataframe', filename: 'art_1' }],
-      [several(several(pool, NORTH), OTHER), several(several(tabs, NORTH), OTHER)],
-      // Any other input is sent as it was.
+      [pool, byTabs(NORTH, RUN)],
+      [{ ...TAB, gathered: [NORTH, RUN] }, byTabs(NORTH, RUN)],
+      [several(several(pool, NORTH), OTHER), several(several(byTabs(NORTH, RUN), NORTH), OTHER)],
+      [ofATuple, byTabs(TUPLE)],
+      [several(ofATuple, OTHER), several(byTabs(TUPLE), OTHER)],
+      // The tabs themselves of a pool whose inputs no stored output holds, and any other input, are sent as they were.
+      [several(TAB, OTHER), several(TAB, OTHER)],
       [TAB, { dataType: 'dataframe', filename: 'art_1' }], [NORTH, NORTH], [several(NORTH, TAB), several(NORTH, TAB)], ['', ''],
     ]) {
       expect(executionInputRef(tabsAlone(held))).toEqual(sent);
     }
-    expect(pool.gathered).toEqual([NORTH, RUN]);
+    // What a Python node is sent of them is as ever.
+    expect(executionInputRef(pool)).toEqual(several(NORTH, RUN));
+    expect(executionInputRef(ofATuple)).toEqual({ dataType: 'dataframe', filename: 'art_1' });
   });
 });
 
@@ -243,5 +251,7 @@ describe('storedInputRef', () => {
     expect(storedInputRef({ dataType: 'outputs', data: [pool, STORED] })).toEqual(named);
     expect(storedInputRef(named)).toEqual(named);
     expect(storedInputRef({ dataType: 'outputs', data: [{ dataType: 'outputs', data: [STORED, INLINE] }, STORED] })).toBeNull();
+    // Those a node goes by the tabs of, too: a run of it is told by them.
+    expect(storedInputRef({ ...inputs, dataType: 'tabs' })).toEqual({ ...inputs, dataType: 'tabs' });
   });
 });
