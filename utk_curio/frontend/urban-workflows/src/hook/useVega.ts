@@ -7,9 +7,10 @@ import { useFlowContext } from "../providers/FlowProvider";
 import { useToastContext } from "../providers/ToastProvider";
 import { applyContainerSizing, createFlipGuard, fitsItsContainer, refitToContainer, settleFit } from "../utils/vegaSpecSizing";
 import type { RenderCounts } from "../utils/renderOutcome";
-import { injectInputs, prepareVegaInputs, rowsInHand, usesNamedDatasets, type VegaDataset } from "../utils/vegaInput";
+import { injectInputs, prepareVegaInputs, rowsDrawn, rowsInHand, usesNamedDatasets, type VegaDataset } from "../utils/vegaInput";
 import { DEFAULT_INPUT_DATASET } from "../utils/vegaGeoSpec";
 import { INPUTS_DATASET } from "../utils/vegaDatasets";
+import { tabNumbers } from "../utils/poolNumbers";
 import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
 import { selectionsForTable } from "../utils/autkSelects";
@@ -312,9 +313,12 @@ export const useVega = ({
   const takeSelection = (): boolean => {
     const view = currentViewRef.current;
     const input = inputRef.current;
-    const circles = input === heldInputRef.current ? [] : echoedCircles(input, heldInputRef.current);
-    if (circles.length === 0 || !view || !drawnViewsRef.current.has(view)) return true;
-    const echoRows = new Map(circles.map((circle) => [circle, rowsInHand(onCircle(input, circle))]));
+    const echoed = input === heldInputRef.current ? [] : echoedCircles(input, heldInputRef.current);
+    if (echoed.length === 0 || !view || !drawnViewsRef.current.has(view)) return true;
+    // Each by its number, as its dataset is named: a Data Pool counts its tables with no rows.
+    const numbers = tabNumbers(Math.max(...echoed) + 1, input?.noRows);
+    const circles = echoed.map((at) => numbers[at]);
+    const echoRows = new Map(echoed.map((at) => [numbers[at], rowsInHand(onCircle(input, at))]));
     const heldRows = (circle: number) => heldDatasetsRef.current.find((d) => d.name === inputTableName(circle))?.values;
     const viewHoldsThem = Array.from(echoRows).every(
       ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
@@ -950,9 +954,9 @@ export const useVega = ({
     keepInputFlags(values);
     heldDatasetsRef.current = prepared.datasets;
     heldInputRef.current = data.input;
-    // A spec that reads `inputs` draws every input's rows, named by their
-    // scenarios: they are what arrived, not the first input's alone.
-    const judged = prepared.stacked ?? values;
+    // What arrived is the rows of the inputs the spec draws, which a spec that
+    // reads `inputs` does of every one, named by their scenarios.
+    const { rows: judged, counts: ofInputs } = rowsDrawn(prepared, specObj);
     const rowsIn = Array.isArray(judged) ? judged.length : undefined;
     // dev/137: judged over the fields the input carries; see vegaUsableRows.
     const { usableRows, usableFields } = usableCounts(judged, specObj);
@@ -969,7 +973,7 @@ export const useVega = ({
       // the upstream's to fix, and its sentence says which type it was, as the
       // Autark node's refusal does.
       return {
-        rowsIn, drawn: 0, usableRows, usableFields, explanation: prepared.detail,
+        ...ofInputs, rowsIn, drawn: 0, usableRows, usableFields, explanation: prepared.detail,
         ...(prepared.emptyReason === "input-type-rejected" ? { inputProblem: prepared.detail } : {}),
       };
     }
@@ -1239,7 +1243,7 @@ export const useVega = ({
     // dev/136: what this render actually amounted to. Awaited last, so the
     // listeners above are attached exactly when they were before.
     // dev/137: plus what the DATA held in the fields this document plots.
-    return { rowsIn, drawn: await rendered, usableRows, usableFields };
+    return { ...ofInputs, rowsIn, drawn: await rendered, usableRows, usableFields };
   };
 
 

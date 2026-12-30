@@ -31,12 +31,13 @@
  *
  * No `vega` / `vega-lite` import here, so it stays testable under jest.
  */
-import { framesFromPayload, readGrammarInput, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { framesFromPayload, readGrammarInput, withNoRows, type GrammarFrame, type GrammarInput } from "./grammarInput";
 import { parseDataframe, parseGeoDataframeWithGeometry } from "./parsing";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { normalizeGeoSpec, specNeedsGeometry } from "./vegaGeoSpec";
-import { INPUTS_DATASET, namesDataset, readsInputs, usesNamedDatasets } from "./vegaDatasets";
+import { INPUTS_DATASET, datasetsDrawn, namesDataset, readsInputs, usesNamedDatasets } from "./vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
+import type { RenderCounts } from "./renderOutcome";
 import type { ScenarioLabel } from "./scenarios/scenarioColors";
 import { inputRows, isFrameEnvelope, stackInputs, type StackEntry } from "./scenarios/stackedInputs";
 
@@ -147,8 +148,13 @@ export async function prepareVegaInputs(
     };
   }
   const values = read.values ?? [];
+  // A Data Pool's tables with no rows, by the name each keeps: a spec that
+  // draws one, by naming it or as the first input, draws no other in its place.
+  const noRows = read.noRows ?? [];
+  const drawsNone = noRows.length > 0 && (read.frames[0]?.circle !== 0
+    || namesADatasetOf(spec, noRows.map(({ circle }) => inputTableName(circle))));
   let prepared: PreparedVegaInputs;
-  if (read.frames.length === 1 && values.length === 0) {
+  if (read.frames.length === 1 && values.length === 0 && !drawsNone) {
     // One input reaches every unit, as it always has; for a spec that stacks
     // it, every unit but those reading `inputs`, whose rows carry no geometry.
     const one = prepareFrame(read.frames[0], spec, stacks ? inputTableName(0) : undefined);
@@ -157,9 +163,10 @@ export async function prepareVegaInputs(
       ...(one.emptyReason ? { emptyReason: one.emptyReason, detail: one.detail } : {}),
     };
   } else {
-    const several = read.frames.length + values.length > 1;
+    const frames = withNoRows(read).frames;
+    const several = frames.length + values.length > 1;
     const circles = [
-      ...read.frames.map((frame) => ({ circle: frame.circle, frame, value: undefined as unknown })),
+      ...frames.map((frame) => ({ circle: frame.circle, frame, value: undefined as unknown })),
       ...values.map(({ circle, value }) => ({ circle, frame: null, value })),
     ].sort((a, b) => a.circle - b.circle);
     const datasets: VegaDataset[] = [];
@@ -181,6 +188,36 @@ export async function prepareVegaInputs(
     prepared = first ? { datasets, emptyReason: first.emptyReason, detail: first.detail } : { datasets };
   }
   return stacks ? withStackedInputs(prepared, stackEntries(read, labels)) : prepared;
+}
+
+/** Whether *spec* draws a dataset of one of *names*. */
+const namesADatasetOf = (spec: any, names: readonly string[]): boolean => {
+  const drawn = datasetsDrawn(spec, inputTableName(0));
+  return names.some((name) => drawn.has(name));
+};
+
+/**
+ * What *prepared* brought the views of *spec*: the rows of every input they
+ * draw, the first's for a view that names none, and, of several inputs, which
+ * of those have no rows (`emptyRefs`), which other inputs have some
+ * (`rowRefs`), and how many inputs the views draw and how many had rows.
+ */
+export function rowsDrawn(prepared: PreparedVegaInputs, spec: any): { rows: any[]; counts: RenderCounts } {
+  const { datasets, stacked } = prepared;
+  if (stacked) return { rows: stacked, counts: {} };
+  if (datasets.length < 2) return { rows: datasets[0]?.values ?? [], counts: {} };
+  const names = datasetsDrawn(spec, datasets[0].name);
+  const drawn = datasets.filter(({ name }) => names.has(name));
+  if (drawn.length === 0) return { rows: datasets[0].values, counts: {} };
+  const withRows = (all: readonly VegaDataset[]) => all.filter(({ values }) => values.length > 0);
+  const emptyRefs = drawn.filter(({ values }) => values.length === 0).map(({ name }) => name);
+  return {
+    rows: drawn.length === 1 ? drawn[0].values : drawn.flatMap(({ values }) => values),
+    counts: {
+      emptyRefs, rowRefs: withRows(datasets).map(({ name }) => name),
+      layersRequested: drawn.length, layersResolved: drawn.length, layersDrawn: drawn.length - emptyRefs.length,
+    },
+  };
 }
 
 /** A value's rows, as `inputs` stacks it, each stamped with its place. */

@@ -19,7 +19,7 @@ outputs the canvas could not reuse, in the levels
 - each executed node gets its code and input the way Play shapes them:
   references resolved (``WorkflowSpec.node_code``), every line indented by
   four spaces, one upstream's output as it is, several as an ``outputs``
-  bundle in circle order;
+  bundle in circle order, and a Data Pool's by its tabs (:func:`step_input`);
 - an Autark node whose document only loads data gets its document with its
   references resolved and no input, as its run in the browser reads none; the
   caller's *execute* compiles it as the browser does, and a failed attempt is
@@ -56,12 +56,15 @@ from utk_curio.backend.app.execution.code_references import (
     with_picks_as_saved,
 )
 from utk_curio.backend.app.execution.run_plan import (
+    EACH,
     ancestors,
+    goes_by_tabs,
+    is_data_pool,
     missing_type_message,
     node_role,
     topological_levels,
 )
-from utk_curio.backend.app.execution.workflow_spec import WorkflowSpec, parse_workflow_dict
+from utk_curio.backend.app.execution.workflow_spec import WorkflowSpec, input_by_tabs, parse_workflow_dict
 from utk_curio.common import redaction
 from utk_curio.sandbox import run_place
 
@@ -73,8 +76,9 @@ CYCLE_REASON = "It is part of a cycle, so a run cannot put it in order."
 #: ``autkLayerMaterialize.ts::runDataInBackend`` tries it.
 AUTK_DATA_ATTEMPTS = 2
 #: What a node passes downstream: an artifact reference, or an ``outputs``
-#: bundle's ``data``.
-_INPUT_KEYS = ("path", "filename", "dataset", "dataType", "data")
+#: bundle's ``data``, with the tables with no rows a page names beside a Data
+#: Pool's tabs (``workflow_spec.with_every_tab``).
+_INPUT_KEYS = ("path", "filename", "dataset", "dataType", "data", "noRows")
 
 
 class PlanError(ValueError):
@@ -99,6 +103,10 @@ class Step:
     #: (``autk_spec_kind.reads_input_tables``): its compiled document finds
     #: them in the input, which it runs on, as the node's run in the browser does.
     autk_input: bool = False
+    #: How a node goes by the tables, the layers or the tabs of its input
+    #: (``run_plan.goes_by_tabs``), one that shows them as it hands it on by
+    #: each; None for a node that reads its input whole.
+    by_tabs: Optional[str] = None
 
 
 def reads_no_input(step: "Step") -> bool:
@@ -116,6 +124,10 @@ class Plan:
     reuse: dict
     target_node_id: Optional[str] = None
     target_node_ids: list = field(default_factory=list)
+    #: The nodes that hand on their input, and the Data Pools among them, those
+    #: whose outputs the run reuses too.
+    forwards: frozenset = frozenset()
+    pools: frozenset = frozenset()
 
 
 def node_label(node: dict, labels: Optional[dict] = None) -> str:
@@ -272,10 +284,14 @@ def plan_run(
         from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
         packages = TemplateGrammars.for_account()
+    roles = {
+        node_id: node_role(saved.get(node_id, {}), templates, packages)
+        for node_id in [*(node_id for _level, node_id in placed), *kept_reuse]
+    }
+    forwards = frozenset(node_id for node_id, role in roles.items() if role == "forward")
     for level, node_id in placed:
         parsed = by_id[node_id]
-        node = saved.get(node_id, {})
-        role = node_role(node, templates, packages)
+        node, role = saved.get(node_id, {}), roles[node_id]
         autk_data = role == "run" and is_autk_data_node(node, packages)
         steps[node_id] = Step(
             node_id=node_id,
@@ -289,11 +305,14 @@ def plan_run(
             content=parsed.content or "",
             autk_data=autk_data,
             autk_input=autk_data and reads_input_tables(node),
+            by_tabs=EACH if role == "forward" else goes_by_tabs(node, packages),
         )
     return Plan(
         spec=spec, steps=steps, levels=levels, unplanned=unplanned,
         reuse=kept_reuse, target_node_id=target_node_id or None,
         target_node_ids=[] if target_node_id else targets,
+        forwards=forwards,
+        pools=frozenset(node_id for node_id in forwards if is_data_pool(saved.get(node_id, {}), packages)),
     )
 
 
@@ -310,6 +329,26 @@ def node_input(spec: WorkflowSpec, node_id: str, outputs: dict):
     if len(values) == 1:
         return values[0]
     return {"dataType": "outputs", "data": values}
+
+
+def step_input(plan: Plan, node_id: str, outputs: dict):
+    """What a run of *plan* gives the step *node_id* to read: nothing when it
+    reads none (:func:`reads_no_input`), else :func:`node_input`, or
+    :func:`tabs_input` for a node the sandbox runs: one that hands its input on
+    hands it on whole, and a browser runs on its page's own tabs."""
+    step = plan.steps[node_id]
+    if reads_no_input(step):
+        return None
+    return tabs_input(plan, node_id, outputs) if step.role == "run" else node_input(plan.spec, node_id, outputs)
+
+
+def tabs_input(plan: Plan, node_id: str, outputs: dict):
+    """What reaches *node_id*, by the tabs of a Data Pool above it when it goes
+    by them (:attr:`Step.by_tabs`), as its page shows it."""
+    how = plan.steps[node_id].by_tabs
+    if how is None:
+        return node_input(plan.spec, node_id, outputs)
+    return input_by_tabs(plan.spec, node_id, outputs, forwards=plan.forwards, pools=plan.pools, how=how)
 
 
 def _tail(text, keys=None) -> str:
@@ -516,9 +555,7 @@ def run_events(
             if blocked is not None:
                 yield settle(step, blocked[0], skipReason=blocked[1])
                 continue
-            # A document that only loads data reads no input, unless its data
-            # section reads tables of it.
-            input_ref = None if reads_no_input(step) else node_input(plan.spec, node_id, outputs)
+            input_ref = step_input(plan, node_id, outputs)
             if step.role == "forward":
                 if input_ref is not None:
                     outputs[node_id] = input_ref

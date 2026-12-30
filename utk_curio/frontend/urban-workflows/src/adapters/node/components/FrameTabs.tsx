@@ -5,25 +5,28 @@ import Nav from 'react-bootstrap/Nav';
  * The tab strip of a node that shows each frame of its inputs as a tab: a Data
  * Pool's and a Simple View's, both from the same tabs (utils/inputTabs). A
  * Simple View shows no strip for a single tab. A tab is named after its frame's
- * `layerName`, a dict's key or an Autark node's table, else by its place.
+ * `layerName`, a dict's key or an Autark node's table, else by its number, which
+ * counts the tables with no rows, of which the strip shows no tab.
  */
 
-/** A tab's title: its frame's `layerName`, else "Tab <n>". */
-export function frameTabTitle(entry: unknown, index: number): string {
+/** A tab's title: its frame's `layerName`, else "Tab <n>", *number* counted from 0. */
+export function frameTabTitle(entry: unknown, number: number): string {
   const name = entry && typeof entry === 'object' ? (entry as { layerName?: unknown }).layerName : undefined;
-  return name ? String(name) : `Tab ${index + 1}`;
+  return name ? String(name) : `Tab ${number + 1}`;
 }
 
 interface FrameTabsProps {
   /** The frames, a tab each, in order. */
   tabs: readonly unknown[];
+  /** The number of each (utils/poolNumbers), its place when left out. */
+  numbers?: readonly number[];
   /** The open tab's place, as a string. */
   activeKey: string;
   onSelect: (key: string) => void;
   testId: string;
 }
 
-export default function FrameTabs({ tabs, activeKey, onSelect, testId }: FrameTabsProps) {
+export default function FrameTabs({ tabs, numbers = [], activeKey, onSelect, testId }: FrameTabsProps) {
   return (
     <Nav
       variant="tabs"
@@ -40,7 +43,7 @@ export default function FrameTabs({ tabs, activeKey, onSelect, testId }: FrameTa
     >
       {tabs.map((entry, index) => (
         <Nav.Item key={index}>
-          <Nav.Link eventKey={index.toString()}>{frameTabTitle(entry, index)}</Nav.Link>
+          <Nav.Link eventKey={index.toString()}>{frameTabTitle(entry, numbers[index] ?? index)}</Nav.Link>
         </Nav.Item>
       ))}
     </Nav>

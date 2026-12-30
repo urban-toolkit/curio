@@ -545,37 +545,44 @@ const INPUT_LAYER_RE = /^input_(\d+)((?:_\d+)?)$/;
  * last, lost their edges and those below each moved up one; null when the node
  * cannot read it as edits of several inputs. A layer named after its input
  * follows it, and a removed input's reads `input_?`, which a run refuses. The
- * call hands the step the inputs left. But once one is left, a run reads a name
- * a layer gives itself on that input's table when the table has none, and the
- * code does not say which input brought the layer: with such a name, the call
- * keeps the removed inputs' places, `[!! input_? !!]`, and stops.
+ * call hands the step the inputs left. But once one is left, its layers are
+ * called by their places in it, not after its circle, and the code does not say
+ * which place a layer has, nor which input brought one that names itself. With
+ * such a name, or with *several*, whether the input left may hold several
+ * layers, and a layer named after it, the call keeps every place, a removed
+ * input's as `[!! input_? !!]`, and stops.
  */
-export function editsWithoutInputs(code: string, removed: readonly number[]): string | null {
+export function editsWithoutInputs(code: string, removed: readonly number[], several = false): string | null {
   if (removed.length === 0) return code;
   const read = readEditFeaturesCode(code);
   if ("problem" in read || read.circles === undefined || read.circles < 2) return null;
   const { settings = {}, circles, comments } = read;
   const left = circles - removed.length;
   const made = new Set((settings.newLayers ?? []).map(({ name }) => name));
-  let namesItself = false;
+  const placeOf = (layer: string) => (made.has(layer) ? null : INPUT_LAYER_RE.exec(layer));
+  // The layer of each edit, none for one that names none, and those the call itself names.
+  const layers = [
+    ...(settings.edits ?? []).map((edit) => edit.layer ?? settings.layer), ...Object.keys(settings.keys ?? {}),
+    ...(settings.layer ? [settings.layer] : []),
+  ];
+  const stops = left === 1 && layers.some((layer) => {
+    if (layer !== undefined && made.has(layer)) return false;
+    const named = layer === undefined ? null : placeOf(layer);
+    return named === null || (several && !removed.includes(Number(named[1])));
+  });
   const moved = (layer: string): string => {
-    const named = made.has(layer) ? null : INPUT_LAYER_RE.exec(layer);
-    if (named === null) {
-      namesItself ||= !made.has(layer);
-      return layer;
-    }
-    let circle = Number(named[1]);
-    for (const slot of removed) {
-      if (circle === slot) return inputName(null);
-      if (circle > slot) circle -= 1;
-    }
-    return `${inputName(circle)}${named[2]}`;
+    const named = placeOf(layer);
+    if (named === null) return layer;
+    const circle = Number(named[1]);
+    if (removed.includes(circle)) return inputName(null);
+    // The places of a call that stops are those it had.
+    return stops ? layer : `${inputName(circle - removed.filter((slot) => slot < circle).length)}${named[2]}`;
   };
   const next: EditFeaturesSettings = { ...settings };
   if (settings.layer) next.layer = moved(settings.layer);
   if (settings.keys) next.keys = Object.fromEntries(Object.entries(settings.keys).map(([layer, key]) => [moved(layer), key]));
   if (settings.edits) next.edits = settings.edits.map((edit) => (edit.layer ? { ...edit, layer: moved(edit.layer) } : edit));
-  if (left > 1 || !namesItself) return editFeaturesCode(next, left, comments);
+  if (!stops) return editFeaturesCode(next, left, comments);
   return removed.reduce((text, slot) => renumberInputReferences(text, slot), editFeaturesCode(next, circles, comments));
 }
 

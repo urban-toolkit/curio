@@ -123,8 +123,7 @@ def sandbox(monkeypatch, tmp_path):
     def read(method, path, *, label, timeout, **kwargs):
         assert path == "/network", path
         body = kwargs["json"]
-        named = body["file_path"]
-        names = [named] if isinstance(named, str) else [ref["path"] for ref in named]
+        names = _map_networks.names_in(body["file_path"])
         state["asked"].append({"names": names, "network": body["network"], "account": kwargs.get("account"),
                                "owners": kwargs.get("owners")})
         status, answer = state["answers"].get(names[0]) or _map_networks.answered(state["frames"], body, str(tmp_path))
@@ -701,6 +700,28 @@ def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_rea
     answer, card = _checked(app, flow, {"nodeId": "both", "layer": "input_1"})
     editor = {"nodeId": "edits1", "name": "Edits 1"} if 1 in edited else None
     assert (answer["view"], answer["editor"], card["lines"]) == ("right", editor, 3)
+
+
+def test_below_a_data_pool_the_check_reads_the_layers_the_map_draws_by_the_names_it_gives_them(app, client, flow):
+    """The table with no rows that the pool gathers first keeps its number, so
+    the map calls the two after it input_1 and input_2, whether a Map Editor
+    feeds it or the pool does."""
+    both = {"map": {"layerRefs": [{"dataRef": f"input_{n}", "selectFields": ["segment_id"]} for n in (1, 2)]}}
+    _join(
+        flow, {"id": "bare", "type": CODE, "content": _content("bare")}, {"id": "more", "type": CODE, "content": _content("more")},
+        {"id": "pool", "type": "curio.builtin/data-pool", "content": ""},
+        {"id": "pool-edits", "type": EDITOR, "content": editor_code(key="segment_id")},
+        {"id": "edited", "type": AUTARK, "content": json.dumps(both)}, {"id": "straight", "type": AUTARK, "content": json.dumps(both)},
+        edges=[("bare", "pool"), ("walks", "pool", "in_1"), ("more", "pool", "in_2"), ("pool", "pool-edits"),
+               ("pool-edits", "edited"), ("pool", "straight")])
+    for node, lines in (("bare", []), ("walks", STREETS), ("more", STREETS[:3])):
+        _played(client, flow, _walks(lines), node=node)
+
+    checked = {(node, layer): _checked(app, flow, {"nodeId": node, "layer": layer})
+               for node in ("edited", "straight") for layer in ("input_1", "input_2")}
+
+    assert {asked: (answer["layer"], card["lines"]) for asked, (answer, card) in checked.items()} == {
+        (node, layer): (layer, lines) for node in ("edited", "straight") for layer, lines in (("input_1", 4), ("input_2", 3))}
 
 
 def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):

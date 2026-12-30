@@ -10,7 +10,9 @@ raster (a bundle's parts) as one zip of its parts (``util/bundle_zip.py``),
 and anything else as JSON. Nothing is written as its text: JSON refuses a
 table, a raster or any other object it cannot hold. ``part`` writes one part
 of a tuple, list or dict, named by its label, its key or its position, in its
-own format; empty, it writes every part.
+own format; empty, it writes every part. The name decides one thing: a
+GeoDataFrame's that ends in ``.pmtiles`` has it written as vector map tiles
+(``util/vector_tiles.py``).
 
 An empty name is ``data_export``, which the node's Download names after what
 feeds the node (``utils/dataExportTarget.ts`` in the canvas). The file's
@@ -36,7 +38,7 @@ DEFAULT_STEM = "data_export"
 
 #: The extensions a file of each kind of data may end in (``codec.detect_kind``),
 #: the one it is given first.
-EXTENSIONS = {"dataframe": ("csv",), "geodataframe": ("geojson", "json"), "raster": ("tif", "tiff")}
+EXTENSIONS = {"dataframe": ("csv",), "geodataframe": ("geojson", "json", "pmtiles"), "raster": ("tif", "tiff")}
 JSON_EXTENSIONS = ("json",)
 ZIP_EXTENSIONS = ("zip",)
 
@@ -48,7 +50,7 @@ _TEXT_VALUES = (datetime.date, datetime.time, datetime.timedelta, decimal.Decima
 #: is part of the name, and the format's extension follows it.
 DATA_EXTENSIONS = frozenset({
     "csv", "tsv", "txt", "json", "geojson", "tif", "tiff", "parquet", "gpkg",
-    "shp", "zip", "xlsx", "xls", "nc", "pbf", "xml", "kml", "gml",
+    "shp", "zip", "xlsx", "xls", "nc", "pbf", "pmtiles", "xml", "kml", "gml",
 })
 
 #: The longest name ``curio_output_file`` takes.
@@ -162,6 +164,11 @@ def write(data, path: str, *, opened=None) -> None:
         return
     kind = detect_kind(data)
     if kind == "geodataframe":
+        if path.lower().endswith(".pmtiles"):
+            from utk_curio.sandbox.util import vector_tiles
+
+            vector_tiles.write(data, path)
+            return
         data.to_file(path, driver="GeoJSON")
         return
     if kind == "dataframe":
@@ -193,11 +200,25 @@ def export(data, name, output_file, part=None) -> str:
     """Write *data*, or the one part of it *part* names (``bundle_zip.pick``;
     None or empty for all of it), to the file *name* names in the node's
     output folder (*output_file* is the node's ``curio_output_file``) and
-    return the file's name."""
-    if part is not None and part != "":
-        from utk_curio.sandbox.util.bundle_zip import pick
+    return the file's name. A Data Pool's only tab is no part of several: it is
+    written as itself. The run says of a part with no rows that it has none."""
+    from utk_curio.sandbox.util import bundle_zip
+    from utk_curio.sandbox.util.stored_inputs import PoolTabs
 
-        data = pick(data, part)
+    of = None
+    if part is not None and part != "":
+        of, data = data, bundle_zip.pick(data, part)
+    elif isinstance(data, PoolTabs) and len(data) == 1:
+        [data] = data
     file_name = export_name(name, data)
     write(data, output_file(file_name))
+    if of is not None and _has_no_rows(data):
+        with_rows = [one.label for one in bundle_zip.parts_of(of)[1] if hasattr(one.value, "columns") and len(one.value)]
+        print(f"The part {part!r} has no rows, and neither has {file_name}."
+              + (f" The parts with rows are {', '.join(with_rows)}." if with_rows else ""))
     return file_name
+
+
+def _has_no_rows(data) -> bool:
+    """Whether *data* is a table with no rows."""
+    return hasattr(data, "columns") and len(data) == 0

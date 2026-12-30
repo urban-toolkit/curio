@@ -82,22 +82,93 @@ const TABLES = new Set(["dataRef", "joinDataRef", "mapRef", "afterRef", "outputT
  * goes before its table's: a layer's `title`, a view's `id`. */
 const KNOWN_BY = new Map([["layer", "title"], ["source", "id"], ["target", "id"]]);
 
+/** A typed input, `input_1`, or `input_1_1`, the next table with no name that input brings. */
+const TYPED_RE = /^input_(0|[1-9]\d*)(_[1-9]\d*)?$/;
+/** The same as a SQL query writes it, bare or in quotes. */
+const QUERIED_RE = /^["']?\s*(input_(?:0|[1-9]\d*)(?:_[1-9]\d*)?)["']?$/;
+
+/** What a SQL query is read by: a text, a comment, a chip, a name in quotes, a word or a mark. */
+const SQL_RE = /'(?:''|[^'])*'|--.*|\/\*[^]*?\*\/|\[!!.*?!!\]|"[^"]*"|[\w$]+|\S/g;
+/** The words after which a comma parts no tables. */
+const AFTER_TABLES = /^(?:SELECT|WHERE|GROUP|HAVING|WINDOW|QUALIFY|ORDER|LIMIT|UNION|INTERSECT|EXCEPT)$/;
+
+/** *query*, a text of a JSON document, with each escape the character it stands for, as long as it is written. */
+const unescaped = (query: string): string => query.replace(/\\(u[\da-f]{4}|[^])/gi, (written: string, code: string) => (
+  code.length > 1 ? String.fromCharCode(parseInt(code.slice(1), 16)) : ({ n: "\n", r: "\n", t: " " } as Record<string, string>)[code] ?? code
+).padEnd(written.length));
+
+/**
+ * The typed inputs *query*, a SQL query in an Autark document, reads a table
+ * by, each with where it starts: after FROM or JOIN, after a comma between
+ * those, and before the dot of a column of one. A text, a column and an alias
+ * called so are none of them, nor is a table its WITH makes.
+ */
+function queriedInputs(query: string): Array<{ text: string; start: number }> {
+  const tokens = [...unescaped(query).matchAll(SQL_RE)].filter(([token]) => !/^(?:--|\/\*)/.test(token));
+  const tables: Array<{ text: string; start: number }> = [];
+  const columns: typeof tables = [];
+  const [aliases, made] = [new Set<string>(), new Set<string>()];
+  let chips = false;
+  // The query, then each parenthesis open in it: what its next name is, what
+  // one after a comma is, the name its WITH gives, and whether a FROM there
+  // lists tables, as the one of EXTRACT does not.
+  const open = [{ next: "", listed: "", gives: "", lists: true }];
+  tokens.forEach(({ 0: token, index }, at) => {
+    const here = open[open.length - 1];
+    const [before = "", after = ""] = [tokens[at - 1]?.[0].toUpperCase(), tokens[at + 1]?.[0].toUpperCase()];
+    const word = token.toUpperCase();
+    const text = QUERIED_RE.exec(token)?.[1] ?? "";
+    const typed = { text, start: index + token.indexOf(text) };
+    if (token === "(") {
+      const next = here.next === "table" ? "table" : "";
+      open.push({ next, listed: next, gives: "", lists: /^(?:SELECT|WITH|FROM)$/.test(after) });
+    } else if (token === ")") {
+      if (open.length > 1) open.pop();
+      if (open[open.length - 1].next === "table") open[open.length - 1].next = "alias";
+    } else if (token === "," || AFTER_TABLES.test(word)) {
+      if (here.gives) made.add(here.gives);
+      if (token !== ",") here.listed = "";
+      here.next = here.listed;
+    } else if (word === "WITH" && (before === "" || before === "(")) {
+      here.next = here.listed = "made";
+    } else if (word === "JOIN" || (word === "FROM" && here.lists && before !== "DISTINCT")) {
+      here.next = here.listed = "table";
+    } else if (after === "." && before !== ".") {
+      if (text && !token.startsWith("'") && !made.has(text)) columns.push(typed);
+    } else if (token !== "." && word !== "AS" && word !== "RECURSIVE") {
+      if (here.next === "table") {
+        chips ||= token.includes("[!!");
+        if (text && before !== "." && !made.has(text)) tables.push(typed);
+      } else if (here.next === "alias") {
+        aliases.add(text);
+      } else if (here.next === "made") {
+        here.gives = text;
+        // Its own query reads the table the document has under the name, unless it reads itself.
+        if (before === "RECURSIVE") made.add(text);
+      }
+      here.next = here.next === "table" ? "alias" : "";
+    }
+  });
+  const read = new Set(tables.map(({ text }) => text));
+  return [...tables, ...columns.filter(({ text }) => (chips || read.has(text)) && !aliases.has(text))]
+    .sort((one, other) => one.start - other.start);
+}
+
 /** The *texts* of an Autark document that stand where it names a table of its
- * node's input: none a table it makes under that name, nor a layer or a view
- * it gives that name itself. */
+ * node's input, a SQL query's each by itself: none a table it makes under that
+ * name, but in the query that makes it, nor a layer or a view it gives that
+ * name itself. */
 function namingATable(texts: HeldText[]): HeldText[] {
   const changesIt = (made: HeldText) => texts.some(({ text, key, holder }) => key === "dataRef" && text === made.text
     && (holder === made.holder || (holder.key === "viewpoints" && holder.within === made.holder)));
-  const gives = (at: string | undefined, name: string) =>
-    texts.some((one) => one.key === at && one.text === name && !(at === "outputTableName" && changesIt(one)));
-  return texts.filter(({ text, key }) => (TABLES.has(key) || (KNOWN_BY.has(key) && !gives(KNOWN_BY.get(key), text)))
-    && !gives("outputTableName", text));
+  const gives = (at: string | undefined, name: string, but?: HeldObject) =>
+    texts.some((one) => one.key === at && one.text === name && one.holder !== but && !(at === "outputTableName" && changesIt(one)));
+  return texts
+    .flatMap((held) => (held.key === "query"
+      ? queriedInputs(held.text).map(({ text, start }) => ({ ...held, text, start: held.start + start })) : [held]))
+    .filter(({ text, key, holder }) => (TABLES.has(key) || (KNOWN_BY.has(key) && !gives(KNOWN_BY.get(key), text)))
+      && !gives("outputTableName", text, key === "query" ? holder : undefined));
 }
-
-/** A typed input, `input_1`, or `input_1_1`, the next table with no name that input brings. */
-const TYPED_RE = /^input_(0|[1-9]\d*)(_[1-9]\d*)?$/;
-/** The same anywhere in a SQL query, as a name of its own. */
-const QUERIED_RE = /(?<![\w.$])input_(0|[1-9]\d*)(_[1-9]\d*)?(?![\w$])/g;
 
 /** The grammar of an Autark document, as its template names it (`grammarId`). */
 export const AUTK_GRAMMAR = "autk-grammar";
@@ -107,7 +178,7 @@ export const AUTK_GRAMMAR = "autk-grammar";
  * the input at *removedPlace* among the node's wired ones lost its edge and
  * the ones after it each moved up a place: the inputs it types count one less,
  * and the removed one becomes its chip, `[!! input_? !!]`, which reports
- * itself.
+ * itself. A chip, in a SQL query too, is left as it is: it was renamed before.
  */
 export function renumberTypedInputs(
   document: string,
@@ -117,8 +188,8 @@ export function renumberTypedInputs(
   const texts = textsOf(document);
   let out = "";
   let last = 0;
-  for (const { text, start, key } of grammar === VEGA_LITE ? texts.filter(namesADataset) : namingATable(texts)) {
-    const renamed = text.replace(key === "query" ? QUERIED_RE : TYPED_RE, (name: string, digits: string, more = "") => {
+  for (const { text, start } of grammar === VEGA_LITE ? texts.filter(namesADataset) : namingATable(texts)) {
+    const renamed = text.replace(TYPED_RE, (name: string, digits: string, more = "") => {
       const place = Number(digits);
       if (place < removedPlace) return name;
       return place === removedPlace ? referenceText(inputName(null)) : inputTableName(place - 1) + more;

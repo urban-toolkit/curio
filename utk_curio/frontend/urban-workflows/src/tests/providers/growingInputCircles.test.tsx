@@ -294,9 +294,9 @@ async function connect(source: string, target: string, targetHandle = 'in') {
   await flush();
 }
 
-async function output(nodeId: string, path: string) {
+async function output(nodeId: string, path: string, dataType = 'dataframe') {
   await act(async () => {
-    api.applyNewOutput({ nodeId, output: { path, dataType: 'dataframe' } } as any);
+    api.applyNewOutput({ nodeId, output: { path, dataType } } as any);
   });
   await flush();
 }
@@ -734,6 +734,51 @@ describe('deleting an edge, with inputs a document types', () => {
     }`);
   });
 
+  test.each([
+    [['a'], 'SELECT [!! input_1.height !!], input_1.id FROM [!! input_1 !!] JOIN input_0 ON [!! input_0:roads !!].id = [!! input_? !!].id'],
+    [['a', 'b'], 'SELECT [!! input_0.height !!], input_0.id FROM [!! input_0 !!] JOIN [!! input_? !!] ON [!! input_?:roads !!].id = [!! input_? !!].id'],
+  ])("a chip in a map's query follows its circle once, beside the names the query types (%s gone)", async (gone, left) => {
+    const asking = (query: string) => `{"data": [{"type": "sql", "outputTableName": "busy", "query": "${query}"}]}`;
+    await fedByThree(MAP, asking(
+      'SELECT [!! input_2.height !!], input_2.id FROM [!! input_2 !!] JOIN input_1 ON [!! input_1:roads !!].id = [!! input_0 !!].id',
+    ));
+    await disconnect(...gone);
+    expect(dataOf('t').code).toBe(asking(left));
+  });
+
+  test.each([
+    ['a text and an alias',
+      "SELECT 'input_1' AS source, v AS input_1 FROM input_1 UNION ALL SELECT 'input_2', input_2.v FROM input_2",
+      "SELECT 'input_1' AS source, v AS input_1 FROM input_0 UNION ALL SELECT 'input_2', input_1.v FROM input_1"],
+    ['a column',
+      'SELECT input_1, t."input_2" FROM input_2 AS t, "input_1" WHERE input_2 > "input_1".v ORDER BY v, input_1',
+      'SELECT input_1, t."input_2" FROM input_1 AS t, "input_0" WHERE input_2 > "input_0".v ORDER BY v, input_1'],
+    ['the alias of another input',
+      'SELECT input_1.v FROM input_2 AS input_1 JOIN (SELECT id FROM input_2 b) input_2 USING (input_1)',
+      'SELECT input_1.v FROM input_1 AS input_1 JOIN (SELECT id FROM input_1 b) input_2 USING (input_1)'],
+    ['a table its WITH makes',
+      'WITH few AS (SELECT * FROM input_2), input_1 AS (SELECT * FROM input_1 WHERE input_1.v > 0) SELECT input_1.v FROM few, input_1',
+      'WITH few AS (SELECT * FROM input_1), input_1 AS (SELECT * FROM input_0 WHERE input_0.v > 0) SELECT input_1.v FROM few, input_1'],
+    ['a comment, and what a function or a comparison takes FROM',
+      'SELECT EXTRACT(year FROM input_1), v -- FROM input_1\nFROM input_2 /* input_1 */ WHERE v IS DISTINCT FROM input_1',
+      'SELECT EXTRACT(year FROM input_1), v -- FROM input_1\nFROM input_1 /* input_1 */ WHERE v IS DISTINCT FROM input_1'],
+  ])("in a map's query, %s called as an input is keeps its name", async (_what, query, left) => {
+    const asking = (asked: string) => JSON.stringify({ data: [{ type: 'sql', outputTableName: 'busy', query: asked }] });
+    await fedByThree(MAP, asking(query));
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(asking(left));
+  });
+
+  test("a query reads a table the map's document makes by its own name, and the one that makes it reads the input", async () => {
+    const making = (read: string) => JSON.stringify({ data: [
+      { type: 'sql', query: `SELECT * FROM ${read} WHERE ${read}.v > 0`, outputTableName: 'input_1' },
+      { type: 'sql', query: 'SELECT input_1.v FROM input_1', outputTableName: 'few' },
+    ] });
+    await fedByThree(MAP, making('input_1'));
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(making('input_0'));
+  });
+
   test('beside a circle an agent left empty, a typed name follows its place among the inputs, as the document reads it', async () => {
     bindToDoc();
     await fedByThree(MAP, '{"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_1"}, {"dataRef": "[!! input_2 !!]"}]}}');
@@ -802,9 +847,23 @@ describe("deleting an edge into a Map Editor, whose edits name layers after its 
     // The code does not say which of the two brings the layer.
     await disconnect('a');
     expect(dataOf('t').code).toBe(written(
-      '[[!! input_? !!], input_0]', 'input_?', 'input_0',
-      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_0": "building_id"}, by_input=True',
+      '[[!! input_? !!], input_0]', 'input_?', 'input_1',
+      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_1": "building_id"}, by_input=True',
     ));
+  });
+
+  test.each(['outputs', 'list', 'dict', ''])('the one input left can hold several layers (%s): the call stops, each layer under the name it had', async (dataType) => {
+    const ofTwo = (inputs: string, first: string, second: string, own: string) => written(
+      inputs, first, second, `layer="${own}", keys={"${first}": "osm_id", "${second}": "building_id"}, by_input=True`,
+    );
+    await fedByThree(MAP_EDITOR, ofTwo('[input_0, input_1, input_2]', 'input_2', 'input_2_1', 'input_0'));
+    await output('c', 'artifact-c', dataType);
+    // Two are left: the map still calls their layers after their circles.
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(ofTwo('[input_0, input_1]', 'input_1', 'input_1_1', 'input_?'));
+    // One is: the map calls its layers by their places in it, which the code does not say.
+    await disconnect('b');
+    expect(dataOf('t').code).toBe(ofTwo('[[!! input_? !!], input_0]', 'input_1', 'input_1_1', 'input_?'));
   });
 
   test('the last one goes with no edit rewritten', async () => {

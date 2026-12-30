@@ -11,6 +11,10 @@ import { resetRunDetailsForTests } from './components/agents/attach/chat/runDeta
 // the one its suite stands in whatever suites ran before (tests/mockKinds.test.ts).
 jest.mock('@urban-toolkit/autk-map', () => ({}), { virtual: true });
 
+// autk-core, whose geometry a map node's run asks which way it goes
+// (adapters/node/autkDrawnDirectly): its own build, as a script Jest can read.
+jest.mock('@urban-toolkit/autk-core', () => require('./tests/_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
+
 // Monaco with its workers, which Jest cannot run. The rest of the editor's
 // file loads as on the page, on demand, with the `@monaco-editor/react` a
 // suite stands in (components/editing/monacoEditor).

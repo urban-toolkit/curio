@@ -19,7 +19,9 @@
  * so each run goes on the database the node hands it (autkDbClose
  * `runDatabase`), made by the AutkDb below, which ends with the `destroy()`
  * each run records (`dbDestroy`), as autk-db 5's AutkDb ends its DuckDB
- * worker.
+ * worker. Its maps draw a row in a system only autk-db knows
+ * (`ONE_ROW_FOR_A_DATABASE`): a map of one in degrees makes no database
+ * (autkDrawnWithoutDatabase.test.tsx).
  */
 
 jest.mock('../../../providers/FlowProvider', () => require('../../_support/autkNodeMocks').flowProviderModule);
@@ -349,6 +351,8 @@ import {
   heldDraws,
   inputsByPath,
   mapDevices,
+  nodeInput,
+  ONE_ROW_FOR_A_DATABASE,
   resetAutkNodeMocks,
   showToast,
 } from '../../_support/autkNodeMocks';
@@ -383,6 +387,7 @@ const ONE_POINT = [{ type: 'Feature', geometry: { type: 'Point', coordinates: [0
 
 beforeEach(() => {
   resetAutkNodeMocks();
+  nodeInput.current = ONE_ROW_FOR_A_DATABASE;
   grammarLoads.on = true;
   mockDatabases.length = 0;
   mockInits.until = null;

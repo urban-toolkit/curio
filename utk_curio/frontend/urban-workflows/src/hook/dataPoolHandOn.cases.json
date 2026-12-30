@@ -1,5 +1,5 @@
 {
-  "about": "What a node fed through a Data Pool receives, against what it receives fed directly by the node upstream of the pool. Each case names what that node made (artifact, which each side's test makes or answers for: raster, a Python node's rasterio dataset; tuple, a Python node's tuple of a GeoDataFrame and a raster; rasters, a Python node's list of two rasters; tables, an Autark data node's tables, a layer and a heatmap; heatmap, an Autark data node's heatmap alone; envelope, the one raster an Autark compute step hands on, as it stores it; text, a Python node's str), what that node hands on (handedOn, its output as the canvas hands it on), how many rasters a node receives from it (rasters), and what a Python or JavaScript node sends the backend as its input (executionInputRef of the node's input), fed directly (sent.direct) and through a Data Pool (sent.pool). src/tests/adapters/node/dataPoolRasters.test.tsx checks that the pool hands on what makes sent.pool and that an Autark node loads the same rasters both ways; utk_curio/backend/tests/test_execution/test_data_pool_hand_on.py runs sent.direct and sent.pool through the backend and the sandbox and checks that the node receives the same rasters both ways: their bands, size, transform, CRS and name. The cases of a Data Pool of several inputs are under several: what the node above each circle of the pool made (artifacts: north and south, a Python node's tables; empty, one with no rows; dry, a Python node's dict of two rasters; wet, one of a raster and a table; raster and text, as above), what they hand on (handedOn, the pool's input), the type of each tab the pool hands on to a chart (tabs; an input with no rows has none), and what a Python or JavaScript node sends for the circle the pool feeds, alone or beside its other circles (sent.pool). The first test checks that the pool hands on what makes tabs and sent.pool; the second, that the node receives the list of the pool's inputs, each as the node receives it with no pool between. A node that goes by the tables, layers or tabs its input holds, a Map Editor, a Data Export or an Autark node whose data section reads its input, sends the pool's tabs in their place: the cases under byTabs hold them (sent.tabs), beside what a Python node sends (sent.pool, or the tabs too where one input holds a raster by another output's name), and what each kind of node receives of the tabs, in order (receives: a table's columns; a raster's file, width and height). The outputs are bare, a GeoDataFrame with no row; loop, parks and river, one of each; pair, a tuple of loop and parks; and scan, what an Autark node hands on of loop and of the raster of tuple. src/tests/adapters/node/dataPoolByTabs.test.tsx plays each such node; the second test above reads what it sent.",
+  "about": "What a node fed through a Data Pool receives, against what it receives fed directly by the node upstream of the pool. Each case names what that node made (artifact, which each side's test makes or answers for: raster, a Python node's rasterio dataset; tuple, a Python node's tuple of a GeoDataFrame and a raster; rasters, a Python node's list of two rasters; tables, an Autark data node's tables, a layer and a heatmap; heatmap, an Autark data node's heatmap alone; envelope, the one raster an Autark compute step hands on, as it stores it; text, a Python node's str), what that node hands on (handedOn, its output as the canvas hands it on), how many rasters a node receives from it (rasters), and what a Python or JavaScript node sends the backend as its input (executionInputRef of the node's input), fed directly (sent.direct) and through a Data Pool (sent.pool). src/tests/adapters/node/dataPoolRasters.test.tsx checks that the pool hands on what makes sent.pool and that an Autark node loads the same rasters both ways; utk_curio/backend/tests/test_execution/test_data_pool_hand_on.py runs sent.direct and sent.pool through the backend and the sandbox and checks that the node receives the same rasters both ways: their bands, size, transform, CRS and name. The cases of a Data Pool of several inputs are under several: what the node above each circle of the pool made (artifacts: north and south, a Python node's tables; empty, one with no rows; dry, a Python node's dict of two rasters; wet, one of a raster and a table; raster and text, as above), what they hand on (handedOn, the pool's input), the type of each tab the pool shows and hands on to a chart (tabs; an input with no rows has none), and what a Python or JavaScript node sends for the circle the pool feeds, alone or beside its other circles (sent.pool). The first test checks that the pool hands on what makes tabs and sent.pool; the second, that the node receives the list of the pool's inputs, each as the node receives it with no pool between. A node that goes by the tables, layers or tabs its input holds, a Map Editor, a Data Export, a Data Summary or an Autark node whose data section reads its input, receives the pool's tabs in their place, and one with no rows keeps its number, though the pool shows and hands on no tab for it: the cases under byTabs hold what a Python node sends (sent.pool), what a Map Editor or a Data Export sends when the page plays it (sent.tabs: the same inputs where each is one table, whose list counts as the pool does; under the type tabs where one may hold several, or the one is a list; the pool's one tuple itself; or the tabs where one input holds a raster by another output's name), what the canvas tells a run on the server that the pool holds (sent.held, where that is not sent.pool), the pool's tabs by their numbers, as such a node and an Autark node's data section receive them (receives: a table's columns; a raster's file, width and height; one tab by itself, not in a list), and what the map below the pool calls each of its layers that has features (calls), by which an edit names it. A Data Summary receives the only tab with rows by itself. The cases under views hold what a map calls the layers of the inputs a Simple View gathers, which it counts by input. Those under nested hold a second Data Pool, each circle fed by an output, a pool or a view (below): what a Python node sends of it (sent.pool), a Map Editor the same under the type tabs, and what the map below it calls each layer. Those under told hold what the canvas tells a run on the server of a pool whose tabs it tells in the place of its inputs, as the pool also picks a dataset (picks) or holds a raster by another output's name: the tabs with rows, and beside them those with none (held), all of which a node that goes by the tabs receives (receives), where any other node receives those with rows. The outputs are bare, a GeoDataFrame with no row; loop, parks and river, one of each; pair, a tuple of loop and parks; hollow, one of bare twice; three, one of bare, loop and parks; counted, a list of a number, loop and parks; none, a list with nothing in it; places, a dict of bare, loop and parks; osm, an Autark data node's layers, roads with no features and parks; and scan, what an Autark node hands on of loop and of the raster of tuple. src/tests/adapters/node/dataPoolByTabs.test.tsx plays each such node and names the layers; the second test above reads what was sent, runs the same dataflows on the server, and makes an edit by each name.",
   "cases": [
     {
       "name": "a Python node's raster",
@@ -126,51 +126,293 @@
       "handedOn": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
       "sent": {
         "pool": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
-        "tabs": {"dataType": "outputs", "data": [
-          {"dataType": "geodataframe", "filename": "art-loop", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}
-          ]}},
-          {"dataType": "geodataframe", "filename": "art-parks", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.87]}, "properties": {"name": "Grant Park", "interacted": "0"}},
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.61, 41.88]}, "properties": {"name": "Maggie Daley Park", "interacted": "0"}}
-          ]}}
-        ]}
+        "tabs": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}
       },
-      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}]
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
     },
     {
       "name": "a tuple of two layers, and a third",
       "handedOn": {"dataType": "outputs", "data": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
       "sent": {
         "pool": {"dataType": "outputs", "data": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
-        "tabs": {"dataType": "outputs", "data": [
-          {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}
-          ]}},
-          {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.87]}, "properties": {"name": "Grant Park", "interacted": "0"}},
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.61, 41.88]}, "properties": {"name": "Maggie Daley Park", "interacted": "0"}}
-          ]}},
-          {"dataType": "geodataframe", "filename": "art-river", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.63, 41.89]}, "properties": {"name": "Chicago River", "interacted": "0"}}
-          ]}}
-        ]}
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]}
       },
-      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}]
+      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]}
+    },
+    {
+      "name": "two layers with one with no features between them",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": ["Loop"]}, {"name": []}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_0": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "two layers and one with no features after them",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-bare", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": []}],
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a layer with no features and one more",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": []}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a layer with no features and one layer twice",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Loop"]}],
+      "calls": {"input_1": ["Loop"], "input_2": ["Loop"]}
+    },
+    {
+      "name": "a list with nothing in it, and a layer",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-none", "dataType": "list"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-none", "dataType": "list"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-none", "dataType": "list"}, {"path": "art-parks", "dataType": "geodataframe"}]}
+      },
+      "receives": [[], {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a dict of a layer with no features and two more, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-places", "dataType": "dict"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-places", "dataType": "dict"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-places", "dataType": "dict"}, {"path": "art-river", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"center": ["Loop"], "lakefront": ["Grant Park", "Maggie Daley Park"], "input_3": ["Chicago River"]}
+    },
+    {
+      "name": "the layers an Autark node loaded, one of them with no features, and a table",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]}
+      },
+      "receives": [{}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"parks": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]}
+    },
+    {
+      "name": "one tuple of a layer with no features and two more",
+      "handedOn": {"path": "art-three", "dataType": "outputs"},
+      "sent": {
+        "pool": {"filename": "art-three", "dataType": "outputs"},
+        "held": {"path": "art-three", "dataType": "outputs"},
+        "tabs": {"path": "art-three", "dataType": "outputs"}
+      },
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "one tuple of a layer with no features and one more",
+      "handedOn": {"path": "art-half", "dataType": "outputs"},
+      "sent": {
+        "pool": {"filename": "art-half", "dataType": "geodataframe"},
+        "held": {"path": "art-half", "dataType": "outputs"},
+        "tabs": {"path": "art-half", "dataType": "outputs"}
+      },
+      "receives": [{"name": []}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "one list of a number and two layers",
+      "handedOn": {"path": "art-counted", "dataType": "list"},
+      "sent": {
+        "pool": {"filename": "art-counted", "dataType": "outputs"},
+        "held": {"path": "art-counted", "dataType": "list"},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-counted", "dataType": "list"}]}
+      },
+      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a tuple of a layer with no features and two more, and a fourth",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-three", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-three", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-three", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"], "input_3": ["Chicago River"]}
+    },
+    {
+      "name": "a list of a number and two layers, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-counted", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "sent": {
+        "pool": {"dataType": "outputs", "data": [{"path": "art-counted", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        "tabs": {"dataType": "tabs", "data": [{"path": "art-counted", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]}
+      },
+      "receives": [{"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]}
     },
     {
       "name": "an Autark node's layer with a Python node's raster, and a table",
       "handedOn": {"dataType": "outputs", "data": [{"path": "art-scan", "dataType": "dict"}, {"path": "art-south", "dataType": "dataframe"}]},
       "sent": {
         "tabs": {"dataType": "outputs", "data": [
-          {"dataType": "geodataframe", "layerName": "input_0", "data": {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}
-          ]}},
+          {"dataType": "geodataframe", "layerName": "input_0", "data": {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}]}},
           {"dataType": "raster", "data": ".curio/data/artifacts/depth.tif", "artifact": "art-tuple", "part": 1, "layerName": "input_1", "namedBy": "art-scan"},
-          {"dataType": "dataframe", "filename": "art-south", "data": {"station": {"0": "Garfield", "1": "Pullman"}, "interacted": {"0": "0", "1": "0"}}}
+          {"dataType": "dataframe", "filename": "art-south", "data": {"station": ["Garfield", "Pullman"], "interacted": ["0", "0"]}}
         ]}
       },
-      "receives": [{"name": ["Loop"]}, ["depth.tif", 40, 30], {"station": ["Garfield", "Pullman"]}]
+      "receives": [{"name": ["Loop"]}, ["depth.tif", 40, 30], {"station": ["Garfield", "Pullman"]}],
+      "calls": {"input_0": ["Loop"]}
+    }
+  ],
+  "views": [
+    {
+      "name": "a layer with no features and two more",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a tuple of two layers, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"input_0": ["Loop"], "input_0_1": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a list with nothing in it, a tuple of two layers, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-none", "dataType": "list"}, {"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"input_1": ["Loop"], "input_1_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]}
+    },
+    {
+      "name": "a dict of a layer with no features and two more, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-places", "dataType": "dict"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"center": ["Loop"], "lakefront": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "the layers an Autark node loaded, one of them with no features, and a table",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"parks": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a list of a number and two layers, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-counted", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"input_0": ["Loop"], "input_0_1": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    }
+  ],
+  "nested": [
+    {
+      "name": "a view of two pools of two layers each, and a fifth",
+      "below": {"pool": [{"view": [
+        {"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+        {"pool": [{"path": "art-river", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]}
+      ]}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "sent": {"pool": {"dataType": "outputs", "data": [{"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+        {"dataType": "outputs", "data": [{"path": "art-river", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]}
+      ]}, {"path": "art-parks", "dataType": "geodataframe"}]}},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"], "input_3": ["Loop"], "input_4": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a view of two pools, each of a layer with no features and one more, and a third",
+      "below": {"pool": [{"view": [
+        {"pool": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+        {"pool": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}
+      ]}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "sent": {"pool": {"dataType": "outputs", "data": [{"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+        {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}
+      ]}, {"path": "art-river", "dataType": "geodataframe"}]}},
+      "calls": {"input_1": ["Loop"], "input_3": ["Grant Park", "Maggie Daley Park"], "input_4": ["Chicago River"]}
+    },
+    {
+      "name": "a view of a pool of one tuple and of a third layer, and a fourth",
+      "below": {"pool": [{"view": [{"pool": [{"path": "art-pair", "dataType": "outputs"}]}, {"path": "art-river", "dataType": "geodataframe"}]}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "sent": {"pool": {"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"filename": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        {"path": "art-loop", "dataType": "geodataframe"}
+      ]}},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"], "input_3": ["Loop"]}
+    },
+    {
+      "name": "a view of a pool of one dict, a layer with no features in it, and of a third layer, and a fourth",
+      "below": {"pool": [{"view": [{"pool": [{"path": "art-places", "dataType": "dict"}]}, {"path": "art-river", "dataType": "geodataframe"}]}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "sent": {"pool": {"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"filename": "art-places", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        {"path": "art-loop", "dataType": "geodataframe"}
+      ]}},
+      "calls": {"center": ["Loop"], "lakefront": ["Grant Park", "Maggie Daley Park"], "input_3": ["Chicago River"], "input_4": ["Loop"]}
+    },
+    {
+      "name": "a view of a pool of one list and of a third layer, and a fourth",
+      "below": {"pool": [{"view": [{"pool": [{"path": "art-counted", "dataType": "list"}]}, {"path": "art-river", "dataType": "geodataframe"}]}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "sent": {"pool": {"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"filename": "art-counted", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+        {"path": "art-loop", "dataType": "geodataframe"}
+      ]}},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"], "input_3": ["Loop"]}
+    },
+    {
+      "name": "a pool of a layer and a tuple of two, none with features, and two more",
+      "below": {"pool": [
+        {"pool": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-hollow", "dataType": "outputs"}]},
+        {"path": "art-river", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}
+      ]},
+      "sent": {"pool": {"dataType": "outputs", "data": [
+        {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-hollow", "dataType": "outputs"}]},
+        {"path": "art-river", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}
+      ]}},
+      "calls": {"input_3": ["Chicago River"], "input_4": ["Loop"]}
+    }
+  ],
+  "told": [
+    {
+      "name": "a layer with no features and two more, which also picks a dataset",
+      "picks": true,
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "held": {
+        "dataType": "outputs",
+        "data": [
+          {"dataType": "geodataframe", "filename": "art-loop", "data": {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}]}},
+          {"dataType": "geodataframe", "filename": "art-parks", "data": {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.87]}, "properties": {"name": "Grant Park", "interacted": "0"}},
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.61, 41.88]}, "properties": {"name": "Maggie Daley Park", "interacted": "0"}}
+          ]}}
+        ],
+        "noRows": [{"at": 0, "tab": {"dataType": "geodataframe", "filename": "art-bare", "data": {"type": "FeatureCollection", "features": []}}}]
+      },
+      "receives": [{"name": []}, {"name": ["Loop"]}, {"name": ["Grant Park", "Maggie Daley Park"]}],
+      "calls": {"input_1": ["Loop"], "input_2": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "an Autark node's layer with a Python node's raster, a layer with no features and two more",
+      "picks": false,
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-scan", "dataType": "dict"}, {"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "held": {
+        "dataType": "outputs",
+        "data": [
+          {"dataType": "geodataframe", "layerName": "input_0", "data": {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.88]}, "properties": {"name": "Loop", "interacted": "0"}}]}},
+          {"dataType": "raster", "data": ".curio/data/artifacts/depth.tif", "artifact": "art-tuple", "part": 1, "layerName": "input_1", "namedBy": "art-scan"},
+          {"dataType": "geodataframe", "filename": "art-parks", "data": {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.62, 41.87]}, "properties": {"name": "Grant Park", "interacted": "0"}},
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.61, 41.88]}, "properties": {"name": "Maggie Daley Park", "interacted": "0"}}
+          ]}},
+          {"dataType": "geodataframe", "filename": "art-river", "data": {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.63, 41.89]}, "properties": {"name": "Chicago River", "interacted": "0"}}]}}
+        ],
+        "noRows": [{"at": 2, "tab": {"dataType": "geodataframe", "filename": "art-bare", "data": {"type": "FeatureCollection", "features": []}}}]
+      },
+      "receives": [{"name": ["Loop"]}, ["depth.tif", 40, 30], {"name": []}, {"name": ["Grant Park", "Maggie Daley Park"]}, {"name": ["Chicago River"]}],
+      "calls": {"input_0": ["Loop"], "input_3": ["Grant Park", "Maggie Daley Park"], "input_4": ["Chicago River"]}
     }
   ]
 }

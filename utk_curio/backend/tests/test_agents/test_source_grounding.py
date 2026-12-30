@@ -306,6 +306,8 @@ class TestOutputFiles:
         for code in (
             'return curio_export(input_0, "trees.csv")',
             "return curio_export(input_0, name='trees.geojson')",
+            'return curio_export(input_0, "streets.pmtiles")',
+            'return curio_export(input_0, "streets.pmtiles")\nx = (1',  # syntax error, regex
             'return curio_export(input_0, f"trees-{year}.csv")',
             'return curio_export(input_0, "trees.csv")\nx = (1',  # syntax error, regex
             "return curio_export(input_0, name='trees.geojson')\nx = (1",  # syntax error, regex
@@ -320,6 +322,7 @@ class TestOutputFiles:
         for code in (
             'return curio_export(pd.read_csv("names.csv"), "trees.csv")',
             'df = pd.read_csv("names.csv")\nreturn curio_export(df, "trees.csv")\nx = (1',
+            'return curio_export(gpd.read_file("old.pmtiles"), "streets.pmtiles")',
         ):
             verdict = sg.check_grounding(code, "python", _ctx())
             assert not verdict.ok, code

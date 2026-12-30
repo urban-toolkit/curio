@@ -8,6 +8,7 @@
 import { fetchData } from "../services/api";
 import { refusalIn } from "../services/refusedReads";
 import { carriesItsRows, gathersInputs, sandboxArtifactId } from "./flowOutputRef";
+import { everyTab, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 import { RASTER_DATA_TYPE } from "./raster/rasterWire";
 
@@ -112,21 +113,27 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
 };
 
 /** Whether *w*, one of a node's inputs, is several that a view hands on as they
- *  came to it, some by their references. A Data Pool's are its tabs, read already. */
-const holdsReferences = (w: any): boolean =>
+ *  came to it: some by their references, some a Data Pool's, with several tabs
+ *  or with tables with no rows beside them. A pool's own are its tabs, read already. */
+const holdsInputs = (w: any): boolean =>
   gathersInputs(w) && !Array.isArray(w.gathered)
-  && w.data.some((each: any) => !carriesItsRows(each) || holdsReferences(each));
+  && w.data.some((each: any) => !carriesItsRows(each) || each.dataType === "outputs" || each.noRows);
 
 /** *w*, one of several gathered on a circle, whose rows are read as they came,
- *  with their flags, and not again from the artifact they name. */
-const asItCame = (w: any): any => (carriesItsRows(w) && sandboxArtifactId(w) ? { dataType: "outputs", data: [w] } : w);
+ *  with their flags, and not again from the artifact they name: its tabs, or
+ *  the one it is, with its tables with no rows. */
+function asItCame(w: any): any {
+  if (!carriesItsRows(w) || !sandboxArtifactId(w)) return w;
+  const tabs = w.dataType === "outputs" && Array.isArray(w.data) ? w.data : [w];
+  return { dataType: "outputs", data: tabs, ...(w.noRows ? { noRows: w.noRows } : {}) };
+}
 
 /** The inputs a node's input holds: each of a bundle's, those a view gathered
- *  on one circle in their place, else the one. */
+ *  on one circle in their place, at any depth, else the one. */
 export function inputsOf(input: any): any[] {
   if (input && typeof input === "object") {
     if (input.dataType === "outputs" && Array.isArray(input.data)) {
-      return input.data.flatMap((each: any) => (holdsReferences(each) ? inputsOf(each).map(asItCame) : [each]));
+      return input.data.flatMap((each: any) => (holdsInputs(each) ? inputsOf(withEveryTab(each)).map(asItCame) : [each]));
     }
     return [input];
   }
@@ -149,8 +156,10 @@ export interface InputRead {
   input: any;
   /** What was read of it: what its artifact holds, else the input itself. */
   read: any;
-  /** Its tabs, in their order. */
+  /** Its tabs, in their order, but those of tables with no rows. */
   tabs: any[];
+  /** Those of tables with no rows, each with its number among all its tabs (utils/poolNumbers). */
+  noRows: EmptyTab[];
   /** Its read failed, in other words than a refusal's: it has no tabs. */
   failed?: boolean;
 }
@@ -181,24 +190,51 @@ function tabsAsStored(w: any, fileId: string, raw: any): any[] {
   return [typeof w.dataType === 'string' && w.dataType ? w : { ...w, ...stored }];
 }
 
-/** *tabs* but the layers with no rows. */
-function withRows(tabs: any[]): any[] {
-  // Drop layers with no rows/features. autk-db can hand the pool an empty
-  // or null-feature layer (e.g. a PBF area with no parks); the Data Pool's
-  // geodataframe branch (hook/useTableData) iterates `data.features`, which
-  // throws on null ("can't access property Symbol.iterator"), and an empty
-  // layer would otherwise show as a blank tab.
-  return tabs.filter((item: any) => {
-    if (!item) return false;
-    if (item.dataType === 'geodataframe') {
-      return Array.isArray(item.data?.features) && item.data.features.length > 0;
-    }
-    if (item.dataType === 'dataframe') {
-      const cols = item.data ? Object.keys(item.data) : [];
-      return cols.length > 0 && Object.keys(item.data[cols[0]] ?? {}).length > 0;
-    }
-    return true;
-  });
+/** Whether a pool shows a tab for *item*: anything but a table or a layer with no rows. */
+function hasRows(item: any): boolean {
+  if (item.dataType === 'geodataframe') {
+    return Array.isArray(item.data?.features) && item.data.features.length > 0;
+  }
+  if (item.dataType === 'dataframe') {
+    const cols = item.data ? Object.keys(item.data) : [];
+    return cols.length > 0 && Object.keys(item.data[cols[0]] ?? {}).length > 0;
+  }
+  return true;
+}
+
+/** A layer with no rows, whose list of features autk-db can hand on as null. */
+const emptied = (tab: any) => (tab.dataType === 'geodataframe' ? { ...tab, data: { ...tab.data, features: [] as any[] } } : tab);
+
+/**
+ * *tabs*, all of an input's or of a node's in order, told apart: those with
+ * rows, and the others with their numbers. autk-db can hand the pool an empty
+ * or null-feature layer (e.g. a PBF area with no parks), which would show as a
+ * blank tab, and whose features the pool's own loop (hook/useTableData) cannot
+ * read.
+ */
+function toldApart(tabs: any[]): Pick<InputRead, 'tabs' | 'noRows'> {
+  const all = tabs.filter(Boolean);
+  return {
+    tabs: all.filter(hasRows),
+    noRows: all.flatMap((tab, at) => (hasRows(tab) ? [] : [{ at, tab: emptied(tab) }])),
+  };
+}
+
+/**
+ * The tabs of the input *w*, told apart, with those of tables with no rows a
+ * pool before this one names beside it. The artifact of a pool's one input, a
+ * tuple, a list or a dict read again, holds those among its own.
+ */
+function tabsRead(w: any, tabs: any[]): Pick<InputRead, 'tabs' | 'noRows'> {
+  const own = toldApart(tabs);
+  return own.noRows.length > 0 ? own : toldApart(everyTab(tabs, w?.noRows));
+}
+
+/** The tabs *reads*, those of the inputs of *input*, give in all, told apart, each numbered among them all. */
+export function tabsInAll(input: any, reads: readonly InputRead[]): Pick<InputRead, 'tabs' | 'noRows'> {
+  const all = reads.flatMap(({ tabs, noRows }) => everyTab(tabs, noRows));
+  // Those of a pool before this one that hands on several name its own, one an input here.
+  return toldApart(input?.dataType === 'outputs' ? everyTab(all, input.noRows) : all);
 }
 
 /**
@@ -207,7 +243,7 @@ function withRows(tabs: any[]): any[] {
  */
 export function inputTabsAtOnce(inputs: any[], options: InputReadOptions = {}): InputRead[] | null {
   if (inputs.some((w) => artifactToRead(w, options) !== null)) return null;
-  return inputs.map((w) => ({ input: w, read: w, tabs: withRows(tabsAsItCame(w)) }));
+  return inputs.map((w) => ({ input: w, read: w, ...tabsRead(w, tabsAsItCame(w)) }));
 }
 
 /**
@@ -229,7 +265,7 @@ export function readInputTabs(inputs: any[], options: InputReadOptions = {}): Pr
   return Promise.all(
     inputs.map(async (w): Promise<InputRead> => {
       const fileId = artifactToRead(w, options);
-      if (!fileId) return { input: w, read: w, tabs: withRows(tabsAsItCame(w)) };
+      if (!fileId) return { input: w, read: w, ...tabsRead(w, tabsAsItCame(w)) };
       let raw: any;
       try {
         raw = await fetchData(fileId);
@@ -238,9 +274,9 @@ export function readInputTabs(inputs: any[], options: InputReadOptions = {}): Pr
         // them, which its node's line shows; any other drops its tab.
         if (refusalIn(err)) throw err;
         console.error("Fetch failed for", fileId, err);
-        return { input: w, read: undefined, tabs: [], failed: true };
+        return { input: w, read: undefined, tabs: [], noRows: [], failed: true };
       }
-      return { input: w, read: raw, tabs: withRows(tabsAsStored(w, fileId, raw)) };
+      return { input: w, read: raw, ...tabsRead(w, tabsAsStored(w, fileId, raw)) };
     })
   );
 }

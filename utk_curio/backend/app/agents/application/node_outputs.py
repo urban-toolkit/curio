@@ -19,6 +19,7 @@ from typing import Optional
 
 from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.domain import upstream_schema
+from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def output_names(ref: dict) -> list[str]:
 def output_parts(ref: dict) -> list[tuple[str, dict]]:
     """Each stored output *ref* names, as :func:`output_names` lists them,
     with the reference that names it, whose ``dataType`` says what it is."""
-    if ref.get("dataType") == "outputs" and isinstance(ref.get("data"), list):
+    if ref.get("dataType") in LISTS_INPUTS and isinstance(ref.get("data"), list):
         parts = [part for part in ref["data"] if isinstance(part, dict)][:upstream_schema.MAX_PARTS]
         return [named for part in parts for named in output_parts(part)]
     name = ref.get("path") or ref.get("filename")

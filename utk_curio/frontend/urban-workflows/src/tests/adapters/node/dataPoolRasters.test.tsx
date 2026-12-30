@@ -451,6 +451,17 @@ describe("a raster in a Data Pool", () => {
     expect(mockFetchPreviewData).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["two tables", ["Tab 1", "Tab 2"]],
+    ["a table with no rows and a raster", ["Tab 2"]],
+    ["a table with no rows and a text", ["Tab 2"]],
+  ])("of %s, a table with no rows is no tab, and the others keep their numbers", async (name, titles) => {
+    const [, { handedOn }] = SEVERAL.find(([title]) => title === name)!;
+    render(<Pool input={normalizeFlowInput(handedOn)} />);
+
+    await waitFor(() => expect(tabTitles()).toEqual(titles));
+  });
+
   test("an input that holds no table nor raster is a tab that says it is not tabular", async () => {
     render(<Pool input={normalizeFlowInput({ path: "art-text", dataType: "str" })} />);
 
