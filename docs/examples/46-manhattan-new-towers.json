@@ -195,7 +195,7 @@
         "title": "Neighborhood measures"
       },
       {
-        "id": "weights",
+        "id": "measure-weights",
         "type": "curio.builtin/python-computation",
         "x": 1325,
         "y": 1599,
@@ -228,7 +228,7 @@
         "dashboardHeight": 190
       },
       {
-        "id": "measures",
+        "id": "measures-chart",
         "type": "curio.builtin/vis-vega",
         "x": 2040,
         "y": 1564,
@@ -276,7 +276,7 @@
         "dashboardX": 570,
         "dashboardY": 0,
         "dashboardWidth": 1170,
-        "dashboardHeight": 130
+        "dashboardHeight": 150
       },
       {
         "id": "neighborhood-map",
@@ -295,9 +295,9 @@
         "title": "Neighborhood map",
         "dashboardPinned": true,
         "dashboardX": 570,
-        "dashboardY": 140,
+        "dashboardY": 160,
         "dashboardWidth": 1170,
-        "dashboardHeight": 560
+        "dashboardHeight": 550
       },
       {
         "id": "neighborhood-table",
@@ -316,12 +316,12 @@
         "title": "Neighborhood table",
         "dashboardPinned": true,
         "dashboardX": 570,
-        "dashboardY": 710,
+        "dashboardY": 720,
         "dashboardWidth": 1170,
-        "dashboardHeight": 270
+        "dashboardHeight": 260
       },
       {
-        "id": "ranking",
+        "id": "neighborhood-ranking",
         "type": "curio.builtin/vis-vega",
         "x": 3280,
         "y": 1796,
@@ -342,7 +342,7 @@
         "dashboardHeight": 510
       },
       {
-        "id": "density",
+        "id": "point-density",
         "type": "curio.builtin/python-computation",
         "x": 1325,
         "y": 1169,
@@ -501,7 +501,7 @@
         "dashboardX": 1750,
         "dashboardY": 0,
         "dashboardWidth": 1170,
-        "dashboardHeight": 130
+        "dashboardHeight": 150
       },
       {
         "id": "building-map",
@@ -533,9 +533,9 @@
         "title": "Building map",
         "dashboardPinned": true,
         "dashboardX": 1750,
-        "dashboardY": 140,
+        "dashboardY": 160,
         "dashboardWidth": 1170,
-        "dashboardHeight": 560
+        "dashboardHeight": 550
       },
       {
         "id": "building-table",
@@ -554,9 +554,9 @@
         "title": "Building table",
         "dashboardPinned": true,
         "dashboardX": 1750,
-        "dashboardY": 710,
+        "dashboardY": 720,
         "dashboardWidth": 1170,
-        "dashboardHeight": 270
+        "dashboardHeight": 260
       },
       {
         "id": "landmarks",
@@ -620,7 +620,7 @@
         "dashboardHeight": 190
       },
       {
-        "id": "site",
+        "id": "tower-site",
         "type": "curio.builtin/edit-features",
         "x": 6160,
         "y": 2362,
@@ -652,7 +652,7 @@
         "title": "Existing"
       },
       {
-        "id": "cameras",
+        "id": "view-cameras",
         "type": "curio.builtin/python-computation",
         "x": 7458,
         "y": 1599,
@@ -993,7 +993,7 @@
         "dashboardHeight": 520
       },
       {
-        "id": "changes",
+        "id": "design-changes",
         "type": "curio.builtin/python-computation",
         "x": 8982,
         "y": 1599,
@@ -1018,7 +1018,7 @@
         "title": "Changes"
       },
       {
-        "id": "designs",
+        "id": "designs-chart",
         "type": "curio.builtin/vis-vega",
         "x": 9745,
         "y": 1564,
@@ -1097,17 +1097,17 @@
         "targetHandle": "in_2"
       },
       {
-        "id": "reactflow__edge-neighborhood-measuresout-weightsin",
+        "id": "reactflow__edge-neighborhood-measuresout-measure-weightsin",
         "source": "neighborhood-measures",
         "sourceHandle": "out",
-        "target": "weights",
+        "target": "measure-weights",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-weightsout-measuresin",
-        "source": "weights",
+        "id": "reactflow__edge-measure-weightsout-measures-chartin",
+        "source": "measure-weights",
         "sourceHandle": "out",
-        "target": "measures",
+        "target": "measures-chart",
         "targetHandle": "in"
       },
       {
@@ -1118,8 +1118,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-weightsout-neighborhood-scorein_1",
-        "source": "weights",
+        "id": "reactflow__edge-measure-weightsout-neighborhood-scorein_1",
+        "source": "measure-weights",
         "sourceHandle": "out",
         "target": "neighborhood-score",
         "targetHandle": "in_1"
@@ -1146,31 +1146,31 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-neighborhood-scoreout-rankingin",
+        "id": "reactflow__edge-neighborhood-scoreout-neighborhood-rankingin",
         "source": "neighborhood-score",
         "sourceHandle": "out",
-        "target": "ranking",
+        "target": "neighborhood-ranking",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-indicatorsout-densityin",
+        "id": "reactflow__edge-indicatorsout-point-densityin",
         "source": "indicators",
         "sourceHandle": "out",
-        "target": "density",
+        "target": "point-density",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-own-pointsout-densityin_1",
+        "id": "reactflow__edge-own-pointsout-point-densityin_1",
         "source": "own-points",
         "sourceHandle": "out",
-        "target": "density",
+        "target": "point-density",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-neighborhood-measuresout-densityin_2",
+        "id": "reactflow__edge-neighborhood-measuresout-point-densityin_2",
         "source": "neighborhood-measures",
         "sourceHandle": "out",
-        "target": "density",
+        "target": "point-density",
         "targetHandle": "in_2"
       },
       {
@@ -1181,8 +1181,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-densityout-density-mapin_1",
-        "source": "density",
+        "id": "reactflow__edge-point-densityout-density-mapin_1",
+        "source": "point-density",
         "sourceHandle": "out",
         "target": "density-map",
         "targetHandle": "in_1"
@@ -1244,8 +1244,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-weightsout-building-scorein_1",
-        "source": "weights",
+        "id": "reactflow__edge-measure-weightsout-building-scorein_1",
+        "source": "measure-weights",
         "sourceHandle": "out",
         "target": "building-score",
         "targetHandle": "in_1"
@@ -1293,43 +1293,43 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-around-the-landmarkout-sitein",
+        "id": "reactflow__edge-around-the-landmarkout-tower-sitein",
         "source": "around-the-landmark",
         "sourceHandle": "out",
-        "target": "site",
+        "target": "tower-site",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-siteout-existingin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-existingin",
+        "source": "tower-site",
         "sourceHandle": "out",
         "target": "existing",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-siteout-camerasin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-view-camerasin",
+        "source": "tower-site",
         "sourceHandle": "out",
-        "target": "cameras",
+        "target": "view-cameras",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-street-skyout-camerasin_1",
+        "id": "reactflow__edge-street-skyout-view-camerasin_1",
         "source": "street-sky",
         "sourceHandle": "out",
-        "target": "cameras",
+        "target": "view-cameras",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-siteout-wide-towerin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-wide-towerin",
+        "source": "tower-site",
         "sourceHandle": "out",
         "target": "wide-tower",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-siteout-wide-impactin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-wide-impactin",
+        "source": "tower-site",
         "sourceHandle": "out",
         "target": "wide-impact",
         "targetHandle": "in"
@@ -1342,8 +1342,8 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-camerasout-wide-impactin_2",
-        "source": "cameras",
+        "id": "reactflow__edge-view-camerasout-wide-impactin_2",
+        "source": "view-cameras",
         "sourceHandle": "out",
         "target": "wide-impact",
         "targetHandle": "in_2"
@@ -1356,15 +1356,15 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-siteout-slender-towerin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-slender-towerin",
+        "source": "tower-site",
         "sourceHandle": "out",
         "target": "slender-tower",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-siteout-slender-impactin",
-        "source": "site",
+        "id": "reactflow__edge-tower-siteout-slender-impactin",
+        "source": "tower-site",
         "sourceHandle": "out",
         "target": "slender-impact",
         "targetHandle": "in"
@@ -1377,8 +1377,8 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-camerasout-slender-impactin_2",
-        "source": "cameras",
+        "id": "reactflow__edge-view-camerasout-slender-impactin_2",
+        "source": "view-cameras",
         "sourceHandle": "out",
         "target": "slender-impact",
         "targetHandle": "in_2"
@@ -1391,37 +1391,37 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-wide-impactout-changesin",
+        "id": "reactflow__edge-wide-impactout-design-changesin",
         "source": "wide-impact",
         "sourceHandle": "out",
-        "target": "changes",
+        "target": "design-changes",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-slender-impactout-changesin_1",
+        "id": "reactflow__edge-slender-impactout-design-changesin_1",
         "source": "slender-impact",
         "sourceHandle": "out",
-        "target": "changes",
+        "target": "design-changes",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-changesout-designsin",
-        "source": "changes",
+        "id": "reactflow__edge-design-changesout-designs-chartin",
+        "source": "design-changes",
         "sourceHandle": "out",
-        "target": "designs",
+        "target": "designs-chart",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-changesout-changes-by-rowin",
-        "source": "changes",
+        "id": "reactflow__edge-design-changesout-changes-by-rowin",
+        "source": "design-changes",
         "sourceHandle": "out",
         "target": "changes-by-row",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-rankingin/out-neighborhood-mapin/out",
+        "id": "reactflow__edge-neighborhood-rankingin/out-neighborhood-mapin/out",
         "type": "Interaction",
-        "source": "ranking",
+        "source": "neighborhood-ranking",
         "sourceHandle": "in/out",
         "target": "neighborhood-map",
         "targetHandle": "in/out"
@@ -1435,9 +1435,9 @@
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-rankingin/out-neighborhood-tablein/out",
+        "id": "reactflow__edge-neighborhood-rankingin/out-neighborhood-tablein/out",
         "type": "Interaction",
-        "source": "ranking",
+        "source": "neighborhood-ranking",
         "sourceHandle": "in/out",
         "target": "neighborhood-table",
         "targetHandle": "in/out"
@@ -1467,9 +1467,9 @@
         "targetHandle": "in/out"
       },
       {
-        "id": "reactflow__edge-sitein/out-existingin/out",
+        "id": "reactflow__edge-tower-sitein/out-existingin/out",
         "type": "Interaction",
-        "source": "site",
+        "source": "tower-site",
         "sourceHandle": "in/out",
         "target": "existing",
         "targetHandle": "in/out"
@@ -1502,7 +1502,7 @@
       ],
       "topic": [
         "Building and energy",
-        "Urban planning"
+        "Land use"
       ],
       "complexity": [
         "Advanced"
@@ -1513,8 +1513,22 @@
       "curio.openstreetmap@1"
     ],
     "datasets": [
-      "data.nyc.manhattan-indicators@1",
-      "data.nyc.manhattan-streets-sky@1"
+      {
+        "datasetId": "data.nyc.manhattan-indicators",
+        "dirName": "data.nyc.manhattan-indicators@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      },
+      {
+        "datasetId": "data.nyc.manhattan-streets-sky",
+        "dirName": "data.nyc.manhattan-streets-sky@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      }
     ],
     "scenarios": [
       {
@@ -1529,12 +1543,12 @@
         ],
         "set": "set-towers",
         "context": [
-          "site",
-          "cameras"
+          "tower-site",
+          "view-cameras"
         ],
         "outcomes": [
-          "changes",
-          "designs",
+          "design-changes",
+          "designs-chart",
           "changes-by-row"
         ]
       },
@@ -1550,12 +1564,12 @@
         ],
         "set": "set-towers",
         "context": [
-          "site",
-          "cameras"
+          "tower-site",
+          "view-cameras"
         ],
         "outcomes": [
-          "changes",
-          "designs",
+          "design-changes",
+          "designs-chart",
           "changes-by-row"
         ]
       }

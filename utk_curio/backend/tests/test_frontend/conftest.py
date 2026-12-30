@@ -121,6 +121,10 @@ WORKFLOW_FILES = [
     "docs/examples/dataflows/autark-grammar-wgsl-widget.json",
     "docs/examples/dataflows/autark-grammar-two-workspaces.json",
 
+    # Manhattan's streets cut into pieces, and the sky over each by a render pass:
+    # what example 46 reads as a dataset. test-gpu runs it, on the whole borough.
+    "docs/examples/dataflows/streets-and-their-sky.json",
+
     # Curated examples shown in docs/README.md. These are the showcase
     # workflows — including the modular autk-grammar GPU/compute chains — so
     # they belong in the browser matrix, not just the structural checks in
@@ -212,6 +216,10 @@ WORKFLOW_FILES = [
     # Tile2Net's mask and its lines disagree in a plot linked to a map, and a
     # Map Editor that holds what the person found. test-gpu runs it as 41.
     "docs/examples/42-west-loop-sidewalk-review.json",
+    # Where to build in Manhattan, and what two towers would take from the views of a
+    # landmark and from the sky, each a scenario measured in the page: test-gpu runs
+    # it, over a street map drawn for the tests.
+    "docs/examples/46-manhattan-new-towers.json",
     # The shade that seven towers cast on Central Park, in three scenarios
     # measured by the Shade package's nodes in the page: test-gpu runs it, over a
     # street map drawn for the tests.

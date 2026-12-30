@@ -36,7 +36,7 @@ from utk_curio.backend.tests._support.urbane import (
 
 #: The nodes that know the city: what loads, the neighborhood opened first, the site picked on its map, and the lot's two
 #: designs, whose sizes are those of the paper's.
-CITY = {"city-ground", "city-buildings", "indicators", "street-sky", "picked-buildings", "site"}
+CITY = {"city-ground", "city-buildings", "indicators", "street-sky", "picked-buildings", "tower-site"}
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +79,7 @@ def test_each_menu_lists_what_the_node_above_it_hands_on():
     menus = {(node_id, widget["name"]): widget["options"]["choicesFrom"] for node_id, node in NODES.items()
              for widget in (node.get("metadata") or {}).get("widgets") or [] if "choicesFrom" in (widget.get("options") or {})}
     assert menus == {
-        ("neighborhood-score", "shown"): "input_0.kinds", ("building-score", "shown"): "input_0.kinds", ("density", "kind"): "input_2.point_kinds",
+        ("neighborhood-score", "shown"): "input_0.kinds", ("building-score", "shown"): "input_0.kinds", ("point-density", "kind"): "input_2.point_kinds",
         ("picked-buildings", "neighborhood"): "input_2.names", ("around-the-landmark", "landmark"): "input_1.tallest",
     }
     returned = {}
@@ -125,7 +125,7 @@ def test_the_neighborhoods_get_the_originals_scores():
         least, most = counted[kind].min(), counted[kind].max()
         columns |= {f"value_{kind}": counted[kind], f"measure_{kind}": (counted[kind] - least) / (most - least)}
     areas = gpd.GeoDataFrame(columns, geometry=[shapely.Point(k * 100, 0).buffer(1) for k in range(len(counted))], crs=METERS)
-    weights = run(NODES["weights"], run(NODES["neighborhood-measures"], of_the_original(), streets_of_the_original(), no_points_of_ones_own()))
+    weights = run(NODES["measure-weights"], run(NODES["neighborhood-measures"], of_the_original(), streets_of_the_original(), no_points_of_ones_own()))
     assert weights.set_index("kind")["weight"].to_dict() == {kind: -0.125 if kind in ("arrest", "noise") else 0.125 for kind in (*KINDS, "Sky")}
     scored = run(NODES["neighborhood-score"], {"areas": areas}, weights)
     average, ranked = scored.iloc[0], scored.iloc[1:].set_index("area_id")
@@ -162,7 +162,7 @@ def test_the_cameras_stand_where_the_originals_do():
     around = around.assign(design=(around["building_id"] == SITE).astype(int))
     landmark = landmark.assign(name="One World Trade Center")
     streets = pieces.assign(piece_id=pieces["piece"], name=None)[["piece_id", "name", "geometry"]]
-    made = run(NODES["cameras"], {"around": around, "landmark": landmark}, streets, near=2000)
+    made = run(NODES["view-cameras"], {"around": around, "landmark": landmark}, streets, near=2000)
     mine, theirs = (shapely.get_coordinates(rows.geometry, include_z=True) for rows in (made["eyes"], scene[scene["layer"] == "eyes"]))
     assert mine[:, 2].tolist() == pytest.approx(theirs[:, 2].tolist()) and mine[:, 2].tolist() == pytest.approx([41.7 + k * 50.6357 for k in range(8)], abs=0.01)
     # Its middle is 4 of its units off, by rounding: it adds up products of coordinates of seven digits, as here.
@@ -262,9 +262,9 @@ def test_another_citys_neighborhoods_go_through_the_same_nodes():
     assert each["value_Cafes"].tolist() == pytest.approx([4 / (each.area[0] / 1e6), 1 / (each.area[1] / 1e6)]) and each["value_Rents"].tolist() == [70, 90]
 
     # A quarter each for what is good or bad, and nothing for Seats, which is there to be read.
-    weights = run(NODES["weights"], made)
+    weights = run(NODES["measure-weights"], made)
     assert weights["weight"].tolist() == [0.25, -0.25, -0.25, 0, 0.25] and weights["in_plots"].all()
-    mine = run(NODES["weights"], made, weights=[0.5, 0, -0.5, 0, 0])
+    mine = run(NODES["measure-weights"], made, weights=[0.5, 0, -0.5, 0, 0])
     assert mine["in_plots"].tolist() == [True, False, True, True, False]
     scored = run(NODES["neighborhood-score"], made, mine, shown="Rents")
     assert scored[["name", "score", "shown"]].values.tolist() == [["Average", 0.5, 80], ["West", 1, 70], ["East", 0, 90]]
@@ -281,7 +281,7 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
     held, (x, y) = sao_paulo(), sao_paulo()["middle"]
     streets, _cameras = its_streets()
     made = run(NODES["neighborhood-measures"], held["data"], streets, no_points_of_ones_own())
-    scored = run(NODES["neighborhood-score"], made, run(NODES["weights"], made, weights=[0.5, 0, -0.5, 0, 0]))
+    scored = run(NODES["neighborhood-score"], made, run(NODES["measure-weights"], made, weights=[0.5, 0, -0.5, 0, 0]))
     city = run(NODES["buildings-and-ground"], held["city"], held["buildings"])
     # The first in the ranking is a neighborhood, West here, and never the average on the ranking's first line.
     first = run(NODES["picked-buildings"], city, scored, made, neighborhood="The first in the ranking")
@@ -298,7 +298,7 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
         middle = shapely.centroid(shapely.geometrycollections(pieces.geometry.values))
         assert buildings.loc[key, "value_Cafes"] == (np.hypot(places[:, 0] - middle.x, places[:, 1] - middle.y) <= 100).sum(), key
 
-    weights = run(NODES["weights"], made)
+    weights = run(NODES["measure-weights"], made)
     rows = run(NODES["building-score"], near, weights)
     assert rows["name"].iloc[0] == "Average" and len(rows) == len(first) + 1 and rows["one_row"].sum() == len(buildings) + 1
     signs = {"Cafes": 1, "Crashes": -1, "Rents": -1, "Sky": 1}
@@ -320,15 +320,15 @@ def test_a_tower_in_another_city_stands_on_the_building_one_picks():
     assert set(around["around"]["building_id"]) == set(apart[apart <= 200].index) - {ITALIA}
     assert run(NODES["around-the-landmark"], city, near, landmark="Edifício Copan", reach=200)["landmark"]["building_id"].unique().tolist() == [COPAN]
     with pytest.raises(ValueError, match="No building is marked as the site"):
-        run(NODES["cameras"], around, streets)
+        run(NODES["view-cameras"], around, streets)
 
     # The Map Editor's own code, with the building one picks on this city's map.
-    marked = run({**NODES["site"], "content": NODES["site"]["content"].replace("way/278033596", COPAN)}, around)
+    marked = run({**NODES["tower-site"], "content": NODES["tower-site"]["content"].replace("way/278033596", COPAN)}, around)
     built = run(NODES["wide-tower"], marked)
     blocks = built[built["design_block"].notna()]
     assert blocks["building_id"].unique().tolist() == [COPAN] and len(blocks) == 2 and blocks["design_floor_area"].tolist() == pytest.approx([20439, 20439])
     assert set(built["building_id"]) == set(around["around"]["building_id"])
-    looks = run(NODES["cameras"], marked, streets, eyes=2, near=60)
+    looks = run(NODES["view-cameras"], marked, streets, eyes=2, near=60)
     assert [round(point.z, 1) for point in looks["eyes"].geometry] == [16.8, 159.6]
     assert np.hypot(*(np.array(looks["eyes"].geometry.iloc[0].coords[0][:2]) - held["middle"])) < 5
     copan = marked["around"].loc[marked["around"]["building_id"] == COPAN].union_all()
@@ -339,7 +339,7 @@ def test_the_density_adds_up_to_what_is_there(tmp_path):
     made = run(NODES["neighborhood-measures"], sao_paulo()["data"], its_streets()[0], no_points_of_ones_own())
 
     def spread(**widgets):
-        return run(NODES["density"], sao_paulo()["data"], no_points_of_ones_own(), made, output_file=lambda name: str(tmp_path / name), cell=10, **widgets)
+        return run(NODES["point-density"], sao_paulo()["data"], no_points_of_ones_own(), made, output_file=lambda name: str(tmp_path / name), cell=10, **widgets)
 
     # Seats adds up its values, 20 of them, and Cafes counts its 5, however far they are spread.
     for kind, whole in (("Seats", 20), ("Cafes", 5)):
@@ -367,9 +367,9 @@ def test_points_of_ones_own_become_one_more_measure():
 def test_weights_are_one_for_each_measure_and_at_most_one_in_all():
     made = run(NODES["neighborhood-measures"], sao_paulo()["data"], its_streets()[0], no_points_of_ones_own())
     with pytest.raises(ValueError, match="Give 5 weights, one for each of these: Cafes, Crashes, Rents, Seats, Sky"):
-        run(NODES["weights"], made, weights=[1])
+        run(NODES["measure-weights"], made, weights=[1])
     with pytest.raises(ValueError, match="more than 1"):
-        run(NODES["weights"], made, weights=[0.5, -0.6, 0, 0, 0])
+        run(NODES["measure-weights"], made, weights=[0.5, -0.6, 0, 0, 0])
 
 
 def test_streets_are_cut_where_they_meet_and_into_pieces_of_about_125_m():

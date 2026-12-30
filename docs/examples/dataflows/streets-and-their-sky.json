@@ -163,6 +163,17 @@
     "description": "How much sky does each stretch of a city's streets see? The streets are cut where they meet and into pieces of about 125 m, and a camera over the middle of each looks straight up through the buildings. Example 46 reads what this gives for Manhattan.",
     "task": "Measure how much sky each stretch of street sees.",
     "provenance_id": "streets-and-their-sky",
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Beginner"
+      ]
+    },
     "packages": [
       "curio.openstreetmap@1"
     ],

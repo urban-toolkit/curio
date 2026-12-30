@@ -822,13 +822,13 @@ def nodes() -> list[tuple]:
         ("own-points", "Own points", "Add a measure from points of one's own.", own(LOADING, OWN_POINTS, OWN_WIDGETS), {}),
 
         ("neighborhood-measures", "Neighborhood measures", "Count what each neighborhood has of each kind.", own(PYTHON, NEIGHBORHOOD_MEASURES, PER_AREA), {}),
-        ("weights", "Weights", "Say how much each measure counts, and whether less of it is better.", own(PYTHON, WEIGHTS, WEIGHTS_WIDGETS), {}),
-        ("measures", "Measures", "Show what is measured, with its unit and its weight.", own(VEGA_LITE, MEASURES), WIDE),
+        ("measure-weights", "Weights", "Say how much each measure counts, and whether less of it is better.", own(PYTHON, WEIGHTS, WEIGHTS_WIDGETS), {}),
+        ("measures-chart", "Measures", "Show what is measured, with its unit and its weight.", own(VEGA_LITE, MEASURES), WIDE),
         ("neighborhood-score", "Neighborhood score", "Add up the measures of each neighborhood by their weights.", own(PYTHON, NEIGHBORHOOD_SCORE, shown_widget("input_0.kinds")), {}),
         ("neighborhood-map", "Neighborhood map", "Draw the neighborhoods by a measure, beside every measure of each.", own(AUTARK, NEIGHBORHOOD_MAP), PAIR),
         ("neighborhood-table", "Neighborhood table", "List the neighborhoods with what each has.", own(AUTARK, NEIGHBORHOOD_TABLE), WIDE),
-        ("ranking", "Ranking", "Rank the neighborhoods by their score.", own(VEGA_LITE, RANKING), {"width": 620, "height": 560}),
-        ("density", "Density", "Spread one kind of point over a grid.", own(PYTHON, DENSITY, DENSITY_WIDGETS), {}),
+        ("neighborhood-ranking", "Ranking", "Rank the neighborhoods by their score.", own(VEGA_LITE, RANKING), {"width": 620, "height": 560}),
+        ("point-density", "Density", "Spread one kind of point over a grid.", own(PYTHON, DENSITY, DENSITY_WIDGETS), {}),
         ("density-map", "Density map", "Draw how dense one kind of point is.", own(AUTARK, DENSITY_MAP), VIEW),
 
         ("picked-buildings", "Picked buildings", "Keep the buildings of one neighborhood.", own(PYTHON, PICKED_BUILDINGS, picked(NEIGHBORHOODS, neighborhood=NEIGHBORHOOD)), {}),
@@ -839,9 +839,9 @@ def nodes() -> list[tuple]:
         ("landmarks", "Landmarks", "Show the tallest buildings, one of which the views are of.", own(VEGA_LITE, LANDMARKS), WIDE),
 
         ("around-the-landmark", "Around the landmark", "Keep what can be seen from the landmark.", own(PYTHON, AROUND, AROUND_WIDGETS), {}),
-        ("site", "Site", "Set the building that the design replaces.", own(EDITOR, SITE_EDITS), EDITED),
+        ("tower-site", "Site", "Set the building that the design replaces.", own(EDITOR, SITE_EDITS), EDITED),
         ("existing", "Existing", "Draw the city as it is, to pick the site on.", own(AUTARK, EXISTING), VIEW),
-        ("cameras", "Cameras", "Say where to look from, up the landmark and along the streets.", own(PYTHON, CAMERAS, CAMERA_WIDGETS), {}),
+        ("view-cameras", "Cameras", "Say where to look from, up the landmark and along the streets.", own(PYTHON, CAMERAS, CAMERA_WIDGETS), {}),
 
         ("wide-tower", "Tower", "Stand the blocks of a wide tower on the site.", tower(WIDE_TOWER), {}),
         ("wide-impact", "Impact", "Measure what the tower takes from the views and from the sky.", own(AUTARK, IMPACT), {}),
@@ -850,8 +850,8 @@ def nodes() -> list[tuple]:
         ("slender-impact", "Impact", "Measure what the tower takes from the views and from the sky.", own(AUTARK, IMPACT), {}),
         ("slender-changes", "What changes", "Draw what loses and what gains.", own(AUTARK, WHAT_CHANGES), VIEW),
 
-        ("changes", "Changes", "List what each design changes, and put each design in a few numbers.", own(PYTHON, CHANGES, DESIGN_NAMES), {}),
-        ("designs", "Designs side by side", "Compare the two designs.", own(VEGA_LITE, DESIGNS), {"width": 820, "height": 420}),
+        ("design-changes", "Changes", "List what each design changes, and put each design in a few numbers.", own(PYTHON, CHANGES, DESIGN_NAMES), {}),
+        ("designs-chart", "Designs side by side", "Compare the two designs.", own(VEGA_LITE, DESIGNS), {"width": 820, "height": 420}),
         ("changes-by-row", "Changes by row", "List the buildings and the streets that change.", own(AUTARK, CHANGES_BY_ROW), WIDE),
     ]
 
@@ -860,26 +860,26 @@ def nodes() -> list[tuple]:
 EDGES = [
     *((source, "buildings-and-ground") for source in ("city-ground", "city-buildings")),
     *((source, "neighborhood-measures") for source in ("indicators", "street-sky", "own-points")),
-    ("neighborhood-measures", "weights"), ("weights", "measures"),
-    *((source, "neighborhood-score") for source in ("neighborhood-measures", "weights")),
-    *((source, "neighborhood-map") for source in ("city-ground", "neighborhood-score")), ("neighborhood-score", "neighborhood-table"), ("neighborhood-score", "ranking"),
-    *((source, "density") for source in ("indicators", "own-points", "neighborhood-measures")), *((source, "density-map") for source in ("city-ground", "density")),
+    ("neighborhood-measures", "measure-weights"), ("measure-weights", "measures-chart"),
+    *((source, "neighborhood-score") for source in ("neighborhood-measures", "measure-weights")),
+    *((source, "neighborhood-map") for source in ("city-ground", "neighborhood-score")), ("neighborhood-score", "neighborhood-table"), ("neighborhood-score", "neighborhood-ranking"),
+    *((source, "point-density") for source in ("indicators", "own-points", "neighborhood-measures")), *((source, "density-map") for source in ("city-ground", "point-density")),
     *((source, "picked-buildings") for source in ("buildings-and-ground", "neighborhood-score", "neighborhood-measures")),
     *((source, "building-measures") for source in ("picked-buildings", "indicators", "street-sky", "own-points")),
-    *((source, "building-score") for source in ("building-measures", "weights")),
+    *((source, "building-score") for source in ("building-measures", "measure-weights")),
     *((source, "building-map") for source in ("building-measures", "building-score")), ("building-score", "building-table"), ("building-score", "landmarks"),
     *((source, "around-the-landmark") for source in ("buildings-and-ground", "building-measures")),
-    ("around-the-landmark", "site"), ("site", "existing"), *((source, "cameras") for source in ("site", "street-sky")),
-    *(pair for name in ("wide", "slender") for pair in (("site", f"{name}-tower"), ("site", f"{name}-impact"), (f"{name}-tower", f"{name}-impact"), ("cameras", f"{name}-impact"), (f"{name}-impact", f"{name}-changes"))),
-    ("wide-impact", "changes"), ("slender-impact", "changes"), ("changes", "designs"), ("changes", "changes-by-row"),
+    ("around-the-landmark", "tower-site"), ("tower-site", "existing"), *((source, "view-cameras") for source in ("tower-site", "street-sky")),
+    *(pair for name in ("wide", "slender") for pair in (("tower-site", f"{name}-tower"), ("tower-site", f"{name}-impact"), (f"{name}-tower", f"{name}-impact"), ("view-cameras", f"{name}-impact"), (f"{name}-impact", f"{name}-changes"))),
+    ("wide-impact", "design-changes"), ("slender-impact", "design-changes"), ("design-changes", "designs-chart"), ("design-changes", "changes-by-row"),
 ]
 #: The views that light each other, and the Map Editor with the map it edits on.
 LINKED = [
-    ("ranking", "neighborhood-map"), ("neighborhood-map", "neighborhood-table"), ("ranking", "neighborhood-table"),
+    ("neighborhood-ranking", "neighborhood-map"), ("neighborhood-map", "neighborhood-table"), ("neighborhood-ranking", "neighborhood-table"),
     ("landmarks", "building-map"), ("building-map", "building-table"), ("landmarks", "building-table"),
-    ("site", "existing"), ("changes-by-row", "wide-changes"), ("changes-by-row", "slender-changes"),
+    ("tower-site", "existing"), ("changes-by-row", "wide-changes"), ("changes-by-row", "slender-changes"),
 ]
-SHARED, COMPARED = ["site", "cameras"], ["changes", "designs", "changes-by-row"]
+SHARED, COMPARED = ["tower-site", "view-cameras"], ["design-changes", "designs-chart", "changes-by-row"]
 SCENARIOS = [
     ("wide", "Wide tower", "80 by 120 feet, with 220,000 square feet of floors.", "#3567c7"),
     ("slender", "Slender tower", "65 by 65 feet, with the same floors.", "#e86a3c"),
@@ -889,11 +889,11 @@ SCENARIOS = [
 #: own, 18 wide and 46 above it. *Picked buildings* is not there: the towers stand in one neighborhood, and nobody can mark a lot of
 #: another on a dashboard.
 LAYOUT = {
-    "the-question": (0, 0, 560, 340), "weights": (0, 350, 560, 190), "measures": (0, 550, 560, 430),
-    "neighborhood-score": (570, 0, 1170, 130), "neighborhood-map": (570, 140, 1170, 560), "neighborhood-table": (570, 710, 1170, 270),
-    "building-score": (1750, 0, 1170, 130), "building-map": (1750, 140, 1170, 560), "building-table": (1750, 710, 1170, 270),
-    "ranking": (0, 990, 560, 510), "density": (570, 990, 380, 510), "density-map": (960, 990, 780, 510),
-    "landmarks": (1750, 990, 580, 510), "around-the-landmark": (2340, 990, 580, 190), "designs": (2340, 1190, 580, 310),
+    "the-question": (0, 0, 560, 340), "measure-weights": (0, 350, 560, 190), "measures-chart": (0, 550, 560, 430),
+    "neighborhood-score": (570, 0, 1170, 150), "neighborhood-map": (570, 160, 1170, 550), "neighborhood-table": (570, 720, 1170, 260),
+    "building-score": (1750, 0, 1170, 150), "building-map": (1750, 160, 1170, 550), "building-table": (1750, 720, 1170, 260),
+    "neighborhood-ranking": (0, 990, 560, 510), "point-density": (570, 990, 380, 510), "density-map": (960, 990, 780, 510),
+    "landmarks": (1750, 990, 580, 510), "around-the-landmark": (2340, 990, 580, 190), "designs-chart": (2340, 1190, 580, 310),
     "wide-tower": (18, 1564, 330, 520), "wide-changes": (358, 1564, 596, 520), "slender-tower": (1008, 1564, 330, 520), "slender-changes": (1348, 1564, 596, 520),
     "changes-by-row": (1980, 1510, 940, 574),
 }
@@ -910,8 +910,9 @@ def urbane() -> dict:
         ),
         task="Rank neighborhoods and buildings by weighted measures, and compare what two towers take from the views and the sky.",
         provenance_id="manhattan-new-towers",
-        categories={"city": ["New York"], "topic": ["Building and energy", "Urban planning"], "complexity": ["Advanced"]},
-        packages=[f"{PROPOSALS}@1", f"{OPENSTREETMAP}@1"], datasets=[f"{INDICATORS}@1", f"{STREETS}@1"],
+        categories={"city": ["New York"], "topic": ["Building and energy", "Land use"], "complexity": ["Advanced"]},
+        packages=[f"{PROPOSALS}@1", f"{OPENSTREETMAP}@1"],
+        datasets=[{"datasetId": held, "dirName": f"{held}@1", "origin": "imported", "producerNodeId": None, "consumerNodeIds": [], "installedAt": "2026-12-30T00:00:00Z"} for held in (INDICATORS, STREETS)],
         scenarios=[
             {"id": f"s-{key}", "name": name, "color": color, "description": about, "nodes": [f"{key}-tower", f"{key}-impact", f"{key}-changes"], "set": "set-towers", "context": SHARED, "outcomes": COMPARED}
             for key, name, about, color in SCENARIOS
@@ -956,6 +957,7 @@ def small() -> dict:
         ),
         task="Measure how much sky each stretch of street sees.",
         provenance_id="streets-and-their-sky",
+        categories={"city": ["New York"], "topic": ["Mobility and streets"], "complexity": ["Beginner"]},
         packages=[f"{OPENSTREETMAP}@1"], datasets=[],
     )
 

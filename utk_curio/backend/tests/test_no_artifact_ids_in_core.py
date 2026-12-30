@@ -78,6 +78,7 @@ NOT_SCANNED = {
     "scripts/build_example_storage.py": "builds the example storage datasets",
     "scripts/build_example_tile2net_south_loop.py": "builds the South Loop's sidewalks example from its datasets and model",
     "scripts/build_example_urban_pulse.py": "builds the Urban Pulse example from its datasets and package",
+    "scripts/build_example_urbane.py": "builds the Manhattan towers example, and the dataflow of its streets, from their extract, datasets and packages",
     "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",

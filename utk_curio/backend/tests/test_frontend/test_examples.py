@@ -215,6 +215,17 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # Where to build in Manhattan: a dataset of what is where, the streets' sky, a CSV
+    # of one's own and OpenStreetMap's buildings go through eleven Python steps, which
+    # score the neighborhoods, then the buildings of one, and set up what two towers
+    # are measured by, each a Stack Blocks and an impact pass in a scenario. Seven maps
+    # and tables, two of what each tower changes and four charts show it, and nine
+    # links light one place in several views.
+    ("46-manhattan-new-towers.json", 35, 60,
+     {"curio.builtin/note": 1, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/data-loading": 3, "curio.builtin/python-computation": 11,
+      "curio.builtin/edit-features": 1, "curio.building-proposals/stack-blocks": 2,
+      "curio.builtin/autk-grammar": 12, "curio.builtin/vis-vega": 4}, True),
     # The shade of seven towers on Central Park, in three scenarios: Measure
     # Shade once in each, two of them after a Map Editor with a map of its own and
     # one after Stack Blocks too, then for the walls and roofs and for each month,
@@ -300,6 +311,11 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # The buildings with the ground; what is measured in each neighborhood and each
+    # building, their scores with the weights, and their maps; the density and its map;
+    # the buildings of the neighborhood picked, and those around the landmark; the
+    # cameras, what each tower takes, and the changes of both.
+    "46-manhattan-new-towers.json": 15,
     # Each Shade node (the buildings, the sun's steps, its place) and each map
     # (the ground, the city, what was measured, the study area); the buildings that
     # stand on the area, the measure to show with that of the buildings, the study
@@ -322,7 +338,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 54)) - {47, 48, 52}
+KEPT_FOR_PORTS = set(range(43, 54)) - {46, 47, 48, 52}
 
 
 def test_examples_present():
@@ -931,6 +947,8 @@ _DATA_DIR_ALLOWLIST = (
     "central_park_south.osm.pbf",
     "chicago_loop.osm.pbf",
     "lower_mnt.osm.pbf",
+    # The borough, for example 46 and the dataflow that makes its streets.
+    "manhattan.osm.pbf",
     "niteroi.osm.pbf",
     # The streets of the SideSeeing walk (datasets/data.sideseeing.west-loop-walk@1).
     "west_loop.osm.pbf",

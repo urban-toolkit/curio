@@ -236,6 +236,10 @@ class TestReachability:
             # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
             # out, and the export's file name and part.
             "42-west-loop-sidewalk-review",
+            # A CSV of one's own, the weights, what the maps show, how far is near,
+            # the neighborhood, the landmark, the cameras and the blocks of each tower;
+            # and, where its streets are made, how they are cut.
+            "46-manhattan-new-towers", "streets-and-their-sky",
             # The days and the hours, what each Shade node measures and how, the
             # blocks of a tower, what the maps show, the scenarios to compare and
             # the weight of each month.

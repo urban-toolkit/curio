@@ -16,9 +16,8 @@ system, EPSG:3395, on the grid of 1 cm that its database keeps:
 
 The page takes the units of EPSG:3395 for meters, so ``original`` declares them so: the comparison changes loading alone.
 
-The other city is São Paulo: ``sao-paulo-republica.osm.pbf`` is the blocks around Praça da República, one of its densest
-parts, 897 buildings on 660 by 660 m, as OpenStreetMap had them on 2026-12-30 (© OpenStreetMap contributors, ODbL). It is cut
-by the functions of ``scripts/build_example_pbfs.py``, without the points that stand alone.
+The other city is São Paulo, as in ``shadow_accrual.py``: the blocks around Praça da República, one of its densest parts, 897
+buildings on 660 by 660 m.
 """
 from __future__ import annotations
 
@@ -43,7 +42,7 @@ RESTAURANTS_LEFT_OUT = {"MN0101": 1, "MN0401": 2}
 SITE, DESIGNS = "278033585", ("opens", "wide", "slender", "demolished")
 #: A zone of UTM, whose units are meters: what the page takes its own for.
 METERS = 32618
-SAO_PAULO = ORIGINAL / "sao-paulo-republica.osm.pbf"
+SAO_PAULO = Path(__file__).with_name("sao-paulo-republica.osm.pbf")
 #: The module that each package of the dataflows' nodes gives their code.
 MODULES = {"curio.openstreetmap": "openstreetmap_buildings", "curio.building-proposals": "building_proposals"}
 
