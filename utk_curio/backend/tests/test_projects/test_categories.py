@@ -88,7 +88,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 75
+    assert len(SHIPPED) == 76
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -124,7 +124,7 @@ def test_sources():
         "48-urban-pulse-city-rhythms",
         "52-downtown-brooklyn-lots",
     ]
-    assert len(by_source[SOURCE_EXAMPLE]) == 35
+    assert len(by_source[SOURCE_EXAMPLE]) == 36
     assert len(by_source[SOURCE_TEST]) == 31
 
 

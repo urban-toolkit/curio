@@ -412,6 +412,37 @@ def test_a_disconnected_node_is_still_placed(tmp_path):
     assert _min_separation(_boxes(dataflow)) >= 60
 
 
+def test_each_of_several_notes_heads_a_row_of_the_nodes_after_it():
+    """Notes name the parts of a dataflow: each part is a row under the one
+    before it in the file, its note at its left, however many loaders the
+    dataflow has and whatever the parts share. One note alone names no part."""
+    tidy = _tidy_module()
+
+    def note(at, **size):
+        return _node(f"note-{at}", 0, 0, "curio.builtin/note", **size)
+
+    parts = [[note(at, width=420, height=260), _node(f"load-{at}", 0, 0), _node(f"step-{at}", 0, 0), _node(f"map-{at}", 0, 0), _node(f"chart-{at}", 0, 0)]
+             for at in range(8)]
+    # Every part reads what the first one loads, and the last is wired before the others.
+    edges = [_edge(source, target) for at in reversed(range(8)) for source, target in (
+        ("load-0", f"step-{at}"), (f"load-{at}", f"step-{at}"), (f"step-{at}", f"map-{at}"), (f"step-{at}", f"chart-{at}"))]
+    dataflow = _spec([node for part in parts for node in part], edges)["dataflow"]
+    layout, report = tidy.tidy_layout(dataflow, tidy._template_index())
+    assert not report["overlaps"] and report["min_gutter"] >= 60
+    rows = []
+    for part in parts:
+        heights = [node.get("height", 350) for node in part]
+        rows.append((min(layout[node["id"]][1] for node in part), max(layout[node["id"]][1] + height for node, height in zip(part, heights))))
+    assert all(above[1] < below[0] for above, below in zip(rows, rows[1:])), rows
+    lefts = {name: {layout[f"{name}-{at}"][0] for at in range(8)} for name in ("note", "load", "step")}
+    assert all(len(column) == 1 for column in lefts.values()), lefts
+    assert max(lefts["note"]) + 420 < min(lefts["load"]), "the notes stand in a column of their own, at the left"
+
+    alone, _ = tidy.tidy_layout(_spec([*parts[0], *parts[1][1:]], edges[-8:])["dataflow"], tidy._template_index())
+    plain, _ = tidy.tidy_layout(_spec([{**parts[0][0], "type": "curio.builtin/data-loading"}, *parts[0][1:], *parts[1][1:]], edges[-8:])["dataflow"], tidy._template_index())
+    assert alone == plain
+
+
 # ---------------------------------------------------------------------------
 # Size resolution
 # ---------------------------------------------------------------------------

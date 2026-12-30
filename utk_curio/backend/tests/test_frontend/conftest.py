@@ -211,6 +211,9 @@ WORKFLOW_FILES = [
     # show one block's, all of them, and what was built. test-gpu runs it, over
     # a street map drawn for the tests (utils/street_tiles.py).
     "docs/examples/52-downtown-brooklyn-lots.json",
+    # Lunchtime sun at five kinds of place around a park, measured by the Shade
+    # package's nodes in the page: test-gpu runs it, for those and its maps.
+    "docs/examples/54-lunchtime-sun.json",
 ]
 
 
