@@ -66,6 +66,12 @@ function shipped(id: string): Shipped {
 }
 const MEASURE = shipped('measure-shade');
 const CASTERS = shipped('shade-casters');
+/** The node *id* of the shipped example *file*, a Shade node with its document as the example writes it and its widgets as it sets them. */
+function inExample(file: string, id: string): Shipped {
+  const { dataflow } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs', 'examples', file), 'utf8'));
+  const { content, metadata } = dataflow.nodes.find((node: any) => node.id === id);
+  return { document: content, widgets: metadata.widgets };
+}
 
 /** The table *name* of the block. The sun's rows have the columns Sun Steps gives beside those a pass reads. */
 function tableOf(name: SceneTable, crs = ZONE) {
@@ -192,13 +198,22 @@ describe('Measure Shade, over the block', () => {
   });
 
   test("as example 06 writes it, reads the city's layers through a Data Pool, beside the sun, and drops them all", async () => {
-    const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs', 'examples', '06-back-bay-road-sunlight.json'), 'utf8'));
-    const { content, metadata } = example.dataflow.nodes.find(({ id }: any) => id === 'whatif-baseline-compute');
     const layers: Layer[] = [['table_osm_parks', 'yards'], ['table_osm_roads', 'street'], ['table_osm_buildings', 'city']];
     const circles: Circle[] = [{ layers, pooled: true }, { of: 'sun' }];
-    const { said, handed } = await play({ document: content, widgets: metadata.widgets }, circles, { ...INSIDE, measure_on: 'along' });
+    const { said, handed } = await play(inExample('06-back-bay-road-sunlight.json', 'whatif-baseline-compute'), circles, { ...INSIDE, measure_on: 'along' });
     expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: shade (1 rows)' });
     expect(Object.keys(handed)).toEqual(['shade']);
+    holds(rowsOf(handed.shade), BY_HAND.along);
+  });
+
+  test("as example 38 writes it, reads a city from the workspace its loader keeps it in, and hands its roads on there beside the layers a map draws", async () => {
+    const layers: Layer[] = [['table_osm_parks', 'yards'], ['table_osm_roads', 'street'], ['table_osm_buildings', 'city'], ['place', 'eyes']];
+    const { said, handed } = await play(
+      inExample('38-autark-solstice-sun-two-cities.json', 'back-bay-shade'), [{ layers, workspace: 'boston' }, { of: 'sun' }], { ...INSIDE, measure_on: 'along' },
+    );
+    expect(said).toEqual({ code: 'success', content: 'Computed 3 layers: boston/table_osm_parks (2 rows), boston/table_osm_buildings (2 rows), boston/shade (1 rows)' });
+    expect(Object.values(handed).map(({ layerName, workspace }) => [layerName, workspace]))
+      .toEqual([['table_osm_parks', 'boston'], ['table_osm_buildings', 'boston'], ['shade', 'boston']]);
     holds(rowsOf(handed.shade), BY_HAND.along);
   });
 
