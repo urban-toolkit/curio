@@ -1217,8 +1217,21 @@ name for the deleted input becomes `[!! input_? !!]` and stops the run until
 you replace it. Deleting the edge of a node's only input, or of its last, moves
 no circle, so the code is kept as written, and the next edge into that circle
 is read by it. A chip for a circle with no edge, or for a column its input does
-not have, is drawn in red and stops the run with a message naming it. An agent
-or a program that removes an edge moves no circle.
+not have, is drawn in red and stops the run with a message naming it.
+
+The nodes below follow too. An edge deleted into a Data Pool, a Simple View or
+a map renumbers the tables after it, and what names one of those by its number
+in a node below, through further pools and views, keeps that table: a Vega-Lite
+or Autark spec, a Map Editor's edits and a Data Export's **Part**. What named
+the deleted table reads `input_?` there, and stops the run until you replace it.
+Python and JavaScript code that reads a pool's list by place, such as
+`input_0[1]`, is kept as written.
+
+An agent or a program that removes an edge moves no circle, so code is kept as
+written. A Vega-Lite or Autark spec counts the inputs that are connected, and a
+Data Pool its tables, so there the names follow as they do when you delete the
+edge. After an input that may hold several tables, such as a Python tuple, a
+name that Curio cannot follow reads `input_?`.
 
 ### Input names
 

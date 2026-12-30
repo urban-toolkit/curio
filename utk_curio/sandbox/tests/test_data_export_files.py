@@ -428,6 +428,9 @@ def test_part_on_one_value_or_a_part_that_is_not_there_is_refused(tmp_path):
             f"the data has no part {part!r}: its parts are 'Trees' and 'Stations', or 0 to 1 by position"
         )):
             _exported_part(tmp_path, layers, part)
+    for left in (TREES, layers):
+        with pytest.raises(ValueError, match=re.escape("part input_?: the edge for this input was deleted. Pick another part")):
+            _exported_part(tmp_path, left, "input_?")
 
 
 def test_a_frame_inside_a_part_is_refused_and_no_frame_is_ever_written_as_text(tmp_path):

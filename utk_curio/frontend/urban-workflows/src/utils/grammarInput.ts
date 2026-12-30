@@ -26,6 +26,7 @@ import type { NodeEmptyReason } from "./nodeEmptyState";
 import { activeGeometryName } from "./parsing";
 import { tabNumbers, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
+import { keepTables } from "./tablesHeld";
 
 export type FrameType = "dataframe" | "geodataframe" | "raster";
 
@@ -366,8 +367,11 @@ function keepPlace(payload: unknown, artifact: string | undefined, part?: number
   storedPlaces.set(payload, { artifact, ...(part === undefined ? {} : { part }) });
 }
 
-/** *frames*, as they were read from the artifact *source*, each table's place there kept (`keepPlace`). */
-function readFrom(source: string | undefined, frames: GrammarFrame[]): GrammarFrame[] {
+/** The frames *found* in the artifact *source*, each table's place there kept (`keepPlace`), and what it holds when they are all of it (utils/tablesHeld). */
+function readFrom(source: string | undefined, { frames, skipped }: Pick<ReturnType<typeof framesFromPayload>, "frames" | "skipped">): GrammarFrame[] {
+  if (source && frames.length > 0 && skipped.length === 0) {
+    keepTables(source, frames.map(({ dataType, name, fromBundle, index }) => ({ at: fromBundle ? index : 0, one: { dataType, layerName: name } })));
+  }
   for (const frame of frames) {
     if (frame.dataType !== "raster") keepPlace(frame.payload, source, frame.fromBundle ? frame.index : undefined);
   }
@@ -602,7 +606,7 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
 
   const rasterOpts: RasterOptions = { rasters: opts.rasters, bundles: opts.bundles };
   const found = framesFromPayload(envelope, { ...rasterOpts, source, values: opts.values });
-  const frames = [...readFrom(source, found.frames)];
+  const frames = [...readFrom(source, found)];
   const skipped = [...found.skipped];
   const values = [...(found.values ?? [])];
   for (const { index, ref } of found.refs) {
@@ -641,7 +645,7 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
     // tuple, a pool with tabs) or a raster brings each of them, under the
     // input's position.
     const inner = (opts.bundles || opts.rasters) && fetched != null
-      ? readFrom(ref.path, framesFromPayload(fetched, { ...rasterOpts, source: ref.path }).frames).filter(
+      ? readFrom(ref.path, framesFromPayload(fetched, { ...rasterOpts, source: ref.path })).filter(
         (frame) => opts.bundles || frame.dataType === "raster",
       )
       : [];

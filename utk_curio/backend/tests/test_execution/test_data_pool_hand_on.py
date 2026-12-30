@@ -22,6 +22,8 @@ same dataflow (``run_engine.run_events``) runs here on the outputs in the store.
 An edit by each name the page's map gives a layer (``calls``), which the Jest
 half checks, must land on that layer by every route, below a Data Pool and below
 a Simple View (``views``). A Python node of the same dataflow gets the inputs.
+Once a connection above goes, an edit by the name the canvas gives it then
+(``utils/references/followedNames.cases.json``) must land where it did before.
 
 A dataflow saved before its outputs carried their type restores each as its
 path alone (``normalizeFlowInput`` of a string), and a node it feeds sends that:
@@ -42,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 FRONTEND_SRC = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows" / "src"
 CASES_FILE = FRONTEND_SRC / "hook" / "dataPoolHandOn.cases.json"
 WIRE_FILE = FRONTEND_SRC / "utils" / "raster" / "rasterWire.cases.json"
+FOLLOWED_FILE = FRONTEND_SRC / "utils" / "references" / "followedNames.cases.json"
 #: The GeoTIFF the sandbox's raster tests read: 40 x 30 cells in EPSG:32616.
 RASTER = Path(__file__).resolve().parents[1] / "test_frontend" / "data" / "autark_raster_utm16n.tif"
 
@@ -636,6 +639,53 @@ def test_an_edit_lands_on_its_layer_below_a_pool_of_views_of_pools_and_of_a_pool
 
         lands = {route: _lands(case["calls"], sent) for route, sent in routes.items()}
         assert lands == dict.fromkeys(routes, _on_its_own_layer(case["calls"])), case["name"]
+
+
+def _without(below: dict, goes: list) -> dict:
+    """*below*, a case's, once the connection that *goes* leads down to went."""
+    [(kind, each)] = below.items()
+    at, *further = goes
+    return {kind: [*each[:at], *([_without(each[at], further)] if further else []), *each[at + 1:]]}
+
+
+def _told(below: dict) -> dict:
+    """What the canvas says a pool or a view of *below* holds."""
+    held = [_told(one) for one in below.get("pool") or below.get("view") or []]
+    return below if not held else held[0] if len(held) == 1 else {"dataType": "outputs", "data": held}
+
+
+def test_an_edit_stays_on_its_table_once_a_connection_above_went(store):
+    """By the name the canvas gives it then, whoever runs the Map Editor. One
+    whose table went marks nothing, and the run says why."""
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    every = [name for places in PLACES.values() for name, _at in places]
+
+    def marks(layer: str, sent: dict):
+        result = _ran(EDIT.replace("LAYER", repr(layer)).replace("FEATURES", repr(every)), sent, [0])
+        failed = result["stderr"].strip()
+        return failed.splitlines()[-1] if failed else [marked for marked in load_from_duckdb(result["output"]["path"]) if marked]
+
+    for case in json.loads(FOLLOWED_FILE.read_text(encoding="utf-8"))["cases"]:
+        if not case["calls"]:
+            continue
+        case = _case_in_the_store(case, store)
+        was, left = case["below"], _without(case["below"], case["goes"])
+        held = _told(left)
+        routes = {
+            "Run All": _handed_to_an_editor(left), "Run this node": _handed_to_an_editor(left, reuse=held),
+            "a play in the page": {**held, "dataType": "tabs"} if "pool" in left and "data" in held else held,
+        }
+        for name, now in {**case["names"], **case.get("edits", {})}.items():
+            [features] = marks(name, _handed_to_an_editor(was))
+            for route, sent in routes.items():
+                then, where = marks(now or "input_?", sent), f"{case['name']}: {name}, {route}"
+                if now is None:
+                    assert "input_?: the edge for this input was deleted" in then, where
+                elif features in case["calls"].values():
+                    assert then == [features], where
+                else:
+                    assert f"has no layer {now}" in then, where
 
 
 def test_a_run_told_the_tabs_of_a_pool_gives_those_with_no_rows_to_the_nodes_that_go_by_them(store):

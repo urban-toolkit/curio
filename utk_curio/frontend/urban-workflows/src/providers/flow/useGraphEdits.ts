@@ -4,8 +4,7 @@ import React, { useCallback } from "react";
 import type { Edge, Node, NodeChange, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
-import { isAutarkNodeType, isMapEditorNodeType, runsJavaScript } from "../../registry/declaredNodes";
-import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
+import { isMapEditorNodeType, runsJavaScript } from "../../registry/declaredNodes";
 import {
     ensureSlotArrays,
     inputSlotOf,
@@ -20,8 +19,8 @@ import {
     withoutSlot,
 } from "../../utils/inputSlots";
 import { editsWithoutInputs } from "../../utils/editFeatures/editFeatures";
-import { VEGA_LITE, renumberInputReferences, renumberPicks } from "../../utils/references/codeReferences";
-import { AUTK_GRAMMAR, renumberTypedInputs } from "../../utils/references/typedInputs";
+import { renumberInputReferences, renumberPicks } from "../../utils/references/codeReferences";
+import type { FollowedText } from "../../utils/references/followedNames";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { mayHoldSeveral, normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
@@ -30,6 +29,7 @@ import { nodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
 import type { IOutput } from "./flowTypes";
+import { followedOnCanvas, textOf } from "./followedOnCanvas";
 import { nodeGrowsInputs, nodeHasSeveralPorts } from "./growingInputs";
 
 /** A growing node's data with *value* from *sourceId* in each of *slots*. */
@@ -70,6 +70,22 @@ function withoutInputs(node: Node, deleted: Edge[], remaining: Edge[]): Node {
         data.input = nodeInputFromPorts(data.portInputs, wiredInputSlots(remaining, node.id));
     }
     return { ...node, data };
+}
+
+/** A node's data once the names in its texts followed (*text*, followedOnCanvas), for its editor too. */
+const writtenText = ({ code, widgets }: FollowedText = {}) => ({
+    ...(code === undefined ? {} : { code, ...writtenCode(code) }), ...(widgets === undefined ? {} : { widgets }),
+});
+
+/** *ids*, nodes, each before those that stand above it along *edges*. */
+function belowFirst(ids: string[], edges: readonly Edge[]): string[] {
+    const below = (id: string, seen = new Set<string>()): Set<string> => {
+        for (const edge of edges) {
+            if (edge.source === id && !isInteractionEdge(edge) && !seen.has(edge.target)) below(edge.target, seen.add(edge.target));
+        }
+        return seen;
+    };
+    return ids.map((id) => ({ id, count: below(id).size })).sort((one, other) => one.count - other.count).map(({ id }) => id);
 }
 
 /** What an agent's applied code asks of the dataflow's doc the canvas is
@@ -280,83 +296,93 @@ export function useGraphEdits({
     };
 
     /**
-     * A growing node's circles close up after some of its edges were deleted:
-     * each surviving edge moves up one circle per deleted circle above it, the
-     * values move with it, and all that names an input by its circle follows
-     * it: the chips and the typed names in the node's code or document, the
-     * input that picks a dataset widget's dataset, and the layers a Map
-     * Editor's edits are on. A deleted input's become `[!! input_? !!]`, and
-     * `input_?` where no chip stands. Other tabs get the moved edges and the
-     * new names through the dataflow's doc, in one change; they never rewrite
-     * on their own, so each changes once.
+     * The circles of growing nodes close up after some of their edges were
+     * deleted (*growing*, each node's): each surviving edge moves up one circle
+     * per deleted circle above it, the values move with it, and all that names
+     * an input by its circle follows it: the chips in the node's code or
+     * document, the input that picks a dataset widget's dataset, and the layers
+     * a Map Editor's edits are on. So do the names that count its inputs, typed
+     * in its own document or in the texts of the nodes below it, through Data
+     * Pools, views and Map Editors (utils/references/followedNames). A deleted
+     * input's become `[!! input_? !!]`, and `input_?` where no chip stands.
+     * Other tabs get the moved edges and the new names through the dataflow's
+     * doc, in one change; they never rewrite on their own, so each changes once.
      */
-    const closeUpCircles = (target: Node, deleted: Edge[], deletedIds: Set<string>) => {
-        const removed = deleted
-            .map((e) => inputSlotOf(e.targetHandle))
-            .filter((s) => s >= 0)
-            .sort((a, b) => b - a);
-        if (removed.length === 0) return;
-        const survivors = reactFlow.getEdges().filter((e) => !deletedIds.has(e.id));
-        const moved = new Map<string, string>();
-        const handles = new Map(
-            survivors.filter((e) => e.target === target.id).map((e) => [e.id, e.targetHandle ?? "in"] as [string, string]),
-        );
-        for (const slot of removed) {
-            const step = compactedHandles(
-                Array.from(handles, ([id, targetHandle]) => ({ id, target: target.id, targetHandle })),
-                target.id,
-                slot,
-            );
-            step.forEach((handle, id) => {
-                handles.set(id, handle);
-                moved.set(id, handle);
-            });
-        }
+    const closeUpCircles = (growing: Map<string, Edge[]>, deletedIds: Set<string>) => {
+        const nodes = reactFlow.getNodes();
+        const all = reactFlow.getEdges();
+        const followed = followedOnCanvas(nodes, all);
+        const closedUp = new Map<string, { inputSlots: unknown[]; sourceSlots: unknown[]; input: unknown; closed: number[] }>();
+        // One node after another, so a text below two of them follows both, and
+        // each before those above it, whose inputs its names count until then.
+        let edges = all.filter((e) => !deletedIds.has(e.id) || growing.has(e.target));
+        belowFirst([...growing.keys()], all).forEach((id) => {
+            const target = nodes.find((node) => node.id === id);
+            const removed = growing.get(id)!
+                .map((e) => inputSlotOf(e.targetHandle))
+                .filter((s) => s >= 0)
+                .sort((a, b) => b - a);
+            if (!target || removed.length === 0) return;
+            const survivors = edges.filter((e) => e.target !== id || !deletedIds.has(e.id));
+            const after = removed.reduce((left, slot) => {
+                const moved = compactedHandles(left, id, slot);
+                return left.map((e) => (moved.has(e.id) ? { ...e, targetHandle: moved.get(e.id) } : e));
+            }, survivors);
 
-        const code: string = typeof target.data?.code === "string" ? target.data.code : "";
-        const type = getUnversionedFlowNodeType(target);
-        // A spec's input names sit in its strings, which a code scan skips.
-        const language = runsJavaScript(type) ? "javascript" : "python";
-        const grammar = isVegaLiteNodeType(type) ? VEGA_LITE : isAutarkNodeType(type) ? AUTK_GRAMMAR : null;
-        // Only a deleted circle with a wired circle below it moves inputs, so
-        // only its references are renumbered and become `[!! input_? !!]`. One
-        // below every wired circle (a node's only input, or its last) moves
-        // nothing: its references stay as written, and the next edge into that
-        // circle is read by them.
-        const kept = wiredInputSlots(survivors, target.id);
-        const closed = removed.filter((slot) => slot < Math.max(-1, ...kept));
-        // A document types an input by its place among the wired ones, which
-        // is its circle but where an agent took out an earlier connection.
-        const places = Array.from(new Set([...kept, ...removed])).sort((a, b) => a - b);
-        let inputSlots: unknown[] = target.data?.inputSlots ?? [];
-        let sourceSlots: unknown[] = target.data?.sourceSlots ?? [];
-        for (const slot of removed) {
-            inputSlots = withoutSlot(inputSlots, slot);
-            sourceSlots = withoutSlot(sourceSlots, slot);
-        }
-        const rewritten = (isMapEditorNodeType(type) ? editsWithoutInputs(code, closed, mayHoldSeveral(inputSlots[0])) : null)
-            ?? closed.reduce((text, slot) => {
-                const chips = renumberInputReferences(text, slot, language);
-                return grammar === null ? chips : renumberTypedInputs(chips, places.indexOf(slot), grammar);
-            }, code);
-        const wired = Array.from(new Set(Array.from(handles.values()).map(inputSlotOf).filter((s) => s >= 0)))
-            .sort((a, b) => a - b);
-        const written = rewritten === code ? {} : { code: rewritten, ...writtenCode(rewritten) };
+            const code = followed.texts.get(id)?.code ?? textOf(target);
+            const type = getUnversionedFlowNodeType(target);
+            // A spec's input names sit in its strings, which a code scan skips.
+            const language = runsJavaScript(type) ? "javascript" : "python";
+            // Only a deleted circle with a wired circle below it moves inputs, so
+            // only its references are renumbered and become `[!! input_? !!]`. One
+            // below every wired circle (a node's only input, or its last) moves
+            // nothing: its references stay as written, and the next edge into that
+            // circle is read by them.
+            const closed = removed.filter((slot) => slot < Math.max(-1, ...wiredInputSlots(survivors, id)));
+            let inputSlots: unknown[] = target.data?.inputSlots ?? [];
+            let sourceSlots: unknown[] = target.data?.sourceSlots ?? [];
+            for (const slot of removed) {
+                inputSlots = withoutSlot(inputSlots, slot);
+                sourceSlots = withoutSlot(sourceSlots, slot);
+            }
+            const rewritten = (isMapEditorNodeType(type) ? editsWithoutInputs(code, closed, mayHoldSeveral(inputSlots[0])) : null)
+                ?? closed.reduce((text, slot) => renumberInputReferences(text, slot, language), code);
+            followed.step(edges, after, { id, code: rewritten });
+            closedUp.set(id, { inputSlots, sourceSlots, input: nodeInputFromSlots(inputSlots, wiredInputSlots(after, id)), closed });
+            edges = after;
+        });
 
+        const was = new Map(all.map((e) => [e.id, e.targetHandle]));
+        const moved = new Map(edges.filter((e) => e.targetHandle !== was.get(e.id)).map((e) => [e.id, e.targetHandle]));
         if (moved.size > 0) {
             setEdges((eds) => eds.map((e) => (moved.has(e.id) ? { ...e, targetHandle: moved.get(e.id) } : e)));
         }
         setNodes((nds) =>
             nds.map((node) => {
-                if (node.id !== target.id) return node;
-                const input = nodeInputFromSlots(inputSlots, wired);
+                const circles = closedUp.get(node.id);
+                const text = followed.texts.get(node.id);
+                if (!circles && !text) return node;
+                const { closed = [], ...inputs } = circles ?? {};
                 // Read here: its editor writes a widget's value in place.
                 const held: unknown = node.data.widgets;
                 const picks = closed.reduce(renumberPicks, held);
                 const widgets = picks === held ? {} : { widgets: picks };
-                return { ...node, data: { ...node.data, inputSlots, sourceSlots, input, ...written, ...widgets } };
+                return { ...node, data: { ...node.data, ...inputs, ...widgets, ...writtenText(text) } };
             }),
         );
+    };
+
+    /** Have the names follow a connection somebody drew, *drawn*, on a circle
+     *  above others', which an agent or a program left empty: those after it
+     *  count one input more, or as many tables as it brings. */
+    const followConnection = (edges: Edge[], drawn: Edge) => {
+        const output = outputsRef.current.find((opt) => opt.nodeId === drawn.source)?.output;
+        const followed = followedOnCanvas(reactFlow.getNodes(), [...edges, drawn], new Map([[drawn.id, normalizeFlowInput(output)]]));
+        followed.step(edges, [...edges, drawn]);
+        if (followed.texts.size === 0) return;
+        setNodes((nds) => nds.map((node) => (
+            followed.texts.has(node.id) ? { ...node, data: { ...node.data, ...writtenText(followed.texts.get(node.id)) } } : node
+        )));
     };
 
     /** Remove connections. Another tab's removals (*remote*) reach each
@@ -408,11 +434,7 @@ export function useGraphEdits({
                     })
                 );
             }
-            growing.forEach((deleted, targetId) => {
-                const target = reactFlow.getNode(targetId);
-                if (!target) return;
-                closeUpCircles(target, deleted, deletedIds);
-            });
+            if (growing.size > 0) closeUpCircles(growing, deletedIds);
         },
         [setNodes, setEdges]
     );
@@ -449,5 +471,5 @@ export function useGraphEdits({
         [setOutputs, reactFlow]
     );
 
-    return { applyNodeContent, addNode, propagateDownstreamInputs, applyOutput, onEdgesDelete, onNodesDelete };
+    return { applyNodeContent, addNode, propagateDownstreamInputs, applyOutput, followConnection, onEdgesDelete, onNodesDelete };
 }

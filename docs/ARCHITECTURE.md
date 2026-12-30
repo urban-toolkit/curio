@@ -669,16 +669,35 @@ are what its scenario chips write.
   `renumberInputReferences` moves an input's chip with its circle. The canvas calls
   it as it closes a node's circles up over a deleted edge (`closeUpCircles` in
   `providers/flow/useGraphEdits.ts`), with what moves everything else that names an
-  input by its circle: a document's typed names (`renumberTypedInputs`), a dataset
-  widget's `pickedBy` and a menu's `choicesFrom` (`renumberPicks`) and the layers of
-  a Map Editor's edits (`editsWithoutInputs`). A chip in a map's query is moved as a
-  chip alone. A Map Editor left with one input that may hold several layers
-  (`mayHoldSeveral`) keeps every place in its call, the deleted input's as
-  `[!! input_? !!]`, and stops: the map calls those layers by their places in the
-  input, which the code does not say. The server moves no edge, for an agent or a
-  program: each keeps its circle, and the canvas only empties the one that went
-  (`withoutCircles`).
-  `codeReferences.cases.json` pins both resolvers. With no dataflow to resolve them
+  input by its circle: a dataset widget's `pickedBy` and a menu's `choicesFrom`
+  (`renumberPicks`) and the layers of a Map Editor's edits (`editsWithoutInputs`). A
+  chip in a map's query is moved as a chip alone. A Map Editor left with one input
+  that may hold several layers (`mayHoldSeveral`) keeps every place in its call, the
+  deleted input's as `[!! input_? !!]`, and stops: the map calls those layers by
+  their places in the input, which the code does not say. The server moves no circle,
+  for an agent or a program: each edge keeps its own, and the canvas only empties the
+  one that went (`withoutCircles`).
+- The names that count tables and not circles, on the node an edge goes from and on
+  every node below it, follow their tables (`followNames` in
+  `utils/references/followedNames.ts`): a chart's and a map's typed names
+  (`renameTypedInputs`), the layers of a Map Editor's edits (`editsOnRenamedLayers`)
+  and a Data Export's part. The module lists what each node reads before the change
+  and after it, each table told by the connections down to it and its place in its
+  source's output, and calls it as the pages do (`calledBy`): a Data Pool's tabs one
+  after another, the tables of a view by their input, a name of its own first. A name
+  whose table went is `input_?` where another table has it then or a table after it
+  moved, and else waits for the next edge. On the canvas
+  `providers/flow/followedOnCanvas.ts` hands it what the page read of each output
+  (`utils/tablesHeld.ts`), as edges go (`closeUpCircles`) and as a person's edge fills
+  a circle above others (`useConnect.ts`). The server runs it in Node, in the Autark
+  data compiler's bundle (`follow_names` in `utk_curio/common/autk_data_compiler.py`):
+  for a program's change (`projects/followed_names.py`, from `change_dataflow`), and
+  for the edges an agent takes out
+  (`agents/application/proposals/followed_names.py`), whose undo puts the names back.
+  It reads no output there and knows each by its type (`output_kinds`), so a name
+  after a tuple, a list or a dict can stop with `input_?` though its table is there.
+  `followedNames.cases.json` holds the cases both sides run.
+- `codeReferences.cases.json` pins both resolvers. With no dataflow to resolve them
   over, the agents' check reads each as a value of its shape, the dataset chip as its
   name over at least one stand-in input, and reports a refused one in its own words
   (`with_stand_in_chips`). No widget takes the name `inputs`, as none takes

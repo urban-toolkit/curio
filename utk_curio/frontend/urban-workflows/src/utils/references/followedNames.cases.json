@@ -1,0 +1,132 @@
+{
+  "about": "What a text below a Data Pool or a view calls each table once a connection above goes (below, a pool or a view of what feeds it, each an output, a pool or a view, as the cases under nested of hook/dataPoolHandOn.cases.json; goes, the way down to the connection that goes, the place of each among those that feed the one before). A map's document calls a table that names on the left by the name on the right, null for one that is gone, which reads input_?; so do a chart's and a Map Editor's edits, but for the layers edits names, and a Data Export's part changes as parts says, input_? for one that is gone and none for all that is left. calls is what the map calls each layer that has features then, by which an edit names it. The canvas knows what each output holds, as the pool read it. The server, which has an agent's or a program's removal follow by the same code (utils/references/followedNames.ts), knows the type of each alone: untold holds the names that says otherwise, where an output may hold several tables. src/tests/adapters/node/dataPoolByTabs.test.tsx follows each on the canvas and reads what the page calls each table before and after; utk_curio/backend/tests/test_projects/test_followed_names.py follows them on the server, and test_execution/test_data_pool_hand_on.py runs an edit by each name after the canvas's.",
+  "cases": [
+    {
+      "name": "a pool of three layers, the first of which goes",
+      "below": {"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_0": null, "input_1": "input_0", "input_2": "input_1"},
+      "parts": {"Geo table · part 1": "input_?", "Geo table · part 2": "Geo table · part 1", "2": "1"},
+      "calls": {"input_0": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a pool of three layers, the last of which goes",
+      "below": {"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [2],
+      "names": {"input_0": "input_0", "input_1": "input_1", "input_2": "input_2"},
+      "parts": {"Geo table · part 3": "Geo table · part 3", "1": "1"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a pool of a layer with no features and two more, the first of which goes",
+      "below": {"pool": [{"path": "art-bare", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_1": "input_0", "input_2": "input_1"},
+      "parts": {"0": "input_?", "Geo table · part 2": "Geo table · part 1"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a pool of a tuple of two layers and a third, the tuple of which goes",
+      "below": {"pool": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_0": null, "input_1": null, "input_2": "input_0"},
+      "parts": {"0": "input_?", "Geo table · part 3": ""},
+      "calls": {"input_0": ["Chicago River"]},
+      "untold": {"names": {"input_0": null, "input_1": null, "input_2": null}, "parts": {"0": "input_?", "Geo table · part 3": "input_?"}}
+    },
+    {
+      "name": "a pool of a layer, a tuple of two and a third, the first of which goes",
+      "below": {"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_0": null, "input_1": "input_0", "input_2": "input_1", "input_3": "input_2"},
+      "parts": {"3": "2"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]}
+    },
+    {
+      "name": "a pool of a tuple of two layers and two more, the first after the tuple of which goes",
+      "below": {"pool": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [1],
+      "names": {"input_0": "input_0", "input_1": "input_1", "input_2": null, "input_3": "input_2"},
+      "parts": {"Geo table · part 2": "Geo table · part 2", "Geo table · part 4": "Geo table · part 3"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"], "input_2": ["Chicago River"]},
+      "untold": {"names": {"input_0": null, "input_1": null, "input_2": null, "input_3": null}, "parts": {"Geo table · part 2": "input_?", "Geo table · part 4": "input_?"}}
+    },
+    {
+      "name": "a pool of the layers an Autark node loaded and two more, the first of which goes",
+      "below": {"pool": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_2": "input_0", "input_3": "input_1"},
+      "edits": {"parks": "parks"},
+      "parts": {"parks": "parks", "3": "1"},
+      "calls": {"input_0": ["Chicago River"], "input_1": ["Loop"]},
+      "untold": {"names": {"input_2": null, "input_3": null}, "parts": {"parks": "parks", "3": "input_?"}}
+    },
+    {
+      "name": "a pool of a layer and of those an Autark node loaded, the last of which goes",
+      "below": {"pool": [{"path": "art-river", "dataType": "geodataframe"}, {"path": "art-osm", "dataType": "list"}]},
+      "goes": [1],
+      "names": {"input_0": "input_0"},
+      "edits": {"parks": null},
+      "parts": {"parks": "parks"},
+      "calls": {"input_0": ["Chicago River"]}
+    },
+    {
+      "name": "a pool of a pool of two layers and a third, the first pool's last of which goes",
+      "below": {"pool": [{"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0, 1],
+      "names": {"input_0": "input_0", "input_1": null, "input_2": "input_1"},
+      "parts": {"2": "1"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a pool of a view of a pool of two layers and a third, and a fourth, the innermost first of which goes",
+      "below": {"pool": [{"view": [{"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}, {"path": "art-river", "dataType": "geodataframe"}]}, {"path": "art-loop", "dataType": "geodataframe"}]},
+      "goes": [0, 0, 0],
+      "names": {"input_0": null, "input_1": "input_0", "input_2": "input_1", "input_3": "input_2"},
+      "parts": {"3": "2"},
+      "calls": {"input_0": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"], "input_2": ["Loop"]}
+    },
+    {
+      "name": "a view of three layers, the first of which goes",
+      "below": {"view": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_0": null, "input_1": "input_0", "input_2": "input_1"},
+      "parts": {"2": "1"},
+      "calls": {"input_0": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a view of a pool of two layers and a third, the pool's first of which goes",
+      "below": {"view": [{"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "goes": [0, 0],
+      "names": {"input_0": null, "input_0_1": "input_0", "input_1": "input_1"},
+      "parts": {"1": "1"},
+      "calls": {"input_0": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a view of a layer and a tuple of two, the layer of which goes",
+      "below": {"view": [{"path": "art-river", "dataType": "geodataframe"}, {"path": "art-pair", "dataType": "outputs"}]},
+      "goes": [0],
+      "names": {"input_0": null, "input_1": "input_0", "input_1_1": "input_1"},
+      "parts": {"1": ""},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]},
+      "untold": {"names": {"input_0": null, "input_1": "input_0", "input_1_1": null}, "edits": {"input_0": null, "input_1": null, "input_1_1": null}}
+    },
+    {
+      "name": "a view of a pool of two layers and a tuple of two, the tuple of which goes",
+      "below": {"view": [{"pool": [{"path": "art-loop", "dataType": "geodataframe"}, {"path": "art-parks", "dataType": "geodataframe"}]}, {"path": "art-pair", "dataType": "outputs"}]},
+      "goes": [1],
+      "names": {"input_0": "input_0", "input_0_1": "input_1", "input_1": null, "input_1_1": "input_1_1"},
+      "edits": {"input_1_1": null},
+      "parts": {"0": "", "1": "input_?"},
+      "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
+      "name": "a pool of one layer, which goes",
+      "below": {"pool": [{"path": "art-loop", "dataType": "geodataframe"}]},
+      "goes": [0],
+      "names": {"input_0": "input_0"},
+      "parts": {"0": "0"},
+      "calls": {}
+    }
+  ]
+}
