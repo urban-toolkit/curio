@@ -2,7 +2,10 @@
  * Several inputs on one node (#662): a template whose one input port takes
  * more than one edge grows a circle per edge. Each edge lands on the free
  * circle, the node reads its inputs as one value in circle order, and deleting
- * an edge closes the gap, renumbering the input chips in the node's code.
+ * an edge closes the gap: all that names an input by its circle follows it, the
+ * chips and the typed names in the node's code or document, the input that
+ * picks a dataset, and the layers a Map Editor's edits are on. The server
+ * closes none, and the canvas then leaves each input on its circle.
  *
  * Drives the REAL FlowProvider (`api.onConnect`, `api.applyNewOutput`,
  * `api.onEdgesDelete`) with the same minimal <ReactFlow> bridge as
@@ -102,7 +105,7 @@ import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
 import { resolveReferences } from '../../utils/references/codeReferences';
 
-function descriptor(id: string, inputCardinality: string | null): NodeDescriptor {
+function descriptor(id: string, inputCardinality: string | null, more: Partial<NodeDescriptor> = {}): NodeDescriptor {
   return {
     id: id as NodeType,
     category: 'computation',
@@ -125,14 +128,24 @@ function descriptor(id: string, inputCardinality: string | null): NodeDescriptor
       container: {},
       useNodeBehavior: () => ({}),
     },
+    ...more,
   };
 }
+
+/** What a chart's template declares, the built-in one's and a package's. */
+const CHART = { behavior: 'vega', grammarId: 'vega-lite', hasCode: false, hasGrammar: true };
+const CHARTS = ['curio.builtin/vis-vega@1', 'acme.charts/bars@1'];
+const MAP = 'curio.builtin/autk-grammar@1';
+const MAP_EDITOR = 'curio.builtin/edit-features@1';
 
 beforeAll(() => {
   registerNode(descriptor('curio.builtin/data-loading@1', null));
   registerNode(descriptor('curio.builtin/python-computation@1', '[1,n]'));
   registerNode(descriptor('acme.steps/two-inputs@1', '[1,2]'));
   registerNode(descriptor('curio.builtin/data-summary@1', '1'));
+  CHARTS.forEach((chart) => registerNode(descriptor(chart, '[1,n]', CHART)));
+  registerNode(descriptor(MAP, '[0,n]', { behavior: 'autk-grammar', hasCode: false, hasGrammar: true }));
+  registerNode(descriptor(MAP_EDITOR, '[1,n]', { behavior: 'edit-features' }));
 });
 
 type FlowApi = ReturnType<typeof useFlowContext>;
@@ -215,12 +228,46 @@ function watchDocCode(nodeId: string): string[] {
   return seen;
 }
 
-function makeNode(id: string, nodeType: string, code = '') {
+/** What the doc holds of *nodeId* and of the connections into it: the circle
+ *  each source feeds, the code, and the input that picks each dataset. */
+function docOf(nodeId: string) {
+  const { nodes, edges } = docDataflow();
+  const node = nodes.find((n: any) => n.id === nodeId);
+  return {
+    circles: Object.fromEntries(edges.map((e: any) => [e.source, e.targetHandle])),
+    code: node?.content,
+    picks: (node?.metadata?.widgets ?? []).map((w: any) => w.options.pickedBy),
+  };
+}
+
+/** The same, each time a change of the doc leaves another. */
+function watchDoc(nodeId: string): ReturnType<typeof docOf>[] {
+  const seen: ReturnType<typeof docOf>[] = [];
+  let last = JSON.stringify(docOf(nodeId));
+  held!.doc.on('afterTransaction', () => {
+    const now = docOf(nodeId);
+    if (JSON.stringify(now) !== last) seen.push(now);
+    last = JSON.stringify(now);
+  });
+  return seen;
+}
+
+/** The server makes the dataflow *next*, in one change of the doc, as an
+ *  agent's change, a program's or a version put back is made. */
+async function theServerMakesIt(next: any) {
+  const { applyDataflow } = docModules();
+  await act(async () => {
+    held!.doc.transact(() => applyDataflow(held!.doc, docDataflow(), next), 'server');
+  });
+  await flush();
+}
+
+function makeNode(id: string, nodeType: string, code = '', more: Record<string, unknown> = {}) {
   return {
     id,
     type: CURIO_UNIVERSAL_NODE_TYPE,
     position: { x: 0, y: 0 },
-    data: { nodeId: id, nodeType, input: '', inputTypes: [], code, defaultCode: code },
+    data: { nodeId: id, nodeType, input: '', inputTypes: [], code, defaultCode: code, ...more },
   } as any;
 }
 
@@ -273,16 +320,29 @@ afterEach(() => {
   mockLoaded.current = null;
 });
 
-async function fanIn(target = 'curio.builtin/python-computation@1', code = '') {
+async function fanIn(target = 'curio.builtin/python-computation@1', code = '', more: Record<string, unknown> = {}) {
   renderFlow();
   await flush();
   await addNodes([
     makeNode('a', 'curio.builtin/data-loading@1'),
     makeNode('b', 'curio.builtin/data-loading@1'),
     makeNode('c', 'curio.builtin/data-loading@1'),
-    makeNode('t', target, code),
+    makeNode('t', target, code, more),
   ]);
 }
+
+/** The target fed by a, b and c, on circles 0, 1 and 2, each with an output. */
+async function fedByThree(target: string, code: string, more: Record<string, unknown> = {}) {
+  await fanIn(target, code, more);
+  for (const source of ['a', 'b', 'c']) {
+    await connect(source, 't');
+    await output(source, `artifact-${source}`);
+  }
+}
+
+/** The connections from *sources*, deleted on this canvas at once. */
+const disconnect = (...sources: string[]) =>
+  deleteEdges(api.edges.filter((e: any) => sources.includes(e.source)).map((e: any) => e.id));
 
 describe('edges into a growing node', () => {
   test('each edge takes the next circle, even when dropped on a taken one', async () => {
@@ -467,5 +527,266 @@ describe('deleting an edge, with inputs read as input_k', () => {
     await connect('c', 't');
     expect(handleOf('c')).toBe('in_1');
     expect(resolveReferences(dataOf('t').code, scope([0, 1]), 'python').code).toBe('a = input_0\nb = input_1');
+  });
+});
+
+/** Boxes whose dataset the inputs *by* pick (`options.pickedBy`), one each. */
+const boxesPickedBy = (...by: string[]) => by.map((pickedBy, k) => ({
+  name: `data_${k}`,
+  type: 'dataset',
+  label: 'Data',
+  default: '',
+  options: { pickedBy, choices: { W042: 'data.test.w042-records', W065: 'data.test.w065-records' } },
+}));
+const picksOf = (id: string) => dataOf(id).widgets.map((w: any) => w.options.pickedBy);
+
+describe('deleting an edge, with a dataset an input picks', () => {
+  const PYTHON = 'curio.builtin/python-computation@1';
+  const LOADS = 'base = input_2\nreturn curio_load_data([!! data_0 !!])';
+  /** What a run of the node writes, each of *cameras* on the circle of its place. */
+  const run = (cameras: string[]) => resolveReferences(dataOf('t').code, {
+    widgets: dataOf('t').widgets,
+    inputs: cameras.map((camera, slot) => ({ slot, dataType: 'dict', value: { camera } })),
+  }, 'python');
+
+  test('the box goes on reading the input it names, whose circle moved up', async () => {
+    await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_1.camera', 'input_2', 'input_0.camera') });
+    // The camera on circle 1 picks: W065.
+    expect(run(['W042', 'W065', 'W042']).code).toContain('curio_load_data("data.test.w065-records")');
+    await disconnect('a');
+    expect(picksOf('t')).toEqual(['input_0.camera', 'input_1', 'input_?.camera']);
+    expect(dataOf('t').code).toBe('base = input_1\nreturn curio_load_data([!! data_0 !!])');
+    expect(run(['W065', 'W042'])).toEqual({ code: 'base = input_1\nreturn curio_load_data("data.test.w065-records")', problems: [] });
+  });
+
+  test('a box whose own input went says so, and never reads the one that took its circle', async () => {
+    await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_1.camera') });
+    await disconnect('b');
+    expect(picksOf('t')).toEqual(['input_?.camera']);
+    expect(run(['W042', 'W042']).problems.map((p) => p.message)).toEqual([
+      '[!! data_0 !!]: Data is picked by input_?.camera, and the edge for this input was deleted. '
+        + 'Write input_<k>.camera in its pickedBy, for a circle that has one.',
+    ]);
+  });
+
+  test('several edges deleted at once move each pick to its own input', async () => {
+    await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_2.camera', 'input_1', 'input_0') });
+    await disconnect('a', 'b');
+    expect(picksOf('t')).toEqual(['input_0.camera', 'input_?', 'input_?']);
+  });
+
+  test('the last edge goes with no pick rewritten, so the next edge on its circle picks', async () => {
+    const widgets = boxesPickedBy('input_1.camera', 'input_2.camera');
+    await fedByThree(PYTHON, LOADS, { widgets });
+    await disconnect('c');
+    expect(dataOf('t').widgets).toBe(widgets);
+    await connect('c', 't');
+    expect(handleOf('c')).toBe('in_2');
+    expect(picksOf('t')).toEqual(['input_1.camera', 'input_2.camera']);
+  });
+
+  test('every other tab gets the circles, the code and the picks in one change, and a version put back brings all of it back', async () => {
+    bindToDoc();
+    await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_1.camera', 'input_2.camera') });
+    const before = docDataflow();
+    const was = { circles: { a: 'in', b: 'in_1', c: 'in_2' }, code: LOADS, picks: ['input_1.camera', 'input_2.camera'] };
+    expect(docOf('t')).toEqual(was);
+    const changes = watchDoc('t');
+
+    await disconnect('b');
+    expect(changes).toEqual([{
+      circles: { a: 'in', c: 'in_1' },
+      code: 'base = input_1\nreturn curio_load_data([!! data_0 !!])',
+      picks: ['input_?.camera', 'input_1.camera'],
+    }]);
+
+    await theServerMakesIt(before);
+    expect(docOf('t')).toEqual(was);
+    expect(picksOf('t')).toEqual(was.picks);
+    expect(dataOf('t').defaultCode).toBe(LOADS);
+    expect([handleOf('a'), handleOf('b'), handleOf('c')]).toEqual(['in', 'in_1', 'in_2']);
+    expect(dataOf('t').input.data.map((value: any) => value.path)).toEqual(['artifact-a', 'artifact-b', 'artifact-c']);
+  });
+});
+
+describe('a connection the server takes out, for an agent or a program', () => {
+  const CODE = 'near = input_1\nfar = input_2';
+  const holds = () => dataOf('t').input.data.map((value: any) => value.path);
+
+  test('leaves each other input on its circle, with what it holds, and puts one back where it was', async () => {
+    bindToDoc();
+    await fedByThree('curio.builtin/python-computation@1', CODE, { widgets: boxesPickedBy('input_1') });
+    const before = docDataflow();
+    await theServerMakesIt({ ...before, edges: before.edges.filter((e: any) => e.source !== 'a') });
+
+    // The server moves no connection and rewrites no code: neither does the canvas.
+    expect([handleOf('a'), handleOf('b'), handleOf('c')]).toEqual([undefined, 'in_1', 'in_2']);
+    expect([dataOf('t').code, picksOf('t')]).toEqual([CODE, ['input_1']]);
+    expect(dataOf('t').inputSlots[1]).toMatchObject({ path: 'artifact-b' });
+    expect(holds()).toEqual(['artifact-b', 'artifact-c']);
+
+    // An input that runs again reaches its own circle alone.
+    await output('c', 'artifact-c-again');
+    expect(dataOf('t').inputSlots[1]).toMatchObject({ path: 'artifact-b' });
+    expect(holds()).toEqual(['artifact-b', 'artifact-c-again']);
+
+    // Its Undo.
+    await theServerMakesIt(before);
+    expect(holds()).toEqual(['artifact-a', 'artifact-b', 'artifact-c-again']);
+  });
+
+  test("a deletion in another tab, which moved the circles up there, is taken as it is made", async () => {
+    bindToDoc();
+    await fedByThree('curio.builtin/python-computation@1', CODE, { widgets: boxesPickedBy('input_2') });
+    const before = docDataflow();
+    const changes = watchDoc('t');
+    await theServerMakesIt({
+      ...before,
+      edges: before.edges.filter((e: any) => e.source !== 'b')
+        .map((e: any) => (e.source === 'c' ? { ...e, targetHandle: 'in_1' } : e)),
+      nodes: before.nodes.map((n: any) => (n.id !== 't' ? n : {
+        ...n, content: 'near = [!! input_? !!]\nfar = input_1', metadata: { ...n.metadata, widgets: boxesPickedBy('input_1') },
+      })),
+    });
+    expect(holds()).toEqual(['artifact-a', 'artifact-c']);
+    expect([dataOf('t').defaultCode, picksOf('t')]).toEqual(['near = [!! input_? !!]\nfar = input_1', ['input_1']]);
+    // This canvas renames nothing of its own.
+    expect(changes).toHaveLength(1);
+  });
+});
+
+describe('deleting an edge, with inputs a document types', () => {
+  test.each(CHARTS)("a chart's follow their circles where it reads a dataset, and nowhere else (%s)", async (chart) => {
+    await fedByThree(chart, `{
+      "data": {"name": "input_2"}, "title": "input_2",
+      "transform": [{"lookup": "id", "from": {"data": { "name" : "input_1" }, "key": "id", "fields": ["input_2"]}}],
+      "layer": [
+        {"data": {"name": "input_0"}, "mark": "bar"},
+        {"data": {"name": [!! input_2 !!]}, "mark": "rule", "encoding": {"y": {"field": "input_2"}}},
+        {"data": {"name": "input_2", "values": [{"data": {"name": "input_2"}}]}, "mark": "point"}
+      ]
+    }`);
+    await disconnect('b');
+    expect(dataOf('t').code).toBe(`{
+      "data": {"name": "input_1"}, "title": "input_2",
+      "transform": [{"lookup": "id", "from": {"data": { "name" : "[!! input_? !!]" }, "key": "id", "fields": ["input_2"]}}],
+      "layer": [
+        {"data": {"name": "input_0"}, "mark": "bar"},
+        {"data": {"name": [!! input_1 !!]}, "mark": "rule", "encoding": {"y": {"field": "input_2"}}},
+        {"data": {"name": "input_2", "values": [{"data": {"name": "input_2"}}]}, "mark": "point"}
+      ]
+    }`);
+    expect(dataOf('t').defaultCode).toBe(dataOf('t').code);
+    const { problems } = resolveReferences(dataOf('t').code, { widgets: [], inputs: [{ slot: 0 }, { slot: 1 }] }, 'json');
+    expect(problems.map((p) => p.message)).toEqual([
+      "[!! input_? !!]: the edge for this input was deleted. Drag one of this node's input chips here.",
+    ]);
+  });
+
+  test("a map's follow theirs where it names a table, but for one it makes or a name it gives", async () => {
+    await fedByThree(MAP, `{
+      "data": [
+        {"type": "join", "dataRef": "streets", "joinDataRef": "input_2"},
+        {"type": "sql", "query": "SELECT input_2.id FROM input_2, my_input_2 WHERE x > 0", "outputTableName": "input_7"}
+      ],
+      "map": {"id": "input_2", "basemap": {"source": {"urlTemplate": "input_1", "attribution": "input_1"}},
+        "layerRefs": [{"dataRef": "input_0", "title": "input_2", "getFnv": "input_2"}, {"dataRef": "input_2_1"},
+          {"dataRef": [!! input_2 !!]}, {"dataRef": "input_7"}]},
+      "compute": [{"dataRef": "input_2", "outputTableName": "input_2", "attributes": {"v": "input_2"}}],
+      "plot": {"dataRef": "input_2", "mapRef": "input_1"},
+      "links": [{"source": "input_1", "target": "input_2", "layer": "input_2"}]
+    }`);
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(`{
+      "data": [
+        {"type": "join", "dataRef": "streets", "joinDataRef": "input_1"},
+        {"type": "sql", "query": "SELECT input_1.id FROM input_1, my_input_2 WHERE x > 0", "outputTableName": "input_7"}
+      ],
+      "map": {"id": "input_2", "basemap": {"source": {"urlTemplate": "input_0", "attribution": "input_1"}},
+        "layerRefs": [{"dataRef": "[!! input_? !!]", "title": "input_2", "getFnv": "input_2"}, {"dataRef": "input_1_1"},
+          {"dataRef": [!! input_1 !!]}, {"dataRef": "input_7"}]},
+      "compute": [{"dataRef": "input_1", "outputTableName": "input_1", "attributes": {"v": "input_2"}}],
+      "plot": {"dataRef": "input_1", "mapRef": "input_0"},
+      "links": [{"source": "input_0", "target": "input_2", "layer": "input_2"}]
+    }`);
+  });
+
+  test('beside a circle an agent left empty, a typed name follows its place among the inputs, as the document reads it', async () => {
+    bindToDoc();
+    await fedByThree(MAP, '{"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_1"}, {"dataRef": "[!! input_2 !!]"}]}}');
+    const before = docDataflow();
+    await theServerMakesIt({ ...before, edges: before.edges.filter((e: any) => e.source !== 'a') });
+    // b is input_0 to the document by now, and c input_1: the first two of its inputs.
+    await disconnect('b');
+    expect(handleOf('c')).toBe('in_1');
+    expect(dataOf('t').code).toBe(
+      '{"map": {"layerRefs": [{"dataRef": "[!! input_? !!]"}, {"dataRef": "input_0"}, {"dataRef": "[!! input_1 !!]"}]}}',
+    );
+    // c, the one input left, is what both name.
+    expect(resolveReferences('"[!! input_1 !!]"', { widgets: [], inputs: [{ slot: 1 }] }, 'json').code).toBe('"input_0"');
+  });
+
+  test('the last edge goes with no typed name rewritten', async () => {
+    const map = '{"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_2"}]}}';
+    await fedByThree(MAP, map);
+    await disconnect('c');
+    expect(dataOf('t').code).toBe(map);
+  });
+});
+
+describe("deleting an edge into a Map Editor, whose edits name layers after its inputs", () => {
+  /** The node's code: the *inputs* its call hands the step, the layer of each
+   *  edit after the first, which is on the call's own, and what the call names. */
+  const written = (inputs: string, second: string, third: string, named: string) => [
+    '# my what-if',
+    `return curio_edit_features(${inputs}, [`,
+    '    {"op": "remove", "ids": [7]},',
+    `    {"op": "remove", "layer": "${second}", "ids": [8]},`,
+    `    {"op": "set", "layer": "${third}", "ids": [9], "column": "height", "value": 12},`,
+    `], key="osm_id", ${named})`,
+    '',
+  ].join('\n');
+  const THREE = written(
+    '[input_0, input_1, input_2]', 'input_1', 'input_2',
+    'layer="input_0", keys={"input_1": "osm_id", "input_2": "building_id"}, by_input=True',
+  );
+
+  test('each edit stays on its own input, and those of the one that went name none', async () => {
+    await fedByThree(MAP_EDITOR, THREE);
+    await disconnect('b');
+    expect(dataOf('t').code).toBe(written(
+      '[input_0, input_1]', 'input_?', 'input_1',
+      'layer="input_0", keys={"input_?": "osm_id", "input_1": "building_id"}, by_input=True',
+    ));
+  });
+
+  test('two that go at once leave the edits of the one input left', async () => {
+    await fedByThree(MAP_EDITOR, THREE);
+    await disconnect('a', 'b');
+    expect(dataOf('t').code).toBe(written(
+      'input_0', 'input_?', 'input_0', 'layer="input_?", keys={"input_?": "osm_id", "input_0": "building_id"}',
+    ));
+  });
+
+  test('a layer that names itself keeps its name, and the call stops where its edits could land on the one table left', async () => {
+    const named = THREE.replace('layer="input_0"', 'layer="table_osm_buildings"');
+    await fedByThree(MAP_EDITOR, named);
+    await disconnect('b');
+    expect(dataOf('t').code).toBe(written(
+      '[input_0, input_1]', 'input_?', 'input_1',
+      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_1": "building_id"}, by_input=True',
+    ));
+    // The code does not say which of the two brings the layer.
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(written(
+      '[[!! input_? !!], input_0]', 'input_?', 'input_0',
+      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_0": "building_id"}, by_input=True',
+    ));
+  });
+
+  test('the last one goes with no edit rewritten', async () => {
+    await fedByThree(MAP_EDITOR, THREE);
+    await disconnect('c');
+    expect(dataOf('t').code).toBe(THREE);
   });
 });

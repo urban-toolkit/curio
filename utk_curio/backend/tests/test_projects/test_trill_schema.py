@@ -496,6 +496,15 @@ ACCEPTED = {
             {"name": "season", "type": "choice", "default": "summer", "options": {"choices": ["summer", "winter"]}},
         ]
     ),
+    # Its input's connection was deleted, and the canvas closed the circles up:
+    # the pick names no circle, and a run says so.
+    "a dataset picked by an input whose connection was deleted": lambda d: _node(d)["metadata"].update(
+        widgets=[
+            {"name": name, "type": "dataset", "default": "",
+             "options": {"pickedBy": by, "choices": {"W042": "data.test.w042-records"}}}
+            for name, by in (("data", "input_?"), ("later", "input_?.camera"))
+        ]
+    ),
     "a scenario with every field": lambda d: d["dataflow"].update(scenarios=[{
         "id": "s1", "name": "Twice as tall", "color": "#e76f51", "description": "Every building doubled",
         "nodes": ["n1"], "collapsed": True, "box": {"x": 120, "y": -40.5},

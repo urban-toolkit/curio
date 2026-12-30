@@ -49,7 +49,8 @@ def _node(node_id: str, node_type: str, title: str, content: str, *widgets) -> d
 @pytest.fixture()
 def flood(client, user_and_token, tmp_curio):
     """The depth loaders, and what picks each one's dataset: a node with a
-    widget, a node with none, and nothing."""
+    widget, a node with none, nothing, and an input whose connection was
+    deleted."""
     from utk_curio.backend.app.projects.services import _user_dir_key
 
     user, token = user_and_token
@@ -63,6 +64,7 @@ def flood(client, user_and_token, tmp_curio):
                 _node("with", DL, "Depth with NbS", LOADS, _picked("input_1")),
                 _node("reported", DL, "Reported depth", LOADS, _picked("input_0")),
                 _node("alone", DL, "Depth alone", LOADS, _picked("input_0"), YEAR),
+                _node("left", DL, "Depth left", LOADS, _picked("input_?")),
             ],
             "edges": [
                 {"id": "period-with", "source": "period", "target": "with", "targetHandle": "in_1"},
@@ -99,6 +101,9 @@ SAID = {
                 "returns instead (node report)",
     "alone": "Data of Depth alone is picked by input_0, and no node is connected to that input: connect one that "
              "returns one of its choices there: 2020 - 2050, 2050 - 2080",
+    # Nobody can connect a node to an input the canvas closed the circles over.
+    "left": "Data of Depth left is picked by input_?, an input whose connection was deleted, and a run reads no other "
+            "value: leave this one out, and tell the user that no input picks Data any more",
 }
 
 
