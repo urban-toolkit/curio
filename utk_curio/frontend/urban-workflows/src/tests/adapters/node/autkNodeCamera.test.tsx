@@ -30,8 +30,8 @@ jest.mock(
 jest.mock('@urban-toolkit/autk-db', () => ({}), { virtual: true });
 jest.mock('@urban-toolkit/autk-map', () => ({}), { virtual: true });
 jest.mock('@urban-toolkit/autk-plot', () => ({}), { virtual: true });
-// The one export the grammar's build reads of autk-core as it loads.
-jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkApplyCamera').autkCoreAtLoad(), { virtual: true });
+// autk-core whole: the grammar's build reads it as it loads, and the node's run asks it which way it goes.
+jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
 
 import { drawnMaps, grammarRuns, markNodeErrored, resetAutkNodeMocks } from '../../_support/autkNodeMocks';

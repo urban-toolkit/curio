@@ -416,6 +416,13 @@ export const ONE_ROW = {
   features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [0, 0] }, properties: { pop: 1 } }],
 };
 
+/**
+ * That row in a coordinate system autk-core does not know, so a map of it is
+ * drawn on a database (adapters/node/autkDrawnDirectly): for a suite of what a
+ * node does with one.
+ */
+export const ONE_ROW_FOR_A_DATABASE = { ...ONE_ROW, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::26971' } } };
+
 /** The FeatureCollection the node's input reads. */
 export const nodeInput: { current: any } = { current: ONE_ROW };
 

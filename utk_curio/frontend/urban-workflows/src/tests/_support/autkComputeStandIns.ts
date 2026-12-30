@@ -172,8 +172,11 @@ export function grammarBuild(): any {
 /**
  * autk-core, as CommonJS: its package names its ES build before its CommonJS
  * one, so the grammar gets this one, as the other tests of Autark's builds do.
+ * It copies a shape's members with `structuredClone`, which jsdom's window does
+ * not have.
  */
 export function autkCoreBuild(): any {
+  (globalThis as any).structuredClone ??= (value: unknown) => JSON.parse(JSON.stringify(value));
   return jest.requireActual(`${AUTARK}/autk-core/dist/autk-core.umd.cjs`);
 }
 

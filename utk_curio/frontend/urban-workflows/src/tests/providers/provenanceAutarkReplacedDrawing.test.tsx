@@ -9,7 +9,9 @@
  *
  * The test runs the real node behavior into the real provider, as
  * provenanceAutarkRunKinds.test.tsx does, with a stand-in grammar that loads
- * each source on the database the node hands it (`grammarLoads`).
+ * each source on the database the node hands it (`grammarLoads`). The map draws
+ * a row in a system only autk-db knows (`ONE_ROW_FOR_A_DATABASE`), so it has
+ * one.
  */
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
@@ -49,7 +51,9 @@ import ProvenanceProvider, { useProvenanceContext, NodeExecRecord } from '../../
 import { useAutkGrammarBehavior } from '../../adapters/node/autkGrammarBehavior';
 import * as pageDatabases from '../../adapters/node/autkDbClose';
 import { closeAutkDb, newAutkDb } from '../../adapters/node/autkDbClose';
-import { grammarLoads, grammarRuns, heldDraws, resetAutkNodeMocks, showToast } from '../_support/autkNodeMocks';
+import {
+  grammarLoads, grammarRuns, heldDraws, nodeInput, ONE_ROW_FOR_A_DATABASE, resetAutkNodeMocks, showToast,
+} from '../_support/autkNodeMocks';
 import { stubWebGpu, unstubWebGpu } from '../_support/autkNode';
 
 const MAP_ID = '8c1d5e2a-4b7f-4c3e-9a6d-1f0b2e7c5a93';
@@ -93,6 +97,7 @@ function mountMap(written: string) {
 beforeEach(() => {
   jest.clearAllMocks();
   resetAutkNodeMocks();
+  nodeInput.current = ONE_ROW_FOR_A_DATABASE;
   grammarLoads.on = true;
   mockDatabases.length = 0;
   // Every place free, as on a page just opened.

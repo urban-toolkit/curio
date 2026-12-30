@@ -1997,8 +1997,9 @@ def test_a_run_goes_through_a_map_that_nobody_has_written_and_leaves_the_page_no
             f"opening the page and one pick started {len(started)} runs, not one each" + visitor.story()
         )
         assert _steps_sent(visitor.asked) == [], "a run left the page a step to run" + visitor.story()
-        # The page draws the map meanwhile: its database asks for DuckDB's extension, sometimes before this line.
-        assert _beyond_viewer_runs(visitor) == [], (
+        # The page draws the map meanwhile, without the database that would ask for DuckDB's extension: it only draws
+        # its input (adapters/node/autkDrawnDirectly.ts).
+        assert _not_a_viewer_route(visitor.asked) == [], (
             "the dashboard asked the server for more than a viewer's run" + visitor.story()
         )
     finally:
