@@ -961,13 +961,18 @@ def crown_heights_first_version(ctx: Ctx) -> None:
 
     # Every planned node, found by the title it holds (_by_title), is named as
     # the example names it, which its header shows on the canvas too, and
-    # holds the example's code or document, its widgets set alike.
+    # holds the example's code or document, its widgets set alike. A loader a
+    # plan makes holds its template's Data widget too, with no dataset picked:
+    # the example's name their dataset in their code, and hold none.
     saved = _saved(ctx, token, project_id)
     built = {ref: _by_title(saved, nodes[node_id]["title"]) for ref, node_id in refs.items()}
+    settings = {
+        ref: {**({"data": ""} if nodes[node_id]["type"] == "curio.builtin/data-loading" else {}), **_settings(nodes[node_id])}
+        for ref, node_id in refs.items()
+    }
     wrong = {
         ref: [node.get("content"), _settings(node)] for ref, node in built.items()
-        if not _same_code(node.get("content") or "", nodes[refs[ref]]["content"])
-        or _settings(node) != _settings(nodes[refs[ref]])
+        if not _same_code(node.get("content") or "", nodes[refs[ref]]["content"]) or _settings(node) != settings[ref]
     }
     assert not wrong, f"the first version holds other code or settings than the example's: {wrong}"
     by_ref = {ref: node["id"] for ref, node in built.items()}
