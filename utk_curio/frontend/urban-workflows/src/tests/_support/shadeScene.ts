@@ -9,6 +9,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { autkCoreBuild } from './autkComputeStandIns';
 
+// jsdom's window has no structuredClone, which every browser has and the node's run of a shade pass asks for.
+(globalThis as any).structuredClone ??= (value: unknown) => JSON.parse(JSON.stringify(value));
+
 const SCENE = JSON.parse(fs.readFileSync(path.join(__dirname, '../fixtures/shade-by-hand.json'), 'utf8'));
 
 /** What the passes of `shadePass` give, by hand. */
