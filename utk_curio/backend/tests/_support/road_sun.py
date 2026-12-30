@@ -31,7 +31,7 @@ WALL_STREET = "35-autark-sky-seen-from-the-street.json"
 
 #: Minutes of sun a road, on average, between 7 AM and 8 PM on the June
 #: solstice: the Loop's, and Back Bay's in each of its scenarios.
-LOOP_SUN = 374.45
+LOOP_SUN = 374.47
 BACK_BAY_SUN = {"Baseline": 399.57, "Twice as tall": 318.05, "Two towers removed": 407.70}
 #: The share of sky a street around Wall Street sees, on average.
 WALL_STREET_SKY = 0.391

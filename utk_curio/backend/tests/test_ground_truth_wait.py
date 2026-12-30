@@ -12,8 +12,8 @@ call that waits out the sandbox's limit leaves no run behind it.
 
 A Python node below an Autark compute step reads what a graphics card made. The
 run has none of that, so it leaves the node out, as it does one below an Autark
-node that loads: handed the step's own inputs in its place, example 54's node
-below Shade Casters failed (run 52701486213).
+node that loads: handed the step's own inputs in its place, the node would fail,
+as example 06's Sunlight change below its two Measure Shade nodes would.
 
 Browser-free, so it lives in the unit sweep, as test_artifact_snapshots.py
 does.
@@ -73,9 +73,9 @@ def test_the_ground_truth_call_waits_out_the_sandboxs_node_limit(monkeypatch):
 
 
 def test_a_python_node_below_a_compute_step_has_no_ground_truth(monkeypatch):
-    """Example 54 has one: it reads Shade Casters. Each other Python node of it has its ground truth."""
-    expected, _waits = _ground_truth(monkeypatch, os.path.join(REPO_ROOT, "docs", "examples", "54-lunchtime-sun.json"))
-    assert set(expected) == {
-        "city-buildings", "the-park", "day-and-hours", "around-the-park", "nearby-buildings",
-        "city-streets", "nearby-streets", "city-benches", "park-benches",
-    }
+    """Example 06's Sunlight change reads two Measure Shade nodes, each with the
+    city on one circle and the sun's steps on another. It has no ground truth,
+    and nor has any other node of the example, since an Autark node loads all of
+    it: the run sends nothing to the sandbox."""
+    expected, waits = _ground_truth(monkeypatch, os.path.join(REPO_ROOT, "docs", "examples", "06-back-bay-road-sunlight.json"))
+    assert (expected, waits) == ({}, [])
