@@ -3507,6 +3507,7 @@ def change_dataflow(user, project_id: str, body: dict) -> dict:
     with the dataflow then."""
     from utk_curio.backend.app.collaboration import doc_mapping, history
     from utk_curio.backend.app.projects import changes, followed_names
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
     from utk_curio.common.autk_data_compiler import AutkCompileError
 
     own, ukey = _history_to_change(user, project_id)
@@ -3520,7 +3521,7 @@ def change_dataflow(user, project_id: str, body: dict) -> dict:
             live = dataflow_docs.live(ukey, own)
             flow = changes.landed(body.get("from"), body.get("to"), live.get("dataflow") or {})
             try:
-                followed_names.follow(live.get("dataflow") or {}, flow, lambda: kinds)
+                followed_names.follow(live.get("dataflow") or {}, flow, lambda: kinds, packages=TemplateGrammars.for_account(ukey))
             except AutkCompileError as exc:
                 raise history.HistoryError(f"Nothing was changed. {exc}", 503) from exc
             dataflow_docs.put(ukey, own, {**live, "dataflow": flow}, over=live,

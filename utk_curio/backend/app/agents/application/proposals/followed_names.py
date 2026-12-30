@@ -11,6 +11,7 @@ from typing import Callable
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.projects.followed_names import follow, nodes_of, output_kinds, take_texts, texts_of
+from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 from utk_curio.common.autk_data_compiler import AutkCompileError
 
 
@@ -52,6 +53,6 @@ class Following:
 
     def _followed(self, now: dict) -> list[str]:
         try:
-            return follow(self.was, now, self.kinds)
+            return follow(self.was, now, self.kinds, packages=TemplateGrammars.for_account(self.user_key))
         except AutkCompileError as exc:
             raise AgentServiceError(f"The connections stay as they were. {exc}", 503) from exc

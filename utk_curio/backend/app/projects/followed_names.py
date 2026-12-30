@@ -45,13 +45,14 @@ _KINDS = {
 _NUMBERED = re.compile(r"input_\d|· part \d|^\s*\d+\s*$")
 
 
-def follow(was: dict, now: dict, kinds: Callable[[], dict], *, packages=None) -> list[str]:
+def follow(was: dict, now: dict, kinds: Callable[[], dict], *, packages) -> list[str]:
     """Have the names in the texts of *now*, a dataflow whose connections were
     changed from *was*, follow their tables, in place, but for a text the
     change wrote itself. *kinds* gives the data type of each output there is,
     by its node (:func:`output_kinds`), and is asked only when a name may move.
-    The nodes whose texts changed. Raises ``AutkCompileError`` when Node cannot
-    say."""
+    *packages* (the ``TemplateGrammars`` of the account whose dataflow it is)
+    says what each node is. The nodes whose texts changed. Raises
+    ``AutkCompileError`` when Node cannot say."""
     before, after = _edges(was), _edges(now)
     if not _moves(before, after):
         return []
@@ -145,9 +146,7 @@ def _moves(before: list, after: list) -> bool:
 
 
 def _kinds_of(packages) -> Callable[[dict], Optional[str]]:
-    from utk_curio.backend.app.projects.template_grammars import VEGA_LITE, TemplateGrammars
-
-    packages = packages or TemplateGrammars.for_account()
+    from utk_curio.backend.app.projects.template_grammars import VEGA_LITE
 
     def kind_of(node: dict) -> Optional[str]:
         declared = packages.node(node.get("type"))

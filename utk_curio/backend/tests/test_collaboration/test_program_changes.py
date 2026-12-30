@@ -14,6 +14,8 @@ import copy
 
 import pytest
 
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
+
 from .test_dataflow_docs import room  # noqa: F401 - kept is made of it
 from .test_history import _auth, _code_of, _http, _node_ids, _points, _set_fields, _synced, _type, kept  # noqa: F401
 
@@ -159,6 +161,21 @@ def test_a_connection_it_takes_out_has_the_names_of_the_others_follow_their_inpu
     back = _http(kept).post(f"/api/projects/{kept.project_id}/history/{version}/put-back", headers=_auth(kept))
     assert back.status_code == 200, back.get_json()
     assert _code_of(_read(kept), "both") == '{"data": {"name": "input_1"}}'
+
+
+def test_a_map_of_a_package_only_the_owner_has_follows_too(kept):
+    """Only the manifest in alice's store, as Save as package node writes it, says what its node is."""
+    hold_own_package(kept.users["alice"])
+    was = _read(kept)
+    wanted = _with_a_chart_of_two(was, "input_1")
+    _node(wanted, "both").update(type=OWN_AUTARK, content='{"map": {"layerRefs": [{"dataRef": "input_1"}]}}')
+    assert _change(kept, was, wanted).status_code == 200
+    was = _read(kept)
+
+    answer = _change(kept, {"edges": was["edges"]}, {"edges": [edge for edge in was["edges"] if edge["id"] != "b0"]})
+
+    assert answer.status_code == 200, answer.get_json()
+    assert _code_of(_read(kept), "both") == '{"map": {"layerRefs": [{"dataRef": "input_0"}]}}'
 
 
 def test_a_document_it_writes_itself_as_it_takes_a_connection_out_stays_as_it_wrote_it(kept):

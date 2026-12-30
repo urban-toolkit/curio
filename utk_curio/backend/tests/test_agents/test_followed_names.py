@@ -26,6 +26,7 @@ from utk_curio.backend.tests.test_agents.test_agent_changes import (
     _undo,
 )
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play
 from utk_curio.backend.tests.test_agents.test_selected_rows_below_several_inputs import POOL, _outputs
 from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401 - flow, sandbox and script are fixtures
@@ -83,6 +84,20 @@ def test_a_plan_that_takes_a_connection_out_leaves_the_chart_on_its_input_and_it
     undone = _undo(client, token, project, att, card["changeId"])
     assert undone.status_code == 200, undone.get_json()
     assert _drawn(client, token, project) == (_draws("input_1"), {"parks": "in", "trees": "in_1"})
+
+
+def test_a_map_of_a_package_only_the_account_has_follows_a_plan_too(client, user_and_token, tmp_curio, monkeypatch):
+    """Only the manifest in its store, as Save as package node writes it, says what its node is."""
+    user, token = user_and_token
+    hold_own_package(user)
+    draws = '{"map": {"layerRefs": [{"dataRef": "%s"}]}}'
+    nodes = [*_nodes()[:2], {**_nodes()[2], "type": OWN_AUTARK, "content": draws % "input_1"}]
+    project, att = _setup(client, user, token, coord=DFB, nodes=nodes, edges=_edges())
+    body, _ = _ask(client, token, project, att, monkeypatch,
+                   ["Here.\n" + _plan_tail({"goal": "trees alone", "removeEdges": ["from-parks"]})])
+
+    _the_card(body)
+    assert _drawn(client, token, project) == (draws % "input_0", {"trees": "in_1"})
 
 
 def test_a_plan_that_puts_a_node_in_anothers_place_leaves_every_name_as_it_was(client, drawn, monkeypatch):
