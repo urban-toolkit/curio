@@ -131,8 +131,27 @@ const NO_GEOMETRY = {
   },
 };
 
+/**
+ * A tower and its podium, with columns on the building itself: what a join
+ * counted there, what a pass wrote, and tags of its own, a height among them,
+ * as autk-db puts those of an OpenStreetMap relation there. The podium has no
+ * height.
+ */
+const WITH_ITS_OWN = {
+  type: "Feature",
+  id: 41,
+  geometry: { type: "GeometryCollection", geometries: [TOWER, PODIUM] },
+  properties: {
+    building_id: 41, name: "The Block", height: "99", min_height: "3", design_block: 2,
+    sjoin: { count: { trees: 7 } }, compute: { shown: "loss" },
+    parts: [{ geometryIndex: 0, id: 41, name: "The Tower", height: "80" }, { geometryIndex: 1, id: 42, building: "yes" }],
+  },
+};
+
 /** The buildings getLayer gives for the test running: mockBuildings, or a test's own. */
 let mockGiven: () => any = mockBuildings;
+/** Where autk-db says their table came from: `osm`, or a layer it was handed. */
+let mockSource: string | undefined;
 
 class mockAutkDb {
   init() { return Promise.resolve(); }
@@ -140,11 +159,11 @@ class mockAutkDb {
   getCurrentWorkspace() { return "autk"; }
   setWorkspace() { return Promise.resolve(); }
   loadOsm() { return Promise.resolve(); }
-  getLayersMetadata() { return [{ name: "table_osm_buildings", type: "buildings" }]; }
+  getLayersMetadata() { return [{ name: "table_osm_buildings", type: "buildings", ...(mockSource ? { source: mockSource } : {}) }]; }
   getLayer() { return Promise.resolve(mockGiven()); }
 }
 
-beforeEach(() => { mockGiven = mockBuildings; });
+beforeEach(() => { mockGiven = mockBuildings; mockSource = undefined; });
 
 const SOURCES = [{
   type: "osm",
@@ -205,6 +224,29 @@ describe.each([
     };
     const parts = await partsOf();
     expect(parts.map((part: any) => ({ geometry: part.geometry, properties: part.properties }))).toEqual(EXPECTED);
+  });
+
+  test("each part of an OpenStreetMap building keeps what a join and a pass wrote on the building, and none of its own tags", async () => {
+    mockSource = "osm";
+    mockGiven = () => ({ type: "FeatureCollection", features: [JSON.parse(JSON.stringify(WITH_ITS_OWN))] });
+    const written = { sjoin: { count: { trees: 7 } }, compute: { shown: "loss" }, building_id: 41 };
+    const parts = await partsOf();
+    // autk-db names the element each part is, so its id is a column of the row too.
+    expect(parts.map(({ properties: { osm_id: _id, ...tags } }: any) => tags)).toEqual([
+      { name: "The Tower", height: 80, ...written },
+      { building: "yes", ...written },
+    ]);
+  });
+
+  test("each part of any other building keeps the building's columns under its own, but not its height or its base", async () => {
+    mockSource = "geojson";
+    mockGiven = () => ({ type: "FeatureCollection", features: [JSON.parse(JSON.stringify(WITH_ITS_OWN))] });
+    const kept = { building_id: 41, design_block: 2, sjoin: { count: { trees: 7 } }, compute: { shown: "loss" } };
+    expect((await partsOf()).map((part: any) => part.properties)).toEqual([
+      { ...kept, name: "The Tower", height: "80" },
+      // The podium has no height of its own, and the building's is not its.
+      { ...kept, name: "The Block", building: "yes" },
+    ]);
   });
 });
 

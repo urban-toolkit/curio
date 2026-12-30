@@ -439,7 +439,7 @@ export async function readBackTable(
     const geojson: any = await db.getLayer(name);
     const type = table?.type ?? 'polygons';
     if (Array.isArray(geojson?.features)) geojson.features = withOsmNumbers(table, withOsmIds(table, geojson.features));
-    if (type === 'buildings' && Array.isArray(geojson?.features)) geojson.features = explodeBuildingParts(geojson.features);
+    if (type === 'buildings' && Array.isArray(geojson?.features)) geojson.features = explodeBuildingParts(geojson.features, table?.source);
     if (geojson && typeof geojson === 'object') geojson.crs = workspaceCrs(geojson, workspace, crsOf, fallback);
     return { name, type, geojson, ...(workspace ? { workspace } : {}) };
 }

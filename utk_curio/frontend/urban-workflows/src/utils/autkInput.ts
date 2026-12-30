@@ -1005,6 +1005,12 @@ export function heightUses(spec: any): HeightUses {
  * holds no key of a height that holds no number (`withoutEmptyBuildingHeights`),
  * and any other source is the same object. A table is a buildings table when it
  * is typed so or a layer draws it so.
+ *
+ * One that a layer draws so and that names no type of its own is loaded as
+ * buildings when a row of it is a building of several parts, each a geometry
+ * that `properties.parts` names by its place. Loaded as plain areas, it would
+ * give a row for each geometry with every part listed on each, which autk-map
+ * refuses.
  */
 export function heightsAtUse<T extends { type?: unknown; geojsonObject?: unknown; outputTableName?: unknown; layerType?: unknown; workspace?: unknown }>(
   source: T,
@@ -1017,7 +1023,12 @@ export function heightsAtUse<T extends { type?: unknown; geojsonObject?: unknown
   const geojsonObject = uses.zero.has(key)
     ? withoutEmptyBuildingHeights(fc)
     : uses.numbered.has(key) ? withDefaultHeights(fc) : fc;
-  return geojsonObject === fc ? source : { ...source, geojsonObject };
+  const inParts = source.layerType === undefined && (fc.features ?? []).some((feature) => {
+    const parts = feature?.properties?.parts;
+    return Array.isArray(parts) && parts.length > 0;
+  });
+  if (geojsonObject === fc && !inParts) return source;
+  return { ...source, geojsonObject, ...(inParts ? { layerType: "buildings" } : {}) };
 }
 
 /**
