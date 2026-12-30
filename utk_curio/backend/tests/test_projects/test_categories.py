@@ -188,6 +188,12 @@ def test_a_node_from_a_scout_package_tags_the_dataflow_scout(node_type):
     assert _tags([node]) == ["SCOUT"]
 
 
+def test_zonal_mean_tags_no_dataflow_scout():
+    """It sits beside SCOUT's raster nodes, and is not one of them."""
+    node = {"id": "a", "type": "curio.rasterization/zonal-mean@1", "content": ""}
+    assert _tags([node]) == ["GeoPandas"]
+
+
 def test_a_node_from_a_scout_model_package_tags_the_dataflow_scout():
     node = {"id": "a", "type": "model.scout.deep-umbra/accumulated-shadow@1", "content": ""}
     assert _tags([node]) == ["SCOUT"]

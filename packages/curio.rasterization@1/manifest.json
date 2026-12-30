@@ -5,11 +5,6 @@
     "major": 1
   },
   "createdAt": "2026-10-05T00:00:00Z",
-  "dataflowCategories": {
-    "tags": [
-      "SCOUT"
-    ]
-  },
   "dependencies": {
     "js": {},
     "packages": {},
@@ -70,6 +65,9 @@
       "paletteOrder": 0,
       "source": "sources/raster-calculator.py",
       "dataflowCategories": {
+        "tags": [
+          "SCOUT"
+        ],
         "dataTypes": [
           "Rasters"
         ]
@@ -136,6 +134,9 @@
         }
       ],
       "dataflowCategories": {
+        "tags": [
+          "SCOUT"
+        ],
         "dataTypes": [
           "Rasters"
         ]

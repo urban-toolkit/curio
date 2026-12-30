@@ -147,13 +147,14 @@ def test_it_holds_the_three_raster_nodes_only():
 
 
 def test_it_carries_the_scout_tag_and_its_raster_nodes_rasters():
-    """SCOUT's raster nodes tag a dataflow SCOUT, from this package's
-    manifest; the Vega-Lite package's charts tag it nothing."""
+    """SCOUT's two raster nodes tag a dataflow SCOUT, from their templates in
+    this package's manifest; Zonal Mean, which is not SCOUT's, does not, and
+    the Vega-Lite package's charts tag it nothing."""
     manifest = _manifest()
-    assert manifest["dataflowCategories"] == {"tags": ["SCOUT"]}
+    assert "dataflowCategories" not in manifest
     assert {t["id"]: t["dataflowCategories"] for t in manifest["templates"]} == {
-        "raster-calculator": {"dataTypes": ["Rasters"]},
-        "rasterize-buildings": {"dataTypes": ["Rasters"]},
+        "raster-calculator": {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+        "rasterize-buildings": {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
         "zonal-mean": {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     }
 

@@ -53,11 +53,10 @@ SHIPPED = {
     # OpenStreetMap Buildings: its code is a call into its package's module.
     ("curio.openstreetmap@1", "openstreetmap-buildings"): {"dataTypes": ["Geometries", "OpenStreetMap"]},
     ("curio.parcel-history@1", "link-lots"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Geometries"]},
-    # Rasterization: SCOUT on every node, Rasters on its three raster nodes. The
+    # Rasterization: SCOUT on SCOUT's two nodes, Rasters on its three. The
     # Vega-Lite package declares none: its charts are not SCOUT's.
-    ("curio.rasterization@1", None): {"tags": ["SCOUT"]},
-    ("curio.rasterization@1", "raster-calculator"): {"dataTypes": ["Rasters"]},
-    ("curio.rasterization@1", "rasterize-buildings"): {"dataTypes": ["Rasters"]},
+    ("curio.rasterization@1", "raster-calculator"): {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+    ("curio.rasterization@1", "rasterize-buildings"): {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
     ("curio.rasterization@1", "zonal-mean"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     # Weather: UTCI from raster + weather reads its hour from a pandas table,
     # and UTCI Zonal Mean takes and gives a GeoDataFrame, which example 09's
