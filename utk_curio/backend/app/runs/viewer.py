@@ -145,8 +145,9 @@ MAX_EVENTS_PER_RUN = 5000
 #: The most a page's result of a step only a browser runs may weigh.
 MAX_TAB_RESULT_BYTES = 64 * 1024 ** 2
 #: The shapes that result comes in, as an Autark node hands on its layers: one
-#: layer (``geodataframe``), or several (``outputs``).
-TAB_RESULT_KINDS = frozenset({"geodataframe", "outputs"})
+#: layer, of rows (``geodataframe``) or of cells (``raster``), or several
+#: (``outputs``).
+TAB_RESULT_KINDS = frozenset({"geodataframe", "outputs", "raster"})
 
 NO_KEYS_MESSAGE = (
     "This node reads an API key (curio_secret), and a run a dashboard's viewer "
@@ -1018,6 +1019,8 @@ def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str
         return "A page's result of a step must carry its data."
     elif value["dataType"] == "outputs" and isinstance(value["data"], list):
         layers = value["data"]
+    elif value["dataType"] == "raster":
+        layers = [value]
     if not all(is_a_layer(layer) for layer in layers):
         return "A page's result of a step must hold its layers, not name outputs."
     return None
