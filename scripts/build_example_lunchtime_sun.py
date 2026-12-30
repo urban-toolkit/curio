@@ -153,30 +153,34 @@ return gpd.GeoDataFrame({"around": ["the ten that shade it most"]}, geometry=[bo
 # ---------------------------------------------------------------------------
 
 VEGA = "https://vega.github.io/schema/vega-lite/v6.json"
-#: The day and the hours in words, from the rows: each has those of the steps
-#: that count. Many days have no one date, and can have several hours.
-WHEN = {"calculate": (
-    "datum.period + (datum.day ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '')"
-    " + (datum.counted_from ? ', ' + datum.counted_from + ' to ' + datum.counted_to : '')"
-), "as": "when"}
+#: The day and the hours in words, from the rows, which hold those of the steps
+#: that count. The date and the hours are left out where the days differ in them.
+WHEN = [
+    {"joinaggregate": [{"op": "distinct", "field": "day", "as": "dates"}, {"op": "distinct", "field": "counted_from", "as": "starts"}]},
+    {"calculate": "datum.period + (datum.day && datum.dates == 1 ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '')", "as": "on"},
+    {"calculate": "datum.counted_from && datum.starts == 1 ? datum.counted_from + ' to ' + datum.counted_to : ''", "as": "from"},
+]
+TITLE, UNDER_IT = {"fontSize": 13, "fontWeight": 600}, {"fontSize": 11, "color": "#4b5563"}
 
 
-def said(field: str, y: int, before: list, **more) -> dict:
-    """The text that the rows hold in *field*, the same in each, *y* pixels
-    above the plot: a title that follows the day."""
+def said(field: str, before: list, look: dict, line: int, **data) -> dict:
+    """The text that the rows hold in *field*, the same in each, *line* lines
+    above the plot: a title that follows the day. It is cut at the plot's own
+    width, since a chart that fits its node gives way to a longer one until
+    nothing of it is left."""
     return {
+        **data,
         "transform": [*before, {"aggregate": [{"op": "count", "as": "rows"}], "groupby": [field]}],
-        "mark": {"type": "text", "align": "left", "baseline": "bottom", "clip": False, **more},
-        "encoding": {"text": {"field": field, "type": "nominal"}, "x": {"value": 0}, "y": {"value": -y}},
+        "mark": {"type": "text", "align": "left", "baseline": "bottom", "clip": False, "limit": {"expr": "width"}, **look},
+        "encoding": {"text": {"field": field, "type": "nominal"}, "x": {"value": 0}, "y": {"value": 8 - 16 * line}},
     }
 
 
-def titled(title: str, y: int) -> dict:
-    return said("title", y, [{"calculate": f"'{title}'", "as": "title"}], fontSize=13, fontWeight=600)
-
-
-def when(y: int, **data) -> dict:
-    return {**data, **said("when", y, [WHEN], fontSize=11, color="#4b5563")}
+def titled(title: str, under: tuple = (), **data) -> list:
+    """The lines above a chart: its title, the day, the hours, and what else is *under* them."""
+    lines = [("title", [{"calculate": f"'{title}'", "as": "title"}], TITLE, {}), ("on", WHEN, UNDER_IT, data), ("from", WHEN, UNDER_IT, data),
+             *((field, before, UNDER_IT, {}) for field, before in under)]
+    return [said(field, before, look, len(lines) - at, **more) for at, (field, before, look, more) in enumerate(lines)]
 
 
 def picks(field: str) -> list:
@@ -190,7 +194,7 @@ def lit(value, other) -> dict:
 
 
 OUTLINED = {"stroke": lit(LIT, None), "strokeWidth": lit(2, 0)}
-ROWS_AXIS = {"labelLimit": 190, "ticks": False, "domain": False}
+ROWS_AXIS = {"labelLimit": 150, "ticks": False, "domain": False}
 
 STREETS_CHART = {
     "$schema": VEGA,
@@ -214,8 +218,7 @@ STREETS_CHART = {
                             {"field": "shade_minutes", "type": "quantitative", "title": "Minutes in shade", "format": ".0f"}],
             },
         },
-        titled("The sunniest streets", 24),
-        when(8),
+        *titled("The sunniest streets"),
     ],
     "config": {"view": {"stroke": None}},
 }
@@ -248,15 +251,13 @@ BENCHES_CHART = {
                             {"field": "share", "type": "quantitative", "title": "Share in shade", "format": ".0%"}],
             },
         },
-        titled("The benches, a row for each, the sunniest at the top", 40),
-        when(24),
-        said("found", 8, [
+        *titled("Each bench, the sunniest at the top", under=[("found", [
             {"aggregate": [{"op": "count", "as": "steps"}], "groupby": ["bench", "sun", "counted"]},
             {"calculate": "datum.sun >= datum.counted ? 1 : 0", "as": "always"},
             {"calculate": "datum.sun >= datum.counted / 2 ? 1 : 0", "as": "half"},
             {"aggregate": [{"op": "count", "as": "benches"}, {"op": "sum", "field": "always", "as": "always"}, {"op": "sum", "field": "half", "as": "half"}]},
             {"calculate": "'In the sun all the time: ' + datum.always + ' of ' + datum.benches + '. At least half of it: ' + datum.half + '.'", "as": "found"},
-        ], fontSize=11, color="#4b5563"),
+        ])]),
     ],
     "config": {"view": {"stroke": None}},
 }
@@ -272,7 +273,7 @@ CASTERS_CHART = {
             "params": picks("building_id"),
             "mark": {"type": "bar", "cursor": "pointer"},
             "encoding": {
-                "x": {"field": "shade_minutes", "type": "quantitative", "title": "Minutes of shade on the park, on average over its open ground"},
+                "x": {"field": "shade_minutes", "type": "quantitative", "title": "Minutes of shade on the park, and its part of it all"},
                 "y": {"field": "building", "type": "nominal", "sort": {"field": "rank", "op": "min"}, "title": None, "axis": ROWS_AXIS},
                 "color": {"value": SHADED},
                 **OUTLINED,
@@ -289,8 +290,7 @@ CASTERS_CHART = {
                 "text": {"field": "share", "type": "quantitative", "format": ".0%"},
             },
         },
-        titled("The buildings that shade the park most, and their part of its shade", 24),
-        when(8, data={"name": "[!! input_1 !!]"}),
+        *titled("The buildings that shade the park most", data={"name": "[!! input_1 !!]"}),
     ],
     "config": {"view": {"stroke": None}},
 }
