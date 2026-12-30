@@ -234,12 +234,13 @@ def is_picked(widget: dict) -> bool:
     return isinstance(options, dict) and "pickedBy" in options
 
 
-def picked_by(widget: dict) -> tuple[int, str | None] | None:
+def picked_by(widget: dict, option: str = "pickedBy") -> tuple[int, str | None] | None:
     """The circle and the key a picked dataset widget reads: ``(k, key)`` for
     ``input_<k>.<key>``, ``(k, None)`` for ``input_<k>``; None when its
-    ``pickedBy`` names no circle."""
+    ``pickedBy`` names no circle. A menu names its list the same way, in the
+    *option* ``choicesFrom`` (:func:`choices_from`)."""
     options = widget.get("options") if isinstance(widget.get("options"), dict) else {}
-    by = options.get("pickedBy")
+    by = options.get(option)
     match = PICKED_BY_RE.fullmatch(by) if isinstance(by, str) else None
     if match is None or int(match.group(1)) > MAX_PICKED_SLOT:
         return None
@@ -380,15 +381,135 @@ def _picked(reference: str, widget: dict, inputs: list, language: str) -> tuple[
 
 
 def picked_slots(widgets: Iterable) -> list[int]:
-    """The circles the picked dataset widgets among *widgets* read, in
-    order, each once: the inputs a run reads the value of before it writes
-    the node's code (``run_engine``)."""
+    """The circles the picked dataset widgets and the menus among *widgets*
+    read, in order, each once: the inputs a run reads the value of before it
+    writes the node's code (``run_engine``)."""
     slots: list[int] = []
     for widget in normalize_widgets(list(widgets or [])):
-        address = picked_by(widget) if widget.get("type") == "dataset" and is_picked(widget) else None
+        address = picked_by(widget) if widget.get("type") == "dataset" and is_picked(widget) else choices_from(widget)
         if address is not None and address[0] not in slots:
             slots.append(address[0])
     return slots
+
+
+#: The most choices a menu takes from an input: that many names of 60 letters
+#: fit in what a run reads of one (``node_exec.INPUT_VALUE_MAX_BYTES``). Kept in
+#: sync with ``MAX_MENU_CHOICES`` in ``widgetModel.ts``.
+MAX_MENU_CHOICES = 5000
+#: The longest pick a menu takes before its list is known. Kept in sync with
+#: ``MAX_PICK_CHARS`` in ``widgetModel.ts``.
+MAX_PICK_CHARS = 1000
+
+
+def is_menu(widget: dict) -> bool:
+    """Whether *widget* is a menu: a choice whose choices are the texts another
+    node hands on (``options.choicesFrom``), an input circle or a key of the
+    dict on it, as ``pickedBy`` names one. A run looks its pick up in that list
+    before the node's code runs (:func:`_menu_problem`); what reads no input,
+    a dataflow as it opens or a visitor's values compared, writes the pick as
+    it is saved."""
+    options = widget.get("options") if isinstance(widget, dict) else None
+    return isinstance(options, dict) and "choicesFrom" in options and widget.get("type") == "choice"
+
+
+def choices_from(widget: dict) -> tuple[int, str | None] | None:
+    """The circle and the key a menu's list is on, or None for a widget that
+    is no menu, or whose ``choicesFrom`` names no circle."""
+    return picked_by(widget, "choicesFrom") if is_menu(widget) else None
+
+
+def menu_definition_problem(definition: dict) -> str | None:
+    """What is wrong with how *definition* takes its choices from an input, or
+    None. ``menuDefinitionProblem`` in ``widgetModel.ts``."""
+    options = definition.get("options") if isinstance(definition.get("options"), dict) else {}
+    if "choicesFrom" not in options:
+        return None
+    if definition.get("type") != "choice":
+        return "Only a choice widget takes its choices from an input."
+    if choices_from(definition) is None:
+        return "choicesFrom names an input circle, such as input_0, or a key of the dict on it, such as input_0.schemes."
+    if "choices" in options:
+        return "A choice widget gives its choices, or the input they come from, not both."
+    return None
+
+
+def menu_choices(widget: dict, found: dict) -> tuple[list | None, str | None]:
+    """``(choices, None)``: the texts *widget*, a menu, lists, those its input
+    *found* holds, in their order, each once, the empty ones left out. Or
+    ``(None, why)`` when a menu takes none of what the input holds, and
+    ``(None, None)`` while nobody has read it. ``menuChoices`` in
+    ``codeReferences.ts``."""
+    slot, key = choices_from(widget)
+    source = found.get("label") or f"input_{slot}"
+    kind = str(found.get("dataType") or "").lower()
+    if kind in TABLE_TYPES or kind in ("raster", "outputs"):
+        what = {"raster": "a raster", "outputs": "several values"}.get(kind, "a table")
+        return None, f"{source} hands on {what}. A menu takes a list of texts."
+    if "value" not in found:
+        return None, None
+    value = found["value"]
+    if key is not None:
+        if not isinstance(value, dict) or key not in value:
+            return None, f"{source} hands on no {key}. A menu takes a list of texts."
+        value = value[key]
+    if not isinstance(value, list):
+        what = "a text" if isinstance(value, str) else _kind_of(value)
+        return None, f"{source} hands on {what}. A menu takes a list of texts."
+    choices: dict = {}
+    for item in value:
+        if isinstance(item, str):
+            if item.strip(" \t\r\n"):
+                choices[item] = True
+        elif item is None or item != item:  # nothing, or pandas' missing text
+            continue
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            return None, f"{source} hands on numbers. A menu takes texts: hand on str({widget['name']}) for each."
+        else:
+            return None, f"{source} hands on a list that holds {_kind_of(item)}. A menu takes texts."
+    if not choices:
+        return None, f"{source} hands on an empty list, so there is nothing to pick."
+    if len(choices) > MAX_MENU_CHOICES:
+        return None, f"{source} hands on {len(choices):,} texts. A menu takes at most {MAX_MENU_CHOICES:,}: hand on fewer."
+    return list(choices), None
+
+
+def _menu_problem(widget: dict, inputs: list, language: str) -> str | None:
+    """Why a run stops at *widget*, a menu, or None: its pick must be in the
+    list its input holds, once somebody has read it. It says so of a
+    reference anywhere in the code, in a text or a comment too, so no pick of
+    a dashboard's visitor reaches the code unless it is in the list. Its words
+    name the widget and the node the list comes from, as a person sees them.
+    ``menuProblem`` in ``codeReferences.ts``."""
+    label, source = widget.get("label") or widget.get("name"), widget["options"]["choicesFrom"]
+    if language != "python":
+        return f"{label} takes its choices from {source}, and only a Python node's code reads it."
+    if isinstance(source, str) and GONE_PICK_RE.fullmatch(source):
+        return (
+            f"{label} takes its choices from {source}, and the edge for this input was deleted. "
+            "Edit the widget to take them from another input."
+        )
+    if problem := menu_definition_problem(widget):
+        return f"{label}: {problem}"
+    slot, _key = choices_from(widget)
+    found = next((i for i in inputs if i.get("slot") == slot), None)
+    if found is None:
+        return f"{label} takes its choices from {source}, and input_{slot} has no edge. Connect one to that circle."
+    choices, problem = menu_choices(widget, found)
+    pick = effective_value(widget)
+    if choices is None or pick in choices:
+        return problem
+    if pick == "":
+        which = "its one choice" if len(choices) == 1 else f"one of its {len(choices):,} choices"
+        return f"{label}: nothing is picked yet. Pick {which}."
+    named = found.get("label") or f"input_{slot}"
+    return f"{label}: {json.dumps(pick, ensure_ascii=False)} is not in the list of {named} now. Pick another."
+
+
+def with_picks_as_saved(widgets: list) -> list:
+    """*widgets* with each menu as a choice that holds its pick, for who reads
+    no input and asks what code a run of that pick sends: a scan of a saved
+    dataflow, or a result told by its code (``run_engine.codes_to_pick``)."""
+    return [{k: v for k, v in w.items() if k != "options"} if isinstance(w, dict) and is_menu(w) else w for w in widgets]
 
 
 class CodeReferenceError(ValueError):
@@ -1201,6 +1322,8 @@ def reference_problem(
     # when none can be picked yet, as an empty one does.
     if widget.get("type") == "dataset" and is_picked(widget):
         return _picked(reference, widget, inputs, language)[1] if context[0] == "code" else None
+    if is_menu(widget):
+        return _menu_problem(widget, inputs, language)
     # An empty dataset widget names no dataset for the code to load; text
     # that only mentions it, in a comment or a string, still writes "".
     if widget.get("type") == "dataset" and context[0] == "code" and effective_value(widget) == "":
@@ -1348,7 +1471,9 @@ def check_widget_value(widget: dict, value) -> str | None:
     if kind == "checkbox":
         return None if isinstance(value, bool) else "Choose true or false."
     if kind == "choice":
-        return None if isinstance(value, str) and value in choices else "Pick one of the choices."
+        # Any short text for a menu, whose list only a run reads.
+        fine = isinstance(value, str) and (len(value) <= MAX_PICK_CHARS if is_menu(widget) else value in choices)
+        return None if fine else "Pick one of the choices."
     if kind in ("checkbox-group", "multi-select"):
         fine = (
             isinstance(value, list)
@@ -1428,11 +1553,11 @@ def check_widget_def(definition: dict, others=()) -> str | None:
     (:func:`widget_with_default`, ``packages/repositories/manifests.py``)."""
     if problem := widget_name_or_type_problem(definition, others):
         return problem
-    if problem := pick_problem(definition):
+    if problem := pick_problem(definition) or menu_definition_problem(definition):
         return problem
     kind = definition.get("type")
     options = definition.get("options") if isinstance(definition.get("options"), dict) else {}
-    if kind in CHOICE_KINDS:
+    if kind in CHOICE_KINDS and not is_menu(definition):
         choices = _choices(options)
         if not choices:
             return "Give at least one choice."
@@ -1693,7 +1818,9 @@ def resolve_references(
             widgets_tab=widgets_tab,
         )
         if problem is not None:
-            problems.append({"reference": written, "message": problem})
+            # A menu's words name no reference, so code that reads it twice says them once.
+            if problem.startswith(written) or all(said["message"] != problem for said in problems):
+                problems.append({"reference": written, "message": problem})
             out.append(written)
         else:
             out.append(_resolved_text(
@@ -1732,7 +1859,9 @@ def _with_each_choice(widgets: list) -> list:
     """*widgets* as a scan writes them: one list when no widget is picked by
     an input, else a list per choice, the most choices any picked widget
     gives, each picked widget holding its next choice as its value in a copy
-    with no ``pickedBy``. Only what a scan reads: a run picks by its input."""
+    with no ``pickedBy``. A menu's pick is as it is saved. Only what a scan
+    reads: a run picks by its input."""
+    widgets = with_picks_as_saved(widgets)
     picked = [
         w for w in normalize_widgets(widgets)
         if w.get("type") == "dataset" and is_picked(w) and pick_problem(w) is None

@@ -66,14 +66,20 @@
  */
 
 import {
+  MAX_MENU_CHOICES,
   WIDGET_NAME_RE,
+  choicesFrom,
   effectiveValue,
   emptyDatasetMessage,
   gonePick,
+  isGoneInput,
+  isMenu,
   isPicked,
+  menuDefinitionProblem,
   pickProblem,
   pickedBy,
   pickedChoices,
+  type Menu,
   type PickedChoices,
   type WidgetDef,
   type WidgetValue,
@@ -259,9 +265,16 @@ export interface InputScope extends IndexLevels {
    * `NO_SCENARIO_COLOR` (utils/scenarios/inputScenarios). Absent when it is
    * not known here, and a scenario chip that needs it says so. */
   scenario?: ScenarioLabel;
-  /** The value it holds, once read for a dataset widget it picks
-   * (`options.pickedBy`, `inputScope.readInputValue`): absent until then. */
+  /** The value it holds, once read for a dataset widget it picks or a menu it
+   * lists (`options.pickedBy`, `options.choicesFrom`,
+   * `inputScope.readInputValue`): absent until then. */
   value?: unknown;
+  /** That value is on its way, or a read gave none of it. */
+  reading?: true;
+  unreadable?: true;
+  /** A menu's list is on it, and the node that made it, or one above that
+   * node, changed since (`inputScope.changedSince`). */
+  outOfDate?: true;
 }
 
 /** One layer an input carries: a Python node's dict of tables names each
@@ -991,13 +1004,123 @@ export function pickedDataset(
 
 /** *widgets* as their controls show them: each dataset widget an input picks
  * holding the dataset its input's value picks, or nothing until it can be
- * picked. Never saved: a run picks again from what its input holds. */
-export function withPickedValues(widgets: readonly WidgetDef[], inputs: readonly InputScope[]): WidgetDef[] {
+ * picked, and each menu with its choices, and with a note unless *notes* is
+ * false (`withMenu`). Never saved: a run picks again from what its input
+ * holds. */
+export function withPickedValues(
+  widgets: readonly WidgetDef[],
+  inputs: readonly InputScope[],
+  notes = true,
+): WidgetDef[] {
   return widgets.map((widget) =>
     widget.type === "dataset" && isPicked(widget)
       ? { ...widget, value: pickedDataset("", widget, inputs, "python").id ?? "" }
-      : widget,
+      : withMenu(widget, inputs, notes),
   );
+}
+
+/**
+ * The texts *widget*, a menu, lists: those *input* holds, in their order, each
+ * once, the empty ones left out. No choices, and why, when a menu takes none of
+ * what it holds, and neither while nobody has read it. Kept in sync with
+ * `menu_choices` in `code_references.py`.
+ */
+export function menuChoices(
+  widget: WidgetDef,
+  input: InputScope,
+): { choices: string[] | null; problem: string | null } {
+  const { key } = choicesFrom(widget)!;
+  const none = (what: string) => ({ choices: null, problem: `${sourceOf(input)} hands on ${what}` });
+  const kind = (input.dataType ?? "").toLowerCase();
+  if (TABLE_TYPES.has(kind) || kind === "raster" || kind === "outputs") {
+    const what = kind === "raster" ? "a raster" : kind === "outputs" ? "several values" : "a table";
+    return none(`${what}. A menu takes a list of texts.`);
+  }
+  if (!hasOwn(input, "value")) {
+    return input.unreadable
+      ? { choices: null, problem: `The list of ${sourceOf(input)} could not be read. Run ${sourceOf(input)} again.` }
+      : { choices: null, problem: null };
+  }
+  let value = input.value;
+  if (key !== null) {
+    if (value === null || typeof value !== "object" || Array.isArray(value) || !hasOwn(value, key)) {
+      return none(`no ${key}. A menu takes a list of texts.`);
+    }
+    value = (value as Record<string, unknown>)[key];
+  }
+  if (!Array.isArray(value)) {
+    return none(`${typeof value === "string" ? "a text" : kindOf(value)}. A menu takes a list of texts.`);
+  }
+  const choices = new Set<string>();
+  for (const item of value) {
+    if (typeof item === "string") {
+      if (/[^ \t\r\n]/.test(item)) choices.add(item);
+    } else if (item != null && !Number.isNaN(item)) {
+      return none(typeof item === "number"
+        ? `numbers. A menu takes texts: hand on str(${widget.name}) for each.`
+        : `a list that holds ${kindOf(item)}. A menu takes texts.`);
+    }
+  }
+  if (choices.size === 0) return none("an empty list, so there is nothing to pick.");
+  if (choices.size > MAX_MENU_CHOICES) {
+    return none(`${counted(choices.size)} texts. A menu takes at most ${counted(MAX_MENU_CHOICES)}: hand on fewer.`);
+  }
+  return { choices: [...choices], problem: null };
+}
+
+const counted = (n: number) => n.toLocaleString("en-US");
+
+/** What the node on *input* is called, else the input's own name. */
+const sourceOf = (input: InputScope) => input.label ?? inputName(input.slot);
+
+/**
+ * Why a run stops at *widget*, a menu, or null: its pick must be in the list
+ * its input holds, once somebody has read it. Its words name the widget and
+ * the node the list comes from. Kept in sync with `_menu_problem`.
+ */
+function menuProblem(widget: WidgetDef, inputs: readonly InputScope[], language: CodeLanguage): string | null {
+  const label = widget.label || widget.name;
+  const from = widget.options?.choicesFrom;
+  if (language !== "python") return `${label} takes its choices from ${from}, and only a Python node's code reads it.`;
+  if (isGoneInput(from)) {
+    return `${label} takes its choices from ${from}, and the edge for this input was deleted. `
+      + "Edit the widget to take them from another input.";
+  }
+  const wrong = menuDefinitionProblem(widget);
+  if (wrong !== null) return `${label}: ${wrong}`;
+  const { slot } = choicesFrom(widget)!;
+  const input = inputs.find((i) => i.slot === slot);
+  if (input === undefined) {
+    return `${label} takes its choices from ${from}, and input_${slot} has no edge. Connect one to that circle.`;
+  }
+  const { choices, problem } = menuChoices(widget, input);
+  const pick = effectiveValue(widget);
+  if (choices === null || choices.includes(pick as string)) return problem;
+  if (pick === "") {
+    const which = choices.length === 1 ? "its one choice" : `one of its ${counted(choices.length)} choices`;
+    return `${label}: nothing is picked yet. Pick ${which}.`;
+  }
+  return `${label}: ${JSON.stringify(pick)} is not in the list of ${sourceOf(input)} now. Pick another.`;
+}
+
+/** *widget*, when it is a menu, with its choices as its control draws them,
+ * from what its input holds, and, with *notes*, the node to run for them or how
+ * old they are. Any other widget is kept as it is. */
+export function withMenu(widget: WidgetDef, inputs: readonly InputScope[], notes = true): WidgetDef {
+  if (!isMenu(widget)) return widget;
+  const address = choicesFrom(widget);
+  const input = inputs.find((i) => i.slot === address?.slot);
+  const { choices, problem } = input ? menuChoices(widget, input) : { choices: null, problem: null };
+  const menu: Menu = { choices, note: null };
+  if (notes && input && problem === null && !input.reading) {
+    const source = sourceOf(input);
+    if (choices === null) {
+      menu.note = effectiveValue(widget) === "" ? `Run ${source}, then pick one.` : `Run ${source} to see the choices.`;
+    } else if (input.outOfDate) {
+      menu.note = `From the last run of ${source}, which has changed since`;
+    }
+  }
+  return { ...widget, menu };
 }
 
 /** Whether *problem* is only a dataset widget of *scope* waiting for its
@@ -1114,6 +1237,9 @@ export function referenceProblem(
   if (widget.type === "dataset" && isPicked(widget)) {
     return context.kind === "code" ? pickedDataset(reference, widget, scope.inputs, language).problem : null;
   }
+  // A menu's pick is refused in a text and a comment too, once its list is
+  // known and lacks it: a pick outside the list is written nowhere.
+  if (isMenu(widget)) return menuProblem(widget, scope.inputs, language);
   // An empty dataset widget names no dataset for the code to load; text
   // that only mentions it, in a comment or a string, still writes "".
   if (widget.type === "dataset" && context.kind === "code" && effectiveValue(widget) === "") {
@@ -1187,7 +1313,10 @@ export function resolveReferences(
     const written = code.slice(ref.start, ref.end);
     const problem = referenceProblem(written, ref.inner, ordered, contexts[index], language);
     if (problem !== null) {
-      problems.push({ reference: written, message: problem });
+      // A menu's words name no reference, so code that reads it twice says them once.
+      if (problem.startsWith(written) || !problems.some((said) => said.message === problem)) {
+        problems.push({ reference: written, message: problem });
+      }
       out += written;
     } else {
       out += resolvedText(ref.inner, ordered, contexts[index], language, places?.[index]);
@@ -1381,17 +1510,18 @@ export function renumberInputReferences(code: string, removedSlot: number, langu
 /**
  * *widgets*, a node's, after circle *removedSlot* lost its edge and the
  * circles below it moved up one, as its code is (`renumberInputReferences`): a
- * dataset widget a later input picks names that input by its new circle, and
- * one the removed input picked reads `input_?`, which says so (`gonePick`). Any
- * other widget is kept as it is, and *widgets* itself when no pick changes.
+ * dataset widget a later input picks, and a menu it lists, name that input by
+ * its new circle, and one of the removed input's reads `input_?`, which says so
+ * (`gonePick`, `menuProblem`). Any other widget is kept as it is, and *widgets*
+ * itself when no pick changes.
  */
 export function renumberPicks(widgets: unknown, removedSlot: number): unknown {
   if (!Array.isArray(widgets)) return widgets;
   const moved = widgets.map((widget) => {
-    const by = widget?.options ? pickedBy(widget) : null;
+    const by = widget?.options ? pickedBy(widget) ?? choicesFrom(widget) : null;
     if (by === null || by.slot < removedSlot) return widget;
     const pick = inputReferenceInner(by.slot === removedSlot ? null : by.slot - 1, by.key ?? undefined);
-    return { ...widget, options: { ...widget.options, pickedBy: pick } };
+    return { ...widget, options: { ...widget.options, [isPicked(widget) ? "pickedBy" : "choicesFrom"]: pick } };
   });
   return moved.some((widget, at) => widget !== widgets[at]) ? moved : widgets;
 }
