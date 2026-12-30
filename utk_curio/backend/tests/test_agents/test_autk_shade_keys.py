@@ -7,8 +7,9 @@ which buildings cast it. So the ``autark`` skill says how one is written and
 what it gives, the reply schema a provider holds a reply to keeps each of its
 keys, in both flavors, and the agents' document check takes each, and refuses,
 in the grammar's words or the schema's, the mistakes below as the grammar's run
-does. The cases of keys that do not go together are the page's too
-(``autkGrammar.cases.json``, ``shadePasses``), which runs the grammar on them.
+does. The cases of keys that do not go together, and of a column of ids that a
+widget left empty, are the page's too (``autkGrammar.cases.json``,
+``shadePasses`` and ``emptyIds``), which runs the grammar on them.
 What hangs on the rows, such as a sun that is never up, the run alone tells.
 Everything is imported inside each test, so a checkout without it fails each
 test on its own.
@@ -113,11 +114,27 @@ def test_the_skill_says_none_of_it_of_a_grammar_without_the_pass():
     assert any(line.startswith('  - "type": "impact"') for line in lines)
 
 
-def _shade_passes() -> list:
-    return json.loads(CASES_FILE.read_text(encoding="utf-8"))["shadePasses"]
+def _cases(section: str) -> list:
+    return json.loads(CASES_FILE.read_text(encoding="utf-8"))[section] if CASES_FILE.is_file() else []
 
 
-@pytest.mark.parametrize("case", _shade_passes() if CASES_FILE.is_file() else [], ids=lambda case: case["name"])
+@pytest.mark.parametrize("case", _cases("emptyIds"), ids=lambda case: case["name"])
+def test_a_column_of_ids_left_empty_names_none(case):
+    """As the node runs it, and so the check takes what the node runs, and refuses in its words what needs a column."""
+    from utk_curio.backend.app.agents.domain import contracts
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+
+    came = json.dumps(case["spec"])
+    assert contracts.without_empty_ids(case["spec"]) == case["runs"]
+    assert json.dumps(case["spec"]) == came
+    result = dv.validate(AUTK, came)
+    if case["says"] is None:
+        assert result == {"status": dv.STATUS_VALID}
+    else:
+        assert result["status"] == dv.STATUS_INVALID and case["says"] in result["detail"], result
+
+
+@pytest.mark.parametrize("case", _cases("shadePasses"), ids=lambda case: case["name"])
 def test_the_document_check_refuses_keys_that_do_not_go_together_in_the_grammars_words(case):
     from utk_curio.backend.app.agents.domain import contracts
     from utk_curio.backend.app.agents.domain import document_validation as dv

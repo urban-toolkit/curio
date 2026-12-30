@@ -2301,6 +2301,9 @@ by one, `"getFnv": "shade_minutes"`, and a Python node finds the names in the
   `shade_minutes`, the `shade_area` it covers in square meters and its `share`
   of all the shade there. Where several buildings stand between a place and the
   sun, each counts, or with `"rule": "nearest"` the first one alone.
+- `objectIdProperty` on a layer names the column of a building's id: rows that
+  share one are the pieces of one building. Without it, or with an empty text,
+  each row is a building of its own.
 - `heightScale` on a layer changes its buildings' heights: `2` is twice as tall.
 - `tolerance` in `sun` counts directions of the sun that are that close, in
   degrees, as one. A year of steps has thousands: within 2 degrees a place is

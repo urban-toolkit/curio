@@ -1,10 +1,11 @@
 /**
  * What a grammar node calls its inputs, the views of an Autark document it
- * refuses, the keys of a document it does not run, the inputs a document
- * draws as map tiles, and the maps whose tiles people select, over the values
- * in autkGrammar.json, which the backend reads too (contracts.input_table_name,
- * autk_view_problem, autk_key_problem, autk_raster_pass_problem, autk_map_tiles
- * and autk_tile_picks).
+ * refuses, the keys of a document it does not run, a column of ids left empty,
+ * the inputs a document draws as map tiles, and the maps whose tiles people
+ * select, over the values in autkGrammar.json, which the backend reads too
+ * (contracts.input_table_name, autk_view_problem, autk_key_problem,
+ * autk_raster_pass_problem, without_empty_ids, autk_map_tiles and
+ * autk_tile_picks).
  * autkGrammar.cases.json holds the cases both sides run.
  */
 import autkGrammar from "./autkGrammar.json";
@@ -190,6 +191,30 @@ export function seesFromPlaces(pass: any): boolean {
  */
 export function sunTable(pass: any): { dataRef: unknown; workspace: unknown } {
   return { dataRef: pass?.sun?.dataRef, workspace: pass?.sun?.workspace ?? pass?.workspace };
+}
+
+/**
+ * *spec* as autk-grammar runs it, with each column of ids that a `shade` pass
+ * names by an empty text taken out, of its layers' buildings and of what it
+ * measures. A widget a person emptied leaves such a text, and it names no
+ * column: each row is then a building of its own, as where none is written,
+ * and the grammar refuses it as a name. The same object when it writes none.
+ */
+export function withoutEmptyIds(spec: any): any {
+  if (!Array.isArray(spec?.compute)) return spec;
+  const named = (held: any): any => {
+    if (typeof held?.objectIdProperty !== "string" || held.objectIdProperty.trim() !== "") return held;
+    const { objectIdProperty: _none, ...rest } = held;
+    return rest;
+  };
+  const compute = spec.compute.map((pass: any) => {
+    if (pass?.type !== "shade") return pass;
+    const layers = Array.isArray(pass.layers) ? pass.layers.map(named) : pass.layers;
+    const receivers = named(pass.receivers);
+    const kept = receivers === pass.receivers && listOf(layers).every((layer, at) => layer === pass.layers[at]);
+    return kept ? pass : { ...pass, layers, receivers };
+  });
+  return compute.every((pass: any, at: number) => pass === spec.compute[at]) ? spec : { ...spec, compute };
 }
 
 /** Whether *pass* writes a raster: a `shade` pass over the `cells` of its areas. */

@@ -273,6 +273,19 @@ describe('a shade pass that reads its circles by their names', () => {
     holds(rowsOf(step.handed().shade), BY_HAND.inside);
   });
 
+  test('takes buildings without ids, each row one, where its column of ids is left empty, and says so of a column they do not have', async () => {
+    const input = feed([['city'], ['sun'], ['yards']]);
+    for (const row of (inputsByPath.current['art-0'] as any).data.features) delete row.properties.building_id;
+    const named = (objectIdProperty: string) => ({ ...BY_CIRCLE, layers: [{ ...BY_CIRCLE.layers[0], objectIdProperty }], receivers: { ...BY_CIRCLE.receivers, objectIdProperty } });
+    const step = mountStep('no-ids', input);
+    await step.run({ compute: [named('')], data: DROPS });
+    expect(step.said().code).toBe('success');
+    holds(rowsOf(step.handed().shade), BY_HAND.inside);
+    const asked = mountStep('ids-they-lack', input);
+    await asked.run({ compute: [named('building_id')], data: DROPS });
+    expect(asked.said().content).toContain('2 of the 2 rows of "input_0" have no "building_id"');
+  });
+
   test('hands each layer on once, under its own name, where it drops none', async () => {
     const step = mountStep('measure-and-keep', feed([['city', 'table_osm_buildings'], ['sun', 'steps'], ['yards', 'area']]));
     await step.run({ compute: [BY_CIRCLE] });

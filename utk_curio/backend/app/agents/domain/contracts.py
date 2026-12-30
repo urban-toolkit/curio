@@ -343,6 +343,31 @@ def sees_from_places(held: object) -> bool:
         writes(layer, "classProperty") for layer in _list_of(held.get("layers")))
 
 
+def without_empty_ids(document: object) -> object:
+    """*document* as its node runs it, with each column of ids that a
+    ``shade`` pass names by an empty text taken out, of its layers' buildings
+    and of what it measures. A widget a person emptied leaves such a text, and
+    it names no column: each row is then a building of its own, as where none
+    is written. ``withoutEmptyIds`` is the node's twin."""
+    if not isinstance(document, dict) or not isinstance(document.get("compute"), list):
+        return document
+
+    def named(held: object) -> object:
+        ids = _field_of(held, "objectIdProperty")
+        if ids is None or ids.strip():
+            return held
+        return {key: value for key, value in held.items() if key != "objectIdProperty"}
+
+    def told(held: object) -> object:
+        if not isinstance(held, dict) or held.get("type") != "shade":
+            return held
+        layers = held.get("layers")
+        read = {"layers": [named(layer) for layer in layers]} if isinstance(layers, list) else {}
+        return {**held, **read, **({"receivers": named(held["receivers"])} if "receivers" in held else {})}
+
+    return {**document, "compute": [told(held) for held in document["compute"]]}
+
+
 def _writes_raster(held: dict) -> bool:
     """Whether the compute pass *held* writes a raster: a ``shade`` pass over
     the ``cells`` of its areas. ``writesRaster`` is the node's twin."""

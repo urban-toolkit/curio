@@ -28,7 +28,9 @@ import { awaitMapDevice } from './autkMapDevice';
 import {
     AutkSpecKind, autkOnlyDrawsItsInput, autkOnlyDrawsItsInputString, classifyAutkSpec, classifyAutkSpecString,
 } from '../../utils/autkSpecKind';
-import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
+import {
+    autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem, withoutEmptyIds,
+} from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
@@ -326,8 +328,8 @@ async function checkDocument(specString: unknown): Promise<CheckedDocument> {
                 return { written, refusal: { message: describeError(err), told: 'toast' } };
             }
         }
-        // A list of one map or one plot is that view.
-        let spec = written;
+        // A column of ids left empty names none, and a list of one map or one plot is that view.
+        let spec = withoutEmptyIds(written);
         for (const view of ['map', 'plot'] as const) {
             if (Array.isArray(spec?.[view]) && spec[view].length === 1) {
                 spec = { ...spec, [view]: spec[view][0] };
