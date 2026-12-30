@@ -83,7 +83,7 @@ def test_the_scenarios_differ_in_the_towers_alone():
     assert [feeds(node_id)[0] for node_id in ("without-shade", "built-shade", "half-shade")] == list(SCENARIOS.values())
     boxes = {scenario["name"]: scenario["nodes"] for scenario in FLOW["scenarios"]}
     assert boxes == {
-        "Without the seven towers": ["without-proposal", "without-city", "without-shade"], "As built": ["built-shade"],
+        "Without the seven towers": ["without-proposal", "without-city", "without-shade"], "As built": ["built-shade", "buildings-on-the-area", "shade-on-buildings"],
         "Half as tall": ["half-proposal", "half-city", "half-tower", "half-shade"],
     }
     # The measure's color scale and what a cell must have to be drawn are the same code before both maps that use them.

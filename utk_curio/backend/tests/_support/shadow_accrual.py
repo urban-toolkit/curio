@@ -102,13 +102,14 @@ def added_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4)
     towers, over the two months from *first_day*, on the study area's open
     ground: the places asked, x and y, and the minutes at each. They are the
     middles of every *every*-th cell of 4 m each way, on every *days*-th day."""
+    import geopandas as gpd
     import shapely
 
     from utk_curio.backend.tests._support.lunchtime_sun import city_of, minutes_in_the_sun
 
     (area,) = [layer for layer in made("study-area")["data"] if layer.get("layerName") == "study_area"]
-    park = shapely.geometry.shape(area["data"]["features"][0]["geometry"])
     ground = made("the-area")
+    park = gpd.GeoDataFrame.from_features(area["data"]["features"], crs=4326).to_crs(ground.crs).union_all()
     west, south, east, north = ground.total_bounds
     side = 4 * every
     xs, ys = np.meshgrid(np.arange(west + 2 + side // 2, east, side), np.arange(south + 2 + side // 2, north, side))

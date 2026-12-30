@@ -50,6 +50,7 @@ flowchart LR
   end
   subgraph As built
     M2[Shade in the period · Measure Shade]
+    O[Buildings on the area · Python] --> F[Shade on the buildings · Measure Shade<br/>walls and roofs]
   end
   subgraph Half as tall
     P3[Proposal · Map Editor<br/>draws them again, half as tall] --> V3[Proposed city · autk-grammar]
@@ -59,9 +60,8 @@ flowchart LR
   L --> P1
   L --> M2
   L --> P3
-  L --> O[Buildings on the area · Python]
+  L --> O
   A --> O
-  O --> F[Shade on the buildings · Measure Shade<br/>walls and roofs]
   M2 --> H1[Shade to show · Python]
   F --> H1
   H1 --> X1[Shade · autk-grammar]
@@ -116,7 +116,7 @@ Each scenario takes the buildings of **City layers** and changes the towers alon
 
 - **Without the seven towers:** its **Proposal**, a Map Editor, takes out Central Park Tower, 111 West 57th Street, 432
   Park Avenue, 53 West 53, One57, 220 Central Park South and 520 Park Avenue.
-- **As built** changes nothing.
+- **As built** changes nothing, and measures the walls and roofs of the buildings on the area too.
 - **Half as tall:** its **Proposal** takes the same seven out and draws each again. Its outline has the tower's shape,
   at the size that holds the tower's floor area at half its height. **Tower** then stands the tallest one's blocks on
   its outline, so you can shape them: up to six, each with a height, a width and a depth.

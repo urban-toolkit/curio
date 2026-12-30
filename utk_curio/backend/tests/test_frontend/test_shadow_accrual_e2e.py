@@ -27,6 +27,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 import pytest
+from playwright.sync_api import expect
 
 from utk_curio.backend.tests._support.shadow_accrual import FLOW, GAINED, NEAR, NODES, PARK, STREETS
 from .test_autark_tile_selection_e2e import _sign_in
@@ -35,6 +36,7 @@ from .test_map_edits_e2e import _commit
 from .test_map_edits_e2e import _open as _open_layer
 from .test_map_tiles_e2e import _new_dataflow
 from .test_photo_tiles_map_e2e import RUN_MS, _open_and_run
+from .test_scout_shadow_e2e import _below
 from .test_tile2net_south_loop_e2e import _Example
 from .test_widget_tags_e2e import _open_tab
 from .test_workflows import _MAP_LIT_KEYS_JS, _ON_TOP_JS, _VEGA_LIT_KEYS_JS, _VEGA_MARK_MIDDLE_JS, _wait_until
@@ -201,23 +203,24 @@ class TestTowersOnThePark:
         _answers(page, NOVEMBER, PARK, BUILT)
 
     def test_a_study_area_drawn_on_the_map_gets_rows_of_its_own(self, park: _Example, workflow_page):
-        page = workflow_page
-        frame_nodes(page, [STUDY_AREA, SHADE_MAP])
+        page, edit = workflow_page, node_locator(workflow_page, STUDY_AREA)
+        # The node stands among those that load, far from the map: one goes to it, and back.
+        frame_nodes(page, [STUDY_AREA])
         dismiss_toasts(page)
         _open_layer(page, STUDY_AREA, "add", "study_area")
+        frame_nodes(page, [SHADE_MAP])
         canvas = page.locator(f'canvas[id^="autk-grammar-map-{SHADE_MAP}"]').first.bounding_box()
         assert canvas, "the map is not on the page"
-        edit = node_locator(page, STUDY_AREA)
         # A piece of the park's open middle, away from the buildings that stand in front of it.
-        for corner in ((0.46, 0.40), (0.56, 0.40), (0.55, 0.48), (0.45, 0.48)):
+        for points, corner in enumerate(((0.46, 0.40), (0.56, 0.40), (0.55, 0.48), (0.45, 0.48)), 1):
             page.mouse.click(*at_fraction(canvas, corner))
-            page.wait_for_timeout(250)
+            expect(edit.get_by_test_id("interaction-drawn")).to_contain_text(f"{points} point", timeout=10000)
+        frame_nodes(page, [STUDY_AREA])
         edit.get_by_test_id("interaction-finish").click()
         form = edit.get_by_test_id("interaction-property-form")
-        if form.count():
-            form.get_by_label("name", exact=True).fill("The meadow")
-            form.get_by_test_id("interaction-form-submit").click()
-        _commit(page, STUDY_AREA, [STUDY_AREA, "study-area-shade", CHANGE], [SHADE_MAP], below=15)
+        form.get_by_test_id("interaction-field-name").fill("The meadow")
+        form.get_by_test_id("interaction-form-submit").click()
+        _commit(page, STUDY_AREA, [STUDY_AREA, "study-area-shade", CHANGE], [SHADE_MAP], below=len(_below(FLOW, STUDY_AREA)))
         _wait_until(page, lambda: list(_gained(page)), [PARK, "The meadow", STREETS], "each area has a row, and the rest of the ground", timeout_ms=RUN_MS)
         _answers(page, NOVEMBER, PARK, BUILT)
 

@@ -137,27 +137,28 @@ return pd.DataFrame({"month": range(1, 13), "weight": weights}).clip({"month": 1
 """
 WEIGHTS_WIDGET = [{"name": "weights", "type": "number-list", "label": "Weight of each month, January to December", "default": [-1, -1, -0.5, 0, 0.5, 1, 1, 1, 0.5, 0, -0.5, -1]}]
 
-#: The study area, the park south of 79th Street, as a person draws it on the map.
+#: The study area, the park south of 79th Street, as a person draws it on the map. Outlines are in longitude and latitude, as the
+#: Map Editor writes them: the page draws an edit's numbers as those of its layer, and the buildings are in degrees.
 STUDY_AREA = "Central Park south of 79th Street"
-PARK_OUTLINE: list = [[587426, 4514510], [586935, 4513598], [586894, 4513528], [586708, 4513185], [586676, 4513202], [586662, 4513203], [586654, 4513196], [586629, 4513149], [586622, 4513147], [586616, 4513148], [585984, 4513491], [585981, 4513527], [585965, 4513553], [585977, 4513570], [586055, 4513723], [586691, 4514902], [587426, 4514510]]
+PARK_OUTLINE: list = [[-73.9639644, 40.7769216], [-73.9699089, 40.7687592], [-73.9704044, 40.7681331], [-73.9726555, 40.7650632], [-73.9730323, 40.7652197], [-73.973198, 40.7652302], [-73.9732937, 40.765168], [-73.9735964, 40.7647473], [-73.9736796, 40.76473], [-73.9737505, 40.7647397], [-73.9811903, 40.7678955], [-73.9812209, 40.76822], [-73.9814069, 40.7684559], [-73.9812624, 40.7686078], [-73.9803173, 40.7699777], [-73.9726187, 40.7805303], [-73.9639644, 40.7769216]]
 
 #: The seven towers, by the id of their building, and each drawn again half as tall, on the ground its floor area then takes.
 #: The tallest is marked, so that *Tower* builds its blocks.
 TOWERS: list[dict] = [
     {"building_id": "relation/14745244", "name": "Central Park Tower", "height": 236.0,
-     "outline": [[586009.9, 4513294.4], [585978.3, 4513311.4], [585983.8, 4513321.7], [585974.1, 4513326.9], [585991.3, 4513358.9], [586032.7, 4513336.6], [586029.8, 4513331.2], [586035.6, 4513328.1], [586025.0, 4513308.1], [586019.0, 4513311.3], [586009.9, 4513294.4]]},
+     "outline": [[-73.9809106, 40.766122], [-73.9812826, 40.7662784], [-73.981216, 40.7663706], [-73.9813302, 40.7664184], [-73.981122, 40.7667049], [-73.9806346, 40.7664997], [-73.9806697, 40.7664513], [-73.9806015, 40.7664228], [-73.9807298, 40.7662438], [-73.9808004, 40.7662732], [-73.9809106, 40.766122]]},
     {"building_id": "way/261504064", "name": "111 West 57th Street", "height": 217.5,
-     "outline": [[586285.3, 4513157.3], [586297.6, 4513180.2], [586314.3, 4513171.3], [586293.4, 4513132.1], [586280.2, 4513139.1], [586289.0, 4513155.4], [586285.3, 4513157.3]]},
+     "outline": [[-73.9776669, 40.7648582], [-73.977518, 40.7650632], [-73.9773214, 40.7649813], [-73.9775744, 40.7646304], [-73.9777298, 40.7646948], [-73.9776233, 40.7648407], [-73.9776669, 40.7648582]]},
     {"building_id": "relation/15578644", "name": "432 Park Avenue", "height": 212.8,
-     "outline": [[586752.7, 4512801.3], [586773.5, 4512840.8], [586808.0, 4512822.4], [586787.2, 4512783.2], [586752.7, 4512801.3]]},
+     "outline": [[-73.9721792, 40.7616025], [-73.9719274, 40.7619561], [-73.9715212, 40.7617867], [-73.9717731, 40.7614358], [-73.9721792, 40.7616025]]},
     {"building_id": "way/261504062", "name": "53 West 53", "height": 160.0,
-     "outline": [[586203.5, 4512793.0], [586227.8, 4512838.4], [586234.9, 4512834.7], [586251.4, 4512864.6], [586292.8, 4512842.9], [586279.9, 4512818.8], [586270.3, 4512823.9], [586267.0, 4512817.8], [586276.5, 4512812.7], [586252.5, 4512767.5], [586203.5, 4512793.0]]},
+     "outline": [[-73.9786862, 40.7615855], [-73.9783921, 40.7619919], [-73.9783085, 40.7619578], [-73.9781089, 40.7622254], [-73.9776214, 40.7620256], [-73.9777776, 40.7618099], [-73.9778906, 40.7618568], [-73.9779305, 40.7618022], [-73.9778187, 40.7617553], [-73.9781092, 40.7613507], [-73.9786862, 40.7615855]]},
     {"building_id": "way/260283692", "name": "One57", "height": 153.0,
-     "outline": [[586199.3, 4513216.5], [586185.6, 4513191.2], [586135.9, 4513217.8], [586165.2, 4513272.6], [586187.8, 4513260.1], [586172.3, 4513231.0], [586199.3, 4513216.5]]},
+     "outline": [[-73.9786775, 40.7654005], [-73.9788433, 40.765174], [-73.9794284, 40.7654188], [-73.9790738, 40.7659093], [-73.9788077, 40.7657944], [-73.9789954, 40.7655339], [-73.9786775, 40.7654005]]},
     {"building_id": "way/636639123", "name": "220 Central Park South", "height": 145.0,
-     "outline": [[586042.0, 4513379.9], [586036.0, 4513368.8], [586032.3, 4513370.7], [586030.5, 4513367.3], [585998.6, 4513384.3], [586012.0, 4513409.4], [586043.2, 4513392.8], [586056.9, 4513418.2], [586075.5, 4513408.2], [586065.1, 4513389.0], [586050.8, 4513396.7], [586043.6, 4513383.3], [586040.2, 4513385.1], [586038.4, 4513381.8], [586042.0, 4513379.9]]},
+     "outline": [[-73.9805185, 40.7668887], [-73.9805911, 40.7667894], [-73.9806347, 40.7668069], [-73.9806565, 40.7667764], [-73.9810321, 40.7669329], [-73.9808698, 40.7671576], [-73.9805025, 40.7670048], [-73.9803367, 40.7672321], [-73.9801177, 40.7671401], [-73.9802436, 40.7669683], [-73.9804119, 40.7670391], [-73.9804991, 40.7669192], [-73.9805391, 40.7669357], [-73.9805609, 40.7669062], [-73.9805185, 40.7668887]]},
     {"building_id": "way/265345788", "name": "520 Park Avenue", "height": 118.8,
-     "outline": [[586912.3, 4513063.3], [586933.0, 4513101.7], [586955.7, 4513089.6], [586935.0, 4513051.2], [586912.3, 4513063.3]]},
+     "outline": [[-73.9702522, 40.7639455], [-73.9700017, 40.7642892], [-73.9697344, 40.7641778], [-73.969985, 40.7638341], [-73.9702522, 40.7639455]]},
 ]
 
 HEADER = """\
@@ -184,7 +185,7 @@ def edits(made: list[dict], tail: str) -> str:
 def study_area() -> str:
     drawn = {"op": "add", "id": 1, "layer": "study_area", "geometry": {"type": "Polygon", "coordinates": [PARK_OUTLINE]}, "values": {"name": STUDY_AREA}}
     layers = [{"name": "study_area", "geometry": "Polygon", "properties": [{"name": "name", "type": "text"}]}]
-    return edits([drawn], f'key="name", new_layers={json.dumps(layers)}, crs="EPSG:32618"')
+    return edits([drawn], f'key="name", new_layers={json.dumps(layers)}, crs="EPSG:4326"')
 
 
 def proposal(*, again: bool) -> str:
@@ -194,7 +195,7 @@ def proposal(*, again: bool) -> str:
         for number, tower in enumerate(TOWERS):
             values = {"name": f"{tower['name']}, half as tall", "height": tower["height"], "min_height": None, **({"design": 1} if number == 0 else {})}
             made.append({"op": "add", "id": f"drawn/{number + 1}", "geometry": {"type": "Polygon", "coordinates": [tower["outline"]]}, "values": values, "label": values["name"]})
-    return edits(made, 'key="building_id", crs="EPSG:32618"')
+    return edits(made, 'key="building_id", crs="EPSG:4326"')
 
 
 # ---------------------------------------------------------------------------
@@ -578,7 +579,7 @@ SHARED = ["city-buildings", "city-layers", "the-area", "days-and-hours"]
 COMPARED = ["study-area-shade", "change-in-shade", "what-changed", "change-map", "totals-table"]
 SCENARIOS = [
     ("without", "Without the seven towers", "The city with the seven towers taken out.", ["without-proposal", "without-city", "without-shade"], [*SHARED, "city-ground"], COMPARED),
-    ("built", "As built", "The city as it stands.", ["built-shade"], SHARED, ["what-to-show", "shade-map", *COMPARED]),
+    ("built", "As built", "The city as it stands, its walls and roofs measured too.", ["built-shade", "buildings-on-the-area", "shade-on-buildings"], SHARED, ["what-to-show", "shade-map", *COMPARED]),
     ("half", "Half as tall", "The seven towers half as tall, each on the ground its floor area then takes.",
      ["half-proposal", "half-city", "half-tower", "half-shade"], [*SHARED, "city-ground"], COMPARED),
 ]
