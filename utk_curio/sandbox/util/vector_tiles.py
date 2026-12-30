@@ -153,7 +153,8 @@ def _by_gdal(table, path: str, first: int) -> None:
             pyogrio.write_arrow(table, path, driver="PMTiles", geometry_name=SHAPE, geometry_type="Unknown", crs="EPSG:3857",
                                 MINZOOM=first, MAXZOOM=DEEPEST, **NO_LIMITS)
         except RuntimeError as failed:
-            raise _not_whole(name, f"{failed} The disk may be full.") from failed
+            # Cut, and from None: GDAL's words can hold all of a statement that failed.
+            raise _not_whole(name, f"{str(failed)[:200]} The disk may be full.") from None
     said = [str(each.message) for each in caught if issubclass(each.category, RuntimeWarning)]
     if said:
         raise _not_whole(name, " ".join(said))

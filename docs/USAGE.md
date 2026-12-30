@@ -517,6 +517,9 @@ and **Download** saves it. When the node's result is out of date,
   GeoDataFrame. Several values give `trees.zip`.
 - With **File name** empty, the file is named after the node or dataset wired
   into it.
+- For a GeoDataFrame, a **File name** that ends in `.pmtiles`, such as
+  `streets.pmtiles`, saves [vector map tiles](#save-a-layer-as-vector-map-tiles)
+  for other map tools and web pages.
 - **Part** appears once the node above has run and its result holds several
   parts. It lists **All parts**, then each part by the label its file has in
   the zip (`Trees (OpenStreetMap)`); a long label is cut, and shows whole on
@@ -574,6 +577,40 @@ hover the title to read it whole. Drag the chip's bottom-right corner to resize
 the chip alone: a larger chip shows more of the title, and the node opens back at its own size. The
 dataflow keeps it a chip at its size; click it to open the node again. Double-click a node where you
 would drag it, such as its header, to zoom the view onto it.
+
+### Save a layer as vector map tiles
+
+Vector map tiles are a layer cut into pieces, in one file: another map tool or a
+web page reads only the pieces it shows, so a city's network opens as fast as a
+street's. Wire a node that returns a GeoDataFrame into a Data Export node, end
+its **File name** in `.pmtiles`, such as `streets.pmtiles`, and click
+**Download**. The tools that read
+[PMTiles](https://docs.protomaps.com/pmtiles/) open the file. Curio does not.
+
+**What it holds.**
+
+- One layer, named as the file is: `streets`. A web map asks for the layer by
+  that name.
+- The zooms from the one where the layer fits on a tile or two to 15, whose
+  tiles a map draws larger past it. At zoom 15 a corner lies within about 0.2 m
+  of its place; at each zoom before it, twice as far.
+- Every column: numbers, text, and true or false as they are, a time as text
+  (`2024-01-05T10:30:00`), a list or a dict as JSON. An empty value is left out.
+- The number of each row, from `0`, as the id of its shape. A row that lies on
+  several tiles has the same id on each.
+
+**What it leaves out.** Heights, and rows too small to draw at zoom 15, such as a
+line of a few centimeters. The node's output says how many.
+
+**What it needs.** A coordinate system, and a row that has a shape. Without one
+the node stops and says what to do. A table or a raster is saved in its own
+format, whatever its name ends in, and a bundle as a zip, with GeoJSON inside:
+pick a layer in **Part** to save it as tiles.
+
+**How long it takes.** 28,600 street lines take about 6 seconds, 114,400 about 30
+and 257,400 about 70. Areas take longer the more ground they cover. A hosted
+Curio stops a node after 5 minutes, unless its operator sets another limit
+(`--exec-timeout`): save a larger layer in parts, such as a district each.
 
 ## Notes
 

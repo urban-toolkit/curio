@@ -95,7 +95,7 @@ from utk_curio.backend.app.agents.domain import node_functions
 DATA_EXTENSIONS: tuple[str, ...] = (
     ".csv", ".tsv", ".json", ".geojson", ".topojson", ".shp", ".gpkg",
     ".parquet", ".feather", ".tif", ".tiff", ".xlsx", ".xls", ".nc",
-    ".zip", ".gz", ".pbf", ".kml", ".kmz", ".gml", ".las", ".laz",
+    ".zip", ".gz", ".pbf", ".pmtiles", ".kml", ".kmz", ".gml", ".las", ".laz",
 )
 
 # Words that, in the USER's own text, mean "I want made-up data". The model's
