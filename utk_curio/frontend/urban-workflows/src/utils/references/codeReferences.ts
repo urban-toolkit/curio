@@ -69,6 +69,7 @@ import {
   WIDGET_NAME_RE,
   effectiveValue,
   emptyDatasetMessage,
+  gonePick,
   isPicked,
   pickProblem,
   pickedBy,
@@ -952,7 +953,7 @@ export function pickedDataset(
   if (language !== "python") {
     return { id: null, problem: `${reference}: ${label} is picked by ${by}, and only a Python node's code reads it.` };
   }
-  const problem = pickProblem(widget);
+  const problem = gonePick(widget) ?? pickProblem(widget);
   if (problem !== null) return { id: null, problem: `${reference}: ${problem}` };
   const { slot, key } = pickedBy(widget)!;
   const choices = pickedChoices(widget);
@@ -1375,6 +1376,24 @@ export function renumberInputReferences(code: string, removedSlot: number, langu
     last = edit.end;
   }
   return edits.length === 0 ? code : out + code.slice(last);
+}
+
+/**
+ * *widgets*, a node's, after circle *removedSlot* lost its edge and the
+ * circles below it moved up one, as its code is (`renumberInputReferences`): a
+ * dataset widget a later input picks names that input by its new circle, and
+ * one the removed input picked reads `input_?`, which says so (`gonePick`). Any
+ * other widget is kept as it is, and *widgets* itself when no pick changes.
+ */
+export function renumberPicks(widgets: unknown, removedSlot: number): unknown {
+  if (!Array.isArray(widgets)) return widgets;
+  const moved = widgets.map((widget) => {
+    const by = widget?.options ? pickedBy(widget) : null;
+    if (by === null || by.slot < removedSlot) return widget;
+    const pick = inputReferenceInner(by.slot === removedSlot ? null : by.slot - 1, by.key ?? undefined);
+    return { ...widget, options: { ...widget.options, pickedBy: pick } };
+  });
+  return moved.some((widget, at) => widget !== widgets[at]) ? moved : widgets;
 }
 
 /** The names of the selection tags *code* references, each once, in order.

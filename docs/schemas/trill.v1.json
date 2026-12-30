@@ -369,8 +369,8 @@
             },
             "pickedBy": {
               "type": "string",
-              "pattern": "^input_\\d{1,3}(\\..+)?$",
-              "description": "A dataset widget's input that picks its dataset among its choices: input_0, the value on circle 0, or input_0.camera, the value under the key camera of the dict on it. A run reads that value before it writes the node's code, and writes the dataset it picks."
+              "pattern": "^input_(\\d{1,3}|\\?)(\\..+)?$",
+              "description": "A dataset widget's input that picks its dataset among its choices: input_0, the value on circle 0, or input_0.camera, the value under the key camera of the dict on it. A run reads that value before it writes the node's code, and writes the dataset it picks. The number follows the input when the circles above it close up; input_? is one whose edge was deleted, which a run refuses."
             },
             "display": { "type": "string", "enum": ["dropdown", "radio"], "description": "How a choice widget is drawn; a dropdown when absent." },
             "min": { "type": "number", "description": "A number or slider widget's smallest value. A slider needs it." },

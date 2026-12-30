@@ -1281,6 +1281,10 @@ values must map a node of the scenario, by its id, to its widget values: {"<node
 
 {where}: {widget} of {node} is picked by {by}, and no node is connected to that input: connect one that returns one of its choices there: {choices}
 
+## widget.picked-by-a-deleted-input
+
+{where}: {widget} of {node} is picked by {by}, an input whose connection was deleted, and a run reads no other value: leave this one out, and tell the user that no input picks {widget} any more
+
 ## widget.display-choice
 
 {where}.display must be one of {choice_displays}

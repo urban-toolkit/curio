@@ -4,7 +4,8 @@ import React, { useCallback } from "react";
 import type { Edge, Node, NodeChange, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
-import { runsJavaScript } from "../../registry/declaredNodes";
+import { isAutarkNodeType, isMapEditorNodeType, runsJavaScript } from "../../registry/declaredNodes";
+import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import {
     ensureSlotArrays,
     inputSlotOf,
@@ -18,7 +19,9 @@ import {
     compactedHandles,
     withoutSlot,
 } from "../../utils/inputSlots";
-import { renumberInputReferences } from "../../utils/references/codeReferences";
+import { editsWithoutInputs } from "../../utils/editFeatures/editFeatures";
+import { VEGA_LITE, renumberInputReferences, renumberPicks } from "../../utils/references/codeReferences";
+import { AUTK_GRAMMAR, renumberTypedInputs } from "../../utils/references/typedInputs";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
@@ -40,24 +43,21 @@ function withSlotValues(node: Node, slots: number[], value: unknown, sourceId: s
     };
 }
 
-/** A growing node's circles that *deleted* emptied, taken out of the values
- *  *node* holds, as another tab's removal leaves them: that tab moved the
- *  edges below and rewrote the code, which the doc brings. *remaining* are
- *  the connections the canvas holds without them. */
+/** A growing node without what the *deleted* connections handed it, which
+ *  another tab or the server took out: their circles are empty, and each other
+ *  circle keeps what it holds. The server, for an agent or a program, moves no
+ *  connection. A tab that deletes one moves those below it up
+ *  (`closeUpCircles`), and the doc brings each of them as one that went from
+ *  its old circle, among *deleted*, and one that comes on its new one, which
+ *  hands its value over there. *remaining* are the connections the canvas
+ *  holds without them. */
 function withoutCircles(node: Node, deleted: Edge[], remaining: Edge[]): Node {
-    const removed = deleted
-        .map((e) => inputSlotOf(e.targetHandle))
-        .filter((s) => s >= 0)
-        .sort((a, b) => b - a);
-    if (removed.length === 0) return node;
-    let inputSlots: unknown[] = node.data?.inputSlots ?? [];
-    let sourceSlots: unknown[] = node.data?.sourceSlots ?? [];
-    for (const slot of removed) {
-        inputSlots = withoutSlot(inputSlots, slot);
-        sourceSlots = withoutSlot(sourceSlots, slot);
-    }
-    const wired = wiredInputSlots(remaining, node.id);
-    return { ...node, data: { ...node.data, inputSlots, sourceSlots, input: nodeInputFromSlots(inputSlots, wired) } };
+    const emptied = deleted.map((e) => inputSlotOf(e.targetHandle)).filter((s) => s >= 0);
+    if (emptied.length === 0) return node;
+    const { inputList, sourceList } = ensureSlotArrays(node.data?.inputSlots, node.data?.sourceSlots);
+    for (const slot of emptied) setSlot(inputList, sourceList, slot, undefined, undefined);
+    const input = nodeInputFromSlots(inputList, wiredInputSlots(remaining, node.id));
+    return { ...node, data: { ...node.data, inputSlots: inputList, sourceSlots: sourceList, input } };
 }
 
 /** *node* without the inputs the *deleted* connections into it handed it.
@@ -282,11 +282,13 @@ export function useGraphEdits({
     /**
      * A growing node's circles close up after some of its edges were deleted:
      * each surviving edge moves up one circle per deleted circle above it, the
-     * values move with it, and the node's code is rewritten so every input
-     * chip and typed input name still names the same input. Deleted inputs'
-     * chips and names become `[!! input_? !!]`. Other tabs get the moved edges
-     * and the new code through the dataflow's doc; they never rewrite on their
-     * own, so the code changes once.
+     * values move with it, and all that names an input by its circle follows
+     * it: the chips and the typed names in the node's code or document, the
+     * input that picks a dataset widget's dataset, and the layers a Map
+     * Editor's edits are on. A deleted input's become `[!! input_? !!]`, and
+     * `input_?` where no chip stands. Other tabs get the moved edges and the
+     * new names through the dataflow's doc, in one change; they never rewrite
+     * on their own, so each changes once.
      */
     const closeUpCircles = (target: Node, deleted: Edge[], deletedIds: Set<string>) => {
         const removed = deleted
@@ -312,20 +314,25 @@ export function useGraphEdits({
         }
 
         const code: string = typeof target.data?.code === "string" ? target.data.code : "";
+        const type = getUnversionedFlowNodeType(target);
         // A spec's input names sit in its strings, which a code scan skips.
-        const language = runsJavaScript(getUnversionedFlowNodeType(target)) ? "javascript" : "python";
+        const language = runsJavaScript(type) ? "javascript" : "python";
+        const grammar = isVegaLiteNodeType(type) ? VEGA_LITE : isAutarkNodeType(type) ? AUTK_GRAMMAR : null;
         // Only a deleted circle with a wired circle below it moves inputs, so
         // only its references are renumbered and become `[!! input_? !!]`. One
         // below every wired circle (a node's only input, or its last) moves
         // nothing: its references stay as written, and the next edge into that
         // circle is read by them.
-        const lastWired = Math.max(
-            -1,
-            ...survivors.filter((e) => e.target === target.id).map((e) => inputSlotOf(e.targetHandle)),
-        );
-        const rewritten = removed
-            .filter((slot) => slot < lastWired)
-            .reduce((text, slot) => renumberInputReferences(text, slot, language), code);
+        const kept = wiredInputSlots(survivors, target.id);
+        const closed = removed.filter((slot) => slot < Math.max(-1, ...kept));
+        // A document types an input by its place among the wired ones, which
+        // is its circle but where an agent took out an earlier connection.
+        const places = Array.from(new Set([...kept, ...removed])).sort((a, b) => a - b);
+        const rewritten = (isMapEditorNodeType(type) ? editsWithoutInputs(code, closed) : null)
+            ?? closed.reduce((text, slot) => {
+                const chips = renumberInputReferences(text, slot, language);
+                return grammar === null ? chips : renumberTypedInputs(chips, places.indexOf(slot), grammar);
+            }, code);
         let inputSlots: unknown[] = target.data?.inputSlots ?? [];
         let sourceSlots: unknown[] = target.data?.sourceSlots ?? [];
         for (const slot of removed) {
@@ -343,7 +350,11 @@ export function useGraphEdits({
             nds.map((node) => {
                 if (node.id !== target.id) return node;
                 const input = nodeInputFromSlots(inputSlots, wired);
-                return { ...node, data: { ...node.data, inputSlots, sourceSlots, input, ...written } };
+                // Read here: its editor writes a widget's value in place.
+                const held: unknown = node.data.widgets;
+                const picks = closed.reduce(renumberPicks, held);
+                const widgets = picks === held ? {} : { widgets: picks };
+                return { ...node, data: { ...node.data, inputSlots, sourceSlots, input, ...written, ...widgets } };
             }),
         );
     };
