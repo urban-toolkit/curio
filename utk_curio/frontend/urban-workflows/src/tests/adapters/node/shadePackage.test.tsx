@@ -8,6 +8,8 @@
  * - Each hands on its one new table, after Python nodes, after Autark nodes of
  *   one layer, and after one Autark node of several, whose layers are named by
  *   their tags, straight from it or through a Data Pool, as example 06's are.
+ *   Layers that come from a workspace are measured there, and the table goes on
+ *   there, though neither document names one.
  * - Each word of Measure on measures what comes to the bottom circle in its own
  *   way, and each other widget changes what it says it does.
  * - Pinned to a dashboard, a node says nothing until a change runs it, and
@@ -76,15 +78,19 @@ function tableOf(name: SceneTable, crs = ZONE) {
   return made;
 }
 type Layer = [named: string, of: SceneTable];
-/** What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on, through a Data Pool when *pooled*. */
-type Circle = { of: SceneTable; crs?: string } | { layers: Layer[]; pooled?: boolean };
-const layerOf = ([named, of]: Layer) => ({ dataType: 'geodataframe', data: tableOf(of), layerName: named, layerType: typeOf(of) });
+/**
+ * What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on, from
+ * *workspace* when it keeps them in one of their own, through a Data Pool when *pooled*.
+ */
+type Circle = { of: SceneTable; crs?: string } | { layers: Layer[]; pooled?: boolean; workspace?: string };
+const layerOf = ([named, of]: Layer, workspace?: string) =>
+  ({ dataType: 'geodataframe', data: tableOf(of), layerName: named, layerType: typeOf(of), ...(workspace ? { workspace } : {}) });
 
 /** The input of a node of *circles*: each one's output as the sandbox keeps it, by its path. */
 function bring(circles: Circle[]): any {
   const outputs = circles.map((circle) => {
     if ('of' in circle) return { dataType: 'geodataframe', data: tableOf(circle.of, circle.crs) };
-    const layers = circle.layers.map(layerOf);
+    const layers = circle.layers.map((layer) => layerOf(layer, circle.workspace));
     return layers.length === 1 ? layers[0] : { dataType: 'dict', data: { dataType: 'outputs', data: layers } };
   });
   inputsByPath.current = Object.fromEntries(outputs.map((output, i) => [`art-${i}`, output]));
@@ -194,6 +200,14 @@ describe('Measure Shade, over the block', () => {
     expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: shade (1 rows)' });
     expect(Object.keys(handed)).toEqual(['shade']);
     holds(rowsOf(handed.shade), BY_HAND.along);
+  });
+
+  test.each([false, true])('measures layers that came from a workspace, which it does not name, and hands its one table on there; through a Data Pool: %s', async (pooled) => {
+    const circles: Circle[] = [{ layers: [['table_osm_buildings', 'city']], workspace: 'boston', pooled }, { of: 'sun' }, { layers: [['area', 'yards']], workspace: 'boston', pooled }];
+    const { said, handed } = await play(MEASURE, circles, INSIDE);
+    expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: boston/shade (2 rows)' });
+    expect(Object.values(handed).map(({ layerName, workspace }) => [layerName, workspace])).toEqual([['shade', 'boston']]);
+    holds(rowsOf(handed.shade), BY_HAND.inside);
   });
 
   test('as it comes gives a raster of the open ground, with a band for each of its two measures', async () => {

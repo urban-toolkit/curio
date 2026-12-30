@@ -29,9 +29,11 @@
 import type { FeatureCollection } from "geojson";
 import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces, sunTable, writesRaster } from "../contracts/autkGrammar";
 import {
+  AUTK_DEFAULT_WORKSPACE,
   autkTableKey,
   autkWorkspaceOf,
   loadableFeatures,
+  loadedSources,
   requestedLayerTables,
   sectionInputTables,
   sectionOwnTables,
@@ -1288,6 +1290,46 @@ export function withInputNames(
   const after = new Map<any, any[]>(sourcesAfterPasses(spec).map((source) =>
     [source, dropped(source)?.map((dataRef) => ({ ...source, dataRef })) ?? [named(source)]]));
   return { ...spec, compute, ...(Array.isArray(spec.data) ? { data: spec.data.flatMap((source: any) => after.get(source) ?? [source]) } : {}) };
+}
+
+/**
+ * *spec*, a compute step's, with each pass, and each source after compute, that
+ * names no workspace in the one its tables came in among the step's input
+ * *all*: the only other workspace that holds every one of them, where the
+ * default one holds none. So the document of a package's node is the same
+ * whatever workspace the node above it keeps a city in. A shade pass placed so
+ * reads its sun where the sun came, and what a pass or a source makes is in its
+ * workspace, for those after it. No pass computes over a raster, so none is
+ * looked for.
+ */
+export function inItsTablesWorkspace(spec: any, all: GrammarInput): any {
+  const frames = withNoRows(all).frames.filter(({ dataType }) => dataType !== "raster");
+  const others = [...new Set(frames.flatMap(({ workspace }) => workspace ?? []))];
+  if (others.length === 0) return spec;
+  const held = new Set([
+    ...sectionOwnTables(loadedSources(spec)),
+    ...frames.flatMap((frame) => [...namesOf(frame, frames), inputTableName(frame.circle)].map((name) => autkTableKey(frame.workspace, name))),
+  ]);
+  const workspaceOf = (...tables: string[]): string | undefined => {
+    const holding = others.filter((workspace) => tables.every((table) => !held.has(table) && held.has(autkTableKey(workspace, table))));
+    return tables.length > 0 && holding.length === 1 ? holding[0] : undefined;
+  };
+  const placed = (entry: any, tables: string[]): any => {
+    const workspace = entry?.workspace ? undefined : workspaceOf(...tables);
+    let there = entry;
+    if (workspace !== undefined) {
+      there = { ...entry, workspace };
+      const sun = passKind(entry) === "shade" && !entry.sun?.workspace ? entry.sun?.dataRef : undefined;
+      if (typeof sun === "string" && !held.has(autkTableKey(workspace, sun))) {
+        there.sun = { ...entry.sun, workspace: workspaceOf(sun) ?? AUTK_DEFAULT_WORKSPACE };
+      }
+    }
+    if (typeof there?.outputTableName === "string") held.add(tableKeyOf(there));
+    return there;
+  };
+  const compute = asList<any>(spec.compute).map((pass) => placed(pass, documentTableRefs({ compute: [pass] }, { suns: false })));
+  const after = new Map<any, any>(sourcesAfterPasses(spec).map((source) => [source, placed(source, tablesReadBy(source))]));
+  return { ...spec, compute, ...(Array.isArray(spec.data) ? { data: spec.data.map((source: any) => after.get(source) ?? source) } : {}) };
 }
 
 /**

@@ -1928,7 +1928,8 @@ interaction dot of its own, which links that view alone (see
   at a place or draws windows, clips none (see [View impact](#view-impact) and
   [Shade](#shade)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
-  that `workspace` on the map, plot or compute pass that reads it.
+  that `workspace` on the map, plot or compute pass that reads it. In a node that
+  only computes, a pass can leave it out (see [Workspaces](#workspaces)).
 - A map draws up to 3.3 million corners in a layer of lines or buildings, such
   as 900,000 streets of three corners each. A layer that has to pass through
   Autark's database takes at most 100 MB as GeoJSON, about 280,000 streets with
@@ -2043,6 +2044,13 @@ node it feeds draws one of them by naming its workspace:
 ```json
 {"map": {"workspace": "chicago", "layerRefs": [{"dataRef": "area_roads"}]}}
 ```
+
+In a node that only computes, a pass that names no workspace runs in the one its
+input's tables came in, when a single workspace holds every table it reads and
+the default one holds none. Its new table stays there, and a source after
+compute, such as a `drop`, follows the same rule. So the document of a package's
+node, such as Measure Shade, is the same for each of two cities: see
+[example 38](examples/38-autark-solstice-sun-two-cities.md).
 
 `workspaces` sets how a workspace stores its tables, one entry per workspace,
 before the first source loads: `coordinateFormat` is the CRS its tables are

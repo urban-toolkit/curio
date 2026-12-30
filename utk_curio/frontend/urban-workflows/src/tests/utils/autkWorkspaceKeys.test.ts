@@ -2,7 +2,9 @@
  * An Autark node tells its tables apart by key, as autk-grammar 5.0.0 does
  * (`tableKey`): a table's name in the default workspace, `<workspace>/<name>`
  * in another. Two workspaces can hold tables of one name, and a map, a plot or
- * a compute pass reads the tables of its own workspace.
+ * a compute pass reads the tables of its own workspace. A compute step's pass
+ * that names none is of the one its tables came in, so the document of a
+ * package's node need not know where the node above it keeps them.
  */
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 jest.mock("@urban-toolkit/autk-db", () => ({ DEFAULT_WORKSPACE_NAME: "autk" }), { virtual: true });
@@ -101,6 +103,66 @@ describe("an input that brings a table of one name in two workspaces", () => {
     expect(east.sources.map((s) => [s.outputTableName, s.workspace])).toEqual([["input_0", "east"], ["lines", "east"]]);
     const plain = autkSourcesFrom(one, { map: { layerRefs: [{ dataRef: "input_0" }] } });
     expect(plain.sources.map((s) => [s.outputTableName, s.workspace])).toEqual([["lines", "east"]]);
+  });
+});
+
+describe("a pass of a compute step that names no workspace", () => {
+  /** A layer that circle *circle* brings, in *workspace* when it is not the default one. */
+  const frame = (circle: number, name: string | null, workspace?: string, more: object = {}): any => ({
+    name, dataType: "geodataframe", payload: lines(circle), schema: null, geometryName: "geometry", crsName: null, fromBundle: true, index: circle, circle,
+    ...(workspace ? { workspace } : {}), ...more,
+  });
+  const CITY = (workspace: string) => [frame(0, "buildings", workspace), frame(0, "roads", workspace)];
+  const SHADE = {
+    type: "shade", outputTableName: "shade", layers: [{ id: "city", dataRef: "buildings", type: "buildings" }],
+    sun: { dataRef: "input_1", tolerance: 2 }, receivers: { dataRef: "roads", strategy: { type: "along", spacing: 4 } },
+  };
+  const drop = (dataRef: string, workspace?: string) => ({ type: "drop", dataRef, after: "compute", ...(workspace ? { workspace } : {}) });
+  const STEP = { compute: [SHADE], data: [drop("roads"), drop("input_1")] };
+  const IN_BOSTON = { ...SHADE, workspace: "boston", sun: { ...SHADE.sun, workspace: "autk" } };
+  const placed = (spec: any, ...frames: any[]) => autkInput.inItsTablesWorkspace(spec, { frames });
+
+  test("is of the one its tables came in, and so is a drop, with the sun where that came", () => {
+    expect(placed(STEP, ...CITY("boston"), frame(1, null))).toEqual({ compute: [IN_BOSTON], data: [drop("roads", "boston"), drop("input_1")] });
+    // A sun that came with the city is read there, and one that came from a third workspace is read in that.
+    expect(placed(STEP, ...CITY("boston"), frame(1, "steps", "boston")).compute).toEqual([{ ...SHADE, workspace: "boston" }]);
+    expect(placed(STEP, ...CITY("boston"), frame(1, "steps", "skies")).compute[0].sun.workspace).toBe("skies");
+  });
+
+  test("finds them by their circles' names, and for a drop all that one brings", () => {
+    const byCircle = { ...SHADE, layers: [{ ...SHADE.layers[0], dataRef: "input_0" }], receivers: { ...SHADE.receivers, dataRef: "input_2" } };
+    const spec = { compute: [byCircle], data: [0, 1, 2].map((circle) => drop(`input_${circle}`)) };
+    const read = placed(spec, frame(0, "buildings", "boston"), frame(1, null), frame(2, "roads", "boston"));
+    expect([read.compute[0].workspace, read.compute[0].sun.workspace]).toEqual(["boston", "autk"]);
+    expect(read.data).toEqual([drop("input_0", "boston"), drop("input_1"), drop("input_2", "boston")]);
+    expect(placed({ ...STEP, data: [drop("input_0")] }, ...CITY("boston"), frame(1, null)).data).toEqual([drop("input_0", "boston")]);
+  });
+
+  test("finds what a pass and a source before it made there", () => {
+    const twice = { dataRef: "shade", attributes: { sun: "sun_minutes" }, wgslFunction: "return 2.0 * sun;", outputColumnName: "twice", outputTableName: "doubled" };
+    const near = { type: "heatmap", outputTableName: "near", joinDataRef: "doubled", after: "compute" };
+    const read = placed({ compute: [SHADE, twice], data: [near, drop("near")] }, ...CITY("boston"), frame(1, null));
+    expect(read.compute).toEqual([IN_BOSTON, { ...twice, workspace: "boston" }]);
+    expect(read.data).toEqual([{ ...near, workspace: "boston" }, drop("near", "boston")]);
+  });
+
+  test("is as the document writes it where nothing says which, or the document does", () => {
+    // The default workspace holds one of its tables, by the input or by the document's own data.
+    const mixed = [frame(0, "buildings", "boston"), frame(1, null), frame(2, "roads")];
+    expect(placed(STEP, ...mixed)).toEqual(STEP);
+    const own = { ...STEP, data: [{ type: "csv", csvFileUrl: "roads.csv", outputTableName: "roads" }, drop("input_1")] };
+    expect(placed(own, ...CITY("boston"), frame(1, null))).toEqual(own);
+    // Two others hold them all, and one that holds a raster of their name holds none.
+    expect(placed(STEP, ...CITY("boston"), frame(1, null), ...CITY("chicago"))).toEqual(STEP);
+    expect(placed(STEP, frame(0, "buildings", "boston"), frame(0, "roads", "boston", { dataType: "raster" }), frame(1, null))).toEqual(STEP);
+    // It names one, the default one among them.
+    for (const workspace of ["chicago", "autk"]) {
+      const named = { compute: [{ ...SHADE, workspace }], data: [drop("roads", workspace)] };
+      expect(placed(named, ...CITY("boston"), frame(1, null))).toEqual(named);
+    }
+    // Nothing came from another workspace.
+    const plain = { ...STEP };
+    expect(placed(plain, frame(0, "buildings"), frame(0, "roads"), frame(1, null))).toBe(plain);
   });
 });
 
