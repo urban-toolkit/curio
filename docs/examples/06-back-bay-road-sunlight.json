@@ -163,17 +163,6 @@
           "keywords": [],
           "widgets": [
             {
-              "name": "height_factor",
-              "type": "slider",
-              "label": "Height factor",
-              "default": 1,
-              "options": {
-                "min": 0.5,
-                "max": 4,
-                "step": 0.5
-              }
-            },
-            {
               "name": "measure_on",
               "type": "choice",
               "label": "Measure on",
@@ -242,6 +231,16 @@
                 "min": 0,
                 "max": 45,
                 "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
               }
             },
             {
@@ -283,18 +282,6 @@
           "keywords": [],
           "widgets": [
             {
-              "name": "height_factor",
-              "type": "slider",
-              "label": "Height factor",
-              "default": 1,
-              "options": {
-                "min": 0.5,
-                "max": 4,
-                "step": 0.5
-              },
-              "value": 2
-            },
-            {
               "name": "measure_on",
               "type": "choice",
               "label": "Measure on",
@@ -364,6 +351,17 @@
                 "max": 45,
                 "units": "degrees"
               }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              },
+              "value": 2
             },
             {
               "name": "id_column",
@@ -440,17 +438,6 @@
           "keywords": [],
           "widgets": [
             {
-              "name": "height_factor",
-              "type": "slider",
-              "label": "Height factor",
-              "default": 1,
-              "options": {
-                "min": 0.5,
-                "max": 4,
-                "step": 0.5
-              }
-            },
-            {
               "name": "measure_on",
               "type": "choice",
               "label": "Measure on",
@@ -519,6 +506,16 @@
                 "min": 0,
                 "max": 45,
                 "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
               }
             },
             {

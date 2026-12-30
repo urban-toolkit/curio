@@ -144,7 +144,7 @@ Clarendon's four and Raffles' three.
 solstice, by the clock the loader brings. Its **Widgets** tab sets the days, the hours and the step. Pick
 another day there, such as the December solstice, and run the dataflow again: all three scenarios follow.
 
-## The shadow study and its widget
+## The shadow study and its height factor
 
 Each scenario's shadow study is a **Measure Shade** node, and all three hold the same document. It looks at the
 city from the sun, step by step, on the graphics card, and a piece of road that a building hides is in shade
@@ -174,8 +174,8 @@ roads alone, in a table named `shade`, which a chart can read.
 ]
 ```
 
-The first widget of each shadow study's **Widgets** tab is a slider: `height_factor`, labelled Height
-factor, from 0.5 to 4 in steps of 0.5, default 1. Baseline keeps the default, and Twice as tall
+Each shadow study's **Widgets** tab sets what it measures. Its **Building heights times**, `height_factor` in
+the document, is the number that tells the scenarios apart: Baseline keeps the default, 1, and Twice as tall
 sets it to 2. The document places it as `[!! height_factor !!]`, which a run replaces with the widget's
 value, and every building stands that many times as tall, from the same base.
 
@@ -257,7 +257,7 @@ minutes on average, and none loses six hours.
 **Roads by sunlight change**, an Autark node after it, draws that difference: it colours each road
 by its `sun_minutes` on a red, yellow and blue scale from -360 to 360 minutes. A road that loses
 sunlight is red, deepest at six hours lost; a road with no change is pale yellow; and a road that
-gains sunlight, which happens when Twice as tall's Height factor is set below 1, is blue.
+gains sunlight, which happens when Twice as tall's `height_factor` is set below 1, is blue.
 
 ```json
 "map": { "layerRefs": [

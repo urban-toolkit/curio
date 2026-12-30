@@ -583,11 +583,7 @@ def _measures_each_road(node: dict, drops: list) -> dict:
     ]
     values = _set_values(node)
     assert (values["measure_on"], values["by"], values["measures"]) == ("along", "period", ["sun_minutes"]), values
-    # Its widgets are the package's, but for the factor, which may be a slider.
-    own = {w["name"]: w for w in template["widgets"]}
-    held = [{k: v for k, v in w.items() if k != "value"} for w in node["metadata"]["widgets"]]
-    assert sorted(w["name"] for w in held) == sorted(own)
-    assert [w for w in held if w["name"] != "height_factor"] == [w for w in template["widgets"] if w["name"] != "height_factor"]
+    assert [{k: v for k, v in w.items() if k != "value"} for w in node["metadata"]["widgets"]] == template["widgets"]
     return values
 
 
@@ -694,18 +690,13 @@ def test_example_06_is_three_scenarios_over_one_context():
     # Each scenario's shadow study measures the sun along every road of the city
     # it is handed, the pool's or the Map Editor node's, and hands on the roads
     # alone: a chart reads one table per circle. Its map draws them over the
-    # same city. The slider is the first of the widgets, 1, 2 and 1.
+    # same city.
     box_of = {node_id: box["id"] for box in (baseline, twice, towers) for node_id in box["nodes"]}
     factors = []
     for study, drawn, city in zip(WHATIF_STUDIES, ("whatif-baseline-map", "whatif-modified-map", "whatif-towers-map"),
                                   ("whatif-pool", "whatif-pool", edit)):
         values = _measures_each_road(nodes[study], ["input_0", "input_1"])
         factors.append(values["height_factor"])
-        slider = nodes[study]["metadata"]["widgets"][0]
-        assert {k: v for k, v in slider.items() if k != "value"} == {
-            "name": "height_factor", "type": "slider", "label": "Height factor", "default": 1,
-            "options": {"min": 0.5, "max": 4, "step": 0.5},
-        }
         assert feeds_of(study) == [city, WHATIF_SUN], study
         assert feeds_of(drawn) == [city, study], drawn
         layers = json.loads(nodes[drawn]["content"])["map"]["layerRefs"]

@@ -384,7 +384,7 @@ def _assert_tag_and_chip(page, node_id: str, value: str) -> None:
     _open_tab(page, node_id, "widgets")
     row = _panel(page, node_id).locator('[data-widget-row="height_factor"]')
     row.wait_for(state="visible", timeout=15000)
-    shown = row.locator("output").inner_text().strip()
+    shown = row.locator("input").input_value()
     assert shown == value, f"{node_id}'s height_factor shows {shown!r}, not {value!r}"
     _open_tab(page, node_id, "grammar")
     deadline = time.time() + 20
@@ -709,8 +709,10 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     ], saved["scenarios"]
     assert scenarios[TWICE].get("collapsed") is True and not scenarios[BASELINE].get("collapsed")
     assert scenarios[TOWERS].get("collapsed") is True
-    widgets = {node_id: by_id[node_id]["metadata"]["widgets"][0] for node_id in (B_COMPUTE, T_COMPUTE, E_COMPUTE)}
-    assert {widget["name"] for widget in widgets.values()} == {"height_factor"}, widgets
+    widgets = {
+        node_id: next(widget for widget in by_id[node_id]["metadata"]["widgets"] if widget["name"] == "height_factor")
+        for node_id in (B_COMPUTE, T_COMPUTE, E_COMPUTE)
+    }
     assert widgets[B_COMPUTE].get("value", widgets[B_COMPUTE]["default"]) == 1, widgets
     assert widgets[T_COMPUTE]["value"] == 2, widgets
     assert widgets[E_COMPUTE].get("value", widgets[E_COMPUTE]["default"]) == 1, widgets

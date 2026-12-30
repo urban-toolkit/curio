@@ -2163,7 +2163,7 @@ if seg.kind >= 2u && seg.kind <= 4u {
     if seg.pointStart + 1u < seg.pointEnd { pb = seg_points[seg.pointStart + 1u].xy; }
 }
 // every coordinate is measured from the road's first point: World Mercator's are near
-// 10 million meters, where an f32 holds only about one
+// 10 million meters, where an f32 is good to about one meter
 let ox = pa.x; let oy = pa.y;
 let ax = pa.x - ox; let ay = pa.y - oy;
 let bx = pb.x - ox; let by = pb.y - oy;
