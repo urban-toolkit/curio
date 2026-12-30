@@ -121,6 +121,7 @@ describe("a document that only draws its input", () => {
         ["polylines", line], ["roads", line],
         ["points", point],
         ["polygons", area], ["parks", area],
+        ["buildings", area],
     ])("draws its %s, and makes no database", async (type, shape) => {
         const features = [0, 1].map((id) => ({ ...row(id, shape(id)), properties: { id, height: 12 } }));
         inputsByPath.current.tables = { dataType: "list", data: [{ name: "layer", type, geojson: collection(...features) }] };

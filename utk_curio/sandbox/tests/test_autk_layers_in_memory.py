@@ -36,6 +36,7 @@ SHIPPED = {
     "lines": "datasets/data.cityofchicago.neighborhoods@1/data/neighborhoods.geojson",
     "points": "datasets/data.sideseeing.west-loop-corners@1/data/corners.geojson",
     "areas": "datasets/data.usgs.quad-cities-waterways@1/data/waterways.geojson",
+    "buildings": "datasets/data.scout.loop-buildings@1/data/loop-buildings.geojson",
 }
 
 #: Run as ``node both_ways.mjs <what to do> <its settings, as JSON>``: loads
@@ -84,6 +85,7 @@ const CASES = {
     "one over the other, and one the other way round": rows(area(box(0, 0, 8, 8).reverse()), area(box(4, 4, 8, 8))),
   },
 };
+CASES.buildings = CASES.areas;
 /** What autk-db refuses a whole layer for, though each has a shape a map can draw, or does without. */
 const REFUSED = {
   "a line of a millimeter": { features: rows(line(at(0, 0), at(9, 9)), line(at(3, 3), at(3.001, 3)), line(at(5, 0), at(9, 2))) },

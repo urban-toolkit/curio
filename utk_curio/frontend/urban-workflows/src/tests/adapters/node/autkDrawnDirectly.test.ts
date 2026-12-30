@@ -42,6 +42,7 @@ describe("a document goes without autk-db", () => {
         ["polylines", line([0, 0], [1, 1])], ["roads", line([0, 0], [1, 1])],
         ["points", point(0, 0)],
         ["polygons", box(0, 0, 1, 1)], ["surface", box(0, 0, 1, 1)], ["parks", box(0, 0, 1, 1)], ["water", box(0, 0, 1, 1)],
+        ["buildings", box(0, 0, 1, 1)],
     ])("that draws a layer of %s", (layerType, shape) => {
         expect(why(drawing(table("layer", [shape], { layerType })))).toBeNull();
         expect(why({ plot: { dataRef: "layer" }, data: [table("layer", [shape], { layerType })] })).toBeNull();
@@ -57,6 +58,7 @@ describe("a document goes without autk-db", () => {
         ["of a second layer in another system", drawing(STREETS, table("stops", [point(111319, 111325)], { coordinateFormat: "EPSG:3857" }))],
         ["of a second layer with a row of no shape", drawing(STREETS, table("stops", [EMPTY, point(1, 1)]))],
         ["of points on the areas under them", drawing(BANKS, table("stops", [point(0.5, 0.5), point(3.5, 1)]))],
+        ["of buildings that touch the areas under them", drawing(BANKS, table("houses", [box(0.9, 0, 1.5, 1)], { layerType: "buildings" }))],
     ])("%s", (_name, spec) => {
         expect(why(spec)).toBeNull();
     });
@@ -84,6 +86,8 @@ describe("a document goes through autk-db", () => {
             "it cuts stops to streets, the first layer it loads"],
         ["of a point in the gap between the areas under it", drawing(BANKS, table("stops", [point(0.5, 0.5), point(2, 1)])),
             "it cuts stops to banks, the first layer it loads"],
+        ["of a building off the areas under it", drawing(CITY, table("houses", [box(5, 5, 6, 6)], { layerType: "buildings" })),
+            "it cuts houses to city, the first layer it loads"],
         ["of lines on areas, which it stores in another order", drawing(CITY, STREETS), "it cuts streets to city, the first layer it loads"],
         ["of areas on areas", drawing(CITY, table("stops", [point(1, 1)]), table("parks", [box(0, 0, 1, 1)], { layerType: "parks" })),
             "it cuts parks to city, the first layer it loads"],

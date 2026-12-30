@@ -22,7 +22,7 @@ type Core = typeof import('@urban-toolkit/autk-core');
 /** The types of layer that come out of memory as they come out of autk-db. */
 const LINES = ['polylines', 'roads'];
 const AREAS = ['polygons', 'surface', 'parks', 'water', 'buildings'];
-const FROM_MEMORY: ReadonlySet<string> = new Set([...LINES, 'points', ...AREAS.filter((type) => type !== 'buildings')]);
+const FROM_MEMORY: ReadonlySet<string> = new Set([...LINES, 'points', ...AREAS]);
 
 const featuresOf = (source: any): any[] => source.geojsonObject.features;
 
