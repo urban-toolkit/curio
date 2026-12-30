@@ -147,6 +147,12 @@ class PoolTabs(list):
         self.came, self.places = came, places
 
 
+class PoolsLayers(list):
+    """The layers an Autark node loaded, a Data Pool's only input, as they came:
+    a Map Editor hands them on so, and a Data Export writes them as the tabs the
+    pool shows (``pool_tabs.of_layers``)."""
+
+
 def _gathers(item) -> bool:
     """Whether *item*, an element of a run's own list, is inputs gathered on
     one circle, as a Data Pool or a Simple View of several hands them on: an

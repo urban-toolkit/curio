@@ -508,8 +508,9 @@ input holds several parts. Its code, on the
 **Code** tab, `return curio_export(input_0, [!! file_name !!], part=[!! part !!])`,
 writes the data wired into it to a file: a table as CSV, a GeoDataFrame as
 GeoJSON or a raster as GeoTIFF. A bundle, or several values that hold a table
-or a raster (a node's tuple, list or dict), is one zip: a file per part, named
-after the part's label, and a `bundle.json`, the zip the Data Catalog's
+or a raster (a node's tuple, list or dict, or a Data Pool's tabs), is one zip: a
+file per part, named after the part's label, and a `bundle.json`, the zip the
+Data Catalog's
 [Export](DATA-CATALOG.md#5-previews-schema-and-export) gives for the same
 parts. Once the node has run, the button names the file,
 and **Download** saves it. When the node's result is out of date,

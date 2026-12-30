@@ -36,6 +36,7 @@ import re
 import shutil
 import tempfile
 import textwrap
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -211,6 +212,8 @@ def _stored(kind: str, folder: Path) -> str:
         value = {"bare": layer("bare"), "center": layer("loop"), "lakefront": layer("parks")}
     elif kind == "osm":
         value = [record("roads", layer("bare")), record("parks", layer("parks"))]
+    elif kind == "park":
+        value = [record("parks", layer("parks"))]
     else:
         raise AssertionError(f"no output of kind {kind!r}")
     try:
@@ -781,6 +784,39 @@ def test_a_data_exports_part_stays_on_its_table_when_a_filter_empties_another(st
             if "loop" not in names:
                 exported, said = wrote(sent, "Geo table · part 1")
                 assert exported == [] and any("'Geo table · part 1' has no rows" in line for line in said), f"{names}: {route}"
+
+
+def test_a_data_export_writes_the_layers_of_a_pools_one_autark_node_as_its_tabs(store):
+    """Each in a file of its own, named as its tab, in a zip, or the one its
+    Part picks; a pool's only tab as itself. Fed by the Autark node with no
+    pool between, it writes the one JSON it did."""
+    def wrote(sent, part="") -> tuple:
+        result = _ran(f"    return curio_export(input_0, 'picked', part={part!r})", sent, [0])
+        assert result["stderr"] == "", result["stderr"]
+        [file] = store.rglob("picked.*")
+        if file.suffix == ".zip":
+            with zipfile.ZipFile(file) as archive:
+                held = {name: [each["properties"]["name"] for each in json.loads(archive.read(name))["features"]]
+                        for name in archive.namelist() if name != "bundle.json"}
+        else:
+            held = json.loads(file.read_text(encoding="utf-8"))
+        file.unlink()
+        return file.suffix, held
+
+    parks = [name for name, _at in PLACES["parks"]]
+    for kind in ("osm", "park"):
+        layers = {"path": _stored(kind, store), "dataType": "list"}
+        sent = {"pool": layers, "tabs": {"dataType": "tabs", "data": [layers]}}
+        for route, handed in _by_each_route(layers, sent, "curio.builtin/data-export").items():
+            ending, held = wrote(handed)
+            if kind == "osm":
+                assert (ending, held) == (".zip", {"roads.geojson": [], "parks.geojson": parks}), route
+            else:
+                assert (ending, [each["properties"]["name"] for each in held["features"]]) == (".geojson", parks), route
+            ending, held = wrote(handed, "parks")
+            assert (ending, [each["properties"]["name"] for each in held["features"]]) == (".geojson", parks), route
+        ending, held = wrote(layers)
+        assert (ending, held[-1]["name"]) == (".json", "parks"), kind
 
 
 #: What a node reads on its circle, in the shape it has: each list, tuple, dict

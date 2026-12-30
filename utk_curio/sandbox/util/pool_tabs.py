@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import NamedTuple, Optional
 
 from utk_curio.sandbox.util import stored_inputs
-from utk_curio.sandbox.util.stored_inputs import Gathered, OneTab, PoolInputs, PoolTabs, leaves
+from utk_curio.sandbox.util.stored_inputs import Gathered, OneTab, PoolInputs, PoolsLayers, PoolTabs, leaves
 
 _FRAMES = ("geodataframe", "dataframe")
 
@@ -67,8 +67,13 @@ def counted(inputs):
     if not isinstance(value, list) or all(
         tab.way == (number,) or _name_of(tab.item) for number, tab in enumerate(tabs) if tab.way
     ):
-        return value
+        return PoolsLayers(value) if isinstance(value, list) and any(map(_collection, value)) else value
     return _listed(tabs, value)
+
+
+def of_layers(layers: PoolsLayers) -> PoolTabs:
+    """The tabs of the pool whose only input is *layers*, each as its frame."""
+    return _listed(_tabs_of(layers), layers)
 
 
 def _listed(tabs, came) -> PoolTabs:
