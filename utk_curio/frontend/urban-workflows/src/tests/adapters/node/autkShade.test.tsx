@@ -69,7 +69,7 @@ const REFUSED: Array<{ name: string; spec: any; says: string }> =
   JSON.parse(fs.readFileSync(path.join(__dirname, '../../../contracts/autkGrammar.cases.json'), 'utf8')).shadePasses;
 
 /** The properties of the rows of a table handed on. */
-const rowsOf = (table: any): any[] => (table?.geojson ?? table?.data).features.map((feature: any) => feature.properties);
+const rowsOf = (table: any): any[] => (table.geojson ?? table.data).features.map((feature: any) => feature.properties);
 /** *rows*, each with the columns alone that the same row of *wanted* names. */
 const columnsOf = (wanted: any[], rows: any[]) => rows.map((row, i) => Object.fromEntries(Object.keys(wanted[i] ?? row).map((column) => [column, row[column]])));
 /** Has *rows* hold what *wanted* says, each number to a millionth. */
