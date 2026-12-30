@@ -142,8 +142,9 @@ def _answers(page, first_day: str, where: str, scenario: str, *, canvas: bool = 
 
 def _set(page, node_id: str, label: str, value: str) -> None:
     """Set a control of a node: on its Widgets tab, which lists the widgets of a node's own code with Edit and Delete and
-    a package's as its controls alone, or on its tile of the dashboard."""
-    control = node_locator(page, node_id).locator("[data-widgets-panel], [data-widget-controls]").get_by_label(label, exact=True)
+    a package's as its controls alone, or on its tile of the dashboard, which keeps that tab hidden behind its controls."""
+    controls = node_locator(page, node_id).locator("[data-widgets-panel], [data-widget-controls]")
+    control = controls.get_by_label(label, exact=True).locator("visible=true")
     control.fill(value)
     # A value is the node's once it has stood a moment, or as the control is left.
     control.press("Tab")
