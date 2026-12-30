@@ -103,7 +103,13 @@ def test_the_loops_roads_get_as_many_minutes_of_sun_as_example_07_says(loop):
     minutes = by.road_minutes(_named(loop, "table_osm_roads"), _named(loop, "table_osm_buildings"), steps, held["spacing"])
     assert len(minutes) == 2120 and not np.isnan(minutes).any()
     assert minutes.min() == 0 and minutes.max() == pytest.approx(HOURS)
-    assert minutes.mean() == pytest.approx(by.LOOP_SUN, abs=0.01)
+    # One road, a service area, runs along a building's own outline: 26 of the 57
+    # places it is asked at lie on the edge of that footprint, where the last
+    # digit of a coordinate, which two machines round in their own way, says
+    # whether the place is under the building. With all 26 in shade the Loop's
+    # mean is 374.455, and with all in the sun 374.498. Back Bay's means and Wall
+    # Street's rest on no such place.
+    assert minutes.mean() == pytest.approx(by.LOOP_SUN, abs=0.03)
 
 
 def test_back_bays_roads_get_as_many_minutes_of_sun_as_example_06_says(back_bay):
