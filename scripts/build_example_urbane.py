@@ -241,14 +241,15 @@ import pandas as pd
 
 {SCALED}
 
-# What each neighborhood has: its points of each kind, counted, averaged or added up, and the mean sky of its streets.
+# What each neighborhood has: its points of each kind, counted, averaged or added up, and the mean sky of its streets. What
+# lies on a border, or crosses it, is of both sides.
 data, streets, own = input_0, input_1, input_2
 areas = data["areas"]
 areas = areas.copy() if areas.crs.is_projected else areas.to_crs(areas.estimate_utm_crs())
 sky = pd.DataFrame([{{"kind": "{SKY_KIND}", "label": "Sky seen from the streets", "unit": "share of the view", "how": "mean", "better": "more"}}])
 measures = pd.concat([data["measures"], own["measures"], sky], ignore_index=True)
-points = pd.concat([data["points"].astype({{"kind": str}}), own["points"]]).to_crs(areas.crs)
-inside = points.sjoin(areas[["area_id", "geometry"]], predicate="within")
+points = pd.concat([layer.to_crs(areas.crs).astype({{"kind": str}}) for layer in (data["points"], own["points"]) if len(layer)])
+inside = points.sjoin(areas[["area_id", "geometry"]], predicate="intersects")
 seen = streets.to_crs(areas.crs).sjoin(areas[["area_id", "geometry"]], predicate="intersects").assign(kind="{SKY_KIND}", value=lambda rows: rows["sky"])
 held = pd.concat([inside[["area_id", "kind", "value"]], seen[["area_id", "kind", "value"]]])
 
@@ -367,8 +368,7 @@ DENSITY_WIDGETS = [
 PICKED_BUILDINGS = f"""\
 # The buildings of one neighborhood, each with all its pieces.
 buildings, areas, picked = [!! input_0:buildings !!], input_1, [!! neighborhood !!]
-areas = areas[areas.geometry.notna()]
-area = areas.head(1) if picked == "{FIRST}" else areas[areas["name"] == picked]
+area = areas[areas["rank"] == 1] if picked == "{FIRST}" else areas[areas["name"] == picked]
 held = buildings.loc[buildings.intersects(area.to_crs(buildings.crs).union_all()), "building_id"].unique()
 buildings = buildings[buildings["building_id"].isin(held)]
 print(f"{{area['name'].iloc[0]}}: {{len(held):,}} buildings in {{len(buildings):,}} pieces.")
@@ -382,19 +382,21 @@ import shapely
 {SCALED}
 
 # What each building has around it: the points of each kind within reach of its middle, and the mean sky of the streets
-# there. A row is a piece of a building, and each has what its building has.
+# whose middle is. A row is a piece of a building, and each has what its building has.
 buildings, data, streets, own, reach = input_0, input_1, input_2, input_3, [!! reach !!]
 sky = pd.DataFrame([{{"kind": "{SKY_KIND}", "how": "mean"}}])
 measures = pd.concat([data["measures"], own["measures"], sky], ignore_index=True)
-whole = buildings.groupby("building_id", sort=False).agg(name=("name", "first"), top=("height", "max"))
-middle = buildings.groupby("building_id", sort=False).geometry.apply(lambda pieces: shapely.centroid(shapely.union_all(pieces.values)))
+# A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too.
+largest_first = buildings.assign(bulk=buildings.area * (buildings["height"] - buildings["min_height"])).sort_values("bulk", ascending=False)
+whole = largest_first.groupby("building_id", sort=False).agg(name=("name", "first"), top=("height", "max"))
+middle = buildings.groupby("building_id").geometry.apply(lambda pieces: shapely.centroid(shapely.geometrycollections(pieces.values))).loc[whole.index]
 near = middle.buffer(reach).union_all().envelope
 
-points = pd.concat([data["points"].astype({{"kind": str}}), own["points"]]).to_crs(buildings.crs)
+points = pd.concat([layer.to_crs(buildings.crs).astype({{"kind": str}}) for layer in (data["points"], own["points"]) if len(layer)])
 points = points[points.within(near)]
 streets = streets.to_crs(buildings.crs)
 streets = streets[streets.intersects(near)].assign(kind="{SKY_KIND}", value=lambda rows: rows["sky"])
-held = pd.concat([points[["kind", "value", "geometry"]], streets[["kind", "value", "geometry"]]], ignore_index=True)
+held = pd.concat([points[["kind", "value", "geometry"]], streets.set_geometry(streets.centroid)[["kind", "value", "geometry"]]], ignore_index=True)
 at, which = shapely.STRtree(held.geometry.values).query(middle.values, predicate="dwithin", distance=reach)
 pairs = held[["kind", "value"]].iloc[which].assign(building_id=whole.index[at])
 
@@ -446,7 +448,7 @@ landmark_id = tall["building_id"].iloc[0] if picked == "The tallest of them" els
 landmark = buildings[buildings["building_id"] == landmark_id]
 near = buildings.loc[buildings.dwithin(landmark.union_all(), reach), "building_id"].unique()
 around = buildings[buildings["building_id"].isin(near) & (buildings["building_id"] != landmark_id)].assign(design=0)
-print(f"{landmark['name'].iloc[0]}, {landmark['height'].max():.0f} m tall, with {len(near) - 1:,} buildings within {reach:,} m.")
+print(f"{tall.loc[tall['building_id'] == landmark_id, 'landmark'].iloc[0]}, {landmark['height'].max():.0f} m tall, with {len(near) - 1:,} buildings within {reach:,} m.")
 
 # The ground they stand on, a little wider.
 ground = [!! input_0:ground !!].clip(shapely.box(*landmark.buffer(reach + 150).total_bounds))
@@ -479,7 +481,7 @@ at = streets.interpolate(0.5, normalized=True)
 close = at.dwithin(site.union_all(), near)
 pieces, at = streets[close], at[close]
 on_the_street = pieces[["piece_id", "name"]].set_geometry(gpd.points_from_xy(at.x, at.y, [1.5] * len(at)), crs=around.crs)
-print(f"{eyes} heights up {landmark['name'].iloc[0]}, from {heights[0]:.0f} to {heights[-1]:.0f} m, and {len(pieces)} pieces of street within {near} m of the site.")
+print(f"{eyes} heights up {largest['name'] or 'the landmark'}, from {heights[0]:.0f} to {heights[-1]:.0f} m, and {len(pieces)} pieces of street within {near} m of the site.")
 from_landmark.metadata, on_the_street.metadata, pieces.metadata = {"layerType": "points"}, {"layerType": "points"}, {"layerType": "roads"}
 return {"eyes": from_landmark, "places": on_the_street, "pieces": pieces}
 """
