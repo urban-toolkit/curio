@@ -8,8 +8,8 @@ It is the paper's own study, on Autark's page of the paper, step by step
 (issue #1894 maps each):
 
 - Three scenarios change one thing, the towers: without them, as built, and half
-  as tall on twice the ground. Each is a Map Editor's list of edits, but for the
-  city as built, and all three are measured by the same node.
+  as tall with the floor area they have. Each is a Map Editor's list of edits,
+  but for the city as built, and all three are measured by the same node.
 - The nodes that load alone know the city: its extract, its box, its clock, the
   study area drawn on it, the towers, and in which months its shade is welcome.
   No other node names a place, a coordinate, a time zone or a zone of UTM
@@ -475,7 +475,7 @@ WEIGHTED = {
 QUESTION = """\
 **How much sun do the seven towers built south of Central Park take from it, which buildings shade it the most, and would shorter towers of the same floor area take less?**
 
-Three scenarios answer it, from the same city, days and hours: the city **without the towers**, **as built**, and with towers **half as tall** on twice the ground.
+Three scenarios answer it, from the same city, days and hours: the city **without the towers**, **as built**, and with towers **half as tall** that hold the same floor area.
 
 - **Days and hours** sets when. It opens on November and December, from 8 AM to 4 PM.
 - **Shade to show** switches between the mean shade of a day and the longest without a break.
@@ -502,17 +502,17 @@ def nodes() -> list[tuple]:
         ("city-ground", "City", "Load the parks, the water and the streets, for the maps.", own(AUTARK, CITY), {}),
         ("city-buildings", "Buildings", "Load the buildings, those around the area too, each with one id.", packaged(OPENSTREETMAP, "openstreetmap-buildings", extract=EXTRACT), {}),
         ("city-layers", "City layers", "Give every piece of a building a height.", own(PYTHON, CITY_LAYERS), {}),
-        ("study-area", "Study area", "Hold the areas to study, drawn on the map of the shade.", own(EDITOR, study_area()), {"width": 640, "height": 560}),
+        ("study-area", "Study area", "Draw the area to study on the map of the shade.", own(EDITOR, study_area()), {"width": 640, "height": 560}),
         ("month-weights", "Month weights", "Say in which months shade is welcome.", own(PYTHON, WEIGHTS, WEIGHTS_WIDGET), {}),
 
         ("days-and-hours", "Days and hours", "List where the sun stands over the area, step by step.", packaged(SHADE, "sun-steps", **CALENDAR), {"height": 520}),
         ("twelve-months", "Twelve months", "List where the sun stands on every day of the year, at the same hours.", packaged(SHADE, "sun-steps", **YEAR), {"height": 520}),
 
-        ("without-proposal", "Proposal", "Take the seven towers out.", own(EDITOR, proposal(again=False)), {"width": 640, "height": 560}),
+        ("without-proposal", "Proposal", "Remove the seven towers.", own(EDITOR, proposal(again=False)), {"width": 640, "height": 560}),
         ("without-city", "Proposed city", "Draw the city to edit it.", own(AUTARK, PROPOSED), VIEW),
         ("without-shade", "Shade in the period", "Measure how long the open ground is in shade.", shade_of("without"), {}),
         ("built-shade", "Shade in the period", "Measure how long the open ground is in shade.", shade_of("built"), {}),
-        ("half-proposal", "Proposal", "Take the seven towers out and draw each again, half as tall on twice the ground.", own(EDITOR, proposal(again=True)), {"width": 640, "height": 560}),
+        ("half-proposal", "Proposal", "Remove the seven towers. Draw each again, half as tall with the floor area it has.", own(EDITOR, proposal(again=True)), {"width": 640, "height": 560}),
         ("half-city", "Proposed city", "Draw the city to edit it.", own(AUTARK, PROPOSED), VIEW),
         ("half-tower", "Tower", "Stand the tallest one's blocks on its outline.", packaged(PROPOSALS, "stack-blocks", heights=[TOWERS[0]["height"]] if TOWERS else [40]), {}),
         ("half-shade", "Shade in the period", "Measure how long the open ground is in shade.", shade_of("half"), {}),
@@ -618,7 +618,7 @@ def build() -> dict:
         "description": (
             "How much sun do the seven towers built south of Central Park take from it, which buildings shade it the most, and would shorter towers of the same floor "
             "area take less? The study of Shadow Accrual Maps, with the nodes of the Shade package: three scenarios measure how long the open ground is in shade in "
-            "November and December, without the towers, as built, and half as tall on twice the ground. Maps show the shade on the ground and on the buildings, what the "
+            "November and December, without the towers, as built, and half as tall with the floor area they have. Maps show the shade on the ground and on the buildings, what the "
             "towers add, and who shades the park. Charts and a map weigh the shade of each month by how welcome it is."
         ),
         "task": "Measure the shade that proposed towers add to a park, and compare it with shorter towers of the same floor area.",
