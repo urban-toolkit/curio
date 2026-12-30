@@ -882,7 +882,8 @@ blocks of a borough, in place of choices you type:
 
 2. Connect it to a Python node. In that node's **Widgets** tab, add a **Choice**
    and set its **Choices** to **From input_0**. A list under a key of a dict is
-   offered by its key, such as **From input_0.blocks**.
+   offered by its key, such as **From input_0.blocks**, and the dict can hold a
+   table of any size beside it.
 3. Place the widget in the node's code, such as `return [!! block !!]`, and pick
    a block in the menu.
 

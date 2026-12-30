@@ -946,7 +946,12 @@ whose code is its only state: one call of `curio_edit_features`
   autk-core reads too, so an Autark node's shade pass takes its tables
   (`proj4Has`). A shape drawn is written in the layer's own system, which its
   edit names, and every corner a tool does not move keeps the numbers the layer
-  holds, since two lines meet only at a point both hold.
+  holds, since two lines meet only at a point both hold. A shape in another
+  system than its layer's, as a script writes one, or as every shape is once the
+  layer changes its system, is moved into the layer's: by a run (`_placed` in
+  `feature_edits.py`), which stops when it has no place there, and for the map
+  the node feeds and its tools (`placedEdits`), which leave it out then. Both run
+  `placedEdits.cases.json`.
   `layerCoordinates.cases.json` is the server's answer for EPSG:3435: Jest places
   a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
@@ -4915,7 +4920,8 @@ of its own (`gone_pick`, `gonePick`).
   `node_exec.input_value` reads the value as the node's own run reads that input
   (`_input_access`: the kept session that made it, the saved output's file, or
   the run's session), through the sandbox's `/get`, bounded to
-  `INPUT_VALUE_MAX_BYTES`. A value the run could not read is not read, so a
+  `INPUT_VALUE_MAX_BYTES`, with the tables of a dict empty (`noRows`), since only
+  a text or a list is looked up in one. A value the run could not read is not read, so a
   page's reuse ref cannot show another session's text. The headless runner
   reads under its own session (`runner._picked_values`). The run's code then
   names the picked id, which its scans find as any literal call's.
