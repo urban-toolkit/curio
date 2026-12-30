@@ -2,7 +2,7 @@ import type { BrowserStep } from "../JavaScriptInterpreter";
 import { getCurrentProjectId } from "../registry/projectPackagesStore";
 import { getToken } from "./authApi";
 import { backendUrl } from "./backendUrl";
-import { storedInputRef } from "./flowOutputRef";
+import { LISTS_INPUTS, storedInputRef } from "./flowOutputRef";
 import { requestHeaders } from "./requestHeaders";
 
 // One node run on the backend, as both interpreters send it.
@@ -87,7 +87,7 @@ function runsOfTheOpenDataflow(): Map<string, RanHere> {
  *  (`parse_input_ref`). */
 function outputsNamed(input: unknown): string[] {
     const { dataType, data, filename, path } = (input ?? {}) as Record<string, unknown>;
-    if (dataType === "outputs" && Array.isArray(data)) return data.flatMap((each) => outputsNamed(each));
+    if (LISTS_INPUTS.has(dataType) && Array.isArray(data)) return data.flatMap((each) => outputsNamed(each));
     const name = [filename, path].find((each) => typeof each === "string" && each.trim() !== "");
     return typeof name === "string" ? [name] : [];
 }

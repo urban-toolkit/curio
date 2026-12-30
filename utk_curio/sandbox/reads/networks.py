@@ -22,7 +22,7 @@ own, for a map no Map Editor feeds. The asks:
   it, and a tool that selects.
 - ``match`` (:func:`match`): the key values of the features of one layer a
   selection names, as ``output.match`` finds a stored table's
-  (``matches.matched``). ``view.select`` asks it.
+  (``matches.matched``), or their rows. ``view.select`` and ``node.output.read`` ask it.
 
 It runs no node code, and what the edits say as they apply, ids among it, is
 counted and never printed. A refusal's words here are for a log: the backend
@@ -771,12 +771,16 @@ def match(layers: MapLayers, ask, folder) -> dict:
 def answered(value, options, folder) -> dict:
     """The answer of the read ``map.network`` of a node's input *value*:
     *options* says which layers a map draws from it (:class:`MapLayers`) and
-    holds one ask of those the module names. DuckDB spills in *folder*."""
-    from utk_curio.sandbox.util import line_edits
+    holds one ask of those the module names, or a ``match`` in the first tab of
+    a Data Pool (``firstTab``), a chart's. DuckDB spills in *folder*."""
+    from utk_curio.sandbox.reads import matches
+    from utk_curio.sandbox.util import line_edits, pool_tabs
 
     ways = {"check": check, "problems": in_problems, "fix": fix, "edits": line_edits.worked_out, "rows": at_rows,
             "match": functools.partial(match, folder=folder)}
     asks = [name for name in ways if isinstance(options.get(name), dict)]
     if len(asks) != 1:
         raise _refused(400, "bad-read", f"a read of a network names one of {', '.join(ways)}")
+    if options.get("firstTab"):
+        return matches.matched(pool_tabs.first(value), options["match"], folder)
     return ways[asks[0]](MapLayers(value, options), options[asks[0]])

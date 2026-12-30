@@ -8,6 +8,10 @@ Python node runs, and the JavaScript node's inputs are read, in a child of a
 zygote (``read_children``): each language must read the same both ways. Inputs
 that cannot be read stop the node in words.
 
+A node that goes by the tables, layers or tabs its input holds gets those of a
+Data Pool in the place of the pool's inputs, which its request says of them by
+their type, ``tabs`` (:data:`TABS`).
+
 Only the request's own list gathers inputs. A bundle that is itself a stored
 output reads as it is stored, the one it holds too.
 
@@ -30,6 +34,7 @@ ROUTES = {"python": ("/exec", "curio.builtin/python-computation"), "javascript":
 HELD = {
     "north": [{"n": 1}, {"n": 2}],
     "south": [{"n": 10}],
+    "bare": [],
     "dry": {"rain": "raster 3", "wind": "raster 4"},
     "wet": {"rain": "raster 5", "stations": [{"n": 7}]},
 }
@@ -45,6 +50,17 @@ CIRCLES = {
     "a list in a list": ([["north", "dry"], "south"], "wet"),
     "a list in a list, on the one circle": ([["north", "dry"], "south"],),
     "one, and none": (["south"], []),
+}
+
+#: What a Data Pool gathers for a node that goes by its tabs, the tabs the node
+#: gets, a table with no rows in its place and each thing a dict holds in one of
+#: its own, and what a node that reads one table gets: the only tab with rows.
+TABS = {
+    "a table with no rows, and two more": (["bare", "north", "south"], ["bare", "north", "south"], ["north", "south"]),
+    "one with rows": (["bare", "south"], ["bare", "south"], "south"),
+    "a dict of a raster and a table, and a table with no rows": (
+        ["wet", "bare"], ["wet.rain", "wet.stations", "bare"], ["wet.rain", "wet.stations"]),
+    "those of a pool that this one gathers": ([["north", "bare"], "south"], ["north", "bare", "south"], ["north", "south"]),
 }
 
 #: A node's code that returns, as JSON, what each of its circles, ``GIVEN``,
@@ -113,6 +129,7 @@ def outputs(request, monkeypatch):
     return {
         "north": save_to_duckdb(pd.DataFrame({"n": [1, 2]}), session_id=SESSION),
         "south": save_to_duckdb(pd.DataFrame({"n": [10]}), session_id=SESSION),
+        "bare": save_to_duckdb(pd.DataFrame({"n": []}), session_id=SESSION),
         "dry": run({"rain": 3, "wind": 4}, {}),
         "wet": run({"rain": 5}, {"stations": pd.DataFrame({"n": [7]})}),
     }
@@ -173,6 +190,74 @@ def test_each_circle_reads_the_inputs_gathered_on_it_as_the_list_of_them_each_wh
     }
 
     assert given == {case: [read(circle) for circle in circles] for case, circles in CIRCLES.items()}
+
+
+@pytest.mark.parametrize("language", list(ROUTES))
+def test_a_circle_reads_the_tabs_of_a_data_pool_where_its_request_says_so(outputs, language):
+    """On the node's one circle, and on either of two beside what a view
+    gathers there, each whole: all of them, or the one a node that reads one
+    table gets."""
+    def sent(circle):
+        return _gathered(*map(sent, circle)) if isinstance(circle, list) else _ref(outputs[circle])
+
+    def read(tab):
+        if isinstance(tab, list):
+            return [read(each) for each in tab]
+        name, _, part = tab.partition(".")
+        return HELD[name][part] if part else HELD[name]
+
+    view, given = _gathered(_ref(outputs["bare"]), _ref(outputs["north"])), {}
+    for case, (inputs, _tabs, _one) in TABS.items():
+        for data_type in ("tabs", "tab"):
+            pool = {**sent(inputs), "dataType": data_type}
+            given[case, data_type] = [
+                _made(_ran(language, SAYS[language], circles, circles=len(circles))) for circles in ([pool], [pool, view], [view, pool])
+            ]
+
+    whole = [[], HELD["north"]]
+    assert given == {
+        (case, data_type): [[read(tabs)], [read(tabs), whole], [whole, read(tabs)]]
+        for case, (_inputs, every, one) in TABS.items() for data_type, tabs in (("tabs", every), ("tab", one))
+    }
+
+
+@pytest.mark.parametrize("language", list(ROUTES))
+def test_a_circle_reads_the_tabs_of_the_one_output_a_data_pool_shows(outputs, language):
+    """Named by its text, as a node's one input is, under the type ``tabs``: a
+    tuple, whose tables have the places they have there, one with no rows too,
+    and a list with nothing before its tables stay as their node returned them.
+    Of a list with a number before a table, which is no tab, its tables alone.
+    Under ``tab``, the only table with rows by itself."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    def table(*rows):
+        return pd.DataFrame({"n": list(rows)})
+
+    stored = {
+        "a tuple": save_to_duckdb((table(), table(1, 2), table(10)), session_id=SESSION),
+        "a list": save_to_duckdb([table(1, 2), table(), 5], session_id=SESSION),
+        "a number between": save_to_duckdb([table(1, 2), 5, table()], session_id=SESSION),
+        "one table left": save_to_duckdb((table(), table(10)), session_id=SESSION),
+        "a number first": save_to_duckdb([5, table(), table(10)], session_id=SESSION),
+    }
+
+    def given(data_type):
+        return {case: _made(_ran(language, SAYS[language], name, circles=1, data_type=data_type))[0] for case, name in stored.items()}
+
+    def a_tuple(*tables):
+        return {"a tuple": list(tables)} if language == "python" else list(tables)
+
+    assert given("tabs") == {
+        "a tuple": a_tuple([], HELD["north"], HELD["south"]), "a list": [HELD["north"], [], 5],
+        "a number between": [HELD["north"], []],
+        "one table left": a_tuple([], HELD["south"]), "a number first": [[], HELD["south"]],
+    }
+    assert given("tab") == {
+        "a tuple": [HELD["north"], HELD["south"]], "a list": HELD["north"], "a number between": HELD["north"],
+        "one table left": HELD["south"], "a number first": HELD["south"],
+    }
 
 
 @pytest.mark.parametrize("language", list(ROUTES))

@@ -8,7 +8,7 @@ import { useStarterSpec } from '../../hook/useStarterSpec';
 import { opensWithPackageStarter } from '../../registry/packageStarter';
 import { useFlowContext } from '../../providers/FlowProvider';
 import { useToastContext } from '../../providers/ToastProvider';
-import { emptyRenderKind, renderOutcome, type RenderCounts } from '../../utils/renderOutcome';
+import { emptyRenderKind, partialRenderNote, renderOutcome, type RenderCounts } from '../../utils/renderOutcome';
 import { defaultSpecText } from '../../utils/vegaDefaultSpec';
 import { geoProjection } from '../../utils/vegaGeoSpec';
 import { parseGeoDataframeWithGeometry } from '../../utils/parsing';
@@ -21,6 +21,7 @@ import type { ScenarioLabel } from '../../utils/scenarios/scenarioColors';
 import { inputScenarios } from '../../utils/scenarios/inputScenarios';
 import type { Scenario } from '../../utils/scenarios/scenarioModel';
 import { readsInputs } from '../../utils/vegaDatasets';
+import { inputTableName } from '../../contracts/autkGrammar';
 
 export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
   const { showToast } = useToastContext();
@@ -108,7 +109,8 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
       markNodeErrored?.(data.nodeId);
       return;
     }
-    nodeState.setOutput({ code: 'success', content: '', outputType: '' });
+    // Which of the inputs it draws has no rows, when others of them do.
+    nodeState.setOutput({ code: 'success', content: partialRenderNote(counts ?? {}), outputType: '' });
   };
   /** What a redraw of the chart's own drew, said unless it owes a draw (above). */
   const reportRedrawn = (counts: RenderCounts | undefined) => {
@@ -247,5 +249,10 @@ function chooseVegaStarter(read: GrammarInput): string | null {
   // declares (utils/vegaInput, utils/vegaGeoSpec).
   const drawn = geo ? parseGeoDataframeWithGeometry(frame.payload, true).values : rows;
   const projection = geoProjection(drawn, { geometryName, crsName: frame.crsName });
-  return defaultSpecText(frame.schema, rows, geometryName, projection);
+  const text = defaultSpecText(frame.schema, rows, geometryName, projection);
+  // After a table with no rows of a Data Pool, the first with rows is not the
+  // first input, which a spec that names none draws.
+  if (text === null || !read.noRows?.length || frame.circle === 0) return text;
+  const { $schema, ...rest } = JSON.parse(text);
+  return JSON.stringify({ $schema, data: { name: inputTableName(frame.circle) }, ...rest }, null, 2);
 }

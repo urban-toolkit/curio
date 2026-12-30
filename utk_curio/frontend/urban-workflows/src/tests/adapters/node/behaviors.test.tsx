@@ -935,7 +935,8 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         expect(emitted?.dataType).toBe('outputs');
         expect(emitted.filename).toBe('art-list');
         expect(emitted.data.map((part: any) => part.dataType)).toEqual(['dataframe', 'geodataframe']);
-        expect(emitted.data[0].data.interacted).toEqual({ 0: '0', 1: '0' });
+        // The flags as the table's columns are held, which pandas reads together.
+        expect(emitted.data[0].data.interacted).toEqual(['0', '0']);
         expect(emitted.data[1].data.features[0].properties.interacted).toBe('0');
         const { getByTestId } = render(<>{result.current.contentComponent}</>);
         const tabs = Array.from(getByTestId('data-pool-tabs').querySelectorAll('.nav-link'));

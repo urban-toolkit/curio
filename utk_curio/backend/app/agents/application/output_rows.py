@@ -20,6 +20,7 @@ agents' selection in one view of the node, whose values ``node.read`` and
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 from dataclasses import dataclass
@@ -64,12 +65,13 @@ class Source:
     (``output_reads.OutputRead``), who reads it (``run_text.reader_of``) and
     the dataflow whose output it is, by which each read names its account
     (:func:`account_of`), and its part of an output of several inputs, or
-    None for an output of one."""
+    None for an output of one; *whole* asks for a view's rows in its whole input."""
 
     read: object
     reader: object
     dataflow: str
     part: Optional[int]
+    whole: object = None
 
 
 def account_of(source: Source) -> Optional[str]:
@@ -195,14 +197,18 @@ def _view_of(user_key: str, spec: dict, node: dict, view: Optional[str], layer: 
     return found.on(ones), None
 
 
-def _view_part(found, ref) -> tuple[str, str]:
-    """The stored output of *ref*, a node's output, that the view *found*
-    (:func:`_view_of`) shows rows of, and its key field, as ``view.select``
-    reads them; refused for a view whose rows only a browser holds."""
-    name = view_selects._part_name(ref, found.part) if found.part is not None else None
-    if name is None:
-        raise Refused(agent_text.message("output-rows.not-on-the-server", view=repr(found.name)))
-    return name, found.field
+def _of_the_view(user_key: str, project_id: str, spec: dict, node_id: str, view, reader) -> Source:
+    """Where ``view.select`` finds the rows *view* (:func:`_view_of`) shows
+    *reader*; refused for a view whose rows only a browser holds."""
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+
+    alone = {"asker": reader, "owns": True}
+    _view, source = view_selects._stored(user_key, project_id, spec, parse_workflow_dict(spec), node_id, view, alone)
+    held = source.found.held if source.found is not None else None
+    if held is None:
+        raise Refused(agent_text.message("output-rows.not-on-the-server", view=repr(view.name)))
+    one = next((read for read in held.reads if read.last), held.reads[0])
+    return Source(one, reader, held.dataflow, None, functools.partial(source.match, held) if source.whole else None)
 
 
 def _selected(node: dict, view: Optional[str]) -> dict:
@@ -270,20 +276,20 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
             if found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.tiles", view=repr(found.name), field=entry["field"],
                                                  values=view_tiles.first(entry["values"], MAX_ROWS)))
-            name, _field = _view_part(found, shown.ref)
-            match, part = {"field": entry["field"], "values": entry["values"]}, None
+            source = _of_the_view(user_key, project_id, spec, node_id, found, reader)
+            match = {"field": entry["field"], "values": entry["values"]}
         elif way == "values" and "field" not in match:
             # On a view, the column the call names none of is its key field,
             # but a map's tiles are values of no column.
             found, _words = _view_of(user_key, spec, node, view, None, shown.ref)
             if found is None or found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.values-column"), params=True)
-            name, field = _view_part(found, shown.ref)
-            match, part = {**match, "field": field}, None
+            source = _of_the_view(user_key, project_id, spec, node_id, found, reader)
+            match = {**match, "field": found.field}
         else:
             name, part = _named_part(node_id, names, part)
-        one = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
-        source = Source(one, reader, shown.dataflow, part)
+            one = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
+            source = Source(one, reader, shown.dataflow, part)
         keys = askers.saved_key_values(askers.keys_account(user_key, reader))
         found = _rows(source, match, keys)
     except Refused as refused:
@@ -310,9 +316,10 @@ def _rows(source: Source, match: dict, keys) -> dict:
     how many they are and their first positions (``tie``, ``matches.py``)."""
     from utk_curio.backend.app.projects import output_reads
 
+    asked = {**match, "rows": MAX_ROWS}
     try:
-        answer = output_reads.output_rows(source.read, {**match, "rows": MAX_ROWS}, node_outputs.MAX_BYTES,
-                                          account=account_of(source))
+        answer = source.whole(asked) if source.whole is not None else output_reads.output_rows(
+            source.read, asked, node_outputs.MAX_BYTES, account=account_of(source))
     except output_reads.OutputTooLarge:
         raise Refused(agent_text.message("output-rows.too-large", bytes=f"{node_outputs.MAX_BYTES:,}")) from None
     except output_reads.MatchRefused as refused:

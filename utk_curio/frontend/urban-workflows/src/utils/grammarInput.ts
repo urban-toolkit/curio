@@ -24,6 +24,7 @@ import { autkWorkspaceOf } from "../adapters/node/autkDataCompile";
 import { AUTARK_LAYER_TYPES } from "./autarkLayerTypes";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { activeGeometryName } from "./parsing";
+import { tabNumbers, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 
 export type FrameType = "dataframe" | "geodataframe" | "raster";
@@ -94,6 +95,10 @@ export type GrammarFrame = {
 
 export type GrammarInput = {
   frames: GrammarFrame[];
+  /** The tables with no rows of the Data Pool the input came from, which it
+   * names beside its tabs, each in the place its number says among them all
+   * (utils/poolNumbers): a document that reads one is told that it is empty. */
+  noRows?: GrammarFrame[];
   /** With `values`: the inputs that are values, by the position of their
    * circle, each as the plain value it holds. */
   values?: Array<{ circle: number; value: unknown }>;
@@ -226,7 +231,23 @@ function frameOf(
 const isColumnList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((column) => typeof column === "string");
 
-type RasterOptions = { rasters?: boolean; source?: string; values?: boolean };
+/** The place of the one tab a Data Pool hands on, *input*, among its tabs: by
+ * itself, unless a table with no rows stands before it (utils/poolNumbers). */
+function placeOfOne(input: any): { fromBundle: boolean; index: number; circle: number } {
+  const [index] = tabNumbers(1, input?.noRows);
+  return { fromBundle: index > 0, index, circle: index };
+}
+
+/** The tables with no rows *input*, a Data Pool's, names beside its tabs, as
+ * frames in their places, or on the circle *circle* of a node with several. */
+function framesWithNoRows(input: any, circle?: number): GrammarFrame[] {
+  const tabs: EmptyTab[] = Array.isArray(input?.noRows) ? input.noRows : [];
+  return tabs.filter(({ tab }) => FRAME_TYPES.has(tab?.dataType)).map(({ at, tab }) => (
+    frameOf(tab.dataType, tab.data, tab, null, { fromBundle: true, index: circle ?? at, circle: circle ?? at })
+  ));
+}
+
+type RasterOptions = { rasters?: boolean; source?: string; values?: boolean; bundles?: boolean };
 
 /**
  * The element each raster payload came in, by the payload: an Autark node's
@@ -420,13 +441,13 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
 
   if (isObject(payload) && FRAME_TYPES.has(payload.dataType)) {
     if (payload.data != null) {
-      frames.push(frameOf(payload.dataType, payload.data, payload, null, { fromBundle: false, index: 0 }));
+      frames.push(frameOf(payload.dataType, payload.data, payload, null, placeOfOne(payload)));
     }
     return { frames, refs, skipped };
   }
 
   if (isObject(payload) && payload.dataType === "raster") {
-    const frame = rasterFrame(payload, opts, { fromBundle: false, index: 0 });
+    const frame = rasterFrame(payload, opts, placeOfOne(payload));
     if (frame) frames.push(frame);
     else skipped.push("raster at position 0");
     return { frames, refs, skipped };
@@ -434,13 +455,18 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
 
   if (isObject(payload) && payload.dataType === "outputs" && Array.isArray(payload.data)) {
     const values: Array<{ circle: number; value: unknown }> = [];
-    payload.data.forEach((item: any, index: number) => {
+    // A Data Pool's tabs are counted with those of its tables with no rows.
+    const numbers = tabNumbers(payload.data.length, payload.noRows);
+    payload.data.forEach((item: any, at: number) => {
+      const index = numbers[at];
       // A circle left out (a Map Editor node's, on an Autark map) brings nothing.
       if (item === null) return;
-      const raster = rasterFrame(item, opts, { fromBundle: true, index, circle: index, part: index });
+      const raster = rasterFrame(item, opts, { fromBundle: true, index, circle: index, part: at });
       if (isObject(item) && typeof item.path === "string" && item.path) {
         refs.push({ index, ref: item });
       } else if (isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null) {
+        // The one tab of a Data Pool on this circle is counted after the tables with no rows before it.
+        if (opts.bundles) frames.push(...framesWithNoRows(item, index).slice(0, placeOfOne(item).index));
         frames.push(frameOf(item.dataType, item.data, item, null, { fromBundle: true, index, circle: index }));
       } else if (raster) {
         frames.push(raster);
@@ -490,8 +516,20 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
   return { frames, refs, skipped };
 }
 
+/** *read* with the tables with no rows its Data Pool names among its frames, each in its place, as a view's are. */
+export function withNoRows(read: GrammarInput): GrammarInput {
+  const { noRows, ...rest } = read;
+  return noRows?.length ? { ...rest, frames: [...read.frames, ...noRows].sort((a, b) => a.index - b.index) } : read;
+}
+
 /** Turn `data.input` into the frames a grammar node draws. */
 export async function readGrammarInput(input: any, opts: ReadOptions): Promise<GrammarInput> {
+  const read = await readTables(input, opts);
+  const noRows = framesWithNoRows(input);
+  return noRows.length > 0 ? { ...read, noRows } : read;
+}
+
+async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> {
   if (input == null || input === "") return { frames: [] };
 
   const accepts = (type: unknown) =>
@@ -516,7 +554,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
   // A raster artifact is not fetched here: the frame names it, and the node
   // asks for the raster itself when it loads it.
   if (declared === "raster" && isObject(input) && typeof input.path === "string" && input.path) {
-    return { frames: [rasterFrameOf({ artifact: input.path }, named, { fromBundle: false, index: 0 })] };
+    return { frames: [rasterFrameOf({ artifact: input.path }, named, placeOfOne(input))] };
   }
 
   const read = opts.read ?? ((path: string) => (opts.preview ? fetchPreviewData(path) : fetchData(path)));
@@ -533,7 +571,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
     const payload = envelope.data;
     if (payload == null) return { frames: [] };
     keepPlace(payload, source);
-    return { frames: [frameOf(dataType, payload, envelope, input, { fromBundle: false, index: 0, name: named })] };
+    return { frames: [frameOf(dataType, payload, envelope, input, { ...placeOfOne(input), name: named })] };
   }
 
   // A value, read as itself by a spec that stacks its inputs.
@@ -542,7 +580,7 @@ export async function readGrammarInput(input: any, opts: ReadOptions): Promise<G
     return { frames: [], values: [{ circle: 0, value: plainValue(asValue) }] };
   }
 
-  const rasterOpts: RasterOptions = { rasters: opts.rasters };
+  const rasterOpts: RasterOptions = { rasters: opts.rasters, bundles: opts.bundles };
   const found = framesFromPayload(envelope, { ...rasterOpts, source, values: opts.values });
   const frames = [...readFrom(source, found.frames)];
   const skipped = [...found.skipped];

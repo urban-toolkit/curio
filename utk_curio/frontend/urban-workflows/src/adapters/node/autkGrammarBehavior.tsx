@@ -1306,7 +1306,7 @@ export const useAutkGrammarBehavior = (
     };
     /** The tables *spec* draws from of *read*, the input as a draw reads it. */
     const drawnSourcesFrom = (read: GrammarInput, spec: any): PreparedAutkInput =>
-        autkSourcesFrom(read, spec, { leaveOut: mapTiledFrames(read.frames, tiledDocRef.current) });
+        autkSourcesFrom(read, spec, { leaveOut: mapTiledFrames(read.frames, tiledDocRef.current), noRows: true });
     // What was set on each layer through the map's menu, kept across that draw too.
     const savedLayersRef = useRef<MapLayerState | null>(null);
     // What the Map Editor node feeding the map asks of it: the table shown
@@ -1949,7 +1949,7 @@ export const useAutkGrammarBehavior = (
                 // sources alone, and an upstream that runs again reloads only
                 // the section that reads it. Of a Data Pool, the sandbox is
                 // sent the tabs, whose names the page gave the tables.
-                const sentInput = sectionInputs.length > 0 ? tabsAlone(data.input) : '';
+                const sentInput = sectionInputs.length > 0 ? tabsAlone(data.input, 'each') : '';
                 const cacheKey = sectionInputs.length > 0
                     ? JSON.stringify([resolvedForBackend, sectionOptions, executionInputRef(sentInput)])
                     : JSON.stringify([resolvedForBackend, sectionOptions]);
@@ -2383,6 +2383,7 @@ export const useAutkGrammarBehavior = (
                     requestedRefs,
                     availableRefs,
                     emptyRefs,
+                    rowRefs: [...new Set((preparedInput?.sources ?? []).filter((s) => (featureCount(s.geojsonObject) ?? 0) > 0).map(tableKeyOf))],
                     refusedRefs: requestedRefs.filter((r) => refusedTables.has(r)),
                     // A table named while none is at hand is a known zero:
                     // nothing arrived and nothing was loaded. Otherwise no
@@ -2936,7 +2937,7 @@ export const useAutkGrammarBehavior = (
                     // directly so the outputs (feature.properties.compute.<col>)
                     // reach downstream untouched.
                     const computeInput = data.input && handsOnInput
-                        ? autkSourcesFrom(await readInput(data.input), spec, { alias: false })
+                        ? autkSourcesFrom(await readInput(data.input), spec, { alias: false, noRows: true })
                         : null;
                     if (computeInput?.emptyReason && computeInput.sources.length === 0) {
                         inputProblemRef.current = { reason: computeInput.emptyReason, detail: computeInput.detail };
