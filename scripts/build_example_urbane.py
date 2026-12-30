@@ -288,7 +288,7 @@ measures["order"] = range(1, len(measures) + 1)
 return measures
 """
 WEIGHTS_WIDGETS = [
-    {"name": "weights", "type": "number-list", "label": "Weights, in the order of Measures", "default": []},
+    {"name": "weights", "type": "number-list", "label": "Weights, in the order of Measures. Empty is equal", "default": []},
     {"name": "hide", "type": "checkbox", "label": "Leave out of the plots what has no weight", "default": True},
 ]
 

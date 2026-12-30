@@ -209,7 +209,7 @@
             {
               "name": "weights",
               "type": "number-list",
-              "label": "Weights, in the order of Measures",
+              "label": "Weights, in the order of Measures. Empty is equal",
               "default": []
             },
             {

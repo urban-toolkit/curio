@@ -81,6 +81,8 @@ NOT_SCANNED = {
     "scripts/build_example_urbane.py": "builds the Manhattan towers example, and the dataflow of its streets, from their extract, datasets and packages",
     "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
+    "scripts/build_manhattan_indicators_dataset.py": "builds the dataset of what is where in Manhattan",
+    "scripts/build_manhattan_streets_sky_dataset.py": "builds the dataset of Manhattan's streets and their sky",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",
     "scripts/build_x_weather_datasets.py": "builds the datasets of x-weather's published runs",
     "scripts/scout/crop_routing_data.py": "cuts SCOUT's weather into datasets and its roads into the Weather GNN's fixture",

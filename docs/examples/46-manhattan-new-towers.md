@@ -151,12 +151,13 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
 
 ## Step 6: Ask something else
 
-- **Other weights:** set the ten numbers of **Weights**, in the order of **Measures**. Below 0, less is better. A measure
-  with a weight of 0 leaves the plots.
+- **Other weights:** write ten numbers in **Weights**, in the order of **Measures**, such as
+  `[0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5]` for the subway and the sky alone. Below 0, less is better. A measure with a weight
+  of 0 leaves the plots, and `[]` is equal weights again.
 - **One measure on the map:** pick it in **Neighborhood score** or in **Building score**, in place of the score.
 - **Another neighborhood:** pick it in **Picked buildings**. The landmark is then its tallest building, or the one that
-  you pick in **Around the landmark**, and nothing there is marked as the lot: pick a building on **Existing**, set its
-  `design` to 1 in **Site**, and click **Commit edits**.
+  you pick in **Around the landmark**, and no building there is marked as the lot yet. In **Site**, pick the layer
+  `around` and **Edit**, click a building on **Existing**, set its `design` to 1, and click **Commit edits**.
 - **Another tower:** shape it in **Tower**: up to six blocks, each with a height, a width and a depth.
 - **Your own points:** give **Own points** a CSV file, and say whether more of them is better. They become one more
   measure, in every view.
