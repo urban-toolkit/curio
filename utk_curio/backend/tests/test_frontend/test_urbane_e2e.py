@@ -370,7 +370,8 @@ def _the_original_through_this_impact(dataset: str) -> dict:
     code = {"scene": SCENE, "views-from": CAMERAS, **{f"{design}-built": BUILT for design in DESIGNS}}
     nodes = [{"id": node_id, "type": python, "x": 0 if "-built" not in node_id else 700, "y": 500 * at, "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": []},
               "content": text.format(dataset=dataset, site=SITE, design=node_id.removesuffix("-built"))} for at, (node_id, text) in enumerate(code.items())]
-    nodes += [{**NODES["wide-impact"], "id": f"{design}-impact", "title": design, "x": 1400, "y": 500 * at} for at, design in enumerate(DESIGNS)]
+    nodes += [{**NODES["wide-impact"], "id": f"{design}-impact", "title": design, "x": 1400, "y": 500 * at, "saveOutputDataset": True}
+              for at, design in enumerate(DESIGNS)]
     edges = [{"id": f"{source}-{design}-{circle}", "source": source, "sourceHandle": "out", "target": f"{design}-impact", "targetHandle": circle}
              for design in DESIGNS for source, circle in (("scene", "in"), (f"{design}-built", "in_1"), ("views-from", "in_2"))]
     name = "The original's four designs"
