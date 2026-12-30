@@ -32,8 +32,7 @@ With ``tool`` inside it, they are the lines in the rows a package's tool lists
 
 A layer of a map that a Map Editor feeds is read as the map draws it before
 any run, from the Map Editor's stored input with the edits its code holds
-(``networks.ask``), and from the map's stored rows when that cannot be. So is
-a layer of a map below a Data Pool, from the map's own input. A
+(``networks.ask``), and from the map's stored rows when that cannot be. A
 selection in a map is kept under the table a tab reads the layer by, which a
 chip left in the document stands for (``networks.document_views``).
 
@@ -150,6 +149,7 @@ class _Source:
     kind: Optional[str]
     found: Optional[node_outputs.ForEveryone] = None
     match: object = None
+    whole: bool = False  # the view's whole input, in which the sandbox finds its table (:func:`_gathered`)
 
 
 # ── the call ─────────────────────────────────────────────────────────────────
@@ -456,23 +456,41 @@ def _drawn(user_key: str, project_id: str, spec: dict, workflow, node_id: str, v
     """What the map draws of the layer *view* before any run, for each Map
     Editor that may bring it, in order (:class:`_Source`): its stored input
     with the edits its code holds. One whose code does not read brings
-    none. The map's own input brings it below a Data Pool, by whose tabs the
-    map names its layers, not by the places of the pool's stored inputs."""
-    from utk_curio.sandbox.util.stored_inputs import POOL_TABS
-
+    none."""
     if view.layer is None:
         return
     drawn = networks.map_of(user_key, project_id, workflow, next(one for one in workflow.nodes if one.id == node_id))
     for feed in drawn.feeds_of([view.table]) if drawn is not None else ():
-        if feed.reading is not None and feed.reading.get("problem"):
+        if feed.reading is None or feed.reading.get("problem"):
             continue
 
         def match(held, ask, feed=feed):
             return networks.ask(workflow, who, drawn, feed, [view.table], held, {"match": ask})
 
         found = networks.for_everyone(user_key, project_id, spec, who, feed)
-        if feed.reading is not None or (found.held is not None and found.held.ref.get("dataType") == POOL_TABS):
-            yield _Source(found.kind, found, match)
+        yield _Source(found.kind, found, match)
+
+
+def _gathered(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, who: dict):
+    """The *whole* stored input of *view*, when only the page's count says which
+    table there it shows (``networks.ask``): below a Data Pool, whose first tab
+    a chart draws, or below a view, an input of which may hold several tables."""
+    from utk_curio.backend.app.execution.code_references import ONE_FRAME_TYPES
+    from utk_curio.sandbox.util.stored_inputs import POOL_TABS
+
+    own, chart = networks.Feed(node_id), view.table is None
+    found = networks.for_everyone(user_key, project_id, spec, who, own)
+    ref = found.held.ref if found.held is not None else {}
+    inputs = [] if chart or len(workflow.input_slots(node_id)) > 1 else ref.get("data") or []
+    several = all(one.get("path") for one in inputs) and any(one.get("dataType") not in ONE_FRAME_TYPES for one in inputs)
+    if ref.get("dataType") != POOL_TABS and not several:
+        return None
+
+    def match(held, ask):
+        drawn = networks.DrawnMap(node_id, None, 1, (own,))
+        return networks.ask(workflow, who, drawn, own, None if chart else [view.table], held, {"match": ask, "firstTab": chart})
+
+    return _Source(found.kind, found, match, whole=True)
 
 
 def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, who: dict):
@@ -489,6 +507,8 @@ def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, 
         if view.part is None and shown.ref is None and not drawn_by_a_browser:
             # Nothing has reached the input that the layer's chip is of.
             view = replace(view, part=networks.part_of(view.table.one))
+    if not drawn_by_a_browser and (whole := _gathered(user_key, project_id, spec, workflow, node_id, view, who)):
+        return view, whole
     if drawn_by_a_browser or view.part is None:
         return view, _Source(UNCHECKED)
 
@@ -616,7 +636,7 @@ def _refusal_of(refused, view: _View, words: str) -> str:
                                   chars=shared_selections.MAX_VALUE_CHARS)
     if code == "not-a-table":
         return agent_text.message("view-select.not-a-table", source=words, view=view.name)
-    if code == "not-found":
+    if code in ("not-found", "layer-not-here"):
         return agent_text.message("view-select.no-data", view=view.name)
     return agent_text.message("view-select.read-failed", source=words, view=view.name, status=refused.status)
 
@@ -927,7 +947,7 @@ def select_rows(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node
         """``(view, source, why)``: *view* with its rows, and *why* they are
         others by now. Refused when it never drew those the tool was handed."""
         view, source = _stored(user_key, project_id, spec, workflow, node["id"], view, gave.who)
-        same = node_outputs.files_of(source.found) == node_outputs.files_of(gave.results)
+        same = not source.whole and node_outputs.files_of(source.found) == node_outputs.files_of(gave.results)
         why = None if same else changed(spec)
         if not same and why is None:
             raise _Refused(agent_text.message("view-select.draws-other-rows", view=view.name, node=name), params=True)

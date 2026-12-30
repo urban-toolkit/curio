@@ -101,7 +101,7 @@ class Step:
     #: them in the input, which it runs on, as the node's run in the browser does.
     autk_input: bool = False
     #: A node that goes by the tables, the layers or the tabs of its input
-    #: (``run_plan.goes_by_tabs``): below a Data Pool it reads the pool's tabs.
+    #: (``run_plan.goes_by_tabs``), or shows them as it hands it on: a pool's tabs.
     by_tabs: bool = False
 
 
@@ -291,7 +291,7 @@ def plan_run(
             content=parsed.content or "",
             autk_data=autk_data,
             autk_input=autk_data and reads_input_tables(node),
-            by_tabs=goes_by_tabs(node, packages),
+            by_tabs=role == "forward" or goes_by_tabs(node, packages),
         )
     return Plan(
         spec=spec, steps=steps, levels=levels, unplanned=unplanned,

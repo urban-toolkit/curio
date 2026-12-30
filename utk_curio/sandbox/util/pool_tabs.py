@@ -31,6 +31,14 @@ class _Tab(NamedTuple):
     key: Optional[str] = None
 
 
+def first(value):
+    """The first tab, a chart's, of the Data Pool whose inputs *value* is as a
+    read gets them; with no row in any, the first of what they hold."""
+    inputs = value[0] if isinstance(value, list) and value and isinstance(value[0], PoolInputs) else [value]
+    tabs = [tab for one in inputs for tab in _tabs_of(one)]
+    return _as_the_page_hands_it(next((tab for tab in tabs if _has_rows(tab.item)), tabs[0]))
+
+
 def in_place(value):
     """*value*, what a run read of its request's list or of one circle, with
     the tabs of each Data Pool in it in the place of the pool's inputs, and
