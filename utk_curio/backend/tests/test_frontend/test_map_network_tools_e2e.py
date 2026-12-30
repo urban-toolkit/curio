@@ -770,7 +770,9 @@ def test_a_line_removed_from_a_dict_that_holds_a_raster_leaves_the_raster_on_the
 
     edit = node_locator(page, EDIT)
     _open(page, EDIT, "remove", ROADS)
-    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select")
+    # The map opens in the raster's own zone of UTM, and the tools wait until the server has said how that goes onto it.
+    assert page.evaluate("(id) => window.__curio_mapViews(id)[0].crs", MAP) == "EPSG:32616"
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select", timeout=30000)
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
     wait_for_node_still(page, MAP)
