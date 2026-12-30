@@ -2,8 +2,8 @@
  * Do the shipped texts about a shadow step say what happens to a building part
  * with no `height` tag?
  *
- * The shadow steps of example 38 and of two test dataflows, which examples 06
- * and 07 held before the Shade package's nodes, read every building's
+ * The shadow steps of three test dataflows, which examples 06, 07 and 38 held
+ * before the Shade package's nodes, read every building's
  * `properties.height` with `required: true`, so autk-grammar would leave out a
  * building whose height is not a number. Curio hands a pass every building part
  * at the height autk-map draws for it (`withDefaultHeight`), so the shader reads
@@ -13,8 +13,8 @@
  * - each shadow step's goal, which an agent reads when the example is a worked
  *   example, gives the heights the code gives, and so does USAGE's "Compute
  *   passes", whose shader is the test dataflow's;
- * - so do the walkthroughs of examples 06 and 07, whose Measure Shade nodes read
- *   the same heights;
+ * - so do the walkthroughs of examples 06, 07 and 38, whose Measure Shade nodes
+ *   read the same heights;
  * - a text that gives a building its OpenStreetMap height (a scenario's
  *   description, a walkthrough) also gives what a part without one gets;
  * - no line of the worked-examples index says a compute fills a missing
@@ -34,7 +34,7 @@ const WORKED_EXAMPLES_INDEX = path.join(REPO_ROOT, "agents", "agent.curio.builti
 const SHADOW_DATAFLOWS: [string, string, number][] = [
     ["the WGSL pass", "dataflows/autark-grammar-wgsl-pass", 1],
     ["the WGSL pass set by a widget", "dataflows/autark-grammar-wgsl-widget", 1],
-    ["example 38", "38-autark-solstice-sun-two-cities", 1],
+    ["the WGSL passes of two workspaces", "dataflows/autark-grammar-two-workspaces", 1],
 ];
 
 /** The dataflows whose texts give a building's height: those, and the examples that measure shade from the same heights. */
@@ -42,6 +42,7 @@ const HEIGHT_DATAFLOWS: [string, string][] = [
     ...SHADOW_DATAFLOWS.map(([label, stem]): [string, string] => [label, stem]),
     ["example 06", "06-back-bay-road-sunlight"],
     ["example 07", "07-autark-gpu-shader"],
+    ["example 38", "38-autark-solstice-sun-two-cities"],
 ];
 
 /** Words that say a building is not counted. */
@@ -119,7 +120,9 @@ test("the shadow step the guide teaches with and the guide give every building p
     }
 });
 
-test.each([["example 06", "06-back-bay-road-sunlight"], ["example 07", "07-autark-gpu-shader"]])("the walkthrough of %s gives every building part the height Curio gives it", (_label, stem) => {
+test.each([
+    ["example 06", "06-back-bay-road-sunlight"], ["example 07", "07-autark-gpu-shader"], ["example 38", "38-autark-solstice-sun-two-cities"],
+])("the walkthrough of %s gives every building part the height Curio gives it", (_label, stem) => {
     // Their shadow steps are Measure Shade nodes: no WGSL pass is left in them.
     expect(shadowSteps(stem)).toEqual([]);
     const doc = walkthrough(stem);

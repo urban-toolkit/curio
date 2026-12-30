@@ -2140,7 +2140,7 @@ that table, unless it names a new one:
 - A document that draws a map or a plot and also loads data or runs passes
   hands on what a compute step would: its input's tables when a view or a
   pass names one, then the tables it loads, then each new table. A Python node
-  after example 38's node reads the Loop's roads with their minutes of sun as
+  after one whose pass writes the table `loop_road_sun` reads it as
   `loop = [!! input_0:loop_road_sun !!]`. A document that only draws its input
   hands that input on as it came.
 - A pass over a table with no rows does not run, and the table it would write
