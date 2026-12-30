@@ -2959,9 +2959,9 @@ export const useAutkGrammarBehavior = (
                         inputProblemRef.current = { reason: computeInput.emptyReason, detail: computeInput.detail };
                     }
                     // A pass, and a source after compute, names the one layer an input brings by the input's name too,
-                    // `input_0`: it reads, or drops, that layer, of which the step makes no copy (utils/autkInput
-                    // `withInputNames`).
-                    const step = withInputNames(spec, computeInput?.names);
+                    // `input_0`: it reads, or drops, that layer, of which the step makes no copy, and a drop of an
+                    // input that brings several drops them all (utils/autkInput `withInputNames`).
+                    const step = withInputNames(spec, computeInput?.names, computeInput?.brings);
                     // Each layer keeps the workspace it came in, which a pass
                     // names to read it and which it is handed on in, and a
                     // raster of the input, which no pass computes over, goes

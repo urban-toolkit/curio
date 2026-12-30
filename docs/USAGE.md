@@ -2331,7 +2331,8 @@ The pass measures in meters whatever its tables come in:
 A compute step that only measures hands on its new table alone when it drops
 the others once the pass has run:
 `{"type": "drop", "dataRef": "input_0", "after": "compute"}` (see
-[after](#after)).
+[after](#after)). Of an input that brings several layers, such a drop takes them
+all.
 
 ### Windows and clusters passes
 

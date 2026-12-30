@@ -95,6 +95,14 @@ export type PreparedAutkInput = {
    */
   names?: Map<string, string>;
   /**
+   * In a compute step, what a drop of an input that brings several layers
+   * drops (`withInputNames`): the names of those the step holds, by the key of
+   * `input_<k>` in their workspace. None where that is the name of one of
+   * several tables with no names, a tuple's. A layer whose name an earlier
+   * input's has is that input's.
+   */
+  brings?: Map<string, string[]>;
+  /**
    * The rows of each table a map's `flowData` reads its trips from that has no
    * geometry, as a DataFrame of trips has none, by key. Left out when there is
    * none.
@@ -1242,18 +1250,27 @@ export function namedByItsLayers(entry: any, names: ReadonlyMap<string, string>)
  * *spec*, a compute step's, with its passes and its sources after compute
  * reading each layer an input's name stands for by that layer's own name
  * (`namedByItsLayers`), until one of them makes a table under the input's name.
+ * A drop of an input that brings several layers drops each of them (*brings*,
+ * `PreparedAutkInput`), so a step hands on its new tables alone whatever its
+ * inputs bring.
  */
-export function withInputNames(spec: any, names: ReadonlyMap<string, string> | undefined): any {
-  if (!names || names.size === 0) return spec;
+export function withInputNames(
+  spec: any, names: ReadonlyMap<string, string> = new Map(), brings: ReadonlyMap<string, string[]> = new Map(),
+): any {
+  if (names.size === 0 && brings.size === 0) return spec;
   const left = new Map(names);
+  const several = new Map(brings);
   const named = (entry: any): any => {
     const read = namedByItsLayers(entry, left);
-    if (typeof entry?.outputTableName === "string") left.delete(tableKeyOf(entry));
+    if (typeof entry?.outputTableName === "string") for (const inputs of [left, several]) inputs.delete(tableKeyOf(entry));
     return read;
   };
   const compute = asList<any>(spec.compute).map(named);
-  const after = new Map(sourcesAfterPasses(spec).map((source) => [source, named(source)]));
-  return { ...spec, compute, ...(Array.isArray(spec.data) ? { data: spec.data.map((source: any) => after.get(source) ?? source) } : {}) };
+  const dropped = (source: any): string[] | undefined =>
+    (source?.type === "drop" ? several.get(autkTableKey(autkWorkspaceOf(source), source.dataRef)) : undefined);
+  const after = new Map<any, any[]>(sourcesAfterPasses(spec).map((source) =>
+    [source, dropped(source)?.map((dataRef) => ({ ...source, dataRef })) ?? [named(source)]]));
+  return { ...spec, compute, ...(Array.isArray(spec.data) ? { data: spec.data.flatMap((source: any) => after.get(source) ?? [source]) } : {}) };
 }
 
 /**
@@ -1393,12 +1410,19 @@ export function autkSourcesFrom(
     ? documentTableRefs({ ...spec, map: undefined, plot: undefined })
     : [...documentTableRefs(spec), ...sectionInputRefs(spec)]);
   const names = new Map<string, string>();
+  const brings = new Map<string, string[]>();
   if (opts.alias === false) {
     const own = new Set(ownTableNames(spec));
-    for (const [frame, { taken }] of became) {
-      const also = inputOf(frame);
-      const key = also && autkTableKey(frame.workspace, also);
-      if (key && !taken && !own.has(key) && !isTable(key)) names.set(key, frame.name!);
+    for (const [frame, { taken, table }] of became) {
+      const input = autkTableKey(frame.workspace, inputTableName(frame.circle));
+      if (own.has(input)) continue;
+      const free = !isTable(input);
+      if (free && !taken && inputOf(frame)) names.set(input, frame.name!);
+      // Of a tuple's tables, `input_1` is one alone. The table a Map Editor's drawn layers come with is all its input brings else.
+      const brought = read.frames.filter(({ circle }) => circle === frame.circle);
+      if (brought.length < 2 || !(free || brought.some((each) => isAllItsInputBrings(each, read.frames)))) continue;
+      const held = !taken && ("source" in table ? table.source : "raster" in table ? table.raster : null);
+      brings.set(input, [...(brings.get(input) ?? []), ...(held ? [held.outputTableName] : [])]);
     }
   }
   const aliasOf = (frame: GrammarFrame, alias: string | undefined): string | null => {
@@ -1464,6 +1488,7 @@ export function autkSourcesFrom(
     ...(problems.length ? { inputProblem: problems.join(" ") } : {}),
     ...(trips.size > 0 ? { trips } : {}),
     ...(names.size > 0 ? { names } : {}),
+    ...(brings.size > 0 ? { brings } : {}),
   };
   if (sources.length === 0 && rasters.length === 0 && firstRefusal) {
     prepared.emptyReason = firstRefusal.reason;

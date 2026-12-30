@@ -165,6 +165,36 @@ describe("an input's name in a compute step", () => {
     expect(autkSourcesFrom({ frames: [frame(0, "roads")] }, { map: { layerRefs: [{ dataRef: "input_0" }] } }).names).toBeUndefined();
   });
 
+  test("in a drop, stands for every layer of an input of several, but for one an earlier input's stands in for", () => {
+    const spec = { compute: [measure], data: drops };
+    /** What the three drops drop, over *frames*. */
+    const dropped = (...frames: GrammarFrame[]) => {
+      const { names, brings } = step(spec, ...frames);
+      const read = withInputNames(spec, names, brings);
+      expect(read.data.every(({ type, after }: any) => type === "drop" && after === "compute")).toBe(true);
+      return read.data.map(({ dataRef }: any) => dataRef);
+    };
+    const city = (circle: number) => ["buildings", "parks"].map((name, index) => frame(circle, name, { index }));
+    expect(dropped(...city(0), frame(1, null), frame(2, "area"))).toEqual(["buildings", "parks", "input_1", "area"]);
+    // One node on two circles: its layers are the first's, and the second drop has none left.
+    expect(dropped(...city(0), frame(1, null), ...city(2))).toEqual(["buildings", "parks", "input_1"]);
+    // A Map Editor's own layer is read by the input's name, and a drop takes the layers drawn beside it too.
+    const drawn = frame(2, "area", { mapEditor: { made: true } });
+    expect(dropped(frame(0, null), frame(1, null), frame(2, null), drawn)).toEqual(["input_0", "input_1", "input_2", "area"]);
+    expect(dropped(frame(0, null), frame(1, null), frame(2, "zones"), drawn)).toEqual(["input_0", "input_1", "zones", "area"]);
+    // One of a tuple's tables has that name, and is dropped alone.
+    const tuple = [frame(0, null), frame(0, null, { index: 1 }), frame(0, null, { index: 2 })];
+    expect(dropped(...tuple)).toEqual(["input_0", "input_1", "input_2"]);
+    expect(step(spec, ...tuple).brings).toBeUndefined();
+    // By its workspace, and not where a pass writes a table of that name.
+    const east = city(0).map((layer) => ({ ...layer, workspace: "east" }));
+    const { brings } = step(spec, ...east);
+    expect([...brings!]).toEqual([["east/input_0", ["buildings", "parks"]]]);
+    const inEast = (more: object) => withInputNames({ compute: [{ ...measure, ...more }], data: [drops[0], { ...drops[0], workspace: "east" }] }, undefined, brings).data;
+    expect(inEast({})).toEqual([drops[0], ...["buildings", "parks"].map((dataRef) => ({ ...drops[0], dataRef, workspace: "east" }))]);
+    expect(inEast({ outputTableName: "input_0", workspace: "east" })).toEqual([drops[0], { ...drops[0], workspace: "east" }]);
+  });
+
   test("is read in every place a pass or a source names a table, in its workspace, until one of them makes a table of that name", () => {
     const names = new Map([["input_0", "roads"], ["east/input_1", "city"]]);
     const feature = (layer: string) => ({ fromFeature: { layer, path: "x" } });
