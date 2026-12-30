@@ -352,7 +352,7 @@ def _layer_at(came, way) -> _Layer:
 def _layers_in(item) -> list:
     """The layers *item*, an input a view gathered, brings; none for a value."""
     try:
-        return _layers_of(item)[0]
+        return _layers_on(item)
     except ValueError:
         return []
 
@@ -378,6 +378,8 @@ def layers_by_place(values) -> dict:
         layers, held = _layers_in(value), pool_tabs.held_in(value)
         if isinstance(value, stored_inputs.PoolTabs):
             ways = value.places
+        elif stored_inputs.was_gathered(value):
+            ways = [layer.way for layer in layers]
         else:
             ways = [(key,) for key, _item in held] if layers and held is not None else [()]
         by_place[place] = layers or [_layer_of(value, list)]
@@ -387,9 +389,9 @@ def layers_by_place(values) -> dict:
 
 
 def _layers_on(value) -> list:
-    """The layers *value* brings one of several circles: of what a view gathered
-    there, those of each of its inputs, one after another."""
-    if by_its_inputs(value):
+    """The layers *value* brings one of several circles, or one input of a view:
+    of what a view gathered there, those of each of its inputs, one after another."""
+    if stored_inputs.was_gathered(value):
         return list(itertools.chain(*layers_by_place(value).values()))
     return _layers_of(value)[0]
 
@@ -1533,9 +1535,7 @@ def _as_it_came(value):
     inputs, not its tabs, those of one a view gathered too."""
     if isinstance(value, stored_inputs.PoolTabs):
         return value.came
-    if isinstance(value, list) and any(isinstance(one, stored_inputs.PoolTabs) for one in value):
-        return [_as_it_came(one) for one in value]
-    return value
+    return [_as_it_came(one) for one in value] if stored_inputs.was_gathered(value) else value
 
 
 def _in_its_place(layer: _Layer):

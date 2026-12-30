@@ -405,6 +405,17 @@
         {"path": "art-loop", "dataType": "geodataframe"}
       ],
       "calls": {"input_0": ["Loop"], "input_0_1": ["Grant Park", "Maggie Daley Park"], "input_0_2": ["Chicago River"], "input_1": ["Loop"]}
+    },
+    {
+      "name": "a view of a table without shapes and of a layer, and a view of a view of a tuple of two and of a third, and of a fourth",
+      "circles": [
+        {"view": [{"path": "art-empty", "dataType": "dataframe"}, {"path": "art-loop", "dataType": "geodataframe"}]},
+        {"view": [
+          {"view": [{"path": "art-pair", "dataType": "outputs"}, {"path": "art-river", "dataType": "geodataframe"}]},
+          {"path": "art-parks", "dataType": "geodataframe"}
+        ]}
+      ],
+      "calls": {"input_0_1": ["Loop"], "input_1": ["Loop"], "input_1_1": ["Grant Park", "Maggie Daley Park"], "input_1_2": ["Chicago River"], "input_1_3": ["Grant Park", "Maggie Daley Park"]}
     }
   ],
   "told": [

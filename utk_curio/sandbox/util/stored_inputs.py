@@ -207,8 +207,8 @@ def leaves(elements):
             yield item
 
 
-#: The lists this thread's node was handed of what a view gathered on a circle,
-#: by their ``id`` alone, which keeps none of them in memory.
+#: The lists this thread's node was handed of what a view gathered, on a circle
+#: or for another view, by their ``id`` alone, which keeps none in memory.
 _handed = threading.local()
 
 

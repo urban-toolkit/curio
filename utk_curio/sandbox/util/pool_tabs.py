@@ -41,16 +41,19 @@ def first(value):
     return _as_the_page_hands_it(_tabs_of(Gathered(inputs))[0])
 
 
-def in_place(value):
+def in_place(value, views: list):
     """*value*, what a run read of its request's list or of one circle, with
     the tabs of each Data Pool in it in the place of the pool's inputs, and
-    each list a view gathered as a plain list."""
+    each list a view gathered as a plain list, which is added to *views*."""
     if isinstance(value, OneTab):
         return _the_one_shown(value)
     if isinstance(value, PoolInputs):
         return counted(value)
     if isinstance(value, Gathered) or (isinstance(value, list) and any(isinstance(one, Gathered) for one in value)):
-        return [in_place(one) for one in value]
+        plain = [in_place(one, views) for one in value]
+        if isinstance(value, Gathered):
+            views.append(plain)
+        return plain
     return value
 
 

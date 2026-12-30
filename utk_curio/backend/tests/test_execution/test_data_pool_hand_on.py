@@ -661,8 +661,8 @@ def test_an_edit_lands_on_its_layer_where_a_view_of_several_feeds_one_of_the_map
         drawn = MapLayers(value, {"slots": list(range(len(circles))), "dataType": data_type, "oneTable": ["path" in one for one in circles]})
 
         assert _lands(calls, sent, len(circles)) == _on_its_own_layer(calls), case["name"]
-        read = {one.table: one.layer.table()["name"].tolist() for one in drawn.shown()}
-        assert {name: features for name, features in read.items() if features} == calls, case["name"]
+        tables = {one.table: one.layer.table() for one in drawn.shown()}
+        assert {name: table["name"].tolist() for name, table in tables.items() if len(table)} == calls, case["name"]
 
 
 def _without(below: dict, goes: list) -> dict:
