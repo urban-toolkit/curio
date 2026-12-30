@@ -251,9 +251,10 @@ function namesOne(reads: Reads, name: string): boolean {
   return calledBy(reads.rows).has(name) || (typed ? openAt(reads, Number(typed[1])) !== undefined : reads.rows.some(({ open }) => open));
 }
 
-/** Whether each table that is left has the number it had: what went stood after them all, and a name of it waits for the next connection. */
+/** Whether each table that is left has the number it had, and none that went shared it: what went stood after them all, and a name of it waits for the next connection. */
 const onlyTheLastWent = ([was, now]: Pair): boolean => was.runs === now.runs
-  && now.rows.every(({ from, index }, at) => was.rows[at]?.from === from && was.rows[at].index === index);
+  && now.rows.every(({ from, index }, at) => was.rows[at]?.from === from && was.rows[at].index === index)
+  && was.rows.slice(now.rows.length).every(({ index }) => now.rows.every((row) => row.index < index));
 
 /**
  * What a name before the change is after it: the name its table has then; or

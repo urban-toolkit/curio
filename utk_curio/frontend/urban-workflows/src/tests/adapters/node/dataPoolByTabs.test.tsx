@@ -117,6 +117,7 @@ const READ: Record<string, any> = {
   "art-none": { dataType: "list", data: [] },
   "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
   "art-osm": { dataType: "list", data: [record("roads", layer()), record("parks", PARKS)] },
+  "art-park": { dataType: "list", data: [record("parks", PARKS)] },
   "art-river": layer(["Chicago River", [-87.63, 41.89]]),
   "art-scan": {
     dataType: "dict",

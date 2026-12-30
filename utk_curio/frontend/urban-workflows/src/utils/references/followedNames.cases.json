@@ -121,6 +121,15 @@
       "calls": {"input_0": ["Loop"], "input_1": ["Grant Park", "Maggie Daley Park"]}
     },
     {
+      "name": "a view of a layer and of a pool of one with a name of its own and one with none, the last of which goes",
+      "below": {"view": [{"path": "art-loop", "dataType": "geodataframe"}, {"pool": [{"path": "art-park", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]}]},
+      "goes": [1, 1],
+      "names": {"input_0": "input_0", "input_1": null},
+      "edits": {"parks": "parks"},
+      "parts": {"0": "0", "1": "1"},
+      "calls": {"input_0": ["Loop"], "parks": ["Grant Park", "Maggie Daley Park"]}
+    },
+    {
       "name": "a pool of one layer, which goes",
       "below": {"pool": [{"path": "art-loop", "dataType": "geodataframe"}]},
       "goes": [0],
