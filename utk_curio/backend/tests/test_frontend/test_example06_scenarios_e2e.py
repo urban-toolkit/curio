@@ -255,11 +255,25 @@ def _settled_done(page, node_id: str, node_type: str) -> None:
     assert status == "done", f"{node_id} ended {status!r}: {read_node_error_text(node_locator(page, node_id))}"
 
 
-def _stored(page, node_id: str) -> dict:
+def _recorded(backend: str, token: str, project_id: str, node_ids: tuple[str, ...]) -> dict[str, str]:
+    """The stored output of each node, as the dataflow records them once a run
+    ends, *node_ids* among them. An Autark step's line on the canvas names none."""
+    recorded: dict[str, str] = {}
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        outputs = api_json(f"{backend}/api/projects/{project_id}", token)["outputs"]
+        recorded = {output["node_id"]: output["filename"] for output in outputs}
+        if recorded.keys() >= set(node_ids):
+            return recorded
+        time.sleep(0.5)
+    raise AssertionError(f"the dataflow records the outputs of {sorted(recorded)}, not of each of {node_ids}")
+
+
+def _stored(page, node_id: str, recorded: dict[str, str] | None = None) -> dict:
     """*node_id*'s saved output, a layer, as the sandbox stores it: a Python
-    node's frame, or the envelope of an Autark node's one table, which the page
-    sent it as a dict."""
-    artifact = page.evaluate(_OUTPUT_ARTIFACT_JS, node_id)
+    node's frame, which its line on the canvas names, or the envelope of an
+    Autark node's one table, which the page sent it as a dict and *recorded* names."""
+    artifact = (recorded or {}).get(node_id) or page.evaluate(_OUTPUT_ARTIFACT_JS, node_id)
     assert artifact, f"{node_id} shows no saved output"
     stored = load_artifact_as_dict(artifact)
     if stored["dataType"] == "dict":
@@ -268,9 +282,9 @@ def _stored(page, node_id: str) -> dict:
     return stored
 
 
-def _rows(page, node_id: str) -> list[dict]:
+def _rows(page, node_id: str, recorded: dict[str, str] | None = None) -> list[dict]:
     """The rows of *node_id*'s saved output, a layer, as the sandbox stores them."""
-    return [feature["properties"] for feature in _stored(page, node_id)["data"]["features"]]
+    return [feature["properties"] for feature in _stored(page, node_id, recorded)["data"]["features"]]
 
 
 # Before the page's own scripts: keep every Vega view by the element it draws
@@ -486,6 +500,11 @@ def _assert_towers_removed(page) -> None:
     assert len(after) == len(before) - sum(TOWER_PARTS.values()), (len(before), len(after))
 
 
+# How far right the canvas's nodes reach, in the page's pixels.
+_RIGHT_EDGE_JS = """() => Math.max(...[...document.querySelectorAll(".react-flow__node")]
+    .map((node) => node.getBoundingClientRect().right))"""
+
+
 def _zoom_out(page, zoom: float = 0.2) -> None:
     """Zoom the canvas out and keep it there. A load fits the view once its
     nodes are measured (up to 4 s after the registry is ready), which can land
@@ -630,8 +649,9 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     # Each scenario's mean, over the roads its shadow study hands on, is what
     # exact geometry gives on the same roads, buildings and sun. One road is a
     # single point, with no length to measure and so no minutes.
+    studies = _recorded(current_server, token, project_id, (B_COMPUTE, T_COMPUTE, E_COMPUTE))
     for scenario_id, study in ((BASELINE, B_COMPUTE), (TWICE, T_COMPUTE), (TOWERS, E_COMPUTE)):
-        name, minutes = NAMES[scenario_id], [row[MINUTES] for row in _rows(page, study)]
+        name, minutes = NAMES[scenario_id], [row[MINUTES] for row in _rows(page, study, studies)]
         assert minutes.count(None) == 1 and all(0 <= value <= 780 for value in minutes if value is not None), name
         record_property(f"{scenario_id.removeprefix('s-')}_mean_sun_minutes", round(means[name], 2))
         assert abs(means[name] - by.BACK_BAY_SUN[name]) <= by.NEAR_MINUTES, (
@@ -641,7 +661,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     # 4. The difference: each road's change, below zero where shadows grew, on
     # a scale centered on no change, one row per road Baseline's shadow study
     # hands on.
-    baseline_roads = _rows(page, B_COMPUTE)
+    baseline_roads = _rows(page, B_COMPUTE, studies)
     frame_nodes(page, [DIFFERENCE, DIFFERENCE_MAP])
     assert_autark_map_drawn(page, DIFFERENCE_MAP, timeout=60000, attach_as="the sunlight change per road")
     low, high = CHANGE_RANGE
@@ -664,7 +684,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     from utk_curio.sandbox.util.stored_inputs import read_stored
 
     # Each as the node reads it: the sandbox's own reading of the envelope.
-    before, after = read_stored(_stored(page, B_COMPUTE)), read_stored(_stored(page, T_COMPUTE))
+    before, after = (read_stored(_stored(page, study, studies)) for study in (B_COMPUTE, T_COMPUTE))
     tags = numeric_tags(before)
     assert tags, f"Back Bay's roads carry no numeric tag: {list(before.columns)}"
     expected = parseOutput(roads_change(before, after, kept=[*tags, *TOLD_NUMBERS]))
@@ -849,7 +869,9 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     # name, in circle order.
     from utk_curio.backend.tests.test_example06_sunlight_change import ROAD_COUNT
 
-    chart = drag_builtin_to_canvas(page, "#tile-vis-vega", at=(900.0, 260.0))
+    # Beside every node there is, so that it covers no handle.
+    _zoom_out(page)
+    chart = drag_builtin_to_canvas(page, "#tile-vis-vega", at=(page.evaluate(_RIGHT_EDGE_JS) + 60.0, 260.0))
     set_node_code(page, chart, DROPPED_CHART_SPEC)
     _wait_for_circles(page, chart, ["in"])
     # The drops' toasts sit bottom right, where a dropped node's handle can be.
