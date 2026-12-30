@@ -191,10 +191,10 @@ Only the four loading nodes change:
 2. **The park:** the file, the name of your place, and its time zone.
 3. **Streets** and **Benches:** the file.
 
-Every other node keeps its code and its settings.
+Every other node keeps its code and its settings, but for how the two maps in 3D open.
 
-- **A place much larger or smaller than this park** needs another `zoom` in the two maps in 3D, on their **Grammar**
-  tab. South of the equator, where the sun stands in the north, set the `bearing` of **Those buildings on the map** to 0.
+- **A place much larger or smaller than this park** needs another `zoom` in those two maps, on their **Grammar** tab.
+  South of the equator, where the sun stands in the north, set the `bearing` of **Those buildings on the map** to 0.
 - **A place of another source,** such as a layer of your Data Catalog, works too, in any coordinate system that has a
   code. For a dashboard that people open without an account, keep degrees, a UTM zone of WGS 84 or World Mercator.
 - **One node that loads several layers,** such as an Autark node that loads a city, can feed all three circles. Each
