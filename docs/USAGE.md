@@ -1940,7 +1940,10 @@ interaction dot of its own, which links that view alone (see
   is cut to its load's area, and the tables one map draws lie in one area. A row
   that touches nothing of the first is not drawn, such as a tree between
   buildings when the buildings are the node's first input. To draw every row,
-  connect a layer that covers them all to the node's first input, and draw it.
+  connect a layer that covers them all to the node's first input, and name it in
+  the map, with `"isSkip": true` on its layer when it should not show. The
+  `surface` of an OpenStreetMap load still goes before it, so a map with a layer
+  of that load stays cut to the load's area.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
   A node that measures what is seen from places or the shade on them, or stands
   at a place or draws windows, clips none (see [View impact](#view-impact) and
