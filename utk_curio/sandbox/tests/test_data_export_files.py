@@ -625,6 +625,30 @@ def test_the_node_says_how_many_rows_the_tiles_leave_out_and_an_area_that_crosse
     assert list(drawn.area) == pytest.approx([2 * 2500 * 1250 / 2, 1500 ** 2 + 1900 ** 2 - 800 ** 2], rel=1e-3)
 
 
+def test_a_path_of_short_lines_is_drawn_without_a_gap_at_every_zoom(tmp_path):
+    """From far away, a line shorter than a step of the grid shrinks to a point,
+    where the lines beside it meet, and is left out: 40 of the 599 make up the
+    path at zoom 7. Left out by its length, a line would leave a gap."""
+    import geopandas as gpd
+    import numpy as np
+    import shapely
+
+    bend = np.cumsum(np.random.default_rng(3).normal(0, 0.08, 600)).clip(-0.9, 0.9)
+    corners = np.cumsum(np.stack([3 * np.cos(bend), 3 * np.sin(bend)], axis=1), axis=0) + (447_000, 4_637_000)
+    pieces = shapely.linestrings(np.stack([corners[:-1], corners[1:]], axis=1))
+    far_away = shapely.linestrings([(640_000, 4_637_000), (641_000, 4_637_000)])
+    path = _exported(tmp_path, _layer([*pieces, far_away]), "path.pmtiles")
+
+    first, deepest, _said = _described(path)
+    assert (first, deepest) == (7, 15)
+    for zoom in range(first, deepest + 1):
+        drawn = gpd.read_file(path, engine="pyogrio", CLIP="NO", ZOOM_LEVEL=str(zoom)).to_crs("EPSG:26916")
+        whole = shapely.buffer(shapely.union_all(drawn.geometry[drawn["n"] < len(pieces)].to_numpy()), 0.05)
+        step = 40_075_016.7 / 2 ** zoom / 4096
+        assert whole.geom_type == "Polygon", f"the path has a gap at zoom {zoom}"
+        assert shapely.distance(shapely.points(corners), whole).max() < step
+
+
 def test_no_column_is_lost_to_another_or_to_the_names_gdal_has_for_its_own(tmp_path):
     """GDAL reads two names that differ in case alone as one column, and
     ``OGC_FID`` and ``mvt_id`` as a row's number."""

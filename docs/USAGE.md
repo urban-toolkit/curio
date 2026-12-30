@@ -580,11 +580,10 @@ would drag it, such as its header, to zoom the view onto it.
 
 ### Save a layer as vector map tiles
 
-Vector map tiles are a layer cut into pieces, in one file: another map tool or a
-web page reads only the pieces it shows, so a city's network opens as fast as a
-street's. Wire a node that returns a GeoDataFrame into a Data Export node, end
-its **File name** in `.pmtiles`, such as `streets.pmtiles`, and click
-**Download**. The tools that read
+Vector map tiles are a layer cut into pieces, in one file, of which another map
+tool or a web page reads only those it shows. Wire a node that returns a
+GeoDataFrame into a Data Export node, end its **File name** in `.pmtiles`, such
+as `streets.pmtiles`, and click **Download**. The tools that read
 [PMTiles](https://docs.protomaps.com/pmtiles/) open the file. Curio does not.
 
 **What it holds.**
