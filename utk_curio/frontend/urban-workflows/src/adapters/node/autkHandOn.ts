@@ -23,14 +23,16 @@
  * no pass runs again to hand it on. It is copied before anything of it changes,
  * since the views of a node that draws read the same object. The columns its
  * passes computed are lifted to the top of each feature (`withLiftedColumns`,
- * and `withLiftedComparison` for those of an impact pass), in a table a source
- * after compute wrote too, which is read back from the run's database as it
- * then stands.
+ * and `withLiftedComparison` and `withLiftedShade` for those of an impact and
+ * of a shade pass), in a table a source after compute wrote too, which is read
+ * back from the run's database as it then stands.
  * It says the CRS its coordinates are in: the one of the table it was computed
- * from, for a compute step with no database, else its workspace's. It is a
- * table of its pass's `layerType`, else of `points` for windows, else of the
- * type an impact pass draws the buildings it counts as, else of the type of
- * the table it was computed from (utils/autkInput `writtenTables`).
+ * from, for a compute step with no database, else its workspace's; a shade
+ * pass's raster goes on with the grid it was measured on, in the CRS it names.
+ * It is a table of its pass's `layerType`, else of `points` for windows, else
+ * a raster for a shade pass's cells, else of the type a pass draws the
+ * buildings it counts as, else of the type of the table it was computed from
+ * (utils/autkInput `writtenTables`).
  * Where it holds the rows of a buildings table the node held, each building
  * holds the height it held again (the caller's `heights`).
  *
@@ -86,6 +88,11 @@ export function handsOnItsInput(spec: any): boolean {
     return loadedSources(spec).length === 0 || autkNeedsInput(spec);
 }
 
+/** The layer type of a table that names none, as a Python node's lines or points, by its first shape: a map then draws them as what they are. */
+const TYPE_OF_SHAPE: Record<string, string> = { Point: 'points', MultiPoint: 'points', LineString: 'polylines', MultiLineString: 'polylines' };
+const typeByShape = (collection: any): string =>
+    TYPE_OF_SHAPE[collection?.features?.find((feature: any) => feature?.geometry)?.geometry.type] ?? 'polygons';
+
 /**
  * The tables of a node's input, *prepared* as a compute step reads them
  * (utils/autkInput `autkSourcesFrom` with `alias: false`, each under its own
@@ -97,7 +104,7 @@ export function inputTablesOf(prepared: PreparedAutkInput | null | undefined): H
     if (!prepared) return [];
     const tables: HandOnTable[] = prepared.sources.map((source) => ({
         name: source.outputTableName,
-        type: source.layerType ?? 'polygons',
+        type: source.layerType ?? typeByShape(source.geojsonObject),
         geojson: source.geojsonObject,
         ...(source.workspace ? { workspace: source.workspace } : {}),
     }));
@@ -144,7 +151,8 @@ export function withRows<T extends HandOnTable>(tables: readonly T[], said: stri
  * of a table they wrote: each GPGPU, windows or clusters pass's
  * `outputColumns`, else its `outputColumnName`. A render pass's shares stay
  * under `compute.render`. An impact pass names no column: its classes do
- * (`withLiftedComparison`).
+ * (`withLiftedComparison`). Nor does a shade pass, whose columns are its own
+ * (`withLiftedShade`).
  */
 export function computedColumns(passes: readonly any[]): string[] {
     const columns: string[] = [];
@@ -189,29 +197,52 @@ export function withLiftedColumns(fc: any, columns: readonly string[]): any {
  */
 const COMPARISON = /^(before|after|change|result)_/;
 
+/** What a shade pass computes: of a place, and of a building that casts the shade. */
+const SHADE: ReadonlySet<string> = new Set([
+    'shade_minutes', 'longest_shade_minutes', 'sun_minutes', 'shade_share', 'open_ground', 'faces', 'sun_tolerance',
+    'shade_area', 'share', 'rank',
+]);
+
 /**
- * *fc*, a table an impact pass wrote or one computed from it, with what the
- * pass computed at the top of each feature too: the columns of its comparison
- * (`COMPARISON`) and, of a building, in which cities it stands (`stands`), each
- * in place of what an earlier pass left there, and the pass's layer it is of
- * (`layer`), but in a table that has a column of that name of its own. The
- * same object when it changes none.
+ * *fc* with each column a feature holds under `compute` that *takes* says so of
+ * at its top too, in place of what stands there. The same object when it
+ * changes none.
  */
-export function withLiftedComparison(fc: any): any {
+function withLifted(fc: any, takes: (column: string, value: unknown, properties: any) => boolean): any {
     const features: any[] = Array.isArray(fc?.features) ? fc.features : [];
     let changed = false;
     const next = features.map((feature) => {
         const properties = feature?.properties;
         const computed = properties?.compute;
         if (computed == null || typeof computed !== 'object') return feature;
-        const lifted = Object.entries(computed).filter(([column, value]) => (
-            COMPARISON.test(column) || column === 'stands' ? properties[column] !== value : column === 'layer' && !(column in properties)
-        ));
+        const lifted = Object.entries(computed).filter(([column, value]) => takes(column, value, properties));
         if (lifted.length === 0) return feature;
         changed = true;
         return { ...feature, properties: { ...properties, ...Object.fromEntries(lifted) } };
     });
     return changed ? { ...fc, features: next } : fc;
+}
+
+/**
+ * *fc*, a table an impact pass wrote or one computed from it, with what the
+ * pass computed at the top of each feature too: the columns of its comparison
+ * (`COMPARISON`) and, of a building, in which cities it stands (`stands`), each
+ * in place of what an earlier pass left there, and the pass's layer it is of
+ * (`layer`), but in a table that has a column of that name of its own.
+ */
+export function withLiftedComparison(fc: any): any {
+    return withLifted(fc, (column, value, properties) => (
+        COMPARISON.test(column) || column === 'stands' ? properties[column] !== value : column === 'layer' && !(column in properties)
+    ));
+}
+
+/**
+ * *fc*, a table a shade pass wrote or one computed from it, with what the pass
+ * measured (`SHADE`) at the top of each feature too, in place of a column of
+ * that name: places measured twice would else show the first pass's minutes.
+ */
+export function withLiftedShade(fc: any): any {
+    return withLifted(fc, (column, value, properties) => SHADE.has(column) && properties[column] !== value);
 }
 
 /**
@@ -269,22 +300,25 @@ export async function handOnTables(run: HandOnRun): Promise<HandOnTable[]> {
     const rowsOf = new Map<string, string>();
     const originOf = new Map<string, string>();
     const typeOf = new Map<string, string | undefined>(held.map((table) => [keyOf(table), table.type]));
-    // Those an impact pass wrote, and those computed from one, whose rows hold its comparison.
+    // Those an impact pass wrote, and those computed from one, whose rows hold its comparison; so for a shade pass.
     const compared = new Set<string>();
-    for (const { name, from, holdsRows, compared: compares, layerType, workspace } of written) {
+    const shaded = new Set<string>();
+    for (const { name, from, holdsRows, compared: compares, shaded: shades, layerType, workspace } of written) {
         const key = autkTableKey(workspace, name);
         const fromKey = autkTableKey(workspace, from);
         rowsOf.set(key, holdsRows ? rowsOf.get(fromKey) ?? fromKey : '');
         originOf.set(key, originOf.get(fromKey) ?? fromKey);
         typeOf.set(key, layerType ?? typeOf.get(fromKey));
         if (compares || compared.has(fromKey)) compared.add(key);
+        if (shades || shaded.has(fromKey)) shaded.add(key);
     }
     const wroteAfter = new Set([...requestedLayerTables([...after]), ...sectionChangedTables([...after])]);
     const dropped = droppedBy(after);
     const columns = computedColumns(passes);
     const lifted = (key: string, collection: any) => {
         const own = withLiftedColumns(collection, columns);
-        return compared.has(key) ? withLiftedComparison(own) : own;
+        const seen = compared.has(key) ? withLiftedComparison(own) : own;
+        return shaded.has(key) ? withLiftedShade(seen) : seen;
     };
     const handed: HandOnTable[] = [];
     const listed = new Set<string>();
@@ -307,11 +341,14 @@ export async function handOnTables(run: HandOnRun): Promise<HandOnTable[]> {
         const result = rowsOf.has(key) ? await run.computed(name, workspace) : undefined;
         if (result?.collection) {
             const collection = lifted(key, result.collection);
-            const crs = run.crs(collection, workspace, heldByKey.get(originOf.get(key) ?? ''));
+            const type = result.layerType ?? typeOf.get(key) ?? 'polygons';
+            // A raster a pass measured is in the CRS it names, whatever its workspace's.
+            const measuredIn = type === RASTER_TABLE ? collection.crs?.properties?.name : undefined;
+            const crs = measuredIn === undefined ? run.crs(collection, workspace, heldByKey.get(originOf.get(key) ?? '')) : undefined;
             const table: HandOnTable = {
                 name,
-                type: result.layerType ?? typeOf.get(key) ?? 'polygons',
-                geojson: crs === undefined ? collection : { ...collection, crs },
+                type,
+                geojson: measuredIn !== undefined ? withRasterGrid(collection, measuredIn) : crs === undefined ? collection : { ...collection, crs },
                 ...(workspace ? { workspace } : {}),
             };
             handed.push(run.heights ? run.heights(table, heldByKey.get(rowsOf.get(key) ?? ''), 'computed') : table);

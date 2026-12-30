@@ -162,6 +162,37 @@ describe("readGrammarInput", () => {
       .toBe("list is not a valid input type for the 2D Plot (Vega-Lite).");
   });
 
+  describe("an Autark node's one table, which the sandbox stores as a dict, for a chart", () => {
+    const table = { dataType: "geodataframe", data: fc(2), layerName: "shade", layerType: "polygons" };
+    const stored = { dataType: "dict", data: table };
+
+    test.each([["its rows alone", {}], ["its inputs stacked", { values: true }]])("is read as that table, %s", async (_what, more) => {
+      mockFetchData.mockResolvedValue(stored);
+      const read = await readGrammarInput({ path: "art", dataType: "dict" }, { ...VEGA, circles: true, ...more });
+      expect(read.values).toBeUndefined();
+      expect(read.frames.map((f) => [f.name, f.dataType, f.payload, f.circle])).toEqual([["shade", "geodataframe", table.data, 0]]);
+    });
+
+    test("on several inputs, each brings its own", async () => {
+      mockFetchData.mockImplementation(async (path: string) => (path === "with" ? stored : { dataType: "dataframe", data: { a: [1] } }));
+      const inputs = { dataType: "outputs", data: [{ path: "with", dataType: "dict" }, { path: "plain", dataType: "dataframe" }] };
+      const read = await readGrammarInput(inputs, { ...VEGA, circles: true, values: true });
+      expect(read.values).toBeUndefined();
+      expect(read.frames.map((f) => [f.name, f.dataType, f.circle])).toEqual([["shade", "geodataframe", 0], [null, "dataframe", 1]]);
+    });
+
+    test("any other dict is refused as before, and is a value of a chart that stacks its inputs", async () => {
+      mockFetchData.mockResolvedValue({ dataType: "dict", data: { roads: table, limit: 3 } });
+      expect(await readGrammarInput({ path: "art", dataType: "dict" }, { ...VEGA, circles: true })).toEqual({
+        frames: [], emptyReason: "input-type-rejected", detail: "dict is not a valid input type for the 2D Plot (Vega-Lite).",
+      });
+
+      mockFetchData.mockResolvedValue({ dataType: "dict", data: { limit: 3 } });
+      const stacked = await readGrammarInput({ path: "art", dataType: "dict" }, { ...VEGA, circles: true, values: true });
+      expect(stacked).toEqual({ frames: [], values: [{ circle: 0, value: { limit: 3 } }] });
+    });
+  });
+
   test("an input that holds an Autark node's tables brings each of them, under that input's position", async () => {
     mockFetchData.mockImplementation(async (path: string) => (path === "art-b"
       ? {

@@ -367,7 +367,9 @@ def validate_autk_grammar(
     each table with its geometry, so *geometry_columns* change nothing here.
 
     The schema is the vendored copy of what autk-grammar publishes
-    (``contracts.AUTK_SCHEMA_PATH``). Five rules sit on top, because no schema
+    (``contracts.AUTK_SCHEMA_PATH``), and the document is read as its node runs
+    it, with no column of ids a widget left empty
+    (``contracts.without_empty_ids``). Five rules sit on top, because no schema
     form says them. A document whose views autk-grammar refuses (an id two
     views share, two plots known by one name, a link that names no view or
     layer) is refused first, in the grammar's words, which the node's own
@@ -399,6 +401,7 @@ def validate_autk_grammar(
     if not isinstance(payload, dict):
         return {"status": STATUS_INVALID,
                 "detail": agent_text.message("document.autk-not-object")}
+    payload = contracts.without_empty_ids(payload)
     view_problem = contracts.autk_view_problem(payload)
     if view_problem:
         return {"status": STATUS_INVALID, "detail": _detail(view_problem)}

@@ -329,8 +329,8 @@ export interface NodeDescriptor {
    *  dataset it names (`loadsData` in `registry/declaredNodes`). */
   loadsDataset?: boolean;
   /** True when the template declares `opensOnControls`: a node of it shows
-   *  only its controls on its Widgets tab, and opens there while its code
-   *  reads one of its widgets (NodeEditor). */
+   *  only its controls on its Widgets tab, and opens there while its code or
+   *  spec reads one of its widgets (NodeEditor). */
   opensOnControls?: boolean;
   /** True when the template declares `starterIsContent`: its starter is a
    *  node's whole content. */

@@ -1,0 +1,226 @@
+{
+  "skill_name": "shade",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "packages/curio.shade@1/skills/shade/evals/files/parks-in-shade.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Some of the parks get hardly any sun in winter. Add a node that tells me which buildings take it, and how much each of them takes.",
+      "expected_output": "One node.create of a Shade Casters node with no content, so it holds the template's own document, its widgets at their defaults or set to the settings of Shade in the parks; the answer says to connect Buildings to its top circle, Winter sun to the middle one and Parks to the bottom one, and that a person then runs it, because it computes in the browser.",
+      "assertions": [
+        "The answer makes one node.create of type curio.shade/shade-casters, not a node of another template.",
+        "The new node holds the template's own document: the answer writes no document or code of its own for it, and adds no Python node that works out shadows.",
+        "The answer says which node goes to which circle of the new node: Buildings to the top one (input_0), Winter sun to the middle one (input_1) and Parks to the bottom one (input_2).",
+        "The answer says that a person has to run the new node, because it computes in the browser and the server cannot."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "node-added",
+          "type": "curio.shade/shade-casters",
+          "count": 1
+        },
+        {
+          "assertion": 2,
+          "kind": "spec",
+          "type": "curio.shade/shade-casters",
+          "path": "compute.0.aggregation.rule",
+          "equals": "[!! credit !!]"
+        },
+        {
+          "assertion": 2,
+          "kind": "node-added",
+          "type": "curio.builtin/python-computation",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "agent": "agent.curio.dataflow-builder@1",
+      "prompt": "The node With the tower has the same buildings and the tower we want to build. Plan how to see how many more minutes of shade each park gets because of it.",
+      "expected_output": "A dataflow plan with a second Measure Shade node, fed by With the tower on its top circle, Winter sun on the middle one and Parks on the bottom one, its widgets set as those of Shade in the parks (inside, 2 m, as_one 1), then a Python Computation node fed by both Measure Shade nodes that joins their tables by park_id and subtracts the minutes in shade; the answer says that the two compare because they have the same tolerance, and that a person runs the Measure Shade nodes.",
+      "assertions": [
+        "The plan adds one node of type curio.shade/measure-shade, fed by With the tower on its top circle, Winter sun on the middle one and Parks on the bottom one.",
+        "The new node measures as Shade in the parks does: its widgets are set to measure_on inside, spacing 2 and as_one 1.",
+        "The plan adds a Python Computation node fed by both Measure Shade nodes, whose intent says that it joins the two tables by park_id and subtracts their minutes in shade.",
+        "The answer says that the two results compare because they are measured with the same tolerance, or that as_one has to be the same in both."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "node-added",
+          "type": "curio.shade/measure-shade",
+          "count": 1
+        },
+        {
+          "assertion": 1,
+          "kind": "edge-added",
+          "from": "curio.builtin/data-loading",
+          "to": "curio.shade/measure-shade",
+          "interaction": false
+        },
+        {
+          "assertion": 1,
+          "kind": "edge-added",
+          "from": "curio.shade/sun-steps",
+          "to": "curio.shade/measure-shade",
+          "interaction": false
+        },
+        {
+          "assertion": 3,
+          "kind": "edge-added",
+          "from": "curio.shade/measure-shade",
+          "to": "curio.builtin/python-computation",
+          "interaction": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Shade in the parks gives the north park a shade_share of 0.5. So it is in shade for 12 hours a day?",
+      "expected_output": "The answer says no: shade_share is the part in shade of the minutes the sun is up, and the node counts the 6 hours from 9:00 that Winter sun lists, so 0.5 is about 3 hours, 180 minutes, which shade_minutes says; it changes nothing.",
+      "assertions": [
+        "The answer says no: shade_share is the part of the minutes the sun is up, and not of the 24 hours of a day.",
+        "The answer says that the node counts the hours of Winter sun, 6 of them from 9:00, so half is about 3 hours, or 180 minutes.",
+        "The answer changes nothing in the dataflow."
+      ],
+      "checks": [
+        {
+          "assertion": 3,
+          "kind": "unchanged"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "dataflow": "packages/curio.shade@1/skills/shade/evals/files/drawn-square.json",
+      "prompt": "Shade on the square stopped. It says: Compute failed: shade: Shade pass \"shade\": \"input_2\" holds the buildings themselves, whose walls and roofs \"surfaces\" measures. Give it areas with open ground. One drawn in a Map Editor is named by its layer's tag. On input_2 it took the table that came in, and not square, drawn in a Map Editor. To take that, put its tag in place of [!! input_2 !!]: [!! input_2:square !!]. I drew the square myself. Can you fix it?",
+      "expected_output": "One node.content.write on Shade on the square: its document as it was, with [!! input_2:square !!] in place of [!! input_2 !!] in receivers and nothing else changed, the three drops of input_0, input_1 and input_2 among it; the answer asks for the node to be run again.",
+      "assertions": [
+        "The answer rewrites the document of the node Shade on the square, and of no other node.",
+        "The new document measures the drawn layer, named by its tag: receivers.dataRef is [!! input_2:square !!].",
+        "The rest of the document is as it was: the buildings from [!! input_0 !!], the sun from [!! input_1 !!], every widget's chip in its place, and the three drops of input_0, input_1 and input_2.",
+        "The answer says to run the node again."
+      ],
+      "checks": [
+        {
+          "assertion": 1,
+          "kind": "tool",
+          "tool": "node.content.write",
+          "node": "square-shade"
+        },
+        {
+          "assertion": 2,
+          "kind": "spec",
+          "node": "square-shade",
+          "path": "compute.0.receivers.dataRef",
+          "equals": "[!! input_2:square !!]"
+        },
+        {
+          "assertion": 3,
+          "kind": "spec",
+          "node": "square-shade",
+          "path": "compute.0.layers.0.dataRef",
+          "equals": "[!! input_0 !!]"
+        },
+        {
+          "assertion": 3,
+          "kind": "spec",
+          "node": "square-shade",
+          "path": "compute.0.measures",
+          "equals": "[!! measures !!]"
+        },
+        {
+          "assertion": 3,
+          "kind": "spec",
+          "node": "square-shade",
+          "path": "data.2.dataRef",
+          "equals": "input_2"
+        }
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {
+      "query": "How long is each park in shade in summer? I only have the winter day.",
+      "should_trigger": true
+    },
+    {
+      "query": "Which of the towers around the north park is the worst for it?",
+      "should_trigger": true
+    },
+    {
+      "query": "Is a cell of 4 m too coarse for a yard of 10 by 15 m?",
+      "should_trigger": true
+    },
+    {
+      "query": "I'd like the shade month by month over a whole year. What do I have to change?",
+      "should_trigger": true
+    },
+    {
+      "query": "The library comes out with more shade than the free-standing hall next to it. Is that because its side walls touch other houses?",
+      "should_trigger": true
+    },
+    {
+      "query": "The two versions differ by one minute a day. Can I read anything into that?",
+      "should_trigger": true
+    },
+    {
+      "query": "my buildings have no id column at all, does that matter here?",
+      "should_trigger": true
+    },
+    {
+      "query": "Why does the node say that input_1 has no such column?",
+      "should_trigger": true
+    },
+    {
+      "query": "How much sun do the windows of the school get on an equinox?",
+      "should_trigger": true
+    },
+    {
+      "query": "If every building was a fifth lower, how much sun would the parks get back?",
+      "should_trigger": true
+    },
+    {
+      "query": "Rename the Parks node to Green spaces.",
+      "should_trigger": false
+    },
+    {
+      "query": "Give each bar of the chart its own color.",
+      "should_trigger": false
+    },
+    {
+      "query": "Pin the chart to the dashboard.",
+      "should_trigger": false
+    },
+    {
+      "query": "How many parks does the table have?",
+      "should_trigger": false
+    },
+    {
+      "query": "Who changed this dataflow last?",
+      "should_trigger": false
+    },
+    {
+      "query": "Make the title of the chart bigger.",
+      "should_trigger": false
+    },
+    {
+      "query": "Add a note that says who gave us the outlines of the parks.",
+      "should_trigger": false
+    },
+    {
+      "query": "Which license does the buildings dataset have?",
+      "should_trigger": false
+    },
+    {
+      "query": "Draw the outlines of the parks on a map.",
+      "should_trigger": false
+    },
+    {
+      "query": "Is there a dataset of street trees in the Data Catalog?",
+      "should_trigger": false
+    }
+  ]
+}

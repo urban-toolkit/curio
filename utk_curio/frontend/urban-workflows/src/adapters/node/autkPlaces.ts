@@ -4,7 +4,8 @@
  * proportions.
  *
  * An `impact` pass, and a render pass whose viewpoints look their own way
- * (`direction`) or that counts by class, measure what each place sees
+ * (`direction`) or that counts by class, measure what each place sees, and a
+ * `shade` pass whether a building stands between each place and the sun
  * (contracts/autkGrammar `seesFromPlaces`). A map stands at a place (its camera's
  * `standAt`) or draws the windows people look out of (`layerType: "windows"`).
  *
@@ -27,17 +28,25 @@
  * came in, when that is one in metres that Autark draws a map in, and in the
  * zone of UTM they lie in when they are in degrees (`workspacesForPlaces`). A
  * map that stands at a place then shows what a compute step, which reads its
- * tables as they come, measured there.
+ * tables as they come, measured there. A shade pass measures in true metres
+ * whatever its tables are in, so its workspace is kept in the zone it measures
+ * in, where a map draws its raster in place. So is a map of a raster that comes
+ * in a zone of UTM: laid over World Mercator, whose north is another, its cells
+ * would lie some metres off.
  */
 import type { Feature, FeatureCollection } from 'geojson';
-import { listOf, seesFromPlaces } from '../../contracts/autkGrammar';
-import { documentTableRefs, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
-import { firstCoordinate, unitOf, utmZoneAt } from '../../utils/geoCrs';
+import { listOf, seesFromPlaces, sunTable, writesRaster } from '../../contracts/autkGrammar';
+import { documentTableRefs, passKind, passSource, rowsAsGiven, tableKeyOf, writtenTables } from '../../utils/autkInput';
+import { firstCoordinate, isUtmZone, mercatorDegrees, unitOf, utmZoneAt } from '../../utils/geoCrs';
 import { GRID_DEGREES, GRID_METERS } from '../../utils/geoPrecision';
 import { autkTableKey, autkWorkspaceOf, sectionChangedTables, sectionInputTables, tablesReadBy } from './autkDataCompile';
 
 /** A source a node hands its run: one of type `geojson` is a table, whose shapes are in its `coordinateFormat`. */
-type Source = { type?: unknown; geojsonObject?: any; outputTableName?: unknown; coordinateFormat?: unknown; workspace?: unknown };
+type Source = {
+    type?: unknown; geojsonObject?: any; outputTableName?: unknown; coordinateFormat?: unknown; workspace?: unknown;
+    /** The grid of a raster's cells, which its source has in place of shapes. */
+    grid?: { crs?: unknown };
+};
 
 /** A `workspaces` entry of autk-grammar. */
 type Workspace = { name?: string; coordinateFormat: string; precisionGrid: number };
@@ -51,6 +60,8 @@ const OWN_SYSTEM = 'EPSG:3395';
 const isTable = (source: Source): boolean => source?.type === 'geojson' && source.geojsonObject != null;
 
 const featuresOf = (source: Source): any[] => (Array.isArray(source.geojsonObject?.features) ? source.geojsonObject.features : []);
+
+const isShade = (pass: any): boolean => passKind(pass) === 'shade';
 
 const standsAt = (map: any): boolean => map?.camera?.standAt !== undefined;
 
@@ -107,11 +118,41 @@ function systemOfPlaces(source: Source, stand: any, workspace: string | undefine
 }
 
 /**
+ * The zone of UTM a shade pass over the places of *source* measures in: their
+ * own, or the one of the middle place when they are in degrees or in a
+ * Mercator. None for any other system, which the pass moves with autk-db's
+ * own transform.
+ */
+function zoneOfPlaces(source: Source): string | undefined {
+    const format = String(source.coordinateFormat ?? '').toUpperCase();
+    if (isUtmZone(format)) return format;
+    const at = placeAmong(featuresOf(source), undefined);
+    if (at === null) return undefined;
+    const degrees = unitOf(format, featuresOf(source)) === 'degrees' ? at : mercatorDegrees(format, at);
+    return degrees && utmZoneAt(degrees);
+}
+
+/** The zone of UTM that the first raster *map* draws, or raises its ground to, comes in, of *sources*, where one does. */
+function zoneOfRasters(map: any, sources: readonly Source[]): string | undefined {
+    const rasters = sources.filter((source) => source.grid !== undefined && autkWorkspaceOf(source) === autkWorkspaceOf(map));
+    return [...listOf(map?.layerRefs), map?.terrain]
+        .map((ref: any) => String(rasters.find(({ outputTableName }) => outputTableName === ref?.dataRef)?.grid?.crs ?? '').toUpperCase())
+        .find(isUtmZone);
+}
+
+/**
  * The `workspaces` the run of *spec* sets up over *sources*, the tables it
  * loads: the document's own entries, then one for each workspace they do not
- * name where a map stands at a place or a pass measures what is seen from
- * places, in the system of that map's places, else of the first such pass's,
- * but where that is autk-db's own. Undefined when there are none.
+ * name, where one of these is, the first of them saying which system it is
+ * kept in, and none where that is autk-db's own:
+ *
+ * 1. a shade pass, the zone of UTM of its places (`zoneOfPlaces`);
+ * 2. a map that stands at a place, then a pass that measures what is seen from
+ *    places, the system of those places (`systemOfPlaces`);
+ * 3. a map of a raster that comes in a zone of UTM, that zone, where no other
+ *    pass computes: the numbers of one that reads coordinates would change.
+ *
+ * Undefined when there are none.
  */
 export function workspacesForPlaces(spec: any, sources: readonly Source[]): Workspace[] | undefined {
     const written: Workspace[] = Array.isArray(spec?.workspaces) ? spec.workspaces : [];
@@ -124,14 +165,25 @@ export function workspacesForPlaces(spec: any, sources: readonly Source[]): Work
     );
     const places = [
         ...listOf(spec?.map).filter(standsAt).map((map) => ({ entry: map, table: map.camera.standAt?.dataRef, stand: map.camera.standAt })),
-        ...listOf(spec?.compute).filter(seesFromPlaces).map((pass) => ({ entry: pass, table: passSource(pass), stand: undefined })),
+        ...listOf(spec?.compute).filter((pass) => seesFromPlaces(pass) && !isShade(pass))
+            .map((pass) => ({ entry: pass, table: passSource(pass), stand: undefined })),
     ];
     const systems = new Map<string | undefined, string>();
-    for (const { entry, table, stand } of places) {
+    // The system *systemIn* says the workspace of *entry* is kept in, where nothing before it said one.
+    const settle = (entry: unknown, systemIn: (workspace: string | undefined) => string | undefined) => {
         const workspace = autkWorkspaceOf(entry);
-        if (named.has(workspace) || systems.has(workspace)) continue;
+        const system = named.has(workspace) || systems.has(workspace) ? undefined : systemIn(workspace);
+        if (system !== undefined) systems.set(workspace, system);
+    };
+    const over = (table: unknown, systemOf: (source: Source, workspace: string | undefined) => string | undefined) => (workspace: string | undefined) => {
         const source = typeof table === 'string' ? loaded(autkTableKey(workspace, table)) : undefined;
-        if (source) systems.set(workspace, systemOfPlaces(source, stand, workspace));
+        return source && systemOf(source, workspace);
+    };
+    for (const pass of listOf(spec?.compute).filter(isShade)) settle(pass, over(passSource(pass), zoneOfPlaces));
+    for (const { entry, table, stand } of places) settle(entry, over(table, (source, workspace) => systemOfPlaces(source, stand, workspace)));
+    const passesIn = (workspace: string | undefined): any[] => listOf(spec?.compute).filter((pass) => autkWorkspaceOf(pass) === workspace);
+    for (const map of listOf(spec?.map)) {
+        settle(map, (workspace) => (passesIn(workspace).every(isShade) ? zoneOfRasters(map, sources) : undefined));
     }
     const added = [...systems].filter(([, system]) => system !== OWN_SYSTEM)
         .map(([name, coordinateFormat]) => ({ ...(name ? { name } : {}), coordinateFormat, precisionGrid: GRID_METERS }));
@@ -191,7 +243,8 @@ function lineAround(boxes: readonly Box[], unit: 'degrees' | 'metres' | null): F
  * a map stands at one or draws windows, a line around all its tables, so that
  * autk-db cuts none of them to another. None for a workspace of one table,
  * which nothing cuts. Throws, in words, for tables in systems that cannot be
- * laid over one another here.
+ * laid over one another here: neither the page nor the server knows one of them
+ * (utils/editFeatures/layerCoordinates `proj4Has`).
  */
 export async function areaLines(spec: any, sources: readonly Source[]): Promise<Source[]> {
     const lines: Source[] = [];
@@ -205,8 +258,10 @@ export async function areaLines(spec: any, sources: readonly Source[]): Promise<
         const [{ source: first, format }] = placed;
         let boxes = placed.map(({ box }) => box);
         if (placed.some((table) => table.format !== format)) {
-            const { isSupportedCrs, reprojectBounds } = await import('@urban-toolkit/autk-core');
-            const unknown = placed.find((table) => !isSupportedCrs(table.format));
+            const { reprojectBounds } = await import('@urban-toolkit/autk-core');
+            const { proj4Has } = await import('../../utils/editFeatures/layerCoordinates');
+            const known = await Promise.all(placed.map((table) => proj4Has(table.format)));
+            const unknown = placed[known.indexOf(false)];
             if (unknown) {
                 throw new Error(
                     `${tableKeyOf(unknown.source)} is in ${unknown.format}, which the page cannot lay over the other tables this node `
@@ -273,7 +328,8 @@ type SectionLoad = {
  * loads as it is written.
  */
 export function loadedAlone(spec: any, sources: any[], workspaces: any[] | undefined): SectionLoad {
-    const seen = workspacesSeen(spec);
+    // A shade pass's sun is read where the pass says, in a workspace of its own when it names one: cut there, it would lack steps.
+    const seen = new Set([...workspacesSeen(spec), ...listOf(spec?.compute).filter(isShade).map((pass) => autkWorkspaceOf(sunTable(pass)))]);
     const keyOf = (source: any) => autkTableKey(autkWorkspaceOf(source), String(source?.outputTableName));
     // What the section's own sources read there. A SQL query is read word by word, and may name a table in any case.
     const readThere = new Set(sources.flatMap((source) => tablesReadBy(source).map((table) => autkTableKey(autkWorkspaceOf(source), table))));
@@ -325,13 +381,17 @@ export function loadedAlone(spec: any, sources: any[], workspaces: any[] | undef
     };
 }
 
-/** The tables, by key, *spec*'s passes that measure what is seen from places read, and its maps that stand at one draw. */
+/**
+ * The tables, by key, *spec*'s passes that measure what is seen from places
+ * read, but a shade pass's sun, whose rows it reads as they were given, and
+ * those its maps that stand at one draw.
+ */
 function tablesSeen(spec: any): Set<string> {
     const asGiven = rowsAsGiven(spec);
     const maps = listOf(spec?.map).filter(standsAt).map(({ workspace, layerRefs }) => ({ workspace, layerRefs }));
     return new Set([
         ...documentTableRefs({ map: maps }).filter((key) => !asGiven.has(key)),
-        ...documentTableRefs({ compute: listOf(spec?.compute).filter(seesFromPlaces) }),
+        ...documentTableRefs({ compute: listOf(spec?.compute).filter(seesFromPlaces) }, { suns: false }),
     ]);
 }
 
@@ -365,4 +425,25 @@ export function countedLoads<A extends { resolveSource(context: any, source: any
             return db;
         },
     };
+}
+
+/**
+ * What a node says of each table a shade pass of *spec* measured by a column
+ * of the sun's (`by`) that a map of *spec* lists as a layer: its rows have no
+ * shape once the column has several values, and the map draws none of them.
+ * *made* gives what each pass wrote, by its key.
+ */
+export async function rowsNoMapDraws(spec: any, made: any): Promise<string[]> {
+    const layers = new Set(listOf(spec?.map).flatMap((map) => listOf(map?.layerRefs).map((ref) => autkTableKey(autkWorkspaceOf(map), ref?.dataRef))));
+    const said: string[] = [];
+    for (const pass of listOf(spec?.compute)) {
+        const key = autkTableKey(autkWorkspaceOf(pass), pass?.outputTableName);
+        if (!isShade(pass) || pass.by === undefined || writesRaster(pass) || !layers.has(key)) continue;
+        if (((await made?.[key])?.features ?? []).some((row: any) => row?.geometry != null)) continue;
+        said.push(
+            `${key} has a row for each value of ${pass.by}, and those rows have no shape, so the map draws none of them. `
+            + "Draw them in this node's plot or in a chart, or measure without by.",
+        );
+    }
+    return said;
 }

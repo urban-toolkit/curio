@@ -66,6 +66,18 @@ describe('checkedPasses', () => {
         );
     });
 
+    // autk-compute names a step of a shade pass in several words, and autk-grammar the pass before it.
+    it('finds the GPU\'s reason after a step of several words and the pass\'s own name', async () => {
+        const said = (message: string) => checkedPasses({ resolveCompute: async () => { throw new Error(message); } })
+            .resolveCompute({}, { type: 'shade', outputTableName: 'shade' });
+        await expect(said('Shade pass "shade": directional occlusion: GPU validation error: Too many bytes\nGPU internal error: the driver said no'))
+            .rejects.toThrow(/^shade: the GPU could not run this compute pass: the driver said no$/);
+        await expect(said('prepare directional geometry: GPU out-of-memory error: Out of memory')).rejects.toThrow(
+            /^shade: the GPU could not run this compute pass: Out of memory$/,
+        );
+        await expect(said('Shade pass "shade": the sun is never up in "sun".')).rejects.toThrow(/^shade: Shade pass "shade": the sun is never up in "sun"\.$/);
+    });
+
     it('rethrows the run\'s own error, named by its table, and every scope is still closed', async () => {
         computeRuns.gpgpu.mockImplementation(() => {
             throw new Error('resultField or outputColumns must be provided');

@@ -264,9 +264,12 @@ def raster_from_envelope(envelope, directory):
     GeoTIFF written into *directory* (named after its content, so the same
     raster is written once), each band described by its label, in the
     coordinate system of the EPSG code its grid names (``EPSG:32616``,
-    ``geo_open.authority_crs``), else none. The file takes its name only
-    once it is written whole: a write that fails, or that GDAL left cut
-    short, raises and leaves no file (``geo_open.new_geotiff``)."""
+    ``geo_open.authority_crs``), else none. One a ``shade`` pass measured
+    says within how many degrees it took the sun's directions as one, in its
+    ``sun_tolerance`` tag, so that a node which compares two can refuse two
+    that differ. The file takes its name only once it is written whole: a
+    write that fails, or that GDAL left cut short, raises and leaves no file
+    (``geo_open.new_geotiff``)."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.input_layers import authority_code
 
@@ -274,10 +277,13 @@ def raster_from_envelope(envelope, directory):
     named = authority_code(grid.get("crs"))
     epsg = int(named[1]) if named and named[0].upper() == "EPSG" and named[1].isdigit() else None
     labels = band_labels(envelope, ids)
+    properties = envelope["data"]["features"][0]["properties"]
+    tags = {"sun_tolerance": str(properties["sun_tolerance"])} if "sun_tolerance" in properties else None
     digest = hashlib.sha256(
         json.dumps({key: grid[key] for key in sorted(grid)}, sort_keys=True).encode("utf-8")
         + "\0".join(ids).encode("utf-8")
         + "\0".join(labels).encode("utf-8")
+        + (json.dumps(tags).encode("utf-8") if tags else b"")
         + values.tobytes()
     ).hexdigest()[:24]
     folder = Path(directory)
@@ -286,7 +292,7 @@ def raster_from_envelope(envelope, directory):
     if not path.exists():
         partial = folder / f".autark-raster-{digest}.{os.getpid()}.tif"
         geo_open.new_geotiff(
-            partial, values, descriptions=labels,
+            partial, values, descriptions=labels, tags=tags,
             width=int(grid["width"]), height=int(grid["height"]), count=len(ids),
             dtype="float32", crs=None if epsg is None else geo_open.authority_crs(f"EPSG:{epsg}"),
             transform=envelope_transform(grid), nodata=float("nan"),

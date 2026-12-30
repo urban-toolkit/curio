@@ -1374,7 +1374,10 @@ class TestTheStepsLeftToThePage:
 
         assert _keep_step(client, gpu, run_id, "another-token").status_code == 403
         assert _keep_step(client, gpu, run_id, token, node_id="grid").status_code == 409
-        for wrong in ({"dataType": "str", "data": "x"}, {"dataType": "geodataframe"}, ["not", "an", "object"]):
+        for wrong in (
+            {"dataType": "str", "data": "x"}, {"dataType": "geodataframe"}, ["not", "an", "object"],
+            {"dataType": "raster"}, {"dataType": "raster", "data": "dem.tif"},
+        ):
             assert _keep_step(client, gpu, run_id, token, value=wrong).status_code == 422, wrong
         monkeypatch.setattr(viewer, "MAX_TAB_RESULT_BYTES", 10)
         assert _keep_step(client, gpu, run_id, token).status_code == 413
@@ -1395,6 +1398,29 @@ class TestTheStepsLeftToThePage:
         ):
             assert _keep_step(client, gpu, run_id, token, value=named).status_code == 422, named
         assert [stored["value"] for stored in sandbox.stored] == [layers]
+
+    def test_a_page_hands_on_the_raster_its_step_made(self, client, gpu, sandbox):
+        """A step that gives cells, such as the shade on open ground, hands on
+        one raster, which holds them. It is kept as it came, for this page
+        alone, as rows are, and one that names an output too is refused as a
+        layer that does."""
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        grid = {"crs": "EPSG:32618", "width": 1, "height": 1, "originX": 0, "originY": 3, "resX": 3, "resY": -3}
+        cells = {"type": "FeatureCollection", "features": [], "grid": grid}
+        raster = {"dataType": "raster", "data": cells, "layerName": "shade"}
+        started = _month(client, gpu)
+        run_id, token = started["runId"], started["token"]
+        sent = _keep_step(client, gpu, run_id, token, value=raster)
+
+        assert sent.status_code == 200, sent.get_data(as_text=True)
+        assert [stored["value"] for stored in sandbox.stored] == [raster]
+        entry = KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").one()
+        assert entry.private_to == kept.digest(token)
+        named = _keep_step(client, gpu, run_id, token, value={**raster, "path": "1700000000000_deadbeef"})
+        assert (named.status_code, named.get_json()["error"]) == (422, NAMES_OUTPUTS)
+        assert len(sandbox.stored) == 1
 
     def test_a_pages_result_holds_its_layers_not_a_python_raster(self, client, gpu, sandbox):
         """A Python node's raster in a page's result, itself or in an

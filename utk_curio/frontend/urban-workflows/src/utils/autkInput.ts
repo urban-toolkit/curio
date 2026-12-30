@@ -11,7 +11,8 @@
  * all, so a DataFrame becomes a FeatureCollection from its geometry column, or
  * is refused the way Vega refuses a geoshape over data with no geometry. The
  * table of trips a map's `flowData` reads needs none: only its columns are
- * read (`tripsForMaps`).
+ * read (`tripsForMaps`). Nor does the table of a `shade` pass's sun
+ * (`sunsAlone`).
  *
  * A raster is a table too, under the same names, but it is not a geojson
  * source: it is listed in `rasters` with where it is, and the node loads it
@@ -26,7 +27,7 @@
  * No autk import here: this stays testable under jest.
  */
 import type { FeatureCollection } from "geojson";
-import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces } from "../contracts/autkGrammar";
+import { autkMapTiles, inputTableName, listOf as asList, seesFromPlaces, sunTable, writesRaster } from "../contracts/autkGrammar";
 import {
   autkTableKey,
   autkWorkspaceOf,
@@ -87,6 +88,21 @@ export type PreparedAutkInput = {
   /** Tables the input names but cannot provide, because they cannot be drawn, by key. */
   unusable: string[];
   /**
+   * In a compute step, whose tables keep their own names (`alias: false`), what
+   * each input's name stands for that is no table's: the name of the one named
+   * layer the input brings, by the key of `input_<k>` in that layer's
+   * workspace (`withInputNames`).
+   */
+  names?: Map<string, string>;
+  /**
+   * In a compute step, what a drop of an input that brings several layers
+   * drops (`withInputNames`): the names of those the step holds, by the key of
+   * `input_<k>` in their workspace. None where that is the name of one of
+   * several tables with no names, a tuple's. A layer whose name an earlier
+   * input's has is that input's.
+   */
+  brings?: Map<string, string[]>;
+  /**
    * The rows of each table a map's `flowData` reads its trips from that has no
    * geometry, as a DataFrame of trips has none, by key. Left out when there is
    * none.
@@ -109,14 +125,16 @@ export type PreparedAutkInput = {
  * passes: a GPGPU, windows or clusters pass's table and a GPGPU pass's
  * `fromFeature` uniforms, a render or impact pass's viewpoints and the tables
  * of its layers, those that take their place in an impact pass's second city
- * (`afterRef`) among them, each in the workspace of the map, plot or pass that
- * names it; and the tables a source that runs in the browser
+ * (`afterRef`) among them, a shade pass's receivers, its layers and its sun,
+ * each in the workspace of the map, plot or pass that names it (`sunTable`,
+ * for a sun); and the tables a source that runs in the browser
  * after the passes reads (`sourcesAfterPasses`, `tablesReadBy`) that the data
  * section does not make (`sectionOwnTables`), in the source's workspace: the
  * tables of the node's input it reads, and those a pass writes. `trips: false`
- * leaves out the tables only a `flowData` reads.
+ * leaves out the tables only a `flowData` reads, and `suns: false` those only a
+ * shade pass's `sun` reads.
  */
-export function documentTableRefs(spec: any, { trips = true }: { trips?: boolean } = {}): string[] {
+export function documentTableRefs(spec: any, { trips = true, suns = true }: { trips?: boolean; suns?: boolean } = {}): string[] {
   const names = new Set<string>();
   const add = (entry: unknown, name: unknown) => {
     if (typeof name === "string" && name) names.add(autkTableKey(autkWorkspaceOf(entry), name));
@@ -134,10 +152,13 @@ export function documentTableRefs(spec: any, { trips = true }: { trips?: boolean
   for (const block of asList(spec?.compute)) {
     add(block, (block as any)?.dataRef);
     add(block, (block as any)?.viewpoints?.dataRef);
+    add(block, (block as any)?.receivers?.dataRef);
     for (const layer of asList((block as any)?.layers)) {
       add(block, (layer as any)?.dataRef);
       add(block, (layer as any)?.afterRef);
     }
+    const sun = suns ? sunKeyOf(block) : null;
+    if (sun !== null) names.add(sun);
     for (const group of [(block as any)?.uniforms, (block as any)?.uniformMatrices]) {
       if (group == null || typeof group !== "object") continue;
       for (const value of Object.values(group)) add(block, (value as any)?.fromFeature?.layer);
@@ -151,6 +172,31 @@ export function documentTableRefs(spec: any, { trips = true }: { trips?: boolean
   }
   return Array.from(names);
 }
+
+/** The key of the table a shade pass reads its sun from, in the sun's workspace, or null for any other pass, and for one that names none. */
+function sunKeyOf(pass: any): string | null {
+  const sun = sunTable(pass);
+  return passKind(pass) === "shade" && typeof sun.dataRef === "string" && sun.dataRef
+    ? autkTableKey(autkWorkspaceOf(sun), sun.dataRef)
+    : null;
+}
+
+/**
+ * The tables, by key, *spec* reads as the sun of a shade pass and in no other
+ * way but to drop them: rows alone, in the order of time, of which nothing
+ * reads a shape. So one needs none, and autk-db is handed it without
+ * (`tablesToLoad`): it cuts and orders a table by its shapes.
+ */
+export function sunsAlone(spec: any): Set<string> {
+  const reads = Array.isArray(spec?.data) ? { ...spec, data: spec.data.filter((source: any) => source?.type !== "drop") } : spec;
+  const otherwise = new Set([...documentTableRefs(reads, { suns: false }), ...sectionInputRefs(reads)]);
+  const suns = asList<any>(spec?.compute).map(sunKeyOf).filter((key): key is string => key !== null);
+  return new Set(suns.filter((key) => !otherwise.has(key)));
+}
+
+/** *fc* with no shape in any of its rows, which keep their order. */
+const withoutShapes = (fc: any): FeatureCollection =>
+  ({ ...fc, features: asList<any>(fc?.features).map((feature) => ({ ...feature, geometry: null })) });
 
 /** The layer type autk-db gives an OSM load's surface, and how its name ends. */
 const OSM_SURFACE = "surface";
@@ -185,7 +231,8 @@ const OSM_LAYERS: ReadonlySet<string> = new Set([OSM_SURFACE, "parks", "water", 
  * A table a map reads as its source gave it (`rowsAsGiven`) goes last: its
  * points, loaded first, would cut the map's other tables to their own box.
  *
- * Each goes with feature ids autk-db takes (`withDistinctIds`).
+ * Each goes with feature ids autk-db takes (`withDistinctIds`), and the sun of
+ * a shade pass with no shapes (`sunsAlone`).
  */
 export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: unknown; workspace?: unknown; geojsonObject?: unknown }>(
   tables: readonly T[],
@@ -235,11 +282,14 @@ export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: 
   const loaded = tables.filter((table) => own.includes(table) || named.has(tableKeyOf(table)) || brought(table));
   const asGiven = rowsAsGiven(spec);
   const last = (table: T) => !brought(table) && asGiven.has(tableKeyOf(table));
+  const suns = sunsAlone(spec);
   return [
     ...loaded.filter(brought),
     ...loaded.filter((table) => !brought(table) && !last(table)),
     ...loaded.filter(last),
-  ].map(withDistinctIds);
+  ].map((table) => withDistinctIds(suns.has(tableKeyOf(table)) && table.geojsonObject != null
+    ? { ...table, geojsonObject: withoutShapes(table.geojsonObject) }
+    : table));
 }
 
 /**
@@ -266,27 +316,30 @@ export type WrittenTable = {
   name: string;
   /**
    * The table the pass computes over: a GPGPU, windows or clusters pass's
-   * `dataRef`, a render or impact pass's viewpoints, and for an impact pass
-   * that counts buildings, whose rows are those, the first table of theirs it
-   * names. The table it writes is empty when this one is, and with `also`,
-   * when those are too.
+   * `dataRef`, a render or impact pass's viewpoints, a shade pass's receivers,
+   * and for an impact or shade pass that counts buildings, whose rows are
+   * those, the first table of theirs it names. The table it writes is empty
+   * when this one is, and with `also`, when those are too.
    */
   from: string;
-  /** The other tables of buildings of an impact pass that counts them. */
+  /** The other tables of buildings of a pass that counts them. */
   also?: string[];
   /**
    * Whether it holds the rows of `from`, one feature each: every pass's table
    * but a windows pass's and a render or impact pass's over building windows,
-   * which hold one point per window, and an impact pass's that counts
-   * buildings, which holds one row for each building of either city.
+   * which hold one point per window, one of a pass that gives a row for each
+   * building (`countsBuildings`, a shade pass's `surfaces`), and a shade pass's
+   * raster or, with `by`, its row for each receiver and value.
    */
   holdsRows: boolean;
   /** Whether an impact pass writes it, with the columns of its comparison. */
   compared?: boolean;
+  /** Whether a shade pass writes it, with the columns it measures. */
+  shaded?: boolean;
   /**
    * The type the pass draws and hands it on as (`layerType`), read only with an
-   * `outputTableName`, or the `points` of windows, or the type an impact pass
-   * that counts buildings draws them as.
+   * `outputTableName`, or the `points` of windows, the `raster` of a shade
+   * pass's cells, or the type a pass that counts buildings draws them as.
    */
   layerType?: string;
   /** The pass's workspace, where it reads `from` and writes the table, when it is not the default one. */
@@ -295,18 +348,23 @@ export type WrittenTable = {
 
 /**
  * A compute pass's kind: `render`; `impact`, two cities rendered and compared;
- * `windows` and `clusters`, which autk-grammar runs on the CPU; `gpgpu` for the
- * default; or null for none of them, which autk-grammar refuses by its name.
+ * `shade`, where buildings cast shade; `windows` and `clusters`, which
+ * autk-grammar runs on the CPU; `gpgpu` for the default; or null for none of
+ * them, which autk-grammar refuses by its name.
  */
-export function passKind(pass: any): "gpgpu" | "render" | "impact" | "windows" | "clusters" | null {
+export function passKind(pass: any): "gpgpu" | "render" | "impact" | "shade" | "windows" | "clusters" | null {
   if (pass == null || typeof pass !== "object") return null;
-  if (["render", "impact", "windows", "clusters"].includes(pass.type)) return pass.type;
+  if (["render", "impact", "shade", "windows", "clusters"].includes(pass.type)) return pass.type;
   return pass.type == null || pass.type === "gpgpu" ? "gpgpu" : null;
 }
 
-/** The table a compute pass computes over: a GPGPU, windows or clusters pass's `dataRef`, a render or impact pass's viewpoints. */
+/**
+ * The table a compute pass computes over: a GPGPU, windows or clusters pass's
+ * `dataRef`, a render or impact pass's viewpoints, a shade pass's receivers.
+ */
 export function passSource(pass: any): unknown {
   const kind = passKind(pass);
+  if (kind === "shade") return pass.receivers?.dataRef;
   return kind === "render" || kind === "impact" ? pass.viewpoints?.dataRef : pass?.dataRef;
 }
 
@@ -322,14 +380,22 @@ function overWindows(pass: any): boolean {
   return looksOut && (kind === "render" || (kind === "impact" && !countsBuildings(pass)));
 }
 
-/** Whether *pass* is an impact pass that gives a row for each building, and not for each viewer. */
+/**
+ * Whether *pass* gives a row for each building of its layers, and not for each
+ * place: an impact pass that counts objects, and a shade pass that counts who
+ * casts the shade.
+ */
 function countsBuildings(pass: any): boolean {
-  return passKind(pass) === "impact" && pass.aggregation?.type === "objects";
+  const kind = passKind(pass);
+  return (kind === "impact" && pass.aggregation?.type === "objects") || (kind === "shade" && pass.aggregation !== undefined);
 }
 
-/** The layers of an impact pass that names the column of their buildings' ids, whose buildings are its rows. */
+/** The layers of a pass that name the column of their buildings' ids, whose buildings are its rows (`countsBuildings`). */
 const layersOfBuildings = (pass: any): any[] =>
   asList<any>(pass?.layers).filter((layer) => layer?.objectIdProperty !== undefined);
+
+/** Whether *pass* is a shade pass on the walls and roofs of its receivers, buildings, which gives a row for each. */
+const measuresFaces = (pass: any): boolean => passKind(pass) === "shade" && pass.receivers?.strategy?.type === "surfaces";
 
 /** The tables of *layer* of a pass, the first city's and the second's, each once. */
 const tablesOfLayer = (layer: any): string[] =>
@@ -343,11 +409,12 @@ const tablesOfLayer = (layer: any): string[] =>
  * workspace; a windows pass writes only under its own name. A map or a plot
  * draws a table a pass wrote from that result, which holds every feature of
  * the table the pass computed over, in the order autk-db stores them, but for
- * windows, whose table holds one point per window, and for an impact pass
- * that counts buildings, whose table holds one row for each. A table a pass
- * names is drawn as its `layerType`, else as `points` for windows, else as
- * the first layer of buildings an impact pass counts, else as the table it is
- * computed from.
+ * windows, whose table holds one point per window, for a pass that gives a row
+ * for each building, and for a shade pass's raster and its rows by a column of
+ * the sun's. A table a pass names is drawn as its `layerType`, else as `points`
+ * for windows, `raster` for a shade pass's cells or `buildings` for its walls
+ * and roofs, else as the first layer of buildings a pass counts, else as the
+ * table it is computed from.
  */
 export function writtenTables(spec: any): WrittenTable[] {
   const written: WrittenTable[] = [];
@@ -356,21 +423,23 @@ export function writtenTables(spec: any): WrittenTable[] {
     if (kind === null) continue;
     const { outputTableName, layerType } = pass;
     const named = typeof outputTableName === "string" && outputTableName !== "";
-    // autk-grammar writes neither in place of a table: an impact pass without a name is refused.
-    if ((kind === "windows" || kind === "impact") && !named) continue;
+    // autk-grammar writes none of these in place of a table: an impact or shade pass without a name is refused.
+    if ((kind === "windows" || kind === "impact" || kind === "shade") && !named) continue;
     const buildings = countsBuildings(pass) ? layersOfBuildings(pass) : null;
     const [from, ...also] = buildings ? [...new Set(buildings.flatMap(tablesOfLayer))] : [passSource(pass)];
     if (typeof from !== "string" || !from) continue;
     const windows = overWindows(pass);
+    const faces = measuresFaces(pass);
     const workspace = autkWorkspaceOf(pass);
-    const drawnAs = [layerType, windows ? "points" : undefined, buildings?.[0]?.type]
+    const drawnAs = [layerType, windows ? "points" : undefined, writesRaster(pass) ? "raster" : faces ? "buildings" : buildings?.[0]?.type]
       .find((type) => typeof type === "string" && type);
     written.push({
       name: named ? outputTableName : from,
       from,
       ...(also.length > 0 ? { also: also as string[] } : {}),
-      holdsRows: !windows && !buildings,
+      holdsRows: !windows && !buildings && !faces && !writesRaster(pass) && !(kind === "shade" && pass.by !== undefined),
       ...(kind === "impact" ? { compared: true } : {}),
+      ...(kind === "shade" ? { shaded: true } : {}),
       ...(named && drawnAs ? { layerType: drawnAs } : {}),
       ...(workspace ? { workspace } : {}),
     });
@@ -401,11 +470,12 @@ export function madeTables(spec: any): string[] {
  * left out is told in *leftOut*, in words, for the node to say.
  *
  * In an impact pass a table without rows stands in no city, which autk-grammar
- * writes as `null` in place of its name (`citiesAtHand`). A pass that measures
- * what is seen from places (`seesFromPlaces`) is never left out: one with
- * nowhere to look from, or nothing to see, fails here in words, and so does
- * one over a table in *unusable*, which arrived and cannot be drawn: it is not
- * empty, and *problem* says what is wrong with it.
+ * writes as `null` in place of its name (`citiesAtHand`). A shade pass runs
+ * without a layer of no rows, as a render pass does: nothing there casts
+ * shade. A pass that measures what is seen from places (`seesFromPlaces`) is
+ * never left out: one with nowhere to look from, nothing to see or no sun fails
+ * here in words, and so does one over a table in *unusable*, which arrived and
+ * cannot be drawn: it is not empty, and *problem* says what is wrong with it.
  */
 export function passesAtHand(
   passes: readonly any[],
@@ -442,11 +512,16 @@ export function passesAtHand(
       leave(`${keyOf(source)} has no rows.`);
       continue;
     }
+    const sun = sunKeyOf(pass);
+    if (sun !== null && known.has(sun) && !present.has(sun)) {
+      leave(`${sun} has no rows.`);
+      continue;
+    }
     let runs = pass;
-    if (Array.isArray(pass.layers) && (kind === "render" || kind === "impact")) {
+    if (Array.isArray(pass.layers) && (kind === "render" || kind === "impact" || kind === "shade")) {
       const layers = kind === "impact" ? citiesAtHand(pass.layers, emptied) : pass.layers.filter((layer: any) => !emptied(layer?.dataRef));
       if (layers.length === 0 && pass.layers.length > 0) {
-        leave("none of its layers has a row to draw.");
+        leave(kind === "shade" ? "none of its layers has a building to cast shade." : "none of its layers has a row to draw.");
         continue;
       }
       if (layers.length < pass.layers.length || layers.some((layer: any, at: number) => layer !== pass.layers[at])) {
@@ -707,6 +782,23 @@ export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], na
   return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
 }
 
+/**
+ * What a compute step says of each shade pass of *spec* that measures the table
+ * an input came with, where the input brings layers a Map Editor drew beside it
+ * and the document names none of them: which one it took, and their tags.
+ */
+export function drawnLayersUnread(spec: any, frames: readonly GrammarFrame[]): string[] {
+  const reads = (frame: GrammarFrame, keys: readonly string[]) => namesOf(frame, frames).some((name) => keys.includes(autkTableKey(frame.workspace, name)));
+  const measured = asList<any>(spec?.compute).filter((pass) => passKind(pass) === "shade").map((pass) => autkTableKey(autkWorkspaceOf(pass), pass.receivers?.dataRef));
+  return frames.filter((frame) => isAllItsInputBrings(frame, frames) && reads(frame, measured)).flatMap(({ circle, name }) => {
+    const drawn = frames.filter((frame) => frame.circle === circle && frame.mapEditor?.made);
+    if (drawn.length === 0 || drawn.some((frame) => reads(frame, documentTableRefs(spec)))) return [];
+    const input = inputTableName(circle);
+    return [`On ${input} it took ${name ?? "the table that came in"}, and not ${drawn.map((frame) => frame.name).join(" or ")}, drawn in a Map Editor. `
+      + `To take that, put its tag in place of [!! ${input} !!]: ${drawn.map((frame) => `[!! ${input}:${frame.name} !!]`).join(" or ")}.`];
+  });
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };
@@ -851,8 +943,9 @@ export type HeightUses = {
   /** The tables a layer with `buildingsZeroHeight` draws (`zeroHeightTables`). */
   zero: Set<string>;
   /**
-   * The tables a map layer (its `layerType`) or a render or impact pass's
-   * layer (its `type`) draws as buildings, whatever their own type.
+   * The tables a map layer (its `layerType`) or a render, impact or shade
+   * pass's layer (its `type`) draws as buildings, and those whose walls and
+   * roofs a shade pass measures, whatever their own type.
    */
   asBuildings: Set<string>;
 };
@@ -860,7 +953,8 @@ export type HeightUses = {
 /**
  * Where *spec* uses the heights of its tables: each table a map layer draws,
  * or a compute pass reads (its table, a render or impact pass's viewpoints and
- * layers in both cities, a GPGPU pass's `fromFeature` tables), takes a
+ * layers in both cities, a shade pass's receivers and layers, a GPGPU pass's
+ * `fromFeature` tables), takes a
  * building with no height at the default, but one a layer with
  * `buildingsZeroHeight` draws; a table only a plot reads takes none.
  */
@@ -885,6 +979,8 @@ export function heightUses(spec: any): HeightUses {
   for (const pass of asList<any>(spec?.compute)) {
     add(pass, pass?.dataRef);
     add(pass, pass?.viewpoints?.dataRef);
+    add(pass, pass?.receivers?.dataRef);
+    if (measuresFaces(pass)) drawnAsBuildings(pass, "buildings", pass.receivers.dataRef);
     for (const layer of asList<any>(pass?.layers)) {
       for (const table of [layer?.dataRef, layer?.afterRef]) {
         add(pass, table);
@@ -1138,14 +1234,75 @@ export function readAutkInput(input: any, opts: { preview?: boolean } = {}): Pro
 }
 
 /**
+ * *pass*, or a source that runs after the passes, with each table it reads by
+ * an input's name (`input_<k>`) named as the layer that name stands for in
+ * *names* (`PreparedAutkInput`): the one table, with no copy of it.
+ */
+export function namedByItsLayers(entry: any, names: ReadonlyMap<string, string>): any {
+  if (names.size === 0 || entry == null || typeof entry !== "object") return entry;
+  const from = (at: unknown) => (table: any) =>
+    (typeof table === "string" ? names.get(autkTableKey(autkWorkspaceOf(at), table)) ?? table : table);
+  const own = from(entry);
+  // *held* with what it names under each of *keys* renamed: the same object when it names none so.
+  const renamed = (held: any, keys: readonly string[], name = own): any => {
+    if (held == null || typeof held !== "object") return held;
+    const changed = keys.filter((key) => name(held[key]) !== held[key]);
+    return changed.length === 0 ? held : { ...held, ...Object.fromEntries(changed.map((key) => [key, name(held[key])])) };
+  };
+  const uniforms = (group: any) => (group == null || typeof group !== "object" ? group : Object.fromEntries(
+    Object.entries<any>(group).map(([key, value]) => [key, value?.fromFeature ? { ...value, fromFeature: renamed(value.fromFeature, ["layer"]) } : value]),
+  ));
+  return {
+    ...renamed(entry, ["dataRef", "joinDataRef"]),
+    ...("viewpoints" in entry ? { viewpoints: renamed(entry.viewpoints, ["dataRef"]) } : {}),
+    ...("receivers" in entry ? { receivers: renamed(entry.receivers, ["dataRef"]) } : {}),
+    ...("sun" in entry ? { sun: renamed(entry.sun, ["dataRef"], from(sunTable(entry))) } : {}),
+    ...(Array.isArray(entry.layers) ? { layers: entry.layers.map((layer: any) => renamed(layer, ["dataRef", "afterRef"])) } : {}),
+    ...("uniforms" in entry ? { uniforms: uniforms(entry.uniforms) } : {}),
+    ...("uniformMatrices" in entry ? { uniformMatrices: uniforms(entry.uniformMatrices) } : {}),
+  };
+}
+
+/**
+ * *spec*, a compute step's, with its passes and its sources after compute
+ * reading each layer an input's name stands for by that layer's own name
+ * (`namedByItsLayers`), until one of them makes a table under the input's name.
+ * A drop of an input that brings several layers drops each of them (*brings*,
+ * `PreparedAutkInput`), so a step hands on its new tables alone whatever its
+ * inputs bring.
+ */
+export function withInputNames(
+  spec: any, names: ReadonlyMap<string, string> = new Map(), brings: ReadonlyMap<string, string[]> = new Map(),
+): any {
+  if (names.size === 0 && brings.size === 0) return spec;
+  const left = new Map(names);
+  const several = new Map(brings);
+  const named = (entry: any): any => {
+    const read = namedByItsLayers(entry, left);
+    if (typeof entry?.outputTableName === "string") for (const inputs of [left, several]) inputs.delete(tableKeyOf(entry));
+    return read;
+  };
+  const compute = asList<any>(spec.compute).map(named);
+  const dropped = (source: any): string[] | undefined =>
+    (source?.type === "drop" ? several.get(autkTableKey(autkWorkspaceOf(source), source.dataRef)) : undefined);
+  const after = new Map<any, any[]>(sourcesAfterPasses(spec).map((source) =>
+    [source, dropped(source)?.map((dataRef) => ({ ...source, dataRef })) ?? [named(source)]]));
+  return { ...spec, compute, ...(Array.isArray(spec.data) ? { data: spec.data.flatMap((source: any) => after.get(source) ?? [source]) } : {}) };
+}
+
+/**
  * The geojson sources a document reads from an input already read.
  * `alias: false` leaves the `input_<k>` names of named layers out: a compute
- * step passes its layers on under their own names. A buildings table holds its
+ * step passes its layers on under their own names, and *names* says which layer
+ * an input's name stands for, or, where an earlier input brings a layer of that
+ * name, the layer is a table under its input's name. A buildings table holds its
  * heights as a map reads them (`withReadableHeights`); with `asHeld: true`, as
  * the data holds them, which the Map Editor's edits apply to, as its run
  * applies them. A frame with no geometry whose table a map's `flowData` reads
  * its trips from keeps its rows (`trips`), and is no problem of the input
- * unless something else of the document reads it. The frames of `leaveOut`,
+ * unless something else of the document reads it. Nor is one it reads as the
+ * sun of a shade pass alone (`sunsAlone`), whose rows are a table without
+ * shapes. The frames of `leaveOut`,
  * those a map draws as map tiles (utils/mapTiledInputs `mapTiledFrames`), are
  * no tables: the others keep the names they have beside them. A table the
  * document places, in a system Autark cannot place it by, is refused in words
@@ -1202,6 +1359,25 @@ export function autkSourcesFrom(
     const names = isAllItsInputBrings(frame, read.frames) ? [name, inputTableName(frame.circle)] : [name];
     return [...names, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])].map((each) => autkTableKey(frame.workspace, each));
   };
+  // The rows of a frame that a shade pass reads its sun from, and nothing else reads, as a table with no shapes.
+  const suns = sunsAlone(spec);
+  const asSun = (frame: GrammarFrame, name: string, table: FrameTable): FrameTable => {
+    if (!("refusal" in table) || frame.dataType === "raster" || !keysOf(frame, name).some((key) => suns.has(key))) return table;
+    const fc = frame.dataType === "geodataframe" ? frame.payload : {
+      type: "FeatureCollection",
+      features: toRows({ data: frame.payload }).map((properties) => ({ type: "Feature", geometry: null, properties })),
+    };
+    return {
+      source: {
+        type: "geojson",
+        geojsonObject: withoutShapes(fc),
+        outputTableName: name,
+        coordinateFormat: "EPSG:4326",
+        ...(frame.workspace ? { workspace: frame.workspace } : {}),
+      },
+      rows: asList(fc?.features).length,
+    };
+  };
   const trips = new Map<string, Row[]>();
   // Keeps the rows of a frame with no geometry that a map reads trips from.
   // Whether the document reads it for nothing else, so that it needs no
@@ -1220,7 +1396,7 @@ export function autkSourcesFrom(
       problems.push("");
     }
     if (opts.leaveOut?.has(frame)) continue;
-    const table = frameTable(frame, name, opts.asHeld !== true, keysOf(frame, name).some((key) => placed.has(key)));
+    const table = asSun(frame, name, frameTable(frame, name, opts.asHeld !== true, keysOf(frame, name).some((key) => placed.has(key))));
     became.set(frame, { table, taken });
     if (taken) continue;
     if ("raster" in table) {
@@ -1247,11 +1423,34 @@ export function autkSourcesFrom(
   // it is in that table's workspace.
   const inputOf = (frame: GrammarFrame) =>
     (frame.name && isAllItsInputBrings(frame, read.frames) ? inputTableName(frame.circle) : undefined);
+  const isTable = (key: string) => sources.some((s) => tableKeyOf(s) === key) || rasters.some((r) => tableKeyOf(r) === key);
+  // The names the document reads tables by, those of its passes and its sources after compute alone for a node's
+  // tables under their own names, which the node's views never read.
+  const refs = new Set(opts.alias === false
+    ? documentTableRefs({ ...spec, map: undefined, plot: undefined })
+    : [...documentTableRefs(spec), ...sectionInputRefs(spec)]);
+  const names = new Map<string, string>();
+  const brings = new Map<string, string[]>();
+  if (opts.alias === false) {
+    const own = new Set(ownTableNames(spec));
+    for (const [frame, { taken, table }] of became) {
+      const input = autkTableKey(frame.workspace, inputTableName(frame.circle));
+      if (own.has(input)) continue;
+      const free = !isTable(input);
+      if (free && !taken && inputOf(frame)) names.set(input, frame.name!);
+      // Of a tuple's tables, `input_1` is one alone. The table a Map Editor's drawn layers come with is all its input brings else.
+      const brought = read.frames.filter(({ circle }) => circle === frame.circle);
+      if (brought.length < 2 || !(free || brought.some((each) => isAllItsInputBrings(each, read.frames)))) continue;
+      const held = !taken && ("source" in table ? table.source : "raster" in table ? table.raster : null);
+      brings.set(input, [...(brings.get(input) ?? []), ...(held ? [held.outputTableName] : [])]);
+    }
+  }
   const aliasOf = (frame: GrammarFrame, alias: string | undefined): string | null => {
-    if (opts.alias === false || !alias) return null;
+    if (!alias) return null;
     const key = autkTableKey(frame.workspace, alias);
-    const named = sources.some((s) => tableKeyOf(s) === key) || rasters.some((r) => tableKeyOf(r) === key);
-    return named ? null : alias;
+    // A compute step takes a layer under its input's name only where an earlier input's layer has its own.
+    if (opts.alias === false && !(alias === inputOf(frame) && became.get(frame)?.taken && refs.has(key))) return null;
+    return isTable(key) ? null : alias;
   };
 
   for (const { at, earlier, frame, name } of clashes) {
@@ -1268,12 +1467,12 @@ export function autkSourcesFrom(
   // or in a heatmap or a join of its data section. The first table autk-db
   // loads bounds the others (`tablesToLoad`). An input's name goes first, but
   // that of a single table beside layers drawn in a Map Editor, which keeps the
-  // place it had with none drawn. A table under the name a Map Editor's map
-  // shows it by goes where it does on that map, and an OSM load's surface,
-  // which is known by its name, goes there whether the document reads it or not.
-  const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
-  const goesFirst = (frame: GrammarFrame) =>
-    !frame.mapEditor?.single || read.frames.every((other) => other === frame || other.circle !== frame.circle);
+  // place it had with none drawn, and any in a compute step, which loads none
+  // of them. A table under the name a Map Editor's map shows it by goes where
+  // it does on that map, and an OSM load's surface, which is known by its name,
+  // goes there whether the document reads it or not.
+  const goesFirst = (frame: GrammarFrame) => opts.alias !== false
+    && (!frame.mapEditor?.single || read.frames.every((other) => other === frame || other.circle !== frame.circle));
   for (const { frame, also, shown } of [
     ...read.frames.map((frame) => ({ frame, also: inputOf(frame), shown: false })),
     ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, shown: true })),
@@ -1308,6 +1507,8 @@ export function autkSourcesFrom(
     rowsIn,
     ...(problems.length ? { inputProblem: problems.join(" ") } : {}),
     ...(trips.size > 0 ? { trips } : {}),
+    ...(names.size > 0 ? { names } : {}),
+    ...(brings.size > 0 ? { brings } : {}),
   };
   if (sources.length === 0 && rasters.length === 0 && firstRefusal) {
     prepared.emptyReason = firstRefusal.reason;

@@ -15,12 +15,15 @@ a Python node receives it as a rasterio dataset on the same grid.
 
 That grid is in UTM zone 16N, a projected CRS, which Curio names to autk-db's
 ``loadGeoTiff`` as its ``sourceCrs`` (``adapters/node/autkRasters.ts``), and
-the raster must land where the grid lies: the map is centred on the grid's
-middle as pyproj projects it into the map's CRS, EPSG:3395, within a cell (the
-origin of ``window.__curio_mapViews``, the middle of the first layer autk-map
-loads). autk-db reads a raster it is given no ``sourceCrs`` for as EPSG:4326,
-as it would were Curio to name it by its old key, ``coordinateFormat``, and
-these numbers, read as degrees, lie on no point of the Earth: the map fails.
+the raster must land where the grid lies: a map of a raster in a zone of UTM
+opens in that zone (``adapters/node/autkPlaces.ts``), so its cells are drawn as
+they were measured, and is centred on the grid's own middle, within a metre
+(``crs`` and ``origin`` of ``window.__curio_mapViews``, the middle of the first
+layer autk-map loads). Over World Mercator, autk-db's own system, whose north
+is another, they would lie some metres off. autk-db reads a raster it is given
+no ``sourceCrs`` for as EPSG:4326, as it would were Curio to name it by its
+old key, ``coordinateFormat``, and these numbers, read as degrees, lie on no
+point of the Earth: the map fails.
 
 Run::
 
@@ -89,14 +92,12 @@ return {
 };
 '''
 
-#: The grid JS_ENVELOPE hands on: its CRS, its west and north edges, and its
-#: width and height, 64 by 48 cells of 60 m.
+#: The grid JS_ENVELOPE hands on: its CRS, which the map opens in, its west and
+#: north edges, and its width and height, 64 by 48 cells of 60 m.
 GRID_CRS = "EPSG:32616"
 GRID_WEST, GRID_NORTH = 447000.0, 4637000.0
 GRID_WIDTH, GRID_HEIGHT = 64 * 60.0, 48 * 60.0
-CELL = 60.0
-#: The CRS the map draws in: that of autk-db's default workspace.
-MAP_CRS = "EPSG:3395"
+MIDDLE = (GRID_WEST + GRID_WIDTH / 2, GRID_NORTH - GRID_HEIGHT / 2)
 
 #: The views of the node's maps (adapters/node/autkMapView's mapViews).
 _VIEWS_JS = "(id) => (window.__curio_mapViews ? window.__curio_mapViews(id) : null)"
@@ -137,25 +138,16 @@ def _spec(name: str, nodes: list[dict], edges: list[dict]) -> dict:
     return {"dataflow": {"name": name, "task": "", "nodes": nodes, "edges": edges}}
 
 
-def _grid_middle_on_the_map() -> tuple[float, float]:
-    """The middle of the handed-on grid in the map's CRS, as pyproj projects it."""
-    from pyproj import Transformer
-
-    to_map = Transformer.from_crs(GRID_CRS, MAP_CRS, always_xy=True)
-    return to_map.transform(GRID_WEST + GRID_WIDTH / 2, GRID_NORTH - GRID_HEIGHT / 2)
-
-
-def _map_origin(page, node_id: str, *, timeout_ms: int = 15000) -> list | None:
-    """The origin the node's first map draws its layers relative to, once it has one."""
-    origin, waited = None, 0
+def _map_view(page, node_id: str, *, timeout_ms: int = 15000) -> dict:
+    """The view of the node's first map, once it has the origin its layers are drawn relative to."""
+    waited = 0
     while waited <= timeout_ms:
         views = page.evaluate(_VIEWS_JS, node_id) or []
-        origin = views[0].get("origin") if views and views[0] else None
-        if origin:
-            break
+        if views and views[0] and views[0].get("origin"):
+            return views[0]
         page.wait_for_timeout(250)
         waited += 250
-    return origin
+    return {}
 
 
 def _enter(page, app_frontend, current_server, *, username: str, spec: dict) -> list[str]:
@@ -216,10 +208,11 @@ def test_a_raster_an_autark_node_hands_on_draws_in_place_and_reaches_python_as_r
     play_node(page, drawer)
     wait_for_node_done(page, drawer, node_type=MAP_TYPE)
     assert_autark_map_drawn(page, drawer, timeout=60000, attach_as="a handed-on raster on an Autark map")
-    origin, middle = _map_origin(page, drawer), _grid_middle_on_the_map()
-    assert origin and math.dist(origin[:2], middle) < CELL, (
-        f"the map of the raster is centred on {origin}, not on its {GRID_CRS} grid's middle, "
-        f"{middle} in {MAP_CRS}: the raster did not land where its grid lies"
+    view = _map_view(page, drawer)
+    assert view.get("crs") == GRID_CRS, f"the map of a raster in {GRID_CRS} opened in {view.get('crs')}"
+    assert math.dist(view["origin"][:2], MIDDLE) < 1, (
+        f"the map of the raster is centred on {view['origin']}, not on its {GRID_CRS} grid's middle, "
+        f"{MIDDLE}: the raster did not land where its grid lies"
     )
 
     play_node(page, reader)

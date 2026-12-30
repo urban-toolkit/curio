@@ -477,6 +477,38 @@ class TestATileThatFetchesItsOwnData:
 
         assert payload.outputs == {}
 
+    #: A compute step that hands on its new table alone, as Shade's nodes do.
+    DROP = {"type": "drop", "dataRef": "input_0", "after": "compute"}
+    PASS = {"type": "clusters", "dataRef": "input_0", "outputColumnName": "block", "outputTableName": "blocks"}
+
+    @pytest.mark.parametrize("spec_text", [
+        json.dumps({"compute": [PASS], "data": [DROP]}),
+        json.dumps({"compute": [PASS], "data": [DROP], "map": {"layerRefs": [{"dataRef": "blocks"}]}}),
+    ])
+    def test_a_drop_that_waits_for_a_pass_loads_nothing(self, spec_text):
+        payload = build_dashboard_payload(
+            spec=self._pinned_map(spec_text), output_refs=[], fetch_envelope=lambda name: envelope(),
+        )
+
+        assert payload.outputs == {}
+
+    @pytest.mark.parametrize("spec_text", [
+        # A source that loads, beside such a drop.
+        json.dumps({"compute": [PASS], "data": [DROP, {"type": "osm"}]}),
+        # A source that waits for the pass and makes a table.
+        json.dumps({"compute": [PASS], "data": [{"type": "sql", "query": "SELECT 1", "outputTableName": "one", "after": "compute"}]}),
+        # A drop with no pass to wait for, and one that does not wait: the server runs both.
+        json.dumps({"map": {"layerRefs": []}, "data": [DROP]}),
+        json.dumps({"compute": [PASS], "data": [{"type": "drop", "dataRef": "input_0"}]}),
+    ])
+    def test_a_drop_the_server_runs_and_a_source_beside_a_drop_are_refused(self, spec_text):
+        with pytest.raises(DashboardCannotBeStandaloneError) as caught:
+            build_dashboard_payload(
+                spec=self._pinned_map(spec_text), output_refs=[], fetch_envelope=lambda name: envelope(),
+            )
+
+        assert caught.value.offenders == ["sh-map"]
+
     def test_an_empty_data_section_is_not_a_refusal(self):
         spec_text = json.dumps({"map": {"layerRefs": []}, "data": []})
 

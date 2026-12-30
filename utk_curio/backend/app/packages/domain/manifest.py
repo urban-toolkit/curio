@@ -381,8 +381,8 @@ class TemplateManifest:
     # ``opensOnControls``: a node of this template shows only its controls on
     # its Widgets tab (Data Loading's Data, Data Export's File name and
     # Download), with no tags, edits, new widgets or selections, and opens
-    # there while its code reads one of its widgets; its code stays on the
-    # Code tab.
+    # there while its code or its spec reads one of its widgets; its code stays
+    # on the Code tab, its spec on the Grammar tab.
     opens_on_controls: bool = False
     # ``view``: a node of this template draws a view the agents see
     # (``view.picture``), and these are the paths into the node's document

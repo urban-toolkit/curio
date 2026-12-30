@@ -1,0 +1,321 @@
+{
+  "dataflow": {
+    "name": "Shade in the parks",
+    "description": "How long the buildings around them keep the parks in shade on the shortest day, from 9:00 to 15:00.",
+    "task": "Say how long each park is in shade in winter.",
+    "timestamp": 0,
+    "provenance_id": "shade-parks-in-shade",
+    "packages": [
+      "curio.shade@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "buildings",
+        "type": "curio.builtin/data-loading",
+        "title": "Buildings",
+        "x": 0,
+        "y": 0,
+        "content": "return curio_load_data(\"local.data.buildings\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings in and around the parks, each with its building_id and its height in meters.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "with-tower",
+        "type": "curio.builtin/data-loading",
+        "title": "With the tower",
+        "x": 0,
+        "y": 860,
+        "content": "return curio_load_data(\"local.data.buildings-with-the-tower\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the same buildings with the proposed tower among them, under the building_id tower.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "parks",
+        "type": "curio.builtin/data-loading",
+        "title": "Parks",
+        "x": 0,
+        "y": 430,
+        "content": "return curio_load_data(\"local.data.parks\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the parks, each with its park_id, its name and, in time_zone, the clock of the place.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "winter-sun",
+        "type": "curio.shade/sun-steps",
+        "title": "Winter sun",
+        "x": 645,
+        "y": 430,
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List where the sun stands over the parks from 9:00 to 15:00 on the December solstice.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              },
+              "value": "December solstice"
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00",
+              "value": "09:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 6
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "park-shade",
+        "type": "curio.shade/measure-shade",
+        "title": "Shade in the parks",
+        "x": 1290,
+        "y": 215,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the open ground of each park is in shade on that day.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 2
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 1
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        }
+      },
+      {
+        "id": "park-chart",
+        "type": "curio.builtin/vis-vega",
+        "title": "Parks by shade",
+        "x": 1935,
+        "y": 215,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": \"-x\",\n      \"title\": null\n    },\n    \"x\": {\n      \"field\": \"shade_share\",\n      \"type\": \"quantitative\",\n      \"axis\": {\n        \"format\": \"%\"\n      },\n      \"title\": \"Part of the time with the sun up that is in shade\"\n    }\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Rank the parks by the part of the day they are in shade.",
+        "metadata": {
+          "keywords": []
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-parksout-winter-sunin",
+        "source": "parks",
+        "sourceHandle": "out",
+        "target": "winter-sun",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-buildingsout-park-shadein",
+        "source": "buildings",
+        "sourceHandle": "out",
+        "target": "park-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-winter-sunout-park-shadein_1",
+        "source": "winter-sun",
+        "sourceHandle": "out",
+        "target": "park-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-parksout-park-shadein_2",
+        "source": "parks",
+        "sourceHandle": "out",
+        "target": "park-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-park-shadeout-park-chartin",
+        "source": "park-shade",
+        "sourceHandle": "out",
+        "target": "park-chart",
+        "targetHandle": "in"
+      }
+    ]
+  }
+}
