@@ -4,7 +4,9 @@ the newer ones out, unless it deleted their node, changed its code or turned
 its Save off.
 
 Each manifest output carries ``produced_at``, taken from the artifact id's own
-millisecond timestamp. When a save and the manifest name different outputs for
+millisecond timestamp when no run keeps the output, as here
+(``test_runs/test_saved_outputs_follow_the_last_run.py`` has those a run keeps).
+When a save and the manifest name different outputs for
 one node, the newer one stays, and only the winner is installed in the Data
 Catalog: an older output reinstalled over a newer one would leave the manifest
 naming a file whose data a reload no longer restores.
