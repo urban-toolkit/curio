@@ -31,10 +31,12 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 import struct
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import expect
 
 from .test_autark_shade_e2e import PYTHON, _block, _code, _rows
 from .test_autark_view_impact_e2e import _autark, _node, _open, _stored
@@ -183,8 +185,12 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     for node_id in (SUN, GROUND, INSIDE, CASTERS):
         node_locator(page, node_id).locator(WIDGETS_TAB).first.wait_for(state="attached", timeout=120000)
     dismiss_toasts(page)
-    elsewhere = [f"{node_id} does not open on its Widgets tab" for node_id in (SUN, GROUND, INSIDE, CASTERS)
-                 if node_locator(page, node_id).locator(f"{WIDGETS_TAB}.active").count() == 0]
+    elsewhere = []
+    for node_id in (SUN, GROUND, INSIDE, CASTERS):
+        try:
+            expect(node_locator(page, node_id).locator(WIDGETS_TAB).first).to_have_class(re.compile(r"\bactive\b"), timeout=15000)
+        except AssertionError:  # told at the end, after what the nodes measure
+            elsewhere.append(node_id)
     run_all_and_wait(page, timeout_ms=300000)
     for node_id, node_type in ((SUN, PYTHON), (GROUND, AUTARK), (INSIDE, AUTARK), (CASTERS, AUTARK), (MAP, AUTARK), (BY_YARD, CHART), (READS, PYTHON), (BY_BUILDING, CHART)):
         wait_for_node_done(page, node_id, node_type=node_type, timeout_ms=120000)
@@ -200,7 +206,7 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     assert {node_id: list(handed) for node_id, handed in tables.items()} == {GROUND: ["shade"], INSIDE: ["shade"], CASTERS: ["casters"]}
 
     inside = _rows(tables[INSIDE]["shade"])
-    problems = elsewhere + _far(inside, "name", yards)
+    problems = _far(inside, "name", yards)
     problems += [f"{row['name']}: a share of {row['shade_share']}" for row in inside if abs(row["shade_share"] - row["shade_minutes"] / COUNTED) > 0.001]
     casters = _rows(tables[CASTERS]["casters"])
     problems += _far(casters, "building_id", buildings)
@@ -218,9 +224,9 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
         assert_vega_canvas_rendered(page, chart, timeout=60000)
     assert json.loads(made(READS)) == [{"name": row["name"], "period": "December solstice", "shade_minutes": pytest.approx(row["shade_minutes"], abs=1e-6),
                                         "shade_share": pytest.approx(row["shade_share"], abs=1e-6)} for row in inside]
+    save_node_closeup(page, STEM, MAP, test_name="ground", still=True, sweep_toasts=True)
     _open_tab(page, INSIDE, "widgets")
     save_node_closeup(page, STEM, INSIDE, test_name="measure-shade-widgets", still=True, sweep_toasts=True)
-    save_node_closeup(page, STEM, MAP, test_name="ground", still=True, sweep_toasts=True)
 
     # With every building half as tall, the same day leaves the yards more sun.
     _set(page, INSIDE, "height_factor", "Building heights times", 0.5)
@@ -228,3 +234,4 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     lower, _buildings = _by_count(suns, tall=0.5)
     assert lower["yard"] < yards["yard"] - 10 * MINUTES, (lower, yards)
     assert not (problems := _far(json.loads(made(READS)), "name", lower)), "\n".join(problems)
+    assert not elsewhere, f"{elsewhere} did not open on their Widgets tab"
