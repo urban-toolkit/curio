@@ -1876,6 +1876,14 @@ interaction dot of its own, which links that view alone (see
   windows, clips none (see [View impact](#view-impact)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
+- A map draws up to 3.3 million corners in a layer of lines or buildings, such
+  as 900,000 streets of three corners each. A layer that has to pass through
+  Autark's database takes at most 100 MB as GeoJSON, about 280,000 streets with
+  their columns: a layer of a document that also loads or computes data or draws
+  a raster, one that is clipped to the first table, lines and areas over areas
+  among them, and one in a coordinate system such as `EPSG:26971`. The node says
+  which layer is too large, and why. Filter its rows or keep fewer of its
+  columns in the node above, or draw it in a map of its own, in `EPSG:4326`.
 - A map draws tables with geometry, and a raster by one of its bands. A
   `DataFrame` is read through the one column that holds geometries; with none,
   or with several, the node draws nothing and says which. Return a
