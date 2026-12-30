@@ -666,7 +666,13 @@ are what its scenario chips write.
   Autark spec's too. A chip in
   Python or JavaScript, a list chip inside quotes, an input with no edge or with no
   label, and the dataset chip on a node with no input are refused, and
-  `renumberInputReferences` moves an input's chip with its circle.
+  `renumberInputReferences` moves an input's chip with its circle. The canvas calls
+  it as it closes a node's circles up over a deleted edge (`closeUpCircles` in
+  `providers/flow/useGraphEdits.ts`), with what moves everything else that names an
+  input by its circle: a document's typed names (`renumberTypedInputs`), a dataset
+  widget's `pickedBy` (`renumberPicks`) and the layers of a Map Editor's edits
+  (`editsWithoutInputs`). The server moves no edge, for an agent or a program: each
+  keeps its circle, and the canvas only empties the one that went (`withoutCircles`).
   `codeReferences.cases.json` pins both resolvers. With no dataflow to resolve them
   over, the agents' check reads each as a value of its shape, the dataset chip as its
   name over at least one stand-in input, and reports a refused one in its own words
@@ -4851,7 +4857,10 @@ missing key and a reference in code that is not Python: only Python code reads
 such a widget. No run reads a value of the widget's own, so one an agent gives
 is refused wherever it gives one (`widget_grammar.picked_problem`), but for an
 empty one, which sets nothing, naming the node on that input and its widgets as
-what to change, where the node is on the canvas.
+what to change, where the node is on the canvas. Once that input's edge was
+deleted and the circles closed up over it, `pickedBy` reads `input_?`, or
+`input_?.<key>`: it names no circle (`picked_by`), and a run refuses it in words
+of its own (`gone_pick`, `gonePick`).
 
 - **Runs on the server.** The engine reads the circles a step's picked widgets
   name before `sent_code` (`run_engine.picked_values`, through

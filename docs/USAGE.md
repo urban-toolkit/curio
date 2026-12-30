@@ -497,7 +497,10 @@ it, and maps each text the input may hold to a dataset in `choices`:
 
 The box then shows the dataset the input picks, and takes no drop or file. A run
 reads the input first and loads the dataset it picks; a text no choice names
-stops the run, which names the text and the choices.
+stops the run, which names the text and the choices. When you delete the
+connection above it, `pickedBy` follows its input to its new circle. When you
+delete its own, with another below, `pickedBy` reads `input_?.camera`, and the
+run stops until it names a circle that has a connection.
 
 A Data Export node opens on its **Widgets** tab, which holds only its
 **File name** and its **Download** button, and its **Part** dropdown when its
@@ -1130,12 +1133,14 @@ When the node runs:
 
 A node with several inputs runs once every one of them has a value. Deleting an
 edge closes the gap: the circles below it move up one, and their chips in the
-code are renumbered, and so are typed names such as `input_2`. A chip or typed
+code are renumbered, and so are typed names such as `input_2`, in code and where
+a Vega-Lite or Autark spec names an input. A chip or typed
 name for the deleted input becomes `[!! input_? !!]` and stops the run until
 you replace it. Deleting the edge of a node's only input, or of its last, moves
 no circle, so the code is kept as written, and the next edge into that circle
 is read by it. A chip for a circle with no edge, or for a column its input does
-not have, is drawn in red and stops the run with a message naming it.
+not have, is drawn in red and stops the run with a message naming it. An agent
+or a program that removes an edge moves no circle.
 
 ### Input names
 
@@ -1309,7 +1314,9 @@ get it as it came. Below a Map Editor fed a dict, a Python node reads
 `input_0["roads"]` with your edits and `input_0["elevation"]` as it was. A map
 below, on a dashboard too, reads each table by the name the edited map has for
 it, and one its document calls `input_0` keeps that name when you draw a new
-layer.
+layer. When you delete one of the connections into Map Editor, each edit stays on
+its own input's layer, and an edit of the input that went stops the run, which
+says so.
 
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a
