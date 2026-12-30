@@ -423,11 +423,11 @@ def year_plot() -> str:
         "transform": [
             # Each day's noon written as UTC, so the plot draws the same date
             # in a browser anywhere.
-            {"calculate": "datum.day + 'T12:00:00Z'", "as": "time"},
+            {"calculate": "toDate(datum.day + 'T12:00:00Z')", "as": "time"},
             {"calculate": "datum.shade_minutes / 60", "as": "hours"},
-            # The same as text, such as "3 h 53 min".
+            # The same as text, such as "3 h 53 min", "4 h" or "26 min".
             {"calculate": "round(datum.shade_minutes)", "as": "whole"},
-            {"calculate": "(datum.whole < 60 ? '' : floor(datum.whole / 60) + ' h ') + datum.whole % 60 + ' min'",
+            {"calculate": "replace(floor(datum.whole / 60) + ' h ' + datum.whole % 60 + ' min', /^0 h | 0 min$/, '')",
              "as": "in_shadow"},
         ],
         "mark": {"type": "line"},
