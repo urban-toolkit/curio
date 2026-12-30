@@ -99,8 +99,8 @@ def test_the_autark_skill_says_how_a_pass_is_written_and_what_it_gives():
     written = [*(name for name in pass_["required"] if name != "type"), *strategies, *measures]
     for word in [*written, "azimuth", "elevation", "minutes", "day", "objectIdProperty", "normal", "by", "aggregation", "casters", "measures"]:
         assert f'"{word}"' in line, (word, line)
-    # The system its tables come in, and where rows without shapes go.
-    assert "in degrees or in meters" in line and "which a chart draws and no map" in line, line
+    # The systems its tables come in, each its own, and where rows without shapes go.
+    assert "Each table can be in degrees, in meters or in feet, whatever the others are in" in line and "which a chart draws and no map" in line, line
 
 
 def test_the_skill_says_none_of_it_of_a_grammar_without_the_pass():
