@@ -1,0 +1,1474 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Heat and climate",
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Intermediate"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "question",
+        "type": "curio.builtin/note",
+        "x": 0,
+        "y": 0,
+        "width": 480,
+        "height": 420,
+        "content": "Five kinds of place, one day and the same hours. In every view yellow is sun and blue is shade.\n\n1. **A park:** its open ground, in small squares\n2. **Streets:** along each one around the park\n3. **A few spots:** the park's benches, step by step\n4. **Buildings:** their walls and roofs\n5. **Who causes it:** the buildings that shade the park\n\n**Day and hours** sets lunchtime for all five. A change is measured in your own browser, on its graphics card: with no WebGPU, the charts keep what was saved and the maps do not draw.\n",
+        "goal": "Say what the dataflow shows.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Where is it sunny at lunchtime?",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 520,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "city-buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "x": 600,
+        "y": 430,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings within about 900 m of the park, each with its height.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/lower_mnt.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": [],
+              "value": [
+                -74.0186,
+                40.7036,
+                -73.9936,
+                40.7222
+              ]
+            }
+          ]
+        },
+        "title": "Buildings"
+      },
+      {
+        "id": "the-park",
+        "type": "curio.builtin/data-loading",
+        "x": 600,
+        "y": 0,
+        "content": "import geopandas as gpd\n\n# The place: one park of an OpenStreetMap extract, by its name.\nparks = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"multipolygons\", where=\"leisure = 'park'\")\npark = parks.loc[parks[\"name\"] == \"City Hall Park\", [\"name\", \"geometry\"]].copy()\n\n# The clock that its hours are counted on. Sun Steps reads it.\npark[\"time_zone\"] = \"America/New_York\"\nreturn park\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the park, with the clock its hours are counted on.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "The park"
+      },
+      {
+        "id": "day-and-hours",
+        "type": "curio.shade/sun-steps",
+        "x": 1245,
+        "y": 430,
+        "height": 520,
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List where the sun stands over the park, step by step, from 11 AM to 2 PM.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              },
+              "value": "March equinox"
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00",
+              "value": "11:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 3
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        },
+        "title": "Day and hours",
+        "dashboardPinned": true,
+        "dashboardX": 530,
+        "dashboardY": 0,
+        "dashboardWidth": 400,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "around-the-park",
+        "type": "curio.builtin/python-computation",
+        "x": 1245,
+        "y": 0,
+        "content": "# The ground within some meters of the place, which is in it too. The maps show it, and the streets\n# and the buildings that are measured are those in it.\nzone = input_0.estimate_utm_crs()\naround = input_0.to_crs(zone).buffer([!! reach !!]).to_crs(input_0.crs)\nreturn around.to_frame(\"geometry\").assign(around=\"the place\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the park and the ground within 100 m of it, which the maps show.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "reach",
+              "type": "number",
+              "label": "Meters around the place",
+              "default": 100,
+              "options": {
+                "min": 1,
+                "max": 1000,
+                "step": 1,
+                "units": "m"
+              }
+            }
+          ]
+        },
+        "title": "Around the park"
+      },
+      {
+        "id": "nearby-buildings",
+        "type": "curio.builtin/python-computation",
+        "x": 1890,
+        "y": 0,
+        "content": "# The buildings that reach into the area, each with all its pieces.\nbuildings, area = input_0, input_1\nreaches = buildings.intersects(area.to_crs(buildings.crs).union_all())\nnearby = buildings[buildings[\"building_id\"].isin(buildings.loc[reaches, \"building_id\"])].copy()\n\n# So that a map raises them to their heights.\nnearby.metadata = {\"layerType\": \"buildings\"}\nreturn nearby\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the buildings in that area.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Buildings around the park"
+      },
+      {
+        "id": "case-park",
+        "type": "curio.builtin/note",
+        "x": 30,
+        "y": 1094,
+        "width": 420,
+        "height": 260,
+        "content": "Connect the **buildings** to the top circle of **Measure Shade**, the **day and hours** to the middle one, and the **park** to the bottom one.\n\n**Measure on** is `cells`: its open ground, in squares of 2 m. A map colors them.\n",
+        "goal": "Say how case 1 is connected.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "1. A park"
+      },
+      {
+        "id": "ground-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 1890,
+        "y": 1094,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure for how long each 2 m square of the park's open ground is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 2
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade on the ground"
+      },
+      {
+        "id": "ground-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2535,
+        "y": 1094,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#dfe3e8\",\n        \"stroke\": false,\n        \"title\": \"Buildings\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"getFnv\": \"shade_minutes\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"legend\": true,\n        \"title\": \"Minutes in shade at lunchtime\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the minutes in shade on the park's ground.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "1. The park, square by square",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 0,
+        "dashboardWidth": 720,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "case-streets",
+        "type": "curio.builtin/note",
+        "x": 30,
+        "y": 1678,
+        "width": 420,
+        "height": 260,
+        "content": "The same node, with **streets** on the bottom circle and **Measure on** at `along`.\n\nEach street comes back with its minutes, for a map and a chart.\n",
+        "goal": "Say how case 2 is connected.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "2. Streets"
+      },
+      {
+        "id": "streets",
+        "type": "curio.builtin/data-loading",
+        "x": 1890,
+        "y": 1678,
+        "content": "import geopandas as gpd\n\n# The streets of the extract in the area that comes in, cut at its edge.\narea = input_0.to_crs(4326)\nlines = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"lines\", mask=area.union_all())\n\n# The named streets that lie on the ground, in OpenStreetMap's words: no bridge and no tunnel.\nkinds = [\"primary\", \"secondary\", \"tertiary\", \"residential\", \"unclassified\", \"living_street\", \"pedestrian\"]\noff_the_ground = lines[\"other_tags\"].fillna(\"\").str.contains('\"(?:bridge|tunnel)\"=>')\nlines = lines[lines[\"highway\"].isin(kinds) & lines[\"name\"].notna() & ~off_the_ground]\n\n# A row for each street, with all its lines. One that has under 40 m there only ends in the area.\nstreets = lines.rename(columns={\"name\": \"street\"})[[\"street\", \"geometry\"]].clip(area).dissolve(\"street\", as_index=False)\nreturn streets[streets.to_crs(streets.estimate_utm_crs()).length >= 40]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the streets in the area around the park.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Streets"
+      },
+      {
+        "id": "street-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 2552,
+        "y": 1678,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure for how long each street is in the sun, on average along it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "along"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_minutes",
+                "sun_minutes",
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade along the streets"
+      },
+      {
+        "id": "streets-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3215,
+        "y": 2198,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#86a07c\",\n        \"stroke\": false,\n        \"title\": \"Park\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#dfe3e8\",\n        \"stroke\": false,\n        \"title\": \"Buildings\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"legend\": true,\n        \"width\": 9,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"street\"\n        ],\n        \"title\": \"Share of lunchtime in shade\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw each street by its share of the time in shade.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "2. Streets on the map",
+        "dashboardPinned": true,
+        "dashboardX": 530,
+        "dashboardY": 480,
+        "dashboardWidth": 660,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "streets-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 3215,
+        "y": 1678,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"transform\": [\n    {\n      \"window\": [\n        {\n          \"op\": \"row_number\",\n          \"as\": \"place\"\n        }\n      ],\n      \"sort\": [\n        {\n          \"field\": \"sun_minutes\",\n          \"order\": \"descending\"\n        }\n      ]\n    },\n    {\n      \"filter\": \"datum.place <= 12\"\n    }\n  ],\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"street\"\n            ]\n          }\n        }\n      ],\n      \"transform\": [\n        {\n          \"fold\": [\n            \"sun_minutes\",\n            \"shade_minutes\"\n          ],\n          \"as\": [\n            \"part\",\n            \"part_minutes\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"bar\",\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"part_minutes\",\n          \"type\": \"quantitative\",\n          \"title\": \"Minutes, on average along the street\"\n        },\n        \"y\": {\n          \"field\": \"street\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"place\",\n            \"op\": \"min\"\n          },\n          \"title\": null,\n          \"axis\": {\n            \"labelLimit\": 190,\n            \"ticks\": false,\n            \"domain\": false\n          }\n        },\n        \"color\": {\n          \"field\": \"part\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"scale\": {\n            \"domain\": [\n              \"sun_minutes\",\n              \"shade_minutes\"\n            ],\n            \"range\": [\n              \"#f5c518\",\n              \"#2b5c8a\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"bottom\",\n            \"labelExpr\": \"datum.value == 'sun_minutes' ? 'in the sun' : 'in shade'\"\n          }\n        },\n        \"order\": {\n          \"field\": \"part\",\n          \"sort\": \"descending\"\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#111827\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#111827\"\n            }\n          ],\n          \"value\": null\n        },\n        \"strokeWidth\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 2\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 2\n            }\n          ],\n          \"value\": 0\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"street\",\n            \"title\": \"Street\"\n          },\n          {\n            \"field\": \"sun_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes in the sun\",\n            \"format\": \".0f\"\n          },\n          {\n            \"field\": \"shade_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes in shade\",\n            \"format\": \".0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"'The sunniest streets'\",\n          \"as\": \"title\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"title\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 13,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"title\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -24\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.period + (datum.day ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '') + (datum.counted_from ? ', ' + datum.counted_from + ' to ' + datum.counted_to : '')\",\n          \"as\": \"when\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"when\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"when\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -8\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Rank the streets by their minutes in the sun.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "2. The sunniest streets",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 480,
+        "dashboardWidth": 520,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "case-benches",
+        "type": "curio.builtin/note",
+        "x": 30,
+        "y": 2782,
+        "width": 420,
+        "height": 260,
+        "content": "The same node, with points on the bottom circle and **Measure on** at `points`.\n\n**A result for each** `time` gives a row for each bench and step, for a chart. Such rows have no shape, so the map takes those of a second node, at `period`.\n",
+        "goal": "Say how case 3 is connected.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "3. A few spots"
+      },
+      {
+        "id": "benches",
+        "type": "curio.builtin/data-loading",
+        "x": 1245,
+        "y": 2782,
+        "content": "import geopandas as gpd\n\n# The benches of the extract in the place that comes in, each by its number in OpenStreetMap.\nplace = input_0.to_crs(4326)\npoints = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"points\", mask=place.union_all())\nbenches = points[points[\"other_tags\"].fillna(\"\").str.contains('\"amenity\"=>\"bench\"')]\nreturn benches.rename(columns={\"osm_id\": \"bench\"})[[\"bench\", \"geometry\"]]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the benches in the park.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Benches"
+      },
+      {
+        "id": "bench-steps",
+        "type": "curio.shade/measure-shade",
+        "x": 1890,
+        "y": 3212,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find whether each bench is in the sun or in shade at each step.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "points"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "time"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "sun_minutes",
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade on the benches, step by step"
+      },
+      {
+        "id": "bench-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 1890,
+        "y": 2782,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure for how long each bench is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "points"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade on the benches"
+      },
+      {
+        "id": "benches-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 2535,
+        "y": 3302,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"transform\": [\n    {\n      \"calculate\": \"utchours(datum.time) * 60 + utcminutes(datum.time) + utcseconds(datum.time) / 60 - datum.minutes / 2\",\n      \"as\": \"since_midnight\"\n    },\n    {\n      \"calculate\": \"datetime(2000, 0, 1, 0, datum.since_midnight)\",\n      \"as\": \"begins\"\n    },\n    {\n      \"calculate\": \"datetime(2000, 0, 1, 0, datum.since_midnight + datum.minutes)\",\n      \"as\": \"ends\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"sum\",\n          \"field\": \"sun_minutes\",\n          \"as\": \"sun\"\n        },\n        {\n          \"op\": \"sum\",\n          \"field\": \"minutes\",\n          \"as\": \"counted\"\n        }\n      ],\n      \"groupby\": [\n        \"bench\"\n      ]\n    }\n  ],\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"bench\"\n            ]\n          }\n        }\n      ],\n      \"transform\": [\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"mean\",\n              \"field\": \"shade_share\",\n              \"as\": \"share\"\n            }\n          ],\n          \"groupby\": [\n            \"bench\",\n            \"begins\",\n            \"ends\",\n            \"sun\",\n            \"interacted\"\n          ]\n        },\n        {\n          \"filter\": \"isValid(datum.share)\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"rect\",\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"begins\",\n          \"type\": \"temporal\",\n          \"title\": null,\n          \"axis\": {\n            \"format\": \"%-I %p\",\n            \"tickMinStep\": 3600000,\n            \"grid\": false\n          }\n        },\n        \"x2\": {\n          \"field\": \"ends\"\n        },\n        \"y\": {\n          \"field\": \"bench\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"sun\",\n            \"op\": \"max\",\n            \"order\": \"descending\"\n          },\n          \"axis\": null\n        },\n        \"color\": {\n          \"field\": \"share\",\n          \"type\": \"quantitative\",\n          \"title\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              1\n            ],\n            \"range\": [\n              \"#f5c518\",\n              \"#2b5c8a\"\n            ],\n            \"interpolate\": \"rgb\"\n          },\n          \"legend\": {\n            \"orient\": \"bottom\",\n            \"gradientLength\": 160,\n            \"values\": [\n              0,\n              1\n            ],\n            \"labelExpr\": \"datum.value ? 'in shade' : 'in the sun'\"\n          }\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#111827\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#111827\"\n            }\n          ],\n          \"value\": null\n        },\n        \"strokeWidth\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 2\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 2\n            }\n          ],\n          \"value\": 0\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"bench\",\n            \"title\": \"Bench\"\n          },\n          {\n            \"field\": \"begins\",\n            \"type\": \"temporal\",\n            \"title\": \"From\",\n            \"format\": \"%-I:%M %p\"\n          },\n          {\n            \"field\": \"ends\",\n            \"type\": \"temporal\",\n            \"title\": \"To\",\n            \"format\": \"%-I:%M %p\"\n          },\n          {\n            \"field\": \"share\",\n            \"type\": \"quantitative\",\n            \"title\": \"Share in shade\",\n            \"format\": \".0%\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"'The benches, a row for each, the sunniest at the top'\",\n          \"as\": \"title\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"title\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 13,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"title\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -40\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.period + (datum.day ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '') + (datum.counted_from ? ', ' + datum.counted_from + ' to ' + datum.counted_to : '')\",\n          \"as\": \"when\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"when\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"when\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -24\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"steps\"\n            }\n          ],\n          \"groupby\": [\n            \"bench\",\n            \"sun\",\n            \"counted\"\n          ]\n        },\n        {\n          \"calculate\": \"datum.sun >= datum.counted ? 1 : 0\",\n          \"as\": \"always\"\n        },\n        {\n          \"calculate\": \"datum.sun >= datum.counted / 2 ? 1 : 0\",\n          \"as\": \"half\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"benches\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"always\",\n              \"as\": \"always\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"half\",\n              \"as\": \"half\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"'In the sun all the time: ' + datum.always + ' of ' + datum.benches + '. At least half of it: ' + datum.half + '.'\",\n          \"as\": \"found\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"found\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"found\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -8\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show when each bench is in the sun and when in shade.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "3. Benches through the hours",
+        "dashboardPinned": true,
+        "dashboardX": 1200,
+        "dashboardY": 480,
+        "dashboardWidth": 520,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "benches-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2535,
+        "y": 2782,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#86a07c\",\n        \"stroke\": false,\n        \"title\": \"Park\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#dfe3e8\",\n        \"stroke\": false,\n        \"title\": \"Buildings\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"legend\": true,\n        \"pointSize\": 4,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"bench\"\n        ],\n        \"title\": \"Share of lunchtime in shade\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw each bench by its share of the time in shade.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "3. Benches on the map",
+        "dashboardPinned": true,
+        "dashboardX": 1730,
+        "dashboardY": 480,
+        "dashboardWidth": 660,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "case-buildings",
+        "type": "curio.builtin/note",
+        "x": 30,
+        "y": 3886,
+        "width": 420,
+        "height": 260,
+        "content": "The same node, with **buildings** on the bottom circle too and **Measure on** at `surfaces`.\n\nIt measures every building it is given, so it gets those around the park alone.\n",
+        "goal": "Say how case 4 is connected.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "4. Buildings"
+      },
+      {
+        "id": "building-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 2552,
+        "y": 3886,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure for how long the walls and the roof of each building are in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "surfaces"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade on walls and roofs"
+      },
+      {
+        "id": "buildings-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3215,
+        "y": 3886,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"map\": {\n    \"camera\": {\n      \"pitch\": 45\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"color\": \"#86a07c\",\n        \"stroke\": false,\n        \"title\": \"Park\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"legend\": true,\n        \"title\": \"Share of lunchtime in shade, walls and roofs\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw each building by the share of the time its walls and roof are in shade.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "4. Walls and roofs in 3D",
+        "dashboardPinned": true,
+        "dashboardX": 1670,
+        "dashboardY": 0,
+        "dashboardWidth": 720,
+        "dashboardHeight": 470
+      },
+      {
+        "id": "case-casters",
+        "type": "curio.builtin/note",
+        "x": 30,
+        "y": 4470,
+        "width": 420,
+        "height": 260,
+        "content": "**Shade Casters** takes the same three as case 1, and gives a row for each building that shades the park, the one that does most first.\n",
+        "goal": "Say how case 5 is connected.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "5. Who causes it"
+      },
+      {
+        "id": "park-casters",
+        "type": "curio.shade/shade-casters",
+        "x": 1890,
+        "y": 4470,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"casters\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\"\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"strategy\": {\"type\": \"inside\", \"spacing\": [!! spacing !!]}\n      },\n      \"aggregation\": {\"type\": \"casters\", \"rule\": \"[!! credit !!]\", \"points\": [!! points !!]}\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the buildings that shade the park's open ground, and how much each.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "credit",
+              "type": "choice",
+              "label": "Buildings that count",
+              "default": "overlap",
+              "options": {
+                "choices": [
+                  "overlap",
+                  "nearest"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "points",
+              "type": "number",
+              "label": "Places to ask from, at most",
+              "default": 2000,
+              "options": {
+                "min": 1,
+                "max": 100000,
+                "step": 1
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Who shades the park"
+      },
+      {
+        "id": "casters-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 2535,
+        "y": 4900,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"transform\": [\n    {\n      \"filter\": \"datum.rank <= 10\"\n    },\n    {\n      \"calculate\": \"datum.name || 'Building ' + datum.building_id\",\n      \"as\": \"building\"\n    }\n  ],\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"building_id\"\n            ]\n          }\n        }\n      ],\n      \"mark\": {\n        \"type\": \"bar\",\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\",\n          \"title\": \"Minutes of shade on the park, on average over its open ground\"\n        },\n        \"y\": {\n          \"field\": \"building\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"rank\",\n            \"op\": \"min\"\n          },\n          \"title\": null,\n          \"axis\": {\n            \"labelLimit\": 190,\n            \"ticks\": false,\n            \"domain\": false\n          }\n        },\n        \"color\": {\n          \"value\": \"#2b5c8a\"\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#111827\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#111827\"\n            }\n          ],\n          \"value\": null\n        },\n        \"strokeWidth\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 2\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 2\n            }\n          ],\n          \"value\": 0\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"building\",\n            \"title\": \"Building\"\n          },\n          {\n            \"field\": \"shade_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes of shade\",\n            \"format\": \".1f\"\n          },\n          {\n            \"field\": \"share\",\n            \"type\": \"quantitative\",\n            \"title\": \"Of all the shade there\",\n            \"format\": \".0%\"\n          },\n          {\n            \"field\": \"shade_area\",\n            \"type\": \"quantitative\",\n            \"title\": \"Ground in its shade, on average (m²)\",\n            \"format\": \",.0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": 4,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\"\n        },\n        \"y\": {\n          \"field\": \"building\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"rank\",\n            \"op\": \"min\"\n          }\n        },\n        \"text\": {\n          \"field\": \"share\",\n          \"type\": \"quantitative\",\n          \"format\": \".0%\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"'The buildings that shade the park most, and their part of its shade'\",\n          \"as\": \"title\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"title\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 13,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"title\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -24\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_1 !!]\"\n      },\n      \"transform\": [\n        {\n          \"calculate\": \"datum.period + (datum.day ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '') + (datum.counted_from ? ', ' + datum.counted_from + ' to ' + datum.counted_to : '')\",\n          \"as\": \"when\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"when\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"when\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -8\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Rank the buildings by the shade they cast on the park.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "5. The buildings that shade it most",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 960,
+        "dashboardWidth": 930,
+        "dashboardHeight": 440
+      },
+      {
+        "id": "around-the-casters",
+        "type": "curio.builtin/python-computation",
+        "x": 2552,
+        "y": 4470,
+        "content": "import geopandas as gpd\nimport pandas as pd\nfrom shapely.geometry import box\n\n# A box around the place and the ten buildings that shade it most, so that the map shows each of them.\ncasters, place = input_0, input_1.to_crs(input_0.crs)\nmost = casters[casters[\"rank\"] <= 10]\nbounds = pd.concat([most.geometry, place.geometry]).total_bounds\nreturn gpd.GeoDataFrame({\"around\": [\"the ten that shade it most\"]}, geometry=[box(*bounds)], crs=casters.crs)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the area that holds the park and the ten buildings that shade it most.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Around those buildings"
+      },
+      {
+        "id": "casters-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3215,
+        "y": 4470,
+        "width": 560,
+        "height": 440,
+        "content": "{\n  \"map\": {\n    \"camera\": {\n      \"pitch\": 45\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#86a07c\",\n        \"stroke\": false,\n        \"title\": \"Park\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#dfe3e8\",\n        \"stroke\": false,\n        \"title\": \"Buildings\"\n      },\n      {\n        \"dataRef\": \"casters\",\n        \"getFnv\": \"shade_minutes\",\n        \"colorMapInterpolator\": \"interpolateBlues\",\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"title\": \"Minutes of shade on the park at lunchtime\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the buildings that shade the park.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "5. Those buildings on the map",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 960,
+        "dashboardWidth": 1450,
+        "dashboardHeight": 440
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-the-parkout-day-and-hoursin",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "day-and-hours",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-around-the-parkin",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "around-the-park",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-nearby-buildingsin",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "nearby-buildings",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-nearby-buildingsin_1",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "nearby-buildings",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-streetsin",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "streets",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-benchesin",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "benches",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-ground-shadein",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "ground-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-ground-shadein_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "ground-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-ground-shadein_2",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "ground-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-street-shadein",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "street-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-street-shadein_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "street-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-streetsout-street-shadein_2",
+        "source": "streets",
+        "sourceHandle": "out",
+        "target": "street-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-bench-stepsin",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "bench-steps",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-bench-stepsin_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "bench-steps",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-benchesout-bench-stepsin_2",
+        "source": "benches",
+        "sourceHandle": "out",
+        "target": "bench-steps",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-bench-shadein",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "bench-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-bench-shadein_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "bench-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-benchesout-bench-shadein_2",
+        "source": "benches",
+        "sourceHandle": "out",
+        "target": "bench-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-building-shadein",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "building-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-building-shadein_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "building-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-nearby-buildingsout-building-shadein_2",
+        "source": "nearby-buildings",
+        "sourceHandle": "out",
+        "target": "building-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-buildingsout-park-castersin",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "park-casters",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-park-castersin_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "park-casters",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-park-castersin_2",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "park-casters",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-ground-mapin",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "ground-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-ground-shadeout-ground-mapin_1",
+        "source": "ground-shade",
+        "sourceHandle": "out",
+        "target": "ground-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-nearby-buildingsout-ground-mapin_2",
+        "source": "nearby-buildings",
+        "sourceHandle": "out",
+        "target": "ground-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-streets-mapin",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "streets-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-street-shadeout-streets-mapin_1",
+        "source": "street-shade",
+        "sourceHandle": "out",
+        "target": "streets-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-nearby-buildingsout-streets-mapin_2",
+        "source": "nearby-buildings",
+        "sourceHandle": "out",
+        "target": "streets-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-streets-mapin_3",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "streets-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-street-shadeout-streets-chartin",
+        "source": "street-shade",
+        "sourceHandle": "out",
+        "target": "streets-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-bench-stepsout-benches-chartin",
+        "source": "bench-steps",
+        "sourceHandle": "out",
+        "target": "benches-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-benches-mapin",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "benches-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-bench-shadeout-benches-mapin_1",
+        "source": "bench-shade",
+        "sourceHandle": "out",
+        "target": "benches-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-nearby-buildingsout-benches-mapin_2",
+        "source": "nearby-buildings",
+        "sourceHandle": "out",
+        "target": "benches-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-benches-mapin_3",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "benches-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-around-the-parkout-buildings-mapin",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "buildings-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-building-shadeout-buildings-mapin_1",
+        "source": "building-shade",
+        "sourceHandle": "out",
+        "target": "buildings-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-buildings-mapin_2",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "buildings-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-park-castersout-casters-chartin",
+        "source": "park-casters",
+        "sourceHandle": "out",
+        "target": "casters-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-day-and-hoursout-casters-chartin_1",
+        "source": "day-and-hours",
+        "sourceHandle": "out",
+        "target": "casters-chart",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-park-castersout-around-the-castersin",
+        "source": "park-casters",
+        "sourceHandle": "out",
+        "target": "around-the-casters",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-around-the-castersin_1",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "around-the-casters",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-around-the-castersout-casters-mapin",
+        "source": "around-the-casters",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-park-castersout-casters-mapin_1",
+        "source": "park-casters",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-nearby-buildingsout-casters-mapin_2",
+        "source": "nearby-buildings",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-casters-mapin_3",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-streets-chartin/out-streets-mapin/out",
+        "type": "Interaction",
+        "source": "streets-chart",
+        "sourceHandle": "in/out",
+        "target": "streets-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-benches-chartin/out-benches-mapin/out",
+        "type": "Interaction",
+        "source": "benches-chart",
+        "sourceHandle": "in/out",
+        "target": "benches-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-casters-chartin/out-casters-mapin/out",
+        "type": "Interaction",
+        "source": "casters-chart",
+        "sourceHandle": "in/out",
+        "target": "casters-map",
+        "targetHandle": "in/out"
+      }
+    ],
+    "name": "Lunchtime sun: a park, its streets, benches and buildings",
+    "description": "Where is it sunny at lunchtime? The nodes of the Shade package measure sun and shade at five kinds of place around City Hall Park in Lower Manhattan, from the same buildings and the same hours: the park's open ground, the streets around it, its benches, the walls and roofs of the buildings beside it, and the buildings that shade it. Sun Steps sets the day and the hours once, for all five. Its settings and every view are pinned to the dashboard.",
+    "task": "Show where it is sunny at lunchtime in and around a park, and which buildings shade it.",
+    "timestamp": 0,
+    "provenance_id": "lunchtime-sun",
+    "packages": [
+      "curio.openstreetmap@1",
+      "curio.shade@1"
+    ],
+    "datasets": []
+  }
+}
