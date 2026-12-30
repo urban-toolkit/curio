@@ -49,40 +49,40 @@ CITY, STATE = "data.cityofnewyork.us", "data.ny.gov"
 #: A page of the portals' answers.
 PAGE = 50_000
 
-#: Each kind of point: where its rows are, which of them, and the two columns of its place. ``group`` makes one row of
+#: Each kind of point, by a name short enough to title an axis: what its points are, where its rows are, which of them, and the two columns of its place. ``group`` makes one row of
 #: several: a restaurant has one for each inspection, and a building one for each permit.
 PLACED = "latitude is not null and longitude is not null"
 KINDS = {
-    "Arrests": dict(host=CITY, id="8h9b-rp9u", where="arrest_boro='M' and arrest_date between '2024-01-01' and '2024-12-31T23:59:59'", select="latitude,longitude", order="arrest_key"),
-    "Noise complaints": dict(host=CITY, id="erm2-nwe9", select="latitude,longitude", order="unique_key",
+    "Arrests": dict(says="arrests", host=CITY, id="8h9b-rp9u", where="arrest_boro='M' and arrest_date between '2024-01-01' and '2024-12-31T23:59:59'", select="latitude,longitude", order="arrest_key"),
+    "Noise": dict(says="noise complaints", host=CITY, id="erm2-nwe9", select="latitude,longitude", order="unique_key",
                              where="borough='MANHATTAN' and starts_with(complaint_type,'Noise') and created_date between '2025-03-01' and '2025-04-01'"),
-    "Restaurants": dict(host=CITY, id="43nn-pn8j", where="boro='Manhattan'", select="camis,max(latitude) as latitude,max(longitude) as longitude", group="camis", order="camis"),
-    "Public schools": dict(host=CITY, id="wg9x-4ke6", where="starts_with(location_code,'M') and status_descriptions='Open'", select="latitude,longitude", order="location_code"),
-    "Subway stations": dict(host=STATE, id="39hk-dx4f", where="borough='M'", select="gtfs_latitude as latitude,gtfs_longitude as longitude", order="gtfs_stop_id"),
-    "Street trees": dict(host=CITY, id="uvpi-gqnh", where="boroname='Manhattan'", select="latitude,longitude", order="tree_id"),
-    "New buildings": dict(host=CITY, id="ipu4-2q9a", where="borough='MANHATTAN' and job_type='NB' and permit_type='NB' and gis_latitude is not null",
+    "Restaurants": dict(says="restaurants", host=CITY, id="43nn-pn8j", where="boro='Manhattan'", select="camis,max(latitude) as latitude,max(longitude) as longitude", group="camis", order="camis"),
+    "Schools": dict(says="public schools", host=CITY, id="wg9x-4ke6", where="starts_with(location_code,'M') and status_descriptions='Open'", select="latitude,longitude", order="location_code"),
+    "Subway": dict(says="subway stations", host=STATE, id="39hk-dx4f", where="borough='M'", select="gtfs_latitude as latitude,gtfs_longitude as longitude", order="gtfs_stop_id"),
+    "Trees": dict(says="street trees", host=CITY, id="uvpi-gqnh", where="boroname='Manhattan'", select="latitude,longitude", order="tree_id"),
+    "New buildings": dict(says="new buildings", host=CITY, id="ipu4-2q9a", where="borough='MANHATTAN' and job_type='NB' and permit_type='NB' and gis_latitude is not null",
                           select="gis_latitude as latitude,gis_longitude as longitude", group="gis_latitude,gis_longitude", order="gis_latitude,gis_longitude"),
 }
 LOTS = dict(host=CITY, id="64uk-42ks", where="borough='MN'", select="latitude,longitude,builtfar,residfar,commfar,facilfar,yearbuilt", order="bbl")
 AREAS = dict(host=CITY, id="9nt8-h7nd", where="boroname='Manhattan' and ntatype='0'", select="nta2020,ntaname,the_geom", order="nta2020")
 
-#: What each kind says of itself, in the order that views show them.
+#: What each kind says of itself, in full, in the order that views show them.
 MEASURES = [
     ("Arrests", "Arrests, 2024", "arrests", "count", "less"),
-    ("Noise complaints", "Noise complaints, March 2025", "complaints", "count", "less"),
+    ("Noise", "Noise complaints, March 2025", "complaints", "count", "less"),
     ("Restaurants", "Restaurants, 2026", "restaurants", "count", "more"),
-    ("Public schools", "Public schools, 2019 to 2020", "schools", "count", "more"),
-    ("Subway stations", "Subway stations, 2026", "stations", "count", "more"),
-    ("Street trees", "Street trees, 2015", "trees", "count", "more"),
-    ("New buildings", "Places with a new building, since 1992", "places", "count", "more"),
-    ("Floor area built", "Floor area built, of what is allowed, 2026", "%", "mean", None),
-    ("Year built", "Year built", "year", "mean", None),
+    ("Schools", "Public schools, 2019 to 2020", "schools", "count", "more"),
+    ("Subway", "Subway stations, 2026", "stations", "count", "more"),
+    ("Trees", "Street trees, 2015", "trees", "count", "more"),
+    ("New buildings", "New buildings, since 1992", "places", "count", "more"),
+    ("Built", "Floor area built, of that allowed", "%", "mean", None),
+    ("Year", "Year of the building", "year", "mean", None),
 ]
 
 
-def asked(name: str, host: str, id: str, **query) -> list[dict]:
+def asked(says: str, host: str, id: str, **query) -> list[dict]:
     """The rows of one layer, page by page, kept in a file of its own."""
-    kept = KEPT / f"{name.lower().replace(' ', '-')}.json"
+    kept = KEPT / f"{says.lower().replace(' ', '-')}.json"
     if kept.exists():
         return json.loads(kept.read_text(encoding="utf-8"))
     rows: list[dict] = []
@@ -116,13 +116,13 @@ def points():
 
     parts = []
     for kind, source in KINDS.items():
-        table = placed(asked(kind, **source))
+        table = placed(asked(**source))
         parts.append(pd.DataFrame({"kind": kind, "value": float("nan"), "latitude": table["latitude"], "longitude": table["longitude"]}))
     lots = placed(asked("Lots", **LOTS))
     # What the zoning allows is the largest of its three limits. A lot with none, such as a park, has no share, and a year of
     # 0 is a year nobody knows.
     allowed = lots[["residfar", "commfar", "facilfar"]].max(axis=1)
-    values = {"Floor area built": (100 * lots["builtfar"] / allowed).where(allowed > 0).round(1), "Year built": lots["yearbuilt"].where(lots["yearbuilt"] > 1600)}
+    values = {"Built": (100 * lots["builtfar"] / allowed).where(allowed > 0).round(1), "Year": lots["yearbuilt"].where(lots["yearbuilt"] > 1600)}
     for kind, value in values.items():
         parts.append(pd.DataFrame({"kind": kind, "value": value, "latitude": lots["latitude"], "longitude": lots["longitude"]}).dropna(subset="value"))
     table = pd.concat([part.sort_values(["latitude", "longitude"]) for part in parts], ignore_index=True)
@@ -140,15 +140,15 @@ def areas():
 
 
 def manifest(counts: dict, areas_held: int) -> dict:
-    listed = ", ".join(f"{counts[kind]:,} {kind[0].lower()}{kind[1:]}" for kind in KINDS)
+    listed = ", ".join(f"{counts[kind]:,} {source['says']}" for kind, source in KINDS.items())
     return {
         "id": ID,
         "name": "Manhattan's neighborhoods and what is in them",
         "version": "1.0.0",
         "format": "bundle",
         "description": (
-            f"Where things are in Manhattan: {listed}, each a point, and {counts['Floor area built']:,} lots with the share of the floor area allowed there that is built, and "
-            f"{counts['Year built']:,} with the year of their building. Loads as a dict: areas, the {areas_held} neighborhoods where people live, each with its name and its outline; points, each with its kind "
+            f"Where things are in Manhattan: {listed}, each a point, and {counts['Built']:,} lots with the share of the floor area allowed there that is built, and "
+            f"{counts['Year']:,} with the year of their building. Loads as a dict: areas, the {areas_held} neighborhoods where people live, each with its name and its outline; points, each with its kind "
             "and, for the lots, its value; and measures, what each kind counts, over what time, in what unit, and whether more of it is better or less. "
             "From NYC Open Data and the MTA's open data: Neighborhood Tabulation Areas 2020 (9nt8-h7nd) and PLUTO (64uk-42ks) of the Department of City Planning, NYPD arrests of 2024 (8h9b-rp9u), "
             "noise complaints to 311 of March 2025 (erm2-nwe9), the Health Department's restaurants (43nn-pn8j), the schools of 2019 to 2020 (wg9x-4ke6), the subway stations (39hk-dx4f of data.ny.gov), "

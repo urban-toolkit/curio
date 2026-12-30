@@ -371,6 +371,33 @@ def test_the_boundary_relation_the_specs_clip_to_is_kept_whole():
     assert kept_relations[61] == ([("w", 50, "outer")], relations[61][1])
 
 
+def test_an_area_within_a_boundary_holds_what_reaches_inside_it_and_nothing_across_its_river():
+    # A borough on the left half of the box. A bridge ends in it, and so does one side of the river's water.
+    corners, ring = _square(0.0, 0.0, 0.5, 1.0)
+    nodes = {**corners, 10: (0.4, 0.2, {}), 11: (0.6, 0.2, {}), 12: (0.9, 0.2, {}),
+             20: (0.45, 0.4, {}), 21: (0.55, 0.4, {}), 22: (0.55, 0.9, {}), 23: (0.45, 0.9, {}),
+             30: (0.6, 0.5, {}), 31: (0.9, 0.5, {}), 32: (0.9, 0.9, {}),
+             40: (0.2, 0.5, {"amenity": "cafe"}), 41: (0.8, 0.5, {"amenity": "cafe"})}
+    borough = {"type": "boundary", "boundary": "administrative", "name": "Borough"}
+    ways = {50: (ring, {}), 51: ([10, 11], {"highway": "primary"}), 52: ([11, 12], {"highway": "primary"}),
+            53: ([23, 20], {}), 54: ([20, 21, 22, 23], {}), 55: ([30, 31, 32, 30], {})}
+    relations = {60: ([("w", 50, "outer")], borough),
+                 61: ([("w", 53, "outer"), ("w", 54, "outer")], {"type": "multipolygon", "natural": "water"}),
+                 62: ([("w", 55, "outer")], {"type": "multipolygon", "leisure": "park"}),
+                 63: ([("w", 51, ""), ("w", 52, "")], {"type": "route", "route": "bus"})}
+    script = _script()
+
+    kept = script.cut(*script.reaching_inside(nodes, ways, relations, "Borough"), BOX, ("Borough",))
+
+    assert sorted(kept[1]) == [50, 51, 53, 54], "the bridge and the water whole, no street or park across the river"
+    assert sorted(kept[0]) == [1, 2, 3, 4, 10, 11, 20, 21, 22, 23, 40]
+    assert kept[2] == {60: relations[60], 61: relations[61], 63: ([("w", 51, "")], relations[63][1])}
+    assert script.cut(*kept, BOX, ("Borough",)) == kept
+    assert sorted(script.without_points(kept[0], kept[1])) == [1, 2, 3, 4, 10, 11, 20, 21, 22, 23], "the café stands alone"
+    assert "map_to_area" in script.overpass_query(BOX, ("Borough",), "Borough")
+    assert "map_to_area" not in script.overpass_query(BOX, ("Borough",))
+
+
 def test_a_tagged_point_inside_the_box_is_kept_and_points_outside_or_untagged_are_dropped():
     nodes = {1: (0.5, 0.5, {"amenity": "cafe"}), 2: (2.0, 2.0, {"amenity": "cafe"}), 3: (0.5, 0.6, {})}
 

@@ -4,8 +4,9 @@
 This script builds the ``docs/examples/data/*.osm.pbf`` extracts, each from an
 area: a place Nominatim finds (its bounding box) or a fixed box.
 
-- The extract holds every OpenStreetMap feature in the area's box. Nothing is
-  filtered by tag: an Autark node's data spec picks and filters the layers.
+- The extract holds every OpenStreetMap feature in the area's box, but for the
+  points that stand alone where an area leaves those out. Nothing is filtered
+  by tag: an Autark node's data spec picks and filters the layers.
 - Lines are cut at the box as SCOUT cuts its road graph: a line keeps its
   points inside the box and, where it crosses the edge, its first point
   outside; a line that leaves the box and comes back becomes one line per
@@ -13,7 +14,8 @@ area: a place Nominatim finds (its bounding box) or a fixed box.
 - Polygons are clipped at the box: a ring that crosses the edge is cut there
   and closed along the edge, with new points on it. A polygon the box cuts
   into several pieces becomes one multipolygon.
-- A feature outside the box is dropped.
+- A feature outside the box is dropped. An area cut to a boundary, such as a
+  borough's, also drops every feature with no point inside that boundary.
 - The extract also carries, whole, the boundary relations autk-db's ``.pbf``
   loader clips to: a relation with a ``boundary`` tag whose ``name`` equals
   each ``queryArea.areas`` entry of the specs that load the file.
@@ -57,11 +59,16 @@ GENERATOR = "curio scripts/build_example_pbfs.py"
 
 class Area(NamedTuple):
     """Where an extract is cut: a Nominatim ``place`` or a ``box`` (south,
-    west, north, east), and the names of the boundary relations it carries."""
+    west, north, east), and the names of the boundary relations it carries.
+    With ``within``, one of those names, it holds only what reaches inside that
+    boundary, and without ``points`` no node that stands alone, such as a shop,
+    a tree or a traffic signal."""
 
     boundaries: tuple[str, ...]
     place: str | None = None
     box: tuple[float, float, float, float] | None = None
+    within: str | None = None
+    points: bool = True
 
 
 #: File name (without ``.osm.pbf``) to area. ``boundaries`` lists every
@@ -86,6 +93,9 @@ AREAS = {
     # (datasets/data.sideseeing.west-loop-walk-gps@1), 0.002 degrees past them,
     # as build_example_sideseeing.py prints it.
     "west_loop": Area(box=(41.8746, -87.6593, 41.8836, -87.6548), boundaries=()),
+    # Example 46: the borough, without what stands across its rivers, and without its shops, trees and signals,
+    # a quarter of the file.
+    "manhattan": Area(place="Manhattan, New York, USA", boundaries=("Manhattan",), within="Manhattan", points=False),
 }
 
 #: A closed way is a polygon when it has one of these keys, with any value but
@@ -549,6 +559,44 @@ def cut(nodes: dict, ways: dict, relations: dict, box, boundaries) -> tuple[dict
     return kept_nodes, kept_ways, dict(sorted(kept_relations.items()))
 
 
+def reaching_inside(nodes: dict, ways: dict, relations: dict, name: str) -> tuple[dict, dict, dict]:
+    """What of an extract, as ``cut`` takes it, has a point inside the boundary
+    named *name*: a way or a multipolygon whole, with every point of it, a
+    point inside, and every other relation. The boundary comes along."""
+    import shapely
+
+    boundary = {rel_id for rel_id, (_members, tags) in relations.items() if "boundary" in tags and tags.get("name") == name}
+    rings = [ring for rel_id in boundary for ring in multipolygon_rings(relations[rel_id][0], ways, nodes) or []]
+    if not rings:
+        raise SystemExit(f"no whole boundary relation named {name!r}")
+    outer, holes = (shapely.union_all([shapely.Polygon([p[1:] for p in ring]) for ring in rings if (_area(ring) > 0) == out])
+                    for out in (True, False))
+    ground = outer.difference(holes)
+    shapely.prepare(ground)
+    held = shapely.contains_xy(ground, [node[0] for node in nodes.values()], [node[1] for node in nodes.values()])
+    inside = {i for i, holds in zip(nodes, held) if holds}
+
+    reaches = {way_id for way_id, (refs, _tags) in ways.items() if any(ref in inside for ref in refs)}
+    others = {rel_id: relation for rel_id, relation in relations.items() if rel_id not in boundary}
+    kept_relations = {rel_id for rel_id, (members, tags) in others.items()
+                      if tags.get("type") != "multipolygon" or any(t == "w" and ref in reaches for t, ref, _role in members)} | boundary
+    reaches |= {ref for rel_id in kept_relations if rel_id in boundary or relations[rel_id][1].get("type") == "multipolygon"
+                for t, ref, _role in relations[rel_id][0] if t == "w"}
+    kept_ways = {way_id: way for way_id, way in ways.items() if way_id in reaches}
+    used = {ref for refs, _tags in kept_ways.values() for ref in refs}
+    return (
+        {i: node for i, node in nodes.items() if i in inside or i in used},
+        kept_ways,
+        {rel_id: relation for rel_id, relation in relations.items() if rel_id in kept_relations},
+    )
+
+
+def without_points(nodes: dict, ways: dict) -> dict:
+    """The *nodes* that a way uses, without those that stand alone."""
+    used = {ref for refs, _tags in ways.values() for ref in refs}
+    return {i: node for i, node in nodes.items() if i in used}
+
+
 def missing_boundaries(nodes: dict, ways: dict, relations: dict, boundaries) -> list[str]:
     """The names in *boundaries* with no relation that has a ``boundary`` tag,
     that name, and every member way present with all its nodes."""
@@ -579,16 +627,19 @@ def place_box(query: str) -> tuple[float, float, float, float]:
     return s, w, n, e
 
 
-def overpass_query(box, boundaries) -> str:
-    """Every node and way in *box*, every node of those ways, the relations
-    they belong to, and every member of the multipolygons among them and of
-    the boundaries named in *boundaries*."""
+def overpass_query(box, boundaries, within=None) -> str:
+    """Every node and way in *box*, or of it inside the boundary named *within*,
+    every node of those ways, the relations they belong to, and every member of
+    the multipolygons among them and of the boundaries named in *boundaries*."""
     s, w, n, e = box
     b = f"{s},{w},{n},{e}"
     named = "".join(f'  rel.rels["name"="{name}"]["boundary"];\n' for name in boundaries)
+    place = "" if within is None else f'rel["name"="{within}"]["boundary"]({b});\nmap_to_area->.within;\n'
+    inside = b if within is None else "area.within"
     return (
         "[out:xml][timeout:600][maxsize:536870912];\n"
-        f"(node({b}); way({b});)->.inbox;\n"
+        f"{place}"
+        f"(node({inside}); way({inside});)->.inbox;\n"
         "(rel(bn.inbox); rel(bw.inbox);)->.rels;\n"
         "(\n"
         "  rel.rels[type=multipolygon];\n"
@@ -695,13 +746,17 @@ def build(key: str, area: Area, out_dir: str = OUT_DIR) -> str:
     # the clip puts on the box's edge are on it in the file too.
     box = tuple(round(v, 7) for v in (area.box or place_box(area.place)))
     print(f"\n=== {key}: {area.place or 'box'} (S, W, N, E) {box}, boundaries {list(area.boundaries)}", flush=True)
-    xml = fetch_overpass(overpass_query(box, area.boundaries))
+    xml = fetch_overpass(overpass_query(box, area.boundaries, area.within))
     print(f"  Overpass: {len(xml):,} bytes, data of {data_date(xml)}", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         raw = os.path.join(tmp, "raw.osm")
         with open(raw, "wb") as f:
             f.write(xml)
         nodes, ways, relations = read_osm(raw)
+    if area.within:
+        nodes, ways, relations = reaching_inside(nodes, ways, relations, area.within)
+    if not area.points:
+        nodes = without_points(nodes, ways)
     nodes, ways, relations = cut(nodes, ways, relations, box, area.boundaries)
     missing = missing_boundaries(nodes, ways, relations, area.boundaries)
     if missing:
