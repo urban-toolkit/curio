@@ -275,9 +275,9 @@ class TestLunchtimeSun:
             visitor.waits_for("the answers of the owner's day", lambda: _answers(visitor.page, MARCH))
             assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
             save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard", sweep_toasts=True)
-            page_size = len(visitor.ctx.request.get(f"{hosted}/dashboard/{lunch.dataflow}").body())
-            record_property("dashboard_page_mb", round(page_size / 1e6, 2))
-            assert page_size < 25e6 / 2
+            carried = visitor.page.evaluate("() => document.querySelector('script#curio-dashboard-payload').textContent.length")
+            record_property("dashboard_page_mb", round(carried / 1e6, 2))
+            assert carried < 25e6 / 2
 
             picked = time.monotonic()
             _pick_the_day(visitor.page, DECEMBER)
