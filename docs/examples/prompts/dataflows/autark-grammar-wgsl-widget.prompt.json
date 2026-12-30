@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/dataflows/autark-grammar-wgsl-widget.json",
-    "sha256": "093ffe58baf94efebe13c6d791e2a08eaae3fea59ecc81db16b8f25c47b9f038",
+    "sha256": "b27d8e8613f7a6119ea516216b6e126e4f1cbaed34596a6ccafa2f2e68b5e2ad",
     "walkthrough": null
   },
   "prompt": "Load the surface, the parks, the water, the roads and the buildings of Boston's Back Bay with Autark in the browser, from the OpenStreetMap extract in this checkout at docs/examples/data/back_bay.osm.pbf, and pass them through a shared pool. Then run a batched GPU shader, written in WGSL, that loops over every building's box for each road and adds up the road's hours of sunlight on the June solstice, with every building's height scaled by a height factor I set in a slider from 0.5 to 4. Show the roads on a 3D map coloured by sunlight.",

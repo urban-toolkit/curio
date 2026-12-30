@@ -40,7 +40,10 @@ same rules (2026-12-23), and so are example 42, a review of the West Loop's
 sidewalks (2026-12-23), example 48, Urban Pulse on the photos of two cities,
 whose package, Activity Pulses, declares ``Topology`` (2026-12-27), and example
 52, the lots of Downtown Brooklyn, the first under the topic Land use
-(2026-12-27).
+(2026-12-27). The autark-grammar-wgsl-pass and autark-grammar-wgsl-widget test
+dataflows, which keep the WGSL passes of examples 07 and 06, are placed as those
+two were (2026-12-30), and the two examples, measured by the Shade package's
+nodes since, did not move.
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -88,7 +91,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 75
+    assert len(SHIPPED) == 77
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -125,7 +128,7 @@ def test_sources():
         "52-downtown-brooklyn-lots",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 35
-    assert len(by_source[SOURCE_TEST]) == 31
+    assert len(by_source[SOURCE_TEST]) == 33
 
 
 def test_no_spec_stores_a_source():

@@ -9,7 +9,7 @@
         "Building and energy"
       ],
       "complexity": [
-        "Advanced"
+        "Beginner"
       ]
     },
     "nodes": [
@@ -101,10 +101,10 @@
         "target": "whatif-baseline-map"
       }
     ],
-    "name": "Autark grammar: a WGSL pass set by a widget",
+    "name": "Autark grammar: a WGSL pass that reads a slider",
     "task": "",
     "timestamp": 1748990000000,
-    "provenance_id": "Autark grammar: a WGSL pass set by a widget",
+    "provenance_id": "Autark grammar: a WGSL pass that reads a slider",
     "packages": [],
     "description": "Tests the Autark grammar's GPGPU pass, not shade: to measure shade, use the Shade package, as example 06 does. The pass takes a uniform from the node's height_factor slider, and loops over the box and the height of each of Back Bay's 2,102 building parts, more than the 2,000 the grammar once packed. A Data Pool hands it the layers, and a map colors the roads by the column it writes. Its minutes of sunlight are rough: a building is a box turned along the sun's way, and a road is its first stretch."
   }
