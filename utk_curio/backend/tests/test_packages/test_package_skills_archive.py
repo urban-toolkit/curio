@@ -158,6 +158,7 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
     ("curio.openstreetmap@1", "openstreetmap"),
     ("curio.parcel-history@1", "parcel-history"),
     ("curio.rasterization@1", "rasterization"),
+    ("curio.shade@1", "shade"),
     ("curio.vega-lite@1", "vega-lite-charts"),
     ("model.curio.sam3@1", "sam3-tracking"),
     ("model.curio.tile2net@1", "tile2net"),
@@ -168,10 +169,10 @@ def test_a_shipped_package_ships_its_skill_its_integrity_map_covers_it_and_an_ad
     """Activity Pulses' ``skills/`` holds one skill, ``activity-pulses``, Building
     Proposals' one, ``building-proposals``, Ensembles' one, ``ensembles``,
     OpenStreetMap's one, ``openstreetmap``, Parcel History's one,
-    ``parcel-history``, Rasterization's one, ``rasterization``, the Vega-Lite
-    package's one, ``vega-lite-charts``, SAM 3's model package one,
-    ``sam3-tracking``, and Tile2Net's one, ``tile2net``, which Curio's strict
-    reader takes; the package's
+    ``parcel-history``, Rasterization's one, ``rasterization``, Shade's one,
+    ``shade``, the Vega-Lite package's one, ``vega-lite-charts``, SAM 3's model
+    package one, ``sam3-tracking``, and Tile2Net's one, ``tile2net``, which
+    Curio's strict reader takes; the package's
     ``integrity.json`` records its file; and an account's add of the package
     from the catalog puts it in the account's copy, whose map records it too."""
     from utk_curio.backend.app.agents.domain import skills
