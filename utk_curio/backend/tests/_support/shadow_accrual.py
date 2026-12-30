@@ -97,11 +97,11 @@ def made(node_id: str, **values):
 # Exact rays
 # ---------------------------------------------------------------------------
 
-def gained_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4) -> tuple[float, float]:
-    """The hectares of the study area's open ground that *scenario* puts in
-    shade for more than 30 and more than 60 minutes a day longer than the city
-    without the towers does, over the two months from *first_day*. Asked at
-    every *every*-th cell of 4 m each way, on every *days*-th day."""
+def added_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4) -> tuple[np.ndarray, np.ndarray]:
+    """The minutes of shade a day that *scenario* adds to the city without the
+    towers, over the two months from *first_day*, on the study area's open
+    ground: the places asked, x and y, and the minutes at each. They are the
+    middles of every *every*-th cell of 4 m each way, on every *days*-th day."""
     import shapely
 
     from utk_curio.backend.tests._support.lunchtime_sun import city_of, minutes_in_the_sun
@@ -131,5 +131,12 @@ def gained_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4
     for step in np.flatnonzero(by_towers.any(axis=0)):
         shaded = np.flatnonzero(by_towers[:, step])
         added[shaded] += minutes_in_the_sun(places[shaded], [suns[step]], rest)[:, 0] / len(asked)
-    hectares = side**2 / 10_000
+    return places, added
+
+
+def gained_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4) -> tuple[float, float]:
+    """The hectares there that get more than 30 and more than 60 minutes a day
+    of added shade, each place asked standing for the cells around it."""
+    _places, added = added_by_rays(scenario, first_day, every, days)
+    hectares = (4 * every)**2 / 10_000
     return float((added > 30).sum() * hectares), float((added > 60).sum() * hectares)
