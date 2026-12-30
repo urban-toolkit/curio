@@ -28,7 +28,7 @@ import { awaitMapDevice } from './autkMapDevice';
 import {
     AutkSpecKind, autkOnlyDrawsItsInput, autkOnlyDrawsItsInputString, classifyAutkSpec, classifyAutkSpecString,
 } from '../../utils/autkSpecKind';
-import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
+import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, noPassRuns, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem,
@@ -106,7 +106,9 @@ import {
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
 import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
-import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
+import { sayingWhatIsTooLarge, whyDatabase } from './autkDrawnDirectly';
+import { LayersInMemory } from './autkLayersInMemory';
+import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, runShown, trackMaps } from './autkMapDrawing';
 import {
     holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
     plotEntryOf, plotKey, receivedByView, showSheet, unnamedLandsOn, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
@@ -2453,12 +2455,14 @@ export const useAutkGrammarBehavior = (
                 // place: while it waits for the device it holds no place
                 // (autkMapDevice).
                 if (maps.length > 0) await awaitMapDevice(signal);
-                // What places the tiles selected again on a map in its CRS,
-                // for the map to be framed on them (below).
-                const core = autkTilePicks(spec).length > 0 ? await import('@urban-toolkit/autk-core') : null;
+                // Autark's geometry, which says whether the run needs autk-db
+                // (autkDrawnDirectly), stands in for it when it does not, and
+                // places the tiles selected again on a map (below).
+                const core = await import('@urban-toolkit/autk-core');
                 // A node that left the page while its data loaded has no
                 // canvas to draw on: its run ends here (see mountedRef).
                 if (leftPage()) return;
+                const why = whyDatabase(spec, onlyDrawsItsInput, core);
                 // A fresh grammar and a fresh database per attempt: a DuckDB
                 // worker that failed to fetch the spatial extension keeps that
                 // state, so only a new one can succeed (#318).
@@ -2511,20 +2515,27 @@ export const useAutkGrammarBehavior = (
                     // than wait for ever, and once the drawing is no longer
                     // wanted (supersede) the database ends at once, and the
                     // run ends as one stopped once they have settled
-                    // (autkDbClose `whileItsWorkerLives`).
-                    const database = runDatabase(newAutkDb, signal);
+                    // (autkDbClose `whileItsWorkerLives`). A run that only
+                    // draws layers autk-db would hand back as they are goes
+                    // on them in memory, and takes no place: it waits for the
+                    // page to show that the node runs instead (`runShown`),
+                    // but for a redraw, which the node says nothing of.
+                    const database = runDatabase(why === null ? async () => new LayersInMemory(core) : newAutkDb, signal);
                     let g: InstanceType<typeof AutkGrammar> | null = null;
                     try {
-                        await database.waitForPlace();
+                        if (why !== null) await database.waitForPlace();
+                        else if (!preview) await runShown(signal);
                         fitPlots();
                         g = new AutkGrammar(targets, {
                             // A raster loads into it too (autkRasters), entering its
                             // workspace when the document keeps tables in more than
                             // the default one (autkUsesWorkspaces). Each table it
-                            // sees from places is counted once loaded (autkPlaces).
-                            wrapDataAdapter: (adapter) => database.handedTo(countedLoads(drawsRasters
+                            // sees from places is counted once loaded (autkPlaces),
+                            // and a layer too large to draw or to load is said to
+                            // be (autkDrawnDirectly).
+                            wrapDataAdapter: (adapter) => database.handedTo(sayingWhatIsTooLarge(countedLoads(drawsRasters
                                 ? withRasterSources(adapter, autkUsesWorkspaces(spec) ? enterWorkspace : undefined)
-                                : adapter, asSeen(spec))),
+                                : adapter, asSeen(spec)), spec, why, core)),
                             // Each pass the run computes is checked, as a compute
                             // step's is (autkComputeScopes): one the GPU refuses
                             // fails the run, named by the table it writes. It
@@ -2609,9 +2620,9 @@ export const useAutkGrammarBehavior = (
                     // a map in terrain mode whose fit may be for another size
                     // is marked to be fit again (autkMapView).
                     sizeMapsToCanvas(grammar, resizedWhileLoading);
-                    for (const { map, numbers } of core ? shown : []) {
+                    for (const { map, numbers } of shown) {
                         const drawn = grammarMaps(grammar)[map.index];
-                        showsTilesIn(drawn, core!.reprojectBounds(tilesBounds(numbers, map.zoom), 'EPSG:4326', drawn.workspaceCrs));
+                        showsTilesIn(drawn, core.reprojectBounds(tilesBounds(numbers, map.zoom), 'EPSG:4326', drawn.workspaceCrs));
                     }
                     // The drawing a redraw is to replace still has its view.
                     const held = heldDrawingRef.current;
