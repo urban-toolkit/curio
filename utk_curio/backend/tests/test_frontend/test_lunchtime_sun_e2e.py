@@ -34,7 +34,7 @@ from .test_dashboard_page_e2e import _runs_started, _serve_hosted, _steps_sent, 
 from .test_map_tiles_e2e import _new_dataflow
 from .test_photo_tiles_map_e2e import RUN_MS, _open_and_run
 from .test_tile2net_south_loop_e2e import _Example
-from .test_widget_tags_e2e import _open_tab, _panel
+from .test_widget_tags_e2e import _open_tab
 from .test_workflows import _MAP_LIT_KEYS_JS, _ON_TOP_JS, _VEGA_LIT_KEYS_JS, _VEGA_MARK_MIDDLE_JS, _wait_until
 from .utils import (
     INTERACTION_VIEWPORT,
@@ -181,6 +181,15 @@ def _click(page, chart: str, key: str, value: str) -> None:
     page.mouse.click(x, y)
 
 
+def _pick_the_day(page, day: str) -> None:
+    """Pick *day* in **Days** of **Day and hours**, whose Widgets tab holds its
+    controls alone on the canvas, as its tile does on the dashboard."""
+    control = node_locator(page, DAY).locator("[data-widget-controls]").get_by_label("Days", exact=True)
+    control.select_option(day)
+    # A value is the node's once it has stood a moment, or as the control is left.
+    control.press("Tab")
+
+
 def _take_the_click_back(page, chart: str, linked: str, key: str) -> None:
     """Double-click the corner of *chart*, beside its marks, which Vega-Lite
     takes as none picked. A pick on a map adds to what is lit there."""
@@ -239,7 +248,12 @@ class TestLunchtimeSun:
         # 3. Another day, set once, reaches all five.
         frame_nodes(page, [DAY])
         _open_tab(page, DAY, "widgets")
-        _panel(page, DAY).get_by_label("Days", exact=True).select_option(DECEMBER)
+        _pick_the_day(page, DECEMBER)
+        page.wait_for_function(
+            """([id, day]) => (window.__curio_reactFlow.getNodes().find((node) => node.id === id)?.data.widgets ?? [])
+                .some((widget) => widget.name === "period" && widget.value === day)""",
+            arg=[DAY, DECEMBER], timeout=15000,
+        )
         run_all_and_wait(page, timeout_ms=RUN_MS)
         _answers(page, DECEMBER)
         assert sum(not any(minutes) for minutes in _by_bench(page).values()) == 6, "benches that are never in the sun"
@@ -266,7 +280,7 @@ class TestLunchtimeSun:
             assert page_size < 25e6 / 2
 
             picked = time.monotonic()
-            node_locator(visitor.page, DAY).get_by_label("Days", exact=True).select_option(DECEMBER)
+            _pick_the_day(visitor.page, DECEMBER)
             visitor.waits_for("the answers of the day picked", lambda: _answers(visitor.page, DECEMBER))
             record_property("another_day_seconds", round(time.monotonic() - picked, 1))
             visitor.waits_for("the maps of the day picked", lambda: _drew(visitor.page))
