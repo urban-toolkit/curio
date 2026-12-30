@@ -367,9 +367,9 @@ function keepPlace(payload: unknown, artifact: string | undefined, part?: number
   storedPlaces.set(payload, { artifact, ...(part === undefined ? {} : { part }) });
 }
 
-/** The frames *found* in the artifact *source*, each table's place there kept (`keepPlace`), and what it holds when they are all of it (utils/tablesHeld). */
-function readFrom(source: string | undefined, { frames, skipped }: Pick<ReturnType<typeof framesFromPayload>, "frames" | "skipped">): GrammarFrame[] {
-  if (source && frames.length > 0 && skipped.length === 0) {
+/** The frames *found* in the artifact *source*, each table's place there kept (`keepPlace`), and what it holds when they are all of it, with no value beside them (utils/tablesHeld). */
+function readFrom(source: string | undefined, { frames, refs, skipped, values = [] }: ReturnType<typeof framesFromPayload>): GrammarFrame[] {
+  if (source && frames.length > 0 && refs.length + skipped.length + values.length === 0) {
     keepTables(source, frames.map(({ dataType, name, fromBundle, index }) => ({ at: fromBundle ? index : 0, one: { dataType, layerName: name } })));
   }
   for (const frame of frames) {

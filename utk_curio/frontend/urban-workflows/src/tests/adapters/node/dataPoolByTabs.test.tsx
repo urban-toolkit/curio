@@ -53,6 +53,7 @@ jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetc
 
 // First, as in declaredNodesCases.test.ts: the behaviors before what reads them.
 import "../../../registry/builtinBehaviors";
+import { CURIO_UNIVERSAL_NODE_TYPE } from "../../../constants";
 import { registerPackageTemplates } from "../../../registry/packagesClient";
 import { clearPackageNodes } from "../../../registry/nodeRegistry";
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
@@ -70,6 +71,7 @@ import type { GrammarInput } from "../../../utils/grammarInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
 import { compactedHandles, inputSlotOf } from "../../../utils/inputSlots";
 import { inputsOf, readInputTabs } from "../../../utils/inputTabs";
+import { tablesHeldBy } from "../../../utils/tablesHeld";
 import { prepareVegaInputs, rowsDrawn } from "../../../utils/vegaInput";
 import { followedOnCanvas } from "../../../providers/flow/followedOnCanvas";
 import cases from "../../../hook/dataPoolHandOn.cases.json";
@@ -111,6 +113,7 @@ const READ: Record<string, any> = {
   "art-half": { dataType: "outputs", data: [layer(), PARKS] },
   "art-hollow": { dataType: "outputs", data: [layer(), layer()] },
   "art-counted": { dataType: "list", data: [NUMBER, LOOP, PARKS] },
+  "art-noted": { dataType: "outputs", data: [NUMBER, LOOP] },
   "art-none": { dataType: "list", data: [] },
   "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
   "art-osm": { dataType: "list", data: [record("roads", layer()), record("parks", PARKS)] },
@@ -453,6 +456,15 @@ test("a table keeps its number when a filter empties another, and a map, a chart
   }
 });
 
+test("a number beside a table counts as the pool counts it, once a chart that stacks its inputs read them too", async () => {
+  const noted = normalizeFlowInput({ path: "art-noted", dataType: "outputs" });
+  await pooled(noted);
+  expect(tablesHeldBy(noted)).toEqual([true, null]);
+
+  await prepareVegaInputs(noted, { data: { name: "inputs" }, mark: "point" });
+  expect(tablesHeldBy(noted)).toEqual([true, null]);
+});
+
 /** The tree *below* of a followed case without the connection its *way* leads to. */
 function without(below: any, [first, ...way]: number[]): any {
   const [[kind, fed]] = Object.entries<any[]>(below);
@@ -475,11 +487,12 @@ async function handedOnOnceRead(below: any): Promise<any> {
 async function canvasOf(below: any, way: number[], readers: Record<string, any>) {
   const nodes: any[] = [];
   const edges: any[] = [];
+  const put = (id: string, data: any) => nodes.push({ id, type: CURIO_UNIVERSAL_NODE_TYPE, position: { x: 0, y: 0 }, data });
   const add = async (one: any): Promise<string> => {
     const id = `node-${nodes.length}`;
-    const type = one.pool ? "curio.builtin/data-pool@1" : one.view ? "curio.builtin/vis-simple@1" : PYTHON.type;
+    const nodeType = one.pool ? "curio.builtin/data-pool@1" : one.view ? "curio.builtin/vis-simple@1" : PYTHON.type;
     const inputSlots: any[] = [];
-    nodes.push({ id, position: { x: 0, y: 0 }, data: { nodeType: type, code: "", inputSlots } });
+    put(id, { nodeType, code: "", inputSlots });
     for (const [at, each] of (one.pool ?? one.view ?? []).entries()) {
       inputSlots.push(await handedOnOnceRead(each));
       edges.push({ ...wire(await add(each), id, at === 0 ? "in" : `in_${at}`), id: `${id}-${at}` });
@@ -488,7 +501,7 @@ async function canvasOf(below: any, way: number[], readers: Record<string, any>)
   };
   const top = await add(below);
   for (const [id, data] of Object.entries(readers)) {
-    nodes.push({ id, position: { x: 0, y: 0 }, data });
+    put(id, data);
     edges.push(wire(top, id));
   }
   const gone = way.slice(0, -1).reduce((id, at) => edges.find((edge) => edge.id === `${id}-${at}`).source, top);
