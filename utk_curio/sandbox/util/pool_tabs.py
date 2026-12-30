@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import NamedTuple, Optional
 
 from utk_curio.sandbox.util import stored_inputs
-from utk_curio.sandbox.util.stored_inputs import Gathered, OneTab, PoolInputs, PoolTabs, leaves
+from utk_curio.sandbox.util.stored_inputs import Gathered, OneTab, PoolInputs, PoolsLayers, PoolTabs, leaves
 
 _FRAMES = ("geodataframe", "dataframe")
 
@@ -41,16 +41,19 @@ def first(value):
     return _as_the_page_hands_it(_tabs_of(Gathered(inputs))[0])
 
 
-def in_place(value):
+def in_place(value, views: list):
     """*value*, what a run read of its request's list or of one circle, with
     the tabs of each Data Pool in it in the place of the pool's inputs, and
-    each list a view gathered as a plain list."""
+    each list a view gathered as a plain list, which is added to *views*."""
     if isinstance(value, OneTab):
         return _the_one_shown(value)
     if isinstance(value, PoolInputs):
         return counted(value)
     if isinstance(value, Gathered) or (isinstance(value, list) and any(isinstance(one, Gathered) for one in value)):
-        return [in_place(one) for one in value]
+        plain = [in_place(one, views) for one in value]
+        if isinstance(value, Gathered):
+            views.append(plain)
+        return plain
     return value
 
 
@@ -67,8 +70,13 @@ def counted(inputs):
     if not isinstance(value, list) or all(
         tab.way == (number,) or _name_of(tab.item) for number, tab in enumerate(tabs) if tab.way
     ):
-        return value
+        return PoolsLayers(value) if isinstance(value, list) and any(map(_collection, value)) else value
     return _listed(tabs, value)
+
+
+def of_layers(layers: PoolsLayers) -> PoolTabs:
+    """The tabs of the pool whose only input is *layers*, each as its frame."""
+    return _listed(_tabs_of(layers), layers)
 
 
 def _listed(tabs, came) -> PoolTabs:

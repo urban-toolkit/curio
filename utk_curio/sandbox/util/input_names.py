@@ -210,14 +210,13 @@ def split_inputs(value, slots, data_type="") -> dict[str, object]:
     *value* a list or tuple, else one.
 
     A node that goes by a Data Pool's tabs gets them here in the place of the
-    pool's inputs (``pool_tabs``), and what is gathered on the node's one circle
-    otherwise is told from a list a node returned
-    (``stored_inputs.tell_gathered``).
+    pool's inputs (``pool_tabs``), and what is gathered on a circle otherwise is
+    told from a list a node returned (``stored_inputs.tell_gathered``).
     """
     from utk_curio.sandbox.util import pool_tabs
     from utk_curio.sandbox.util.stored_inputs import GATHERED_AS, LISTS_INPUTS, OF_A_POOL, PoolInputs, tell_gathered
 
-    tell_gathered(None)
+    tell_gathered()
     if value is None or (isinstance(value, str) and value == ""):
         return {}
     listed = data_type == "outputs" and isinstance(value, list)
@@ -225,15 +224,17 @@ def split_inputs(value, slots, data_type="") -> dict[str, object]:
         value, listed = value[0], False  # of a pool alone on the node's one circle
     elif data_type in OF_A_POOL:
         value = GATHERED_AS[data_type]([value])  # the one output a pool shows the tabs of
-    value = pool_tabs.in_place(value)
+    views: list = []
+    value = pool_tabs.in_place(value, views)
     if not slots:
         if data_type in LISTS_INPUTS and isinstance(value, (list, tuple)):
             slots = list(range(len(value)))
         else:
             slots = [0]
     slots = [int(s) for s in slots]
+    # What the request lists for the node's one circle, a view gathered there.
+    tell_gathered(*views, *[value] if listed and len(slots) == 1 else [])
     if len(slots) == 1:
-        tell_gathered(value if listed else None)
         return {input_name(slots[0]): value}
     if not isinstance(value, (list, tuple)):
         return {input_name(slots[0]): value}

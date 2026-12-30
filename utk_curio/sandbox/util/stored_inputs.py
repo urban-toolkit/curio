@@ -147,6 +147,12 @@ class PoolTabs(list):
         self.came, self.places = came, places
 
 
+class PoolsLayers(list):
+    """The layers an Autark node loaded, a Data Pool's only input, as they came:
+    a Map Editor hands them on so, and a Data Export writes them as the tabs the
+    pool shows (``pool_tabs.of_layers``)."""
+
+
 def _gathers(item) -> bool:
     """Whether *item*, an element of a run's own list, is inputs gathered on
     one circle, as a Data Pool or a Simple View of several hands them on: an
@@ -201,21 +207,21 @@ def leaves(elements):
             yield item
 
 
-#: The list this thread's node was handed of what a view gathered on its one
-#: circle, by its ``id`` alone, which keeps none of it in memory.
+#: The lists this thread's node was handed of what a view gathered, on a circle
+#: or for another view, by their ``id`` alone, which keeps none in memory.
 _handed = threading.local()
 
 
-def tell_gathered(value) -> None:
-    """Say that *value* is that list, or with None that the node about to run
-    has none (``input_names.split_inputs``)."""
-    _handed.gathered = None if value is None else id(value)
+def tell_gathered(*values) -> None:
+    """Say that *values* are those lists, the only ones the node about to run
+    has (``input_names.split_inputs``)."""
+    _handed.gathered = {id(value) for value in values}
 
 
 def was_gathered(value) -> bool:
-    """Whether *value* is that list, and no list a node returned: a map numbers
-    a view's inputs, as it numbers its own circles, and the items of the other."""
-    return isinstance(value, list) and id(value) == getattr(_handed, "gathered", None)
+    """Whether *value* is one of those lists, and no list a node returned: a map
+    numbers a view's inputs, as it numbers its own circles, and the items of the other."""
+    return isinstance(value, list) and id(value) in getattr(_handed, "gathered", ())
 
 
 def wrapper_refs(value):

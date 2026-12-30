@@ -11,10 +11,12 @@
  *
  * And what a map below the pool, or below a view, calls each layer: an edit
  * names the layer so, and the server must count the layers as the page does.
+ * Once a connection above goes, the texts below follow their tables
+ * (`utils/references/followedNames.cases.json`).
  *
  * The pool and the nodes are the canvas's own (registry/builtinBehaviors, the
  * shipped templates); the server is a fake behind `fetch`. The cases are the
- * `byTabs`, `views`, `nested` and `told` of `hook/dataPoolHandOn.cases.json`, whose other
+ * `byTabs`, `views`, `nested`, `circles` and `told` of `hook/dataPoolHandOn.cases.json`, whose other
  * half, `test_execution/test_data_pool_hand_on.py`, reads what was sent and
  * makes the edits. What an Autark node's data section posts is in
  * autkWatchedLoad.test.tsx.
@@ -51,6 +53,7 @@ jest.mock("../../../services/api", () => ({ fetchData: (...a: any[]) => mockFetc
 
 // First, as in declaredNodesCases.test.ts: the behaviors before what reads them.
 import "../../../registry/builtinBehaviors";
+import { CURIO_UNIVERSAL_NODE_TYPE } from "../../../constants";
 import { registerPackageTemplates } from "../../../registry/packagesClient";
 import { clearPackageNodes } from "../../../registry/nodeRegistry";
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
@@ -62,11 +65,17 @@ import { PythonInterpreter } from "../../../PythonInterpreter";
 import { autkSourcesFrom, namedFrames, readAutkInput } from "../../../utils/autkInput";
 import { exportParts } from "../../../utils/dataExportParts";
 import { withEveryTab } from "../../../utils/poolNumbers";
+import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { drawnInput } from "../../../utils/editFeatures/mapEditsPreview";
 import type { GrammarInput } from "../../../utils/grammarInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
+import { compactedHandles, inputSlotOf } from "../../../utils/inputSlots";
+import { inputsOf, readInputTabs } from "../../../utils/inputTabs";
+import { tablesHeldBy } from "../../../utils/tablesHeld";
 import { prepareVegaInputs, rowsDrawn } from "../../../utils/vegaInput";
+import { followedOnCanvas } from "../../../providers/flow/followedOnCanvas";
 import cases from "../../../hook/dataPoolHandOn.cases.json";
+import followed from "../../../utils/references/followedNames.cases.json";
 import { listedPackage, shippedManifest } from "../../_support/shippedPackages";
 
 const realFetch = global.fetch;
@@ -104,9 +113,11 @@ const READ: Record<string, any> = {
   "art-half": { dataType: "outputs", data: [layer(), PARKS] },
   "art-hollow": { dataType: "outputs", data: [layer(), layer()] },
   "art-counted": { dataType: "list", data: [NUMBER, LOOP, PARKS] },
+  "art-noted": { dataType: "outputs", data: [NUMBER, LOOP] },
   "art-none": { dataType: "list", data: [] },
   "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
   "art-osm": { dataType: "list", data: [record("roads", layer()), record("parks", PARKS)] },
+  "art-park": { dataType: "list", data: [record("parks", PARKS)] },
   "art-river": layer(["Chicago River", [-87.63, 41.89]]),
   "art-scan": {
     dataType: "dict",
@@ -361,6 +372,13 @@ describe.each(cases.nested.map((c) => [c.name, c] as const))("below a second Dat
   });
 });
 
+test.each(cases.circles.map((c) => [c.name, c] as const))("on circles of its own, a map calls each layer by the circle that brings it: %s", async (_name, c) => {
+  const inputs: any[] = [];
+  for (const each of c.circles) inputs.push(await handedOnBy(each));
+
+  expect(calls(await readAutkInput({ dataType: "outputs", data: inputs }))).toEqual(c.calls);
+});
+
 describe("what the owner's Run this node gives of the pool, by which nodes the run runs", () => {
   test.each(cases.told.map((c) => [c.name, c] as const))("a pool of %s gives its tables with no rows beside its tabs", async (_name, c) => {
     const held = normalizeFlowInput(await pooled(c.handedOn));
@@ -444,6 +462,95 @@ test("a table keeps its number when a filter empties another, and a map, a chart
       left.map((name, at) => [`input_${at}`, { bare: 0, parks: 2, river: 1 }[name]]),
     );
   }
+});
+
+test("a number beside a table counts as the pool counts it, once a chart that stacks its inputs read them too", async () => {
+  const noted = normalizeFlowInput({ path: "art-noted", dataType: "outputs" });
+  await pooled(noted);
+  expect(tablesHeldBy(noted)).toEqual([true, null]);
+
+  await prepareVegaInputs(noted, { data: { name: "inputs" }, mark: "point" });
+  expect(tablesHeldBy(noted)).toEqual([true, null]);
+});
+
+/** The tree *below* of a followed case without the connection its *way* leads to. */
+function without(below: any, [first, ...way]: number[]): any {
+  const [[kind, fed]] = Object.entries<any[]>(below);
+  return { [kind]: way.length > 0 ? fed.map((one, at) => (at === first ? without(one, way) : one)) : fed.filter((_one, at) => at !== first) };
+}
+
+/** What *below* hands on, as the canvas holds it once its pools and views read what they are given; none when no input is left. */
+async function handedOnOnceRead(below: any): Promise<any> {
+  const fed: any[] = below.pool ?? below.view;
+  if (!fed) return normalizeFlowInput(below);
+  const inputs: any[] = [];
+  for (const each of fed) inputs.push(await handedOnOnceRead(each));
+  if (inputs.length === 0) return null;
+  const input = inputs.length === 1 ? inputs[0] : { dataType: "outputs", data: inputs };
+  if (below.view) await readInputTabs(inputsOf(input), { asCarried: true });
+  return normalizeFlowInput(below.pool ? await pooled(input) : input);
+}
+
+/** The canvas of *below*, whose readers, by their ids, hold the texts given, and the connection its *way* leads to. */
+async function canvasOf(below: any, way: number[], readers: Record<string, any>) {
+  const nodes: any[] = [];
+  const edges: any[] = [];
+  const put = (id: string, data: any) => nodes.push({ id, type: CURIO_UNIVERSAL_NODE_TYPE, position: { x: 0, y: 0 }, data });
+  const add = async (one: any): Promise<string> => {
+    const id = `node-${nodes.length}`;
+    const nodeType = one.pool ? "curio.builtin/data-pool@1" : one.view ? "curio.builtin/vis-simple@1" : PYTHON.type;
+    const inputSlots: any[] = [];
+    put(id, { nodeType, code: "", inputSlots });
+    for (const [at, each] of (one.pool ?? one.view ?? []).entries()) {
+      inputSlots.push(await handedOnOnceRead(each));
+      edges.push({ ...wire(await add(each), id, at === 0 ? "in" : `in_${at}`), id: `${id}-${at}` });
+    }
+    return id;
+  };
+  const top = await add(below);
+  for (const [id, data] of Object.entries(readers)) {
+    put(id, data);
+    edges.push(wire(top, id));
+  }
+  const gone = way.slice(0, -1).reduce((id, at) => edges.find((edge) => edge.id === `${id}-${at}`).source, top);
+  return { nodes, edges, gone: edges.find((edge) => edge.id === `${gone}-${way[way.length - 1]}`) };
+}
+
+/** The connections *edges* once *gone* went and those below it moved up a circle, as the canvas closes them up. */
+function closedUp(edges: any[], gone: any): any[] {
+  const left = edges.filter((edge) => edge !== gone);
+  const moved = compactedHandles(left, gone.target, inputSlotOf(gone.targetHandle));
+  return left.map((edge) => (moved.has(edge.id) ? { ...edge, targetHandle: moved.get(edge.id) } : edge));
+}
+
+describe.each(followed.cases.map((c) => [c.name, c as any] as const))("once a connection above went: %s", (_name, c) => {
+  const said = (name: string) => (/^(?:\[!! )?input_\?(?: !!\])?$/.test(name) ? null : name);
+
+  test("the map calls each layer that is still there as the case says", async () => {
+    const before = calls(await readAutkInput(await handedOnOnceRead(c.below)));
+    const then = await handedOnOnceRead(without(c.below, c.goes));
+
+    expect(then === null ? {} : calls(await readAutkInput(then))).toEqual(c.calls);
+    for (const [name, to] of Object.entries<string | null>(c.names)) if (to && c.calls[to]) expect([name, before[name]]).toEqual([name, c.calls[to]]);
+  });
+
+  test("a map, the edits and the part of an export follow their tables, and one whose table went says so", async () => {
+    const [names, layers, parts] = [c.names, { ...c.names, ...c.edits }, c.parts].map((one) => Object.keys(one));
+    const { nodes, edges, gone } = await canvasOf(c.below, c.goes, {
+      map: { nodeType: AUTARK_LOAD.type, code: JSON.stringify({ map: { layerRefs: names.map((dataRef) => ({ dataRef })) } }) },
+      editor: { nodeType: MAP_EDITOR.type, code: editFeaturesCode({ key: "name", edits: layers.map((name) => ({ op: "remove", ids: ["x"], layer: name })) }) },
+      export: { nodeType: DATA_EXPORT.type, code: DATA_EXPORT.code, widgets: parts.map((value) => ({ name: "part", type: "text", value })) },
+    });
+    const { step, texts } = followedOnCanvas(nodes, edges);
+    step(edges, closedUp(edges, gone));
+
+    const text = (id: string): any => ({ ...nodes.find((node) => node.id === id).data, ...texts.get(id) });
+    const read = readEditFeaturesCode(text("editor").code) as { settings: EditFeaturesSettings };
+    const pairs = (keys: string[], to: Array<string | null>) => Object.fromEntries(keys.map((key, at) => [key, to[at]]));
+    expect(pairs(names, JSON.parse(text("map").code).map.layerRefs.map(({ dataRef }: any) => said(dataRef)))).toEqual(c.names);
+    expect(pairs(layers, read.settings.edits!.map(({ layer: on }) => said(on!)))).toEqual({ ...c.names, ...c.edits });
+    expect(pairs(parts, text("export").widgets.map(({ value }: any) => value))).toEqual(c.parts);
+  });
 });
 
 test("a second pool of one tuple names it as the first does, and so does a node on two circles", async () => {

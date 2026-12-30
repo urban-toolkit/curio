@@ -108,23 +108,24 @@ class _Shown(NamedTuple):
         return self.layer.workspace
 
 
-def _brought(value, one_table) -> list:
+def _brought(value, one_table, several=False) -> list:
     """The layers the input *value* brings a map, as a tab reads them
     (``framesFromPayload`` in ``utils/grammarInput.ts``) and a Map Editor's run
     does (``feature_edits._layers_of``): *one_table* says it is stored as one
     table, which a tab gives no name of its own. What the map gives no place is
     left out, and counts in the places of the others. The layers an input of
     those a view gathered brings have that input's place
-    (``feature_edits.by_its_inputs``)."""
+    (``feature_edits.by_its_inputs``), or, where the map has *several*
+    circles, all the view brings its circle's, a table without shapes among them."""
     import pandas as pd
 
-    from utk_curio.sandbox.util import codec, feature_edits, input_layers
+    from utk_curio.sandbox.util import codec, feature_edits, input_layers, stored_inputs
 
     if one_table:
         if not isinstance(value, pd.DataFrame):
             return []
         return [_Drawn(None, input_layers._workspace_of(value), None, value, note=codec.map_editor_note(vars(value)))]
-    if feature_edits.by_its_inputs(value):
+    if feature_edits.by_its_inputs(value) or several and stored_inputs.was_gathered(value):
         return [
             _Drawn(layer.shown, layer.workspace, layer.fc, layer.frame, own=layer.own, note=layer.note).on_circle(place)
             for place, layers in feature_edits.layers_by_place(value).items() for layer in layers if layer.placed
@@ -173,7 +174,7 @@ class MapLayers:
                 layers.append(layer.on_circle(place))
         else:
             for place, slot in enumerate(slots):
-                for layer in _brought(inputs.get(input_names.input_name(slot)), bool(one_table.get(slot))):
+                for layer in _brought(inputs.get(input_names.input_name(slot)), bool(one_table.get(slot)), len(slots) > 1):
                     layers.append(layer.on_circle(place if len(slots) > 1 else None))
         self._documents = options.get("layers")
         self._tables, self._own = _by_table(layers)

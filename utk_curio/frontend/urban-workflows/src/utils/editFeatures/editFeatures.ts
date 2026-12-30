@@ -578,12 +578,36 @@ export function editsWithoutInputs(code: string, removed: readonly number[], sev
     // The places of a call that stops are those it had.
     return stops ? layer : `${inputName(circle - removed.filter((slot) => slot < circle).length)}${named[2]}`;
   };
-  const next: EditFeaturesSettings = { ...settings };
-  if (settings.layer) next.layer = moved(settings.layer);
-  if (settings.keys) next.keys = Object.fromEntries(Object.entries(settings.keys).map(([layer, key]) => [moved(layer), key]));
-  if (settings.edits) next.edits = settings.edits.map((edit) => (edit.layer ? { ...edit, layer: moved(edit.layer) } : edit));
+  const next = layersRenamed(settings, moved);
   if (!stops) return editFeaturesCode(next, left, comments);
   return removed.reduce((text, slot) => renumberInputReferences(text, slot), editFeaturesCode(next, circles, comments));
+}
+
+/** *settings* with each layer they name under the name *rename* gives it. */
+function layersRenamed(settings: EditFeaturesSettings, rename: (layer: string) => string): EditFeaturesSettings {
+  const next: EditFeaturesSettings = { ...settings };
+  if (settings.layer) next.layer = rename(settings.layer);
+  if (settings.keys) next.keys = Object.fromEntries(Object.entries(settings.keys).map(([layer, key]) => [rename(layer), key]));
+  if (settings.edits) next.edits = settings.edits.map((edit) => (edit.layer ? { ...edit, layer: rename(edit.layer) } : edit));
+  return next;
+}
+
+/**
+ * *code*, a Map Editor node's, after a connection above it went: each layer
+ * of its input that it names under the name *rename* gives it, and one that
+ * *rename* gives none as `input_?`, which a run refuses. *rename* of nothing
+ * says whether the edits that name no layer, which take the only one there is,
+ * still take theirs (null when they do not). Code the node cannot read stays
+ * as it is.
+ */
+export function editsOnRenamedLayers(code: string, rename: (layer?: string) => string | null | undefined): string {
+  const read = readEditFeaturesCode(code);
+  if ("problem" in read || read.settings === undefined) return code;
+  const { settings, circles = 1, comments } = read;
+  const made = new Set((settings.newLayers ?? []).map(({ name }) => name));
+  const next = layersRenamed(settings, (layer) => (made.has(layer) ? layer : rename(layer) ?? inputName(null)));
+  if (!settings.layer && settings.edits?.some((edit) => !edit.layer) && rename() === null) next.layer = inputName(null);
+  return JSON.stringify(next) === JSON.stringify(settings) ? code : editFeaturesCode(next, circles, comments);
 }
 
 /** The columns the features of *fc* carry, in the order the first ones name them. */

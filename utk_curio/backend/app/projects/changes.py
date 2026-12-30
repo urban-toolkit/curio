@@ -50,6 +50,17 @@ def landed(was: Any, wanted: Any, now: dict) -> dict:
     return flow
 
 
+def rewires(was: Any, wanted: Any) -> bool:
+    """Whether the change may take a connection out or draw one: it holds
+    other connections, or a node goes, and its connections with it."""
+    was, wanted = (part if isinstance(part, dict) else {} for part in (was, wanted))
+    had, kept = (
+        {str(node.get("id")) for node in nodes if isinstance(node, dict)} if isinstance(nodes, list) else set()
+        for nodes in (was.get("nodes"), wanted.get("nodes"))
+    )
+    return was.get("edges") != wanted.get("edges") or not had <= kept
+
+
 def _by_id(name: str, entries: Any) -> dict:
     keyed = [] if entries is MISSING else doc_mapping._keyed(entries, "id")
     if keyed is None:
