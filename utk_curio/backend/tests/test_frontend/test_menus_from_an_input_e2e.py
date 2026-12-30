@@ -7,8 +7,9 @@ the borough picked. Block has a menu of those, and a table shows the block picke
   on, and picks a block. With another borough that pick is in no list: Block
   stops and says so, and its menu keeps the pick, marked, until the person picks
   another. The pick is there again after a reopen.
-- On a dashboard, a visitor with no account picks another borough, then one of its
-  blocks. The page came with both lists, and each pick makes one run.
+- On a dashboard, a visitor with no account picks another borough, and Block's menu
+  asks for another block until they pick one. The page came with both lists, and each
+  pick makes one run.
 
 The pictures are tests of their own. What a run makes of each list is
 ``test_runs/test_menus_follow_their_list.py``'s.
@@ -208,10 +209,13 @@ class TestOnADashboard:
     def test_a_visitor_picks_another_borough_and_then_one_of_its_blocks(self, visitor):
         page = visitor.page
         assert GONE in (read_node_error_text(node_locator(page, BLOCK)) or ""), visitor.story()
+        asks = node_locator(page, BLOCK).locator("[data-widget-controls]").get_by_text(GONE)
+        expect(asks).to_be_visible()
         # The table keeps the block it had.
         _shows(page, "Block 174")
 
         _menu_of(page, BLOCK).select_option("7")
+        expect(asks).to_have_count(0)
         visitor.waits_for_runs(2)
         visitor.waits_for("block 7's row", lambda: _shows(page, "Block 7"))
         visitor.waits_for("a list with the pick", lambda: _lists(_menu_of(page, BLOCK), ["7"], "7"))

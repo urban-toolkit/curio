@@ -3,12 +3,13 @@
  * guest's Run All plays it: the node above just made the list, and the run comes
  * while the page still reads it. It waits for that list, then looks the pick up
  * in it, so it goes by neither the list before nor none. On a dashboard, whose
- * visitor runs no node, the menu says nothing of one to run.
+ * visitor runs no node, the menu says nothing of one to run, and says itself that
+ * its pick is gone.
  *
  * CodeEditor is stubbed to show the code it would run.
  */
 import React from "react";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 let mockDashboardOn = false;
 const mockFlow = {
@@ -112,4 +113,18 @@ test("a dashboard's menu with no list yet names no node to run", () => {
   const tile = within(document.querySelector<HTMLElement>("[data-widget-controls]")!);
   expect((tile.getByLabelText("Scheme") as HTMLSelectElement).value).toBe("Kessler");
   expect(tile.queryByText(/^Run Schemes/)).toBeNull();
+});
+
+test("a dashboard's menu says that its pick is gone, until its visitor picks another", async () => {
+  mockDashboardOn = true;
+  renderNode({ path: "art-schemes", dataType: "list" });
+  const tile = within(document.querySelector<HTMLElement>("[data-widget-controls]")!);
+  const gone = 'Scheme: "Kessler" is not in the list of Schemes now. Pick another.';
+  expect(tile.queryByText(gone)).toBeNull();
+
+  await arrive(listOf("WSM6", "BMJ"));
+  expect(tile.getByText(gone)).toBeTruthy();
+
+  fireEvent.change(tile.getByLabelText("Scheme"), { target: { value: "BMJ" } });
+  expect(tile.queryByText(gone)).toBeNull();
 });

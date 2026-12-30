@@ -166,6 +166,7 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
   const listedOptions = useMemo(() => (listed ? optionsOf(listed) : null), [listed]);
   const frozen = disabled || menu?.choices === null;
   const gone = Boolean(menu?.choices) && pick !== "" && !menu!.choices!.includes(pick);
+  const said = problem ?? (gone ? menu?.gone : null);
   // The units sit inside the number's field, at its end.
   const unitsAdornment = options.units
     ? { endAdornment: <InputAdornment position="end">{options.units}</InputAdornment> }
@@ -567,7 +568,7 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
       <span className={`${styles.control} nodrag nowheel`}>
         {control}
         {menu?.note ? <span className={styles.hint}>{menu.note}</span> : null}
-        {problem ? <span className={styles.problem}>{problem}</span> : null}
+        {said ? <span className={styles.problem}>{said}</span> : null}
       </span>
     </ThemeProvider>
   );

@@ -891,8 +891,8 @@ With other data, the menu lists other blocks, and no setting changes.
   node to run. After a change above it, the menu keeps the list of the last run,
   and says so.
 - When the value is not in the list, the menu marks it **(not in the list
-  now)**, and the node stops before its code runs. Pick another, or put the
-  data back.
+  now)** and asks for another, on a dashboard too, and the node stops before its
+  code runs. Pick one, or put the data back.
 - A text of your own at the start of the list, such as `all of them`, is right
   with any data, so it makes a good default. The node's code says what it means.
 - The list holds texts: write a number or a date as you want it read, such as

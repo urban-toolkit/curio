@@ -1007,9 +1007,9 @@ export function pickedDataset(
 
 /** *widgets* as their controls show them: each dataset widget an input picks
  * holding the dataset its input's value picks, or nothing until it can be
- * picked, and each menu with its choices, and with a note unless *notes* is
- * false (`withMenu`). Never saved: a run picks again from what its input
- * holds. */
+ * picked, and each menu with its choices, what is said of a pick they lack, and
+ * a note unless *notes* is false (`withMenu`). Never saved: a run picks again
+ * from what its input holds. */
 export function withPickedValues(
   widgets: readonly WidgetDef[],
   inputs: readonly InputScope[],
@@ -1018,7 +1018,7 @@ export function withPickedValues(
   return widgets.map((widget) =>
     widget.type === "dataset" && isPicked(widget)
       ? { ...widget, value: pickedDataset("", widget, inputs, "python").id ?? "" }
-      : withMenu(widget, inputs, notes),
+      : withMenu(widget, inputs, notes, true),
   );
 }
 
@@ -1079,6 +1079,14 @@ const counted = (n: number) => n.toLocaleString("en-US");
 /** What the node on *input* is called, else the input's own name. */
 const sourceOf = (input: InputScope) => input.label ?? inputName(input.slot);
 
+/** What is said of the pick of *widget*, a menu, that *choices*, the list of
+ * *input*, lack, or null. */
+function goneFromList(widget: WidgetDef, input: InputScope, choices: readonly string[] | null): string | null {
+  const pick = effectiveValue(widget);
+  if (choices === null || pick === "" || choices.includes(pick as string)) return null;
+  return `${widget.label || widget.name}: ${JSON.stringify(pick)} is not in the list of ${sourceOf(input)} now. Pick another.`;
+}
+
 /**
  * Why a run stops at *widget*, a menu, or null: its pick must be in the list
  * its input holds, once somebody has read it. Its words name the widget and
@@ -1106,18 +1114,20 @@ function menuProblem(widget: WidgetDef, inputs: readonly InputScope[], language:
     const which = choices.length === 1 ? "its one choice" : `one of its ${counted(choices.length)} choices`;
     return `${label}: nothing is picked yet. Pick ${which}.`;
   }
-  return `${label}: ${JSON.stringify(pick)} is not in the list of ${sourceOf(input)} now. Pick another.`;
+  return goneFromList(widget, input, choices);
 }
 
 /** *widget*, when it is a menu, with its choices as its control draws them,
  * from what its input holds, and, with *notes*, the node to run for them or how
- * old they are. Any other widget is kept as it is. */
-export function withMenu(widget: WidgetDef, inputs: readonly InputScope[], notes = true): WidgetDef {
+ * old they are, and, *alone*, with no list of problems beside it, what is said
+ * of a pick they lack. Any other widget is kept as it is. */
+export function withMenu(widget: WidgetDef, inputs: readonly InputScope[], notes = true, alone = false): WidgetDef {
   if (!isMenu(widget)) return widget;
   const address = choicesFrom(widget);
   const input = inputs.find((i) => i.slot === address?.slot);
   const { choices, problem } = input ? menuChoices(widget, input) : { choices: null, problem: null };
   const menu: Menu = { choices, note: null };
+  if (alone && input) menu.gone = goneFromList(widget, input, choices);
   if (notes && input && problem === null && !input.reading) {
     const source = sourceOf(input);
     if (choices === null) {

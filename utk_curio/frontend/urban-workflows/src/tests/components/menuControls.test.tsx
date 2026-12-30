@@ -62,6 +62,12 @@ describe("the control", () => {
     expect(screen.queryByText(NOTES)?.textContent ?? null).toBe(note);
   });
 
+  test("a pick the list lacks is said once, in the tab's list of problems", () => {
+    renderEditor({ widgets: [menu("BMJ")], inputs: [listed()], userCode: "return [!! scheme !!]" });
+    const said = screen.getAllByText('Scheme: "BMJ" is not in the list of Schemes now. Pick another.');
+    expect(said.map((at) => at.closest("ul")?.getAttribute("aria-label"))).toEqual(["References that do not resolve"]);
+  });
+
   test("two choices that look alike are told apart by their quotes", () => {
     renderEditor({ widgets: [menu("A")], inputs: [listed({ value: ["A", "A ", "B"] })] });
     expect(rowsOf(control())).toEqual(['"A"', '"A "', "B"]);

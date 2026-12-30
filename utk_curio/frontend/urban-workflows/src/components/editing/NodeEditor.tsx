@@ -433,8 +433,9 @@ function NodeEditor({
         ? widgets.filter((widget) => !ownWidgets.includes(widget.name))
         : widgets;
     // As the controls show them: a dataset widget an input picks holds the
-    // dataset the value on its input picks, and a menu its choices, with no
-    // word of a node to run on a dashboard, whose visitor runs none.
+    // dataset the value on its input picks, and a menu its choices and what is
+    // said of a pick they lack, with no word of a node to run on a dashboard,
+    // whose visitor runs none.
     const shownControls = useMemo(
         () => withPickedValues(controlWidgets, inputs, !dashboardOn),
         [widgets, ownWidgets, inputs, dashboardOn],

@@ -68,6 +68,8 @@ export interface Menu {
   choices: string[] | null;
   /** The node to run for them, or how old they are. */
   note: string | null;
+  /** What is said of a pick they lack, where no list of problems says it. */
+  gone?: string | null;
 }
 
 export interface WidgetDef {
