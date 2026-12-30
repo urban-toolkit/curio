@@ -2,8 +2,9 @@
 it, and what ``/output-file`` serves.
 
 ``curio_export(data, name)`` writes a table as CSV, a GeoDataFrame as GeoJSON,
-a raster as GeoTIFF and anything else as JSON, under a name that ends in its
-format's extension, and returns that name, which is the node's output. A tuple,
+or as vector map tiles when the name ends in ``.pmtiles``, a raster as GeoTIFF
+and anything else as JSON, under a name that ends in its format's extension,
+and returns that name, which is the node's output. A tuple,
 list or dict that holds a table or a raster, a bundle's parts, is one zip: a
 file per part named after its label, and ``bundle.json``. ``part=`` writes one
 part, named by its label, its key or its position. No frame is ever written as
@@ -248,6 +249,11 @@ def _data(kind):
     ("trees.csv", "geodataframe", "trees.geojson"),
     ("trees.geojson", "table", "trees.csv"),
     ("trees.parquet", "dict", "trees.json"),
+    # A layer's own ending, vector map tiles, and no other data's.
+    ("trees.pmtiles", "geodataframe", "trees.pmtiles"),
+    ("trees.PMTiles", "geodataframe", "trees.PMTiles"),
+    ("trees.pmtiles", "table", "trees.csv"),
+    ("trees.pmtiles", "dict", "trees.json"),
     # Any other ending is part of the name.
     ("trees.v2", "table", "trees.v2.csv"),
     # One plain name: no folders, accents, spaces or hidden files.
@@ -442,6 +448,282 @@ def test_a_frame_inside_a_part_is_refused_and_no_frame_is_ever_written_as_text(t
     with pytest.raises(TypeError, match="the data holds a pandas Series"):
         export({"heights": pd.Series([10, 12])}, "series", output_file)
     assert list(folder.iterdir()) == []
+
+
+# -- vector map tiles ----------------------------------------------------------
+
+def _shapes(kind):
+    """Three rows of *kind*, in the meters of UTM zone 16N (EPSG:26916), in
+    Chicago's Loop: the first two cross the edges of tiles, and the last is a
+    few meters long."""
+    from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon, box
+
+    hole = [(447410.5, 4637105.2), (447610.9, 4637155.4), (447500.1, 4637301.8)]
+    return {
+        "lines": [
+            LineString([(447000.25, 4637000.5), (447310.7, 4637120.3), (447318.2, 4637125.9), (448390.1, 4636490.9)]),
+            MultiLineString([[(447050, 4637900), (448950.4, 4637905.6)], [(447050, 4637950), (447051.5, 4638420.75)]]),
+            LineString([(447700.1, 4637400.2), (447703.6, 4637401.9)]),
+        ],
+        "areas": [
+            Polygon([(447000.5, 4637000), (447900, 4636950.3), (448100.7, 4637800.1), (447020, 4637700)], [hole]),
+            MultiPolygon([box(448200, 4637000, 448212.4, 4637009.1), box(448300, 4637000, 449300, 4637600)]),
+            box(447700.1, 4637900.2, 447706.4, 4637904.8),
+        ],
+        "points": [
+            Point(447000.25, 4637000.5), MultiPoint([(447500.3, 4637100.8), (448900.6, 4638000.4)]),
+            Point(447700.1, 4637400.2),
+        ],
+    }[kind]
+
+
+def _layer(shapes, columns=None, crs="EPSG:26916"):
+    import geopandas as gpd
+
+    return gpd.GeoDataFrame(columns or {"n": range(len(shapes))}, geometry=shapes, crs="EPSG:26916").to_crs(crs)
+
+
+def _drawn(path):
+    """What the deepest zoom of the tiles at *path* holds of each row, by its
+    number: its columns, and its pieces as one shape in EPSG:26916. Read uncut,
+    so where two tiles meet is no edge."""
+    import geopandas as gpd
+
+    return gpd.read_file(path, engine="pyogrio", CLIP="NO").to_crs("EPSG:26916").dissolve("mvt_id", aggfunc="first")
+
+
+def _columns(drawn):
+    """The columns of what is *drawn*, a value a row has none of as None."""
+    return {
+        name: [None if pd.isna(value) else value for value in drawn[name]] for name in drawn.columns.drop("geometry")
+    }
+
+
+def _farthest_corner(layer, drawn):
+    """How far a corner of *layer* lies from what is *drawn* of its row at most,
+    in meters on the ground: from its line, its point or its area's edge."""
+    import shapely
+
+    shapes = drawn.geometry.to_numpy().copy()
+    areas = shapely.get_dimensions(shapes) == 2
+    shapes[areas] = shapely.boundary(shapes[areas])
+    corners, row = shapely.get_coordinates(layer.geometry.to_crs("EPSG:26916").to_numpy(), return_index=True)
+    return shapely.distance(shapely.points(corners), shapes[row]).max()
+
+
+def _described(path):
+    """The first and the deepest zoom of the PMTiles file at *path*, and what it
+    says of itself, read as a browser reads JSON: no ``Infinity`` or ``NaN``."""
+    import gzip
+    import struct
+
+    def no_json(constant):
+        raise AssertionError(f"{constant} in the file's description")
+
+    data = path.read_bytes()
+    start, length = struct.unpack_from("<QQ", data, 24)
+    return data[100], data[101], json.loads(gzip.decompress(data[start:start + length]), parse_constant=no_json)
+
+
+@pytest.mark.parametrize("crs", ["EPSG:4326", "EPSG:26916", "EPSG:3435"], ids=["degrees", "meters", "feet"])
+@pytest.mark.parametrize("kind", ["lines", "areas", "points"])
+def test_a_layer_named_pmtiles_is_vector_map_tiles_with_every_column_and_each_corner_in_its_place(tmp_path, kind, crs):
+    """A corner lies on the grid of zoom 15, within 0.16 m of its place at
+    Chicago's latitude, and each column reads back: a time as its text, a list
+    or a dict as JSON, and an empty value as none."""
+    layer = _layer(_shapes(kind), {
+        "name": ["Clark Street", "Árvore", None], "stops": [3, 0, 12], "width": [7.25, float("nan"), 3.5],
+        "open": [True, False, True], "built": pd.to_datetime(["1908-05-01", None, "2024-01-05 10:30"], format="mixed"),
+        "tags": [["bus", "bike"], None, []], "osm": [{"lanes": 2, "ref": None}, {}, None],
+    }, crs)
+
+    path = _exported(tmp_path, layer, "streets.pmtiles")
+
+    assert path.read_bytes().startswith(b"PMTiles") and os.listdir(path.parent) == ["streets.pmtiles"]
+    drawn = _drawn(path)
+    assert _columns(drawn) == {
+        "name": ["Clark Street", "Árvore", None], "stops": [3, 0, 12], "width": [7.25, None, 3.5],
+        "open": [True, False, True], "built": ["1908-05-01T00:00:00", None, "2024-01-05T10:30:00"],
+        "tags": ['["bus", "bike"]', None, "[]"], "osm": ['{"lanes": 2, "ref": null}', "{}", None],
+    }
+    assert list(drawn.index) == [0, 1, 2] and _farthest_corner(layer, drawn) <= 0.16
+
+
+@pytest.mark.parametrize("meters, first", [(10, 15), (25_000, 10), (400_000, 6)])
+def test_the_tiles_start_at_the_zoom_where_the_layer_fits_on_one_and_their_layer_is_named_as_the_file(
+    tmp_path, meters, first,
+):
+    from shapely.geometry import Point
+
+    layer = _layer([Point(447000, 4637000), Point(447000 + meters, 4637000)])
+    lowest, deepest, said = _described(_exported(tmp_path, layer, "stops.v2.pmtiles"))
+
+    assert (lowest, deepest, said["name"]) == (first, 15, "stops.v2")
+    assert [(each["id"], each["fields"]) for each in said["vector_layers"]] == [("stops.v2", {"n": "Number"})]
+
+
+def _crowded_block():
+    """12,000 short lines in one block, each with a text no other has: a tile
+    of the deepest zoom holds more than the 500 KB at which GDAL writes one
+    coarser."""
+    import numpy as np
+    import shapely
+
+    rng = np.random.default_rng(1)
+    starts = rng.uniform(0, 400, (12_000, 2)) + (447_300, 4_637_250)
+    lines = shapely.linestrings(np.stack([starts, starts + rng.uniform(1, 9, (12_000, 2))], axis=1))
+    return _layer(list(lines), {"key": [rng.bytes(32).hex() for _ in range(12_000)]})
+
+
+#: What a write of tiles that did not come out whole says first.
+NOT_WHOLE = "^streets.pmtiles could not be written whole, so there is no file: "
+
+
+def test_a_layer_past_gdals_own_limits_keeps_its_rows_and_its_corners(tmp_path, monkeypatch, capsys):
+    """Past 500 KB a tile GDAL writes it coarser and warns, and past a limit it
+    is given it says nothing: with either, there is no file."""
+    from utk_curio.sandbox.util import vector_tiles
+
+    layer = _crowded_block()
+    drawn = _drawn(_exported(tmp_path, layer, "streets.pmtiles"))
+    assert len(drawn) == len(layer) and _farthest_corner(layer, drawn) <= 0.16
+    assert capsys.readouterr().out == ""
+
+    os.remove(tmp_path / "run" / "streets.pmtiles")
+    for limits, words in (
+        ({}, "At least one tile exceeded the default maximum tile size of 500000 bytes"),
+        ({"MAX_FEATURES": 5_000}, "rows are missing that it has room for"),
+    ):
+        monkeypatch.setattr(vector_tiles, "NO_LIMITS", limits)
+        with pytest.raises(OSError, match=NOT_WHOLE + words):
+            _exported(tmp_path, layer, "streets.pmtiles")
+        assert os.listdir(tmp_path / "run") == []
+
+
+def test_the_node_says_how_many_rows_the_tiles_leave_out_and_an_area_that_crosses_itself_stays(tmp_path, capsys):
+    """GDAL leaves an area that crosses itself out of each tile whose edge cuts
+    it, with no word."""
+    from shapely.geometry import LineString, MultiPolygon, Polygon, box
+
+    x, y = 447_000, 4_637_000
+    path = _exported(tmp_path, _layer([
+        Polygon([(x, y), (x + 2500, y + 2500), (x + 2500, y), (x, y + 2500)]),
+        LineString([(x, y), (x + 0.01, y)]),
+        None,
+        MultiPolygon([box(x, y, x + 1500, y + 1500), box(x + 700, y + 700, x + 2600, y + 2600)]),
+        box(x, y, x + 100, y + 0.05),
+        Polygon(),
+        LineString([(x, y), (x, y)]),
+    ]), "plazas.pmtiles")
+
+    assert capsys.readouterr().out == (
+        "plazas.pmtiles leaves out 3 of 7 rows, too small to draw at its deepest zoom.\n"
+        "plazas.pmtiles leaves out 2 of 7 rows, with no shape.\n"
+    )
+    drawn = _drawn(path)
+    assert list(drawn["n"]) == [0, 3]
+    assert list(drawn.area) == pytest.approx([2 * 2500 * 1250 / 2, 1500 ** 2 + 1900 ** 2 - 800 ** 2], rel=1e-3)
+
+
+def test_no_column_is_lost_to_another_or_to_the_names_gdal_has_for_its_own(tmp_path):
+    """GDAL reads two names that differ in case alone as one column, and
+    ``OGC_FID`` and ``mvt_id`` as a row's number."""
+    layer = _layer(_shapes("lines"), {
+        "Status": ["a", "b", "c"], "status": ["x", "y", "z"], "OGC_FID": [50, 60, 70], "mvt_id": [5, 6, 7],
+        7: [1.5, float("inf"), 2], "highway": ["residential", ["service", "alley"], 3], "empty": [None] * 3,
+        "large": pd.Series([1, 2 ** 63 + 5, 3], dtype="uint64"), "kind": pd.Categorical(["bus", None, "bike"]),
+        "month": pd.period_range("2024-01", periods=3, freq="M"),
+    }).set_index(pd.Index(["s1", "s2", "s3"], name="street"))
+
+    path = _exported(tmp_path, layer, "streets.pmtiles")
+
+    _described(path)
+    assert _columns(_drawn(path)) == {
+        "street": ["s1", "s2", "s3"], "Status": ["a", "b", "c"], "status_1": ["x", "y", "z"],
+        "OGC_FID_1": [50, 60, 70], "mvt_id_1": [5, 6, 7], "7": [1.5, None, 2.0],
+        "highway": ["residential", '["service", "alley"]', "3"], "empty": [None] * 3,
+        "large": ["1", str(2 ** 63 + 5), "3"], "kind": ["bus", None, "bike"],
+        "month": ["2024-01", "2024-02", "2024-03"],
+    }
+
+
+@pytest.mark.parametrize("why, what, then", [
+    ("no coordinate system", "it has no coordinate system", 'layer.set_crs("EPSG:4326")'),
+    ("no rows", "no row of the layer has a shape", "name the file streets.geojson"),
+    ("no shapes", "no row of the layer has a shape", "name the file streets.geojson"),
+    ("feet called degrees", "3 of 3 rows: they lie off the web map", "Check the layer's coordinate system (WGS 84)"),
+])
+def test_a_layer_that_tiles_cannot_hold_is_refused_saying_what_to_do(tmp_path, why, what, then):
+    layer = _layer(_shapes("points"), crs="EPSG:3435")
+    layer = {
+        "no coordinate system": lambda: layer.set_crs(None, allow_override=True),
+        "no rows": lambda: layer.iloc[:0],
+        "no shapes": lambda: layer.set_geometry([None] * 3, crs=layer.crs),
+        "feet called degrees": lambda: layer.set_crs("EPSG:4326", allow_override=True),
+    }[why]()
+
+    with pytest.raises(ValueError, match="^streets.pmtiles ") as refused:
+        _exported(tmp_path, layer, "streets.pmtiles")
+    assert what in str(refused.value) and then in str(refused.value)
+    assert os.listdir(tmp_path / "run") == []
+
+
+def test_a_raster_or_several_values_named_pmtiles_keep_their_own_format_and_a_part_is_tiles(tmp_path):
+    import rasterio
+
+    with rasterio.open(_geotiff(tmp_path / "heights.tif")) as raster:
+        assert _exported(tmp_path, raster, "heights.pmtiles").name == "heights.tif"
+
+    layers = (_labelled(TREES.copy(), "Trees"), _labelled(_stations(), "Stations"))
+    path = _exported(tmp_path, layers, "layers.pmtiles")
+    assert path.name == "layers.zip" and _zip(path)[0] == ["Trees.csv", "Stations.geojson", "bundle.json"]
+
+    path = _exported_part(tmp_path, layers, "Stations", "stations.pmtiles")
+    assert path.name == "stations.pmtiles" and list(_drawn(path)["name"]) == ["Clark/Lake", "Grand"]
+
+
+def test_the_same_layer_under_the_same_name_is_the_same_file_of_tiles_byte_for_byte(tmp_path):
+    first = _exported(tmp_path, _crowded_block(), "streets.pmtiles").read_bytes()
+    assert _exported(tmp_path, _crowded_block(), "streets.pmtiles").read_bytes() == first
+
+
+def test_a_write_of_tiles_that_fails_half_way_leaves_no_file_and_nothing_beside_it(tmp_path):
+    """The process may write no file larger than this, as on a disk that fills.
+    GDAL leaves a part of the file there."""
+    import resource
+
+    layer, held = _crowded_block(), resource.getrlimit(resource.RLIMIT_FSIZE)
+    for most in (16 * 1024, 256 * 1024, 1024 * 1024):
+        resource.setrlimit(resource.RLIMIT_FSIZE, (most, held[1]))
+        try:
+            with pytest.raises(OSError, match=NOT_WHOLE + ".* The disk may be full"):
+                _exported(tmp_path, layer, "streets.pmtiles")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, held)
+        assert os.listdir(tmp_path / "run") == []
+
+
+@pytest.mark.parametrize("lost, words", [
+    ("the end of the file", "what GDAL wrote does not read back"),
+    ("all of the file", "what GDAL wrote does not read back"),
+    ("a row", "rows are missing that it has room for"),
+])
+def test_a_file_of_tiles_gdal_ends_short_without_an_error_is_no_file(tmp_path, monkeypatch, lost, words):
+    """As on a disk that filled at the end of the write: GDAL reads such a file
+    back with fewer rows, and says nothing."""
+    import pyogrio
+
+    write_arrow = pyogrio.write_arrow
+
+    def written_short(table, path, **options):
+        write_arrow(table[:-1] if lost == "a row" else table, path, **options)
+        if lost != "a row":
+            os.truncate(path, os.path.getsize(path) - 10 if lost == "the end of the file" else 0)
+
+    monkeypatch.setattr(pyogrio, "write_arrow", written_short)
+    with pytest.raises(OSError, match=NOT_WHOLE + words):
+        _exported(tmp_path, _layer(_shapes("areas")), "streets.pmtiles")
+    assert os.listdir(tmp_path / "run") == []
 
 
 # -- where a run keeps it ------------------------------------------------------

@@ -97,8 +97,8 @@ def _on_the_web_map(frame, name: str):
     off = ~(np.abs(shapely.bounds(shapes[there])) <= WORLD / 2 + 1).all(axis=1)
     if off.any():
         raise ValueError(
-            f"{name} has no place for {int(off.sum()):,} of {len(shapes):,} rows: they lie off the web map, which ends 85 "
-            f"degrees north and south. Check the layer's coordinate system ({frame.crs.name}), or cut the layer there."
+            f"{name} has no place for {int(off.sum()):,} of {len(shapes):,} rows: they lie off the web map, which ends "
+            f"85 degrees north and south. Check the layer's coordinate system ({frame.crs.name}), or cut it there."
         )
     crossed = (shapely.get_dimensions(shapes) == 2) & ~shapely.is_valid(shapes)
     shapes[crossed] = shapely.make_valid(shapes[crossed], method="structure", keep_collapsed=False)
@@ -111,7 +111,8 @@ def _table(frame, shapes):
     columns = codec.index_as_columns(pd.DataFrame(frame.drop(columns=frame.geometry.name)))
     # Marked as a shape is, or pyogrio makes an empty column of it in the file.
     row = pa.field(ROW, pa.int64(), metadata={"ARROW:extension:name": "ogc.wkb"})
-    table = pa.table([shapely.to_wkb(shapes), np.arange(len(shapes))], schema=pa.schema([(SHAPE, pa.large_binary()), row]))
+    own = pa.schema([(SHAPE, pa.large_binary()), row])
+    table = pa.table([shapely.to_wkb(shapes), np.arange(len(shapes))], schema=own)
     for place, name in enumerate(codec._stored_column_names([ROW, SHAPE, ROW_READ, *columns.columns])[3:]):
         table = table.append_column(name, _column(columns.iloc[:, place]))
     return table
@@ -150,8 +151,8 @@ def _by_gdal(table, path: str, first: int) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            pyogrio.write_arrow(table, path, driver="PMTiles", geometry_name=SHAPE, geometry_type="Unknown", crs="EPSG:3857",
-                                MINZOOM=first, MAXZOOM=DEEPEST, **NO_LIMITS)
+            pyogrio.write_arrow(table, path, driver="PMTiles", geometry_name=SHAPE, geometry_type="Unknown",
+                                crs="EPSG:3857", MINZOOM=first, MAXZOOM=DEEPEST, **NO_LIMITS)
         except RuntimeError as failed:
             # Cut, and from None: GDAL's words can hold all of a statement that failed.
             raise _not_whole(name, f"{str(failed)[:200]} The disk may be full.") from None
