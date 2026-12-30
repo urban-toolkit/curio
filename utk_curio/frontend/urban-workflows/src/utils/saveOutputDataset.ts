@@ -64,7 +64,7 @@ export const DEFAULT_SAVE_OUTPUT_DATASET = defaultSaveOutputDatasetFromEnv();
  *
  * A pinned tile renders from its input, so the node feeding it has to have its
  * output in the Data Catalog for the dashboard to draw without a run
- * (``dashboardSourceNodeIds`` picks those nodes). This is on top of the per-node
+ * (``pinnedSourceNodeIds`` picks those nodes). This is on top of the per-node
  * Save toggle, never instead of it.
  *
  * A dataset-palette node is the exception and stays off: its output IS an

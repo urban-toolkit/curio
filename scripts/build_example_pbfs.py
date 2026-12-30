@@ -96,6 +96,10 @@ AREAS = {
     # Example 46: the borough, without what stands across its rivers, and without its shops, trees and signals,
     # a quarter of the file.
     "manhattan": Area(place="Manhattan, New York, USA", boundaries=("Manhattan",), within="Manhattan", points=False),
+    # Example 47: Central Park south of 79th Street and Midtown north of 53rd, with every
+    # building within 700 m of them, whose shade can reach there. Both its loaders read it
+    # as a box.
+    "central_park_south": Area(box=(40.7544, -73.9928, 40.7872, -73.9530), boundaries=()),
 }
 
 #: A closed way is a polygon when it has one of these keys, with any value but

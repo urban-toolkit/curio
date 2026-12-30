@@ -1,0 +1,877 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "47-central-park-tower-shadows",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/47-central-park-tower-shadows.json",
+    "sha256": "ff953e8aab0770e3fe1ca53d6787042edb85630a2ec62d5bccd6f03dbffddf09",
+    "walkthrough": "docs/examples/47-central-park-tower-shadows.md"
+  },
+  "prompt": "How much sun do the seven tall towers built south of Central Park take from the park, which buildings shade it the most, and would shorter towers of the same floor area take less? Everything comes from the OpenStreetMap extract in this checkout at docs/examples/data/central_park_south.osm.pbf. In steps that only load, take the parks, the water and the streets for the maps with Autark, and the buildings one by one, those around the ground I measure too; name that ground, a box of 1,920 by 2,200 m in UTM zone 18N, with New York's time zone, and give every building piece with no height one near the mean of the others. No later step may name the city. List where the sun stands every 15 minutes from 8 AM to 4 PM on each day of November and December 2026, once for everything, and again for every day of the year. Set up three scenarios I can compare: the city without the towers, taken out on a map that I can edit; the city as built; and the seven drawn again half as tall, the tallest of them from blocks whose heights I set. In each, measure how long every 4 m square of open ground is in shade: the mean of a day, the longest without a break, and the share of the time. The steps that load those buildings, stack the blocks, list the sun and measure the shade are not part of the standard node set, so whatever provides them needs installing first. I draw the area to study, the park south of 79th Street, on the map of the shade. For it and for the rest of the ground, give the shade in each scenario and what changes between two scenarios I pick by their number: the hectares added and removed, and those that gain more than 30 and more than 60 minutes. Refuse two that were not measured alike. Show me maps, all from one view: the shade of the ground, the walls and the roofs on one scale, where I choose the measure and hide ground with little of it; the shade that one scenario adds or removes, red and blue; the buildings by how much they shade the study area, linked to a chart that ranks the first eight; and a score of each spot over the year, its share of shade in each month times twelve weights I can set. Chart the hectares in shade by month, and the same by weight. Put the views and their settings on a dashboard, with a note that says what is asked.",
+  "context": null,
+  "required": {
+    "datasets": [],
+    "packages": [
+      "curio.building-proposals@1",
+      "curio.openstreetmap@1",
+      "curio.shade@1"
+    ],
+    "paths": [
+      "docs/examples/data/central_park_south.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "analysis1",
+        "type": "curio.building-proposals/stack-blocks",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization7",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform2",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform3",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint1",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis7",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis8",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis9",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis10",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis11",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization8",
+        "type": "curio.builtin/vis-simple",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": false
+      },
+      {
+        "ref": "visualization9",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization10",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization11",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar1",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar2",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar3",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar4",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar5",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar6",
+        "type": "curio.shade/shade-casters",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis12",
+        "type": "curio.shade/sun-steps",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis13",
+        "type": "curio.shade/sun-steps",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "analysis1",
+        "to": "grammar1",
+        "kind": "data"
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "visualization7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "transform1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform1",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform2",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform2",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform2",
+        "to": "visualization5",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform2",
+        "to": "visualization6",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform2",
+        "to": "visualization7",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform2",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "transform2",
+        "to": "grammar3",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "transform2",
+        "to": "grammar6",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "transform3",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "transform3",
+        "to": "visualization4",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform3",
+        "to": "grammar2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "transform2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar1",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar2",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar5",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis12",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis13",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis8",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis9",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis4",
+        "to": "analysis7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization5",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis6",
+        "to": "grammar4",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis7",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization8",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization6",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis9",
+        "to": "visualization9",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "visualization10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis10",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis10",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "transform3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "analysis6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "grammar3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "grammar4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "grammar5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "grammar6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis11",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "visualization11",
+        "to": "visualization7",
+        "kind": "interaction"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis10",
+        "kind": "data"
+      },
+      {
+        "from": "grammar1",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "grammar1",
+        "to": "analysis7",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "grammar2",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar2",
+        "to": "analysis7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar3",
+        "to": "analysis8",
+        "kind": "data"
+      },
+      {
+        "from": "grammar3",
+        "to": "analysis9",
+        "kind": "data"
+      },
+      {
+        "from": "grammar4",
+        "to": "analysis11",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar5",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "grammar5",
+        "to": "analysis7",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "grammar5",
+        "to": "analysis11",
+        "kind": "data"
+      },
+      {
+        "from": "grammar6",
+        "to": "visualization7",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "grammar6",
+        "to": "visualization11",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "grammar3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis13",
+        "to": "grammar1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis13",
+        "to": "grammar2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis13",
+        "to": "grammar4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis13",
+        "to": "grammar5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis13",
+        "to": "grammar6",
+        "kind": "data",
+        "slot": 1
+      }
+    ],
+    "sources": {
+      "datasetIds": [],
+      "paths": [
+        "docs/examples/data/central_park_south.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "ground"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis10",
+      "mustMention": [
+        "height"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "weight"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "transform3",
+      "mustMention": [
+        "tower"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "transform1",
+      "mustMention": [
+        "tower"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "block"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis13",
+      "mustMention": [
+        "sun"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis12",
+      "mustMention": [
+        "year"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar2",
+      "mustMention": [
+        "shade"
+      ],
+      "outputKind": "raster"
+    },
+    {
+      "ref": "grammar5",
+      "mustMention": [
+        "shade"
+      ],
+      "outputKind": "raster"
+    },
+    {
+      "ref": "grammar1",
+      "mustMention": [
+        "shade"
+      ],
+      "outputKind": "raster"
+    },
+    {
+      "ref": "analysis6",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar4",
+      "mustMention": [
+        "roof"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "scenario"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis9",
+      "mustMention": [
+        "month"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "analysis8",
+      "mustMention": [
+        "score"
+      ],
+      "outputKind": "raster"
+    },
+    {
+      "ref": "grammar6",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar3",
+      "mustMention": [
+        "month"
+      ],
+      "outputKind": "raster"
+    }
+  ],
+  "execution": {
+    "mode": "browser",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/vis-simple",
+      "curio.builtin/vis-vega",
+      "curio.shade/measure-shade",
+      "curio.shade/shade-casters"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "browser-only-execution",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "The Shade package's nodes and the Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-30",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the OpenStreetMap extract appears only as its path."
+  },
+  "notes": "The study that the paper of Shadow Accrual Maps closes with, on the Shade package's nodes. The nodes that load alone know the city: the extract twice, the ground with its clock, and three Map Editors that hold what a person draws on this city's map, two of them the scenarios' towers, each linked to the map it edits on. One Measure Shade a scenario takes the same Sun Steps and the same ground, and two Python nodes read the three in the order of their circles, the first for the shade of the study area and the second, which also reads the first, for the change between two. Another Measure Shade takes the walls and roofs, another the months, and Shade Casters the buildings behind the shade. A raster cannot go to a chart, so the score of the year has a Python node beside the months' table."
+}

@@ -26,6 +26,7 @@ import type { NodeEmptyReason } from "./nodeEmptyState";
 import { activeGeometryName } from "./parsing";
 import { tabNumbers, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
+import { keepTables } from "./tablesHeld";
 
 export type FrameType = "dataframe" | "geodataframe" | "raster";
 
@@ -366,8 +367,11 @@ function keepPlace(payload: unknown, artifact: string | undefined, part?: number
   storedPlaces.set(payload, { artifact, ...(part === undefined ? {} : { part }) });
 }
 
-/** *frames*, as they were read from the artifact *source*, each table's place there kept (`keepPlace`). */
-function readFrom(source: string | undefined, frames: GrammarFrame[]): GrammarFrame[] {
+/** The frames *found* in the artifact *source*, each table's place there kept (`keepPlace`), and what it holds when they are all of it, with no value beside them (utils/tablesHeld). */
+function readFrom(source: string | undefined, { frames, refs, skipped, values = [] }: ReturnType<typeof framesFromPayload>): GrammarFrame[] {
+  if (source && frames.length > 0 && refs.length + skipped.length + values.length === 0) {
+    keepTables(source, frames.map(({ dataType, name, fromBundle, index }) => ({ at: fromBundle ? index : 0, one: { dataType, layerName: name } })));
+  }
   for (const frame of frames) {
     if (frame.dataType !== "raster") keepPlace(frame.payload, source, frame.fromBundle ? frame.index : undefined);
   }
@@ -463,16 +467,16 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
       const index = numbers[at];
       // A circle left out (a Map Editor node's, on an Autark map) brings nothing.
       if (item === null) return;
-      const raster = rasterFrame(item, opts, { fromBundle: true, index, circle: index, part: at });
+      const place = { fromBundle: true, index, circle: index };
+      const one = isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null
+        ? frameOf(item.dataType, item.data, item, null, place) : rasterFrame(item, opts, { ...place, part: at });
       const several = opts.bundles && !opts.source && isObject(item) && item.dataType === "outputs" && Array.isArray(item.data);
       if (several || (isObject(item) && typeof item.path === "string" && item.path)) {
         refs.push({ index, ref: item });
-      } else if (isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null) {
-        // The one tab of a Data Pool on this circle is counted after the tables with no rows before it.
-        if (opts.bundles) frames.push(...framesWithNoRows(item, index).slice(0, placeOfOne(item).index));
-        frames.push(frameOf(item.dataType, item.data, item, null, { fromBundle: true, index, circle: index }));
-      } else if (raster) {
-        frames.push(raster);
+      } else if (one) {
+        // The one tab of a Data Pool on this circle is counted among the pool's tables with no rows, each in its place.
+        const none = opts.bundles ? framesWithNoRows(item, index) : [];
+        frames.push(...none.slice(0, placeOfOne(item).index), one, ...none.slice(placeOfOne(item).index));
       } else if (opts.values && isValueEnvelope(item)) {
         values.push({ circle: index, value: plainValue(item) });
       } else {
@@ -602,7 +606,7 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
 
   const rasterOpts: RasterOptions = { rasters: opts.rasters, bundles: opts.bundles };
   const found = framesFromPayload(envelope, { ...rasterOpts, source, values: opts.values });
-  const frames = [...readFrom(source, found.frames)];
+  const frames = [...readFrom(source, found)];
   const skipped = [...found.skipped];
   const values = [...(found.values ?? [])];
   for (const { index, ref } of found.refs) {
@@ -641,7 +645,7 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
     // tuple, a pool with tabs) or a raster brings each of them, under the
     // input's position.
     const inner = (opts.bundles || opts.rasters) && fetched != null
-      ? readFrom(ref.path, framesFromPayload(fetched, { ...rasterOpts, source: ref.path }).frames).filter(
+      ? readFrom(ref.path, framesFromPayload(fetched, { ...rasterOpts, source: ref.path })).filter(
         (frame) => opts.bundles || frame.dataType === "raster",
       )
       : [];

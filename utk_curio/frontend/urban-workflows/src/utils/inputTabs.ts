@@ -10,6 +10,7 @@ import { refusalIn } from "../services/refusedReads";
 import { carriesItsRows, gathersInputs, sandboxArtifactId } from "./flowOutputRef";
 import { everyTab, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
+import { keepTables } from "./tablesHeld";
 import { RASTER_DATA_TYPE } from "./raster/rasterWire";
 
 /** A Python node's raster as the sandbox answers for it: its envelope's data is
@@ -64,7 +65,8 @@ const unwrapToKnown = (v: any): any => {
 // reads it (utils/grammarInput). One that names them already, as an Autark
 // node hands it on, keeps its own, and says which artifact named it
 // (`namedBy`). An input that holds no table nor raster of its own has no tabs.
-const tabsOf = (value: any, artifact: string | null): any[] => {
+// *places* is told the place of each tab among what the input holds.
+const tabsOf = (value: any, artifact: string | null, places: number[] = []): any[] => {
   const named = (item: any) => (artifact && namesItsArtifact(item) ? { ...item, namedBy: artifact } : item);
   const placed = (item: any, part: number) =>
     artifact && isPythonRaster(item) && !namesItsArtifact(item) ? { ...item, artifact, part } : named(item);
@@ -73,7 +75,11 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
   const x = keyedFramesAsOutputs(value) ?? value;
   if (x == null) return [];
   if (x.dataType === 'outputs' && Array.isArray(x.data)) {
-    return x.data.flatMap((item: any, part: number) => (item ? [placed(item, part)] : []));
+    return x.data.flatMap((item: any, part: number) => {
+      if (!item) return [];
+      places.push(part);
+      return [placed(item, part)];
+    });
   }
   if (Array.isArray(x)) {
     const tabs: any[] = [];
@@ -106,6 +112,7 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
           ...(typeof rec.workspace === 'string' && rec.workspace ? { workspace: rec.workspace } : {}),
         });
       }
+      if (tabs.length > places.length) places.push(part);
     });
     return tabs;
   }
@@ -184,7 +191,9 @@ function tabsAsItCame(w: any): any[] {
 /** The tabs of an input read from its artifact, *fileId*, which held *raw*. */
 function tabsAsStored(w: any, fileId: string, raw: any): any[] {
   const known = unwrapToKnown(raw);
-  const tabs = isPythonRaster(known) ? [] : tabsOf(known, fileId);
+  const places: number[] = [];
+  const tabs = isPythonRaster(known) ? [] : tabsOf(known, fileId, places);
+  keepTables(fileId, tabs.length > 0 ? tabs.map((one, at) => ({ at: places[at] ?? 0, one })) : [{ at: 0, one: known }], Array.isArray(known));
   if (tabs.length > 0) return tabs;
   const stored = typeof raw?.dataType === 'string' && raw.dataType ? { dataType: raw.dataType } : {};
   return [typeof w.dataType === 'string' && w.dataType ? w : { ...w, ...stored }];

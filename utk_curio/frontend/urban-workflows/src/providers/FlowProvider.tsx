@@ -245,7 +245,7 @@ const FlowProvider = ({
     // The doc an agent's applied code is the server's in, once the canvas binds.
     const codeDocRef = useRef<AppliedCodeDoc | null>(null);
     const {
-        applyNodeContent, addNode, propagateDownstreamInputs, applyOutput,
+        applyNodeContent, addNode, propagateDownstreamInputs, applyOutput, followConnection,
         onEdgesDelete: dropEdges, onNodesDelete: dropNodes,
     } = useGraphEdits({
         setNodes, setEdges, reactFlow, workflowNameRef, outputsRef, markNodeStaleRef, setOutputs,
@@ -268,7 +268,7 @@ const FlowProvider = ({
     }, [dropEdges, onceDrawn]);
 
     const { onConnect, isValidConnection, handOverAlongEdges } = useConnect({
-        markDirtyRef, reactFlow, showToast, markNodeStaleRef, applyOutput, setEdges,
+        markDirtyRef, reactFlow, showToast, markNodeStaleRef, applyOutput, followConnection, setEdges,
         workflowNameRef, outputsRef,
     });
 

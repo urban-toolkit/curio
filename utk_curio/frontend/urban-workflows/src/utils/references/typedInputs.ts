@@ -2,8 +2,9 @@
  * The inputs a chart's or a map's document names by typing them (#662):
  * `"data": {"name": "input_1"}` in a Vega-Lite spec, `"dataRef": "input_1"` in
  * an Autark document. Each is the name the node reads that input by, after its
- * place among the wired ones (`inputTableName`); a chip names its input by its
- * circle and is renamed with the code's (`renumberInputReferences`).
+ * place among the wired ones or among a Data Pool's tabs (`inputTableName`); a
+ * chip names its input by its circle and is renamed with the code's
+ * (`renumberInputReferences`).
  *
  * A typed name is one only where the grammar reads a table or a dataset by
  * its name: a column, a title or a row that reads like one is left alone. The
@@ -11,7 +12,6 @@
  * outside a string, or that somebody is typing, is read too, and all that is
  * not renamed keeps its spacing.
  */
-import { inputTableName } from "../../contracts/autkGrammar";
 import { VEGA_LITE, inputName, referenceText } from "./codeReferences";
 
 /** An object of a document: the key that holds it, or its list, the object
@@ -83,7 +83,7 @@ const TABLES = new Set(["dataRef", "joinDataRef", "mapRef", "afterRef", "outputT
 const KNOWN_BY = new Map([["layer", "title"], ["source", "id"], ["target", "id"]]);
 
 /** A typed input, `input_1`, or `input_1_1`, the next table with no name that input brings. */
-const TYPED_RE = /^input_(0|[1-9]\d*)(_[1-9]\d*)?$/;
+export const TYPED_RE = /^input_(0|[1-9]\d*)(?:_([1-9]\d*))?$/;
 /** The same as a SQL query writes it, bare or in quotes. */
 const QUERIED_RE = /^["']?\s*(input_(?:0|[1-9]\d*)(?:_[1-9]\d*)?)["']?$/;
 
@@ -174,26 +174,21 @@ function namingATable(texts: HeldText[]): HeldText[] {
 export const AUTK_GRAMMAR = "autk-grammar";
 
 /**
- * *document*, a Vega-Lite spec or an Autark document as *grammar* says, after
- * the input at *removedPlace* among the node's wired ones lost its edge and
- * the ones after it each moved up a place: the inputs it types count one less,
- * and the removed one becomes its chip, `[!! input_? !!]`, which reports
- * itself. A chip, in a SQL query too, is left as it is: it was renamed before.
+ * *document*, a Vega-Lite spec or an Autark document as *grammar* says, with
+ * each input it types under the name *rename* gives it, and one *rename* gives
+ * none, whose connection went, as its chip, `[!! input_? !!]`, which reports
+ * itself. A chip, in a SQL query too, is left as it is: it names a circle.
  */
-export function renumberTypedInputs(
+export function renameTypedInputs(
   document: string,
-  removedPlace: number,
   grammar: typeof VEGA_LITE | typeof AUTK_GRAMMAR,
+  rename: (name: string) => string | null,
 ): string {
   const texts = textsOf(document);
   let out = "";
   let last = 0;
   for (const { text, start } of grammar === VEGA_LITE ? texts.filter(namesADataset) : namingATable(texts)) {
-    const renamed = text.replace(TYPED_RE, (name: string, digits: string, more = "") => {
-      const place = Number(digits);
-      if (place < removedPlace) return name;
-      return place === removedPlace ? referenceText(inputName(null)) : inputTableName(place - 1) + more;
-    });
+    const renamed = TYPED_RE.test(text) ? rename(text) ?? referenceText(inputName(null)) : text;
     if (renamed === text) continue;
     out += document.slice(last, start) + renamed;
     last = start + text.length;

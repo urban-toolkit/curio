@@ -22,7 +22,7 @@ function uniqueEdgeId(base: string, edges: Edge[]): string {
 }
 
 export function useConnect({
-    markDirtyRef, reactFlow, showToast, markNodeStaleRef, applyOutput, setEdges,
+    markDirtyRef, reactFlow, showToast, markNodeStaleRef, applyOutput, followConnection, setEdges,
     workflowNameRef, outputsRef,
 }: {
     markDirtyRef: React.MutableRefObject<() => void>;
@@ -30,6 +30,7 @@ export function useConnect({
     showToast: ReturnType<typeof useToastContext>["showToast"];
     markNodeStaleRef: React.MutableRefObject<(nodeId: string) => void>;
     applyOutput: ReturnType<typeof useGraphEdits>["applyOutput"];
+    followConnection: ReturnType<typeof useGraphEdits>["followConnection"];
     setEdges: React.Dispatch<React.SetStateAction<Edge[]>>;
     workflowNameRef: React.MutableRefObject<string>;
     outputsRef: React.MutableRefObject<IOutput[]>;
@@ -257,6 +258,11 @@ export function useConnect({
                     const resultRestored = !!sourceAddedByLoad && !!targetAddedByLoad
                         && target.data?.output?.code === "success";
                     if (!resultRestored) markNodeStaleRef.current(conn.target as string);
+                    // The doc brings a connection another tab drew with the names that followed it.
+                    const circle = inputSlotOf(conn.targetHandle);
+                    if (growing && !skipValidation && wiredInputSlots(edges, target.id).some((slot) => slot > circle)) {
+                        followConnection(edges, { ...conn, id: "drawn" } as Edge);
+                    }
                     if (!restoredByLoad) {
                         applyOutput(
                             inNodeType as NodeType,

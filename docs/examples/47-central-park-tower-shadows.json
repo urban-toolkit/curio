@@ -1,0 +1,2173 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Heat and climate",
+        "Building and energy"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "the-question",
+        "type": "curio.builtin/note",
+        "x": 0,
+        "y": 481,
+        "width": 560,
+        "height": 420,
+        "content": "**How much sun do the seven towers built south of Central Park take from it, which buildings shade it the most, and would shorter towers of the same floor area take less?**\n\nThree scenarios answer it, from the same city, days and hours: the city **without the towers**, **as built**, and with towers **half as tall** that hold the same floor area.\n\n- **Days and hours** sets when. It opens on November and December, from 8 AM to 4 PM.\n- **Shade to show** switches between the mean shade of a day and the longest without a break.\n- **Change in shade** compares two scenarios, by their number.\n- **Study area** and **Proposal** are Map Editors: draw another area, or change the buildings, on the map each is linked to.\n",
+        "goal": "Say what the dataflow asks and how to use it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "The shade of the seven towers",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 480,
+        "dashboardHeight": 440
+      },
+      {
+        "id": "the-area",
+        "type": "curio.builtin/python-computation",
+        "x": 18,
+        "y": 1797,
+        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The ground to measure, 53rd to 79th Street, in the meters of its UTM zone, so that it lies square to its cells.\narea = gpd.GeoDataFrame({\"name\": [\"area\"]}, geometry=[box(585720, 4512720, 587640, 4514920)], crs=32618)\n\n# The clock that its hours are counted on. Sun Steps reads it.\narea[\"time_zone\"] = \"America/New_York\"\nreturn area\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Name the ground to measure and the clock its hours are counted on.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Area"
+      },
+      {
+        "id": "city-ground",
+        "type": "curio.builtin/autk-grammar",
+        "x": 18,
+        "y": 2227,
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/central_park_south.osm.pbf\",\n      \"outputTableName\": \"city\",\n      \"queryArea\": {\n        \"bbox\": [\n          -73.9848,\n          40.7596,\n          -73.9612,\n          40.7801\n        ]\n      },\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"parks\",\n          \"water\",\n          \"roads\"\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the parks, the water and the streets, for the maps.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City"
+      },
+      {
+        "id": "city-buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "x": 18,
+        "y": 1142,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings, those around the area too, each with one id.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/central_park_south.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": []
+            }
+          ]
+        },
+        "title": "Buildings"
+      },
+      {
+        "id": "city-layers",
+        "type": "curio.builtin/python-computation",
+        "x": 738,
+        "y": 1142,
+        "content": "import zlib\n\n# Every piece of a building gets a height. One that the source has none for takes the mean of the other buildings, each\n# by its tallest piece, moved up or down from building to building by at most a quarter of it, or by one standard\n# deviation where that is less.\nbuildings = input_0.copy()\nknown = buildings[\"height\"] > buildings[\"min_height\"]\ntallest = buildings[known].groupby(\"building_id\")[\"height\"].max()\nmean, most = tallest.mean(), min(tallest.mean() / 4, tallest.std(ddof=0))\ndraw = buildings[\"building_id\"].map(lambda building: zlib.crc32(str(building).encode()) / 2**32)\nestimate = (mean + most * (2 * draw - 1)).round(1)\n\n# One whose base stands higher than that is as thick as it.\ntop = estimate.where(estimate > buildings[\"min_height\"], buildings[\"min_height\"] + estimate)\nbuildings[\"height\"] = buildings[\"height\"].where(known, top)\nbuildings[\"height_from\"] = buildings[\"height_from\"].where(known, \"estimated\")\n\n# So that a map raises them to their heights.\nbuildings.metadata = {\"layerType\": \"buildings\"}\nreturn buildings\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Give every piece of a building a height.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City layers"
+      },
+      {
+        "id": "study-area",
+        "type": "curio.builtin/edit-features",
+        "x": 680,
+        "y": 2172,
+        "width": 640,
+        "height": 560,
+        "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"add\", \"id\": 1, \"layer\": \"study_area\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[587426, 4514510], [586935, 4513598], [586894, 4513528], [586708, 4513185], [586676, 4513202], [586662, 4513203], [586654, 4513196], [586629, 4513149], [586622, 4513147], [586616, 4513148], [585984, 4513491], [585981, 4513527], [585965, 4513553], [585977, 4513570], [586055, 4513723], [586691, 4514902], [587426, 4514510]]]}, \"values\": {\"name\": \"Central Park south of 79th Street\"}},\n], key=\"name\", new_layers=[{\"name\": \"study_area\", \"geometry\": \"Polygon\", \"properties\": [{\"name\": \"name\", \"type\": \"text\"}]}], crs=\"EPSG:32618\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the area to study on the map of the shade.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Study area"
+      },
+      {
+        "id": "month-weights",
+        "type": "curio.builtin/python-computation",
+        "x": 18,
+        "y": 3357,
+        "content": "import pandas as pd\n\n# How welcome shade is in each month, from -1, not at all, to 1.\nweights = [!! weights !!]\nif len(weights) != 12:\n    raise ValueError(f\"Give twelve weights, one for each month: there are {len(weights)}.\")\nreturn pd.DataFrame({\"month\": range(1, 13), \"weight\": weights}).clip({\"month\": 1, \"weight\": -1}, {\"month\": 12, \"weight\": 1})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Say in which months shade is welcome.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "weights",
+              "type": "number-list",
+              "label": "Weight of each month, January to December",
+              "default": [
+                -1,
+                -1,
+                -0.5,
+                0,
+                0.5,
+                1,
+                1,
+                1,
+                0.5,
+                0,
+                -0.5,
+                -1
+              ]
+            }
+          ]
+        },
+        "title": "Month weights",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 1290,
+        "dashboardWidth": 900,
+        "dashboardHeight": 130
+      },
+      {
+        "id": "days-and-hours",
+        "type": "curio.shade/sun-steps",
+        "x": 738,
+        "y": 1572,
+        "height": 520,
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List where the sun stands over the area, step by step.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              },
+              "value": "From the first day"
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01",
+              "value": "2026-11-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              },
+              "value": 61
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00",
+              "value": "08:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 8
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        },
+        "title": "Days and hours",
+        "dashboardPinned": true,
+        "dashboardX": 490,
+        "dashboardY": 0,
+        "dashboardWidth": 410,
+        "dashboardHeight": 440
+      },
+      {
+        "id": "twelve-months",
+        "type": "curio.shade/sun-steps",
+        "x": 738,
+        "y": 2812,
+        "height": 520,
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List where the sun stands on every day of the year, at the same hours.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              },
+              "value": "Whole year"
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01",
+              "value": "2026-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00",
+              "value": "08:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 8
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        },
+        "title": "Twelve months"
+      },
+      {
+        "id": "without-proposal",
+        "type": "curio.builtin/edit-features",
+        "x": 1440,
+        "y": 481,
+        "width": 640,
+        "height": 560,
+        "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"remove\", \"ids\": [\"relation/14745244\", \"way/261504064\", \"relation/15578644\", \"way/261504062\", \"way/260283692\", \"way/636639123\", \"way/265345788\"], \"label\": \"The seven towers\"},\n], key=\"building_id\", crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Remove the seven towers.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Proposal"
+      },
+      {
+        "id": "without-city",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2200,
+        "y": 911,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#943b09\",\n        \"stroke\": false,\n        \"title\": \"Cleared sites\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"layerType\": \"buildings\",\n        \"color\": \"#dfe3e8\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"title\": \"Buildings\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the city to edit it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Proposed city"
+      },
+      {
+        "id": "without-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 2318,
+        "y": 481,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the open ground is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_minutes",
+                "longest_shade_minutes",
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade in the period"
+      },
+      {
+        "id": "built-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 1498,
+        "y": 1695,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the open ground is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_minutes",
+                "longest_shade_minutes",
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade in the period"
+      },
+      {
+        "id": "half-proposal",
+        "type": "curio.builtin/edit-features",
+        "x": 1440,
+        "y": 2619,
+        "width": 640,
+        "height": 560,
+        "content": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"remove\", \"ids\": [\"relation/14745244\", \"way/261504064\", \"relation/15578644\", \"way/261504062\", \"way/260283692\", \"way/636639123\", \"way/265345788\"], \"label\": \"The seven towers\"},\n    {\"op\": \"add\", \"id\": \"drawn/1\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9809106, 40.766122], [-73.9812826, 40.7662784], [-73.981216, 40.7663706], [-73.9813302, 40.7664184], [-73.981122, 40.7667049], [-73.9806346, 40.7664997], [-73.9806697, 40.7664513], [-73.9806015, 40.7664228], [-73.9807298, 40.7662438], [-73.9808004, 40.7662732], [-73.9809106, 40.766122]]]}, \"values\": {\"name\": \"Central Park Tower, half as tall\", \"height\": 236.0, \"min_height\": None, \"design\": 1}, \"label\": \"Central Park Tower, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/2\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9776669, 40.7648582], [-73.977518, 40.7650632], [-73.9773214, 40.7649813], [-73.9775744, 40.7646304], [-73.9777298, 40.7646948], [-73.9776233, 40.7648407], [-73.9776669, 40.7648582]]]}, \"values\": {\"name\": \"111 West 57th Street, half as tall\", \"height\": 217.5, \"min_height\": None}, \"label\": \"111 West 57th Street, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/3\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9721792, 40.7616025], [-73.9719274, 40.7619561], [-73.9715212, 40.7617867], [-73.9717731, 40.7614358], [-73.9721792, 40.7616025]]]}, \"values\": {\"name\": \"432 Park Avenue, half as tall\", \"height\": 212.8, \"min_height\": None}, \"label\": \"432 Park Avenue, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/4\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9786862, 40.7615855], [-73.9783921, 40.7619919], [-73.9783085, 40.7619578], [-73.9781089, 40.7622254], [-73.9776214, 40.7620256], [-73.9777776, 40.7618099], [-73.9778906, 40.7618568], [-73.9779305, 40.7618022], [-73.9778187, 40.7617553], [-73.9781092, 40.7613507], [-73.9786862, 40.7615855]]]}, \"values\": {\"name\": \"53 West 53, half as tall\", \"height\": 160.0, \"min_height\": None}, \"label\": \"53 West 53, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/5\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9786775, 40.7654005], [-73.9788433, 40.765174], [-73.9794284, 40.7654188], [-73.9790738, 40.7659093], [-73.9788077, 40.7657944], [-73.9789954, 40.7655339], [-73.9786775, 40.7654005]]]}, \"values\": {\"name\": \"One57, half as tall\", \"height\": 153.0, \"min_height\": None}, \"label\": \"One57, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/6\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9805185, 40.7668887], [-73.9805911, 40.7667894], [-73.9806347, 40.7668069], [-73.9806565, 40.7667764], [-73.9810321, 40.7669329], [-73.9808698, 40.7671576], [-73.9805025, 40.7670048], [-73.9803367, 40.7672321], [-73.9801177, 40.7671401], [-73.9802436, 40.7669683], [-73.9804119, 40.7670391], [-73.9804991, 40.7669192], [-73.9805391, 40.7669357], [-73.9805609, 40.7669062], [-73.9805185, 40.7668887]]]}, \"values\": {\"name\": \"220 Central Park South, half as tall\", \"height\": 145.0, \"min_height\": None}, \"label\": \"220 Central Park South, half as tall\"},\n    {\"op\": \"add\", \"id\": \"drawn/7\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[-73.9702522, 40.7639455], [-73.9700017, 40.7642892], [-73.9697344, 40.7641778], [-73.969985, 40.7638341], [-73.9702522, 40.7639455]]]}, \"values\": {\"name\": \"520 Park Avenue, half as tall\", \"height\": 118.8, \"min_height\": None}, \"label\": \"520 Park Avenue, half as tall\"},\n], key=\"building_id\", crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Remove the seven towers. Draw each again, half as tall with the floor area it has.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Proposal"
+      },
+      {
+        "id": "half-city",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3080,
+        "y": 2619,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#943b09\",\n        \"stroke\": false,\n        \"title\": \"Cleared sites\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"layerType\": \"buildings\",\n        \"color\": \"#dfe3e8\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"title\": \"Buildings\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the city to edit it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Proposed city"
+      },
+      {
+        "id": "half-tower",
+        "type": "curio.building-proposals/stack-blocks",
+        "x": 2318,
+        "y": 2619,
+        "content": "\"\"\"Stack Blocks.\n\nInput: a layer of buildings, such as a Map Editor gives, in which a column\nmarks the outlines to build on. Returns the layer with one to six blocks in\nplace of each marked outline, a row for each, and every other building as it\ncame. An Autark map draws it as buildings.\n\nThe Widgets tab gives the blocks from the ground up: their heights in meters,\na first 0 keeping the outline's own, and their widths and depths, in percent\nof the outline's box or in meters along its sides.\n\"\"\"\n\nfrom building_proposals import stack_blocks\n\nreturn stack_blocks(\n    input_0,\n    heights=[!! heights !!],\n    widths=[!! widths !!],\n    depths=[!! depths !!],\n    sizes=[!! sizes !!],\n    floor_height=float([!! floor_height !!]),\n    floor_area=float([!! floor_area !!]),\n    mark_column=[!! mark_column !!],\n    id_column=[!! id_column !!],\n    height_column=[!! height_column !!],\n    base_column=[!! base_column !!],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Stand the tallest one's blocks on its outline.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "heights",
+              "type": "number-list",
+              "label": "Block heights, ground up (m)",
+              "default": [
+                40
+              ],
+              "value": [
+                236.0
+              ]
+            },
+            {
+              "name": "widths",
+              "type": "number-list",
+              "label": "Block widths",
+              "default": [
+                100
+              ]
+            },
+            {
+              "name": "depths",
+              "type": "number-list",
+              "label": "Block depths",
+              "default": [
+                100
+              ]
+            },
+            {
+              "name": "sizes",
+              "type": "choice",
+              "label": "Widths and depths in",
+              "default": "percent",
+              "options": {
+                "choices": [
+                  "percent",
+                  "meters"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "floor_height",
+              "type": "number",
+              "label": "Floor height",
+              "default": 3.4,
+              "options": {
+                "min": 1,
+                "step": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "floor_area",
+              "type": "number",
+              "label": "Floor area wanted, 0 for any",
+              "default": 0,
+              "options": {
+                "min": 0,
+                "units": "m²"
+              }
+            },
+            {
+              "name": "mark_column",
+              "type": "text",
+              "label": "Mark column",
+              "default": "design"
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column",
+              "default": "building_id"
+            },
+            {
+              "name": "height_column",
+              "type": "text",
+              "label": "Height column",
+              "default": "height"
+            },
+            {
+              "name": "base_column",
+              "type": "text",
+              "label": "Base column",
+              "default": "min_height"
+            }
+          ]
+        },
+        "title": "Tower"
+      },
+      {
+        "id": "half-shade",
+        "type": "curio.shade/measure-shade",
+        "x": 4078,
+        "y": 2619,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the open ground is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_minutes",
+                "longest_shade_minutes",
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade in the period"
+      },
+      {
+        "id": "buildings-on-the-area",
+        "type": "curio.builtin/python-computation",
+        "x": 1498,
+        "y": 2125,
+        "content": "# The buildings that stand on the area, each with all its pieces. The others still cast shade on it.\nbuildings, area = input_0, input_1\nreaches = buildings.intersects(area.to_crs(buildings.crs).union_all())\nreturn buildings[buildings[\"building_id\"].isin(buildings.loc[reaches, \"building_id\"])]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the buildings that stand on the area, each whole.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Buildings on the area"
+      },
+      {
+        "id": "shade-on-buildings",
+        "type": "curio.shade/measure-shade",
+        "x": 2318,
+        "y": 1695,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the walls and the roof of each building are in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "surfaces"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 8
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_minutes",
+                "longest_shade_minutes"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade on the buildings"
+      },
+      {
+        "id": "what-to-show",
+        "type": "curio.builtin/python-computation",
+        "x": 4078,
+        "y": 1695,
+        "content": "import numpy as np\nimport rasterio\n\n# What a map colors: the measure chosen, with nothing on the ground where it is under the least minutes.\nshade, buildings = [!! input_0:shade !!], input_1\nbands = {\"Gross\": \"shade_minutes\", \"Continuous\": \"longest_shade_minutes\"}\nband = bands.get([!! measure !!])\nminutes = shade.read(shade.descriptions.index(band) + 1)\nminutes[np.abs(minutes) < [!! least !!]] = np.nan\n\npath = curio_output_file(\"shade-to-show.tif\")\nwith rasterio.open(path, \"w\", **{**shade.profile, \"count\": 1}) as raster:\n    raster.write(minutes, 1)\n    raster.set_band_description(1, \"minutes\")\nshown = {\"ground\": rasterio.open(path)}\n\n# Walls and roofs by the same measure, so that one legend holds for both. The new table says again that it holds buildings.\nif buildings is not None:\n    shown[\"buildings\"] = buildings.assign(minutes=buildings[band])\n    shown[\"buildings\"].metadata = {\"layerType\": \"buildings\"}\nreturn shown\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Pick the measure the map colors, and hide ground with little of it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure",
+              "type": "choice",
+              "label": "Shade to show",
+              "default": "Gross",
+              "options": {
+                "choices": [
+                  "Gross",
+                  "Continuous"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "least",
+              "type": "number",
+              "label": "Hide ground with less than",
+              "default": 0,
+              "options": {
+                "min": 0,
+                "max": 1440,
+                "step": 5,
+                "units": "min a day"
+              }
+            }
+          ]
+        },
+        "title": "Shade to show",
+        "dashboardPinned": true,
+        "dashboardX": 18,
+        "dashboardY": 500,
+        "dashboardWidth": 864,
+        "dashboardHeight": 190
+      },
+      {
+        "id": "shade-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 4840,
+        "y": 1695,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_3:study_area !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#304689\",\n        \"opacity\": 0.25,\n        \"stroke\": \"#304689\",\n        \"title\": \"Study area\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"id\"\n        ]\n      },\n      {\n        \"dataRef\": \"[!! input_2:ground !!]\",\n        \"getFnv\": \"minutes\",\n        \"colorMapInterpolator\": \"interpolateOranges\",\n        \"colorMapRange\": [!! minutes !!],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.6\n        },\n        \"legend\": true,\n        \"title\": \"Minutes in shade a day. When: see Days and hours\"\n      },\n      {\n        \"dataRef\": \"[!! input_2:buildings !!]\",\n        \"layerType\": \"buildings\",\n        \"getFnv\": \"minutes\",\n        \"colorMapInterpolator\": \"interpolateOranges\",\n        \"colorMapRange\": [!! minutes !!],\n        \"title\": \"Walls and roofs, by the same minutes\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the shade on the ground and on the buildings, on one scale.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "minutes",
+              "type": "range",
+              "label": "Colors run from, to (minutes)",
+              "default": [
+                0,
+                480
+              ]
+            }
+          ]
+        },
+        "title": "Shade",
+        "dashboardPinned": true,
+        "dashboardX": 18,
+        "dashboardY": 700,
+        "dashboardWidth": 864,
+        "dashboardHeight": 560
+      },
+      {
+        "id": "study-area-shade",
+        "type": "curio.builtin/python-computation",
+        "x": 4958,
+        "y": 1219,
+        "content": "import geopandas as gpd\nimport numpy as np\nfrom rasterio.features import geometry_mask\n\n# The shade on each study area in each scenario, and on the rest of the ground measured. Open ground alone counts, and\n# the hours the sun is up. Shapes with one name are one area.\nareas = [!! input_0:study_area !!].fillna({\"name\": \"Another area\"}).dissolve(\"name\", as_index=False, sort=False)\nscenarios, names = (input_1, input_2, input_3), [!! names !!]\nif len(names) != len(scenarios):\n    raise ValueError(f\"Name each scenario, in the order of the circles: there are {len(scenarios)}, and {len(names)} names.\")\n\nrows = []\nfor number, (name, shade) in enumerate(zip(names, scenarios), start=1):\n    share, minutes = (shade.read(shade.descriptions.index(band) + 1).astype(float) for band in (\"shade_share\", \"shade_minutes\"))\n    hectares = abs(shade.transform.a * shade.transform.e) / 10_000\n    places = areas.to_crs(shade.crs)\n    within = {place: ~geometry_mask([shape], share.shape, shade.transform) for place, shape in zip(places[\"name\"], places.geometry)}\n    within[\"The rest of the ground\"] = ~np.any(list(within.values()), axis=0)\n    for (place, cells), shape in zip(within.items(), [*areas.geometry, None]):\n        cells = cells & ~np.isnan(share)\n        if not cells.any() and shape is not None:\n            raise ValueError(f\"{place} holds none of the open ground that was measured. Draw it on the ground the map colors.\")\n        if not cells.any():\n            continue\n        rows.append({\n            \"area\": place, \"number\": number, \"scenario\": name, \"open_ground_ha\": cells.sum() * hectares, \"shade_ha\": share[cells].sum() * hectares,\n            \"mean_minutes\": minutes[cells].mean(), \"most_minutes\": minutes[cells].max(), \"geometry\": shape,\n        })\nreturn gpd.GeoDataFrame(rows, crs=areas.crs).round({\"open_ground_ha\": 1, \"shade_ha\": 1, \"mean_minutes\": 1, \"most_minutes\": 0})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add up the shade on each study area in each scenario.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "names",
+              "type": "text-list",
+              "label": "The scenarios, in the order of the circles",
+              "default": [
+                "Without the towers",
+                "As built",
+                "Half as tall"
+              ]
+            }
+          ]
+        },
+        "title": "Study area shade"
+      },
+      {
+        "id": "change-in-shade",
+        "type": "curio.builtin/python-computation",
+        "x": 5720,
+        "y": 1504,
+        "content": "import numpy as np\nimport pandas as pd\nimport rasterio\nfrom rasterio.features import geometry_mask\n\n# What changes from one scenario to another, cell by cell, and in all on each study area.\nareas, scenarios = input_0, (input_1, input_2, input_3)\nfirst, second = [!! before !!], [!! after !!]\nbefore, after = scenarios[first - 1], scenarios[second - 1]\nif (before.shape, before.transform, before.crs) != (after.shape, after.transform, after.crs):\n    raise ValueError(\"The two scenarios are measured on different cells. Give both the same area and spacing.\")\nif before.tags().get(\"sun_tolerance\") != after.tags().get(\"sun_tolerance\"):\n    raise ValueError(\"The two scenarios take different directions of the sun as one. Give both the same Sun directions as one within.\")\n\npath = curio_output_file(f\"change-in-shade-{first}-{second}.tif\")\nchange = {}\nwith rasterio.open(path, \"w\", **before.profile) as raster:\n    for number, band in enumerate(before.descriptions, start=1):\n        change[band] = after.read(after.descriptions.index(band) + 1) - before.read(number)\n        raster.write(change[band], number)\n        raster.set_band_description(number, band)\n\n# The totals: hectares count a cell by the share of the hours that it gains or loses.\nshare, minutes = (change[band].astype(float) for band in (\"shade_share\", \"shade_minutes\"))\nhectares = abs(before.transform.a * before.transform.e) / 10_000\nnames = areas.drop_duplicates(\"number\").set_index(\"number\")[\"scenario\"]\nplaces = areas[areas[\"number\"] == first]\ndrawn = places[places.geometry.notna()].to_crs(before.crs)\nmasks = {place: ~geometry_mask([shape], share.shape, before.transform) for place, shape in zip(drawn[\"area\"], drawn.geometry)}\nrows = []\nfor place in places[\"area\"]:\n    cells = masks.get(place, ~np.any(list(masks.values()), axis=0)) & ~np.isnan(minutes)\n    gained, more = share[cells], pd.Series(minutes[cells])\n    rows.append({\n        \"area\": place, \"from\": names[first], \"to\": names[second],\n        \"added_ha\": gained[gained > 0].sum() * hectares, \"removed_ha\": np.abs(gained[gained < 0]).sum() * hectares, \"in_all_ha\": gained.sum() * hectares,\n        \"past_30_minutes_ha\": (more > 30).sum() * hectares, \"past_60_minutes_ha\": (more > 60).sum() * hectares,\n        \"mean_minutes\": more.mean(), \"most_minutes\": more.max(),\n    })\nreturn {\"totals\": pd.DataFrame(rows).round(1), \"shade\": rasterio.open(path)}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take one scenario's shade from another's, cell by cell and in all.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "before",
+              "type": "number",
+              "label": "From scenario",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 3,
+                "step": 1
+              }
+            },
+            {
+              "name": "after",
+              "type": "number",
+              "label": "To scenario",
+              "default": 2,
+              "options": {
+                "min": 1,
+                "max": 3,
+                "step": 1
+              }
+            }
+          ]
+        },
+        "title": "Change in shade",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 450,
+        "dashboardWidth": 445,
+        "dashboardHeight": 190
+      },
+      {
+        "id": "what-changed",
+        "type": "curio.builtin/python-computation",
+        "x": 6412,
+        "y": 1504,
+        "content": "import numpy as np\nimport rasterio\n\n# What a map colors: the measure chosen, with nothing on the ground where it is under the least minutes.\nshade, buildings = [!! input_0:shade !!], input_1\nbands = {\"Gross\": \"shade_minutes\", \"Continuous\": \"longest_shade_minutes\"}\nband = bands.get([!! measure !!])\nminutes = shade.read(shade.descriptions.index(band) + 1)\nminutes[np.abs(minutes) < [!! least !!]] = np.nan\n\npath = curio_output_file(\"shade-to-show.tif\")\nwith rasterio.open(path, \"w\", **{**shade.profile, \"count\": 1}) as raster:\n    raster.write(minutes, 1)\n    raster.set_band_description(1, \"minutes\")\nshown = {\"ground\": rasterio.open(path)}\n\n# Walls and roofs by the same measure, so that one legend holds for both. The new table says again that it holds buildings.\nif buildings is not None:\n    shown[\"buildings\"] = buildings.assign(minutes=buildings[band])\n    shown[\"buildings\"].metadata = {\"layerType\": \"buildings\"}\nreturn shown\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Pick the measure the map colors, and hide ground where it changes little.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure",
+              "type": "choice",
+              "label": "Shade to show",
+              "default": "Gross",
+              "options": {
+                "choices": [
+                  "Gross",
+                  "Continuous"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "least",
+              "type": "number",
+              "label": "Hide ground with less than",
+              "default": 30,
+              "options": {
+                "min": 0,
+                "max": 1440,
+                "step": 5,
+                "units": "min a day"
+              }
+            }
+          ]
+        },
+        "title": "Shade to show",
+        "dashboardPinned": true,
+        "dashboardX": 1395,
+        "dashboardY": 450,
+        "dashboardWidth": 445,
+        "dashboardHeight": 190
+      },
+      {
+        "id": "change-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 7105,
+        "y": 1806,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_3:study_area !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#304689\",\n        \"opacity\": 0.25,\n        \"stroke\": \"#304689\",\n        \"title\": \"Study area\"\n      },\n      {\n        \"dataRef\": \"[!! input_2:ground !!]\",\n        \"getFnv\": \"minutes\",\n        \"colorMapInterpolator\": \"interpolateRdBu\",\n        \"colorMapReverse\": true,\n        \"colorMapCenter\": 0,\n        \"colorMapRange\": [!! change !!],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0,\n          \"opacityMax\": 0.95,\n          \"gamma\": 0.6\n        },\n        \"legend\": true,\n        \"title\": \"Minutes in shade a day, added or removed. When: see Days and hours\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the shade that one scenario adds to another, or takes from it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "change",
+              "type": "range",
+              "label": "Colors run from, to (minutes)",
+              "default": [
+                -90,
+                90
+              ]
+            }
+          ]
+        },
+        "title": "Shade added and removed",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 650,
+        "dashboardWidth": 900,
+        "dashboardHeight": 610
+      },
+      {
+        "id": "totals-table",
+        "type": "curio.builtin/vis-simple",
+        "x": 6365,
+        "y": 1064,
+        "width": 620,
+        "height": 360,
+        "content": "",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show the shade on each study area, and what changes there.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Totals",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 0,
+        "dashboardWidth": 1810,
+        "dashboardHeight": 440
+      },
+      {
+        "id": "who-casts-it",
+        "type": "curio.shade/shade-casters",
+        "x": 1498,
+        "y": 5,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"casters\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\"\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2:study_area !!]\",\n        \"strategy\": {\"type\": \"inside\", \"spacing\": [!! spacing !!]}\n      },\n      \"aggregation\": {\"type\": \"casters\", \"rule\": \"[!! credit !!]\", \"points\": [!! points !!]}\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the buildings that shade the study area, and how much each.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "credit",
+              "type": "choice",
+              "label": "Buildings that count",
+              "default": "overlap",
+              "options": {
+                "choices": [
+                  "overlap",
+                  "nearest"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "points",
+              "type": "number",
+              "label": "Places to ask from, at most",
+              "default": 2000,
+              "options": {
+                "min": 1,
+                "max": 100000,
+                "step": 1
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Who casts it"
+      },
+      {
+        "id": "casters-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3080,
+        "y": 929,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_3:study_area !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#304689\",\n        \"opacity\": 0.25,\n        \"stroke\": \"#304689\",\n        \"title\": \"Study area\"\n      },\n      {\n        \"dataRef\": \"casters\",\n        \"layerType\": \"buildings\",\n        \"getFnv\": \"shade_minutes\",\n        \"colorMapInterpolator\": \"interpolateBlues\",\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"title\": \"Minutes of shade a day on the study area. When: see Days and hours\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw each building by how much it shades the study area.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Who shades the area",
+        "dashboardPinned": true,
+        "dashboardX": 1850,
+        "dashboardY": 450,
+        "dashboardWidth": 900,
+        "dashboardHeight": 810
+      },
+      {
+        "id": "top-buildings",
+        "type": "curio.builtin/vis-vega",
+        "x": 3150,
+        "y": 0,
+        "width": 620,
+        "height": 360,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"title\": {\n    \"text\": \"Who shades the study area most\",\n    \"anchor\": \"start\",\n    \"fontSize\": 13\n  },\n  \"transform\": [\n    {\n      \"filter\": \"datum.rank <= 8\"\n    },\n    {\n      \"calculate\": \"datum.name || 'Building ' + datum.building_id\",\n      \"as\": \"building\"\n    }\n  ],\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"building\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"rank\",\n        \"op\": \"min\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelLimit\": 170,\n        \"ticks\": false,\n        \"domain\": false\n      }\n    }\n  },\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"building_id\"\n            ]\n          }\n        }\n      ],\n      \"mark\": {\n        \"type\": \"bar\",\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\",\n          \"title\": \"Minutes of its shade a day, on average over the open ground\"\n        },\n        \"color\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\",\n          \"legend\": null,\n          \"scale\": {\n            \"scheme\": \"blues\",\n            \"domainMin\": 0\n          }\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#111827\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#111827\"\n            }\n          ],\n          \"value\": null\n        },\n        \"strokeWidth\": {\n          \"value\": 2\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"building\",\n            \"title\": \"Building\"\n          },\n          {\n            \"field\": \"shade_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes of shade a day\",\n            \"format\": \".1f\"\n          },\n          {\n            \"field\": \"share\",\n            \"type\": \"quantitative\",\n            \"title\": \"Of all the shade there\",\n            \"format\": \".0%\"\n          },\n          {\n            \"field\": \"shade_area\",\n            \"type\": \"quantitative\",\n            \"title\": \"Ground in its shade, on average (m²)\",\n            \"format\": \",.0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": 4,\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\"\n        },\n        \"text\": {\n          \"field\": \"shade_minutes\",\n          \"type\": \"quantitative\",\n          \"format\": \".1f\"\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Rank the buildings that shade the study area most.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Top buildings",
+        "dashboardPinned": true,
+        "dashboardX": 1850,
+        "dashboardY": 1270,
+        "dashboardWidth": 900,
+        "dashboardHeight": 520
+      },
+      {
+        "id": "shade-each-month",
+        "type": "curio.shade/measure-shade",
+        "x": 1498,
+        "y": 3357,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2:study_area !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the share of each month's hours that the study area is in shade.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              }
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "month"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "shade_share"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        },
+        "title": "Shade each month"
+      },
+      {
+        "id": "month-by-month",
+        "type": "curio.builtin/python-computation",
+        "x": 3198,
+        "y": 3357,
+        "content": "import calendar\n\nimport numpy as np\nimport pandas as pd\n\n# The hectares in shade in each month, each cell counted by the share of the hours it is in shade, and the same times the\n# weight of the month.\nshade, weights = input_0, input_1.set_index(\"month\")[\"weight\"]\nhectares = abs(shade.transform.a * shade.transform.e) / 10_000\nrows = []\nfor number, band in enumerate(shade.descriptions, start=1):\n    month = int(band.rsplit(\"_\", 1)[1])\n    rows.append({\"month\": month, \"name\": calendar.month_abbr[month], \"shade_ha\": float(np.nansum(shade.read(number)) * hectares), \"weight\": float(weights[month])})\ntable = pd.DataFrame(rows).sort_values(\"month\")\nreturn table.assign(weighted_ha=table[\"shade_ha\"] * table[\"weight\"]).round({\"shade_ha\": 2, \"weighted_ha\": 2})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add up the shade of each month, and weigh it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Month by month"
+      },
+      {
+        "id": "shade-by-month",
+        "type": "curio.builtin/vis-vega",
+        "x": 4030,
+        "y": 4077,
+        "width": 620,
+        "height": 360,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"title\": {\n    \"text\": \"Shade on the study area, month by month\",\n    \"anchor\": \"start\",\n    \"fontSize\": 13\n  },\n  \"mark\": {\n    \"type\": \"bar\",\n    \"color\": \"#c2410c\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"name\",\n      \"type\": \"ordinal\",\n      \"sort\": {\n        \"field\": \"month\",\n        \"op\": \"min\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelAngle\": 0\n      }\n    },\n    \"y\": {\n      \"field\": \"shade_ha\",\n      \"type\": \"quantitative\",\n      \"title\": \"Hectares in shade, on average\"\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"name\",\n        \"title\": \"Month\"\n      },\n      {\n        \"field\": \"shade_ha\",\n        \"type\": \"quantitative\",\n        \"title\": \"Hectares in shade\",\n        \"format\": \".1f\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show the hectares in shade in each month.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Shade by month",
+        "dashboardPinned": true,
+        "dashboardX": 455,
+        "dashboardY": 1430,
+        "dashboardWidth": 445,
+        "dashboardHeight": 360
+      },
+      {
+        "id": "weighted-shade",
+        "type": "curio.builtin/vis-vega",
+        "x": 4030,
+        "y": 4517,
+        "width": 620,
+        "height": 360,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"title\": {\n    \"text\": \"The same shade, by how welcome it is\",\n    \"anchor\": \"start\",\n    \"fontSize\": 13\n  },\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"name\",\n      \"type\": \"ordinal\",\n      \"sort\": {\n        \"field\": \"month\",\n        \"op\": \"min\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelAngle\": 0\n      }\n    },\n    \"y\": {\n      \"field\": \"weighted_ha\",\n      \"type\": \"quantitative\",\n      \"title\": \"Hectares in shade times the month's weight\"\n    },\n    \"color\": {\n      \"condition\": {\n        \"test\": \"datum.weighted_ha < 0\",\n        \"value\": \"#c2410c\"\n      },\n      \"value\": \"#1d4ed8\"\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"name\",\n        \"title\": \"Month\"\n      },\n      {\n        \"field\": \"weight\",\n        \"type\": \"quantitative\",\n        \"title\": \"Weight\"\n      },\n      {\n        \"field\": \"weighted_ha\",\n        \"type\": \"quantitative\",\n        \"title\": \"Hectares times weight\",\n        \"format\": \".1f\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show the same times the weight of the month.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Weighted shade",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 1430,
+        "dashboardWidth": 445,
+        "dashboardHeight": 360
+      },
+      {
+        "id": "score-by-weight",
+        "type": "curio.builtin/python-computation",
+        "x": 2318,
+        "y": 3357,
+        "content": "import rasterio\n\n# The score of each spot: its share of shade in each month times the weight of the month, added up.\nshade, weights = input_0, input_1.set_index(\"month\")[\"weight\"]\nscore = sum(shade.read(number) * weights[int(band.rsplit(\"_\", 1)[1])] for number, band in enumerate(shade.descriptions, start=1))\n\npath = curio_output_file(\"score-by-weight.tif\")\nwith rasterio.open(path, \"w\", **{**shade.profile, \"count\": 1}) as raster:\n    raster.write(score.astype(\"float32\"), 1)\n    raster.set_band_description(1, \"score\")\nreturn rasterio.open(path)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add up each spot's shade over the year by the weights.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Score"
+      },
+      {
+        "id": "score-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3960,
+        "y": 3357,
+        "width": 760,
+        "height": 640,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"camera\": {\n      \"pitch\": 45,\n      \"zoom\": 15\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"surface\",\n        \"color\": \"#f4f3ef\",\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_parks !!]\",\n        \"color\": \"#cfe3c4\",\n        \"title\": \"Parks\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_water !!]\",\n        \"color\": \"#bcd6e6\",\n        \"title\": \"Water\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:city_roads !!]\",\n        \"color\": \"#ffffff\",\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_3:study_area !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#304689\",\n        \"opacity\": 0.25,\n        \"stroke\": \"#304689\",\n        \"title\": \"Study area\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"getFnv\": \"score\",\n        \"colorMapInterpolator\": \"interpolateRdBu\",\n        \"colorMapCenter\": 0,\n        \"legend\": true,\n        \"title\": \"Score over the year: blue where shade is welcome\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw where shade is welcome over the year and where it is not.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Score of each spot",
+        "dashboardPinned": true,
+        "dashboardX": 940,
+        "dashboardY": 1270,
+        "dashboardWidth": 900,
+        "dashboardHeight": 520
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-city-buildingsout-city-layersin",
+        "source": "city-buildings",
+        "sourceHandle": "out",
+        "target": "city-layers",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-study-areain",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "study-area",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-days-and-hoursin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "days-and-hours",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-twelve-monthsin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "twelve-months",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-without-proposalin",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "without-proposal",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-half-proposalin",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "half-proposal",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-half-proposalout-half-towerin",
+        "source": "half-proposal",
+        "sourceHandle": "out",
+        "target": "half-tower",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-without-cityin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "without-city",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-without-cityin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "without-city",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-without-cityin_2",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "without-city",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-without-proposalout-without-cityin_3",
+        "source": "without-proposal",
+        "sourceHandle": "out",
+        "target": "without-city",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-half-cityin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "half-city",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-half-cityin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "half-city",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-half-cityin_2",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "half-city",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-half-proposalout-half-cityin_3",
+        "source": "half-proposal",
+        "sourceHandle": "out",
+        "target": "half-city",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-without-proposalout-without-shadein",
+        "source": "without-proposal",
+        "sourceHandle": "out",
+        "target": "without-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-days-and-hoursout-without-shadein_1",
+        "source": "days-and-hours",
+        "sourceHandle": "out",
+        "target": "without-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-without-shadein_2",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "without-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-built-shadein",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "built-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-days-and-hoursout-built-shadein_1",
+        "source": "days-and-hours",
+        "sourceHandle": "out",
+        "target": "built-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-built-shadein_2",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "built-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-half-towerout-half-shadein",
+        "source": "half-tower",
+        "sourceHandle": "out",
+        "target": "half-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-days-and-hoursout-half-shadein_1",
+        "source": "days-and-hours",
+        "sourceHandle": "out",
+        "target": "half-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-half-shadein_2",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "half-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-buildings-on-the-areain",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "buildings-on-the-area",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-buildings-on-the-areain_1",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "buildings-on-the-area",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-shade-on-buildingsin",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "shade-on-buildings",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-days-and-hoursout-shade-on-buildingsin_1",
+        "source": "days-and-hours",
+        "sourceHandle": "out",
+        "target": "shade-on-buildings",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-buildings-on-the-areaout-shade-on-buildingsin_2",
+        "source": "buildings-on-the-area",
+        "sourceHandle": "out",
+        "target": "shade-on-buildings",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-built-shadeout-what-to-showin",
+        "source": "built-shade",
+        "sourceHandle": "out",
+        "target": "what-to-show",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-shade-on-buildingsout-what-to-showin_1",
+        "source": "shade-on-buildings",
+        "sourceHandle": "out",
+        "target": "what-to-show",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-shade-mapin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "shade-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-shade-mapin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "shade-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-what-to-showout-shade-mapin_2",
+        "source": "what-to-show",
+        "sourceHandle": "out",
+        "target": "shade-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-shade-mapin_3",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "shade-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-study-area-shadein",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "study-area-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-without-shadeout-study-area-shadein_1",
+        "source": "without-shade",
+        "sourceHandle": "out",
+        "target": "study-area-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-built-shadeout-study-area-shadein_2",
+        "source": "built-shade",
+        "sourceHandle": "out",
+        "target": "study-area-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-half-shadeout-study-area-shadein_3",
+        "source": "half-shade",
+        "sourceHandle": "out",
+        "target": "study-area-shade",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-study-area-shadeout-change-in-shadein",
+        "source": "study-area-shade",
+        "sourceHandle": "out",
+        "target": "change-in-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-without-shadeout-change-in-shadein_1",
+        "source": "without-shade",
+        "sourceHandle": "out",
+        "target": "change-in-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-built-shadeout-change-in-shadein_2",
+        "source": "built-shade",
+        "sourceHandle": "out",
+        "target": "change-in-shade",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-half-shadeout-change-in-shadein_3",
+        "source": "half-shade",
+        "sourceHandle": "out",
+        "target": "change-in-shade",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-change-in-shadeout-what-changedin",
+        "source": "change-in-shade",
+        "sourceHandle": "out",
+        "target": "what-changed",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-change-mapin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "change-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-change-mapin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "change-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-what-changedout-change-mapin_2",
+        "source": "what-changed",
+        "sourceHandle": "out",
+        "target": "change-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-change-mapin_3",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "change-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-study-area-shadeout-totals-tablein",
+        "source": "study-area-shade",
+        "sourceHandle": "out",
+        "target": "totals-table",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-change-in-shadeout-totals-tablein_1",
+        "source": "change-in-shade",
+        "sourceHandle": "out",
+        "target": "totals-table",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-who-casts-itin",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "who-casts-it",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-days-and-hoursout-who-casts-itin_1",
+        "source": "days-and-hours",
+        "sourceHandle": "out",
+        "target": "who-casts-it",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-who-casts-itin_2",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "who-casts-it",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-casters-mapin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-casters-mapin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-who-casts-itout-casters-mapin_2",
+        "source": "who-casts-it",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-casters-mapin_3",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "casters-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-who-casts-itout-top-buildingsin",
+        "source": "who-casts-it",
+        "sourceHandle": "out",
+        "target": "top-buildings",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-layersout-shade-each-monthin",
+        "source": "city-layers",
+        "sourceHandle": "out",
+        "target": "shade-each-month",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-twelve-monthsout-shade-each-monthin_1",
+        "source": "twelve-months",
+        "sourceHandle": "out",
+        "target": "shade-each-month",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-shade-each-monthin_2",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "shade-each-month",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-shade-each-monthout-month-by-monthin",
+        "source": "shade-each-month",
+        "sourceHandle": "out",
+        "target": "month-by-month",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-month-weightsout-month-by-monthin_1",
+        "source": "month-weights",
+        "sourceHandle": "out",
+        "target": "month-by-month",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-shade-each-monthout-score-by-weightin",
+        "source": "shade-each-month",
+        "sourceHandle": "out",
+        "target": "score-by-weight",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-month-weightsout-score-by-weightin_1",
+        "source": "month-weights",
+        "sourceHandle": "out",
+        "target": "score-by-weight",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-month-by-monthout-shade-by-monthin",
+        "source": "month-by-month",
+        "sourceHandle": "out",
+        "target": "shade-by-month",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-month-by-monthout-weighted-shadein",
+        "source": "month-by-month",
+        "sourceHandle": "out",
+        "target": "weighted-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-areaout-score-mapin",
+        "source": "the-area",
+        "sourceHandle": "out",
+        "target": "score-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-groundout-score-mapin_1",
+        "source": "city-ground",
+        "sourceHandle": "out",
+        "target": "score-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-score-by-weightout-score-mapin_2",
+        "source": "score-by-weight",
+        "sourceHandle": "out",
+        "target": "score-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-study-areaout-score-mapin_3",
+        "source": "study-area",
+        "sourceHandle": "out",
+        "target": "score-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-study-areain/out-shade-mapin/out",
+        "type": "Interaction",
+        "source": "study-area",
+        "sourceHandle": "in/out",
+        "target": "shade-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-without-proposalin/out-without-cityin/out",
+        "type": "Interaction",
+        "source": "without-proposal",
+        "sourceHandle": "in/out",
+        "target": "without-city",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-half-proposalin/out-half-cityin/out",
+        "type": "Interaction",
+        "source": "half-proposal",
+        "sourceHandle": "in/out",
+        "target": "half-city",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-top-buildingsin/out-casters-mapin/out",
+        "type": "Interaction",
+        "source": "top-buildings",
+        "sourceHandle": "in/out",
+        "target": "casters-map",
+        "targetHandle": "in/out"
+      }
+    ],
+    "name": "Central Park: the shade of the seven towers",
+    "description": "How much sun do the seven towers built south of Central Park take from it, which buildings shade it the most, and would shorter towers of the same floor area take less? The study of Shadow Accrual Maps, with the nodes of the Shade package: three scenarios measure how long the open ground is in shade in November and December, without the towers, as built, and half as tall with the floor area they have. Maps show the shade on the ground and on the buildings, what the towers add, and who shades the park. Charts and a map weigh the shade of each month by how welcome it is.",
+    "task": "Measure the shade that proposed towers add to a park, and compare it with shorter towers of the same floor area.",
+    "timestamp": 0,
+    "provenance_id": "central-park-tower-shadows",
+    "packages": [
+      "curio.building-proposals@1",
+      "curio.openstreetmap@1",
+      "curio.shade@1"
+    ],
+    "datasets": [],
+    "scenarios": [
+      {
+        "id": "s-without",
+        "name": "Without the seven towers",
+        "color": "#3567c7",
+        "description": "The city with the seven towers taken out.",
+        "nodes": [
+          "without-proposal",
+          "without-city",
+          "without-shade"
+        ],
+        "set": "set-towers",
+        "context": [
+          "city-buildings",
+          "city-layers",
+          "the-area",
+          "days-and-hours",
+          "city-ground"
+        ],
+        "outcomes": [
+          "study-area-shade",
+          "change-in-shade",
+          "what-changed",
+          "change-map",
+          "totals-table"
+        ]
+      },
+      {
+        "id": "s-built",
+        "name": "As built",
+        "color": "#e86a3c",
+        "description": "The city as it stands, with the shade on its walls and roofs too, on a map.",
+        "nodes": [
+          "built-shade",
+          "buildings-on-the-area",
+          "shade-on-buildings",
+          "what-to-show",
+          "shade-map"
+        ],
+        "set": "set-towers",
+        "context": [
+          "city-buildings",
+          "city-layers",
+          "the-area",
+          "days-and-hours",
+          "city-ground",
+          "study-area"
+        ],
+        "outcomes": [
+          "study-area-shade",
+          "change-in-shade",
+          "what-changed",
+          "change-map",
+          "totals-table"
+        ]
+      },
+      {
+        "id": "s-half",
+        "name": "Half as tall",
+        "color": "#2f8f4a",
+        "description": "The seven towers half as tall, each on the ground its floor area then takes.",
+        "nodes": [
+          "half-proposal",
+          "half-city",
+          "half-tower",
+          "half-shade"
+        ],
+        "set": "set-towers",
+        "context": [
+          "city-buildings",
+          "city-layers",
+          "the-area",
+          "days-and-hours",
+          "city-ground"
+        ],
+        "outcomes": [
+          "study-area-shade",
+          "change-in-shade",
+          "what-changed",
+          "change-map",
+          "totals-table"
+        ]
+      }
+    ],
+    "scenarioSets": [
+      {
+        "id": "set-towers",
+        "name": "The seven towers"
+      }
+    ]
+  }
+}

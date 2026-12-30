@@ -101,6 +101,7 @@ from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
+from utk_curio.backend.app.agents.application.proposals import followed_names
 from utk_curio.backend.app.agents.application.proposals import map_changes as agents_map_changes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
@@ -606,11 +607,23 @@ def _undo_node(user_key, project_id, attachment_id, change, by, label) -> list[d
     dataflow["edges"] = [e for e in edges if str(e.get("id")) not in removed_edges]
     dataflow["nodes"] = [n for n in dataflow.get("nodes") or [] if not (isinstance(n, dict) and n.get("id") in gone)]
     pruned = attachments.prune_orphaned_attachments(spec)
-    dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "undo"),
-                        point={"kind": history.GRAPH, "what": label, "by": by})
+    write_without_connections(user_key, project_id, spec, label, by)
     sessions.delete_sessions_of(user_key, project_id, pruned)
     return [{"kind": "plan-removals", "planId": f"undo:{change['changeId']}", "removedNodeIds": gone,
              "removedEdgeIds": removed_edges}]
+
+
+def write_without_connections(user_key: str, project_id: str, spec, label: str, by: dict) -> None:
+    """Write *spec*, the dataflow once an Undo took nodes out with their
+    connections, as the person's change *label*: the names in the texts of the
+    others follow (``followed_names.py``)."""
+    def write(now):
+        return dataflow_docs.write(user_key, project_id, now, agents_spec_reads._person(user_key, "undo"),
+                                   point={"kind": history.GRAPH, "what": label, "by": by})
+
+    names = followed_names.Following(user_key, project_id, spec)
+    names.follow(spec["dataflow"])
+    names.settle(write(spec), write)
 
 
 def _undo_settings(user_key, project_id, attachment_id, change, by, label) -> list[dict]:

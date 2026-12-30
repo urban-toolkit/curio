@@ -94,6 +94,7 @@ Your open canvas shows the run as it goes. A node that nothing changed since its
 
 - Only the parts `to` holds can change. Curio makes what differs between them and `from` on the dataflow as it is now, so what someone else changed meanwhile stays.
 - A node or a connection that `from` holds and the `nodes` or `edges` of `to` leaves out is removed, and a node's connections go with it. So to change one node, send only that node in both. To remove one, send it in `from` whole, as you read it.
+- Removing a connection renumbers the inputs after it for a chart, a map and the nodes below a Data Pool. A name one of them has for such an input follows it, but in a text that `to` changes, and a name for the input that went reads `input_?` ([Several inputs](USAGE.md#several-inputs)).
 - A change is made whole or not at all. The answer holds the dataflow after it, or an `error` that says why it was not made: status 409 when someone changed the same part after you read it, so read the dataflow again, and 400 when a dataflow cannot take it.
 - Each change is a version in the dataflow's [Provenance](USAGE.md#provenance), named by its `label`.
 - The dataflow's name, categories, packages, datasets, agents and **Run stale nodes automatically** setting stay as they are.

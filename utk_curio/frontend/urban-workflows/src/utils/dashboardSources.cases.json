@@ -1,0 +1,117 @@
+{
+  "description": "Which nodes' outputs a dashboard's page holds for its tiles (page), and which are saved because of a pin (saved). Read by src/tests/utils/dashboardLayout.test.ts (dashboardSourceNodeIds, pinnedSourceNodeIds) and backend/tests/test_projects/test_dashboard_payload.py (dashboard_source_node_ids, pinned_source_node_ids). Nodes are as a saved dataflow holds them.",
+  "cases": [
+    {
+      "name": "a chart draws what feeds it",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "chart", "type": "curio.builtin/vis-vega", "dashboardPinned": true}
+      ],
+      "edges": [{"source": "lots", "target": "chart", "targetHandle": "in"}],
+      "page": ["lots"],
+      "saved": ["lots"]
+    },
+    {
+      "name": "the controls of a code node draw none of its inputs, which are saved all the same",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "zones", "type": "curio.builtin/data-loading"},
+        {"id": "pick", "type": "curio.builtin/python-computation", "dashboardPinned": true, "metadata": {"widgets": [{"name": "floors", "type": "number", "default": 5}]}},
+        {"id": "chart", "type": "curio.builtin/vis-vega", "dashboardPinned": true}
+      ],
+      "edges": [
+        {"source": "lots", "target": "pick", "targetHandle": "in"},
+        {"source": "zones", "target": "pick", "targetHandle": "in_1"},
+        {"source": "pick", "target": "chart", "targetHandle": "in"}
+      ],
+      "page": ["pick"],
+      "saved": ["lots", "zones", "pick"]
+    },
+    {
+      "name": "a menu lists what is on its circle, and that circle alone",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "names", "type": "curio.builtin/python-computation"},
+        {"id": "pick", "type": "curio.builtin/python-computation@1", "dashboardPinned": true, "metadata": {"widgets": [{"name": "zone", "type": "choice", "default": "All", "options": {"choicesFrom": "input_1.zones"}}]}}
+      ],
+      "edges": [
+        {"source": "lots", "target": "pick", "targetHandle": "in"},
+        {"source": "names", "target": "pick", "targetHandle": "in_1"}
+      ],
+      "page": ["names"],
+      "saved": ["lots", "names"]
+    },
+    {
+      "name": "a menu's list comes through a pool from the node that makes it",
+      "nodes": [
+        {"id": "names", "type": "curio.builtin/python-computation"},
+        {"id": "pool", "type": "curio.builtin/data-pool"},
+        {"id": "pick", "type": "curio.builtin/python-computation", "dashboardPinned": true, "metadata": {"widgets": [{"name": "zone", "type": "choice", "default": "All", "options": {"choicesFrom": "input_0"}}]}}
+      ],
+      "edges": [
+        {"source": "names", "target": "pool", "targetHandle": "in"},
+        {"source": "pool", "target": "pick", "targetHandle": "in"}
+      ],
+      "page": ["names"],
+      "saved": ["names"]
+    },
+    {
+      "name": "a dataset that an input picks is read from its circle",
+      "nodes": [
+        {"id": "camera", "type": "curio.builtin/python-computation"},
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "load", "type": "curio.builtin/data-loading", "dashboardPinned": true, "metadata": {"widgets": [{"name": "photos", "type": "dataset", "default": "", "options": {"pickedBy": "input_0.camera", "choices": {"north": "data.north"}}}]}}
+      ],
+      "edges": [
+        {"source": "camera", "target": "load", "targetHandle": "in"},
+        {"source": "lots", "target": "load", "targetHandle": "in_1"}
+      ],
+      "page": ["camera"],
+      "saved": ["camera", "lots"]
+    },
+    {
+      "name": "what another tile draws of a control's inputs is on the page",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "pick", "type": "curio.builtin/js-computation", "dashboardPinned": true, "metadata": {"widgets": [{"name": "floors", "type": "number", "default": 5}]}},
+        {"id": "table", "type": "curio.builtin/vis-simple", "dashboardPinned": true}
+      ],
+      "edges": [
+        {"source": "lots", "target": "pick", "targetHandle": "in"},
+        {"source": "lots", "target": "table", "targetHandle": "in"}
+      ],
+      "page": ["lots"],
+      "saved": ["lots"]
+    },
+    {
+      "name": "a code node with no widget shows its code, whose chips show its inputs",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "code", "type": "curio.builtin/python-computation", "dashboardPinned": true, "metadata": {"widgets": []}}
+      ],
+      "edges": [{"source": "lots", "target": "code", "targetHandle": "in"}],
+      "page": ["lots"],
+      "saved": ["lots"]
+    },
+    {
+      "name": "a chart with widgets draws its input under them",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "chart", "type": "curio.builtin/vis-vega", "dashboardPinned": true, "metadata": {"widgets": [{"name": "size", "type": "number", "default": 5}]}}
+      ],
+      "edges": [{"source": "lots", "target": "chart", "targetHandle": "in"}],
+      "page": ["lots"],
+      "saved": ["lots"]
+    },
+    {
+      "name": "a node that is not pinned brings nothing, with widgets or not",
+      "nodes": [
+        {"id": "lots", "type": "curio.builtin/python-computation"},
+        {"id": "pick", "type": "curio.builtin/python-computation", "metadata": {"widgets": [{"name": "zone", "type": "choice", "default": "All", "options": {"choicesFrom": "input_0"}}]}}
+      ],
+      "edges": [{"source": "lots", "target": "pick", "targetHandle": "in"}],
+      "page": [],
+      "saved": []
+    }
+  ]
+}

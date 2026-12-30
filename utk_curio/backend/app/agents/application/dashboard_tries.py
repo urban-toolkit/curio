@@ -153,7 +153,7 @@ def _tiles(spec: dict, trial, rows: _Rows, keys: dict, *, templates, packages) -
             continue
         draws = [
             _drawn(source, trial.settled.get(source), rows.by_node.get(source), keys)
-            for source in sorted(dashboard_payload.producers_feeding(spec, [node["id"]], packages))
+            for source in sorted(dashboard_payload.tile_source_node_ids(spec, [node["id"]], packages))
         ]
         title = labels.node_label(node, templates=templates)
         tiles.append({"nodeId": node["id"], "title": title, "drawsFrom": draws})
