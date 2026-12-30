@@ -2213,6 +2213,11 @@ roofs. It needs three tables: the buildings, a list of where the sun stands
 step by step, and what to measure. For each step it looks at the city from the
 sun, and a place that a building hides is in shade for as long as the step is.
 
+You need not write one: **Measure Shade** and **Shade Casters**, two nodes of the
+[Shade package](../packages/curio.shade@1/README.md), hold such a pass, and their
+widgets set it. Write your own to draw the shade in the node that measures it, or
+to use a key they leave out.
+
 This document runs as it is, in an `Autark` node with nothing connected to it.
 It loads the southern tip of Manhattan and colors each 2 m square of its parks
 by its minutes in shade between 9 AM and 3 PM on December 21:
@@ -2255,7 +2260,7 @@ time. It needs no shapes, so a plain table will do:
 | `minutes` | How long the step is |
 | `day` | The day it is on, a text or a number |
 
-Sun Steps, the node of the [Shade package](../packages/curio.shade@1/README.md),
+**Sun Steps**, a third node of the [Shade package](../packages/curio.shade@1/README.md),
 makes this table for a place, over the days and hours you pick. A column with
 another name is named in `sun`, as in `{"dataRef": "sun", "day": "date"}`.
 
