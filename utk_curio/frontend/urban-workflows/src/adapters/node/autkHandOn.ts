@@ -88,6 +88,11 @@ export function handsOnItsInput(spec: any): boolean {
     return loadedSources(spec).length === 0 || autkNeedsInput(spec);
 }
 
+/** The layer type of a table that names none, as a Python node's lines or points, by its first shape: a map then draws them as what they are. */
+const TYPE_OF_SHAPE: Record<string, string> = { Point: 'points', MultiPoint: 'points', LineString: 'polylines', MultiLineString: 'polylines' };
+const typeByShape = (collection: any): string =>
+    TYPE_OF_SHAPE[collection?.features?.find((feature: any) => feature?.geometry)?.geometry.type] ?? 'polygons';
+
 /**
  * The tables of a node's input, *prepared* as a compute step reads them
  * (utils/autkInput `autkSourcesFrom` with `alias: false`, each under its own
@@ -99,7 +104,7 @@ export function inputTablesOf(prepared: PreparedAutkInput | null | undefined): H
     if (!prepared) return [];
     const tables: HandOnTable[] = prepared.sources.map((source) => ({
         name: source.outputTableName,
-        type: source.layerType ?? 'polygons',
+        type: source.layerType ?? typeByShape(source.geojsonObject),
         geojson: source.geojsonObject,
         ...(source.workspace ? { workspace: source.workspace } : {}),
     }));
