@@ -65,7 +65,8 @@ import {
   type NewLayerDef,
   type PropertyDef,
 } from "../../utils/editFeatures/editFeatures";
-import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
+import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";
+import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
 import { CheckboxInput, FieldTheme } from "./fields";
 import { VisInteractionType } from "../../constants";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../../utils/inputSlots";
