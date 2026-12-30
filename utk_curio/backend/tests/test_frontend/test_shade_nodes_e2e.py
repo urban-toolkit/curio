@@ -4,9 +4,9 @@ graphics card.
 
 The block is the one of ``src/tests/fixtures/shade-by-hand.json``: a yard and a
 court, a shed against the court, and a tower south of the yard. Its buildings
-come in degrees and its yards in meters, as layers of two sources do, and Sun
-Steps lists where the sun really stands over them from 9:00 to 15:00 on the
-December solstice.
+come in degrees and its yards in the city's own grid, in feet, which the page
+learns from the server, as layers of two sources do. Sun Steps lists where the
+sun really stands over them from 9:00 to 15:00 on the December solstice.
 
 - A new Measure Shade gives a raster of the ground, which a map draws beside
   the buildings. Set to **inside**, it gives a row for each yard, which a chart
@@ -89,7 +89,7 @@ def _flow() -> dict:
     drawn = {"map": {"layerRefs": [
         {"dataRef": "input_0", "getFnv": "shade_minutes", "title": "Minutes in shade", "legend": True}, {"dataRef": "input_1", "layerType": "buildings"},
     ]}}
-    yards = _code('table("yards").assign(time_zone="America/New_York")')
+    yards = _code('table("yards", 2263).assign(time_zone="America/New_York")')
     nodes = [
         _node(BUILDINGS, PYTHON, 0, 0, _code('table("city", 4326)')), _node(YARDS, PYTHON, 0, 900, yards),
         _of_the_package(SUN, "sun-steps", 700, 450, period="December solstice", start="09:00", length=6),
