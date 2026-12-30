@@ -3757,6 +3757,7 @@ export const useAutkGrammarBehavior = (
             needsInput,
             hasRun: hasRunRef.current,
             inputProblem: problem?.reason ?? null,
+            drawsNothing: liveKind === 'compute',
         });
         const detail = reason === 'upstream-stopped' ? upstreamStopped ?? undefined : problem?.detail;
         // On a dashboard, while a step above the map downloads what it reads

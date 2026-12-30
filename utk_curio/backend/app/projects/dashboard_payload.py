@@ -239,9 +239,21 @@ def _autark_spec_has_data_sources(node: dict) -> bool:
     it declares, so a render tile can still carry `data` sources. Those are
     compiled and executed when it draws, which on a published page means a call
     to a server that is not supposed to be needed.
+
+    A `drop` that waits for the compute passes (`after`) loads nothing: the
+    page runs it once they have run, and it only leaves a table out of what the
+    node hands on. With no pass to wait for, the server runs it with the rest
+    (``loadedSources`` in ``adapters/node/autkDataCompile.ts``).
     """
-    sources = (_autark_document(node) or {}).get("data")
-    return isinstance(sources, list) and len(sources) > 0
+    document = _autark_document(node) or {}
+    sources, passes = document.get("data"), document.get("compute")
+    if not isinstance(sources, list):
+        return False
+    computes = isinstance(passes, list) and len(passes) > 0
+    return any(
+        not (computes and isinstance(source, dict) and source.get("type") == "drop" and "after" in source)
+        for source in sources
+    )
 
 
 def tile_loads_its_own_data(node: dict, packages: "TemplateGrammars") -> bool:
