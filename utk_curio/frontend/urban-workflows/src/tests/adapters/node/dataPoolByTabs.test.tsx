@@ -16,7 +16,7 @@
  *
  * The pool and the nodes are the canvas's own (registry/builtinBehaviors, the
  * shipped templates); the server is a fake behind `fetch`. The cases are the
- * `byTabs`, `views`, `nested` and `told` of `hook/dataPoolHandOn.cases.json`, whose other
+ * `byTabs`, `views`, `nested`, `circles` and `told` of `hook/dataPoolHandOn.cases.json`, whose other
  * half, `test_execution/test_data_pool_hand_on.py`, reads what was sent and
  * makes the edits. What an Autark node's data section posts is in
  * autkWatchedLoad.test.tsx.
@@ -369,6 +369,13 @@ describe.each(cases.nested.map((c) => [c.name, c] as const))("below a second Dat
     expect(given(held, MAP_EDITOR)).toEqual(c.sent.pool);
     expect(await played(MAP_EDITOR.type, held)).toEqual({ ...c.sent.pool, dataType: "tabs" });
   });
+});
+
+test.each(cases.circles.map((c) => [c.name, c] as const))("on circles of its own, a map calls each layer by the circle that brings it: %s", async (_name, c) => {
+  const inputs: any[] = [];
+  for (const each of c.circles) inputs.push(await handedOnBy(each));
+
+  expect(calls(await readAutkInput({ dataType: "outputs", data: inputs }))).toEqual(c.calls);
 });
 
 describe("what the owner's Run this node gives of the pool, by which nodes the run runs", () => {

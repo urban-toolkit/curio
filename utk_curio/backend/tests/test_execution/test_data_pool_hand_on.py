@@ -451,10 +451,10 @@ def _given_to(plan, made: dict, readers) -> dict:
     return {node_id: handed[node_id] for node_id in readers}
 
 
-def _handed_to_an_editor(below: dict, reuse=None) -> dict:
+def _handed_to_an_editor(below: dict, *others: dict, reuse=None) -> dict:
     """What a run on the server hands a Map Editor below *below*, a Data Pool or
     a view of what feeds each of its circles, one of the two again or an output
-    (the cases' ``below``). With *reuse*, what the canvas says it holds, the run
+    (the cases' ``below``), and *others*, one on each circle after it. With *reuse*, what the canvas says it holds, the run
     is the owner's Run this node of the editor, which reuses it."""
     from utk_curio.backend.app.execution import run_engine
 
@@ -470,7 +470,8 @@ def _handed_to_an_editor(below: dict, reuse=None) -> dict:
             edges.append({"id": f"{node_id}-{at}", "source": add(each), "target": node_id, "targetHandle": f"in_{at}" if at else "in"})
         return node_id
 
-    edges.append({"id": "to-editor", "source": add(below), "target": "editor", "targetHandle": "in"})
+    edges += [{"id": f"to-editor-{at}", "source": add(each), "target": "editor", "targetHandle": f"in_{at}" if at else "in"}
+              for at, each in enumerate((below, *others))]
     nodes.append({"id": "editor", "type": MAP_EDITOR, "content": "return 1"})
     asked = {} if reuse is None else {"target_node_ids": ["editor"], "reuse": {**made, "node-0": reuse}}
     plan = run_engine.plan_run({"dataflow": {"nodes": nodes, "edges": edges}}, templates=ROSTER, **asked)
@@ -529,14 +530,18 @@ EDIT = textwrap.indent(textwrap.dedent("""\
 """), "    ")
 
 
-def _lands(calls: dict, sent) -> dict:
+def _lands(calls: dict, sent, circles: int = 1) -> dict:
     """The features marked in each layer, by the name of *calls* an edit of that
-    layer's last feature names it by, or what the run says as it fails."""
+    layer's last feature names it by, or what the run says as it fails: a run of
+    a Map Editor of so many *circles*."""
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
-    lands = {}
+    lands, code = {}, EDIT
+    if circles > 1:
+        each = ", ".join(f"input_{circle}" for circle in range(circles))
+        code = EDIT.replace("input_0, [", f"[{each}], [").replace("layer=LAYER,", "layer=LAYER, by_input=True,")
     for name, features in calls.items():
-        result = _ran(EDIT.replace("LAYER", repr(name)).replace("FEATURES", repr(features[-1:])), sent, [0])
+        result = _ran(code.replace("LAYER", repr(name)).replace("FEATURES", repr(features[-1:])), sent, list(range(circles)))
         failed = result["stderr"].strip()
         lands[name] = failed.splitlines()[-1] if failed else load_from_duckdb(result["output"]["path"])
     return lands
@@ -642,6 +647,22 @@ def test_an_edit_lands_on_its_layer_below_a_pool_of_views_of_pools_and_of_a_pool
 
         lands = {route: _lands(case["calls"], sent) for route, sent in routes.items()}
         assert lands == dict.fromkeys(routes, _on_its_own_layer(case["calls"])), case["name"]
+
+
+def test_an_edit_lands_on_its_layer_where_a_view_of_several_feeds_one_of_the_map_editors_circles(store):
+    """By the name its map gives it, which calls all that a circle brings by that circle: an agent's read calls it so too."""
+    from utk_curio.sandbox.util.map_layers import MapLayers
+
+    for case in _cases("circles"):
+        case = _case_in_the_store(case, store)
+        circles, calls = case["circles"], case["calls"]
+        sent = _handed_to_an_editor(*circles)
+        value, data_type = _as_a_read_gets(sent, store)
+        drawn = MapLayers(value, {"slots": list(range(len(circles))), "dataType": data_type, "oneTable": ["path" in one for one in circles]})
+
+        assert _lands(calls, sent, len(circles)) == _on_its_own_layer(calls), case["name"]
+        read = {one.table: one.layer.table()["name"].tolist() for one in drawn.shown()}
+        assert {name: features for name, features in read.items() if features} == calls, case["name"]
 
 
 def _without(below: dict, goes: list) -> dict:

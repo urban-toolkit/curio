@@ -207,21 +207,21 @@ def leaves(elements):
             yield item
 
 
-#: The list this thread's node was handed of what a view gathered on its one
-#: circle, by its ``id`` alone, which keeps none of it in memory.
+#: The lists this thread's node was handed of what a view gathered on a circle,
+#: by their ``id`` alone, which keeps none of them in memory.
 _handed = threading.local()
 
 
-def tell_gathered(value) -> None:
-    """Say that *value* is that list, or with None that the node about to run
-    has none (``input_names.split_inputs``)."""
-    _handed.gathered = None if value is None else id(value)
+def tell_gathered(*values) -> None:
+    """Say that *values* are those lists, the only ones the node about to run
+    has (``input_names.split_inputs``)."""
+    _handed.gathered = {id(value) for value in values}
 
 
 def was_gathered(value) -> bool:
-    """Whether *value* is that list, and no list a node returned: a map numbers
-    a view's inputs, as it numbers its own circles, and the items of the other."""
-    return isinstance(value, list) and id(value) == getattr(_handed, "gathered", None)
+    """Whether *value* is one of those lists, and no list a node returned: a map
+    numbers a view's inputs, as it numbers its own circles, and the items of the other."""
+    return isinstance(value, list) and id(value) in getattr(_handed, "gathered", ())
 
 
 def wrapper_refs(value):

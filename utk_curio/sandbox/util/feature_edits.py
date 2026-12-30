@@ -100,7 +100,8 @@ What the input may be, and what the step hands on:
   name of each item, else a list, every item in its place and the new layers
   after them as records (a tuple stays one with no new layer);
 - with ``by_input``, the node's inputs, one per circle (``[input_0, input_1,
-  ...]``), each any of the above: a layer with no name of its own is named
+  ...]``), each any of the above, or what a view gathered there, whose layers
+  all count on that circle: a layer with no name of its own is named
   after its circle, ``input_<k>``, then ``input_<k>_<n>`` for the n-th more of
   that name, as an Autark map names the layers it reads. The result is
   the envelope, every layer under its name, edited or not, so the map
@@ -357,11 +358,13 @@ def _layers_in(item) -> list:
 
 
 def by_its_inputs(value) -> bool:
-    """Whether a map counts the layers of *value*, the node's one input, by the
-    inputs it holds, as it counts those of its circles: what a view gathered
+    """Whether a map counts the layers of *value* by the inputs it holds, as it
+    counts those of its circles: what a view gathered
     (``stored_inputs.was_gathered``), once one of its inputs brings its layers
     in a tuple, a list or a dict, which the map all calls after that input's
-    place (``readGrammarInput`` in ``utils/grammarInput.ts``)."""
+    place (``readGrammarInput`` in ``utils/grammarInput.ts``). Where the view
+    feeds one circle of several, the map calls them all after that circle
+    (:func:`_layers_on`)."""
     return stored_inputs.was_gathered(value) and any(_sort_of(item, list) is None and _layers_in(item) for item in value)
 
 
@@ -383,6 +386,14 @@ def layers_by_place(values) -> dict:
     return by_place
 
 
+def _layers_on(value) -> list:
+    """The layers *value* brings one of several circles: of what a view gathered
+    there, those of each of its inputs, one after another."""
+    if by_its_inputs(value):
+        return list(itertools.chain(*layers_by_place(value).values()))
+    return _layers_of(value)[0]
+
+
 def _layers_by_input(values):
     """The layers of the node's inputs, one value per circle, each layer with
     no name of its own named after its circle (see the module's docstring)."""
@@ -393,7 +404,7 @@ def _layers_by_input(values):
     if stored_inputs.was_gathered(values):
         inputs = layers_by_place(values)
     else:
-        inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
+        inputs = {circle: _layers_on(value) for circle, value in enumerate(values) if value is not None}
     layers = list(itertools.chain(*inputs.values()))
     alike = all(_alike(value) for value in values if value is not None)
     if alike:

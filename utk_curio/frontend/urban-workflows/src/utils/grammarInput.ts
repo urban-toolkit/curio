@@ -467,16 +467,16 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
       const index = numbers[at];
       // A circle left out (a Map Editor node's, on an Autark map) brings nothing.
       if (item === null) return;
-      const raster = rasterFrame(item, opts, { fromBundle: true, index, circle: index, part: at });
+      const place = { fromBundle: true, index, circle: index };
+      const one = isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null
+        ? frameOf(item.dataType, item.data, item, null, place) : rasterFrame(item, opts, { ...place, part: at });
       const several = opts.bundles && !opts.source && isObject(item) && item.dataType === "outputs" && Array.isArray(item.data);
       if (several || (isObject(item) && typeof item.path === "string" && item.path)) {
         refs.push({ index, ref: item });
-      } else if (isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null) {
-        // The one tab of a Data Pool on this circle is counted after the tables with no rows before it.
-        if (opts.bundles) frames.push(...framesWithNoRows(item, index).slice(0, placeOfOne(item).index));
-        frames.push(frameOf(item.dataType, item.data, item, null, { fromBundle: true, index, circle: index }));
-      } else if (raster) {
-        frames.push(raster);
+      } else if (one) {
+        // The one tab of a Data Pool on this circle is counted among the pool's tables with no rows, each in its place.
+        const none = opts.bundles ? framesWithNoRows(item, index) : [];
+        frames.push(...none.slice(0, placeOfOne(item).index), one, ...none.slice(placeOfOne(item).index));
       } else if (opts.values && isValueEnvelope(item)) {
         values.push({ circle: index, value: plainValue(item) });
       } else {
