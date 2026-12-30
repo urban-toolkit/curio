@@ -90,6 +90,22 @@ export function unitOf(format: string, features: any): "metres" | "degrees" | nu
   return /^EPSG:(4326|4269)$/.test(format) || detectCoordinateFormat({ features }) === "EPSG:4326" ? "degrees" : null;
 }
 
+/** Whether *format* is a zone of UTM, whose unit is a metre on the ground. */
+export const isUtmZone = (format: string): boolean => /^EPSG:32[67](0[1-9]|[1-5]\d|60)$/.test(format);
+
+/** How long half the equator is in World and Web Mercator, in their metres. */
+const HALF_THE_EQUATOR = 20037508.342789244;
+
+/**
+ * A place of World or Web Mercator (*format*) in degrees: its longitude, and
+ * its latitude on a sphere, a fifth of a degree off at most and on its side of
+ * the equator, which is all `utmZoneAt` asks. None for any other system.
+ */
+export function mercatorDegrees(format: string, [x, y]: readonly number[]): [number, number] | undefined {
+  if (!/^EPSG:(3395|3857)$/.test(format)) return undefined;
+  return [(x / HALF_THE_EQUATOR) * 180, (Math.atan(Math.sinh((y / HALF_THE_EQUATOR) * Math.PI)) * 180) / Math.PI];
+}
+
 /** The zone of UTM at a longitude and a latitude, as an EPSG code. */
 export function utmZoneAt([lon, lat]: readonly number[]): string {
   const zone = Math.min(60, Math.max(1, Math.floor((lon + 180) / 6) + 1));

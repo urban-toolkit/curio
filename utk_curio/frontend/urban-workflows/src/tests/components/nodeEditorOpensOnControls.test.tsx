@@ -3,8 +3,9 @@
  * only its controls on its Widgets tab, the rows a dashboard tile shows: a
  * label and a control for each widget, then the node's own (Data Export's
  * Download), with no tag, Edit, Delete, Add widget or selections. Any other
- * node keeps the whole Widgets tab. The node opens there while its code reads
- * one of its widgets, and its code stays on the Code tab; a fresh node, which
+ * node keeps the whole Widgets tab. The node opens there while its code, or
+ * its spec (Shade's Measure Shade), reads one of its widgets, and its code
+ * stays on the Code tab, its spec on the Grammar tab; a fresh node, which
  * takes its starter and widgets after it mounts, turns there when they arrive.
  * A value set there is the node's, and a run writes it into the code. A
  * dataset widget's control is where a file or a Data Catalog dataset is
@@ -46,7 +47,7 @@ jest.mock("../../providers/FlowProvider", () => ({
 jest.mock("../../registry/nodeRegistry", () => ({
   ...jest.requireActual("../../registry/nodeRegistry"),
   tryGetNodeDescriptor: (nodeType: string) =>
-    nodeType === "curio.builtin/data-loading" || nodeType === "curio.builtin/data-export"
+    ["curio.builtin/data-loading", "curio.builtin/data-export", "curio.shade/measure-shade"].includes(nodeType)
       ? { id: nodeType, opensOnControls: true }
       : undefined,
 }));
@@ -178,6 +179,45 @@ describe("where a node opens", () => {
     fireEvent.click(tabOf(container, "code"));
     rerender(<NodeEditor {...baseProps} data={nodeData([DATA, ROWS])} />);
     expect(showsCode(container)).toBe(true);
+  });
+
+  describe("a node with a spec and no code", () => {
+    const SPACING: WidgetDef = { name: "spacing", type: "number", label: "Spacing", default: 4 };
+    const SPEC = '{"compute": [{"type": "shade", "spacing": [!! spacing !!]}]}';
+    const props = { ...baseProps, nodeType: "curio.shade/measure-shade", code: false, grammar: true, defaultValue: SPEC };
+
+    test("opens on its Widgets tab when its spec reads one of its widgets, as it mounts or once both arrive", () => {
+      const { container, unmount } = render(<NodeEditor {...props} data={nodeData([SPACING])} />);
+      expect(showsControls(container)).toBe(true);
+      fireEvent.click(tabOf(container, "grammar"));
+      expect(showsCode(container)).toBe(true);
+      unmount();
+
+      const fresh = render(<NodeEditor {...props} defaultValue={undefined} data={nodeData([])} />);
+      expect(showsCode(fresh.container)).toBe(true);
+      fresh.rerender(<NodeEditor {...props} data={nodeData([SPACING])} />);
+      expect(showsControls(fresh.container)).toBe(true);
+    });
+
+    test("opens on its spec when that reads none of its widgets", () => {
+      const { container } = render(<NodeEditor {...props} defaultValue='{"compute": []}' data={nodeData([SPACING])} />);
+      expect(showsCode(container)).toBe(true);
+    });
+
+    test("runs its spec with the value its control holds", () => {
+      const applyGrammar = jest.fn();
+      const setSendCodeCallback = jest.fn();
+      const { container } = render(
+        <NodeEditor {...props} applyGrammar={applyGrammar} setSendCodeCallback={setSendCodeCallback} output={{ code: "exec", content: "" }} data={nodeData([SPACING])} />,
+      );
+      const field = within(activePane(container)).getByLabelText("Spacing", { selector: "input" });
+      fireEvent.change(field, { target: { value: "2" } });
+      fireEvent.blur(field);
+      act(() => setSendCodeCallback.mock.calls[0][0](SPEC));
+
+      const ran = applyGrammar.mock.calls[applyGrammar.mock.calls.length - 1][0];
+      expect(JSON.parse(ran)).toEqual({ compute: [{ type: "shade", spacing: 2 }] });
+    });
   });
 });
 

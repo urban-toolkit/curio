@@ -344,6 +344,13 @@ export interface GrammarEmptyInputs {
    * a Vega-Lite spec always reads its input.
    */
   needsInput?: boolean;
+  /**
+   * True when the document draws nothing (an Autark step that only computes).
+   * On a dashboard it runs when a visitor changes a control, and never by
+   * itself: until then its saved result is what the tiles below it show, and
+   * nothing of it is on its way.
+   */
+  drawsNothing?: boolean;
 }
 
 /**
@@ -379,7 +386,8 @@ export function resolveGrammarEmptyReason(
   if (!inputs.hasSpec) return "no-spec";
   // A dashboard's tile draws by itself as soon as it can: until then it is
   // still being made, with no play for the visitor to press.
-  if (!inputs.hasRun) return inputs.onDashboard ? "upstream-running" : "not-run";
+  if (!inputs.hasRun && inputs.onDashboard) return inputs.drawsNothing ? null : "upstream-running";
+  if (!inputs.hasRun) return "not-run";
   if (inputs.renderedEmpty) return "rendered-empty";
   return null;
 }

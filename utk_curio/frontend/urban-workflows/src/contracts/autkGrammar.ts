@@ -1,10 +1,11 @@
 /**
  * What a grammar node calls its inputs, the views of an Autark document it
- * refuses, the keys of a document it does not run, the inputs a document
- * draws as map tiles, and the maps whose tiles people select, over the values
- * in autkGrammar.json, which the backend reads too (contracts.input_table_name,
- * autk_view_problem, autk_key_problem, autk_raster_pass_problem, autk_map_tiles
- * and autk_tile_picks).
+ * refuses, the keys of a document it does not run, a column of ids left empty,
+ * the inputs a document draws as map tiles, and the maps whose tiles people
+ * select, over the values in autkGrammar.json, which the backend reads too
+ * (contracts.input_table_name, autk_view_problem, autk_key_problem,
+ * autk_raster_pass_problem, without_empty_ids, autk_map_tiles and
+ * autk_tile_picks).
  * autkGrammar.cases.json holds the cases both sides run.
  */
 import autkGrammar from "./autkGrammar.json";
@@ -169,42 +170,98 @@ function workspaceOf(object: unknown): string | undefined {
 }
 
 /**
- * Whether *pass* measures what is seen from places: an `impact` pass, and a
- * `render` pass whose viewpoints look their own way (`direction`) or that
- * counts by class (`by`, a layer's `classProperty`). Such a pass never leaves
- * a table out without a word: it runs over every row of the tables it names, or
- * the node says why it cannot.
+ * Whether *pass* measures what is seen from places: an `impact` pass, a
+ * `shade` pass, which asks of each place whether a building hides the sun
+ * there, and a `render` pass whose viewpoints look their own way (`direction`)
+ * or that counts by class (`by`, a layer's `classProperty`). Such a pass never
+ * leaves a table out without a word: it runs over every row of the tables it
+ * names, or the node says why it cannot.
  */
 export function seesFromPlaces(pass: any): boolean {
-  if (pass?.type === "impact") return true;
+  if (pass?.type === "impact" || pass?.type === "shade") return true;
   return pass?.type === "render" && (
     pass.viewpoints?.direction !== undefined || pass.aggregation?.by !== undefined
     || listOf(pass.layers).some((layer: any) => layer?.classProperty !== undefined)
   );
 }
 
-/** The tables of *pass* that may be no raster: its `dataRef`, and all that a pass sees from places (`seesFromPlaces`). */
-function tablesOfRows(pass: any): unknown[] {
-  if (!seesFromPlaces(pass)) return [pass?.dataRef];
-  return [pass.viewpoints?.dataRef, ...listOf(pass.layers).flatMap((layer: any) => [layer?.dataRef, layer?.afterRef])];
+/**
+ * The table of the sun's steps a `shade` pass reads, with its workspace: the
+ * one `sun` names, `autk` among them for the default one, else the pass's own.
+ */
+export function sunTable(pass: any): { dataRef: unknown; workspace: unknown } {
+  return { dataRef: pass?.sun?.dataRef, workspace: pass?.sun?.workspace ?? pass?.workspace };
+}
+
+/**
+ * *spec* as autk-grammar runs it, with each column of ids that a `shade` pass
+ * names by an empty text taken out, of its layers' buildings and of what it
+ * measures. A widget a person emptied leaves such a text, and it names no
+ * column: each row is then a building of its own, as where none is written,
+ * and the grammar refuses it as a name. The same object when it writes none.
+ */
+export function withoutEmptyIds(spec: any): any {
+  if (!Array.isArray(spec?.compute)) return spec;
+  const named = (held: any): any => {
+    if (typeof held?.objectIdProperty !== "string" || held.objectIdProperty.trim() !== "") return held;
+    const { objectIdProperty: _none, ...rest } = held;
+    return rest;
+  };
+  const compute = spec.compute.map((pass: any) => {
+    if (pass?.type !== "shade") return pass;
+    const layers = Array.isArray(pass.layers) ? pass.layers.map(named) : pass.layers;
+    const receivers = named(pass.receivers);
+    const kept = receivers === pass.receivers && listOf(layers).every((layer, at) => layer === pass.layers[at]);
+    return kept ? pass : { ...pass, layers, receivers };
+  });
+  return compute.every((pass: any, at: number) => pass === spec.compute[at]) ? spec : { ...spec, compute };
+}
+
+/** Whether *pass* writes a raster: a `shade` pass over the `cells` of its areas. */
+export function writesRaster(pass: any): boolean {
+  return pass?.type === "shade" && pass.receivers?.strategy?.type === "cells";
+}
+
+/**
+ * The tables of *pass* that may be no raster, each with the workspace it is
+ * read in: its `dataRef`, and all that a pass sees from places
+ * (`seesFromPlaces`), a `shade` pass's sun among them.
+ */
+function tablesOfRows(pass: any): Array<{ name: unknown; workspace: string | undefined }> {
+  const names = seesFromPlaces(pass)
+    ? [pass.viewpoints?.dataRef, pass.receivers?.dataRef, ...listOf(pass.layers).flatMap((layer: any) => [layer?.dataRef, layer?.afterRef])]
+    : [pass?.dataRef];
+  const sun = sunTable(pass);
+  return [
+    ...names.map((name) => ({ name, workspace: workspaceOf(pass) })),
+    ...(pass?.type === "shade" ? [{ name: sun.dataRef, workspace: workspaceOf(sun) }] : []),
+  ];
 }
 
 /**
  * What a document is told when one of its compute passes reads a raster, else
  * null: the first pass whose `dataRef`, in the pass's workspace, is one of
- * *rasters*, or one of the tables a pass sees from places (`tablesOfRows`),
- * with where it is written, as a key a node does not run yet is told
- * (autkGrammar.json's `rasterPass`). A pass computes one value for each feature
- * of the table it reads, and a raster holds all its cells in one feature, of
- * which nothing is seen.
+ * *rasters*, or one of the tables a pass sees from places (`tablesOfRows`), or
+ * the raster a pass before it wrote (`writesRaster`), with where it is
+ * written, as a key a node does not run yet is told (autkGrammar.json's
+ * `rasterPass`). A pass computes one value for each feature of the table it
+ * reads, and a raster holds all its cells in one feature, of which nothing is
+ * seen.
  */
 export function autkRasterPassProblem(spec: unknown, rasters: Iterable<AutkRasterTable>): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
-  const held = [...rasters].map((raster) => ({ name: raster.name, workspace: workspaceOf(raster) }));
+  const held = [...rasters].map((raster) => ({ name: raster.name as unknown, workspace: workspaceOf(raster) }));
+  // The rasters the passes before this one wrote: a later pass can write rows under the name of one.
+  let made: typeof held = [];
   for (const { path, object } of objectsAt(spec as Record<string, unknown>, "compute[]")) {
-    const workspace = workspaceOf(object);
-    const table = tablesOfRows(object).find((name) => held.some((raster) => raster.name === name && raster.workspace === workspace));
-    if (typeof table === "string") return autkNotRunYet(fill(autkGrammar.rasterPass, { table }), path);
+    const isOf = (table: { name: unknown; workspace: string | undefined }) => (raster: (typeof held)[number]) =>
+      raster.name === table.name && raster.workspace === table.workspace;
+    const read = tablesOfRows(object).find((table) => typeof table.name === "string" && [...held, ...made].some(isOf(table)));
+    if (read) return autkNotRunYet(fill(autkGrammar.rasterPass, { table: read.name as string }), path);
+    const written = { name: fieldOf(object, "outputTableName"), workspace: workspaceOf(object) };
+    if (written.name === undefined) continue;
+    made = made.filter((raster) => !isOf(written)(raster));
+    if (writesRaster(object)) made.push(written);
   }
   return null;
 }
@@ -357,8 +414,8 @@ export function autkFlowDataProblem(spec: unknown): string | null {
     const table = fieldOf((map as Record<string, unknown> | null)?.flowData, "dataRef");
     if (!table) continue;
     const pass = passes.findIndex((entry) => {
-      const { viewpoints } = (entry ?? {}) as Record<string, unknown>;
-      const over = fieldOf(entry, "dataRef") ?? fieldOf(viewpoints, "dataRef");
+      const { viewpoints, receivers } = (entry ?? {}) as Record<string, unknown>;
+      const over = fieldOf(entry, "dataRef") ?? fieldOf(viewpoints, "dataRef") ?? fieldOf(receivers, "dataRef");
       return fieldOf(entry, "outputTableName") === table && over !== table && workspaceOf(entry) === workspaceOf(map);
     });
     if (pass >= 0) return autkNotRunYet(fill(autkGrammar.flowDataOfPass, { table, pass: String(pass) }), path);
@@ -391,7 +448,8 @@ export function autkTilesOnTerrainProblem(spec: unknown): string | null {
  * trips read from a table a compute pass writes (autkFlowDataProblem), then an
  * OpenStreetMap table of its own read both as elements and row by row
  * (autkOsmElementsProblem), then a compute pass over a raster the document's
- * own data writes, which a node does not run either (autkRasterPassProblem).
+ * own data, or a pass before it, writes, which a node does not run either
+ * (autkRasterPassProblem).
  * Last, tiles selected on a map with terrain (autkTilesOnTerrainProblem).
  */
 export function autkKeyProblem(spec: unknown): string | null {

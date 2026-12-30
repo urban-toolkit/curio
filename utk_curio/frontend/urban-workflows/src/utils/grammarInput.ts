@@ -516,6 +516,16 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
   return { frames, refs, skipped };
 }
 
+/**
+ * The one table an Autark node handed on, in its envelope, which the sandbox
+ * stores as a dict: *stored* is that output, of type *type*. Null for any other
+ * dict, one of frames by their keys among them.
+ */
+function loneTable(stored: any, type: unknown): any | null {
+  const held = type === "dict" && isObject(stored) ? stored.data : null;
+  return isObject(held) && FRAME_TYPES.has(held.dataType) && held.data != null ? held : null;
+}
+
 /** *read* with the tables with no rows its Data Pool names among its frames, each in its place, as a view's are. */
 export function withNoRows(read: GrammarInput): GrammarInput {
   const { noRows, ...rest } = read;
@@ -541,11 +551,13 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
       || (!!opts.values && VALUE_TYPES.has(type))
     );
 
-  // A reference that names its type is gated before anything is fetched.
+  // A reference that names its type is gated before anything is fetched, but
+  // for a dict a chart is given: it can hold an Autark node's one table.
   const declared: string | undefined = isObject(input) && typeof input.dataType === "string"
     ? input.dataType
     : undefined;
-  if (declared !== undefined && !accepts(declared)) return refused(declared, opts.label);
+  const looksInside = !!opts.circles && declared === "dict";
+  if (declared !== undefined && !accepts(declared) && !looksInside) return refused(declared, opts.label);
 
   // A reference can name the table it is read as, as an envelope's
   // `layerName` does.
@@ -565,7 +577,12 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
   // One restored without its type (a project saved without `data_type`) is
   // gated on what the artifact turns out to be.
   const dataType = declared ?? envelope.dataType;
-  if (declared === undefined && !accepts(dataType)) return refused(dataType, opts.label);
+  const lone = opts.circles ? loneTable(envelope, dataType) : null;
+  if (lone) {
+    keepPlace(lone.data, source);
+    return { frames: [frameOf(lone.dataType, lone.data, lone, input, { fromBundle: false, index: 0, name: named })] };
+  }
+  if (!accepts(dataType)) return refused(dataType, opts.label);
 
   if (FRAME_TYPES.has(dataType)) {
     const payload = envelope.data;
@@ -595,6 +612,12 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
     if (FRAME_TYPES.has(type) && fetched?.data != null) {
       keepPlace(fetched.data, ref.path);
       frames.push(frameOf(type, fetched.data, fetched, ref, { fromBundle: true, index, circle: index }));
+      continue;
+    }
+    const alone = opts.circles ? loneTable(fetched, type) : null;
+    if (alone) {
+      keepPlace(alone.data, ref.path);
+      frames.push(frameOf(alone.dataType, alone.data, alone, ref, { fromBundle: true, index, circle: index }));
       continue;
     }
     const fetchedValue = opts.values && isObject(fetched) ? { ...fetched, dataType: type } : null;

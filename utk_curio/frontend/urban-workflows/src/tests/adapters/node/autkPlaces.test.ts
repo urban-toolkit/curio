@@ -5,14 +5,18 @@
  * and a count of each table once it is loaded; and, before the run, a load of
  * its own data section that cuts no table of a file.
  *
- * A document sees from places with an `impact` pass, a render pass with a
- * `direction` or a count by class, a map whose camera stands at a row of a
- * table (`standAt`) or one that draws windows. Any other document gets none of
- * the four.
+ * A document sees from places with an `impact` or a `shade` pass, a render pass
+ * with a `direction` or a count by class, a map whose camera stands at a row of
+ * a table (`standAt`) or one that draws windows. Any other document gets none
+ * of the four, but for the system of a map that draws a raster in a zone of
+ * UTM: that zone, where the raster's cells lie as they were measured.
  */
 jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
 
 import { AREA_TABLE, areaLines, countedLoads, loadedAlone, workspacesForPlaces } from '../../../adapters/node/autkPlaces';
+import { coordinateSystemsApi, type CoordinateSystem } from '../../../api/coordinateSystemsApi';
+import recorded from '../../../utils/editFeatures/layerCoordinates.cases.json';
+import { autkCoreBuild } from '../../_support/autkComputeStandIns';
 
 type Table = { type: string; outputTableName: string; geojsonObject: any; coordinateFormat: string; workspace?: string };
 
@@ -47,6 +51,9 @@ const direction = {
 const byClass = {
   type: 'render', outputTableName: 'views', layers: [{ ...layer, classProperty: 'class' }], viewpoints: { dataRef: 'eyes' },
   aggregation: { type: 'classes', by: 'class' },
+};
+const shade = {
+  type: 'shade', outputTableName: 'shade', layers: [layer], sun: { dataRef: 'sun' }, receivers: { dataRef: 'yards', strategy: { type: 'inside', spacing: 2 } },
 };
 const standing = { camera: { standAt: { dataRef: 'eyes', direction: LOOK } }, layerRefs: [{ dataRef: 'city' }] };
 const windows = { layerRefs: [{ dataRef: 'city' }, { dataRef: 'eyes', layerType: 'windows' }] };
@@ -144,6 +151,71 @@ describe('the system a workspace is kept in', () => {
   });
 });
 
+describe('the zone a shade pass measures in', () => {
+  const yards = (format: string, at: number[], more: object = {}) => table('yards', format, [point(at)], more);
+  const kept = (...workspaces: object[]) => workspaces.map((entry) => ({ ...entry, precisionGrid: 0.01 }));
+
+  test('is the system of its workspace, for places in that zone, in degrees and in either Mercator', () => {
+    // The same corner of Lower Manhattan, and one of Sydney, as each system has it.
+    const sources = [
+      yards(UTM, [X, Y]), yards('EPSG:4326', DEGREES), yards('EPSG:4269', DEGREES),
+      yards('EPSG:3395', [-8239150, 4938000]), yards('EPSG:3857', [-8239150, 4970000]),
+    ];
+    for (const source of sources) expect(workspacesForPlaces({ compute: [shade] }, [city, source])).toEqual(kept({ coordinateFormat: UTM }));
+    expect(workspacesForPlaces({ compute: [shade] }, [yards('EPSG:3395', [16832600, -3990000])])).toEqual(kept({ coordinateFormat: 'EPSG:32756' }));
+    // autk-db moves any other system into its own, and the pass from there.
+    expect(workspacesForPlaces({ compute: [shade] }, [yards('EPSG:2263', [981000, 199000])])).toBeUndefined();
+  });
+
+  test('goes before the system of a place a map stands at or another pass looks from, in the same workspace', () => {
+    const mercator = table('eyes', 'EPSG:3395', [point([-8239000, 4940000, 2])]);
+    const inYards = yards('EPSG:3395', [-8239150, 4938000]);
+    expect(workspacesForPlaces({ map: standing, compute: [impact] }, [city, mercator])).toBeUndefined();
+    expect(workspacesForPlaces({ map: standing, compute: [impact, shade] }, [city, mercator, inYards])).toEqual(kept({ coordinateFormat: UTM }));
+    expect(workspacesForPlaces({ map: standing, compute: [{ ...shade, workspace: 'east' }] }, [city, mercator, { ...inYards, workspace: 'east' }]))
+      .toEqual(kept({ name: 'east', coordinateFormat: UTM }));
+    // What the document writes is taken as it is.
+    const workspaces = [{ coordinateFormat: 'EPSG:3395', precisionGrid: 0.01 }];
+    expect(workspacesForPlaces({ workspaces, compute: [shade] }, [city, inYards])).toEqual(workspaces);
+  });
+});
+
+describe('a map of a raster in a zone of UTM', () => {
+  const raster = (crs: string, more: object = {}): any => ({ type: 'curio-raster', outputTableName: 'heat', grid: { crs }, ...more });
+  const drawn = { layerRefs: [{ dataRef: 'city' }, { dataRef: 'heat', getFnv: 'band_1' }] };
+  const opensIn = (spec: object, ...sources: any[]) => workspacesForPlaces(spec, [city, ...sources])?.map(({ name, coordinateFormat }) => [name, coordinateFormat]);
+  const clusters = { type: 'clusters', dataRef: 'city', outputColumnName: 'block' };
+
+  test('opens in that zone, whether it draws the raster or raises its ground to it', () => {
+    expect(opensIn({ map: drawn }, raster(UTM))).toEqual([[undefined, UTM]]);
+    expect(opensIn({ map: drawn }, raster('epsg:32756'))).toEqual([[undefined, 'EPSG:32756']]);
+    expect(opensIn({ map: { terrain: { dataRef: 'heat', band: 'band_1' }, layerRefs: [{ dataRef: 'city' }] } }, raster(UTM))).toEqual([[undefined, UTM]]);
+    // The first of its rasters in one says which.
+    const two = { layerRefs: [{ dataRef: 'tiles' }, ...drawn.layerRefs] };
+    expect(opensIn({ map: two }, raster('EPSG:3857', { outputTableName: 'tiles' }), raster(UTM))).toEqual([[undefined, UTM]]);
+  });
+
+  test('is left as it was for a raster in any other system, and for one no map draws', () => {
+    for (const crs of ['EPSG:3395', 'EPSG:3857', 'EPSG:4326', 'EPSG:26918', 'EPSG:2263', 'EPSG:32661']) expect(opensIn({ map: drawn }, raster(crs))).toBeUndefined();
+    expect(opensIn({ map: { layerRefs: [{ dataRef: 'city' }] } }, raster(UTM))).toBeUndefined();
+    expect(opensIn({ map: drawn }, raster(UTM, { workspace: 'east' }))).toBeUndefined();
+  });
+
+  test('keeps the system of a workspace the document names, or where another pass computes, whose numbers would change', () => {
+    const web = { coordinateFormat: 'EPSG:3857', precisionGrid: 1 };
+    expect(workspacesForPlaces({ workspaces: [web], map: drawn }, [city, raster(UTM)])).toEqual([web]);
+    expect(opensIn({ map: drawn, compute: [clusters] }, raster(UTM))).toBeUndefined();
+    expect(opensIn({ map: drawn, compute: [{ ...clusters, workspace: 'east' }] }, raster(UTM))).toEqual([[undefined, UTM]]);
+    // A shade pass measures in meters whatever the system: beside one, the map opens in the zone of its places, else of the raster.
+    expect(opensIn({ map: drawn, compute: [shade] }, raster(UTM), table('yards', 'EPSG:2263', [point([981000, 199000])]))).toEqual([[undefined, UTM]]);
+  });
+
+  test('says so of each workspace by itself', () => {
+    const east = { ...drawn, workspace: 'east' };
+    expect(opensIn({ map: [drawn, east] }, raster('EPSG:3395'), raster(UTM, { workspace: 'east' }))).toEqual([['east', UTM]]);
+  });
+});
+
 describe('the line around the tables of a workspace', () => {
   test('goes first, a closed line that no table reaches, for each way a document sees from places', async () => {
     const far = table('ground', UTM, [square(X - 500, Y - 500, 1000)]);
@@ -166,12 +238,35 @@ describe('the line around the tables of a workspace', () => {
     expect(lines.map(({ workspace }) => workspace)).toEqual(['east']);
   });
 
+  test('goes around what a shade pass measures and its city, and not around its sun, which can have no place', async () => {
+    const yards = table('yards', UTM, [square(X, Y + 40, 40)]);
+    const sun = table('sun', 'EPSG:4326', [{ type: 'Feature', geometry: null, properties: { azimuth: 180 } }]);
+    const [line, ...others] = await areaLines({ compute: [shade] }, [yards, city, sun]);
+    expect(others).toEqual([]);
+    expect(boxOf(line)).toEqual([X - 10, Y - 10, X + 50, Y + 90]);
+  });
+
   test('holds the tables of several systems, in that of the first', async () => {
     const inDegrees = table('eyes', 'EPSG:4326', [point([...DEGREES, 2])]);
     const [line] = await areaLines({ map: standing }, [city, inDegrees]);
     expect(line.coordinateFormat).toBe(UTM);
     // The eye stands 4 m west and 7 m south of the city's corner, and the line goes 10 m further.
     expect(boxOf(line).map(Math.round)).toEqual([X - 14, Y - 17, X + 30, Y + 30]);
+  });
+
+  test('holds a table in a system only the server knows, such as one in feet, beside others', async () => {
+    const FEET = '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-88.3333333333333 +k=0.999975 +x_0=300000 +y_0=0 +ellps=GRS80 +units=us-ft +no_defs';
+    // The page and autk-core have one list of systems, where the answer goes. jest's build of autk-core has its own, and is told here.
+    const read = jest.spyOn(coordinateSystemsApi, 'read').mockImplementation(async (code) => {
+      autkCoreBuild().registerCrs(code, FEET);
+      return recorded['EPSG:3435'] as unknown as CoordinateSystem;
+    });
+    const inFeet = table('eyes', 'EPSG:3435', [point(autkCoreBuild().createCoordinateTransform(UTM, FEET)([X + 40, Y - 50]))]);
+    const [line] = await areaLines({ map: standing }, [city, inFeet]);
+    expect(read.mock.calls).toEqual([['EPSG:3435']]);
+    read.mockRestore();
+    expect(line.coordinateFormat).toBe(UTM);
+    expect(boxOf(line).map(Math.round)).toEqual([X - 10, Y - 60, X + 50, Y + 30]);
   });
 
   test('is refused, in words, for tables the page cannot lay over one another', async () => {
@@ -222,6 +317,13 @@ describe("the load of a document's own data section", () => {
     expect(load.broughtBack([{ name: 'a', workspace: '__curio_alone_0' }, { name: 'b', workspace: '__curio_alone_1' }, { name: 'c', ...west }]))
       .toEqual([{ name: 'a' }, { name: 'b', ...east }, { name: 'c', ...west }]);
     expect(load.said('__curio_alone_1/city is gone')).toBe('east/city is gone');
+  });
+
+  test('gives the sun of a shade pass one too, in the workspace it is read in, which nothing else is seen in', () => {
+    const spec = { compute: [{ ...shade, sun: { dataRef: 'steps', workspace: 'sky' } }] };
+    const load = loadedAlone(spec, [file('yards'), file('city'), file('steps', { workspace: 'sky' }), file('steps', { workspace: 'west' })], undefined);
+    expect(workspacesOf(load.sources)).toEqual(['__curio_alone_0', '__curio_alone_1', '__curio_alone_2', 'west']);
+    expect(load.broughtBack([{ name: 'steps', workspace: '__curio_alone_2' }])).toEqual([{ name: 'steps', workspace: 'sky' }]);
   });
 
   test('is as it is written for a document that sees nothing from places', () => {
@@ -294,6 +396,13 @@ describe('the count of a table once it is loaded', () => {
     await counted.resolveSource(undefined, table('elsewhere', UTM, [square(X, Y, 20)]));
     await counted.resolveSource(undefined, { type: 'json', outputTableName: 'city', jsonObject: [] });
     expect(asked).toEqual(['SELECT CAST(count(*) AS INTEGER) AS kept FROM "city" WHERE geometry IS NOT NULL AND NOT ST_IsEmpty(geometry)']);
+  });
+
+  test('counts the city and the yards of a shade pass, and not its sun, whose rows it reads as they were given', async () => {
+    const { adapter, asked } = loading({ city: 1, yards: 1, sun: 0 });
+    const counted = countedLoads(adapter, { compute: [shade] });
+    for (const source of [table('sun', UTM, [point([X, Y])]), table('yards', UTM, [square(X, Y + 40, 40)]), city]) await counted.resolveSource(undefined, source);
+    expect(asked.map((query) => /FROM "([^"]+)"/.exec(query)![1])).toEqual(['yards', 'city']);
   });
 
   test('is made for no document that sees nothing from places', () => {

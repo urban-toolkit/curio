@@ -20,9 +20,10 @@
  * (tests/test_coordinate_systems.py).
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
+import proj4 from "proj4";
 import type { CoordinateSystem } from "../../api/coordinateSystemsApi";
 import cases from "../../utils/editFeatures/layerCoordinates.cases.json";
-import { DEGREES, placingOf, useLayerPlacings, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
+import { DEGREES, placingOf, proj4Has, useLayerPlacings, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
 import { fromMercator, registerEditMap, toMercator } from "../../utils/editFeatures/mapEditBus";
 import { projectionOf } from "../../utils/editFeatures/mapEditGeometry";
 import { holdNextReply } from "../_support/heldReply";
@@ -322,6 +323,19 @@ describe("a system proj4 does not know", () => {
       problem:
         "The map's tools cannot work on this layer: in its coordinate system, NAD83 / Illinois East (ftUS) (EPSG:26716), they could draw beside its features. Change it to EPSG:4326 upstream.",
     });
+  });
+
+  test("one that is right goes into proj4's own list, by which autk-core moves a shade pass's tables, and no other does", async () => {
+    known["EPSG:6455"] = STATE_PLANE;
+    expect(proj4.defs("EPSG:6455")).toBeUndefined();
+    expect(await Promise.all([proj4Has("EPSG:6455"), proj4Has("EPSG:6455")])).toEqual([true, true]);
+    expect(FEET.map((corner) => proj4("EPSG:6455", "EPSG:32616", corner))).toEqual(LINE["EPSG:32616"].map((corner) => corner.map((v) => expect.closeTo(v, 2))));
+    known["EPSG:26717"] = lastPlaceOff(0.11);
+    expect(await proj4Has("EPSG:26717")).toBe(false);
+    expect(proj4.defs("EPSG:26717")).toBeUndefined();
+    // One proj4 has, one the server does not know, and a text that is no code.
+    expect(await Promise.all(["EPSG:32616", "EPSG:9997", "City grid"].map(proj4Has))).toEqual([true, false, false]);
+    expect(askedFor()).toEqual(["EPSG:6455", "EPSG:26717", "EPSG:9997"]);
   });
 
   test("one whose definition proj4 cannot read, or that comes with no place to check it by, gets no tools", async () => {

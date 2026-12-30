@@ -227,6 +227,18 @@ describe("a dashboard's tile, which has no node to run and no play to press", ()
     expect(resolveGrammarEmptyReason({ ...CHART, needsInput: false, onDashboard: true })).toBe("upstream-running");
   });
 
+  test("a step that draws nothing is silent until a visitor's change runs it, since nothing of it is on its way", () => {
+    // Its saved result is what the tiles below it show. It said "Computing..."
+    // from the page's opening on, with nothing computing.
+    const STEP = { ...CHART, onDashboard: true, drawsNothing: true };
+    expect(resolveGrammarEmptyReason(STEP)).toBeNull();
+    expect(resolveGrammarEmptyReason({ ...STEP, upstreamRunning: true })).toBe("upstream-running");
+    expect(resolveGrammarEmptyReason({ ...STEP, upstreamStopped: "Too many runs." })).toBe("upstream-stopped");
+    expect(resolveGrammarEmptyReason({ ...STEP, hasInput: false })).toBe("upstream-running");
+    // On the canvas it is a node to run.
+    expect(resolveGrammarEmptyReason({ ...CHART, drawsNothing: true })).toBe("not-run");
+  });
+
   test("why a run stopped, or that a step failed, still comes first", () => {
     expect(resolveNodeEmptyReason({ ...NOTHING, onDashboard: true, upstreamStopped: "Too many runs." })).toBe(
       "upstream-stopped",

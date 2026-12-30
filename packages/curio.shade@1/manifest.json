@@ -1,0 +1,342 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-13T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "astral": ">=3.2",
+      "geopandas": ">=1.1.3",
+      "shapely": ">=2.1",
+      "suntime": ">=1.4"
+    }
+  },
+  "description": "Sun and shade in a city, wherever it lies. Sun Steps lists where the sun stands over a place, step by step through the hours of a day, a season or a year: by the place's own clock, or from sunrise to sunset. Measure Shade says for how long buildings shade the ground of an area, a street, points, or walls and roofs. Shade Casters says which buildings shade an area, and how much each. The last two run in the browser, on its graphics card.",
+  "id": "curio.shade",
+  "license": "MIT",
+  "name": "Shade",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "List where the sun stands over a place, a row for each step of the hours that count, day by day. Input: a layer of the place in any coordinate system, or the layers an Autark node hands on, of which it reads the one with a column time_zone. The place is the middle of its box, and time_zone names its clock as the tz database does; without that column, hours are counted by the sun, which is highest at 12:00. Its widgets pick the days: an equinox or a solstice, the 90 days that start on one, or the whole year, all in the year of the first day, or 1 to 366 days from that day; the hours of each day: by the clock, from a start for a number of hours, 0 for one moment, or from sunrise to sunset, less a margin at each end; and the minutes of a step. Output: a GeoDataFrame in the order of time with day, month, period, time (the clock's, written as if in UTC), clock (such as 8:08 AM EDT), minutes, azimuth (degrees clockwise from true north), elevation (degrees above the horizon, below 0 at night), counted_from and counted_to (when the hours of its day began and ended), and the place as the shape of each row.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:sun",
+      "id": "sun-steps",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
+        }
+      ],
+      "label": "Sun Steps",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME"]
+        }
+      ],
+      "paletteOrder": 0,
+      "source": "sources/sun-steps.py",
+      "starterIsContent": true,
+      "widgets": [
+        {
+          "name": "period",
+          "type": "choice",
+          "label": "Days",
+          "default": "June solstice",
+          "options": {
+            "choices": [
+              "March equinox",
+              "June solstice",
+              "September equinox",
+              "December solstice",
+              "90 days from the March equinox",
+              "90 days from the June solstice",
+              "90 days from the September equinox",
+              "90 days from the December solstice",
+              "Whole year",
+              "From the first day"
+            ]
+          }
+        },
+        {
+          "name": "first_day",
+          "type": "date",
+          "label": "First day, or any of the year",
+          "default": "2027-01-01"
+        },
+        {
+          "name": "days",
+          "type": "number",
+          "label": "Days from the first day",
+          "default": 1,
+          "options": {
+            "min": 1,
+            "max": 366,
+            "step": 1
+          }
+        },
+        {
+          "name": "hours",
+          "type": "choice",
+          "label": "Hours of each day",
+          "default": "By the clock",
+          "options": {
+            "choices": ["By the clock", "Sunrise to sunset"],
+            "display": "radio"
+          }
+        },
+        {
+          "name": "start",
+          "type": "text",
+          "label": "Start by the clock",
+          "default": "08:00"
+        },
+        {
+          "name": "length",
+          "type": "number",
+          "label": "Length by the clock",
+          "default": 8,
+          "options": {
+            "min": 0,
+            "max": 24,
+            "step": 0.5,
+            "units": "h"
+          }
+        },
+        {
+          "name": "margin",
+          "type": "number",
+          "label": "Left out at sunrise and sunset",
+          "default": 1.5,
+          "options": {
+            "min": 0,
+            "max": 12,
+            "step": 0.5,
+            "units": "h"
+          }
+        },
+        {
+          "name": "step",
+          "type": "number",
+          "label": "Step",
+          "default": 15,
+          "options": {
+            "min": 1,
+            "max": 1440,
+            "step": 1,
+            "units": "min"
+          }
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "category": "computation",
+      "description": "Measure where buildings cast shade and for how long, in the browser, on its graphics card. Inputs, from the top circle: the buildings; the sun's steps, as Sun Steps gives them; and where to measure. Each can be in a coordinate system of its own. Its widgets pick what to measure there: the open ground of areas in square cells, as a raster (cells) or as one mean for each area (inside), lines (along), points (points), or the walls and roofs of buildings (surfaces); how fine; whether all steps count together or each month, day or time apart; which of four measures to give; how close two directions of the sun count as one; a factor for the buildings' heights; and the column of a building's id, which the pieces of one building share, left empty when each row is a building. Output: one table, shade: a raster with a band for each measure, or the rows of the third input, each with the measures asked, shade_minutes and shade_share unless changed, and sun_tolerance. Minutes are those of a day, on average over the days.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:cloud-sun",
+      "id": "measure-shade",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
+        },
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "DATAFRAME", "LIST", "JSON"]
+        },
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
+        }
+      ],
+      "label": "Measure Shade",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "RASTER"]
+        }
+      ],
+      "paletteOrder": 1,
+      "source": "sources/measure-shade.json",
+      "starterIsContent": true,
+      "widgets": [
+        {
+          "name": "measure_on",
+          "type": "choice",
+          "label": "Measure on",
+          "default": "cells",
+          "options": {
+            "choices": ["cells", "inside", "along", "points", "surfaces"]
+          }
+        },
+        {
+          "name": "spacing",
+          "type": "number",
+          "label": "Spacing",
+          "default": 4,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "by",
+          "type": "choice",
+          "label": "A result for each",
+          "default": "period",
+          "options": {
+            "choices": ["period", "month", "day", "time"]
+          }
+        },
+        {
+          "name": "measures",
+          "type": "checkbox-group",
+          "label": "Measures to give",
+          "default": ["shade_minutes", "shade_share"],
+          "options": {
+            "choices": ["shade_minutes", "longest_shade_minutes", "sun_minutes", "shade_share"]
+          }
+        },
+        {
+          "name": "as_one",
+          "type": "number",
+          "label": "Sun directions as one within",
+          "default": 2,
+          "options": {
+            "min": 0,
+            "max": 45,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "height_factor",
+          "type": "number",
+          "label": "Building heights times",
+          "default": 1,
+          "options": {
+            "min": 0.01,
+            "max": 100
+          }
+        },
+        {
+          "name": "id_column",
+          "type": "text",
+          "label": "Building id column, if any",
+          "default": "building_id"
+        }
+      ]
+    },
+    {
+      "badge": "AUTK",
+      "behavior": "autk-grammar",
+      "category": "computation",
+      "description": "Find out which buildings cast the shade on the open ground of areas, in the browser, on its graphics card. Inputs, from the top circle: the buildings, with a column of ids; the sun's steps, as Sun Steps gives them; and the areas. Each can be in a coordinate system of its own. Its widgets pick whether every building between a place and the sun counts (overlap) or the nearest alone (nearest), how many places on the ground to ask from at most, how far apart they are, how close two directions of the sun count as one, and the column of ids. Output: one table, casters: a row for each building that shades the areas, the one that shades them most first, with the building's shape and columns, shade_area (the square meters in its shade, on average over the time the sun is up), shade_minutes (a day, on average over the ground), share (its part of the shade there, 0 to 1), rank and sun_tolerance.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:ranking-star",
+      "id": "shade-casters",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
+        },
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "DATAFRAME", "LIST", "JSON"]
+        },
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
+        }
+      ],
+      "label": "Shade Casters",
+      "opensOnControls": true,
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME"]
+        }
+      ],
+      "paletteOrder": 2,
+      "source": "sources/shade-casters.json",
+      "starterIsContent": true,
+      "widgets": [
+        {
+          "name": "credit",
+          "type": "choice",
+          "label": "Buildings that count",
+          "default": "overlap",
+          "options": {
+            "choices": ["overlap", "nearest"],
+            "display": "radio"
+          }
+        },
+        {
+          "name": "points",
+          "type": "number",
+          "label": "Places to ask from, at most",
+          "default": 2000,
+          "options": {
+            "min": 1,
+            "max": 100000,
+            "step": 1
+          }
+        },
+        {
+          "name": "spacing",
+          "type": "number",
+          "label": "Spacing",
+          "default": 4,
+          "options": {
+            "min": 0.1,
+            "units": "m"
+          }
+        },
+        {
+          "name": "as_one",
+          "type": "number",
+          "label": "Sun directions as one within",
+          "default": 2,
+          "options": {
+            "min": 0,
+            "max": 45,
+            "units": "degrees"
+          }
+        },
+        {
+          "name": "id_column",
+          "type": "text",
+          "label": "Building id column",
+          "default": "building_id"
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

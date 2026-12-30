@@ -157,6 +157,27 @@ class TheEnvelopeTest(unittest.TestCase):
                 dataset.close()
                 plain.close()
 
+    def test_a_raster_of_shade_says_the_tolerance_it_was_measured_with(self):
+        """A ``shade`` pass's raster holds ``sun_tolerance``, which a Python
+        node reads off the dataset, so a node can refuse to compare two that
+        differ. Any other raster says none."""
+        case = next(case for case in cases() if len(case["bands"]) == 2)
+        measured = json.loads(json.dumps(case["envelope"]))
+        with TemporaryDirectory() as folder:
+            plain = rasters().raster_from_envelope(case["envelope"], folder)
+            self.assertNotIn("sun_tolerance", plain.tags())
+            names = {plain.name}
+            plain.close()
+            for tolerance in (0, 2.5):
+                measured["data"]["features"][0]["properties"]["sun_tolerance"] = tolerance
+                dataset = rasters().raster_from_envelope(measured, folder)
+                self.assertEqual(float(dataset.tags()["sun_tolerance"]), tolerance)
+                self.assertEqual(as_lists(dataset.read(1)), case["rows_north_to_south"]["band_1"])
+                names.add(dataset.name)
+                dataset.close()
+            # The same cells of another tolerance are a raster of their own.
+            self.assertEqual(len(names), 3)
+
     def test_the_geotiff_the_frontend_writes_is_the_same_grid_to_gdal(self):
         """``writeGeoTiff`` (utils/raster/geotiffWriter.ts) is what autk-db
         loads a handed-on raster from. GDAL reads its bytes as the same grid."""

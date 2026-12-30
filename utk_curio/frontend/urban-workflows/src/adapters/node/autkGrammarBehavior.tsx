@@ -28,11 +28,14 @@ import { awaitMapDevice } from './autkMapDevice';
 import {
     AutkSpecKind, autkOnlyDrawsItsInput, autkOnlyDrawsItsInputString, classifyAutkSpec, classifyAutkSpecString,
 } from '../../utils/autkSpecKind';
-import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
 import {
-    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
-    loadableSource, madeTables, noPassRuns, ownTableNames, passesAtHand, readAutkInput, rowsAsGiven, selectFieldsOf, selectFieldsProblem,
-    tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
+    autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem, withoutEmptyIds,
+} from '../../contracts/autkGrammar';
+import {
+    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
+    loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
+    selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
+    withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -104,7 +107,7 @@ import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
-import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './autkPlaces';
+import { areaLines, countedLoads, loadedAlone, rowsNoMapDraws, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { sayingWhatIsTooLarge, whyDatabase } from './autkDrawnDirectly';
 import { LayersInMemory } from './autkLayersInMemory';
@@ -327,8 +330,8 @@ async function checkDocument(specString: unknown): Promise<CheckedDocument> {
                 return { written, refusal: { message: describeError(err), told: 'toast' } };
             }
         }
-        // A list of one map or one plot is that view.
-        let spec = written;
+        // A column of ids left empty names none, and a list of one map or one plot is that view.
+        let spec = withoutEmptyIds(written);
         for (const view of ['map', 'plot'] as const) {
             if (Array.isArray(spec?.[view]) && spec[view].length === 1) {
                 spec = { ...spec, [view]: spec[view][0] };
@@ -1825,7 +1828,10 @@ export const useAutkGrammarBehavior = (
                 const passRoots = new Set(Object.values(writtenFrom));
                 const orders: Record<string, LoadOrder> = {};
                 const features: Record<string, readonly any[]> = {};
+                // A shade pass reads its sun row by row, in their order, which nothing of a map's is laid over.
+                const suns = sunsAlone(spec);
                 upstreamSources = drawnFromInput.map((source) => {
+                    if (suns.has(tableKeyOf(source))) return source;
                     // Each feature a map draws, and each a pass computes over,
                     // carries its input row, read back from what autk-db exported.
                     const loadable = loadableSource(source, { tagRows: hasMaps || passRoots.has(tableKeyOf(source)) });
@@ -2194,16 +2200,22 @@ export const useAutkGrammarBehavior = (
                 // run phases them itself, after its passes. What the document
                 // sees from places (autkPlaces) has its tables whole, a line
                 // around them loaded first, in a system in metres. A table
-                // whose rows a map reads as given is not put on the grid.
+                // whose rows a map reads as given is not put on the grid. A
+                // shade pass's sun has no shape, and autk-db empties such a
+                // table once its workspace has an extent: it goes before them.
                 const uses = heightUses(spec);
                 const asGiven = rowsAsGiven(spec);
                 const workspaces = workspacesForPlaces(asSeen(spec), handed);
+                const suns = sunsAlone(spec);
+                const isSun = (source: any) => suns.has(tableKeyOf(source));
                 spec = {
                     ...spec,
                     ...(workspaces ? { workspaces } : {}),
                     data: [
+                        ...handed.filter(isSun),
                         ...await areaLines(asSeen(spec), handed),
-                        ...handed.map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
+                        ...handed.filter((source) => !isSun(source))
+                            .map((source) => (asGiven.has(tableKeyOf(source)) ? source : snapSourceToGrid(heightsAtUse(source, uses)))),
                         ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
@@ -2859,12 +2871,16 @@ export const useAutkGrammarBehavior = (
                     }
                     const exports = (grammar as any)?.data;
                     const input = handsOnInput && data.input
-                        ? inputTablesOf(autkSourcesFrom(await readInput(data.input), spec, { alias: false }))
-                        : [];
+                        ? autkSourcesFrom(await readInput(data.input), spec, { alias: false })
+                        : null;
+                    // The run drew the one layer an input brings under the input's name, as a table beside it. A drop of that
+                    // name drops the layer, and a shade pass's rows are of the layer's type.
+                    const ofItsLayers = (entry: any) => namedByItsLayers(entry, input?.names ?? new Map());
                     const tables = await handOnTables({
-                        held: withRows(heldTables(input, ownLayers), '[autk-grammar] not handing on empty table(s): '),
-                        passes: Array.isArray(spec.compute) ? spec.compute : [],
-                        after: afterPasses,
+                        held: withRows(heldTables(inputTablesOf(input), ownLayers), '[autk-grammar] not handing on empty table(s): '),
+                        passes: (Array.isArray(spec.compute) ? spec.compute : [])
+                            .map((pass: any) => (passKind(pass) === 'shade' ? ofItsLayers(pass) : pass)),
+                        after: afterPasses.map((source) => (source?.type === 'drop' ? ofItsLayers(source) : source)),
                         // autk-grammar's `data` lists each table a pass wrote
                         // under its key, as the pass's collection itself.
                         computed: async (name, workspace) => {
@@ -2891,9 +2907,10 @@ export const useAutkGrammarBehavior = (
                 // A partial drop still drew something; say what it lost rather
                 // than leaving the console as the only record. It rides as the
                 // success output, since a render node's body is its map, with
-                // each compute pass it left out and why a map goes without its
-                // image.
-                const note = [partialRenderNote(renderCounts), ...leftOut, ...unread].filter(Boolean).join(' ');
+                // each compute pass it left out, the rows a map has no shape to
+                // draw of and why a map goes without its image.
+                const unshaped = await rowsNoMapDraws(spec, (grammar as any)?.data);
+                const note = [partialRenderNote(renderCounts), ...leftOut, ...unshaped, ...unread].filter(Boolean).join(' ');
                 if (note) summary = note;
                 if (!preview) unread.forEach(reportMapProblem);
                 if (drawing?.sheet) await showRedrawn(grammar, drawing, lit);
@@ -2947,12 +2964,16 @@ export const useAutkGrammarBehavior = (
                     // strip custom per-feature properties. Apply WGSL blocks
                     // directly so the outputs (feature.properties.compute.<col>)
                     // reach downstream untouched.
-                    const computeInput = data.input && handsOnInput
-                        ? autkSourcesFrom(await readInput(data.input), spec, { alias: false, noRows: true })
-                        : null;
+                    const read = data.input && handsOnInput ? await readInput(data.input) : null;
+                    const computeInput = read && autkSourcesFrom(read, spec, { alias: false, noRows: true });
+                    const drawnUnread = drawnLayersUnread(spec, read?.frames ?? []);
                     if (computeInput?.emptyReason && computeInput.sources.length === 0) {
                         inputProblemRef.current = { reason: computeInput.emptyReason, detail: computeInput.detail };
                     }
+                    // A pass, and a source after compute, names the one layer an input brings by the input's name too,
+                    // `input_0`: it reads, or drops, that layer, of which the step makes no copy, and a drop of an
+                    // input that brings several drops them all (utils/autkInput `withInputNames`).
+                    const step = withInputNames(spec, computeInput?.names, computeInput?.brings);
                     // Each layer keeps the workspace it came in, which a pass
                     // names to read it and which it is handed on in, and a
                     // raster of the input, which no pass computes over, goes
@@ -2987,7 +3008,7 @@ export const useAutkGrammarBehavior = (
                     // the input goes on as it came (autkHandOn `withRows`).
                     const held = new Set([
                         ...layers.map(layerKey),
-                        ...writtenTables(spec).map((t) => autkTableKey(t.workspace, t.name)),
+                        ...writtenTables(step).map((t) => autkTableKey(t.workspace, t.name)),
                     ]);
                     layers = withRows(layers, '[autk-grammar] compute node dropping empty layer(s): ');
                     if (passes.length > 0) {
@@ -2999,7 +3020,7 @@ export const useAutkGrammarBehavior = (
                         // that sees from places and cannot is a failure.
                         let runs: any[] = [];
                         try {
-                            runs = passesAtHand(passes, held, new Set(layers.map(layerKey)), {
+                            runs = passesAtHand(step.compute, held, new Set(layers.map(layerKey)), {
                                 leftOut, unusable: new Set(computeInput?.unusable), problem: computeInput?.inputProblem,
                             });
                         } catch (err) {
@@ -3011,7 +3032,7 @@ export const useAutkGrammarBehavior = (
                         // the browser.
                         layers = await applyComputeBlocks(
                             layers, runs, computeFailures, {
-                                after: resolveDataSourceUrls({ data: afterPasses }, false).data,
+                                after: resolveDataSourceUrls({ data: sourcesAfterPasses(step) }, false).data,
                                 workspaces: spec.workspaces,
                                 signal,
                                 leftOut,
@@ -3020,7 +3041,7 @@ export const useAutkGrammarBehavior = (
                         if (computeFailures.length > 0) {
                             // Emitting here would hand downstream nodes the
                             // untouched input under a green "Done" badge.
-                            const message = computeFailedMessage(computeFailures);
+                            const message = [computeFailedMessage(computeFailures), ...drawnUnread].join(' ');
                             emit({ code: 'error', content: message });
                             showToast(message, 'error');
                             return;
@@ -3033,7 +3054,8 @@ export const useAutkGrammarBehavior = (
                             autkTableKey(l.workspace, l.name), loadedRows(l), l.type === RASTER_TABLE ? 'cells' : 'rows',
                         )),
                     );
-                    if (leftOut.length > 0) summary += `. ${leftOut.join(' ')}`;
+                    const told = [...leftOut, ...drawnUnread];
+                    if (told.length > 0) summary += `. ${told.join(' ')}`;
                     summaryListsItems = layers.length > 0;
                     runCounts = {
                         rowsIn,
@@ -3750,6 +3772,7 @@ export const useAutkGrammarBehavior = (
             needsInput,
             hasRun: hasRunRef.current,
             inputProblem: problem?.reason ?? null,
+            drawsNothing: liveKind === 'compute',
         });
         const detail = reason === 'upstream-stopped' ? upstreamStopped ?? undefined : problem?.detail;
         // On a dashboard, while a step above the map downloads what it reads

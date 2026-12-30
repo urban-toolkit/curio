@@ -13,6 +13,7 @@ An agent whose manifest names a tool or a skill of a package holds it from the p
 - curio.parcel-history@1
 - curio.rasterization@1
 - curio.segmentation@1
+- curio.shade@1
 - curio.vega-lite@1
 - curio.weather@1
 - model.curio.ddrnet23-slim@1

@@ -32,8 +32,10 @@
  *   those passes write them, in a table of their own or in place.
  * - A compute step's passes that measure what is seen from places, over tables
  *   in metres: render passes that look each row's own way and count by class,
- *   and `impact` passes, each city drawn as the pass says, with what changes
- *   between them judged by the pass's limit.
+ *   `impact` passes, each city drawn as the pass says, with what changes
+ *   between them judged by the pass's limit, and `shade` passes over a block
+ *   whose shade is worked out by hand (_support/shadeScene), by rays in place of
+ *   the graphics card.
  *
  * utk_curio/backend/tests/autk_grammar_key_tests.json names these tests for
  * each key, and backend/tests/test_agents/test_autk_every_key_documents.py runs
@@ -66,6 +68,7 @@ import { applyComputeBlocks } from '../../../adapters/node/autkComputeBlocks';
 import { grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 import { computeRuns, rendersOfPasses, rendersSee, resetComputeStandIns } from '../../_support/autkComputeStandIns';
+import { BY_HAND, sceneTable, typeOf, type SceneTable } from '../../_support/shadeScene';
 
 type Case = { name: string; document: any };
 
@@ -284,10 +287,10 @@ describe('a compute step hands autk-compute every key of its passes', () => {
         properties: { bearing, pitch, normal: [0, i === 0 ? -1 : 1, 0] },
       }))),
     ];
-    /** The rows of the table *name* a step hands on, and its type. */
-    async function handsOn(compute: any[], name: string) {
+    /** The rows of the table *name* a step over *tables* hands on, and its type. */
+    async function handsOn(compute: any[], name: string, tables: any[] = CITY) {
       const failures: string[] = [];
-      const out = await applyComputeBlocks(CITY as any, compute, failures);
+      const out = await applyComputeBlocks(tables, compute, failures);
       expect(failures).toEqual([]);
       const table: any = out.find((layer: any) => layer.name === name && layer.workspace === 'city');
       return { type: table?.type, rows: table?.geojson.features.map((f: any) => f.properties) as any[] };
@@ -351,6 +354,50 @@ describe('a compute step hands autk-compute every key of its passes', () => {
       const normals = await handsOn(pass('normal_change'), 'normal_change');
       expect(normals.rows.map((row) => [row.before_buildings, row.after_buildings])).toEqual([[0, 0.25], [0, 0.25]]);
       expect(rendersOfPasses().map((city) => city.viewpoints.samples.map(direction))).toEqual([[[0, -1, 0], [0, 1, 0]]]);
+    });
+
+    // How tall the city is, how the sun's table is read, where and how finely each pass measures, and what it gives.
+    test('shade passes', async () => {
+      const inCity = (name: SceneTable, as: string = name) => ({ name: as, type: typeOf(name), workspace: 'city', geojson: sceneTable(name) });
+      const steps = [[179.8, 45, 'noon'], [180.2, 45, 'noon'], [300, 30, 'evening'], [180, 53.13010235415598, 'noon']].map(([bearing, up, part]) => ({
+        type: 'Feature', geometry: null, properties: { bearing, up, length: 30, date: '2026-12-21', part },
+      }));
+      const block = [
+        inCity('city', 'blocks'), inCity('yards'), inCity('street'), inCity('eyes'), inCity('sun'),
+        { name: 'steps', type: 'points', workspace: 'sky', geojson: { type: 'FeatureCollection', features: steps } },
+      ];
+      const { compute } = documentOf(FIXTURE.passes, 'shade passes of every pass key');
+      const makes = (name: string) => handsOn(compute.filter(({ outputTableName }: any) => outputTableName === name), name, block);
+      const round = (value: number) => Math.round(value * 1e4) / 1e4;
+
+      // A city a quarter taller shades 150 of the yard's 400 squares for an hour and 90 for half of one, and of the court's 100
+      // squares 40 and 30. The two suns of the hour, 0.4 degrees apart, count as one, and the evening's shades neither.
+      const ground = await makes('ground');
+      expect(ground.rows.map(({ name, part, compute: held }) => [name, part, round(held.shade_minutes), round(held.shade_share)]))
+        .toEqual([['yard', 'noon', 29.25, 0.325], ['yard', 'evening', 0, 0], ['court', 'noon', 33, 0.3667], ['court', 'evening', 0, 0]]);
+      // The measures asked, and what every row says beside them.
+      expect(Object.keys(ground.rows[0].compute).sort()).toEqual(['open_ground', 'shade_minutes', 'shade_share', 'sun_tolerance']);
+      expect(ground.rows[0].compute.sun_tolerance).toBe(1);
+      expect(computeRuns.sun.mock.calls).toEqual([[{ points: 500, directions: 3, resolution: 512 }]]);
+
+      // Cells of one measure, and lines as roads: each as the pass types its table.
+      const cells = await makes('cells');
+      expect([cells.type, cells.rows[0].bands]).toEqual(['raster', [{ id: 'band_1', label: 'sun_minutes' }]]);
+      expect(new Set([...cells.rows[0].band_1].filter((value: number) => !Number.isNaN(value)))).toEqual(new Set([30, 60, 120]));
+      const roads = await makes('roads');
+      expect([roads.type, roads.rows.map((row) => round(row.shade_minutes))]).toEqual(['roads', BY_HAND.along.map((row: any) => row.shade_minutes)]);
+
+      // Each face by the way it looks, and each building by its walls and roof.
+      expect((await makes('faces')).rows.map((row) => round(row.shade_minutes))).toEqual(BY_HAND.points.map((row: any) => row.shade_minutes));
+      const walls = await makes('walls');
+      expect([walls.type, walls.rows.map((row) => [row.building_id, round(row.faces)])])
+        .toEqual(['buildings', BY_HAND.surfaces.map((row: any) => [row.building_id, row.faces])]);
+
+      // Who casts it: the nearest building alone, asked from every fourth square.
+      const casters = await makes('casters');
+      expect([casters.type, casters.rows.map((row) => [row.building_id, row.rank])]).toEqual(['buildings', [['tower', 1], ['shed', 2]]]);
+      expect(round(casters.rows[0].share + casters.rows[1].share)).toBe(1);
+      expect(computeRuns.rays.mock.calls).toEqual([[{ points: 125, directions: 3, query: { type: 'closest' } }]]);
     });
 
     // Rows as high as the wall has room for, a number for each window, and its building's own column.

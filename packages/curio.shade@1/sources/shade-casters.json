@@ -1,0 +1,27 @@
+{
+  "compute": [
+    {
+      "type": "shade",
+      "outputTableName": "casters",
+      "layers": [
+        {
+          "id": "buildings",
+          "dataRef": "[!! input_0 !!]",
+          "type": "buildings",
+          "objectIdProperty": "[!! id_column !!]"
+        }
+      ],
+      "sun": {"dataRef": "[!! input_1 !!]", "tolerance": [!! as_one !!]},
+      "receivers": {
+        "dataRef": "[!! input_2 !!]",
+        "strategy": {"type": "inside", "spacing": [!! spacing !!]}
+      },
+      "aggregation": {"type": "casters", "rule": "[!! credit !!]", "points": [!! points !!]}
+    }
+  ],
+  "data": [
+    {"type": "drop", "dataRef": "input_0", "after": "compute"},
+    {"type": "drop", "dataRef": "input_1", "after": "compute"},
+    {"type": "drop", "dataRef": "input_2", "after": "compute"}
+  ]
+}

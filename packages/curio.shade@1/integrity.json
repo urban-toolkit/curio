@@ -1,0 +1,15 @@
+{
+  "sha256": {
+    "README.md": "c74b6abc1914aa499186095a052544f26dd3fd925cec9017d938a67be2543b01",
+    "manifest.json": "53f098667803cee3392def349a60a33a854bc25f09c4578838c4f3cfd97d501e",
+    "skills/shade/SKILL.md": "7fd33ed27add826b48f109aea1b59c1381fe9cdb4706abb5c3ddab7d3496c332",
+    "skills/shade/evals/evals.json": "de30a32d4401021a2adb42a3ac0b93a4dea214af3af16d911c86f0fd2bb956f7",
+    "skills/shade/evals/files/drawn-square.json": "7b0adc694a38029a9cc305777da0b4572accb286ed9ebe9b83d793f11beebbfd",
+    "skills/shade/evals/files/parks-in-shade.json": "c951ca6e9b9476dde892ba2ea66b4fbfc90cab24f647592570287e69889d0b52",
+    "skills/shade/evals/truth.json": "04d96f11812f2814481dcfc7245de2dc333077b71049f87fd219fc7cb72df510",
+    "sources/measure-shade.json": "a0356346832383b62d3f9b36e51320c96d1986092efb6dbc3e884297c1fde3c2",
+    "sources/shade-casters.json": "c040635da2d093683f26e59e564719629a6d0a0c1029eb24705e73c5c8daa291",
+    "sources/sun-steps.py": "c05a88697f64388b5f8738e6adf5c3ecd1c2aacc9809acd59050afb9e4de94cc",
+    "sources/sun_steps.py": "3428ba7eca26f4230d30798dbeecb9c72010208d434b5c6c2cd049654cd0740f"
+  }
+}

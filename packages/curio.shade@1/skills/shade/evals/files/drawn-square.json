@@ -1,0 +1,318 @@
+{
+  "dataflow": {
+    "name": "Shade on a drawn square",
+    "description": "How long the houses around it keep a square in shade, the square drawn by hand in a Map Editor.",
+    "task": "Say how long the square is in shade in summer.",
+    "timestamp": 0,
+    "provenance_id": "shade-drawn-square",
+    "packages": [
+      "curio.shade@1"
+    ],
+    "datasets": [],
+    "nodes": [
+      {
+        "id": "buildings",
+        "type": "curio.builtin/data-loading",
+        "title": "Buildings",
+        "x": 0,
+        "y": 0,
+        "content": "return curio_load_data(\"local.data.buildings\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the buildings around the square, each with its building_id and its height in meters.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "draw-square",
+        "type": "curio.builtin/edit-features",
+        "title": "Draw the square",
+        "x": 645,
+        "y": 430,
+        "content": "return curio_edit_features(input_0, [\n    {\"op\": \"add\", \"id\": 1, \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[500030, 5000040], [500070, 5000040], [500070, 5000090], [500030, 5000090], [500030, 5000040]]]}, \"values\": {\"name\": \"Square\"}, \"layer\": \"square\"},\n], key=\"building_id\", keys={\"square\": \"id\"}, new_layers=[{\"name\": \"square\", \"geometry\": \"Polygon\", \"properties\": [{\"name\": \"name\", \"type\": \"text\"}]}])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the square in a layer of its own, over the buildings.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "site-map",
+        "type": "curio.builtin/autk-grammar",
+        "title": "Site map",
+        "x": 1290,
+        "y": 860,
+        "content": "{\n  \"map\": {\n    \"id\": \"site\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"buildings\"\n      },\n      {\n        \"dataRef\": \"[!! input_0:square !!]\",\n        \"layerType\": \"polygons\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"id\"\n        ]\n      }\n    ]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the buildings and the square, to draw on.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "summer-sun",
+        "type": "curio.shade/sun-steps",
+        "title": "Summer sun",
+        "x": 645,
+        "y": 0,
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List where the sun stands over the buildings on the June solstice.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              }
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "square-shade",
+        "type": "curio.shade/measure-shade",
+        "title": "Shade on the square",
+        "x": 1290,
+        "y": 0,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure how long the square is in shade on that day.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 1
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-buildingsout-draw-squarein",
+        "source": "buildings",
+        "sourceHandle": "out",
+        "target": "draw-square",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-buildingsout-summer-sunin",
+        "source": "buildings",
+        "sourceHandle": "out",
+        "target": "summer-sun",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-draw-squareout-site-mapin",
+        "source": "draw-square",
+        "sourceHandle": "out",
+        "target": "site-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-draw-squarein/out-site-mapin/out",
+        "source": "draw-square",
+        "sourceHandle": "in/out",
+        "target": "site-map",
+        "targetHandle": "in/out",
+        "type": "Interaction"
+      },
+      {
+        "id": "reactflow__edge-buildingsout-square-shadein",
+        "source": "buildings",
+        "sourceHandle": "out",
+        "target": "square-shade",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-summer-sunout-square-shadein_1",
+        "source": "summer-sun",
+        "sourceHandle": "out",
+        "target": "square-shade",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-draw-squareout-square-shadein_2",
+        "source": "draw-square",
+        "sourceHandle": "out",
+        "target": "square-shade",
+        "targetHandle": "in_2"
+      }
+    ]
+  }
+}

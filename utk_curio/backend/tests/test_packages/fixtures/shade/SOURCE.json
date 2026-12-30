@@ -1,0 +1,27 @@
+{
+  "page_suns.json": {
+    "what": "Where the sun stands by Autark's page of Shadow Accrual Maps, in New York and in Sydney, at 2,144 steps of 2024 and early 2025.",
+    "made_by": "record.mjs, which runs the page's own file unchanged, read from git at the commit",
+    "recorded": "2026-12-28",
+    "upstream": "https://github.com/urban-toolkit/autark",
+    "commit": "12fb678011d9ac8c99afa9388b521122c8b72f75",
+    "files": {
+      "usecases/src/shadows/src/solar.ts": "c2d90b5efb8cfa71ef826621e03dea6067a49da468ab5abaa9814b6ef2ccea5f"
+    },
+    "suncalc": "2.1.4"
+  },
+  "crown_heights_day.txt": {
+    "what": "The code of the node that lists the sun's steps on one of Crown Heights' four days.",
+    "made_by": "steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json holds it",
+    "recorded": "2026-12-28",
+    "upstream": "https://github.com/urban-toolkit/curio",
+    "commit": "5ab080a240c0c651cd98bd131d016be8aa848721"
+  },
+  "crown_heights_year.txt": {
+    "what": "The code of the node that lists them on every day of the year.",
+    "made_by": "year_steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json holds it",
+    "recorded": "2026-12-28",
+    "upstream": "https://github.com/urban-toolkit/curio",
+    "commit": "5ab080a240c0c651cd98bd131d016be8aa848721"
+  }
+}
