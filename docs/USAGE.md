@@ -181,7 +181,7 @@ Curio's frontend will be available at http://localhost:8080 by default.
 
 A pip install keeps the datasets, Discovery sources, models and node packages that Curio's catalogs ship, its scripts, DuckDB's extensions, and the example dataflows, the example data they read and the Example storage folder from `docs/` in `utk_curio/_shipped/` in site-packages. It puts nothing in site-packages but `utk_curio/` and its metadata.
 
-Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
+Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from. An agent or a program needs Node.js too, to remove an edge that changes the number a chart, a map, a Map Editor or a Data Export calls a table by.
 
 The pip package leaves out seventeen files that Curio downloads on first use: the data of thirteen Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations, SCOUT's seven flood rasters, and the rain and the K-index of x-weather's 160 runs), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. A start with `--with-examples` downloads all seventeen. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
 
@@ -1225,15 +1225,15 @@ a map renumbers the tables after it, and what names one of those by its number
 in a node below, through further pools and views, keeps that table: a Vega-Lite
 or Autark spec, a Map Editor's edits and a Data Export's **Part**. What named
 the deleted table reads `input_?` there, and stops the run until you replace it.
+So can a name after an input that has not run yet, which may hold several tables.
 Python and JavaScript code that reads a pool's list by place, such as
 `input_0[1]`, is kept as written.
 
 An agent or a program that removes an edge moves no circle, so code is kept as
 written. A Vega-Lite or Autark spec counts the inputs that are connected, and a
 Data Pool its tables, so there the names follow as they do when you delete the
-edge. After an input that has not run, or that may hold several tables, such as
-a Python tuple or the layers of an Autark node, a name that Curio cannot follow
-reads `input_?`.
+edge. After a Python tuple, list or dict, or the layers of an Autark node, a name
+can read `input_?` though its table is still there. Name the table again then.
 
 ### Input names
 

@@ -686,7 +686,9 @@ are what its scenario chips write.
   source's output, and calls it as the pages do (`calledBy`): a Data Pool's tabs one
   after another, the tables of a view by their input, a name of its own first. A name
   whose table went is `input_?` where another table has it then or a table after it
-  moved, and else waits for the next edge. On the canvas
+  moved, and else waits for the next edge. An output nobody has read holds one table
+  at least, and maybe more: a name that may be of several tables follows them only
+  when each moved by the same count, and is `input_?` otherwise. On the canvas
   `providers/flow/followedOnCanvas.ts` hands it what the page read of each output
   (`utils/tablesHeld.ts`), as edges go (`closeUpCircles`) and as a person's edge fills
   a circle above others (`useConnect.ts`). The server runs it in Node, in the Autark

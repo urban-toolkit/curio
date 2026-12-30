@@ -13,9 +13,9 @@
  * So each table is told by where it comes from: the connections down to the
  * node, then its place in the output its source made. What a node reads before
  * and after the change says whose each name is, and what its table is called
- * then. An output nobody has read may hold any number of tables: a name that
- * may be one of those keeps up with them while they all move alike, and is
- * `input_?` otherwise.
+ * then. An output nobody has read may hold any number of tables, one at least:
+ * a name that may be one of those keeps up with them while they all move alike,
+ * and is `input_?` otherwise.
  *
  * Pure, with no registry and no flow: the canvas asks it for a connection
  * somebody deletes (providers/flow/followedOnCanvas), and the server for one an
@@ -101,7 +101,7 @@ type Pair = [was: Reads, now: Reads];
 const NOTHING: Reads = { rows: [], runs: true };
 /** What an output nobody has read brings. */
 const UNREAD: Row[] = [{ from: "", index: 0, name: null, open: true }];
-/** The numbers an output nobody has read takes up: more than anybody types. */
+/** The numbers an output nobody has read takes up: more than anybody types, so no table after it has a number to be called by. */
 const MANY = 1_000_000;
 
 const same = ([was, now]: Pair): boolean => JSON.stringify(was) === JSON.stringify(now);
@@ -130,7 +130,7 @@ function calledBy(rows: readonly Row[]): Map<string, Row> {
     if (row.open) opened.add(row.index);
     else if (row.name !== null) {
       if (!names.has(row.name)) names.set(row.name, row);
-    } else if (!opened.has(row.index)) {
+    } else if (!opened.has(row.index) && row.index < MANY) {
       const first = inputTableName(row.index);
       let name = first;
       for (let n = 1; names.has(name); n += 1) name = `${first}_${n}`;
@@ -141,7 +141,7 @@ function calledBy(rows: readonly Row[]): Map<string, Row> {
     const brought = rows.filter(({ index, nameless }) => index === row.index && !nameless);
     const came = brought.length === 1 ? brought : brought.filter(({ made }) => !made);
     const name = inputTableName(row.index);
-    if (came.length === 1 && came[0] === row && !row.open && !names.has(name)) names.set(name, row);
+    if (came.length === 1 && came[0] === row && !row.open && row.index < MANY && !names.has(name)) names.set(name, row);
   }
   return names;
 }
@@ -251,6 +251,10 @@ function namesOne(reads: Reads, name: string): boolean {
   return calledBy(reads.rows).has(name) || (typed ? openAt(reads, Number(typed[1])) !== undefined : reads.rows.some(({ open }) => open));
 }
 
+/** Whether each table that is left has the number it had: what went stood after them all, and a name of it waits for the next connection. */
+const onlyTheLastWent = ([was, now]: Pair): boolean => was.runs === now.runs
+  && now.rows.every(({ from, index }, at) => was.rows[at]?.from === from && was.rows[at].index === index);
+
 /**
  * What a name before the change is after it: the name its table has then; or
  * null when its table is gone, or nobody can say which it is, and the tables
@@ -261,12 +265,13 @@ function namesOne(reads: Reads, name: string): boolean {
  * sandbox/util/feature_edits.py): those of an output nobody has read, once it is
  * all that is left, and `input_1_2`, when no layer has that name, as the place 2.
  */
-function follower([was, now]: Pair, edits = false): (name: string) => string | null {
+function follower(pair: Pair, edits = false): (name: string) => string | null {
+  const [was, now] = pair;
   const [before, after] = [calledBy(was.rows), calledBy(now.rows)];
   const there = new Map(now.rows.map((row) => [row.from, row]));
   const left = was.rows.filter(({ from }) => there.has(from));
   const last = left[left.length - 1];
-  const written = (index: number, more: number) => `${inputTableName(index)}${more > 0 ? `_${more}` : ""}`;
+  const written = (index: number, more = 0) => (index < MANY ? `${inputTableName(index)}${more > 0 ? `_${more}` : ""}` : null);
   // How many tables with no name come before *row* among those of its number.
   const beside = ({ rows }: Reads, row: Row) => rows.slice(0, rows.indexOf(row))
     .filter(({ index, name, nameless }) => index === row.index && name === null && !nameless).length;
@@ -284,20 +289,24 @@ function follower([was, now]: Pair, edits = false): (name: string) => string | n
       if (near) return written(at - near.index + there.get(near.from)!.index, more);
       return its.length > 0 ? null : name;
     }
-    const among = was.rows.slice(was.rows.indexOf(open)).filter(({ index }) => was.runs || index === at);
+    // Each input of a pool makes a tab at least: the table of the number *at* is of one of the first that many.
+    const among = was.rows.slice(was.rows.indexOf(open), was.runs ? at + 1 : undefined).filter(({ index }) => was.runs || index === at);
     const held = there.get(open.from);
-    if (!held || among.some(({ from }) => !there.has(from))) return null;
+    // One of them that went, or that moved by another count than the first, may be the one *name* is of.
+    if (!held || among.some(({ from, index }) => there.get(from)?.index !== held.index + index - open.index)) return null;
     if (was.runs && more > 0) return name;
     const nth = was.runs ? at - open.index : more - beside(was, open);
     // Called by its input before and by its place then, or the other way round: only the first of an output that is all there is.
     const sole = ({ rows, runs }: Reads, row: Row) => rows.every((one) => one === row || !(runs || one.index === row.index));
     if (was.runs !== now.runs && (edits || nth > 0 || !sole(was, open) || !sole(now, held))) return null;
-    return now.runs ? inputTableName(held.index + nth) : written(held.index, nth + beside(now, held));
+    return now.runs ? written(held.index + nth) : written(held.index, nth + beside(now, held));
   };
+  const stay = onlyTheLastWent(pair);
   return (name) => {
     const to = nameNow(name);
     if (to !== null) return to;
     const [, at, more] = TYPED_RE.exec(name) ?? [];
+    if (stay && !(edits && more)) return name;
     const row = before.get(name) ?? openAt(was, Number(at)) ?? was.rows.find(({ index }) => index >= Number(at));
     const moved = was.rows.slice(was.rows.indexOf(row!) + 1).some((one) => left.includes(one));
     return moved || namesOne(now, name) || (edits && more && left.length > 0) ? null : name;
@@ -317,13 +326,14 @@ function layerFollower(pair: Pair): (layer?: string) => string | null | undefine
   const came = tables(now);
   const oneLeft = came.length === 1 && tables(was).length > 1;
   const unread = was.rows.filter(({ open }) => open);
+  const stay = onlyTheLastWent(pair);
   return (layer) => {
     if (layer === undefined) return oneLeft ? null : undefined;
     if (TYPED_RE.test(layer)) return follow(layer);
     const row = calledBy(was.rows).get(layer);
     // It is still there, or it is of an output nobody has read, and each of those is.
     if (row ? there.has(row.from) : unread.length > 0 && unread.every(({ from }) => there.has(from))) return layer;
-    return (oneLeft && came[0].name === null) || namesOne(now, layer) ? null : layer;
+    return (oneLeft && came[0].name === null) || (!stay && namesOne(now, layer)) ? null : layer;
   };
 }
 
@@ -344,7 +354,7 @@ function followedPart(pair: Pair, value: string): string {
     const held = now.rows.find(({ from }) => its.some((row) => row.from === from));
     // All that is left is no part of several.
     if (held && now.runs && (!was.runs || now.rows.length === 1)) return "";
-    if (held) return write(held.index);
+    if (held) return held.index < MANY ? write(held.index) : inputName(null);
     const after = was.rows.slice(was.rows.indexOf(its[its.length - 1]) + 1);
     const moved = after.some(({ from }) => now.rows.some((row) => row.from === from));
     return moved || now.rows.some(({ index, open }) => (open ? index <= place : index === place)) ? inputName(null) : value;

@@ -818,8 +818,10 @@ describe('deleting an edge into a Data Pool or a view, with nodes below that cal
   const partOf = (value: string) => ({ widgets: [{ name: 'part', type: 'text', label: 'Part', default: '', value }] });
   const GONE = '[!! input_? !!]';
 
-  /** *above*, each a pool or a view fed by the sources it lists, and *below*, each fed by one of them; each source has a table. */
-  async function flowOf(above: Record<string, [string, string[]]>, below: Record<string, [string, string, string, Record<string, unknown>?]>) {
+  /** *above*, each a pool or a view fed by the sources it lists, and *below*, each fed by one of them; each source has a table, once it *ran*. */
+  async function flowOf(
+    above: Record<string, [string, string[]]>, below: Record<string, [string, string, string, Record<string, unknown>?]>, ran = true,
+  ) {
     const sources = Array.from(new Set(Object.values(above).flatMap(([, fed]) => fed))).filter((id) => !(id in above));
     renderFlow();
     await flush();
@@ -830,7 +832,7 @@ describe('deleting an edge into a Data Pool or a view, with nodes below that cal
     ]);
     for (const [id, [, fed]] of Object.entries(above)) for (const source of fed) await connect(source, id);
     for (const [id, [, from]] of Object.entries(below)) await connect(from, id);
-    for (const source of sources) await output(source, `artifact-${source}`);
+    if (ran) for (const source of sources) await output(source, `artifact-${source}`);
   }
   const between = (source: string, target: string) => api.edges.find((e: any) => e.source === source && e.target === target)!.id;
 
@@ -855,6 +857,24 @@ describe('deleting an edge into a Data Pool or a view, with nodes below that cal
     expect(problems.map((p) => p.message)).toEqual([
       "[!! input_? !!]: the edge for this input was deleted. Drag one of this node's input chips here.",
     ]);
+  });
+
+  test.each<[string, string, Array<string | null>]>([
+    ['last', 'c', ['input_0', 'input_1', 'input_2']],
+    ['middle', 'b', ['input_0', null, null]],
+    ['first', 'a', [null, null, null]],
+  ])('of three inputs that never ran the %s goes, and a name stops only where its table may have moved', async (_which, goes, left) => {
+    const names = ['input_0', 'input_1', 'input_2'];
+    await flowOf({ p: [POOL, ['a', 'b', 'c']] }, {
+      map: [MAP, 'p', documentOf(...names)],
+      edits: [MAP_EDITOR, 'p', editsOf(...names)],
+      part: [DATA_EXPORT, 'p', 'return curio_export(input_0)', partOf('Table · part 1')],
+    }, false);
+    await deleteEdges([between(goes, 'p')]);
+
+    expect(dataOf('map').code).toBe(documentOf(...left.map((name) => name ?? GONE)));
+    expect(dataOf('edits').code).toBe(editsOf(...left.map((name) => name ?? 'input_?')));
+    expect(dataOf('part').widgets).toEqual(partOf(left[0] === null ? 'input_?' : 'Table · part 1').widgets);
   });
 
   test('through a view and a second pool, and below two pools that each lose one at once', async () => {
@@ -902,9 +922,32 @@ describe('deleting an edge into a Data Pool or a view, with nodes below that cal
     expect(dataOf('map').code).toBe(documentOf(GONE, GONE, 'input_0'));
   });
 
-  test('a connection drawn on a circle an agent left empty moves the names after it back', async () => {
+  test('one drawn between two others leaves the last its name only where the first says how many tables it has', async () => {
+    bindToDoc();
+    await flowOf({ p: [POOL, ['a', 'b', 'c']], q: [POOL, ['d', 'b', 'c']] }, {
+      map: [MAP, 'p', documentOf('input_0', 'input_2')], second: [MAP, 'q', documentOf('input_0', 'input_2')],
+    }, false);
+    for (const source of ['a', 'b', 'c']) await output(source, `artifact-${source}`);
+    const before = docDataflow();
+    await theServerMakesIt({
+      ...before, edges: before.edges.filter((e: any) => e.source !== 'b'),
+      nodes: before.nodes.map((n: any) => (n.id === 'map' || n.id === 'second' ? { ...n, content: documentOf('input_0', 'input_1') } : n)),
+    });
+    await connect('b', 'p', 'in_1');
+    await connect('b', 'q', 'in_1');
+
+    expect(dataOf('map').code).toBe(documentOf('input_0', 'input_2'));
+    // d never ran: input_1 may be its second table.
+    expect(dataOf('second').code).toBe(documentOf('input_0', GONE));
+  });
+
+  test.each([
+    ['moves the names after it back', 'a', 'input_2'],
+    ['from a node that never ran leaves none of them to a number nobody knows', 'n', GONE],
+  ])('a connection drawn on a circle an agent left empty %s', async (_what, source, name) => {
     bindToDoc();
     await flowOf({ p: [POOL, ['a', 'b', 'c']] }, { map: [MAP, 'p', documentOf('input_0', 'input_2')] });
+    await addNodes([makeNode('n', 'curio.builtin/data-loading@1')]);
     const before = docDataflow();
     // As the server writes an agent's removal: no circle moves, and the names follow.
     await theServerMakesIt({
@@ -912,10 +955,10 @@ describe('deleting an edge into a Data Pool or a view, with nodes below that cal
       nodes: before.nodes.map((n: any) => (n.id === 'map' ? { ...n, content: documentOf(GONE, 'input_1') } : n)),
     });
     expect(dataOf('map').defaultCode).toBe(documentOf(GONE, 'input_1'));
-    await connect('a', 'p', 'in');
+    await connect(source, 'p', 'in');
 
-    expect(api.edges.filter((e: any) => e.target === 'p').map((e: any) => [e.source, e.targetHandle]).sort()).toEqual([['a', 'in'], ['b', 'in_1'], ['c', 'in_2']]);
-    expect(dataOf('map').code).toBe(documentOf(GONE, 'input_2'));
+    expect(Object.fromEntries(api.edges.filter((e: any) => e.target === 'p').map((e: any) => [e.source, e.targetHandle]))).toEqual({ [source]: 'in', b: 'in_1', c: 'in_2' });
+    expect(dataOf('map').code).toBe(documentOf(GONE, name));
   });
 });
 

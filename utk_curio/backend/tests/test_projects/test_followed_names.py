@@ -107,6 +107,34 @@ def test_each_text_follows_its_table_or_says_it_is_gone(case):
     assert {value: nodes[f"part {at}"]["metadata"]["widgets"][0]["value"] for at, value in enumerate(parts)} == parts
 
 
+@pytest.mark.parametrize("goes, left", [
+    (2, ["input_0", "input_1", "input_2"]), (1, ["input_0", None, None]), (0, [None, None, None]),
+])
+def test_of_inputs_that_never_ran_a_name_stops_only_where_its_table_may_have_moved(goes, left):
+    """Each makes a tab of the pool, and may make several."""
+    names = ["input_0", "input_1", "input_2"]
+    flow, _kinds = _flow({"pool": [{"dataType": ""}] * 3}, {
+        "map": {"type": MAP, "content": _map(*names)}, "editor": {"type": MAP_EDITOR, "content": _edits(*names)},
+    })
+
+    nodes = _followed(flow, _without(flow, f"node-0-{goes}"), {})
+
+    assert [_named(nodes[reader]["content"]) for reader in ("map", "editor")] == [left, left]
+
+
+def test_a_name_that_may_be_of_two_tables_stops_once_they_no_longer_have_one_number():
+    """A map of a view and a table calls all the view brings by the view's one number, and by the view's own inputs
+    once the table goes. How many tables the dict there holds, or whether each has a name, its type does not say."""
+    names = ["input_0", "input_0_1", "input_1"]
+    flow, kinds = _flow({"view": [{"dataType": "dict"}, {"dataType": "geodataframe"}]}, {"map": {"type": MAP, "content": _map(*names)}})
+    flow["nodes"].append({"id": "table", "type": PYTHON, "content": ""})
+    flow["edges"].append({"id": "alone", "source": "table", "target": "map", "targetHandle": "in_1"})
+
+    nodes = _followed(flow, _without(flow, "alone"), {**kinds, "table": "dataframe"})
+
+    assert _named(nodes["map"]["content"]) == [None, None, None]
+
+
 #: A chart and a map with inputs of their own, by the circle each feeds.
 def _on_its_own_circles(node_type: str, content: str, *slots: int) -> dict:
     return {
