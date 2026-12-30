@@ -63,6 +63,7 @@ import { namedFrames, readAutkInput } from "../../../utils/autkInput";
 import { drawnInput } from "../../../utils/editFeatures/mapEditsPreview";
 import type { GrammarInput } from "../../../utils/grammarInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
+import { prepareVegaInputs } from "../../../utils/vegaInput";
 import cases from "../../../hook/dataPoolHandOn.cases.json";
 import { listedPackage, shippedManifest } from "../../_support/shippedPackages";
 
@@ -224,6 +225,14 @@ describe.each(ONE)("below a Data Pool of %s", (_name, c) => {
 
   test("the map calls each layer that has features as the case says, by which an edit names it", async () => {
     expect(calls(await readAutkInput(normalizeFlowInput(await pooled(c.handedOn))))).toEqual(c.calls);
+  });
+
+  // The rows an agent reads of a chart (test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab).
+  test("a chart draws the first tab, or nothing once a tab is no table", async () => {
+    const { datasets } = await prepareVegaInputs(normalizeFlowInput(await pooled(c.handedOn)), { mark: "point" });
+    const tables = (c.receives as any[]).every((tab) => !Array.isArray(tab));
+
+    expect(datasets[0]?.values.map(({ name }) => name)).toEqual(tables ? (c.receives[0] as any).name : undefined);
   });
 });
 

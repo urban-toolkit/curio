@@ -95,7 +95,8 @@ BOBS = range(1, 27), range(20, 27)
 @pytest.fixture()
 def sandbox(monkeypatch, tmp_path):
     """A play answers an artifact of its own, named after its node and its
-    turn, one table unless ``dataType`` says otherwise. A match answers what
+    turn, one table unless ``dataType`` says otherwise, or what ``tables``
+    holds for the node, with its type. A match answers what
     the sandbox's own read finds on the table ``frames`` holds for its output
     name, or what ``answers`` holds for it, or not found; each is noted in
     ``matches``, and one of a map below a Map Editor or a Data Pool in
@@ -108,7 +109,7 @@ def sandbox(monkeypatch, tmp_path):
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
     state = {"made": {}, "plays": 0, "dataType": "dataframe", "frames": {}, "answers": {}, "matches": [],
-             "networks": []}
+             "networks": [], "tables": {}}
 
     def run(method, path, **kwargs):
         body = json.loads(kwargs["data"])
@@ -116,7 +117,10 @@ def sandbox(monkeypatch, tmp_path):
         state["plays"] += 1
         made = f"art-{node}-{state['plays']}"
         state["made"][body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": state["dataType"]}})
+        table, data_type = state["tables"].get(node, (None, state["dataType"]))
+        if table is not None:
+            state["frames"][made] = table
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": data_type}})
 
     def sessions(method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]

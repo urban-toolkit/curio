@@ -1,6 +1,6 @@
 """A map that a Map Editor feeds, in the agent tests: the Map Editor's code, and
 what the sandbox answers ``/network``, which ``network.check`` asks, and
-``view.select`` in such a map.
+``view.select`` in such a map or in a view below several inputs.
 
 The answer is the one the sandbox's own read makes (``sandbox/reads/networks.py``)
 on the value each stored output's name stands for, as the fakes answer
@@ -10,6 +10,7 @@ asked, so a module of tests imports on a checkout without the read.
 
 from __future__ import annotations
 
+import copy
 import json
 
 
@@ -39,7 +40,8 @@ def answered(frames: dict, body: dict, folder: str) -> tuple[int, dict]:
     def value_of(given):
         if isinstance(given, list):
             return type(given)(map(value_of, given))
-        return frames[given if isinstance(given, str) else given["path"]]
+        # A copy: each read loads its own, and marks the tables it is given.
+        return copy.deepcopy(frames[given if isinstance(given, str) else given["path"]])
 
     body = json.loads(json.dumps(body))
     given, names = body["file_path"], names_in(body["file_path"])

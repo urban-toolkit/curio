@@ -483,18 +483,25 @@ def _on_its_own_layer(calls: dict) -> dict:
     return {name: [features[-1:] if other == name else [] for other in calls] for name, features in calls.items()}
 
 
+def _as_a_read_gets(sent, folder: Path) -> tuple:
+    """The input *sent*, and its data type, as an agent's read of it gets them,
+    in a process of its own."""
+    from utk_curio.backend.app.execution.node_exec import parse_input_ref
+    from utk_curio.sandbox.isolation.child import rebuild_input
+    from utk_curio.sandbox.isolation.runner import _build_input_spec
+
+    ref, staged = parse_input_ref(sent), tempfile.mkdtemp(dir=folder)
+    return rebuild_input(_build_input_spec(ref["path"], ref["dataType"], staged, None), staged), ref["dataType"]
+
+
 def _read_by_an_agent(sent, folder: Path, **editor) -> dict:
     """The features of each layer that has some, by the name an agent's read of
     the map calls it by (``map_layers.MapLayers``), its input *sent*: the map's
     own, or that of the Map Editor whose code holds the settings *editor*."""
-    from utk_curio.backend.app.execution.node_exec import parse_input_ref
-    from utk_curio.sandbox.isolation.child import rebuild_input
-    from utk_curio.sandbox.isolation.runner import _build_input_spec
     from utk_curio.sandbox.util.map_layers import MapLayers
 
-    ref, staged = parse_input_ref(sent), tempfile.mkdtemp(dir=folder)
-    value = rebuild_input(_build_input_spec(ref["path"], ref["dataType"], staged, None), staged)
-    drawn = MapLayers(value, {"slots": [0], "dataType": ref["dataType"], "oneTable": [False],
+    value, data_type = _as_a_read_gets(sent, folder)
+    drawn = MapLayers(value, {"slots": [0], "dataType": data_type, "oneTable": [False],
                               "editor": {"settings": editor, "circles": 1} if editor else None})
     tables = {one.table: one.layer.table() for one in drawn.shown()}
     return {name: table["name"].tolist() for name, table in tables.items() if len(table)}
@@ -515,6 +522,25 @@ def test_an_agent_reads_each_layer_of_the_map_by_the_name_the_page_gives_it(stor
             "the map": calls,
             **{f"without {name}": {other: held for other, held in calls.items() if other != name} for name in calls},
         }, f"{case['name']} below {above}"
+
+
+def test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab(store):
+    """A chart names no table and draws the first tab, as the Jest half checks:
+    its rows are asked for as those of that tab. One that is no table has none."""
+    from utk_curio.sandbox.reads import ReadRefused, networks
+
+    for case in _stored_cases(store):
+        sent = _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, POOL)["editor"]
+        value, data_type = _as_a_read_gets(sent, store)
+        asked = {"slots": [0], "dataType": data_type, "firstTab": True,
+                 "match": {"where": {"column": "name", "op": "!=", "value": ""}, "rows": 50}}
+        try:
+            read = {"name": [row["cells"]["name"] for row in networks.answered(value, asked, str(store))["rows"]]}
+        except ReadRefused as refused:
+            read = refused.code
+
+        first = case["receives"][0]
+        assert read == (first if isinstance(first, dict) else "not-a-table"), case["name"]
 
 
 def test_an_edit_lands_on_the_layer_its_map_calls_by_that_name_whoever_runs_the_map_editor(store):
