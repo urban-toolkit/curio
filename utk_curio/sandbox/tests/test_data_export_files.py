@@ -31,6 +31,9 @@ from pathlib import Path
 from unittest import mock
 
 import pandas as pd
+# Here, on the thread the tests run on: GDAL's warnings reach Python on the
+# thread pyogrio was first imported on, and on no other.
+import pyogrio
 import pytest
 
 EXPORT_TYPE = "curio.builtin/data-export@1"
@@ -455,7 +458,7 @@ def test_a_frame_inside_a_part_is_refused_and_no_frame_is_ever_written_as_text(t
 def _shapes(kind):
     """Three rows of *kind*, in the meters of UTM zone 16N (EPSG:26916), in
     Chicago's Loop: the first two cross the edges of tiles, and the last is a
-    few meters long."""
+    few meters long. A line has a height, which tiles do not keep."""
     from shapely.geometry import LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon, box
 
     hole = [(447410.5, 4637105.2), (447610.9, 4637155.4), (447500.1, 4637301.8)]
@@ -463,7 +466,7 @@ def _shapes(kind):
         "lines": [
             LineString([(447000.25, 4637000.5), (447310.7, 4637120.3), (447318.2, 4637125.9), (448390.1, 4636490.9)]),
             MultiLineString([[(447050, 4637900), (448950.4, 4637905.6)], [(447050, 4637950), (447051.5, 4638420.75)]]),
-            LineString([(447700.1, 4637400.2), (447703.6, 4637401.9)]),
+            LineString([(447700.1, 4637400.2, 12.5), (447703.6, 4637401.9, 12.5)]),
         ],
         "areas": [
             Polygon([(447000.5, 4637000), (447900, 4636950.3), (448100.7, 4637800.1), (447020, 4637700)], [hole]),
@@ -735,8 +738,6 @@ def test_a_write_of_tiles_that_fails_half_way_leaves_no_file_and_nothing_beside_
 def test_a_file_of_tiles_gdal_ends_short_without_an_error_is_no_file(tmp_path, monkeypatch, lost, words):
     """As on a disk that filled at the end of the write: GDAL reads such a file
     back with fewer rows, and says nothing."""
-    import pyogrio
-
     write_arrow = pyogrio.write_arrow
 
     def written_short(table, path, **options):

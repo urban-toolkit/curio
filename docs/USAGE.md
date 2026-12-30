@@ -594,7 +594,8 @@ as `streets.pmtiles`, and click **Download**. The tools that read
   tiles a map draws larger past it. At zoom 15 a corner lies within about 0.2 m
   of its place; at each zoom before it, twice as far.
 - Every column: numbers, text, and true or false as they are, a time as text
-  (`2024-01-05T10:30:00`), a list or a dict as JSON. An empty value is left out.
+  (`2024-01-05T10:30:00`), a list or a dict as JSON. An empty value, or an
+  infinite number, is left out.
 - The number of each row, from `0`, as the id of its shape. A row that lies on
   several tiles has the same id on each.
 

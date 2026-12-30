@@ -144,8 +144,8 @@ def _text(value) -> str:
 
 
 def _by_gdal(table, path: str, first: int) -> None:
-    """Have GDAL write *table* to *path*, from the zoom *first* to the deepest.
-    A warning of GDAL's is an error."""
+    """Have GDAL write *table* to *path*, from the zoom *first* to the deepest. A
+    warning is an error, where one is heard: on the thread that imported pyogrio."""
     name = os.path.basename(path)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
