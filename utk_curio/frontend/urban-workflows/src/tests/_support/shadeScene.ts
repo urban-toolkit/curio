@@ -47,6 +47,13 @@ export const sceneLayers = (crs = ZONE) =>
   (Object.keys(TYPES) as SceneTable[]).map((name) => ({ name, type: TYPES[name] as string, geojson: sceneTable(name, crs) }));
 export const typeOf = (name: SceneTable): string => TYPES[name];
 
+/** Has *rows*, a table's properties, hold the columns that *wanted*'s rows name, each number to a millionth. */
+export function holds(rows: any[], wanted: any[]): void {
+  const as = (row: any, like: any) => Object.fromEntries(Object.keys(like).map((column) =>
+    [column, typeof row[column] === 'number' ? Math.round(row[column] * 1e6) / 1e6 : row[column]]));
+  expect(rows.map((row, i) => as(row, wanted[i] ?? row))).toEqual(wanted.map((row) => as(row, row)));
+}
+
 const CASTS = { id: 'city', dataRef: 'city', type: 'buildings', objectIdProperty: 'building_id' };
 const ON: Record<string, [table: SceneTable, strategy: object]> = {
   inside: ['yards', { type: 'inside', spacing: 2 }],

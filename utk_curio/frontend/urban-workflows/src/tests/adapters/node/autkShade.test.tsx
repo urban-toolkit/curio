@@ -68,7 +68,7 @@ import {
   drawnExports, grammarComputes, grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks,
 } from '../../_support/autkNodeMocks';
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
-import { BY_HAND, CORNER, ZONE, sceneLayers, sceneTable, shadePass, typeOf, type SceneTable } from '../../_support/shadeScene';
+import { BY_HAND, CORNER, ZONE, holds, sceneLayers, sceneTable, shadePass, typeOf, type SceneTable } from '../../_support/shadeScene';
 
 /** The passes autk-grammar refuses, with its words. */
 const REFUSED: Array<{ name: string; spec: any; says: string }> =
@@ -76,13 +76,6 @@ const REFUSED: Array<{ name: string; spec: any; says: string }> =
 
 /** The properties of the rows of a table handed on. */
 const rowsOf = (table: any): any[] => (table.geojson ?? table.data).features.map((feature: any) => feature.properties);
-/** *rows*, each with the columns alone that the same row of *wanted* names. */
-const columnsOf = (wanted: any[], rows: any[]) => rows.map((row, i) => Object.fromEntries(Object.keys(wanted[i] ?? row).map((column) => [column, row[column]])));
-/** Has *rows* hold what *wanted* says, each number to a millionth. */
-function holds(rows: any[], wanted: any[]): void {
-  const round = (all: any[]) => all.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === 'number' ? Math.round(value * 1e6) / 1e6 : value])));
-  expect(round(columnsOf(wanted, rows))).toEqual(round(wanted));
-}
 
 /** Has *raster*, cells over the block, hold what its places say by hand, wherever its corner falls, rows from the south. */
 function cellsHold({ grid, features: [{ properties }] }: any): void {
