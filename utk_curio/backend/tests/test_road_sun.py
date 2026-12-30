@@ -1,8 +1,9 @@
-"""Examples 06, 07 and 35 against exact geometry, on the CPU.
+"""Examples 06, 07, 35 and 38 against exact geometry, on the CPU.
 
 Example 07 says how many minutes of sun each road of the Chicago Loop gets on
-the June solstice, and example 06 the same for Boston's Back Bay in three
-scenarios, both with the Shade package's nodes. Example 35 says how much sky each
+the June solstice, example 06 the same for Boston's Back Bay in three scenarios,
+and example 38 which of the two gets more, all with the Shade package's nodes.
+Example 35 says how much sky each
 street around Wall Street sees. A graphics card measures all of it, so the
 numbers are worked out here without one, by where a straight line to the sun, or
 a line of sight, meets a building (``_support/road_sun.py``): on the layers the
@@ -138,6 +139,34 @@ def test_back_bays_roads_get_as_many_minutes_of_sun_as_example_06_says(back_bay)
     assert np.nanmin(found["Two towers removed"] - found["Baseline"]) >= 0
 
 
+def test_back_bays_roads_get_25_minutes_more_than_the_loops_as_example_38_says(tmp_path_factory):
+    """Each area on the layers, the sun and the settings that example 38 holds for
+    it. Its walkthrough also says how many of the roads spend an hour or more in
+    shade, and how many of Back Bay's get less than an hour of sun, most of them
+    corridors inside buildings."""
+    found = {}
+    for area, start, zone, workspace in (("back_bay", "back-bay", "America/New_York", "boston"), ("loop", "loop", "America/Chicago", "chicago")):
+        layers = by.frames(by.layers_on_the_server(by.TWO_AREAS, f"{start}-data", tmp_path_factory.mktemp(area)))
+        assert {layer.metadata["workspace"] for layer in layers} == {workspace}
+        held = _measure(by.TWO_AREAS, f"{start}-shade")
+        assert held["height_factor"] == 1
+        steps = _steps(by.TWO_AREAS, f"{start}-sun", layers, zone)
+        roads = _named(layers, "table_osm_roads")
+        minutes = by.road_minutes(roads, _named(layers, "table_osm_buildings"), steps, held["spacing"])
+        found[area] = roads.assign(minutes=minutes)[~np.isnan(minutes)]
+    assert {area: len(roads) for area, roads in found.items()} == {"back_bay": 735, "loop": 2120}
+    means = {area: roads["minutes"].mean() for area, roads in found.items()}
+    # The room each mean has in the two tests above.
+    assert means["back_bay"] == pytest.approx(by.AREAS_SUN["back_bay"], abs=0.01)
+    assert means["loop"] == pytest.approx(by.AREAS_SUN["loop"], abs=0.03)
+    assert means["back_bay"] - means["loop"] == pytest.approx(by.BACK_BAY_LEADS_BY, abs=0.04)
+    # Some of the Loop's roads get 12 hours to the minute.
+    in_shade = {area: (roads["minutes"] <= HOURS - 60 + 0.01).mean() for area, roads in found.items()}
+    assert in_shade == pytest.approx(by.AREAS_IN_SHADE, abs=0.002)
+    dark = found["back_bay"][found["back_bay"]["minutes"] < 60]
+    assert (len(dark), (dark["highway"] == "corridor").sum()) == (170, 126)
+
+
 def test_the_streets_around_wall_street_see_as_much_sky_as_example_35_says(tmp_path_factory):
     layers = by.frames(by.layers_on_the_server(by.WALL_STREET, "sky-data", tmp_path_factory.mktemp("wall-street")))
     streets, buildings = _named(layers, "wall_st_roads"), _named(layers, "wall_st_buildings")
@@ -165,4 +194,9 @@ def test_the_walkthroughs_say_the_same():
     for name, minutes in by.BACK_BAY_SUN.items():
         (row,) = re.findall(rf"\| {name} \|[^|]*\|[^|]*\|[^|]*\| (\d+) \|", said(by.BACK_BAY))
         assert abs(int(row) - minutes) < 1, (name, row)
+    both = said(by.TWO_AREAS)
+    assert "its 735 roads get 400 minutes of sun on average, and the Loop's 2,120 roads 375, about 25 minutes less" in both
+    assert abs(by.AREAS_SUN["back_bay"] - 400) < 1 and abs(by.AREAS_SUN["loop"] - 375) < 1 and round(by.BACK_BAY_LEADS_BY) == 25
+    assert f"{by.AREAS_IN_SHADE['back_bay']:.0%} of Back Bay's and {by.AREAS_IN_SHADE['loop']:.0%} of the Loop's" in both
+    assert "170 of its roads get less than an hour. Of those, 126 are corridors inside buildings" in both
     assert "0.39" in said(by.WALL_STREET) and round(by.WALL_STREET_SKY, 2) == 0.39

@@ -769,7 +769,7 @@
  "test_redaction": 8.3,
  "test_reset_db_waits": 2.3,
  "test_reset_keeps_curios_dataflows": 3.2,
- "test_road_sun": 70.0,
+ "test_road_sun": 90.0,
  "test_routes": 2.6,
  "test_runs.test_as_a_run_starts": 0.5,
  "test_runs.test_autk_data_runs": 5.6,

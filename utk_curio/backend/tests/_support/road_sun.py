@@ -1,4 +1,4 @@
-"""The minutes of sun of examples 06 and 07 and the share of sky of example 35,
+"""The minutes of sun of examples 06, 07 and 38 and the share of sky of example 35,
 worked out from the examples' own data by exact geometry, apart from the
 pictures that Measure Shade and Autark's render pass take on a graphics card.
 
@@ -28,11 +28,18 @@ EXAMPLES = REPO / "docs" / "examples"
 LOOP = "07-autark-gpu-shader.json"
 BACK_BAY = "06-back-bay-road-sunlight.json"
 WALL_STREET = "35-autark-sky-seen-from-the-street.json"
+TWO_AREAS = "38-autark-solstice-sun-two-cities.json"
 
 #: Minutes of sun a road, on average, between 7 AM and 8 PM on the June
 #: solstice: the Loop's, and Back Bay's in each of its scenarios.
 LOOP_SUN = 374.47
 BACK_BAY_SUN = {"Baseline": 399.57, "Twice as tall": 318.05, "Two towers removed": 407.70}
+#: What example 38, which measures both areas as they are, says of them, by the
+#: ids of its maps: each one's mean, and the share of its roads that spend an
+#: hour or more of the 13 in shade. Back Bay's roads get that many minutes more.
+AREAS_SUN = {"back_bay": BACK_BAY_SUN["Baseline"], "loop": LOOP_SUN}
+AREAS_IN_SHADE = {"back_bay": 0.880, "loop": 0.931}
+BACK_BAY_LEADS_BY = 25.10
 #: The share of sky a street around Wall Street sees, on average.
 WALL_STREET_SKY = 0.391
 #: How near a graphics card has to come: minutes a road, and shares of sky.
