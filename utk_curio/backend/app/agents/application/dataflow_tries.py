@@ -967,12 +967,14 @@ def _error_line(printed: str) -> str:
 
 
 def _without_rows(output) -> None:
-    """Take the first rows out of *output*, a summary of an output or of its
-    parts: its columns, their types, its row count and each column's empty
+    """Take the first rows, and the first texts of a list of them, out of
+    *output*, a summary of an output or of its parts: its columns, their
+    types, its row count, how many texts it holds and each column's empty
     values stay."""
     if not isinstance(output, dict):
         return
     output.pop("sampleRows", None)
+    output.pop("texts", None)
     for part in output.get("parts") or []:
         _without_rows(part)
 

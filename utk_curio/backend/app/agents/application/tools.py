@@ -249,6 +249,7 @@ def _widget_options() -> dict:
     return _object({
         "choices": _json_value(),
         "pickedBy": {"type": "string"},
+        "choicesFrom": {"type": "string"},
         "display": {"type": "string", "enum": list(widget_grammar.CHOICE_DISPLAYS)},
         "min": {"type": "number"},
         "max": {"type": "number"},

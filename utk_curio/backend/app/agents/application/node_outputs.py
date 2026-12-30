@@ -13,12 +13,15 @@ server.
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from typing import Optional
 
 from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.domain import upstream_schema
 from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS
+
+log = logging.getLogger(__name__)
 
 #: How much of an output's first rows a read holds, as a Solve's preview
 #: holds (``runner.ARTIFACT_PREVIEW_MAX_BYTES``).
@@ -146,6 +149,34 @@ def output_to_read(found: ToRead, *, most: int = upstream_schema.MAX_SAMPLE_ROWS
                   found.keys, most=most)
         for one in found.reads
     ])
+
+
+def menu_choices(spec: dict, source_id: str, widget: dict, *, user_key: str, project_id: str,
+                 reader) -> tuple[Optional[list], list]:
+    """The choices of *widget*, a menu that lists what *source_id* hands on
+    (``code_references.is_menu``), for the person the run asks for, and the
+    first of them as an agent may read them, holding none of that person's
+    saved keys. ``(None, [])`` where nobody can say: a node with no result, or
+    one that something changed since (:func:`to_read`), as once an agent set
+    the menu above it, and a result a menu takes nothing of. The node's own
+    run then looks the pick up."""
+    from utk_curio.backend.app.execution.code_references import menu_choices as listed
+    from utk_curio.backend.app.execution.node_exec import plain_value
+    from utk_curio.backend.app.projects import output_reads
+
+    try:
+        found = to_read(spec, source_id, user_key=user_key, project_id=project_id, reader=reader)
+        if found.status or len(found.reads) != 1:
+            return None, []
+        account = output_reads.reader_account(found.reader, found.dataflow, found.reads[0])
+        envelope = first_rows(found.reads[0], account=account, kind="list")
+    except Exception:  # noqa: BLE001 - a change is never refused for a list nobody could read
+        log.warning("Could not read what %s lists for a menu", source_id, exc_info=True)
+        return None, []
+    if not isinstance(envelope, dict):
+        return None, []
+    choices, _why = listed(widget, {"dataType": envelope.get("dataType"), "value": plain_value(envelope)})
+    return choices, upstream_schema.first_texts(choices or [], found.keys)
 
 
 def read(spec: dict, node_id: str, *, user_key: str, project_id: str, reader) -> tuple[str, str]:

@@ -626,6 +626,17 @@
   font-weight: normal;
 }
 
+/* A menu's pick that its list lacks now, over Material UI's own colours. */
+.control .gone,
+.control .gone :global(.MuiInputBase-root) {
+  background: var(--curio-danger-bg);
+  color: var(--curio-danger-text);
+}
+
+.control .gone fieldset {
+  border-color: var(--curio-danger-border);
+}
+
 .multi {
   display: flex;
   flex-direction: column;

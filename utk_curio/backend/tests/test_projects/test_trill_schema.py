@@ -505,6 +505,13 @@ ACCEPTED = {
             for name, by in (("data", "input_?"), ("later", "input_?.camera"))
         ]
     ),
+    "menus of a list, of one under a key, and of an input whose connection was deleted": lambda d: _node(d)["metadata"].update(
+        widgets=[
+            {"name": f"scheme_{at}", "type": "choice", "default": "", "value": "WSM6",
+             "options": {"choicesFrom": source, "display": "radio"}}
+            for at, source in enumerate(("input_0", "input_2.schemes", "input_?.schemes"))
+        ]
+    ),
     "a scenario with every field": lambda d: d["dataflow"].update(scenarios=[{
         "id": "s1", "name": "Twice as tall", "color": "#e76f51", "description": "Every building doubled",
         "nodes": ["n1"], "collapsed": True, "box": {"x": 120, "y": -40.5},

@@ -1285,6 +1285,10 @@ values must map a node of the scenario, by its id, to its widget values: {"<node
 
 {where}: {widget} of {node} is picked by {by}, an input whose connection was deleted, and a run reads no other value: leave this one out, and tell the user that no input picks {widget} any more
 
+## widget.choices-from-shape
+
+{where}.choicesFrom must be a text naming the input circle that holds the list of texts, such as input_0, or a key of the dict on it, such as input_0.schemes
+
 ## widget.display-choice
 
 {where}.display must be one of {choice_displays}
@@ -1292,6 +1296,10 @@ values must map a node of the scenario, by its id, to its widget values: {"<node
 ## widget.not-a-choice
 
 {where} must be one of the {widget} widget's choices: {choices}; got {value}
+
+## widget.not-in-the-list
+
+{where} must be one of the texts {source} hands on for {widget}: {choices}; got {value}
 
 ## widget.template-choices
 

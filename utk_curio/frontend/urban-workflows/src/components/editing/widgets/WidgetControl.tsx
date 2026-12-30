@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
 import Chip from "@mui/material/Chip";
@@ -28,12 +28,13 @@ import {
   listedChoices,
   normalizeDate,
   normalizeDateTime,
+  type Menu,
   type WidgetDef,
   type WidgetValue,
 } from "../../../utils/widgets/widgetModel";
 
 type Props = {
-  widget: Pick<WidgetDef, "name" | "type" | "options" | "label">;
+  widget: Pick<WidgetDef, "name" | "type" | "options" | "label" | "menu">;
   value: WidgetValue | undefined;
   onChange: (value: WidgetValue) => void;
   disabled?: boolean;
@@ -52,6 +53,33 @@ const initialDraft = (type: WidgetDef["type"], value: WidgetValue | undefined): 
 /** The strings in a list value. */
 const chosen = (value: WidgetValue | undefined): string[] =>
   Array.isArray(value) ? (value as unknown[]).filter((v): v is string => typeof v === "string") : [];
+
+/** A choice as its control lists it: its value and what it reads. */
+interface ChoiceRow { value: string; text: string }
+
+const optionsOf = (rows: ChoiceRow[]) =>
+  rows.map((row) => (
+    <option key={row.value} value={row.value}>
+      {row.text}
+    </option>
+  ));
+
+/** What a text looks like in a list the browser draws. */
+const drawn = (text: string) => text.trim().replace(/\s+/g, " ");
+
+/** The rows of *menu* with *pick* on: two choices that look alike both in
+ * quotes, a pick the list lacks kept and marked, and nothing picked said, so
+ * the control never shows a choice nobody picked. */
+function menuRows({ choices }: Menu, pick: string): ChoiceRow[] {
+  const alike = new Map<string, number>();
+  for (const choice of choices ?? []) alike.set(drawn(choice), (alike.get(drawn(choice)) ?? 0) + 1);
+  const rows = (choices ?? []).map((value) => ({
+    value, text: alike.get(drawn(value))! > 1 ? JSON.stringify(value) : value,
+  }));
+  if (pick === "") return [{ value: "", text: "Nothing picked yet" }, ...rows];
+  if (choices?.includes(pick)) return rows;
+  return [...rows, { value: pick, text: choices ? `${pick} (not in the list now)` : pick }];
+}
 
 /**
  * The control for one widget (#662). A value reaches `onChange` only when it
@@ -128,6 +156,17 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
 
   const options = widget.options ?? {};
   const choices = listedChoices(options);
+  // A choice's rows: its own choices, or those a menu's input lists, which
+  // takes a pick once its list is known. A long list is drawn once, not again
+  // each time the canvas moves.
+  const { menu } = widget;
+  const pick = typeof value === "string" ? value : "";
+  const listed = useMemo(() => (menu ? menuRows(menu, pick) : null), [menu, pick]);
+  const rows = listed ?? choices.map((choice) => ({ value: choice, text: choice }));
+  const listedOptions = useMemo(() => (listed ? optionsOf(listed) : null), [listed]);
+  const frozen = disabled || menu?.choices === null;
+  const gone = Boolean(menu?.choices) && pick !== "" && !menu!.choices!.includes(pick);
+  const said = problem ?? (gone ? menu?.gone : null);
   // The units sit inside the number's field, at its end.
   const unitsAdornment = options.units
     ? { endAdornment: <InputAdornment position="end">{options.units}</InputAdornment> }
@@ -210,11 +249,18 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
             row
             name={radioGroup}
             aria-label={label}
-            value={typeof value === "string" ? value : ""}
+            value={pick}
             onChange={(e) => commit(e.target.value)}
           >
-            {choices.map((choice) => (
-              <FormControlLabel key={choice} value={choice} label={choice} disabled={disabled} control={<Radio />} />
+            {rows.map((row) => (
+              <FormControlLabel
+                key={row.value}
+                value={row.value}
+                label={row.text}
+                disabled={frozen}
+                className={gone && row.value === pick ? styles.gone : undefined}
+                control={<Radio />}
+              />
             ))}
           </RadioGroup>
         ) : (
@@ -223,16 +269,13 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
             select
             fullWidth
             SelectProps={{ native: true }}
-            value={typeof value === "string" ? value : ""}
-            disabled={disabled}
-            inputProps={{ "aria-label": label }}
+            value={pick}
+            disabled={frozen}
+            className={gone ? styles.gone : undefined}
+            inputProps={{ "aria-label": label, "aria-invalid": gone || undefined }}
             onChange={(e) => commit(e.target.value)}
           >
-            {choices.map((choice) => (
-              <option key={choice} value={choice}>
-                {choice}
-              </option>
-            ))}
+            {listedOptions ?? optionsOf(rows)}
           </TextField>
         );
       break;
@@ -524,7 +567,8 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
     <ThemeProvider theme={widgetTheme}>
       <span className={`${styles.control} nodrag nowheel`}>
         {control}
-        {problem ? <span className={styles.problem}>{problem}</span> : null}
+        {menu?.note ? <span className={styles.hint}>{menu.note}</span> : null}
+        {said ? <span className={styles.problem}>{said}</span> : null}
       </span>
     </ThemeProvider>
   );

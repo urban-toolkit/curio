@@ -159,6 +159,15 @@ An input can pick a `dataset` widget's dataset instead: its `options` name the
 input in `pickedBy` and give in `choices` the dataset each of its texts picks
 ([Inside a node](USAGE.md#inside-a-node)).
 
+A `choice` widget of a Python node can take its choices from an input: its
+`options` name that input in `choicesFrom`, in place of `choices`. Whoever uses
+the node connects one that returns the list of texts
+([Choices that follow the data](USAGE.md#choices-that-follow-the-data)):
+
+```json
+{ "name": "scheme", "type": "choice", "label": "Scheme", "options": { "choicesFrom": "input_0" } }
+```
+
 To have the node's **Widgets** tab show only its controls, add
 `"opensOnControls": true`, as Data Loading and Data Export do: a label and a
 control for each widget, as on a dashboard tile, with no tags, **Edit**,

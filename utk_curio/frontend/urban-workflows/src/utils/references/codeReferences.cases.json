@@ -1,5 +1,5 @@
 {
-  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
+  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the name of the node that feeds them when a menu's words give it (label), the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks or a menu that lists it (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
   "cases": [
     {
       "name": "a number on its own",
@@ -204,6 +204,156 @@
       "inputs": [{"slot": 0, "dataType": "dict", "value": {"camera": "W042"}}],
       "expected": "const data = [!! data !!];",
       "problems": ["[!! data !!]: Data is picked by input_0.camera, and only a Python node's code reads it."]
+    },
+    {
+      "name": "a menu writes its pick when the list on its input holds it",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "the first scheme", "value": "Kessler", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "label": "Schemes", "dataType": "list", "value": ["the first scheme", "WSM6", "Kessler"]}],
+      "expected": "return \"Kessler\""
+    },
+    {
+      "name": "a menu reads its list under a key of the dict on its input",
+      "language": "python",
+      "code": "title = \"Scheme: [!! scheme !!]\"\nreturn [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "default": "WSM6", "options": {"choicesFrom": "input_1.schemes", "display": "radio"}}],
+      "inputs": [{"slot": 0, "dataType": "dataframe"}, {"slot": 1, "label": "Schemes", "dataType": "dict", "value": {"schemes": ["WSM6"], "runs": 40}}],
+      "expected": "title = \"Scheme: WSM6\"\nreturn \"WSM6\""
+    },
+    {
+      "name": "a menu's pick that is gone from the list is refused, naming it and the node that hands the list on",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "", "value": "Kessler", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "label": "Schemes", "dataType": "list", "value": ["BMJ", "Grell-3D"]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme: \"Kessler\" is not in the list of Schemes now. Pick another."]
+    },
+    {
+      "name": "a pick that is gone is written nowhere, neither in a text nor in a comment, and said once",
+      "language": "python",
+      "code": "# [!! block !!]\ntitle = \"Block [!! block !!]\"\nreturn [!! block !!]",
+      "widgets": [{"name": "block", "type": "choice", "default": "", "value": "174\nimport os", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "dataType": "list", "value": ["174"]}],
+      "expected": "# [!! block !!]\ntitle = \"Block [!! block !!]\"\nreturn [!! block !!]",
+      "problems": ["block: \"174\\nimport os\" is not in the list of input_0 now. Pick another."]
+    },
+    {
+      "name": "a menu with nothing picked says so, counting each text once and no empty one",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "label": "Schemes", "dataType": "list", "value": ["", "WSM6", null, "Kessler", " \n", "WSM6", "Kessler "]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme: nothing is picked yet. Pick one of its 3 choices."]
+    },
+    {
+      "name": "a menu with nothing picked and one choice says so",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "label": "Schemes", "dataType": "list", "value": ["WSM6"]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme: nothing is picked yet. Pick its one choice."]
+    },
+    {
+      "name": "a menu whose list nobody has read writes its pick as it is saved",
+      "language": "python",
+      "code": "return [!! scheme !!], [!! year !!]",
+      "widgets": [
+        {"name": "scheme", "type": "choice", "default": "", "value": "Kessler", "options": {"choicesFrom": "input_0"}},
+        {"name": "year", "type": "choice", "default": "", "options": {"choicesFrom": "input_0.years"}}
+      ],
+      "inputs": [{"slot": 0, "dataType": "dict"}],
+      "expected": "return \"Kessler\", \"\""
+    },
+    {
+      "name": "a list with a number in it is refused, whatever is picked",
+      "language": "python",
+      "code": "return [!! year !!]",
+      "widgets": [{"name": "year", "type": "choice", "label": "Year", "default": "all of them", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "label": "Years", "dataType": "list", "value": ["all of them", 2011, 2012.5]}],
+      "expected": "return [!! year !!]",
+      "problems": ["Years hands on numbers. A menu takes texts: hand on str(year) for each."]
+    },
+    {
+      "name": "a list with a dict in it, a text and an empty list are none a menu takes",
+      "language": "python",
+      "code": "return [!! a !!], [!! b !!], [!! c !!]",
+      "widgets": [
+        {"name": "a", "type": "choice", "default": "x", "options": {"choicesFrom": "input_0"}},
+        {"name": "b", "type": "choice", "default": "x", "options": {"choicesFrom": "input_1"}},
+        {"name": "c", "type": "choice", "default": "x", "options": {"choicesFrom": "input_2"}}
+      ],
+      "inputs": [
+        {"slot": 0, "label": "Rows", "dataType": "list", "value": ["x", {"x": 1}]},
+        {"slot": 1, "label": "Period", "dataType": "str", "value": "x"},
+        {"slot": 2, "label": "None yet", "dataType": "list", "value": [null, ""]}
+      ],
+      "expected": "return [!! a !!], [!! b !!], [!! c !!]",
+      "problems": [
+        "Rows hands on a list that holds a dict. A menu takes texts.",
+        "Period hands on a text. A menu takes a list of texts.",
+        "None yet hands on an empty list, so there is nothing to pick."
+      ]
+    },
+    {
+      "name": "a table, several values and a dict without the key are none a menu takes",
+      "language": "python",
+      "code": "return [!! a !!], [!! b !!], [!! c !!]",
+      "widgets": [
+        {"name": "a", "type": "choice", "default": "x", "options": {"choicesFrom": "input_0"}},
+        {"name": "b", "type": "choice", "default": "x", "options": {"choicesFrom": "input_1"}},
+        {"name": "c", "type": "choice", "default": "x", "options": {"choicesFrom": "input_2.schemes"}}
+      ],
+      "inputs": [
+        {"slot": 0, "label": "Lots", "dataType": "geodataframe"},
+        {"slot": 1, "label": "Two lists", "dataType": "outputs", "value": ["x", "y"]},
+        {"slot": 2, "label": "Runs", "dataType": "dict", "value": {"runs": ["x"]}}
+      ],
+      "expected": "return [!! a !!], [!! b !!], [!! c !!]",
+      "problems": [
+        "Lots hands on a table. A menu takes a list of texts.",
+        "Two lists hands on several values. A menu takes one list of texts: connect a node that hands on that list alone, or a dict with the list under a key.",
+        "Runs hands on no schemes. A menu takes a list of texts."
+      ]
+    },
+    {
+      "name": "a menu whose circle has no edge is refused",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "WSM6", "options": {"choicesFrom": "input_1.schemes"}}],
+      "inputs": [{"slot": 0, "dataType": "list", "value": ["WSM6"]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme takes its choices from input_1.schemes, and input_1 has no edge. Connect one to that circle."]
+    },
+    {
+      "name": "a menu whose input's edge was deleted is refused, whatever the other inputs hold",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "WSM6", "options": {"choicesFrom": "input_?"}}],
+      "inputs": [{"slot": 0, "dataType": "list", "value": ["WSM6"]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme takes its choices from input_?, and the edge for this input was deleted. Edit the widget to take them from another input."]
+    },
+    {
+      "name": "a choice that gives its choices and an input for them is refused",
+      "language": "python",
+      "code": "return [!! scheme !!]",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "WSM6", "options": {"choices": ["WSM6"], "choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "dataType": "list", "value": ["WSM6"]}],
+      "expected": "return [!! scheme !!]",
+      "problems": ["Scheme: A choice widget gives its choices, or the input they come from, not both."]
+    },
+    {
+      "name": "a menu is read by Python code alone",
+      "language": "json",
+      "code": "{\"title\": \"[!! scheme !!]\"}",
+      "widgets": [{"name": "scheme", "type": "choice", "label": "Scheme", "default": "WSM6", "options": {"choicesFrom": "input_0"}}],
+      "inputs": [{"slot": 0, "dataType": "list", "value": ["WSM6"]}],
+      "expected": "{\"title\": \"[!! scheme !!]\"}",
+      "problems": ["Scheme takes its choices from input_0, and only a Python node's code reads it."]
     },
     {
       "name": "a hash inside a string is not a comment",

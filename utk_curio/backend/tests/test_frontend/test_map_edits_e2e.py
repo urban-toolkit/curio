@@ -493,7 +493,8 @@ def _wait_for_redraw(page, map_id: str, what: str) -> None:
 # Looks at the map of node *id* from now on, several times a second: when, in
 # ms, and how much of it is drawn, from 0 to 1, by the canvas that shows the
 # most, each read in the frame that renders it, as the captures read it
-# (``images.py``). ``window.__curioMapLooks()`` ends the looks and returns them.
+# (``images.py``). ``window.__curioMapLooks.end()`` ends the looks and returns
+# them, and with them how many canvases of the node each frame showed.
 _LOOK_AT_THE_MAP_JS = """(id) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
     const small = new OffscreenCanvas(24, 24).getContext('2d', { willReadFrequently: true });
@@ -516,8 +517,15 @@ _LOOK_AT_THE_MAP_JS = """(id) => {
         return true;
     };
     const looks = [];
+    const frames = [];
     const from = performance.now();
     let looking = true;
+    // What each frame is about to show, cheaply: how many of the node's canvases.
+    const frame = () => {
+        frames.push([Math.round(performance.now() - from), [...node.querySelectorAll('canvas')].filter(shows).length]);
+        if (looking) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
     const look = async () => {
         await window.__curio_renderMapsForReading();
         const at = Math.round(performance.now() - from);
@@ -528,19 +536,22 @@ _LOOK_AT_THE_MAP_JS = """(id) => {
         if (looking) setTimeout(() => void look(), 30);
     };
     void look();
-    window.__curioMapLooks = () => { looking = false; return looks; };
+    window.__curioMapLooks = { looks, end: () => { looking = false; return [looks, frames]; } };
 }"""
 
 
 @contextlib.contextmanager
 def _shown_throughout(page, map_id: str, what: str):
-    """Hold that the map *map_id* shows, drawn, at every look while inside:
-    *what*, an edit's draw among it, leaves no moment without a map."""
+    """Hold that the map *map_id* shows in every frame while inside, and is drawn
+    at every look: *what*, an edit's draw among it, leaves no moment without a
+    map. An edit can be over before the sixth look, so they go on until then."""
     page.evaluate(_LOOK_AT_THE_MAP_JS, map_id)
     yield
-    looks = page.evaluate("() => window.__curioMapLooks()")
+    page.wait_for_function("() => window.__curioMapLooks.looks.length > 5", timeout=30000)
+    looks, frames = page.evaluate("() => window.__curioMapLooks.end()")
+    bare = [at for at, canvases in frames if canvases == 0]
+    assert frames and not bare, f"no map of {map_id} showed at {bare} ms of {what}, in {len(bare)} of {len(frames)} frames"
     blank = [at for at, drawn in looks if drawn <= 0.5]
-    assert len(looks) > 5, f"the map {map_id} was looked at only at {looks} during {what}"
     assert not blank, (
         f"the map {map_id} was blank during {what}: at {len(blank)} of {len(looks)} looks, from {blank[0]} to "
         f"{blank[-1]} ms of {looks[-1][0]}"
