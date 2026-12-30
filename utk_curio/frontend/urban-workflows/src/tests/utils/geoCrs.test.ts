@@ -13,7 +13,10 @@ import {
   detectCrs,
   epsgFromCrsName,
   firstCoordinate,
+  isUtmZone,
+  mercatorDegrees,
   systemCode,
+  utmZoneAt,
 } from "../../utils/geoCrs";
 import cases from "../../utils/geoCrs.cases.json";
 
@@ -104,6 +107,28 @@ describe("firstCoordinate", () => {
     expect(firstCoordinate([[], [[5, 6]]])).toEqual([5, 6]);
     expect(firstCoordinate([[NaN, NaN], [7, 8]])).toEqual([7, 8]);
     expect(firstCoordinate({ type: "Point", coordinates: [NaN, NaN] })).toBeNull();
+  });
+});
+
+describe("a zone of UTM", () => {
+  test("is told by its code, north and south of the equator, and nothing else is one", () => {
+    expect(["EPSG:32601", "EPSG:32618", "EPSG:32660", "EPSG:32701", "EPSG:32756"].every(isUtmZone)).toBe(true);
+    // Zones 0 and 61, a polar system, NAD83's own zone 18, a Mercator, and a code in small letters.
+    expect(["EPSG:32600", "EPSG:32661", "EPSG:32761", "EPSG:26918", "EPSG:3395", "epsg:32618", ""].some(isUtmZone)).toBe(false);
+  });
+
+  test("of a place in either Mercator is the one it lies in", () => {
+    // Lower Manhattan and Sydney, whose latitudes on a sphere are a tenth of a degree off in World Mercator.
+    const places: Array<[string, number[], number[], string]> = [
+      ["EPSG:3395", [-8239150, 4938000], [-74.01, 40.5], "EPSG:32618"], ["EPSG:3857", [-8239150, 4970000], [-74.01, 40.7], "EPSG:32618"],
+      ["EPSG:3395", [16832600, -3990000], [151.21, -33.7], "EPSG:32756"],
+    ];
+    for (const [format, at, [lon, lat], zone] of places) {
+      const degrees = mercatorDegrees(format, at)!;
+      expect([degrees[0].toFixed(2), Math.abs(degrees[1] - lat) < 0.1]).toEqual([lon.toFixed(2), true]);
+      expect(utmZoneAt(degrees)).toBe(zone);
+    }
+    expect(mercatorDegrees("EPSG:2263", [981000, 199000])).toBeUndefined();
   });
 });
 
