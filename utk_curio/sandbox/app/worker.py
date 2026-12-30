@@ -427,7 +427,7 @@ def _read_request_list(file_path, into, session_id=None, saved_paths=None):
     def read(elements, held):
         for elem in elements:
             if isinstance(elem, Gathered):
-                held.append(Gathered())
+                held.append(type(elem)())
                 read(elem, held[-1])
             else:
                 held.append(_resolve_outputs_elem(

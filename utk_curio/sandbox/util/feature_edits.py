@@ -106,6 +106,8 @@ What the input may be, and what the step hands on:
   the envelope, every layer under its name, edited or not, so the map
   the node feeds reads each layer by the name its document and the log use;
   or a dict by those names with a raster by its file or a value among them.
+  So is what a view gathered on the node's one circle, once one of its inputs
+  brings its layers in a tuple, a list or a dict (:func:`by_its_inputs`).
 
 No edit changes a raster or a value: each is handed on as it came.
 """
@@ -320,6 +322,31 @@ def _layers_of(value):
     )
 
 
+def _layers_in(item) -> list:
+    """The layers *item*, an input a view gathered, brings; none for a value."""
+    try:
+        return _layers_of(item)[0]
+    except ValueError:
+        return []
+
+
+def by_its_inputs(value) -> bool:
+    """Whether a map counts the layers of *value*, the node's one input, by the
+    inputs it holds, as it counts those of its circles: what a view gathered
+    (``stored_inputs.was_gathered``), once one of its inputs brings its layers
+    in a tuple, a list or a dict, which the map all calls after that input's
+    place (``readGrammarInput`` in ``utils/grammarInput.ts``)."""
+    return stored_inputs.was_gathered(value) and any(_sort_of(item, list) is None and _layers_in(item) for item in value)
+
+
+def layers_by_place(values) -> dict:
+    """The layers each of the inputs a view gathered, *values*, brings, by its
+    place among them, a value as the one it is."""
+    return {
+        place: _layers_in(value) or [_layer_of(value, list)] for place, value in enumerate(values) if value is not None
+    }
+
+
 def _layers_by_input(values):
     """The layers of the node's inputs, one value per circle, each layer with
     no name of its own named after its circle (see the module's docstring)."""
@@ -327,7 +354,10 @@ def _layers_by_input(values):
         raise ValueError(
             f"{_NAME} has no input. Run the nodes that feed it, and check that their code returns their result."
         )
-    inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
+    if stored_inputs.was_gathered(values):
+        inputs = layers_by_place(values)
+    else:
+        inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
     layers = list(itertools.chain(*inputs.values()))
     alike = all(_alike(value) for value in values if value is not None)
     if alike:
@@ -1465,6 +1495,7 @@ def edited_layers(
     the edits did, and each one skipped, is said through *say*, called with a
     line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
     its log counts them instead (``map_layers.py``)."""
+    by_input = by_input or by_its_inputs(value)
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
     if not by_input:
         _call_by_place({0: layers})
@@ -1566,6 +1597,7 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
         raise ValueError(
             f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
         )
+    by_input = by_input or by_its_inputs(value)
     asked = bool(edits or new_layers)
     if asked or by_input:
         # An input with no value is refused before a line is printed.

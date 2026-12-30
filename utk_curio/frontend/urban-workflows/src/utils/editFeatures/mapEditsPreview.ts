@@ -103,6 +103,16 @@ export function feedsVersion(feeds: readonly EditFeed[]): string {
 }
 
 /**
+ * Whether the node hands on each layer of its input, *frames*, under a name of
+ * its own, one place after the other: with several circles, or once a view
+ * gathered inputs of which one brings several layers (`by_its_inputs` in
+ * `feature_edits.py`), which the map counts by input.
+ */
+function namesEach(circles: number, frames: readonly GrammarFrame[]): boolean {
+  return circles > 1 || new Set(frames.map(({ index }) => index)).size < frames.length;
+}
+
+/**
  * The table the map reads the layer *table* of a node's input by, when the
  * node, whose input is *frames* (that one layer alone, when left out), feeds
  * the map's circle *feed*: the name the map gives it there (`namedFrames`),
@@ -120,7 +130,8 @@ export function mapTableName(
   const own = namedFrames(frames);
   const at = own.findIndex(({ name }) => name === table);
   if (at < 0) return table;
-  const handed = own.map(({ frame, name }, i) => (feed.circles > 1 ? { ...frame, name, index: i, circle: i } : frame));
+  const each = namesEach(feed.circles, frames);
+  const handed = own.map(({ frame, name }, i) => (each ? { ...frame, name, index: i, circle: i } : frame));
   const there = circleFrames(null, { frames: handed }, feed);
   const names = namesOf(there[at], there, namedFrames(there)[at].name);
   return names.find(draws) ?? names[0];
@@ -147,7 +158,7 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
   const settings = feed.settings ?? {};
   const edits = settings.edits ?? [];
   const newLayers = settings.newLayers ?? [];
-  const byInput = feed.circles > 1;
+  const byInput = namesEach(feed.circles, read.frames);
   if (edits.length === 0 && newLayers.length === 0 && !byInput) return null;
   // Each layer as the data holds it, as the run edits it: a buildings layer's
   // heights as handed on, which the map reads as it reads the run's output.

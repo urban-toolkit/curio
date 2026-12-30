@@ -87,7 +87,7 @@ function runsOfTheOpenDataflow(): Map<string, RanHere> {
  *  (`parse_input_ref`). */
 function outputsNamed(input: unknown): string[] {
     const { dataType, data, filename, path } = (input ?? {}) as Record<string, unknown>;
-    if (dataType === "outputs" && Array.isArray(data)) return data.flatMap((each) => outputsNamed(each));
+    if ((dataType === "outputs" || dataType === "tabs") && Array.isArray(data)) return data.flatMap((each) => outputsNamed(each));
     const name = [filename, path].find((each) => typeof each === "string" && each.trim() !== "");
     return typeof name === "string" ? [name] : [];
 }

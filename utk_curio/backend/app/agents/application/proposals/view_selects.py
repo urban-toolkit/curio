@@ -32,7 +32,8 @@ With ``tool`` inside it, they are the lines in the rows a package's tool lists
 
 A layer of a map that a Map Editor feeds is read as the map draws it before
 any run, from the Map Editor's stored input with the edits its code holds
-(``networks.ask``), and from the map's stored rows when that cannot be. A
+(``networks.ask``), and from the map's stored rows when that cannot be. So is
+a layer of a map below a Data Pool, from the map's own input. A
 selection in a map is kept under the table a tab reads the layer by, which a
 chip left in the document stands for (``networks.document_views``).
 
@@ -455,19 +456,23 @@ def _drawn(user_key: str, project_id: str, spec: dict, workflow, node_id: str, v
     """What the map draws of the layer *view* before any run, for each Map
     Editor that may bring it, in order (:class:`_Source`): its stored input
     with the edits its code holds. One whose code does not read brings
-    none."""
+    none. The map's own input brings it below a Data Pool, by whose tabs the
+    map names its layers, not by the places of the pool's stored inputs."""
+    from utk_curio.sandbox.util.stored_inputs import POOL_TABS
+
     if view.layer is None:
         return
     drawn = networks.map_of(user_key, project_id, workflow, next(one for one in workflow.nodes if one.id == node_id))
     for feed in drawn.feeds_of([view.table]) if drawn is not None else ():
-        if feed.reading is None or feed.reading.get("problem"):
+        if feed.reading is not None and feed.reading.get("problem"):
             continue
 
         def match(held, ask, feed=feed):
             return networks.ask(workflow, who, drawn, feed, [view.table], held, {"match": ask})
 
         found = networks.for_everyone(user_key, project_id, spec, who, feed)
-        yield _Source(found.kind, found, match)
+        if feed.reading is not None or (found.held is not None and found.held.ref.get("dataType") == POOL_TABS):
+            yield _Source(found.kind, found, match)
 
 
 def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, who: dict):

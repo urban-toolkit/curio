@@ -28,8 +28,11 @@ from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import runtime_journal
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
+from utk_curio.backend.app.execution.run_plan import goes_by_tabs, is_data_pool
 from utk_curio.backend.app.execution.workflow_spec import (
     WorkflowSpec,
+    bundled,
+    input_by_tabs,
     parse_workflow_dict,
     picked_inputs,
     seed_node_code,
@@ -241,7 +244,7 @@ def _http_exec(endpoint: str, payload: dict) -> dict:
     return body
 
 
-def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str | list, str]:
+def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict, user_key: str | None = None) -> tuple[str | list, str]:
     """Mirror ``process_python_code``'s input resolution (single upstream =
     direct ref; fan-in = the outputs list itself, which the sandbox takes as
     it is, as Play sends it). One upstream that hands on a bundle sends the
@@ -249,10 +252,24 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict) -> tuple[str
     tuple its node returned) by its id, as a file, as Play names a reference
     to a stored output (``node_exec.parse_input_ref``): the sandbox reads it
     by its id on every path, and an ``outputs`` wrapper it holds as the list
-    it holds."""
+    it holds. A node that goes by the tabs of its input reads a Data Pool's, as
+    in a run on the server (``run_engine.step_input``)."""
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
     upstreams = spec.upstream_nodes(node_id)
     if not upstreams:
         return "", ""
+    packages = TemplateGrammars.for_account(user_key)
+    saved = {node.id: {"type": node.raw_type} for node in spec.nodes}
+    if goes_by_tabs(saved[node_id], packages):
+        from utk_curio.backend.app.execution.node_exec import parse_input_ref
+
+        forwards = {node.id for node in spec.nodes if node.category != "code"}
+        ref = parse_input_ref(input_by_tabs(
+            spec, node_id, {uid: bundled(ref) for uid, ref in outputs.items()},
+            forwards=forwards, pools={uid for uid in forwards if is_data_pool(saved[uid], packages)},
+        ))
+        return ref["path"], ref["dataType"]
     if len(upstreams) == 1:
         up = outputs.get(upstreams[0]) or {}
         if up.get("dataType") == "outputs":
@@ -635,7 +652,7 @@ def run_through_node(
                 outputs[node.id] = several_inputs([outputs[uid] for uid in upstreams if uid in outputs])
             report["nodes"][node.id] = {"status": "pass-through", "executed": False}
             continue
-        file_path, data_type = _resolve_input(spec, node.id, outputs)
+        file_path, data_type = _resolve_input(spec, node.id, outputs, user_key)
         # #662: an unresolved reference is the node's own failure, reported
         # like a hang, without asking the sandbox.
         code_problem = None

@@ -33,9 +33,13 @@ their references and inline values, or its text (``str()`` of that list), which
 Text that is not a literal fails the node with :data:`NOT_A_LITERAL`. An
 element of that list, the request's own, can be inputs gathered on one circle,
 as a Data Pool or a Simple View of several hands them on: it reads as the list
-of them, each as an input of its own, at any depth (:func:`request_list`).
+of them, each as an input of its own, at any depth (:func:`request_list`). A
+node that goes by the tables, layers or tabs its input holds gets a Data Pool's
+tabs in their place, which its request says (:data:`POOL_TABS`).
 """
 from __future__ import annotations
+
+import threading
 
 
 def is_frame_envelope(value) -> bool:
@@ -88,18 +92,33 @@ GATHERED_LEVELS = 16
 GATHERED_INPUTS = 1000
 
 
+#: The data type a request gives what a Data Pool gathered, in the place of
+#: ``outputs``, or its one stored output, in the place of that one's own, when
+#: the node goes by the tables, layers or tabs its input holds: the node gets
+#: the pool's tabs (``pool_tabs``), not the pool's inputs.
+POOL_TABS = "tabs"
+#: The data types of the inputs gathered on one circle.
+LISTS_INPUTS = ("outputs", POOL_TABS)
+
+
 class Gathered(list):
     """Inputs gathered on one circle, in circle order: an element of a run's
     own list (:func:`request_list`), and what was read of it, until the node's
     code gets it as a plain list."""
 
 
+class PoolInputs(Gathered):
+    """Those a Data Pool gathered, for a node that goes by its tabs
+    (:data:`POOL_TABS`), until ``input_names.split_inputs`` gives the node the
+    tabs in their place."""
+
+
 def _gathers(item) -> bool:
     """Whether *item*, an element of a run's own list, is inputs gathered on
     one circle, as a Data Pool or a Simple View of several hands them on: an
-    ``outputs`` envelope that names no stored output that holds them, as
-    ``node_exec._element_ref`` tells it."""
-    return isinstance(item, dict) and item.get("dataType") == "outputs" and not any(
+    ``outputs`` or a ``tabs`` envelope that names no stored output that holds
+    them, as ``node_exec._element_ref`` tells it."""
+    return isinstance(item, dict) and item.get("dataType") in LISTS_INPUTS and not any(
         isinstance(item.get(key), str) and item[key].strip() for key in ("path", "filename")
     )
 
@@ -133,7 +152,10 @@ def request_list(elements) -> list:
         raise KeyError(problem)
 
     def read(items):
-        return [Gathered(read(item["data"])) if _gathers(item) else item for item in items]
+        return [gathered(item) if _gathers(item) else item for item in items]
+
+    def gathered(item):
+        return (PoolInputs if item["dataType"] == POOL_TABS else Gathered)(read(item["data"]))
 
     return read(elements)
 
@@ -146,6 +168,23 @@ def leaves(elements):
             yield from leaves(item)
         else:
             yield item
+
+
+#: The list this thread's node was handed of what a view gathered on its one
+#: circle, by its ``id`` alone, which keeps none of it in memory.
+_handed = threading.local()
+
+
+def tell_gathered(value) -> None:
+    """Say that *value* is that list, or with None that the node about to run
+    has none (``input_names.split_inputs``)."""
+    _handed.gathered = None if value is None else id(value)
+
+
+def was_gathered(value) -> bool:
+    """Whether *value* is that list, and no list a node returned: a map numbers
+    a view's inputs, as it numbers its own circles, and the items of the other."""
+    return isinstance(value, list) and id(value) == getattr(_handed, "gathered", None)
 
 
 def wrapper_refs(value):
@@ -196,6 +235,15 @@ def of_a_wrapper(value) -> bool:
     holds a place, and in a list a Python node returned none to a table
     without shapes."""
     return _OF_A_WRAPPER in getattr(value, "__dict__", {})
+
+
+def as_of_a_wrapper(values: list) -> list:
+    """*values*, a wrapper's or a Data Pool's tabs, which it hands on as one,
+    each table told so (:func:`of_a_wrapper`)."""
+    for one in values:
+        if hasattr(one, "__dict__"):
+            one.__dict__[_OF_A_WRAPPER] = True
+    return values
 
 
 def keep_layer_identity(value, envelope):
@@ -357,14 +405,10 @@ def read_stored(value, read_ref=None):
     if read_ref is None and names_outputs(value):
         return value
     refuse_rasters_by_name(value["data"])
-    held = [
+    return as_of_a_wrapper([
         read_ref(index, item) if is_ref(item) else read_element(item)
         for index, item in enumerate(value["data"])
-    ]
-    for one in held:
-        if hasattr(one, "__dict__"):
-            one.__dict__[_OF_A_WRAPPER] = True
-    return held
+    ])
 
 
 #: What a node whose bundled input is not a literal fails with, on every path.

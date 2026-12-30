@@ -55,6 +55,8 @@ export interface FlowNodeInput {
   dataset?: string;
   /** The several inputs a Data Pool hands on, beside its one tab (`gathersInputs`). */
   gathered?: unknown[];
+  /** The one a Data Pool hands on, when it may hold several tables (`outputOfTabs`). */
+  tabsOf?: unknown;
 }
 
 /**
@@ -78,6 +80,7 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
     dataType?: unknown;
     data?: unknown;
     gathered?: unknown;
+    tabsOf?: unknown;
   };
 
   // Rows that travel inline stay inline, even when the payload also names the
@@ -106,8 +109,9 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
     normalized.dataset = r.dataset.trim();
   }
   // A Data Pool whose one tab is a reference, a raster's or a text's, names its
-  // several inputs beside it (`gathersInputs`).
+  // several inputs beside it (`gathersInputs`), or its one (`outputOfTabs`).
   if (Array.isArray(r.gathered)) normalized.gathered = r.gathered;
+  if (r.tabsOf) normalized.tabsOf = r.tabsOf;
   return normalized;
 }
 
@@ -154,15 +158,46 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
 }
 
 /**
- * *input* without the inputs a Data Pool names beside its tabs (`gathered`), at
- * any depth: what is sent of it for a node that goes by the tabs
- * (registry/declaredNodes `goesByTabs`).
+ * *input* without what a Data Pool names beside its tabs, at any depth: their
+ * rows, for what reads those (a tab of another pool, a package's handler).
  */
-export function tabsAlone<T>(input: T): T {
+export function rowsAlone<T>(input: T): T {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
-  const { gathered: _gathered, ...rest } = input as Record<string, unknown>;
-  if (rest.dataType === "outputs" && Array.isArray(rest.data)) rest.data = rest.data.map((each) => tabsAlone(each));
+  const { gathered: _gathered, tabsOf: _tabsOf, ...rest } = input as Record<string, unknown>;
+  if (rest.dataType === "outputs" && Array.isArray(rest.data)) rest.data = rest.data.map((each) => rowsAlone(each));
   return rest as T;
+}
+
+/**
+ * What is sent of *input* for a node that goes by its tabs
+ * (registry/declaredNodes `goesByTabs`): the inputs of a Data Pool under the
+ * type that has the sandbox give the node the pool's tabs of them
+ * (`POOL_TABS` in sandbox/util/stored_inputs.py), as a run on the server sends
+ * them (`as_tabs` in execution/workflow_spec.py). The tabs themselves when no
+ * stored output holds one of them.
+ */
+export function tabsAlone<T>(input: T): T | Record<string, unknown> {
+  const r = input as { gathered?: unknown; tabsOf?: unknown; dataType?: unknown; data?: unknown } | null;
+  if (Array.isArray(r?.gathered)) return { dataType: "tabs", data: r!.gathered };
+  if (r?.tabsOf) return { dataType: "tabs", data: [r.tabsOf] };
+  if (r?.dataType !== "outputs" || !Array.isArray(r.data) || sandboxArtifactId(r) !== null) return rowsAlone(input);
+  return { ...r, data: r.data.map((each) => tabsAlone(each)) };
+}
+
+/** The data types of a stored output that may hold several tables (`WRAPPER_KINDS` in execution/node_exec.py). */
+const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefined]);
+
+/**
+ * The one stored output a Data Pool of *input* shows the tabs of, which it
+ * names beside them (`tabsOf`) when it may hold several: the tabs are not all
+ * it holds, nor counted as it counts them, once a table has no rows. A second
+ * pool names the first's.
+ */
+export function outputOfTabs(input: any): unknown {
+  if (input?.tabsOf) return input.tabsOf;
+  const ref = storedInputRef(input) as { dataType?: unknown; data?: unknown } | "" | null;
+  if (!ref || ref.data !== undefined || !MAY_HOLD_SEVERAL.has(ref.dataType)) return undefined;
+  return { path: sandboxArtifactId(ref), ...(ref.dataType ? { dataType: ref.dataType } : {}) };
 }
 
 /**
@@ -175,7 +210,7 @@ export function tabsAlone<T>(input: T): T {
 export function storedInputRef(input: unknown): unknown {
   if (input == null || input === "") return "";
   const ref = executionInputRef(input) as { dataType?: unknown; data?: unknown };
-  if (ref.dataType === "outputs" && Array.isArray(ref.data)) {
+  if ((ref.dataType === "outputs" || ref.dataType === "tabs") && Array.isArray(ref.data)) {
     const data = ref.data.map(storedInputRef);
     return data.some((value) => !value) ? null : { ...ref, data };
   }

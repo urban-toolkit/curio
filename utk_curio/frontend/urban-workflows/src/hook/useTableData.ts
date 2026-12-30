@@ -3,9 +3,9 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { sandboxArtifactId, storedInputRef, tabsAlone } from "../utils/flowOutputRef";
+import { outputOfTabs, rowsAlone, sandboxArtifactId, storedInputRef } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
-import { copyForFlags } from "../utils/poolFlagCopy";
+import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
 import { inputsOf, readInputTabs } from "../utils/inputTabs";
 
 /**
@@ -87,13 +87,13 @@ const useTableData = ({ data }: { data: INodeData }) => {
         // The flags go on a copy: an inline input is the upstream node's own
         // object (utils/poolFlagCopy). A tab of a pool before this one comes
         // without the inputs that pool names: this one names its own.
-        const parsedInput = copyForFlags(tabsAlone(item));
+        const parsedInput = copyForFlags(rowsAlone(item));
         if(parsedInput.dataType == "dataframe") {
           let columns = Object.keys(parsedInput.data);
           let dfIndices = Object.keys(parsedInput.data[columns[0]]);
 
           if (parsedInput.data.interacted == undefined) {
-              parsedInput.data.interacted = {};
+              parsedInput.data.interacted = noFlags(parsedInput.data);
 
               for (const dfIndex of dfIndices) {
                   // initializing the interacted attribute
@@ -165,6 +165,8 @@ const useTableData = ({ data }: { data: INodeData }) => {
       // node is sent the list of them. Not when one names no stored output, nor
       // when what one holds names another output, as a Python node's raster an
       // Autark node hands on does: a run reads that one among the tabs alone.
+      // The one input of a pool is named too when it may hold several tables
+      // (`tabsOf`): a node that goes by the tabs is sent that one as theirs.
       const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
       const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
         && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
@@ -173,7 +175,10 @@ const useTableData = ({ data }: { data: INodeData }) => {
         tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
       const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
       const gathered = Array.isArray(given?.data) ? given.data : null;
-      const names = { ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}) };
+      const tabsOf = outputOfTabs(data.input);
+      const names = {
+        ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),
+      };
       if (tabd.length === 1) {
         callbackOutput = source || gathered ? { ...tabd[0], ...names } : tabd[0];
         contentOutput  = callbackOutput;    // object stored in output.content

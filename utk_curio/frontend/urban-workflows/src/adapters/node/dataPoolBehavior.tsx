@@ -17,7 +17,7 @@ import { echoedCircles } from '../../utils/selectionEcho';
 import { columnRows, featureRows, isActiveSelect, matchSelections } from '../../utils/selectionMatch';
 import { dataPoolMode, DataPoolModes } from '../../utils/dataPoolSpec';
 import { registerNodeSettingWriter } from '../../utils/nodeSettingsWriters';
-import { copyForFlags } from '../../utils/poolFlagCopy';
+import { copyForFlags, noFlags } from '../../utils/poolFlagCopy';
 import { poolTabKind } from '../../utils/poolTabs';
 import { sandboxArtifactId } from '../../utils/flowOutputRef';
 import { byAutkLayer } from '../../utils/autkSelects';
@@ -382,7 +382,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
 
       // A dataframe holds its flags in a column; a geodataframe's are on each
       // feature's properties, below.
-      if (parsedInput.dataType == "dataframe") parsedInput.data.interacted = {};
+      if (parsedInput.dataType == "dataframe") parsedInput.data.interacted = noFlags(parsedInput.data);
 
       let objectsCounter = 0;
 

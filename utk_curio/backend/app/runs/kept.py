@@ -328,13 +328,17 @@ def input_identity(raw) -> dict:
     inputs are keyed by each one's name in its place, and the inputs gathered
     on one circle by the list of theirs (``node_exec.element_names``), so
     [x, y, x] and [x, y, y] key apart, and so do [[x, y], z] and [x, [y, z]],
-    while its run is granted each name once (``node_exec.input_names``)."""
+    while its run is granted each name once (``node_exec.input_names``). What is
+    read by a Data Pool's tabs says so, in the names too: a result made of the
+    pool's inputs, before nodes went by the tabs, is none of it."""
     from utk_curio.backend.app.execution import node_exec
 
     ref = node_exec.parse_input_ref(raw)
     path = ref["path"]
     if not isinstance(path, str):
         path = node_exec.element_names(ref)
+    elif ref["dataType"] == node_exec.POOL_TABS:
+        path = [node_exec.POOL_TABS, path]
     return {"path": path, "dataType": ref["dataType"]}
 
 

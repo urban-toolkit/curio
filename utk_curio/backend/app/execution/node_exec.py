@@ -36,6 +36,7 @@ from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
 from utk_curio.sandbox import run_place
+from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, POOL_TABS
 
 # The sandbox round trip for one node run, in seconds. It was 120 historically;
 # bumped so legitimate long-running nodes (large CSV loads, heavy spatial ops,
@@ -200,6 +201,14 @@ def _named_output(req_input: dict) -> str | None:
     return None
 
 
+def _one_of_a_pool(raw) -> dict | None:
+    """The one input of *raw*, what a Data Pool gathered of one for a node that
+    goes by its tabs (``stored_inputs.POOL_TABS``); None for anything else."""
+    if not isinstance(raw, dict) or raw.get('dataType') != POOL_TABS or not isinstance(raw.get('data'), list):
+        return None
+    return raw['data'][0] if len(raw['data']) == 1 and isinstance(raw['data'][0], dict) else None
+
+
 def _element_ref(element):
     """An element of an ``outputs`` bundle as a run reads it: one that names
     its stored output only by a ``filename``, as a Data Pool of one layer
@@ -216,8 +225,8 @@ def _element_ref(element):
     name = element.get('filename')
     if isinstance(name, str) and name.strip():
         return {'path': name, **({'dataType': element['dataType']} if 'dataType' in element else {})}
-    if element.get('dataType') == 'outputs' and isinstance(element.get('data'), list):
-        return {'dataType': 'outputs', 'data': [_element_ref(each) for each in element['data']]}
+    if element.get('dataType') in LISTS_INPUTS and isinstance(element.get('data'), list):
+        return {'dataType': element['dataType'], 'data': [_element_ref(each) for each in element['data']]}
     return element
 
 
@@ -232,7 +241,10 @@ def parse_input_ref(req_input: dict | None) -> dict:
     ``outputs`` bundle that names none is its ``data``, read element by
     element, which must be a list (:func:`outputs_data_problem`), each element
     by the same rule (:func:`_element_ref`); one that gathers inputs no run
-    reads (``stored_inputs.gathered_problem``) is read as none. A reference
+    reads (``stored_inputs.gathered_problem``) is read as none. What a Data
+    Pool gathered for a node that goes by its tabs (``stored_inputs.POOL_TABS``)
+    is the one input of such a bundle, and one that names its one stored output
+    is read by that name, as that type. A reference
     that names no type (an output a dataflow saved before outputs carried
     theirs restores as its path alone) is read by its path, as any is."""
     from utk_curio.sandbox.util.stored_inputs import gathered_problem
@@ -241,12 +253,14 @@ def parse_input_ref(req_input: dict | None) -> dict:
     if not req_input:
         return result
     data_type = req_input.get('dataType') or ''
-    name = _named_output(req_input)
+    name = _named_output(req_input) or _named_output(_one_of_a_pool(req_input) or {})
     if name is not None:
         result['path'] = name
         result['dataType'] = data_type if data_type != 'outputs' else 'file'
-    elif data_type == 'outputs' and 'data' in req_input:
+    elif data_type in LISTS_INPUTS and 'data' in req_input:
         data = req_input['data']
+        if data_type == POOL_TABS and isinstance(data, list):
+            data = [req_input]
         if isinstance(data, list):
             data = '' if gathered_problem(data) else [_element_ref(element) for element in data]
         result['path'] = data
@@ -297,13 +311,14 @@ def input_names(input_ref: dict) -> list[str]:
 def element_names(input_ref: dict) -> list:
     """The output name each element of a run's ``outputs`` input ref reads,
     in its place: a name two elements read is there twice, inputs gathered on
-    one circle are the list of theirs, and an element that names none adds
-    none."""
-    from utk_curio.sandbox.util.stored_inputs import Gathered
+    one circle are the list of theirs, which says first when the node reads a
+    Data Pool's tabs of them, and an element that names none adds none."""
+    from utk_curio.sandbox.util.stored_inputs import Gathered, PoolInputs
 
     def names(elements) -> list:
         read = [names(element) if isinstance(element, Gathered) else _name_of(element) for element in elements]
-        return [name for name in read if name is not None]
+        by_tabs = [POOL_TABS] if isinstance(elements, PoolInputs) else []
+        return by_tabs + [name for name in read if name is not None]
 
     return names(_elements(input_ref))
 
@@ -366,7 +381,8 @@ def wrapped_input_names(
     path = (input_ref or {}).get('path')
     if user is None or not run.dataflow_id or not isinstance(path, str) or not path:
         return []
-    declared = str((run.input or {}).get('dataType') or '') if isinstance(run.input, dict) else ''
+    one = _one_of_a_pool(run.input) or run.input
+    declared = str((one or {}).get('dataType') or '') if isinstance(one, dict) else ''
     found = saved_inputs.get(path) or {}
     try:
         if (declared not in WRAPPER_KINDS and not found.get("path")
@@ -403,7 +419,7 @@ def inline_rows_problem(run: "NodeRun", *, language: str) -> str | None:
     from utk_curio.sandbox.util.input_names import input_name, input_names_read, input_names_read_js
 
     raw = run.input
-    if not isinstance(raw, dict) or 'data' not in raw or raw.get('dataType') == 'outputs':
+    if not isinstance(raw, dict) or 'data' not in raw or raw.get('dataType') in LISTS_INPUTS:
         return None
     if _named_output(raw) is not None:
         return None
@@ -427,7 +443,7 @@ def outputs_data_problem(raw) -> str | None:
     (``stored_inputs.gathered_problem``); None otherwise."""
     from utk_curio.sandbox.util.stored_inputs import InputNotLoaded, gathered_problem
 
-    if not isinstance(raw, dict) or raw.get('dataType') != 'outputs' or 'data' not in raw:
+    if not isinstance(raw, dict) or raw.get('dataType') not in LISTS_INPUTS or 'data' not in raw:
         return None
     if _named_output(raw) is not None:
         return None
@@ -1390,11 +1406,11 @@ def _input_on(run: NodeRun, slot: int) -> dict | None:
     bundle, in circle order (``input_slots``)."""
     raw = run.input if isinstance(run.input, dict) else {}
     slots = list(run.input_slots or (0,))
-    refs = raw.get("data") if raw.get("dataType") == "outputs" and isinstance(raw.get("data"), list) else [raw]
+    refs = raw.get("data") if raw.get("dataType") in LISTS_INPUTS and isinstance(raw.get("data"), list) else [raw]
     if slot not in slots or slots.index(slot) >= len(refs):
         return None
     ref = refs[slots.index(slot)]
-    return ref if isinstance(ref, dict) else None
+    return (_one_of_a_pool(ref) or ref) if isinstance(ref, dict) else None
 
 
 def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _InputAccess) -> list:

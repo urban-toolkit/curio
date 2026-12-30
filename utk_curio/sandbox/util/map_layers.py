@@ -113,7 +113,9 @@ def _brought(value, one_table) -> list:
     (``framesFromPayload`` in ``utils/grammarInput.ts``) and a Map Editor's run
     does (``feature_edits._layers_of``): *one_table* says it is stored as one
     table, which a tab gives no name of its own. What the map gives no place is
-    left out, and counts in the places of the others."""
+    left out, and counts in the places of the others. The layers an input of
+    those a view gathered brings have that input's place
+    (``feature_edits.by_its_inputs``)."""
     import pandas as pd
 
     from utk_curio.sandbox.util import codec, feature_edits, input_layers
@@ -122,6 +124,11 @@ def _brought(value, one_table) -> list:
         if not isinstance(value, pd.DataFrame):
             return []
         return [_Drawn(None, input_layers._workspace_of(value), None, value, note=codec.map_editor_note(vars(value)))]
+    if feature_edits.by_its_inputs(value):
+        return [
+            _Drawn(layer.shown, layer.workspace, layer.fc, layer.frame, own=layer.own, note=layer.note).on_circle(place)
+            for place, layers in feature_edits.layers_by_place(value).items() for layer in layers if layer.placed
+        ]
     try:
         layers, _single_table = feature_edits._layers_of(value)
     except ValueError:
@@ -180,8 +187,9 @@ class MapLayers:
         edits, keys = self.settings.get("edits") or [], self.settings.get("keys") or {}
         count = max(1, int(editor.get("circles") or 1))
         self._circles = [inputs.get(input_names.input_name(circle)) for circle in range(count)]
+        self._by_input = count > 1 or feature_edits.by_its_inputs(self._circles[0])
         first_is_one = count == 1 and bool(one_table.get(0))
-        if count == 1 and not edits and not self.settings.get("newLayers"):
+        if not self._by_input and not edits and not self.settings.get("newLayers"):
             drawn = _brought(self._circles[0], first_is_one)
             self.one_table = first_is_one
             called = {id(one): name for name, one in _by_table(drawn)[1]}
@@ -196,9 +204,9 @@ class MapLayers:
             for at, layer in enumerate(layers):
                 if not layer.placed:
                     continue
-                # A node that reads several circles names each layer as its own map does, one place after the other.
-                name, index = layer.shown or layer.place, at if count == 1 else len(drawn)
-                one = _Drawn(name if count > 1 else layer.shown, layer.workspace, layer.fc, layer.frame, index, index,
+                # A node that reads several inputs names each layer as its own map does, one place after the other.
+                name, index = layer.shown or layer.place, len(drawn) if self._by_input else at
+                one = _Drawn(name if self._by_input else layer.shown, layer.workspace, layer.fc, layer.frame, index, index,
                              len(layers) > 1, own=layer.own, note=layer.note)
                 # The names it goes on under mean it too, but another's of the map's (``feature_edits._pick_layer``).
                 others = {called for each in layers if each.placed and each is not layer for called in each.names}
@@ -220,7 +228,7 @@ class MapLayers:
             done = feature_edits.edited_layers(
                 self._circles if several else self._circles[0], settings.get("edits") or [], key=settings.get("key"),
                 layer=settings.get("layer"), keys=settings.get("keys") or {}, new_layers=settings.get("newLayers") or [],
-                crs=settings.get("crs"), by_input=several, say=lambda _line, skipped=False: said.append(skipped),
+                crs=settings.get("crs"), by_input=self._by_input, say=lambda _line, skipped=False: said.append(skipped),
             )
         except ValueError as exc:
             raise _refused(422, "edits-failed", "the Map Editor's edits do not apply", why=str(exc)) from None
