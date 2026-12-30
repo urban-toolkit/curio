@@ -64,7 +64,9 @@ import {
 import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 import { BY_HAND, CORNER, ZONE, sceneLayers, sceneTable, shadePass, typeOf, type SceneTable } from '../../_support/shadeScene';
 
-const CASES = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../contracts/autkGrammar.cases.json'), 'utf8'));
+/** The passes autk-grammar refuses, with its words. */
+const REFUSED: Array<{ name: string; spec: any; says: string }> =
+  JSON.parse(fs.readFileSync(path.join(__dirname, '../../../contracts/autkGrammar.cases.json'), 'utf8')).shadePasses;
 
 /** The properties of the rows of a table handed on. */
 const rowsOf = (table: any): any[] => (table?.geojson ?? table?.data).features.map((feature: any) => feature.properties);
@@ -229,7 +231,7 @@ describe('a shade pass in a compute step', () => {
     expect((await stepOver(sceneLayers(), shadePass())).failures).toEqual(['shade: the GPU could not run this compute pass: Too many bytes in a buffer']);
   });
 
-  test.each(CASES.shadePasses.map(({ name, spec, says }: any) => [name, spec, says]))('is refused in the words of autk-grammar: %s', async (_name, spec, says) => {
+  test.each(REFUSED.map(({ name, spec, says }) => [name, spec, says] as const))('is refused in the words of autk-grammar: %s', async (_name, spec, says) => {
     expect((await stepOver([], ...spec.compute)).failures).toEqual([`shade: ${says}`]);
   });
 });
