@@ -28,6 +28,25 @@ NODES = {node["id"]: node for node in FLOW["nodes"]}
 MODULES = {"curio.shade": "sun_steps", "curio.openstreetmap": "openstreetmap_buildings"}
 
 
+def told() -> dict[str, dict]:
+    """The table that the walkthrough opens with, by day: how many benches are
+    in the sun all three hours and at least half of them, the sunniest street
+    with its minutes, and the building that shades the park most with its part."""
+    lines = EXAMPLE.with_suffix(".md").read_text(encoding="utf-8").splitlines()
+    top = next(at for at, line in enumerate(lines) if line.startswith("| 11 AM to 2 PM |"))
+    days, always, half, street, building = ([cell.strip() for cell in lines[at].strip("|").split("|")][1:] for at in (top, *range(top + 2, top + 6)))
+    out = {}
+    for at, day in enumerate(days):
+        sunniest, minutes = street[at].rsplit(", ", 1)
+        most, part = building[at].rsplit(", ", 1)
+        out[day] = {"always": int(always[at].split()[0]), "half": int(half[at]), "street": sunniest, "minutes": int(minutes),
+                    "building": most, "part": int(part.rstrip("%")) / 100}
+    return out
+
+
+TOLD = told()
+
+
 def feeds(node_id: str) -> list[str]:
     """What each circle of a node brings, from the top."""
     return [edge["source"] for edge in FLOW["edges"] if edge["target"] == node_id and edge.get("type") != "Interaction"]
@@ -116,20 +135,19 @@ def minutes_in_the_sun(places: np.ndarray, suns: list[dict]) -> np.ndarray:
     return out
 
 
-def steps(period: str | None = None) -> list[dict]:
-    """The sun's steps, of the day the dataflow opens on or of another *period*."""
-    day = made("day-and-hours") if period is None else made("day-and-hours", period=period)
-    return day.drop(columns="geometry").to_dict("records")
+def steps(period: str) -> list[dict]:
+    """The sun's steps on *period*, a choice of **Days**."""
+    return made("day-and-hours", period=period).drop(columns="geometry").to_dict("records")
 
 
-def benches_by_hand(period: str | None = None) -> dict[str, list[float]]:
+def benches_by_hand(period: str) -> dict[str, list[float]]:
     """Each bench's minutes in the sun at each step."""
     benches = made("benches").to_crs(_city()[0])
     places = np.stack([benches.geometry.x, benches.geometry.y], axis=1)
     return dict(zip(benches["bench"], minutes_in_the_sun(places, steps(period)).tolist()))
 
 
-def streets_by_hand(period: str | None = None, spacing: float = 4) -> dict[str, float]:
+def streets_by_hand(period: str, spacing: float = 4) -> dict[str, float]:
     """Each street's minutes in the sun, on average along its lines, asked at
     the middle of equal pieces of each, none longer than *spacing* meters."""
     import shapely
