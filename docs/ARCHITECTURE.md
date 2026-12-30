@@ -670,7 +670,7 @@ are what its scenario chips write.
   it as it closes a node's circles up over a deleted edge (`closeUpCircles` in
   `providers/flow/useGraphEdits.ts`), with what moves everything else that names an
   input by its circle: a document's typed names (`renumberTypedInputs`), a dataset
-  widget's `pickedBy` (`renumberPicks`) and the layers of a Map Editor's edits
+  widget's `pickedBy` and a menu's `choicesFrom` (`renumberPicks`) and the layers of a Map Editor's edits
   (`editsWithoutInputs`). The server moves no edge, for an agent or a program: each
   keeps its circle, and the canvas only empties the one that went (`withoutCircles`).
   `codeReferences.cases.json` pins both resolvers. With no dataflow to resolve them
@@ -4895,6 +4895,41 @@ of its own (`gone_pick`, `gonePick`).
   imported for it (`datasetWidgets.pickedDropRefusal`, asked by
   `NodeContainer`). `nodeBoundDatasetIds` binds every choice. The agents declare it through the widget grammar, whose native tools
   offer `choices` as JSON text, a choice widget's list or this map.
+
+A choice widget can list what another node hands on: a *menu*
+(`code_references.is_menu` and its twin `isMenu`). `options.choicesFrom` names
+the circle as `pickedBy` does, on a Python node, and `menu_choices`
+(`menuChoices`) reads the choices from the input entry's `value`: a list of
+texts, each once, the empty ones left out, at most `MAX_MENU_CHOICES`. The
+widget holds the text picked, which `check_widget_value` takes up to
+`MAX_PICK_CHARS` characters, whatever the list. The resolvers write that text
+once it is in the list, and refuse one that is not, an empty one, and an input
+that holds no such list, wherever the code has the reference, a text or a
+comment too (`_menu_problem`, `menuProblem`), in words that name the widget and
+the node on that input.
+
+- **A run looks the pick up, and nothing else does.** `picked_inputs` reads a
+  menu's circle as a picked widget's, and always gives it a `value`, None when
+  nothing reached the circle or nobody reads, so no run writes a pick it did not
+  look up. The several inputs of a Data Pool are no list, on the node's one
+  circle too (`run_engine.picked_values`). A dataflow as it opens, a scan of a
+  saved spec and `codes_to_pick` read no list and write the pick as it is saved
+  (`with_picks_as_saved`), so a node's last result shows with no input read.
+- **A dashboard's visitor.** `runs/viewer.py` takes a menu's pick as a short
+  text and looks it up at the node's own step, in the list that run made, so a
+  change of one menu is not refused for another's old pick. The page made the
+  list of a step below what the visitor's browser computed (`tainted`), so that
+  step takes the saved pick alone (`_menus_picked_in`).
+- **The canvas.** `useInputScope` reads the list as it arrives, and `withMenu`
+  hands the control its choices with a note, the node to run for them or that it
+  changed since (`WidgetDef.menu`, never saved; `inputScope.changedSince`). A
+  run in the page waits for a list on its way (`valuesOnTheWay` in
+  `NodeEditor`), and a dashboard shows no note.
+- **Agents.** `node.output.read` shows the first texts of a list
+  (`upstream_schema.first_texts`, at most `MAX_TEXTS`). A value an agent sets for
+  a menu is looked up in its list while that is up to date
+  (`node_outputs.menu_choices`), and a refusal names the same first texts; else
+  the node's run looks it up.
 
 ### Auth Routes
 

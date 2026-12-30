@@ -860,6 +860,8 @@ With other data, the menu lists other blocks, and no setting changes.
   with any data, so it makes a good default. The node's code says what it means.
 - The list holds texts: write a number or a date as you want it read, such as
   `str(year)`. Empty texts are left out, and a list holds at most 5,000.
+- Connect the node that returns the list itself. A **Data Pool** of several inputs
+  gives a menu no list, and the node says so.
 - When you delete the connection above the list's, the menu follows its list to
   its new circle. When you delete the list's own, with another below, the node
   stops until you **Edit** the widget and give it another input.
