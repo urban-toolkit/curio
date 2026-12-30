@@ -304,10 +304,11 @@ describe("renderMapsForReading", () => {
     let trackMaps: (grammar: unknown) => () => void;
     let renderMapsForReading: () => Promise<void>;
     let mapsShown: (grammar: unknown) => Promise<void>;
+    let runShown: (signal?: AbortSignal) => Promise<void>;
     let frames: ReturnType<typeof framesByHand>;
     beforeEach(() => {
         jest.isolateModules(() => {
-            ({ trackMaps, renderMapsForReading, mapsShown } = require("../../../adapters/node/autkMapDrawing"));
+            ({ trackMaps, renderMapsForReading, mapsShown, runShown } = require("../../../adapters/node/autkMapDrawing"));
         });
         frames = framesByHand();
     });
@@ -422,6 +423,32 @@ describe("renderMapsForReading", () => {
         await frames.run(log);
         await shown;
         expect(log).toEqual(["own rendered", "frame end", "shown", "frame end"]);
+    });
+
+    test("runShown: a run goes on in a task after the next frame, 100 ms later on a page that draws none, and not once it was given up", async () => {
+        const log: string[] = [];
+        const waits = (name: string, signal?: AbortSignal) => runShown(signal).then(
+            () => { log.push(name); },
+            (error) => { log.push(`${name}: ${error.name}`); },
+        );
+        const shown = waits("shown");
+        await frames.run(log);
+        jest.advanceTimersByTime(1);
+        await shown;
+
+        const unseen = waits("no frame");
+        jest.advanceTimersByTime(99);
+        await Promise.resolve();
+        log.push("99 ms");
+        jest.advanceTimersByTime(1);
+        await unseen;
+
+        const run = new AbortController();
+        const gone = waits("gone", run.signal);
+        run.abort();
+        jest.advanceTimersByTime(100);
+        await gone;
+        expect(log).toEqual(["frame end", "shown", "99 ms", "no frame", "gone: RunCancelled"]);
     });
 
     test("the page holds it for the e2e captures, which read maps the same way", () => {

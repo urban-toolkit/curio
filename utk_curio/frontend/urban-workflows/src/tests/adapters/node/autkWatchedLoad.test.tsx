@@ -116,15 +116,19 @@ test('guard: a map that also loads data asks for its load as ever on a watched c
 test.each<[string, object]>([
   ['only loads data', {}],
   ['draws what it loads', { map: { layerRefs: [{ dataRef: 'density' }] } }],
-])('below a Data Pool of several inputs, one that %s posts the tabs, by whose places it names the tables it reads', async (_kind, drawn) => {
-  const [, { sent: { tabs, pool } }] = cases.byTabs;
+])('below a Data Pool of several inputs, one that %s posts them for their tabs, by whose places it names the tables it reads', async (_kind, drawn) => {
+  const [, { sent: { tabs, pool }, calls }] = cases.byTabs;
+  const layers = Object.values(calls).map((names: string[] = []) => ({
+    dataType: 'geodataframe',
+    data: { type: 'FeatureCollection', features: names.map((name) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [-87.62, 41.88] }, properties: { name } })) },
+  }));
   const heatmap = { type: 'heatmap', joinDataRef: 'input_1', outputTableName: 'density', near: { distance: 200 }, grid: { rows: 2, columns: 2 } };
 
   // As the pool hands them on, its inputs named beside them.
-  await mount({ dataflowId: FLOW }, { ...tabs, gathered: pool!.data }).run({ data: [heatmap], ...drawn });
+  await mount({ dataflowId: FLOW }, { dataType: 'outputs', data: layers, gathered: pool!.data }).run({ data: [heatmap], ...drawn });
 
   expect(sent[0].code).toContain('"name":"input_1"');
-  expect(sent[0].input).toMatchObject(tabs);
+  expect(sent[0].input).toEqual(tabs);
 });
 
 test('what it loaded before the room named the tab a watcher is asked for again, then kept', async () => {

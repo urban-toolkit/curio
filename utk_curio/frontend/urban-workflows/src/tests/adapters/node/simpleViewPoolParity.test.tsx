@@ -191,6 +191,17 @@ describe("Simple View shows its inputs as a Data Pool does", () => {
     expect(tableIn(view)).toEqual([{ station: "Clark/Lake", lines: "6" }]);
   });
 
+  test("two pools a view gathered on one circle, beside a third: a tab for each of theirs, by its number", async () => {
+    const refs = [{ path: "art-trees", dataType: "dataframe" }, { path: "art-stations", dataType: "dataframe" }];
+    const two = { dataType: "outputs", data: [{ ...TREES, filename: "art-trees" }, { ...STATIONS, filename: "art-stations" }], gathered: refs };
+    // The one with rows of a pool whose first table has none.
+    const second = { ...STATIONS, filename: "art-stations", gathered: refs, noRows: [{ at: 0, tab: { dataType: "dataframe", data: { species: [] } } }] };
+    await sameTabs(
+      { dataType: "outputs", data: [{ dataType: "outputs", data: [two, second] }, refs[0]] },
+      ["Tab 1", "Tab 2", "Tab 4", "Tab 5"], TREE_ROWS,
+    );
+  });
+
   test("a tuple of frames", async () => {
     await sameTabs({ path: "art-tuple", dataType: "outputs" }, ["Tab 1", "Tab 2"], TREE_ROWS);
   });

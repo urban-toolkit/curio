@@ -418,12 +418,13 @@ def _still_there(reuse: Optional[dict], user, token: Optional[str], project) -> 
     The sandbox is asked only of an output the dataflow neither keeps nor
     saved, on a node it keeps another result of."""
     from utk_curio.backend.app.execution.node_exec import inline_raster_names, input_names, parse_input_ref
+    from utk_curio.backend.app.execution.workflow_spec import with_every_tab
     from utk_curio.backend.app.projects.services import saved_output_of
     from utk_curio.backend.app.runs import kept
 
     def read_with(ref: dict) -> list:
         # As ``node_exec._input_access``: a raster a pool holds is read from its output.
-        held = parse_input_ref(ref)
+        held = parse_input_ref(with_every_tab(ref))
         return [*input_names(held), *inline_raster_names(held)]
 
     names = {node_id: read_with(ref) for node_id, ref in (reuse or {}).items() if isinstance(ref, dict)}
@@ -753,10 +754,6 @@ def _run_thread(
                     step.node, default_save, sources, packages,
                 ):
                     warnings: list = []
-                    # A step that reused its node's kept output makes it the
-                    # node's output now: it replaces one recorded since, from a
-                    # newer artifact (the node played with other code).
-                    was_reused = isinstance((payload.get("reply") or {}).get("reused"), dict)
                     try:
                         record_node_outputs(db.session.get(User, user_id), project_id, [OutputRef(
                             node_id=step.node_id,
@@ -764,7 +761,7 @@ def _run_thread(
                             data_type=output.get("dataType"),
                             # The name its play installed the output under.
                             node_name=step.label,
-                        )], warnings=warnings, **({"reused_at": _now_stamp()} if was_reused else {}))
+                        )], warnings=warnings)
                     except Exception:  # noqa: BLE001 - the run goes on; the output is just not recorded
                         log.exception("run %s could not record the output of %s", run_id, step.node_id)
                     if warnings:
@@ -798,11 +795,6 @@ def _run_thread(
         raise
     finally:
         jobs.drop_cancel_flag(run_id)
-
-
-def _now_stamp() -> str:
-    """Now, as a dataflow's manifest dates an output (``produced_at``)."""
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
 def _moment(text) -> Optional[datetime]:

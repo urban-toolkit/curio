@@ -105,7 +105,13 @@ What the input may be, and what the step hands on:
   that name, as an Autark map names the layers it reads. The result is
   the envelope, every layer under its name, edited or not, so the map
   the node feeds reads each layer by the name its document and the log use;
-  or a dict by those names with a raster by its file or a value among them.
+  or a dict by those names with a raster by its file or a value among them;
+- the inputs a view or a Data Pool gathered on the node's one circle: as
+  several tables, until one of them brings its layers in a tuple, a list or a
+  dict. An edit then calls a layer as the map below the view does, after its
+  input (:func:`by_its_inputs`), or as the one below the pool does, by its tab
+  (``pool_tabs``), and the inputs go on in the shape they came, a tuple in
+  their list as a tuple, with the edits made in it.
 
 No edit changes a raster or a value: each is handed on as it came.
 """
@@ -116,7 +122,7 @@ import math
 import re
 from typing import NamedTuple
 
-from utk_curio.sandbox.util import area_check, edit_expr, input_layers, js_values, rasters, stored_inputs
+from utk_curio.sandbox.util import area_check, edit_expr, input_layers, js_values, pool_tabs, rasters, stored_inputs
 
 REMOVE = "remove"
 SET = "set"
@@ -148,6 +154,9 @@ _NAME = "Map Editor"
 #: What the node's map calls an unnamed layer: input_<circle>, then
 #: input_<circle>_<n> for the n-th more on that circle.
 _INPUT_PLACE = re.compile(r"input_(\d+)(?:_(\d+))?")
+#: What an edit calls a layer of an input whose connection was deleted, as the
+#: canvas writes it (``editsWithoutInputs`` in ``utils/editFeatures/editFeatures.ts``).
+_INPUT_GONE = "input_?"
 
 
 class _Layer:
@@ -159,6 +168,9 @@ class _Layer:
     #: What came, and whether no Autark envelope can hold it: a raster by its
     #: file, or a value.
     item, loose = None, False
+    #: Where it is among the inputs gathered on the node's one circle, None for
+    #: a layer of any other input (``pool_tabs.at``).
+    way = None
     #: Whether the map the node feeds gives it a place and a name, and whether
     #: that map draws it as a table (``_call_by_place``).
     placed, drawn = True, False
@@ -292,7 +304,11 @@ def _layer_of(item, within=None):
 def _layers_of(value):
     """``(layers, single_table)``: what *value* holds, in the order a map
     counts it, and whether it is one table, which is handed on as a table. A
-    dict of frames holds each under its key, whatever a table calls itself."""
+    dict of frames holds each under its key, whatever a table calls itself. A
+    Data Pool's tabs are the layers of its inputs, each as it came in them, one
+    with no rows too."""
+    if isinstance(value, stored_inputs.PoolTabs):
+        return [_layer_at(value.came, way) for way in value.places], False
     if _is_frame(value):
         return [_layer_of_frame(value)], True
     if isinstance(value, dict) and value.get("dataType") == "outputs" and isinstance(value.get("data"), list):
@@ -320,6 +336,53 @@ def _layers_of(value):
     )
 
 
+def _layer_at(came, way) -> _Layer:
+    """The tab a Data Pool makes of what its inputs *came* hold at *way*, as a
+    layer: a dict's under its key. Each has a place on the map but a value."""
+    item, within = pool_tabs.at(came, way), pool_tabs.at(came, way[:-1])
+    keyed = isinstance(within, dict) and not stored_inputs.is_outputs_wrapper(within)
+    layer = _layer_of(item, tuple if keyed or isinstance(within, tuple) else list)
+    layer.way, layer.placed = way, layer.placed or not layer.loose
+    if keyed:
+        layer.name, layer.shown, layer.own = str(way[-1]), str(way[-1]), None
+    return layer
+
+
+def _layers_in(item) -> list:
+    """The layers *item*, an input a view gathered, brings; none for a value."""
+    try:
+        return _layers_of(item)[0]
+    except ValueError:
+        return []
+
+
+def by_its_inputs(value) -> bool:
+    """Whether a map counts the layers of *value*, the node's one input, by the
+    inputs it holds, as it counts those of its circles: what a view gathered
+    (``stored_inputs.was_gathered``), once one of its inputs brings its layers
+    in a tuple, a list or a dict, which the map all calls after that input's
+    place (``readGrammarInput`` in ``utils/grammarInput.ts``)."""
+    return stored_inputs.was_gathered(value) and any(_sort_of(item, list) is None and _layers_in(item) for item in value)
+
+
+def layers_by_place(values) -> dict:
+    """The layers each of the inputs a view gathered, *values*, brings, by its
+    place among them, a value as the one it is."""
+    by_place = {}
+    for place, value in enumerate(values):
+        if value is None:
+            continue
+        layers, held = _layers_in(value), pool_tabs.held_in(value)
+        if isinstance(value, stored_inputs.PoolTabs):
+            ways = value.places
+        else:
+            ways = [(key,) for key, _item in held] if layers and held is not None else [()]
+        by_place[place] = layers or [_layer_of(value, list)]
+        for layer, way in zip(by_place[place], ways):
+            layer.way = (place, *way)
+    return by_place
+
+
 def _layers_by_input(values):
     """The layers of the node's inputs, one value per circle, each layer with
     no name of its own named after its circle (see the module's docstring)."""
@@ -327,7 +390,10 @@ def _layers_by_input(values):
         raise ValueError(
             f"{_NAME} has no input. Run the nodes that feed it, and check that their code returns their result."
         )
-    inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
+    if stored_inputs.was_gathered(values):
+        inputs = layers_by_place(values)
+    else:
+        inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
     layers = list(itertools.chain(*inputs.values()))
     alike = all(_alike(value) for value in values if value is not None)
     if alike:
@@ -411,6 +477,10 @@ def _editable(layer: _Layer) -> bool:
     return layer.fc is not None or layer.frame is not None
 
 
+def _has_rows(layer: _Layer) -> bool:
+    return len(layer.frame if layer.fc is None else layer.fc["features"]) > 0
+
+
 def _pick_layer(layers, layer_name):
     """The layer the edits apply to: of those called *layer_name*, the first
     the node's map draws, else the first; or the only one there is. A name the
@@ -424,15 +494,22 @@ def _pick_layer(layers, layer_name):
         for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name, layer.turn) for layer in first)):
             if layer_name in names:
                 return first[names.index(layer_name)]
-        if len(editable) == 1 and not editable[0].name and not any(layer_name in layer.names for layer in layers):
+        if layer_name == _INPUT_GONE:
+            raise ValueError(
+                f"{_NAME}: {layer_name}: the edge for this input was deleted. "
+                "Delete the edits on it, or switch them off."
+            )
+        place = _INPUT_PLACE.fullmatch(layer_name)
+        if (len(editable) == 1 and not editable[0].name and not place
+                and not any(layer_name in layer.names for layer in layers)):
             # One layer that lost its name on the way (a table saved without
-            # it): the one the node's map showed.
+            # it): the one the node's map showed. A layer named after its
+            # input had none to lose: its input is not there.
             return editable[0]
         # An unnamed layer, such as a table an Autark map hands on as its
         # input gave it: the node's map calls it by its place, input_<k>
         # for the k-th, or input_0_<n> for the n-th more of one input
         # (``autkSourcesFrom``).
-        place = _INPUT_PLACE.fullmatch(layer_name)
         if place:
             index = int(place.group(2)) if place.group(2) is not None else int(place.group(1))
             if index < len(layers) and _editable(layers[index]) and not layers[index].name:
@@ -1277,6 +1354,15 @@ def _with_added_labels(index, columns, adds, layer_label, say):
     return levels[0].rename(index.name)
 
 
+def _no_rows(layer: _Layer, layers) -> str:
+    """What the run says of edits on a *layer* of *layers* that has no rows, as
+    a filter before the node can leave it: an edit saved when the page counted
+    only the layers with rows may mean one of those."""
+    with_rows = [one.names[0] or one.name for one in layers if _editable(one) and _has_rows(one)]
+    named = f" The layers with rows are {', '.join(filter(None, with_rows))}." if any(with_rows) else ""
+    return f"{_NAME}: {layer.label} has no rows, so its edits change nothing.{named}"
+
+
 def _summary(layer: _Layer, key, counts) -> str:
     parts = []
     if counts.get(ADD):
@@ -1431,12 +1517,22 @@ def _record(layer: _Layer) -> dict:
     return {key: held for key, held in record.items() if held}
 
 
+def _as_it_came(value):
+    """*value*, the node's input, as any other node reads it: a Data Pool's
+    inputs, not its tabs, those of one a view gathered too."""
+    if isinstance(value, stored_inputs.PoolTabs):
+        return value.came
+    if isinstance(value, list) and any(isinstance(one, stored_inputs.PoolTabs) for one in value):
+        return [_as_it_came(one) for one in value]
+    return value
+
+
 def _in_its_place(layer: _Layer):
     """An edited layer in the form it came in, for the list it came in."""
     if layer.frame is not None:
         return layer.frame
     if layer.envelope is not None:
-        return _envelope(layer, True)
+        return {**layer.envelope, "data": layer.fc}
     return {**layer.item, "geojson": layer.fc} if "geojson" in layer.item else layer.fc
 
 
@@ -1465,6 +1561,7 @@ def edited_layers(
     the edits did, and each one skipped, is said through *say*, called with a
     line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
     its log counts them instead (``map_layers.py``)."""
+    by_input = by_input or by_its_inputs(value)
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
     if not by_input:
         _call_by_place({0: layers})
@@ -1498,6 +1595,8 @@ def edited_layers(
         if not checked:
             continue
         target = next(item for item in made if item.name == target_name) if is_new else _pick_layer(layers, target_name)
+        if not is_new and len(layers) > 1 and not _has_rows(target) and any(edit["op"] != ADD for edit in checked):
+            say(_no_rows(target, layers))
         if target.fc is not None:
             target.fc, counts = _edit_fc(target, checked, target_key, say)
         else:
@@ -1515,10 +1614,20 @@ def _handed_on(value, done: EditedLayers, by_input):
     Autark node hands on. A dict of frames, and an input with an item no
     envelope holds (``loose``), is handed on as Python code returns it: a dict,
     each item under the name the map shows it by, when each has one, else a
-    list, each item in its place and the new layers after them, as records."""
+    list, each item in its place and the new layers after them, as records.
+    Inputs a view or a Data Pool gathered, one of which holds its layers in a
+    tuple, a list or a dict, go on in the shape they came, a tuple in the list
+    as a tuple, with each edited layer in its place and the new ones after them
+    all."""
     layers, made, edited, _single_table = done
     if done.one_table:
         return layers[0].frame
+    if isinstance(value, stored_inputs.PoolTabs) or by_its_inputs(value):
+        came = _as_it_came(value)
+        for layer in layers:
+            if id(layer) in edited:
+                came = pool_tabs.with_at(came, layer.way, _in_its_place(layer))
+        return [*came, *map(_record, made)] if made else came
     keyed = not by_input and input_layers._keyed_layers(value) is not None
     if not keyed and not any(layer.loose for layer in layers):
         # A single table goes on under a name only here, beside new layers: a
@@ -1566,6 +1675,7 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
         raise ValueError(
             f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
         )
+    by_input = by_input or by_its_inputs(value)
     asked = bool(edits or new_layers)
     if asked or by_input:
         # An input with no value is refused before a line is printed.
@@ -1574,4 +1684,4 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
         if done.edited or done.made:
             return _as_shown(_handed_on(value, done, by_input))
     print(f"{_NAME}: {'every edit is switched off' if asked else 'no edits yet'}; the input is handed on as it came.")
-    return _as_shown(_handed_on(value, done, True) if by_input else value)
+    return _as_shown(_handed_on(value, done, True) if by_input else _as_it_came(value))

@@ -19,6 +19,7 @@ import {
 } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { namedByAnother, storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { withEveryTab } from "./poolNumbers";
 
 /**
  * A stored output, for a page to name to the server: its artifact, its place
@@ -32,9 +33,10 @@ const ONE_OUTPUT = new Set(["dataframe", "geodataframe", "raster"]);
 
 const isOneOutput = (item: any): boolean => typeof item?.dataType === "string" && ONE_OUTPUT.has(item.dataType);
 
-/** What each circle of *input* brings: the items of a bundle of several, else the one. */
+/** What each circle of *input* brings: the items of a bundle of several, a Data Pool's tables with no rows in their places, else the one. */
 function circlesOf(input: any): any[] {
-  return input?.dataType === "outputs" && Array.isArray(input.data) ? input.data : [input];
+  const every = withEveryTab(input);
+  return every?.dataType === "outputs" && Array.isArray(every.data) ? every.data : [every];
 }
 
 /**
@@ -176,7 +178,7 @@ export function withoutMapTiled(input: any, spec: any): any {
   const kept = circles.map((item, circle) => (tiled.has(circle) && isOneOutput(item) ? null : item));
   if (kept.every((item, circle) => item === circles[circle])) return input;
   if (kept.every((item) => item === null)) return null;
-  return { ...input, data: kept };
+  return { ...withEveryTab(input), data: kept };
 }
 
 /**

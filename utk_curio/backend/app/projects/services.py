@@ -907,21 +907,35 @@ def _on_record(refs: List[OutputRef], manifest: Optional[dict]) -> frozenset:
     )
 
 
+def _last_ran(user, project, refs) -> Dict[str, str]:
+    """When a run of *project*'s owner or of an editor last made each output
+    *refs* name, or reused it, by its name (``KeptStepOutput.used_at``). A run
+    that goes back to a setting gets the output made with it before, whose
+    artifact is older than an output recorded since. One that no such run
+    keeps is not in it, and a dashboard viewer's run dates none. Asked before
+    a save takes its spec lock, as :func:`_readable_sent_outputs` is."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.service import _iso
+
+    member = kept.reader_of(user, project)
+    entries = {ref.filename: kept.dataflow_entry(project.id, ref.filename, member) for ref in refs or ()}
+    return {name: _iso(entry.used_at) for name, entry in entries.items() if entry is not None}
+
+
 def _merge_outputs(
     incoming: List[OutputRef],
     manifest: Optional[dict],
     *,
     keep_unsent: Callable[[str], bool],
-    produced_at: Optional[str] = None,
+    last_ran: Dict[str, str],
 ) -> tuple[List[OutputRef], List[OutputRef], Dict[str, Optional[str]]]:
     """Merge *incoming* output refs into the manifest's, node by node.
 
     For a node in both, the newer output wins by ``produced_at``, so a tab that
     never saw a run on the server cannot put back the older output it holds.
-    An incoming output is as old as its artifact (:func:`_produced_at`) unless
-    *produced_at* says when it became its node's: a step of a run on the server
-    that reused what its node's last run kept, whose artifact is older than an
-    output recorded since. Returns the merged refs, the incoming refs that won
+    An output is as new as the last run that made it or reused it (*last_ran*,
+    :func:`_last_ran`), one on record too, or, when no run keeps it, as its
+    artifact (:func:`_produced_at`). Returns the merged refs, the incoming refs that won
     (the only ones to install, so an older output never overwrites a newer
     installed copy), and each node's ``produced_at``. The manifest's output for
     a node *incoming* does not name stays when *keep_unsent* says so for that
@@ -937,19 +951,19 @@ def _merge_outputs(
     for ref in incoming:
         sent.add(ref.node_id)
         prior = existing.get(ref.node_id)
+        recorded = prior.get("produced_at") if prior is not None else None
+        stamp = last_ran.get(ref.filename)
         if prior is not None and prior["filename"] == ref.filename:
-            stamp = prior.get("produced_at")
+            stamp = stamp if _is_newer(stamp, recorded) else recorded
         else:
-            stamp = produced_at or _produced_at(ref.filename)
-        if prior is not None and prior["filename"] != ref.filename and _is_newer(
-            prior.get("produced_at"), stamp
-        ):
-            merged.append(OutputRef(
-                node_id=ref.node_id, filename=prior["filename"],
-                data_type=prior.get("data_type"),
-            ))
-            stamps[ref.node_id] = prior.get("produced_at")
-            continue
+            stamp = stamp or _produced_at(ref.filename)
+            if _is_newer(recorded, stamp):
+                merged.append(OutputRef(
+                    node_id=ref.node_id, filename=prior["filename"],
+                    data_type=prior.get("data_type"),
+                ))
+                stamps[ref.node_id] = recorded
+                continue
         merged.append(ref)
         to_install.append(ref)
         stamps[ref.node_id] = stamp
@@ -1468,6 +1482,7 @@ def update_project(
     # lock comes before any database write (#909, see ``spec_write_lock``).
     install_warnings: list = []
     labels = _labels_for_unnamed(ukey, project_id, data.outputs) if data.outputs is not None else None
+    last_ran = _last_ran(user, project, data.outputs)
     actor = dataflow_docs.person(ukey, "save")
     with storage.spec_write_lock(ukey, project_id):
         existing_spec = dataflow_docs.live(ukey, project_id)
@@ -1550,7 +1565,7 @@ def update_project(
             # turned its Save off.
             output_refs, refs_to_install, produced_at = _merge_outputs(
                 list(data.outputs), existing_manifest,
-                keep_unsent=_kept_when_unsent(existing_spec, effective_spec, ukey),
+                keep_unsent=_kept_when_unsent(existing_spec, effective_spec, ukey), last_ran=last_ran,
             )
             # Install into users/<user>/datasets/ and register lean refs in the spec.
             updated_spec = _auto_install_computed_outputs(
@@ -1650,7 +1665,7 @@ def update_project(
 
 def record_node_outputs(
     user, project_id: str, outputs: List[OutputRef], warnings: Optional[list] = None,
-    *, sign_in: Optional[str] = None, canvas: bool = False, reused_at: Optional[str] = None,
+    *, sign_in: Optional[str] = None, canvas: bool = False,
 ) -> List[OutputRef]:
     """Record outputs, without a save: those a run on the server produced,
     node by node, or those a canvas holds (*canvas*), which its tab sends after
@@ -1658,10 +1673,7 @@ def record_node_outputs(
 
     Each output is installed in the account's Data Catalog and replaces its
     node's entry in the manifest. A newer output already on record for a node
-    is kept. *reused_at*, which only a run on the server passes, for a step
-    that reused what its node's last run kept, is when that output became its
-    node's again: its artifact is older than an output recorded since, which
-    it replaces all the same (:func:`_merge_outputs`). After a run's record
+    is kept (:func:`_merge_outputs`). After a run's record
     every other node's entry stays; after a canvas's, one stays while its node
     is in the dataflow and its output is one the dataflow records
     (:func:`_kept_when_unsent`). Nothing else is written:
@@ -1677,6 +1689,7 @@ def record_node_outputs(
     install_warnings: list = warnings if warnings is not None else []
     labels = _labels_for_unnamed(ukey, project_id, outputs)
     readable = _readable_sent_outputs(user, outputs, sign_in)
+    last_ran = _last_ran(user, project, outputs)
     with storage.spec_write_lock(ukey, project_id):
         # The dataflow as it is now, its open doc's over the file.
         spec = dataflow_docs.live(ukey, project_id)
@@ -1684,7 +1697,7 @@ def record_node_outputs(
         output_refs, refs_to_install, produced_at = _merge_outputs(
             list(outputs), manifest,
             keep_unsent=_kept_when_unsent(spec, spec, ukey) if canvas else (lambda _node_id: True),
-            produced_at=reused_at,
+            last_ran=last_ran,
         )
         _auto_install_computed_outputs(
             ukey, refs_to_install, spec, install_warnings,

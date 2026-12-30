@@ -497,7 +497,10 @@ it, and maps each text the input may hold to a dataset in `choices`:
 
 The box then shows the dataset the input picks, and takes no drop or file. A run
 reads the input first and loads the dataset it picks; a text no choice names
-stops the run, which names the text and the choices.
+stops the run, which names the text and the choices. When you delete the
+connection above it, `pickedBy` follows its input to its new circle. When you
+delete its own, with another below, `pickedBy` reads `input_?.camera`, and the
+run stops until it names a circle that has a connection.
 
 A Data Export node opens on its **Widgets** tab, which holds only its
 **File name** and its **Download** button, and its **Part** dropdown when its
@@ -1081,11 +1084,14 @@ named after its key, and an Autark node's table after its name. A raster's tab
 says it is a raster, then, as an input chip's hover says them, its size in
 cells, its bands and its CRS, for a raster an Autark node hands on or one a
 Python node's tuple, list or dict holds; the pool passes the raster on as it
-came. A Simple View shows the same tabs, the first one open, and no strip when
-there is only one. A frame's tab is a table, or a card per row when its rows
-carry images: Track Objects' `videos` tab plays its overlays and its `tracks`
-tab lists the objects. A raster's tab says what it is, as the pool's does, and
-any other value shows as its text.
+came. A table with no rows shows no tab and keeps its number: with three tables,
+the second is **Tab 2**, and `input_1` in the nodes below, whether the first has
+rows or not. A map, a chart, an edit or an export that names the empty one says
+that it has no rows. A Simple View shows the same tabs, the first one open, and no
+strip when there is only one. A frame's tab is a table, or a card per row when
+its rows carry images: Track Objects' `videos` tab plays its overlays and its
+`tracks` tab lists the objects. A raster's tab says what it is, as the pool's
+does, and any other value shows as its text.
 
 In code and in a Vega-Lite or Autark spec, each input is a chip:
 
@@ -1167,12 +1173,14 @@ When the node runs:
 
 A node with several inputs runs once every one of them has a value. Deleting an
 edge closes the gap: the circles below it move up one, and their chips in the
-code are renumbered, and so are typed names such as `input_2`. A chip or typed
+code are renumbered, and so are typed names such as `input_2`, in code and where
+a Vega-Lite or Autark spec names an input. A chip or typed
 name for the deleted input becomes `[!! input_? !!]` and stops the run until
 you replace it. Deleting the edge of a node's only input, or of its last, moves
 no circle, so the code is kept as written, and the next edge into that circle
 is read by it. A chip for a circle with no edge, or for a column its input does
-not have, is drawn in red and stops the run with a message naming it.
+not have, is drawn in red and stops the run with a message naming it. An agent
+or a program that removes an edge moves no circle.
 
 ### Input names
 
@@ -1346,7 +1354,11 @@ get it as it came. Below a Map Editor fed a dict, a Python node reads
 `input_0["roads"]` with your edits and `input_0["elevation"]` as it was. A map
 below, on a dashboard too, reads each table by the name the edited map has for
 it, and one its document calls `input_0` keeps that name when you draw a new
-layer.
+layer. When you delete one of the connections into Map Editor, each edit stays on
+its own input's layer, and an edit of the input that went stops the run, which
+says so. The run stops too when one connection is left and its input may hold
+several layers. In the node's code, write `input_0` in place of the list, take
+`by_input=True` out, and name each edit's layer as the map shows it.
 
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a
@@ -1529,7 +1541,9 @@ a lookup draws another input by naming it, written with that input's chip:
 }
 ```
 
-A Python tuple arrives the same way, one dataset per frame. An input the chart
+A Python tuple arrives the same way, one dataset per frame, and so do the tabs of
+a Data Pool, where a table with no rows keeps its number. A chart that draws only
+such a table says so, and names the inputs that have rows. An input the chart
 cannot read, such as a raster, stops it with a message naming its position.
 
 Each input's geometry is handled in the views that draw it. A selection, a Data
@@ -1856,11 +1870,11 @@ interaction dot of its own, which links that view alone (see
   compute step's layer) keeps that name, and `input_<k>` also names it.
 - Several layers keep their own names: a Python tuple, a Python dict of frames
   or rasters (each named after its key), a Data Pool with tabs, or the tables of an
-  upstream Autark node. A layer without a name is named after
-  its position, `input_0`, `input_1`, and so on. When two inputs bring a layer
-  of one name, the name means the first input's layer. The second input's layer
-  is still its `input_<k>` when it is the only layer that input brings, and is
-  left out otherwise; the node's message says which.
+  upstream Autark node. A layer without a name is named after its position,
+  `input_0`, `input_1`, and so on, those with no rows counted. When two inputs
+  bring a layer of one name, the name means the first input's layer. The second
+  input's layer is still its `input_<k>` when it is the only layer that input
+  brings, and is left out otherwise; the node's message says which.
 - Of its input, the node loads only the tables its document names: its map's
   layers, its plot's table and the map the plot links to, and the tables its
   compute blocks read. A layer of an OpenStreetMap load (`table_osm_roads`)
@@ -1877,6 +1891,14 @@ interaction dot of its own, which links that view alone (see
   [Shade](#shade)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
   that `workspace` on the map, plot or compute pass that reads it.
+- A map draws up to 3.3 million corners in a layer of lines or buildings, such
+  as 900,000 streets of three corners each. A layer that has to pass through
+  Autark's database takes at most 100 MB as GeoJSON, about 280,000 streets with
+  their columns: a layer of a document that also loads or computes data or draws
+  a raster, one that is clipped to the first table, lines and areas over areas
+  among them, and one in a coordinate system such as `EPSG:26971`. The node says
+  which layer is too large, and why. Filter its rows or keep fewer of its
+  columns in the node above, or draw it in a map of its own, in `EPSG:4326`.
 - A map draws tables with geometry, and a raster by one of its bands. A
   `DataFrame` is read through the one column that holds geometries; with none,
   or with several, the node draws nothing and says which. Return a

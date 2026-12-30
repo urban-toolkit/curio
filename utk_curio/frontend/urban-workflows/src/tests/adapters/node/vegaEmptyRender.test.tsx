@@ -91,6 +91,12 @@ describe('useVegaBehavior — an empty plot is a failed render', () => {
     expect(mockToasts).toHaveLength(0);
   });
 
+  test('a chart that drew one of its inputs says which of the others has no rows', async () => {
+    const outputs = await applyWith({ rowsIn: 12, drawn: 12, emptyRefs: ['input_0'], rowRefs: ['input_1'], layersRequested: 2, layersResolved: 2, layersDrawn: 1 });
+    expect(outputs[0]).toEqual({ code: 'success', content: 'drew 1 of 2 layers: input_0 has no rows.', outputType: '' });
+    expect(mockToasts).toHaveLength(0);
+  });
+
   test('an uncountable render makes no claim and stays a success', async () => {
     // `countDrawnMarks` returns undefined when the scene graph cannot be read.
     const outputs = await applyWith({ rowsIn: 12, drawn: undefined });

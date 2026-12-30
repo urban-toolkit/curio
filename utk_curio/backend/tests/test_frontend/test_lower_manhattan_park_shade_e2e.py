@@ -42,10 +42,12 @@ Run All in the browser runs the whole dataflow:
 4. Each scenario's buildings and shadow draw, and each what-if's Map Editor
    node edits on the map of its buildings.
 5. The page keeps at most four DuckDB-Wasm workers alive at once while the
-   dataflow runs, and none once every map has drawn, each map's draw ending
-   its own: in Firefox, ten maps that each kept theirs ran out of memory
-   loading DuckDB's spatial extension. Opened again, the ten maps draw from
-   the outputs the run kept, under the same bound.
+   dataflow runs, and none once every map has drawn, each draw of a shadow or
+   its change, which are rasters, ending its own: in Firefox, ten maps that
+   each kept theirs ran out of memory loading DuckDB's spatial extension. A
+   map of buildings or parks alone has none (adapters/node/autkDrawnDirectly.ts).
+   Opened again, the ten maps draw from the outputs the run kept, under the
+   same bound.
 
 Every map shows its layer menu and its legend. The legend is titled as its
 layer is, and labels the color range it shares with the maps of its kind: 0
@@ -391,7 +393,7 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
         assert status == "done", (
             f"{node['type']} {node_id} ended {status}: {read_node_error_text(node_locator(page, node_id))}"
         )
-    # 5. Each map's draw ended its DuckDB worker, at most four alive at once.
+    # 5. Each draw of a raster ended its DuckDB worker, at most four alive at once.
     _assert_duckdb_workers(page, workers, record_property, "Run All")
 
     # 1. The parks, the marked parts and the levers.
@@ -538,8 +540,9 @@ def test_three_scenarios_of_lower_manhattans_park_shade_are_charted_and_mapped(
         "park-shade-capped-lever", "park-shade-removed-lever",
     ], "the what-ifs' levers are not the dataflow's Map Editor nodes"
 
-    # 5. Opened again, the ten maps draw from the outputs the run kept, each
-    # on a DuckDB worker of its own while it draws, under the same bound.
+    # 5. Opened again, the ten maps draw from the outputs the run kept, those
+    # of a raster each on a DuckDB worker of its own while it draws, under the
+    # same bound.
     save_dataflow(page)
     page.reload()
     require_owner_view(page)

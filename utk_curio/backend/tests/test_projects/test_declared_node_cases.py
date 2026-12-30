@@ -59,3 +59,15 @@ def test_the_backend_decides_each_case_as_the_canvas_does(catalog, case):
         "nonProducing": case["nonProducing"],
         "loadsData": case["loadsData"],
     }
+
+
+def test_a_run_gives_a_data_pools_tabs_to_the_nodes_the_canvas_sends_them_for(catalog):
+    from utk_curio.backend.app.execution.run_plan import goes_by_tabs, is_data_pool
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    shared, packages = json.loads(CASES_FILE.read_text(encoding="utf-8")), TemplateGrammars.for_account(None)
+    nodes = [{"type": node_type} for node_type in dict.fromkeys(case["type"] for case in shared["cases"])]
+
+    how = {node["type"]: goes_by_tabs(node, packages) for node in nodes}
+    assert {node_type: by for node_type, by in how.items() if by is not None} == shared["goesByTabs"]
+    assert [node["type"] for node in nodes if is_data_pool(node, packages)] == shared["dataPools"]

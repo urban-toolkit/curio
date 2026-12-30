@@ -7,10 +7,9 @@ import type { NodeOutput } from "../../hook/useNodeState";
 import type { RunEvent, RunStatus, RunStep, StepRole, StepStatus } from "../../services/runs/runsApi";
 import type { IOutput } from "./flowTypes";
 import { directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
-import { goesByTabs, isAutarkNodeType } from "../../registry/declaredNodes";
-import { classifyAutkSpecString } from "../../utils/autkSpecKind";
+import { isAutarkNodeType } from "../../registry/declaredNodes";
 import { isPassThroughNode } from "../../utils/dashboardLayout";
-import { executionInputRef, gathersInputs, tabsAlone } from "../../utils/flowOutputRef";
+import { executionInputRef, gathersInputs, rowsAlone } from "../../utils/flowOutputRef";
 import { getFlowNodeCanonicalType } from "../../utils/flowNodeCanonicalType";
 import { inputSlotOf } from "../../utils/inputSlots";
 import { nobodyHasWritten } from "../../utils/starterSpec";
@@ -206,22 +205,18 @@ export function reportsToRun(step: TrackedStep | undefined): boolean {
 }
 
 /**
- * Whether a node of *willRun* that the server runs goes by the tabs of what
- * *nodeId* hands on, straight from it or through the charts, pools and maps of
- * *willRun* that hand it on: its behavior says so (registry/declaredNodes
- * `goesByTabs`), or what is there picks a dataset widget, which the first tab does.
+ * Whether what *nodeId* hands on picks a dataset widget of a node of *willRun*,
+ * straight from it or through the charts, pools and maps of *willRun* that hand
+ * it on: a Data Pool's first tab does.
  */
-function readByTabs(nodeId: string, willRun: ReadonlySet<string>, nodes: Node[], edges: Edge[]): boolean {
+function picksADataset(nodeId: string, willRun: ReadonlySet<string>, nodes: Node[], edges: Edge[]): boolean {
   const read = directedEdgesOf(edges).filter(({ target }) => willRun.has(target));
   // The set grows as it is walked, down to the nodes that make an output of their own.
   const handOn = new Set([nodeId]);
   for (const id of handOn) {
     for (const { target, targetHandle } of read.filter(({ source }) => source === id)) {
       const node = nodes.find((one) => one.id === target)!;
-      const type = getFlowNodeCanonicalType(node);
       if (isPassThroughNode(node)) handOn.add(target);
-      // Not an Autark node whose document does more than load data: the tab runs it, on the input it holds.
-      else if (goesByTabs(type) && (!isAutarkNodeType(type) || classifyAutkSpecString(node.data?.code) === "data")) return true;
       else if (pickedSlotsOf(node.data?.widgets).includes(inputSlotOf(targetHandle))) return true;
     }
   }
@@ -233,9 +228,13 @@ function readByTabs(nodeId: string, willRun: ReadonlySet<string>, nodes: Node[],
  * an automatic run): those of the ancestors the in-browser walk would not run
  * again, as the canvas holds them. What a Data Pool or a view of several hands
  * on is the list of its inputs, as a play in the browser sends it
- * (utils/flowOutputRef `executionInputRef`), or its tabs once a node of the run
- * goes by them (`readByTabs`): the run holds one output of each ancestor, so
- * every node that reads that one then gets the tabs.
+ * (utils/flowOutputRef `executionInputRef`), and a pool of one output that may
+ * hold several tables hands on that one: the server gives the tabs to each node
+ * of the run that goes by them (`step_input` in execution/run_engine.py). Once
+ * the pool picks a dataset widget (`picksADataset`), every node gets the tabs
+ * it shows, as when no stored output holds one of its inputs. Its tables with
+ * no rows go beside those tabs (`noRows`), and the server puts them back for a
+ * node that goes by the tabs, as a play in the browser does (`tabsAlone`).
  */
 export function reuseFor(
   target: string | readonly string[],
@@ -249,8 +248,10 @@ export function reuseFor(
   for (const nodeId of ancestorIds) {
     if (willRun.has(nodeId)) continue;
     const held = outputs.find((o) => o.nodeId === nodeId)?.output as any;
-    const output = !gathersInputs(held) ? held
-      : readByTabs(nodeId, willRun, nodes, edges) ? tabsAlone(held) : executionInputRef(held);
+    const picks = picksADataset(nodeId, willRun, nodes, edges);
+    const given = picks ? rowsAlone(held) : held?.tabsOf ?? (gathersInputs(held) ? executionInputRef(held) : rowsAlone(held));
+    // The inputs, or the one output that holds every tab, bring the tables with no rows themselves.
+    const output = held?.noRows && !held.tabsOf && (picks || !held.gathered) ? { ...given, noRows: held.noRows } : given;
     if (output && typeof output === "object" && (output.path || output.data)) reuse[nodeId] = output;
   }
   return reuse;

@@ -274,10 +274,17 @@ export interface NodeBehaviorResult {
  */
 export type NodeBehaviorHook = {
   (data: NodeBehaviorData, nodeState: UseNodeStateReturn): NodeBehaviorResult;
-  /** The node goes by the tables, layers or tabs its input holds, not by the
-   *  input's value (registry/declaredNodes `goesByTabs`). */
-  byTabs?: boolean;
+  /** How the node goes by the tables, layers or tabs its input holds, when it
+   *  does not read the input's value whole (registry/declaredNodes `goesByTabs`). */
+  byTabs?: ByTabs;
 };
+
+/**
+ * How a node reads the tabs of a Data Pool (`run_plan.goes_by_tabs` on the
+ * server): in a list, by their places in it (`counted`), each as an input of
+ * its own (`each`), or the one the pool shows alone (`one`).
+ */
+export type ByTabs = 'counted' | 'each' | 'one';
 
 /* ── Full adapter for a node type ──────────────────────────────────── */
 

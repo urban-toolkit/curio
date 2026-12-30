@@ -3,10 +3,11 @@ import { ICodeDataContent, INodeData } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, mapTypes } from "../utils/formatters";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { sandboxArtifactId, storedInputRef, tabsAlone } from "../utils/flowOutputRef";
+import { gatheredRefs, outputOfTabs, rowsAlone, sandboxArtifactId } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
-import { copyForFlags } from "../utils/poolFlagCopy";
-import { inputsOf, readInputTabs } from "../utils/inputTabs";
+import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
+import { inputsOf, readInputTabs, tabsInAll } from "../utils/inputTabs";
+import { tabNumbers } from "../utils/poolNumbers";
 
 /**
  * A tab's rows. One function for every render: the Data Pool's table, built
@@ -28,6 +29,8 @@ function createTableData(parsedOutput: ICodeDataContent) {
 
 const useTableData = ({ data }: { data: INodeData }) => {
   const [tabData, setTabData] = useState<any[]>([]);
+  // The number of each tab of `tabData`, among those of tables with no rows too.
+  const [numbers, setNumbers] = useState<number[]>([]);
   const [activeTab, setActiveTab] = useState<string>("0");
 
   const dataInputBypass = useRef(false);
@@ -79,21 +82,22 @@ const useTableData = ({ data }: { data: INodeData }) => {
         return { code: "success", content: "" };
       }
 
-      // Each input's tabs (utils/inputTabs), but its layers with no rows.
+      // Each input's tabs (utils/inputTabs), those of its layers with no rows
+      // apart: they keep their numbers, and show nothing.
       const reads = await readInputTabs(wrappers);
-      let tabd: any[] = reads.flatMap((read) => read.tabs);
+      const { tabs, noRows } = tabsInAll(data.input, reads);
 
-      tabd = tabd.map ((item) => {
+      const tabd: any[] = tabs.map ((item) => {
         // The flags go on a copy: an inline input is the upstream node's own
         // object (utils/poolFlagCopy). A tab of a pool before this one comes
         // without the inputs that pool names: this one names its own.
-        const parsedInput = copyForFlags(tabsAlone(item));
+        const parsedInput = copyForFlags(rowsAlone(item));
         if(parsedInput.dataType == "dataframe") {
           let columns = Object.keys(parsedInput.data);
           let dfIndices = Object.keys(parsedInput.data[columns[0]]);
 
           if (parsedInput.data.interacted == undefined) {
-              parsedInput.data.interacted = {};
+              parsedInput.data.interacted = noFlags(parsedInput.data);
 
               for (const dfIndex of dfIndices) {
                   // initializing the interacted attribute
@@ -165,25 +169,32 @@ const useTableData = ({ data }: { data: INodeData }) => {
       // node is sent the list of them. Not when one names no stored output, nor
       // when what one holds names another output, as a Python node's raster an
       // Autark node hands on does: a run reads that one among the tabs alone.
+      // The one input of a pool is named too when it may hold several tables
+      // (`tabsOf`): a node that goes by the tabs is sent that one as theirs.
+      // And the tables with no rows, each with its number (`noRows`,
+      // utils/poolNumbers), by which the nodes below count the tabs.
       const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
       const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
         && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
       const source = inherited ?? (sourceIds.length === 1 && sourceIds[0] ? sourceIds[0] : null);
       const namesAnother = reads.some(({ tabs }, at) => tabs.some((tab) =>
         tab.namedBy || (sourceIds[at] && tab.path && tab.path !== sourceIds[at])));
-      const given = namesAnother ? null : storedInputRef(data.input) as { data?: unknown[] } | null;
-      const gathered = Array.isArray(given?.data) ? given.data : null;
-      const names = { ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}) };
+      const gathered = namesAnother ? null : gatheredRefs(data.input);
+      const tabsOf = outputOfTabs(data.input, reads[0]?.read?.dataType);
+      const names = {
+        ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),
+        ...(noRows.length > 0 && tabd.length > 0 ? { noRows } : {}),
+      };
       if (tabd.length === 1) {
-        callbackOutput = source || gathered ? { ...tabd[0], ...names } : tabd[0];
+        callbackOutput = Object.keys(names).length > 0 ? { ...tabd[0], ...names } : tabd[0];
         contentOutput  = callbackOutput;    // object stored in output.content
       } else if (tabd.length > 1) {
         callbackOutput = { data: tabd, dataType: "outputs", ...names };
         contentOutput  = { data: tabd, dataType: "outputs", ...names };
       } else {
-        // None has a row. Several go on all the same, as they were read.
-        const held = reads.flatMap(({ read }) => (read == null ? [] : [read]));
-        callbackOutput = gathered ? { data: held, dataType: "outputs", ...names } : null;
+        // None has a row. Several go on all the same, every tab of theirs: a
+        // pool below counts them as it does once one has rows.
+        callbackOutput = gathered ? { data: noRows.map(({ tab }) => tab), dataType: "outputs", ...names } : null;
         contentOutput  = '';
       }
 
@@ -193,6 +204,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
       }
 
       setTabData(tabd);
+      setNumbers(tabNumbers(tabd.length, noRows));
 
       return { code: "success", content: contentOutput };
 
@@ -209,6 +221,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
     setActiveTab,
     activeTab,
     tabData,
+    numbers,
   };
 };
 

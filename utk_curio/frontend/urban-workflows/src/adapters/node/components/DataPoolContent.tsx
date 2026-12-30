@@ -42,6 +42,8 @@ interface DataPoolContentProps {
   activeTab: string;
   onSelectTab: (tab: string) => void;
   tabData: any[];
+  /** The number of each tab, those of tables with no rows counted (utils/poolNumbers). */
+  numbers?: readonly number[];
   tableData: Record<string, unknown>[];
   /**
    * Has a selection reached the pool since its input did? The body then shows
@@ -86,7 +88,7 @@ interface DataPoolContentProps {
 }
 
 export default function DataPoolContent({
-  activeTab, onSelectTab, tabData, tableData, selectionShown = false, data = { nodeId: '', input: '' }, connected = false, upstreamErrored = false,
+  activeTab, onSelectTab, tabData, numbers, tableData, selectionShown = false, data = { nodeId: '', input: '' }, connected = false, upstreamErrored = false,
   upstreamRunning = false, upstreamStopped = null, upstreamDownloads, reading = false, onDashboard = false,
   insideChartMode = ResolutionType.OVERWRITE, betweenChartsMode = ResolutionType.OVERWRITE,
   onInsideChartModeChange, onBetweenChartsModeChange,
@@ -135,6 +137,7 @@ export default function DataPoolContent({
       </div>
       <FrameTabs
         tabs={hasData ? tabData : []}
+        numbers={numbers}
         activeKey={activeTab}
         onSelect={onSelectTab}
         testId="data-pool-tabs"

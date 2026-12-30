@@ -189,6 +189,13 @@ describe('Measure Shade, over the block', () => {
     holds(rowsOf(handed.shade), wanted);
   });
 
+  test.each([
+    ['along', 'street', 'polylines'], ['points', 'eyes', 'points'], ['inside', 'yards', 'polygons'], ['surfaces', 'city', 'buildings'],
+  ] as Array<[string, SceneTable, string]>)('set to %s, hands on the table %s of a Python node, which names no layer type, as %s, which a map draws', async (measure_on, of, type) => {
+    const { handed } = await play(MEASURE, [{ of: 'city' }, { of: 'sun' }, { of }], { ...INSIDE, measure_on });
+    expect(handed.shade.layerType).toBe(type);
+  });
+
   test('gives a row with no shape for each step, and one with its shape where all steps are of one day or month', async () => {
     const { handed: { shade } } = await play(MEASURE, BLOCK, { ...INSIDE, by: 'time' });
     holds(rowsOf(shade), BY_HAND.by_hour.map(({ hour, ...row }: any) => ({ ...row, time: `2026-12-21T${hour}:30:00Z` })));

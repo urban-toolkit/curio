@@ -26,8 +26,17 @@ export function copyForFlags(layer: any): any {
   }
   if (data && typeof data === "object" && !Array.isArray(data)) {
     const copied = { ...data };
-    if (data.interacted && typeof data.interacted === "object") copied.interacted = { ...data.interacted };
+    if (data.interacted && typeof data.interacted === "object") copied.interacted = Object.assign(noFlags(data), data.interacted);
     return { ...layer, data: copied };
   }
   return { ...layer };
+}
+
+/**
+ * The flags of a dataframe of the columns *data*, none set yet, held as those
+ * are: a list, as the sandbox answers a table's columns, or an object by row.
+ * A run can be sent the table with them, and pandas reads none that mixes both.
+ */
+export function noFlags(data: any): any {
+  return Array.isArray(Object.values(data)[0]) ? [] : {};
 }

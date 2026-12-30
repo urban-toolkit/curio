@@ -77,8 +77,10 @@ export interface RenderCounts {
    * data the dataflow does not produce. Defaults to `layersDrawn`.
    */
   layersResolved?: number;
-  /** Refs dropped because their table holds no rows, for the partial note. */
+  /** Refs dropped because their table holds no rows, for the partial note and the `no-input-rows` message. */
   emptyRefs?: string[];
+  /** The tables of the node's input that have rows, for that message: what a document that reads one with none by its number could mean. */
+  rowRefs?: string[];
   /** Refs dropped because the input could not give their table; `inputProblem` says why. */
   refusedRefs?: string[];
   /** The data the document asked for, for the `no-layers` message. */
@@ -107,6 +109,9 @@ function names(list: string[] | undefined): string {
 function bounded(text: string): string {
   return text.length > MESSAGE_CHARS ? text.slice(0, MESSAGE_CHARS - 1) + "…" : text;
 }
+
+/** A table called by its place among the node's inputs, `input_1`, or in one of them, `input_1_2`: a document can mean another by it, as it cannot by a table's own name. */
+const BY_NUMBER = /^input_\d+(?:_\d+)?$/;
 
 const NOT_EMPTY: RenderOutcome = { empty: false, cause: null, message: "" };
 
@@ -159,10 +164,17 @@ export function renderOutcome(counts: RenderCounts): RenderOutcome {
   // 3. Nothing arrived. The document is NOT at fault, dev/133's rule: a node
   //    is never blamed for emptiness it did not create.
   if (typeof rowsIn === "number" && rowsIn === 0) {
+    const empty = [...new Set(counts.emptyRefs ?? [])];
+    const elsewhere = counts.rowRefs ?? [];
     return {
       empty: true,
       cause: "no-input-rows",
-      message: counts.inputProblem ? bounded(
+      // The input has rows, and none of them in what this document reads by a number.
+      message: !counts.inputProblem && empty.some((name) => BY_NUMBER.test(name)) && elsewhere.length > 0 ? bounded(
+        `rendered nothing: ${names(empty)} ${empty.length === 1 ? "has" : "have"} no rows. ` +
+        `This node's input has rows in ${names(elsewhere)}: a document that means one of those must name it. ` +
+        `Else the upstream node that feeds ${names(empty)} is what must change.`,
+      ) : counts.inputProblem ? bounded(
         `rendered nothing: ${counts.inputProblem} The upstream node that feeds ` +
         "it is what must change; this document is not at fault.",
       ) : bounded(
