@@ -5,8 +5,9 @@
  * (fixtures/shade-by-hand.json).
  *
  * - It gives the same minutes for tables in a zone of UTM, in degrees and in
- *   either Mercator, since it measures in metres itself. Tables in a system
- *   Autark cannot move there, or in two systems, are refused, in words.
+ *   either Mercator, and for each in one of its own, since it measures in
+ *   metres itself. A table in a system Autark cannot move there is refused, in
+ *   words.
  * - Each row holds what was measured at its top, and a second measure takes
  *   the place of the first. Rows measured by a column have no shape, and go on.
  * - Cells go on as a raster of the zone they were measured in, its bands named
@@ -211,18 +212,40 @@ describe('a shade pass in a compute step', () => {
     holds(rowsOf(tables.morning), [{ name: 'yard', shade_minutes: 15, sun_minutes: 45 }, { name: 'court', shade_minutes: 18, sun_minutes: 42 }]);
   });
 
-  test('says what to do about tables in feet, or in two systems, and runs nothing', async () => {
-    const inFeet = sceneLayers().map((layer) => ({
-      ...layer, geojson: { ...layer.geojson, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::2263' } } },
-    }));
+  test('takes each table in a system of its own, gives its rows where their own table lies, and leaves every table as it came', async () => {
+    // As a city of OpenStreetMap Buildings comes in degrees, and the parks of an Autark node in World Mercator.
+    const own: Record<SceneTable, string> = { city: 'EPSG:4326', yards: 'EPSG:3395', street: 'EPSG:3857', eyes: 'EPSG:4326', sun: ZONE };
+    const mixed = sceneLayers().map((layer) => ({ ...layer, geojson: sceneTable(layer.name as SceneTable, own[layer.name as SceneTable]) }));
+    const passes: Array<[pass: any, wanted: any[], of: SceneTable]> = [
+      [shadePass('inside'), BY_HAND.inside, 'yards'], [shadePass('along'), BY_HAND.along, 'street'], [shadePass('points'), BY_HAND.points, 'eyes'],
+      [shadePass('surfaces'), BY_HAND.surfaces, 'city'], [shadePass('inside', { aggregation: { type: 'casters' } }), BY_HAND.casters, 'city'],
+    ];
+    const came = JSON.stringify(mixed);
+    for (const [pass, wanted, of] of passes) {
+      const tables = await measure(pass, ZONE, mixed);
+      holds(rowsOf(tables.shade), wanted);
+      expect(tables.shade.geojson.crs).toEqual(sceneTable(of, own[of]).crs);
+      const cornerOf = (row: any) => [(row.geometry.geometries ?? [row.geometry])[0].coordinates].flat(3).slice(0, 2);
+      expect(cornerOf(tables.shade.geojson.features[0])).toEqual(cornerOf(sceneTable(of, own[of]).features[0]));
+      for (const layer of mixed) expect(tables[layer.name].geojson).toBe(layer.geojson);
+    }
+    cellsHold((await measure(shadePass('cells'), ZONE, mixed)).shade.geojson);
+    expect(JSON.stringify(mixed)).toBe(came);
+    // A pass after it reads the tables as they came too, and one that fails leaves them so.
+    const twice = await stepOver(mixed, { ...shadePass(), outputTableName: 'first' }, { ...shadePass(), by: 'hue', outputTableName: 'none' }, shadePass());
+    expect(twice.failures).toEqual(['none: Shade pass "none": by "hue": "sun" has no such column.']);
+    holds(rowsOf(twice.tables.shade), BY_HAND.inside);
+    expect(twice.tables.city.geojson).toBe(mixed[0].geojson);
+  });
+
+  test('says what to do about a table in feet, alone or beside others, and runs nothing', async () => {
+    const inFeet = (collection: any) => ({ ...collection, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::2263' } } });
+    const why = 'shade: this pass reads tables in a system Autark cannot move to metres here, and shade is measured in metres: ';
     const bring = 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the Autark node that loads it.';
-    expect((await stepOver(inFeet, shadePass())).failures).toEqual([
-      'shade: this pass reads tables in a system Autark cannot move to metres here, and shade is measured in metres: '
-      + `yards in EPSG:2263, city in EPSG:2263. ${bring}`,
-    ]);
-    expect((await stepOver(withTable('yards', sceneTable('yards', 'EPSG:4326')), shadePass())).failures).toEqual([
-      `shade: this pass reads tables in different coordinate systems: yards in EPSG:4326, city in ${ZONE}. ${bring}`,
-    ]);
+    expect((await stepOver(sceneLayers().map((layer) => ({ ...layer, geojson: inFeet(layer.geojson) })), shadePass())).failures)
+      .toEqual([`${why}yards in EPSG:2263, city in EPSG:2263. ${bring}`]);
+    expect((await stepOver(withTable('yards', inFeet(sceneTable('yards'))), shadePass())).failures)
+      .toEqual([`${why}yards in EPSG:2263, city in ${ZONE}. ${bring}`]);
     expect(computeRuns.sun).not.toHaveBeenCalled();
   });
 

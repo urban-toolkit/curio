@@ -5,7 +5,7 @@ import type { FeatureCollection } from 'geojson';
 import { coordinateSystemsApi } from '../../api/coordinateSystemsApi';
 import { autkKeyProblem, seesFromPlaces } from '../../contracts/autkGrammar';
 import {
-    documentTableRefs, heightUses, passKind, passLeftOut, passSource, withDefaultHeights, withHeightsAsHeld,
+    documentTableRefs, heightUses, passKind, passLeftOut, passSource, withDefaultHeights, withHeightsAsHeld, writtenTables,
 } from '../../utils/autkInput';
 import { firstCoordinate, systemCode, systemOfLayer, unitOf } from '../../utils/geoCrs';
 import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
@@ -67,8 +67,10 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // reads tables in more than one coordinate system, or looks out over tables
 // not known to be in metres, does not run and is a failure, which names each
 // table with its system (`systemsProblem`). A shade pass moves what it measures
-// to metres itself, so its tables may be in any one system autk-core knows,
-// degrees among them, and its rows go on with the shapes they came with.
+// to metres itself, so each of its tables may be in any system autk-core knows,
+// degrees among them: the step hands it copies in the system of the table whose
+// rows it gives (`inOneSystem`), and its rows go on with the shapes they came
+// with.
 //
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
@@ -158,9 +160,15 @@ export async function applyComputeBlocks(
             continue;
         }
         const before = { table: cache.get(key), type: types.get(key) };
-        crs = (passKind(pass) === 'shade' ? shapesRead(pass, systems)[0]?.id : undefined) ?? HELD_TABLES_CRS;
+        const shade = passKind(pass) === 'shade' ? await inOneSystem(pass, systems, cache) : null;
+        crs = shade?.crs ?? HELD_TABLES_CRS;
         try {
-            await adapter.resolveCompute(db, pass);
+            try {
+                await adapter.resolveCompute(db, pass);
+            } finally {
+                // The step holds each table as it came: the copies were for this pass alone.
+                shade?.moved.forEach(({ came, copy }, table) => { if (cache.get(table) === copy) cache.set(table, came); });
+            }
         } catch (e) {
             // A failed pass leaves the layers as they were: one the GPU
             // refused has stored what it read back. And it is recorded, not
@@ -178,7 +186,7 @@ export async function applyComputeBlocks(
         ran.push(pass);
         // What it wrote is in the system of the table it was computed from,
         // which a new collection, as windows are, does not say.
-        systems.set(key, systems.get(tableKey(workspace, source)) ?? null);
+        systems.set(key, systems.get(shade?.rowsOf ?? tableKey(workspace, source)) ?? null);
         const result: any = cache.get(key);
         if (!result) continue;
         // The pipelines write each GPGPU output under properties.compute.<col>.
@@ -306,28 +314,56 @@ function shapesRead(pass: any, systems: ReadonlyMap<string, TableSystem | null>)
 }
 
 /**
+ * The tables whose shapes the shade pass *pass* reads, in one system: that of
+ * the table whose rows it gives (*rowsOf*, a key: utils/autkInput
+ * `writtenTables`), which stays as it came. *cache* holds a copy moved there in
+ * place of each of the others, with what came in *moved*, for the pass alone.
+ */
+async function inOneSystem(
+    pass: any, systems: ReadonlyMap<string, TableSystem | null>, cache: Map<string, FeatureCollection>,
+): Promise<{ rowsOf?: string; crs?: string; moved: Map<string, { came: FeatureCollection; copy: FeatureCollection }> }> {
+    const read = shapesRead(pass, systems);
+    const [written] = writtenTables({ compute: [pass] });
+    const rowsOf = written && autkTableKey(written.workspace, written.from);
+    const crs = (read.find(({ key }) => key === rowsOf) ?? read[0])?.id;
+    const moved = new Map<string, { came: FeatureCollection; copy: FeatureCollection }>();
+    if (crs !== undefined && read.some(({ id }) => id !== crs)) {
+        const { reprojectFeatureCollection } = await import('@urban-toolkit/autk-core');
+        for (const { key, id } of read) {
+            const came = cache.get(key);
+            if (id === crs || came === undefined || moved.has(key)) continue;
+            const copy = reprojectFeatureCollection(came, id, crs) as FeatureCollection;
+            moved.set(key, { came, copy });
+            cache.set(key, copy);
+        }
+    }
+    return { rowsOf, crs, moved };
+}
+
+/**
  * Why *pass* cannot compute over the tables whose shapes it reads
  * (`shapesRead`), in words: they are in more than one coordinate system, or in
  * one a pass that measures what is seen from places (`seesFromPlaces`) cannot
  * measure in. The height it looks from and those of the buildings are in
- * metres, so it is one not known to be, but for a shade pass, which moves its
- * tables to metres itself, from any system autk-core knows. Null when it can.
+ * metres, so it is one not known to be, but for a shade pass, whose tables are
+ * moved to one system (`inOneSystem`) and to metres, from any that autk-core
+ * knows. Null when it can.
  */
 async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Promise<string | null> {
     const read = shapesRead(pass, systems);
+    const alike = new Set(read.map(({ id }) => id)).size <= 1;
     let why = 'different coordinate systems';
-    if (new Set(read.map(({ id }) => id)).size <= 1) {
+    if (passKind(pass) === 'shade') {
+        if (alike && read[0]?.unit === 'metres') return null;
+        const { isSupportedCrs } = await import('@urban-toolkit/autk-core');
+        if (read.every(({ id }) => isSupportedCrs(id))) return null;
+        why = 'a system Autark cannot move to metres here, and shade is measured in metres';
+    } else if (alike) {
         // In one system all of them, so the first says what they are in.
         const [system] = read;
         if (system === undefined || !seesFromPlaces(pass) || system.unit === 'metres') return null;
-        if (passKind(pass) === 'shade') {
-            const { isSupportedCrs } = await import('@urban-toolkit/autk-core');
-            if (isSupportedCrs(system.id)) return null;
-            why = 'a system Autark cannot move to metres here, and shade is measured in metres';
-        } else {
-            if (system.unit === null && await serverSaysMetres(system.id)) return null;
-            why = `${system.unit === null ? 'a system not known to be in metres' : 'degrees'}, and what is seen from a place is in metres`;
-        }
+        if (system.unit === null && await serverSaysMetres(system.id)) return null;
+        why = `${system.unit === null ? 'a system not known to be in metres' : 'degrees'}, and what is seen from a place is in metres`;
     }
     return `this pass reads tables in ${why}: ${read.map(({ key, told }) => `${key} in ${told}`).join(', ')}. `
         + 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the '

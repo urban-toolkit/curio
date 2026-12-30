@@ -2048,7 +2048,8 @@ that table, unless it names a new one:
   that reads the shapes of tables in different coordinate systems fails the node, and the
   node's error names each table with its system: bring them into one, in
   metres, with `to_crs` in the Python node that makes a table, or with
-  [`workspaces`](#workspaces) in the Autark node that loads it.
+  [`workspaces`](#workspaces) in the Autark node that loads it. A
+  [shade](#shade) pass takes each in its own.
 
 ### Render passes
 
@@ -2309,9 +2310,9 @@ by one, `"getFnv": "shade_minutes"`, and a Python node finds the names in the
 
 The pass measures in meters whatever its tables come in:
 
-- They can be in degrees, in a zone of UTM or in World Mercator, as
-  OpenStreetMap layers come. In a compute step they are all in one of these: in
-  feet, or in two systems, they fail it, and the node says what to do.
+- Each can be in degrees, in a zone of UTM or in World Mercator, as
+  OpenStreetMap layers come, whatever the others are in. One in feet fails a
+  compute step, and the node says what to do.
 - A raster's cells are square in the zone of UTM of the areas. A map of it opens
   in that zone, in the node that measured it and in the next one. When the
   document's own [`workspaces`](#workspaces) puts the map in another system, the
