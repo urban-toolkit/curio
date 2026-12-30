@@ -126,6 +126,69 @@ def test_a_node_moved_since_goes_with_its_connections_and_one_someone_worked_in_
     assert [edge["id"] for edge in now["edges"]] == ["e1"]
 
 
+def _with_a_chart_of_two(was: dict, name: str) -> dict:
+    """*was* with a chart of the loader and the shaper, whose document draws the
+    input it calls *name*, in place of the one there."""
+    wanted = copy.deepcopy(was)
+    wanted["nodes"] = [node for node in wanted["nodes"] if node["id"] != "chart"]
+    wanted["nodes"].append({"id": "both", "type": "curio.builtin/vis-vega", "x": 600, "y": 20, "content": f'{{"data": {{"name": "{name}"}}}}'})
+    wanted["edges"] = [wanted["edges"][0], *(
+        {"id": f"b{at}", "source": source, "target": "both", "sourceHandle": "out", "targetHandle": circle}
+        for at, (source, circle) in enumerate((("loader", "in"), ("shaper", "in_1")))
+    )]
+    return wanted
+
+
+def test_a_connection_it_takes_out_has_the_names_of_the_others_follow_their_inputs(kept):
+    """A chart counts its inputs, and the server moves none to another circle:
+    the name the chart typed for its second input was its first's then. The
+    same change of every tab, in one version, which a version put back undoes."""
+    alice, bob = _synced(kept, "alice"), _synced(kept, "bob")
+    was = _read(kept)
+    assert _change(kept, was, _with_a_chart_of_two(was, "input_1")).status_code == 200
+    was, version = _read(kept), _points(kept)[-1]["id"]
+
+    answer = _change(kept, {"edges": was["edges"]}, {"edges": [edge for edge in was["edges"] if edge["id"] != "b0"]}, "Shaper alone")
+
+    assert answer.status_code == 200, answer.get_json()
+    for tab in (alice, bob):
+        tab.pump()
+        assert _code_of(tab.dataflow(), "both") == '{"data": {"name": "input_0"}}'
+        assert [(edge["id"], edge["targetHandle"]) for edge in tab.dataflow()["edges"]] == [("e1", "in"), ("b1", "in_1")]
+    assert (_points(kept)[-1]["what"], _points(kept)[-1]["parent"]) == ("Shaper alone", version)
+    back = _http(kept).post(f"/api/projects/{kept.project_id}/history/{version}/put-back", headers=_auth(kept))
+    assert back.status_code == 200, back.get_json()
+    assert _code_of(_read(kept), "both") == '{"data": {"name": "input_1"}}'
+
+
+def test_a_document_it_writes_itself_as_it_takes_a_connection_out_stays_as_it_wrote_it(kept):
+    was = _read(kept)
+    assert _change(kept, was, _with_a_chart_of_two(was, "input_1")).status_code == 200
+    was = _read(kept)
+    wanted = copy.deepcopy(was)
+    wanted["edges"] = [edge for edge in wanted["edges"] if edge["id"] != "b0"]
+    _node(wanted, "both")["content"] = '{"data": {"name": "input_0"}, "mark": "bar"}'
+
+    assert _change(kept, was, wanted).status_code == 200
+    assert _code_of(_read(kept), "both") == '{"data": {"name": "input_0"}, "mark": "bar"}'
+
+
+def test_a_connection_whose_names_cannot_follow_stays(kept, monkeypatch, tmp_path):
+    """No change of it lands with a name left to another input."""
+    from utk_curio.common import autk_data_compiler
+
+    was = _read(kept)
+    assert _change(kept, was, _with_a_chart_of_two(was, "input_1")).status_code == 200
+    was = _read(kept)
+    monkeypatch.setattr(autk_data_compiler, "compiler_path", lambda root=None: tmp_path / "none.cjs")
+
+    refused = _change(kept, {"edges": was["edges"]}, {"edges": [edge for edge in was["edges"] if edge["id"] != "b0"]})
+
+    assert refused.status_code == 503, refused.get_json()
+    assert refused.get_json()["error"].startswith("Nothing was changed. The Autark data compiler is missing"), refused.get_json()
+    assert _read(kept) == was
+
+
 def test_a_change_sent_again_changes_nothing(kept):
     was = _read(kept)
     wanted = _with_a_summary(was)

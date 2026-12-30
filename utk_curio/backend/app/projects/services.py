@@ -3502,17 +3502,27 @@ def write_node_code(user, project_id: str, node_id: str, body: dict) -> dict:
 def change_dataflow(user, project_id: str, body: dict) -> dict:
     """A program's change (``changes.py``): what it wants (``to``) in place of
     what it read (``from``), made on the dataflow as it is now, all of it or
-    none, as one version named ``label``. Answers with the dataflow then."""
+    none, as one version named ``label``. The names in the texts it leaves
+    alone follow the connections it takes out (``followed_names.py``). Answers
+    with the dataflow then."""
     from utk_curio.backend.app.collaboration import doc_mapping, history
-    from utk_curio.backend.app.projects import changes
+    from utk_curio.backend.app.projects import changes, followed_names
+    from utk_curio.common.autk_data_compiler import AutkCompileError
 
     own, ukey = _history_to_change(user, project_id)
     label = str(body.get("label") or "").strip() or "Changed by a program"
+    # Before the lock, which reading the saved outputs takes.
+    rewires = changes.rewires(body.get("from"), body.get("to"))
+    kinds = followed_names.output_kinds(user, ukey, own, dataflow_docs.read(ukey, own)) if rewires else {}
 
     def made() -> dict:
         with storage.spec_write_lock(ukey, own), history.holding(ukey, own):
             live = dataflow_docs.live(ukey, own)
             flow = changes.landed(body.get("from"), body.get("to"), live.get("dataflow") or {})
+            try:
+                followed_names.follow(live.get("dataflow") or {}, flow, lambda: kinds)
+            except AutkCompileError as exc:
+                raise history.HistoryError(f"Nothing was changed. {exc}", 503) from exc
             dataflow_docs.put(ukey, own, {**live, "dataflow": flow}, over=live,
                               actor=dataflow_docs.person(_user_dir_key(user), "change"),
                               point={"kind": history.EDIT, "what": label, "by": _history_person(user)})

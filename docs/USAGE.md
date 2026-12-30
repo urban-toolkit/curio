@@ -1230,8 +1230,9 @@ Python and JavaScript code that reads a pool's list by place, such as
 An agent or a program that removes an edge moves no circle, so code is kept as
 written. A Vega-Lite or Autark spec counts the inputs that are connected, and a
 Data Pool its tables, so there the names follow as they do when you delete the
-edge. After an input that may hold several tables, such as a Python tuple, a
-name that Curio cannot follow reads `input_?`.
+edge. After an input that has not run, or that may hold several tables, such as
+a Python tuple or the layers of an Autark node, a name that Curio cannot follow
+reads `input_?`.
 
 ### Input names
 

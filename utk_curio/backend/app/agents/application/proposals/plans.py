@@ -35,6 +35,7 @@ from utk_curio.backend.app.execution import run_plan
 from utk_curio.backend.app.execution import code_references
 from utk_curio.backend.app.execution.workflow_spec import slot_handle_id
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
+from utk_curio.backend.app.agents.application.proposals import followed_names
 from utk_curio.backend.app.agents.application.proposals import plan_scenarios
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -867,6 +868,8 @@ class _PlanSteps:
         #: write, which the write took out (``dataflow_docs.Written.dropped``).
         self.dropped: list[dict] = []
         self.node_runs: dict = {}
+        #: The names of the tables, from its first write that changed connections on (:meth:`_write_followed`).
+        self.names: followed_names.Following | None = None
         self.spec = spec
         #: Each step that landed, as the room's tabs saw it (``changes.landed``).
         self.landed: list[dict] = []
@@ -951,6 +954,15 @@ class _PlanSteps:
         self.filled = filling and written.wrote and "task" not in written.kept
         return written
 
+    def _write_followed(self, spec, **kwargs) -> None:
+        """Write a step that changed connections: the names in the texts of the
+        other nodes follow (``followed_names.py``), from where they were before
+        the plan's first."""
+        if self.names is None:
+            self.names = followed_names.Following(self.user_key, self.project_id, spec)
+        self.names.follow(spec["dataflow"])
+        self.names.settle(self._write(spec, **kwargs), self._write)
+
     def _goal(self, spec) -> None:
         """Give the dataflow the plan's goal in the plan's first write, when
         that write reads its goal empty or only whitespace: the plan's own,
@@ -981,7 +993,7 @@ class _PlanSteps:
                                                      self.remove_node_set, self.plan.get("removeEdges", []))
         self.removed_nodes, self.removed_edges = set(self.remove_node_set), set(removed_edges)
         self._keep(spec)
-        self._write(spec)
+        self._write_followed(spec)
         sessions.delete_sessions_of(self.user_key, self.project_id, pruned)
         # A list the write cut, and nothing else of its scenario: a tab no doc
         # binds takes that list alone, by the scenario's id, with the removals.
@@ -1078,7 +1090,7 @@ class _PlanSteps:
             flow["edges"] = [e for e in flow.get("edges") or [] if str(e.get("id")) not in edge_ids]
             self._keep(spec)
 
-        self._write(spec, on_dropped=dropped)
+        self._write_followed(spec, on_dropped=dropped)
         # The scenarios as the write left them, each in its set.
         made = {s.get("id") for s in self.scenarios if isinstance(s, dict)}
         self.scenarios = [s for s in flow.get("scenarios") or [] if isinstance(s, dict) and s.get("id") in made]

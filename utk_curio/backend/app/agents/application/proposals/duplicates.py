@@ -39,7 +39,6 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
 from utk_curio.backend.app.collaboration import agent_peers
 from utk_curio.backend.app.collaboration import dataflow_docs
-from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.execution import node_names
 from utk_curio.backend.app.scenario_catalog.domain.duplicate import duplicate_selection
 from utk_curio.backend.app.scenario_catalog.domain.duplicate_scenario import (
@@ -302,8 +301,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change: dict, by: d
     if held is not None:
         dataflow["scenarios"] = [s for s in scenarios if s is not held]
     pruned = attachments.prune_orphaned_attachments(spec)
-    dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "undo"),
-                        point={"kind": history.GRAPH, "what": label, "by": by})
+    agents_changes.write_without_connections(user_key, project_id, spec, label, by)
     sessions.delete_sessions_of(user_key, project_id, pruned)
     return [{"kind": "plan-removals", "planId": f"undo:{change['changeId']}", "removedNodeIds": gone,
              "removedEdgeIds": removed_edges, "removedScenarioIds": [held["id"]] if held is not None else []}]
