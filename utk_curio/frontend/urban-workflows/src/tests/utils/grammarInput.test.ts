@@ -218,6 +218,27 @@ describe("readGrammarInput", () => {
     mockFetchData.mockReset();
   });
 
+  test("so does one that names no output, as a Data Pool's tabs, those with no rows in their places; a chart takes none", async () => {
+    const layer = (name: string, rows: number) => ({ dataType: "geodataframe", data: fc(rows), layerName: name, layerType: name });
+    const tabs = {
+      dataType: "outputs", filename: "art", data: [layer("roads", 1), layer("buildings", 2)], noRows: [{ at: 1, tab: layer("water", 0) }],
+    };
+    const inputs = { dataType: "outputs", data: [tabs, { dataType: "dataframe", data: { a: [1] } }] };
+    const read = await readGrammarInput(inputs, AUTK);
+    expect(read.frames.map((f) => [f.name, f.layerType, f.circle])).toEqual([
+      ["roads", "roads", 0],
+      ["water", "water", 0],
+      ["buildings", "buildings", 0],
+      [null, undefined, 1],
+    ]);
+    expect(read.skipped).toBeUndefined();
+    expect(mockFetchData).not.toHaveBeenCalled();
+
+    const chart = await readGrammarInput(inputs, { ...VEGA, circles: true });
+    expect(chart.frames.map((f) => [f.dataType, f.circle])).toEqual([["dataframe", 1]]);
+    expect(chart.skipped).toEqual(["outputs at position 0"]);
+  });
+
   test("an Autark data node's table list keeps each table's name and layer type", async () => {
     mockFetchData.mockResolvedValue({
       dataType: "list",

@@ -4,10 +4,10 @@
   "version": 1,
   "source": {
     "path": "docs/examples/35-autark-sky-seen-from-the-street.json",
-    "sha256": "7b3b4b97f8b32f7f4164ae01d3e3f8db32426408d61ac8e989a34a4e6da7e107",
+    "sha256": "db254b48ab1f8872dd56e109f09dff7cf71ac29912e5b689a265da72dedf7b3c",
     "walkthrough": "docs/examples/35-autark-sky-seen-from-the-street.md"
   },
-  "prompt": "How much sky does each street around Wall Street in Lower Manhattan see between its buildings? Load the surface, the roads and the buildings of the box around Wall Street with Autark, from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf. Then, on the GPU, draw the buildings from each road, looking in four directions 45 degrees above the horizon, count the share of each road's view that is sky, and map the roads colored by that share between the buildings, seen at a tilt.",
+  "prompt": "How much sky does each street around Wall Street in Lower Manhattan see between its buildings? Load the surface, the roads and the buildings of the box around Wall Street with Autark, from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf, in the meters of the city's UTM zone, so heights and distances agree. Then, on the GPU, in a step of its own, draw the buildings from each road, looking in four directions 45 degrees above the horizon, and count the share of each road's view that is sky. Last, map the roads colored by that share between the buildings, seen at a tilt.",
   "context": null,
   "required": {
     "datasets": [],
@@ -31,11 +31,23 @@
         "role": "visualization",
         "executable": false,
         "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
       }
     ],
     "edges": [
       {
         "from": "visualization1",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "visualization3",
         "to": "visualization2",
         "kind": "data"
       }
@@ -72,7 +84,7 @@
   "split": "train",
   "review": {
     "status": "pending-owner-review",
-    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-11-18",
+    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-11-18; loaded in meters, its render pass in a step of its own, 2026-12-30",
     "reviewedBy": null,
     "reviewedAt": null
   },
@@ -81,5 +93,5 @@
     "licence": "MIT (this repository)",
     "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids."
   },
-  "notes": "Two grammar nodes: one loads the extract, and a render pass in the other writes the table its map draws."
+  "notes": "Grammar nodes alone: one loads the extract in meters, a render pass in the next writes the table of streets with their share of sky, and the last maps it."
 }

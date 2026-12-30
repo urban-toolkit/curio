@@ -29,8 +29,9 @@ EXAMPLE_06 = REPO / "docs" / "examples" / "06-back-bay-road-sunlight.json"
 CODE = "curio.builtin/python-computation"
 AUTARK = "curio.builtin/autk-grammar"
 LAYERS = "art-layers"
+#: The tables example 06's loader makes: Back Bay's layers, then the point that brings its clock.
 BACK_BAY_LAYERS = [
-    "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings",
+    "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings", "place",
 ]
 #: The two buildings the Edit Features node of example 06 removes.
 TWO_BUILDINGS = (29623484, 29628154)
@@ -196,16 +197,23 @@ def test_example_06s_loader_runs_on_the_server_as_the_browser_runs_it(client, us
     (saved,) = [ref for ref in recorded if ref.node_id == "whatif-data"]
     assert (saved.filename, saved.data_type) == (LAYERS, "list")
 
-    # The pool hands the layers on: the only node the run can execute next is
-    # below it (the Edit Features node), and it reads them, as the pool's tabs.
-    # Its edit takes example 06's two buildings out of the buildings alone.
+    # Two nodes can run next on what it loaded. Sun Steps reads the loader's own
+    # list, for the point that names the city's clock. The pool hands the layers
+    # on, and the Edit Features node below it reads them as the pool's tabs. Its
+    # edit takes example 06's two buildings out of the buildings alone.
     assert steps["whatif-pool"]["status"] == "forwarded"
-    [body] = sandbox.bodies("/exec")
+    bodies = {body["nodeType"]: body for body in sandbox.bodies("/exec")}
+    assert sorted(bodies) == ["curio.builtin/edit-features", "curio.shade/sun-steps"], sorted(bodies)
+    assert len(sandbox.bodies("/exec")) == 2, "a node ran twice"
+    sun = bodies["curio.shade/sun-steps"]
+    assert (sun["file_path"], sun["dataType"]) == (LAYERS, "list"), sun
+    assert steps["whatif-sun"]["status"] == "ok", steps["whatif-sun"]
+    body = bodies["curio.builtin/edit-features"]
     assert (body["file_path"], body["dataType"]) == (LAYERS, "tabs"), body
     assert _left_by(body) == {
         name: [1] if name == "table_osm_buildings" else [*TWO_BUILDINGS, 1] for name in BACK_BAY_LAYERS}
     # Only the browser computes the shadows, so the run waits for a tab.
-    for compute in ("whatif-baseline-compute", "whatif-modified-compute"):
+    for compute in ("whatif-baseline-compute", "whatif-modified-compute", "whatif-towers-compute"):
         assert steps[compute]["role"] == "browser", steps[compute]
     assert run["status"] == "needs_canvas", run["status"]
 

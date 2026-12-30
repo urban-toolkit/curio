@@ -194,6 +194,11 @@ for each measure, by its name, so a map colors it by
   layer's tag where the input's stands: `[!! input_0:table_osm_buildings !!]` in
   place of `[!! input_0 !!]`, and `[!! input_2:table_osm_parks !!]` in place of
   `[!! input_2 !!]`. The same node can feed both circles.
+- **Two cities that one node draws** go into a
+  [workspace](../../docs/USAGE.md#workspaces) each, in the nodes that load them.
+  Both nodes work in the workspace their layers came in and hand their table on
+  there, so nothing changes in them, as in
+  [example 38](../../docs/examples/38-autark-solstice-sun-two-cities.md).
 - **An area you drew in a new layer of a Map Editor** is such a layer too. Put its
   tag in place of `[!! input_2 !!]`. Until then the node takes the layer the Map
   Editor was given, and says so.

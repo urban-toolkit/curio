@@ -36,10 +36,10 @@ from .provenance import PROVENANCE_EXAMPLE
 # Robustness (#192, #201)
 # ---------------------------------------------------------------------------
 
-#: The lightest curated example that actually contains Autark nodes. The
-#: default (a Vega-Lite dataflow) has none, so the scene would have nothing to
-#: run and would fail for a reason unrelated to the fix.
-AUTARK_EXAMPLE = "07-autark-gpu-shader.json"
+#: A light shipped dataflow of Autark nodes alone: one loads, one computes and
+#: two draw. The default (a Vega-Lite dataflow) has none, so the scene would have
+#: nothing to run and would fail for a reason unrelated to the fix.
+AUTARK_EXAMPLE = "dataflows/autark-grammar-wgsl-pass.json"
 
 
 def _is_outputs_record(response) -> bool:

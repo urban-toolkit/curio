@@ -4,14 +4,15 @@ A run on the server compiles an Autark node whose document only loads data
 with the browser's own compiler (``utk_curio/common/autk_data_compiler.py``,
 the frontend's ``dist/autk-data-compile.cjs``) and posts it to ``/execJs``, as
 the node's own run in the browser does. This runs that compiled JavaScript for
-the loaders of examples 06 (Back Bay), 07 (Chicago Loop), 08 (Niterói) and 11
-(Lower Manhattan), and of the test dataflow ``lower-manhattan-park-shade``
-(Lower Manhattan's parks and the buildings around them), through
+the loaders of examples 06 (Back Bay), 07 (Chicago Loop), 08 (Niterói), 11
+(Lower Manhattan) and 35 (Wall Street, in the meters of its UTM zone), and of
+the test dataflow ``lower-manhattan-park-shade`` (Lower Manhattan's parks and
+the buildings around them), through
 ``execute_js_code`` and pins what it hands on with autk-db 5.0.0-curio.1
 (release 5.0.0 with urban-toolkit/autark#161, which changes only how
 ``destroy()`` ends a database): each layer's name, type, feature count and
-CRS, its first feature's keys, and every OpenStreetMap feature's id in
-``osm_id``.
+CRS, its first feature's keys, every OpenStreetMap feature's id in ``osm_id``,
+and, for examples 06 and 07, the point that brings the place's clock.
 
 No socket: the extract is served from disk by a ``fetch`` placed before the
 compiled code, which refuses every other request, at the address the sandbox
@@ -51,6 +52,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = REPO_ROOT / "docs" / "examples"
 AUTK_DB_VERSION = "5.0.0-curio.1"
 EPSG_3395 = "urn:ogc:def:crs:EPSG::3395"
+#: The zone of UTM New York is in, whose unit is the meter on the ground.
+EPSG_32618 = "urn:ogc:def:crs:EPSG::32618"
 #: A feature's keys: autk-db gives an OSM element's id, not a surface's or a
 #: building part's.
 WITH_ID = ["geometry", "id", "properties", "type"]
@@ -62,6 +65,7 @@ BACK_BAY = [
     ("table_osm_water", "water", 8, EPSG_3395, WITH_ID),
     ("table_osm_roads", "roads", 736, EPSG_3395, WITH_ID),
     ("table_osm_buildings", "buildings", 2102, EPSG_3395, WITHOUT_ID),
+    ("place", "points", 1, EPSG_3395, WITH_ID),
 ]
 CHICAGO_LOOP = [
     ("table_osm_surface", "surface", 1, EPSG_3395, WITHOUT_ID),
@@ -69,6 +73,16 @@ CHICAGO_LOOP = [
     ("table_osm_water", "water", 52, EPSG_3395, WITH_ID),
     ("table_osm_roads", "roads", 2120, EPSG_3395, WITH_ID),
     ("table_osm_buildings", "buildings", 1501, EPSG_3395, WITHOUT_ID),
+    ("place", "points", 1, EPSG_3395, WITH_ID),
+]
+#: The clock each of the two brings, in the one row of its last layer: Sun
+#: Steps reads it, so no other node names the city.
+CLOCKS = {"06-back-bay-road-sunlight.json": "America/New_York", "07-autark-gpu-shader.json": "America/Chicago"}
+#: The box around Wall Street that example 35 loads.
+WALL_STREET = [
+    ("wall_st_surface", "surface", 1, EPSG_32618, WITHOUT_ID),
+    ("wall_st_roads", "roads", 176, EPSG_32618, WITH_ID),
+    ("wall_st_buildings", "buildings", 860, EPSG_32618, WITHOUT_ID),
 ]
 #: The land of Niterói: its coastline splits the surface.
 NITEROI = [
@@ -94,7 +108,7 @@ LOWER_MANHATTAN_PARKS = [
     ("table_osm_buildings", "buildings", 2688, EPSG_3395, WITHOUT_ID),
 ]
 
-#: The building parts the shadow passes of examples 06 and 07 read, by their
+#: The building parts the shade of examples 06 and 07 is measured from, by their
 #: geometry, and every polygon among them: a part OpenStreetMap maps as one
 #: element of several polygons is handed on as one MultiPolygon, as autk-db
 #: keeps it. Back Bay holds none; in the Chicago Loop, these, by osm_id with
@@ -173,7 +187,8 @@ def _run_example_load(example: str, node_id: str, extract: str, tmp_path, monkey
     ("11-autark-pbf-loading.json", "pbf-load", "docs/examples/data/lower_mnt.osm.pbf", LOWER_MANHATTAN),
     ("dataflows/lower-manhattan-park-shade.json", "park-shade-layers", "docs/examples/data/lower_mnt.osm.pbf",
      LOWER_MANHATTAN_PARKS),
-], ids=["back_bay", "chicago_loop", "niteroi", "lower_mnt", "lower_mnt_parks"])
+    ("35-autark-sky-seen-from-the-street.json", "sky-data", "docs/examples/data/lower_mnt.osm.pbf", WALL_STREET),
+], ids=["back_bay", "chicago_loop", "niteroi", "lower_mnt", "lower_mnt_parks", "wall_street"])
 def test_the_server_compiled_load_hands_on_the_layers(example, node_id, extract, layers, tmp_path, monkeypatch):
     from utk_curio.sandbox.util.parsers import load_from_duckdb
 
@@ -196,6 +211,8 @@ def test_the_server_compiled_load_hands_on_the_layers(example, node_id, extract,
     ] == layers
     for layer in loaded:
         _assert_osm_ids(layer)
+    if example in CLOCKS:
+        assert [feature["properties"] for feature in loaded[-1]["geojson"]["features"]] == [{"time_zone": CLOCKS[example]}]
     if example in PARTS_BY_GEOMETRY:
         (buildings,) = [layer for layer in loaded if layer["type"] == "buildings"]
         features = buildings["geojson"]["features"]
@@ -1074,10 +1091,11 @@ def _assert_osm_ids(layer: dict) -> None:
     """Every feature of *layer* carries its OpenStreetMap id in ``osm_id``: a
     road's, a park's or a water's the id autk-db gives its feature, a building
     part's its own part's, which the parts of one building never share. The
-    surface, the area's land, is no OpenStreetMap element and has none."""
+    surface, the area's land, and the point with the place's clock are no
+    OpenStreetMap elements and have none."""
     name, features = layer["name"], layer["geojson"]["features"]
     ids = [feature["properties"].get("osm_id") for feature in features]
-    if layer["type"] == "surface":
+    if layer["type"] in ("surface", "points"):
         assert ids == [None] * len(features), (name, ids[:5])
         return
     assert all(type(osm_id) is int and osm_id > 0 for osm_id in ids), (

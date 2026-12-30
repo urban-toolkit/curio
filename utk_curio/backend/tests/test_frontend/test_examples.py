@@ -35,15 +35,21 @@ EXAMPLE_INVARIANTS = [
      {"curio.builtin/python-computation": 3, "curio.builtin/vis-vega": 2}, False),
     ("05-vega-lite-multi-view-drilldown.json", 27, 22,
      {"curio.builtin/data-loading": 5, "curio.builtin/vis-vega": 2}, False),
-    # Its comparisons are a Vega-Lite Bars chart over a Roads node per scenario and a
-    # Python node that takes the sunlight change (no Compare Scenarios node).
-    # Its Map Editor node feeds a map of the buildings and is linked to it.
-    ("06-back-bay-road-sunlight.json", 16, 19,
-     {"curio.builtin/autk-grammar": 9, "curio.builtin/data-pool": 1,
-      "curio.builtin/python-computation": 4, "curio.builtin/edit-features": 1,
+    # The sun's steps once, and a Measure Shade in each scenario, which a
+    # Vega-Lite Bars chart and a Python node that takes the sunlight change read
+    # (no Compare Scenarios node). Each scenario's map draws the city from the
+    # pool or its Map Editor node, and the roads from its Measure Shade. Its Map
+    # Editor node feeds a map of the buildings and is linked to it.
+    ("06-back-bay-road-sunlight.json", 14, 23,
+     {"curio.builtin/autk-grammar": 6, "curio.builtin/data-pool": 1,
+      "curio.shade/sun-steps": 1, "curio.shade/measure-shade": 3,
+      "curio.builtin/python-computation": 1, "curio.builtin/edit-features": 1,
       "curio.vega-lite/bars": 1}, True),
-    ("07-autark-gpu-shader.json", 4, 4,
-     {"curio.builtin/autk-grammar": 4}, True),
+    # The same two nodes of the Shade package over the Loop's layers, and a map
+    # linked to a histogram.
+    ("07-autark-gpu-shader.json", 5, 6,
+     {"curio.builtin/autk-grammar": 3, "curio.shade/sun-steps": 1,
+      "curio.shade/measure-shade": 1}, True),
     ("08-autark-spatial-join-regression.json", 6, 6,
      {"curio.builtin/autk-grammar": 4, "curio.builtin/js-computation": 1}, True),
     # The Weather package's three loaders and four steps, then the views.
@@ -155,10 +161,11 @@ EXAMPLE_INVARIANTS = [
     # draws it by its table's name, and to a Python step, with no interaction.
     ("34-autark-park-access-heatmap.json", 3, 2,
      {"curio.builtin/autk-grammar": 2, "curio.builtin/python-computation": 1}, False),
-    # An Autark render pass: the loader's streets and buildings feed a map
-    # node whose pass writes each street's share of sky, which it draws.
-    ("35-autark-sky-seen-from-the-street.json", 2, 1,
-     {"curio.builtin/autk-grammar": 2}, False),
+    # An Autark render pass: the loader's streets and buildings, in the meters
+    # of their UTM zone, feed a node whose pass writes each street's share of
+    # sky, which a map after it draws.
+    ("35-autark-sky-seen-from-the-street.json", 3, 2,
+     {"curio.builtin/autk-grammar": 3}, False),
     # Green share and summer heat in Niterói: its data node hands its layers
     # and a GeoTIFF to a map and to a Python step, whose cells a Vega-Lite
     # scatter plots, with no interaction.
@@ -172,10 +179,12 @@ EXAMPLE_INVARIANTS = [
     ("37-autark-park-area-summer-heat.json", 4, 3,
      {"curio.builtin/autk-grammar": 2, "curio.builtin/python-computation": 1,
       "curio.builtin/vis-vega": 1}, False),
-    # Back Bay or the Loop at the solstice: one Autark node loads both areas,
-    # each in its workspace, computes each road's sun and draws four views.
-    ("38-autark-solstice-sun-two-cities.json", 1, 0,
-     {"curio.builtin/autk-grammar": 1}, False),
+    # Back Bay or the Loop at the solstice: each area's loader, in a workspace of
+    # its own, its Sun Steps and its Measure Shade, and one Autark node that
+    # draws both areas in four views.
+    ("38-autark-solstice-sun-two-cities.json", 7, 8,
+     {"curio.builtin/autk-grammar": 3, "curio.shade/sun-steps": 2,
+      "curio.shade/measure-shade": 2}, False),
     # Sidewalk problems in the Loop: a Python step cuts Project Sidewalk's
     # labels to the Loop, and an Autark data node bins them, as its input, into
     # a heatmap it hands to a map and to a Python step, with no interaction.
@@ -241,8 +250,11 @@ EXAMPLE_INVARIANTS = [
 #: a repeat changes which input the node's ``[!! input_N !!]`` chips read.
 FAN_IN_NODES = {
     "04-vega-lite-multi-flow-dashboard.json": 3,
-    # The Bars chart of the three Roads nodes, and the Sunlight change node.
-    "06-back-bay-road-sunlight.json": 2,
+    # Each scenario's Measure Shade (the city, the sun's steps) and its map (the
+    # city, the measured roads), the Bars chart and the Sunlight change node.
+    "06-back-bay-road-sunlight.json": 8,
+    # Its Measure Shade: the city, and the sun's steps.
+    "07-autark-gpu-shader.json": 1,
     "08-autark-spatial-join-regression.json": 1,
     "09-heterogeneous-data-linked-views.json": 2,
     # #576: a Spatial Join takes input_0 on "in" and input_1 on "in_1".
@@ -266,6 +278,9 @@ FAN_IN_NODES = {
     # The GPS fixes, the placed frames, the map, the cuts, Split Video's blocks
     # and the blocks' shares.
     "33-sideseeing-frames-segments-blocks.json": 6,
+    # Each area's Measure Shade (the city, the sun's steps), and the node that
+    # draws both areas.
+    "38-autark-solstice-sun-two-cities.json": 3,
     # What the model sees over the photo, the comparison with OpenStreetMap's
     # lines and its map, and the network with its walk and its labels.
     "41-tile2net-south-loop-sidewalks.json": 4,
@@ -531,33 +546,93 @@ def test_example_flows_meet_on_input_circles(basename, expected_fan_in):
 
 
 #: Example 06's comparisons: the Bars chart of the scenarios' mean sunlight, a
-#: Vega-Lite node that reads a Roads node in each scenario, and the Python
-#: node that takes each road's sunlight change. Both keep the ids of the
-#: Compare nodes they replaced.
+#: Vega-Lite node, and the Python node that takes each road's sunlight change,
+#: which read the scenarios' shadow studies, their Measure Shade nodes. Both keep
+#: the ids of the Compare nodes they replaced.
 WHATIF_CHART = "whatif-compare-chart"
 WHATIF_CHANGE = "whatif-compare-difference"
-WHATIF_ROADS = ["whatif-baseline-roads", "whatif-modified-roads", "whatif-towers-roads"]
+WHATIF_STUDIES = ["whatif-baseline-compute", "whatif-modified-compute", "whatif-towers-compute"]
+WHATIF_SUN = "whatif-sun"
 VEGA_LITE_PACKAGE = os.path.join(REPO_ROOT, "packages", "curio.vega-lite@1")
+SHADE_PACKAGE = os.path.join(REPO_ROOT, "packages", "curio.shade@1")
+#: The hours examples 06, 07 and 38 count: 13 of the June solstice, from 7 AM by
+#: the clock of the city, every 15 minutes.
+SUN_HOURS = {"period": "June solstice", "hours": "By the clock", "start": "07:00", "length": 13, "step": 15}
+
+
+#: A widget placed as a value in a document, outside quotes: not JSON until a run fills it.
+_REFERENCE_VALUE = re.compile(r'(?<!")\[!! [^\]]*? !!\](?!")')
+
+
+def _shade_template(template_id: str) -> tuple[dict, str]:
+    """A template of the Shade package, and its source."""
+    with open(os.path.join(SHADE_PACKAGE, "manifest.json"), "r", encoding="utf-8") as f:
+        (template,) = [t for t in json.load(f)["templates"] if t["id"] == template_id]
+    with open(os.path.join(SHADE_PACKAGE, template["source"]), "r", encoding="utf-8") as f:
+        return template, f.read()
+
+
+def _set_values(node: dict) -> dict:
+    return {w["name"]: w.get("value", w["default"]) for w in node["metadata"]["widgets"]}
+
+
+def _assert_lists_the_suns_steps(node: dict):
+    """*node* is the package's Sun Steps, its code and its widgets the package's
+    own, set to the hours the examples count."""
+    template, source = _shade_template("sun-steps")
+    assert (node["type"], node["content"]) == ("curio.shade/sun-steps", source)
+    assert [{k: v for k, v in w.items() if k != "value"} for w in node["metadata"]["widgets"]] == template["widgets"]
+    assert {name: _set_values(node)[name] for name in SUN_HOURS} == SUN_HOURS
+
+
+def _measures_each_road(node: dict, drops: list) -> dict:
+    """The one pass of *node*, the package's Measure Shade over a city that comes
+    in on its first circle: the package's document, its buildings and its roads
+    each named by their layer's tag, and *drops* what it does not hand on."""
+    template, source = _shade_template("measure-shade")
+    assert node["type"] == "curio.shade/measure-shade"
+    head, _drops = source.split('  "data": [\n')
+    for told, layer in (('"[!! input_0 !!]"', "table_osm_buildings"), ('"[!! input_2 !!]"', "table_osm_roads")):
+        assert head.count(told) == 1
+        head = head.replace(told, f'"[!! input_0:{layer} !!]"')
+    assert node["content"].startswith(head + '  "data": [\n'), node["content"]
+    written = _REFERENCE_VALUE.sub(lambda m: json.dumps(m.group(0)), node["content"])
+    assert [(d["type"], d["dataRef"], d["after"]) for d in json.loads(written)["data"]] == [
+        ("drop", ref, "compute") for ref in drops
+    ]
+    values = _set_values(node)
+    assert (values["measure_on"], values["by"], values["measures"]) == ("along", "period", ["sun_minutes"]), values
+    assert [{k: v for k, v in w.items() if k != "value"} for w in node["metadata"]["widgets"]] == template["widgets"]
+    return values
+
+
+def _assert_the_clock_comes_with_the_city(node: dict, zone: str):
+    """*node*, the loader, loads one more source after the extract: a point that
+    names the city's time zone. The first one sets the extent of the rest."""
+    extract, place = json.loads(node["content"])["data"]
+    assert (extract["type"], place["type"], place["outputTableName"]) == ("osm", "geojson", "place")
+    (point,) = place["geojsonObject"]["features"]
+    assert (point["geometry"]["type"], point["properties"]) == ("Point", {"time_zone": zone})
 
 
 def test_example_06_is_three_scenarios_over_one_context():
     """Example 06 is a scenario study (#662). Baseline, Twice as tall and Two
-    towers removed share the loader and the pool as shared context. Each node of
-    Twice as tall is a copy that names its Baseline twin and holds the same
-    code, and the one value that differs is the shadow step's ``height_factor``
-    widget, 1 against 2, which its spec reads as a uniform. Two towers removed
+    towers removed share the loader, the pool and the sun's steps as shared
+    context. Each node of Twice as tall is a copy that names its Baseline twin
+    and holds the same code, and the one value that differs is the shadow
+    study's ``height_factor`` widget, 1 against 2, which its document scales the
+    buildings' heights by. A shadow study is the Shade package's Measure Shade,
+    which hands on the roads alone, each with its minutes. Two towers removed
     is an Edit Features node that removes two towers, 200 Clarendon and
     Raffles, by their ``building_id``, and the map of the buildings it feeds
     and edits on, linked to it by an interaction edge, before copies of
-    Baseline's three nodes with factor 1. Each scenario ends in a Roads node
-    that takes the roads layer out of the five its shadow step hands on.
+    Baseline's two nodes with factor 1.
 
     Outside them, no Compare Scenarios node is left. A Vega-Lite node, the
-    Bars chart, charts the three Roads nodes' mean sunlight, its circles in the
-    order of the boxes; a
-    Python node takes Twice as tall's sunlight minus Baseline's from their
-    maps' roads layers, matching the roads by shape as Compare's Difference
-    did; and an Autark map after it draws the change."""
+    Bars chart, charts the three shadow studies' mean sunlight, its circles in
+    the order of the boxes; a Python node takes Twice as tall's sunlight minus
+    Baseline's from their shadow studies, matching the roads by shape as
+    Compare's Difference did; and an Autark map after it draws the change."""
     path = os.path.join(EXAMPLES_DIR, "06-back-bay-road-sunlight.json")
     with open(path, "r", encoding="utf-8") as f:
         flow = json.load(f)["dataflow"]
@@ -569,18 +644,19 @@ def test_example_06_is_three_scenarios_over_one_context():
     )
     outside = set(nodes) - set(baseline["nodes"]) - set(twice["nodes"]) - set(towers["nodes"])
     assert outside == {
-        "whatif-data", "whatif-pool", WHATIF_CHART, WHATIF_CHANGE, "whatif-difference-map",
+        "whatif-data", "whatif-pool", WHATIF_SUN, WHATIF_CHART, WHATIF_CHANGE, "whatif-difference-map",
     }
-    assert len(baseline["nodes"]) == len(twice["nodes"]) == 3
+    assert all(s["context"] == ["whatif-data", "whatif-pool", WHATIF_SUN] for s in (baseline, twice, towers))
+    assert len(baseline["nodes"]) == len(twice["nodes"]) == 2
     for original, copy in zip(baseline["nodes"], twice["nodes"]):
         assert nodes[copy]["metadata"].get("copiedFrom") == [original], copy
         assert nodes[copy]["content"] == nodes[original]["content"], (
             f"{copy} holds other code than its twin {original}"
         )
     # Two towers removed: its Edit Features node and the map of its buildings,
-    # then copies of Baseline's three.
+    # then copies of Baseline's two.
     edit, buildings, *copies = towers["nodes"]
-    assert copies == ["whatif-towers-compute", "whatif-towers-map", "whatif-towers-roads"]
+    assert copies == ["whatif-towers-compute", "whatif-towers-map"]
     for original, copy in zip(baseline["nodes"], copies):
         assert nodes[copy]["metadata"].get("copiedFrom") == [original], copy
         assert nodes[copy]["content"] == nodes[original]["content"], (
@@ -595,9 +671,9 @@ def test_example_06_is_three_scenarios_over_one_context():
         (edge["source"], edge["target"]) for edge in flow["edges"]
         if edit in (edge["source"], edge["target"]) and edge.get("type") != "Interaction"
     )
-    assert feeds == [("whatif-pool", edit), (edit, buildings), (edit, "whatif-towers-compute")], (
+    assert feeds == [("whatif-pool", edit), (edit, buildings), (edit, "whatif-towers-compute"), (edit, "whatif-towers-map")], (
         "Two towers removed reads the pool, the context the others read, through its Edit Features node, "
-        "which feeds the shadow step and the map of its buildings"
+        "which feeds the shadow study, the map of its roads and the map of its buildings"
     )
     # The map it feeds is the one it edits on: the dataflow's one interaction
     # edge joins the two, from dot to dot, for selections both ways. The map
@@ -614,40 +690,43 @@ def test_example_06_is_three_scenarios_over_one_context():
     ), layer
     assert not [e for e in flow["edges"] if e["source"] == buildings], "a node reads the buildings map"
 
-    def factor(node_id):
-        [widget] = nodes[node_id]["metadata"]["widgets"]
-        assert widget["name"] == "height_factor"
-        return widget.get("value", widget["default"])
-
-    assert (
-        factor("whatif-baseline-compute"), factor("whatif-modified-compute"), factor("whatif-towers-compute"),
-    ) == (1, 2, 1)
-    # No Compare Scenarios node is left; the Vega-Lite package, whose Bars the
-    # chart is, is the one the dataflow declares.
+    # No Compare Scenarios node is left; the packages the dataflow declares are
+    # the Shade package, whose nodes measure the sunlight, and the Vega-Lite
+    # package, whose Bars the chart is.
     assert not [n["id"] for n in flow["nodes"] if n["type"].split("@")[0] == "curio.builtin/compare-scenarios"]
-    assert flow["packages"] == ["curio.vega-lite@1"]
-    # Each scenario's Roads node, its last, reads its own shadow step and takes
-    # the roads layer, each road with its sunlight, out of the five it hands on
-    # by a layer chip: the chart reads one table per circle, not a node's
-    # layers. Its copies name it, as the scenarios' other copies do.
+    assert flow["packages"] == ["curio.shade@1", "curio.vega-lite@1"]
+    # The loader brings the city's clock, and one Sun Steps lists the sun over it
+    # for every scenario.
+    _assert_the_clock_comes_with_the_city(nodes["whatif-data"], "America/New_York")
+    _assert_lists_the_suns_steps(nodes[WHATIF_SUN])
+
+    def feeds_of(node_id):
+        into = [(_circle_index(e.get("targetHandle")), e["source"]) for e in flow["edges"]
+                if e["target"] == node_id and e.get("type") != "Interaction"]
+        return [source for _circle, source in sorted(into)]
+
+    assert feeds_of(WHATIF_SUN) == ["whatif-data"]
+    # Each scenario's shadow study measures the sun along every road of the city
+    # it is handed, the pool's or the Map Editor node's, and hands on the roads
+    # alone: a chart reads one table per circle. Its map draws them over the
+    # same city.
     box_of = {node_id: box["id"] for box in (baseline, twice, towers) for node_id in box["nodes"]}
-    computes = ["whatif-baseline-compute", "whatif-modified-compute", "whatif-towers-compute"]
-    for box, roads, compute in zip((baseline, twice, towers), WHATIF_ROADS, computes):
-        assert box["nodes"][-1] == roads, box["id"]
-        node = nodes[roads]
-        assert (node["type"], node["title"]) == ("curio.builtin/python-computation", "Roads"), roads
-        assert node["content"].endswith("return [!! input_0:table_osm_roads !!]\n"), node["content"]
-        assert node["content"] == nodes[WHATIF_ROADS[0]]["content"], roads
-        assert [(e["source"], e.get("targetHandle") or "in") for e in flow["edges"] if e["target"] == roads] == [
-            (compute, "in"),
-        ], roads
-    assert [nodes[roads]["metadata"].get("copiedFrom") for roads in WHATIF_ROADS] == [
-        None, [WHATIF_ROADS[0]], [WHATIF_ROADS[0]],
-    ]
+    factors = []
+    for study, drawn, city in zip(WHATIF_STUDIES, ("whatif-baseline-map", "whatif-modified-map", "whatif-towers-map"),
+                                  ("whatif-pool", "whatif-pool", edit)):
+        values = _measures_each_road(nodes[study], ["input_0", "input_1"])
+        factors.append(values["height_factor"])
+        assert feeds_of(study) == [city, WHATIF_SUN], study
+        assert feeds_of(drawn) == [city, study], drawn
+        layers = json.loads(nodes[drawn]["content"])["map"]["layerRefs"]
+        assert [layer["dataRef"] for layer in layers] == [
+            "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_buildings", "shade"]
+        assert (layers[-1]["getFnv"], layers[-1]["isPick"], layers[-1]["title"]) == ("sun_minutes", True, "Sunlight (minutes)")
+    assert factors == [1, 2, 1]
     # The chart: the Vega-Lite package's Bars, its spec its template's own, its
     # widgets set as the Compare node's bar drew it: each scenario's mean
     # sunlight, the Y axis titled as Compare titled it. Its circles take the
-    # three Roads nodes in the order of the boxes, and it stores no label of
+    # three shadow studies in the order of the boxes, and it stores no label of
     # its own: each bar takes its name and color from its input's box.
     with open(os.path.join(VEGA_LITE_PACKAGE, "manifest.json"), "r", encoding="utf-8") as f:
         (template,) = [t for t in json.load(f)["templates"] if t["id"] == "bars"]
@@ -660,25 +739,25 @@ def test_example_06_is_three_scenarios_over_one_context():
     widgets = chart["metadata"]["widgets"]
     assert [{k: v for k, v in w.items() if k != "value"} for w in widgets] == template["widgets"]
     assert {w["name"]: w.get("value", w["default"]) for w in widgets} == {
-        "y": "sunlight", "combine": "mean", "y_title": "mean of sunlight",
+        "y": "sun_minutes", "combine": "mean", "y_title": "mean of sunlight",
     }
     into_chart = sorted(
         (_circle_index(e.get("targetHandle")), e["source"]) for e in flow["edges"] if e["target"] == WHATIF_CHART
     )
-    assert into_chart == list(enumerate(WHATIF_ROADS)), into_chart
+    assert into_chart == list(enumerate(WHATIF_STUDIES)), into_chart
     assert [box_of[source] for _circle, source in into_chart] == [box["id"] for box in flow["scenarios"]]
-    # The change: a Python node over Baseline's map and Twice as tall's, in
-    # that order, each read by a layer chip on its roads layer. It draws no map
+    # The change: a Python node over Baseline's shadow study and Twice as
+    # tall's, in that order, each one table of the roads. It draws no map
     # of its own: an Autark map after it colors each road by its sunlight
     # change, on a diverging scale centered on no change, under the grammar's
     # title.
     change = nodes[WHATIF_CHANGE]
     assert (change["type"], change["title"]) == ("curio.builtin/python-computation", "Sunlight change")
     assert {e.get("targetHandle"): e["source"] for e in flow["edges"] if e["target"] == WHATIF_CHANGE} == {
-        "in": "whatif-baseline-map", "in_1": "whatif-modified-map",
+        "in": WHATIF_STUDIES[0], "in_1": WHATIF_STUDIES[1],
     }
-    assert "before = [!! input_0:table_osm_roads !!]\n" in change["content"]
-    assert "after = [!! input_1:table_osm_roads !!]\n" in change["content"]
+    assert "before = input_0\n" in change["content"]
+    assert "after = input_1\n" in change["content"]
     into_map = [(e["source"], e.get("sourceHandle"), e.get("targetHandle"))
                 for e in flow["edges"] if e["target"] == "whatif-difference-map"]
     assert into_map == [(WHATIF_CHANGE, "out", "in")]
@@ -686,15 +765,12 @@ def test_example_06_is_three_scenarios_over_one_context():
     assert difference_map["type"] == "curio.builtin/autk-grammar"
     assert json.loads(difference_map["content"]) == {"map": {"layerRefs": [{
         "dataRef": "[!! input_0 !!]",
-        "getFnv": "sunlight",
+        "getFnv": "sun_minutes",
         "getFnvType": "quantitative",
         "colorMapInterpolator": "interpolateRdYlBu",
         "colorMapRange": [-360, 360],
         "title": "Sunlight change (minutes)",
     }]}}
-    shader = nodes["whatif-baseline-compute"]["content"]
-    assert '"height_factor": [!! height_factor !!]' in shader
-    assert "let height = height_factor * bld_height[bi];" in shader
 
 
 #: Autark's diverging schemes whose middle is a color, pale yellow, rather than
@@ -717,7 +793,7 @@ def test_example_06_maps_the_sunlight_change_on_a_diverging_scale_centered_on_no
         nodes = {n["id"]: n for n in json.load(f)["dataflow"]["nodes"]}
     content = nodes["whatif-difference-map"]["content"]
     (layer,) = json.loads(content)["map"]["layerRefs"]
-    assert layer["getFnv"] == "sunlight" and layer["getFnvType"] == "quantitative", layer
+    assert layer["getFnv"] == "sun_minutes" and layer["getFnvType"] == "quantitative", layer
     assert layer.get("colorMapInterpolator") in DIVERGING_WITH_A_COLORED_MIDDLE, layer
     low, high = layer.get("colorMapRange") or (None, None)
     assert low is not None and low == -high < 0, layer
@@ -728,22 +804,97 @@ def test_example_06_maps_the_sunlight_change_on_a_diverging_scale_centered_on_no
     ) == {"status": document_validation.STATUS_VALID}
 
 
-def test_example_07_drives_compute_gpgpu():
-    """Example 07's headline functionality is a WGSL shader run via the
-    autk-grammar's ``compute`` block.  Assert the grammar spec contains
-    a ``wgslFunction`` so we catch accidental removals of the GPU step."""
+def test_example_07_measures_the_sun_along_the_loops_roads():
+    """Example 07's headline functionality is the Shade package on a city that
+    comes in on one circle: Sun Steps lists the sun over the place the loader's
+    clock names, and Measure Shade measures every road's minutes of sun and hands
+    them on beside the layers the map draws. The histogram counts the same
+    minutes."""
     path = os.path.join(EXAMPLES_DIR, "07-autark-gpu-shader.json")
     with open(path, "r", encoding="utf-8") as f:
-        wf = json.load(f)
-    matches = [
-        n for n in wf["dataflow"]["nodes"]
+        flow = json.load(f)["dataflow"]
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    assert flow["packages"] == ["curio.shade@1"]
+    _assert_the_clock_comes_with_the_city(nodes["sh-data"], "America/Chicago")
+    _assert_lists_the_suns_steps(nodes["sh-sun"])
+    values = _measures_each_road(nodes["sh-compute"], ["[!! input_0:table_osm_roads !!]", "[!! input_0:place !!]", "input_1"])
+    assert values["height_factor"] == 1
+    feeds = [(e["source"], e["target"], e.get("targetHandle") or "in") for e in flow["edges"] if e.get("type") != "Interaction"]
+    assert feeds == [
+        ("sh-data", "sh-sun", "in"), ("sh-data", "sh-compute", "in"), ("sh-sun", "sh-compute", "in_1"),
+        ("sh-compute", "sh-map", "in"), ("sh-compute", "sh-plot", "in"),
+    ]
+    layers = json.loads(nodes["sh-map"]["content"])["map"]["layerRefs"]
+    assert [layer["dataRef"] for layer in layers] == [
+        "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_buildings", "shade"]
+    assert layers[-1]["getFnv"] == "sun_minutes" and layers[-1]["isPick"] is True
+    plot = json.loads(nodes["sh-plot"]["content"])["plot"]
+    assert (plot["dataRef"], plot["axis"], plot["events"]) == ("shade", ["sun_minutes", "@transform"], ["brushX"])
+
+
+def test_example_38_measures_two_areas_with_the_same_nodes():
+    """Example 38 asks which of two areas gets more sun, so it measures both the
+    same way. An area, its clock and its workspace stand in its loading node
+    alone: the two Sun Steps and the two Measure Shade differ in nothing but what
+    feeds them. One node draws both, each area's map and histogram in its
+    workspace, on one color range, with each histogram linked to its own map."""
+    path = os.path.join(EXAMPLES_DIR, "38-autark-solstice-sun-two-cities.json")
+    with open(path, "r", encoding="utf-8") as f:
+        flow = json.load(f)["dataflow"]
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    assert flow["packages"] == ["curio.shade@1"]
+    for area, zone, workspace in (("back-bay", "America/New_York", "boston"), ("loop", "America/Chicago", "chicago")):
+        loader = nodes[f"{area}-data"]
+        _assert_the_clock_comes_with_the_city(loader, zone)
+        assert [source["workspace"] for source in json.loads(loader["content"])["data"]] == [workspace, workspace]
+        _assert_lists_the_suns_steps(nodes[f"{area}-sun"])
+        values = _measures_each_road(nodes[f"{area}-shade"], ["[!! input_0:table_osm_roads !!]", "[!! input_0:place !!]", "input_1"])
+        assert values["height_factor"] == 1
+    for step in ("sun", "shade"):
+        one, other = ({k: v for k, v in nodes[f"{area}-{step}"].items() if k not in ("id", "x", "y")} for area in ("back-bay", "loop"))
+        assert one == other, step
+    assert [(e["source"], e["target"], e.get("targetHandle") or "in") for e in flow["edges"]] == [
+        ("back-bay-data", "back-bay-sun", "in"), ("back-bay-data", "back-bay-shade", "in"),
+        ("back-bay-sun", "back-bay-shade", "in_1"), ("back-bay-shade", "two-cities-sun", "in"),
+        ("loop-data", "loop-sun", "in"), ("loop-data", "loop-shade", "in"),
+        ("loop-sun", "loop-shade", "in_1"), ("loop-shade", "two-cities-sun", "in_1"),
+    ]
+    drawn = json.loads(nodes["two-cities-sun"]["content"])
+    assert list(drawn) == ["layout", "map", "plot", "links"]
+    assert drawn["layout"] == {"type": "grid", "columns": 2, "gap": 8}
+    city = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_buildings", "shade"]
+    for view in drawn["map"]:
+        assert [layer["dataRef"] for layer in view["layerRefs"]] == city
+        roads = view["layerRefs"][-1]
+        assert (roads["getFnv"], roads["colorMapRange"], roads["isPick"]) == ("sun_minutes", [0, 780], True)
+    for plot in drawn["plot"]:
+        assert (plot["dataRef"], plot["axis"], plot["events"]) == ("shade", ["sun_minutes", "@transform"], ["brushX"])
+    assert [(view["id"], view["workspace"]) for view in drawn["map"] + drawn["plot"]] == [
+        ("back_bay", "boston"), ("loop", "chicago"), ("back_bay_sun", "boston"), ("loop_sun", "chicago"),
+    ]
+    assert drawn["links"] == [{"source": "back_bay_sun", "target": "back_bay"}, {"source": "loop_sun", "target": "loop"}]
+
+
+@pytest.mark.parametrize("basename, wanted", [
+    ("autark-grammar-wgsl-pass.json", '"doy": 172'),
+    ("autark-grammar-wgsl-widget.json", '"height_factor": [!! height_factor !!]'),
+    ("autark-grammar-two-workspaces.json", '"outputTableName": "loop_road_sun"'),
+])
+def test_the_wgsl_test_dataflows_drive_compute_gpgpu(basename, wanted):
+    """Three test dataflows run a WGSL shader via the autk-grammar's ``compute``
+    block, which examples 07, 06 and 38 held before they took the Shade package's
+    nodes. Assert each holds one step with a ``wgslFunction`` and its uniform, or
+    the table its second pass writes, so an accidental removal of a GPU step is
+    caught, and that each says that it tests the grammar."""
+    with open(os.path.join(EXAMPLES_DIR, "dataflows", basename), "r", encoding="utf-8") as f:
+        flow = json.load(f)["dataflow"]
+    (step,) = [
+        n for n in flow["nodes"]
         if n["type"] == "curio.builtin/autk-grammar"
         and "wgslFunction" in n.get("content", "")
     ]
-    assert matches, (
-        "07-autark-gpu-shader.json no longer has a curio.builtin/autk-grammar "
-        "node with a wgslFunction: the example's GPU compute step is gone."
-    )
+    assert wanted in step["content"], step["content"][:400]
+    assert flow["name"].startswith("Autark grammar: ") and "not shade" in flow["description"]
 
 
 #: The only ``docs/examples/data`` files that legitimately stay put. The OSM

@@ -32,7 +32,7 @@ import {
     autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem, withoutEmptyIds,
 } from '../../contracts/autkGrammar';
 import {
-    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
+    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inItsTablesWorkspace, inputRow, keyValues,
     loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
     selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
     withReadableHeights, writtenTables,
@@ -2965,6 +2965,10 @@ export const useAutkGrammarBehavior = (
                     // directly so the outputs (feature.properties.compute.<col>)
                     // reach downstream untouched.
                     const read = data.input && handsOnInput ? await readInput(data.input) : null;
+                    // A pass, and a source after compute, that names no workspace
+                    // is of the one its tables came in (utils/autkInput
+                    // `inItsTablesWorkspace`).
+                    if (read) spec = inItsTablesWorkspace(spec, read);
                     const computeInput = read && autkSourcesFrom(read, spec, { alias: false, noRows: true });
                     const drawnUnread = drawnLayersUnread(spec, read?.frames ?? []);
                     if (computeInput?.emptyReason && computeInput.sources.length === 0) {

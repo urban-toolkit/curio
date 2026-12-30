@@ -2517,8 +2517,8 @@ EXAMPLE_RUNS: tuple[tuple[str, int, bool], ...] = (
     ("04-vega-lite-multi-flow-dashboard.json", 21, False),
     ("05-vega-lite-multi-view-drilldown.json", 27, False),
     ("09-heterogeneous-data-linked-views.json", 10, False),
-    ("06-back-bay-road-sunlight.json", 15, True),
-    ("07-autark-gpu-shader.json", 4, True),
+    ("06-back-bay-road-sunlight.json", 14, True),
+    ("07-autark-gpu-shader.json", 5, True),
     ("08-autark-spatial-join-regression.json", 6, True),
     ("11-autark-pbf-loading.json", 3, True),
     # Needs model.curio.ddrnet23-slim, which the `nodes` chapter installs.

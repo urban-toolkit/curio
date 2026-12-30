@@ -24,7 +24,7 @@ import { autkWorkspaceOf } from "../adapters/node/autkDataCompile";
 import { AUTARK_LAYER_TYPES } from "./autarkLayerTypes";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { activeGeometryName } from "./parsing";
-import { tabNumbers, type EmptyTab } from "./poolNumbers";
+import { tabNumbers, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 
 export type FrameType = "dataframe" | "geodataframe" | "raster";
@@ -404,7 +404,9 @@ function asFeatureCollection(value: any): any | null {
  * also reads its own backend-loaded tables through this.
  *
  * Bundle items that are references (a node's input circles) come back in
- * `refs` for the caller to fetch.
+ * `refs` for the caller to fetch, and with `bundles` so does a circle that
+ * holds several without one, for it to read: a Data Pool's tabs, or what a
+ * view gathers.
  *
  * With `rasters`, a raster becomes a frame too; `source` is the artifact the
  * payload was read from, which is where a Python raster in it is loaded from,
@@ -462,7 +464,8 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
       // A circle left out (a Map Editor node's, on an Autark map) brings nothing.
       if (item === null) return;
       const raster = rasterFrame(item, opts, { fromBundle: true, index, circle: index, part: at });
-      if (isObject(item) && typeof item.path === "string" && item.path) {
+      const several = opts.bundles && !opts.source && isObject(item) && item.dataType === "outputs" && Array.isArray(item.data);
+      if (several || (isObject(item) && typeof item.path === "string" && item.path)) {
         refs.push({ index, ref: item });
       } else if (isObject(item) && FRAME_TYPES.has(item.dataType) && item.data != null) {
         // The one tab of a Data Pool on this circle is counted after the tables with no rows before it.
@@ -605,6 +608,15 @@ async function readTables(input: any, opts: ReadOptions): Promise<GrammarInput> 
   for (const { index, ref } of found.refs) {
     if (opts.rasters && ref.dataType === "raster") {
       frames.push(rasterFrameOf({ artifact: ref.path }, null, { fromBundle: true, index, circle: index }));
+      continue;
+    }
+    if (!ref.path) {
+      // A Data Pool's tabs, those with no rows in their places, or a view's
+      // inputs: read as they are on a node's only circle, and each brought
+      // under this one's position, as the layers of a reference are below.
+      const { frames: held } = await readTables(withEveryTab(ref), opts);
+      for (const frame of held) frames.push({ ...frame, fromBundle: true, index, circle: index });
+      if (held.length === 0) skipped.push(`${ref.dataType} at position ${index}`);
       continue;
     }
     const fetched = await read(ref.path);

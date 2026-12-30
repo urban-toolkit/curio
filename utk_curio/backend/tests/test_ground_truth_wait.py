@@ -1,4 +1,5 @@
-"""The ground-truth run waits for the sandbox to end each node itself.
+"""The ground-truth run waits for the sandbox to end each node itself, and
+sends it no node that reads what only a browser makes.
 
 ``test_node_execution`` (test_frontend/test_workflows.py) first runs an
 example's Python nodes through the sandbox's ``/exec``
@@ -8,6 +9,11 @@ but the call gave up after 120 s. On run 42230248452, example 28's training ran
 past 120 s on a loaded arcade runner: the test failed on a ConnectionError, and
 the run it left went on to the sandbox's limit, beside example 29's nodes. A
 call that waits out the sandbox's limit leaves no run behind it.
+
+A Python node below an Autark compute step reads what a graphics card made. The
+run has none of that, so it leaves the node out, as it does one below an Autark
+node that loads: handed the step's own inputs in its place, the node would fail,
+as example 06's Sunlight change below its two Measure Shade nodes would.
 
 Browser-free, so it lives in the unit sweep, as test_artifact_snapshots.py
 does.
@@ -36,9 +42,9 @@ class _Answer:
         return {"stdout": [], "stderr": "", "output": {"path": "1700000000000_ran", "dataType": "str"}}
 
 
-def test_the_ground_truth_call_waits_out_the_sandboxs_node_limit(monkeypatch):
+def _ground_truth(monkeypatch, example: str) -> tuple[dict, list]:
+    """What the run expects of *example*'s nodes, by node, and the wait each call to ``/exec`` had."""
     from utk_curio.backend.tests.test_frontend.workflow_spec import parse_workflow
-    from utk_curio.sandbox.isolation.supervisor import DEFAULT_WALL_TIMEOUT_SECONDS
 
     waits = []
 
@@ -51,11 +57,25 @@ def test_the_ground_truth_call_waits_out_the_sandboxs_node_limit(monkeypatch):
         "paths": {}, "formats": {}, "collections": {}, "mediaDir": None, "models": {}, "packageModules": None,
     })
     monkeypatch.setattr(sandbox_utils, "snapshot_artifact", lambda path: {"path": path})
+    return sandbox_utils.execute_workflow_programmatically(parse_workflow(example)), waits
 
-    sandbox_utils.execute_workflow_programmatically(parse_workflow(EXAMPLE))
+
+def test_the_ground_truth_call_waits_out_the_sandboxs_node_limit(monkeypatch):
+    from utk_curio.sandbox.isolation.supervisor import DEFAULT_WALL_TIMEOUT_SECONDS
+
+    _expected, waits = _ground_truth(monkeypatch, EXAMPLE)
 
     limit = int(os.environ.get("CURIO_EXEC_TIMEOUT") or DEFAULT_WALL_TIMEOUT_SECONDS)
     assert waits, "the ground-truth run sent no node to /exec"
     assert all(wait > limit for wait in waits), (
         f"the ground-truth call gave /exec {waits} s, but the sandbox lets a node run {limit} s"
     )
+
+
+def test_a_python_node_below_a_compute_step_has_no_ground_truth(monkeypatch):
+    """Example 06's Sunlight change reads two Measure Shade nodes, each with the
+    city on one circle and the sun's steps on another. It has no ground truth,
+    and nor has any other node of the example, since an Autark node loads all of
+    it: the run sends nothing to the sandbox."""
+    expected, waits = _ground_truth(monkeypatch, os.path.join(REPO_ROOT, "docs", "examples", "06-back-bay-road-sunlight.json"))
+    assert (expected, waits) == ({}, [])

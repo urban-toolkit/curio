@@ -13,12 +13,12 @@
     ],
     "compute": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -39,12 +39,12 @@
     ],
     "compute[gpgpu]": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -110,12 +110,12 @@
     ],
     "compute[gpgpu].attributes": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -128,12 +128,12 @@
     ],
     "compute[gpgpu].dataRef": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -159,12 +159,12 @@
     ],
     "compute[gpgpu].outputColumnName": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -224,12 +224,12 @@
     ],
     "compute[gpgpu].uniformMatrices": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -242,12 +242,12 @@
     ],
     "compute[gpgpu].uniformMatrices.*.cols": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -280,12 +280,12 @@
     ],
     "compute[gpgpu].uniformMatrices.*.fromFeature": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -308,22 +308,22 @@
     ],
     "compute[gpgpu].uniformMatrices.*.fromFeature.iterate": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       }
     ],
     "compute[gpgpu].uniformMatrices.*.fromFeature.layer": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -336,12 +336,12 @@
     ],
     "compute[gpgpu].uniformMatrices.*.fromFeature.path": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -364,12 +364,12 @@
     ],
     "compute[gpgpu].uniforms": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -402,12 +402,12 @@
     ],
     "compute[gpgpu].uniforms.*.fromFeature": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -430,22 +430,22 @@
     ],
     "compute[gpgpu].uniforms.*.fromFeature.iterate": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       }
     ],
     "compute[gpgpu].uniforms.*.fromFeature.layer": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -458,12 +458,12 @@
     ],
     "compute[gpgpu].uniforms.*.fromFeature.path": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",
@@ -476,22 +476,22 @@
     ],
     "compute[gpgpu].uniforms.*.fromFeature.required": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       }
     ],
     "compute[gpgpu].wgslFunction": [
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[06-back-bay-road-sunlight.json]",
-        "document": "docs/examples/06-back-bay-road-sunlight.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-widget.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-widget.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[07-autark-gpu-shader.json]",
-        "document": "docs/examples/07-autark-gpu-shader.json"
+        "test": "utk_curio/backend/tests/test_frontend/test_workflows.py::TestWorkflowCanvas::test_node_execution[autark-grammar-wgsl-pass.json]",
+        "document": "docs/examples/dataflows/autark-grammar-wgsl-pass.json"
       },
       {
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a compute step hands autk-compute every key of its passes::GPGPU passes: attributes and their arrays and matrices, uniforms of every form, and the columns and table they write",

@@ -7,7 +7,9 @@
  *
  * - Each hands on its one new table, after Python nodes, after Autark nodes of
  *   one layer, and after one Autark node of several, whose layers are named by
- *   their tags.
+ *   their tags, straight from it or through a Data Pool, as example 06's are.
+ *   Layers that come from a workspace are measured there, and the table goes on
+ *   there, though neither document names one.
  * - Each word of Measure on measures what comes to the bottom circle in its own
  *   way, and each other widget changes what it says it does.
  * - Pinned to a dashboard, a node says nothing until a change runs it, and
@@ -19,9 +21,10 @@
  * documents is autkShade.test.tsx's.
  */
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 jest.mock('../../../providers/FlowProvider', () => require('../../_support/autkNodeMocks').flowProviderModule);
+jest.mock('../../../providers/ProvenanceProvider', () => ({ useProvenanceContext: () => ({ nodeExecProv: jest.fn() }) }));
 jest.mock('../../../providers/ToastProvider', () => require('../../_support/autkNodeMocks').toastProviderModule);
 jest.mock('../../../services/api', () => require('../../_support/autkNodeMocks').apiModule);
 jest.mock('../../../JavaScriptInterpreter', () => ({ JavaScriptInterpreter: class { } }));
@@ -43,6 +46,8 @@ jest.mock('@urban-toolkit/autk-db', () => ({ DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
 import fs from 'fs';
 import path from 'path';
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import useTableData from '../../../hook/useTableData';
+import { normalizeFlowInput } from '../../../utils/flowOutputRef';
 import { describeReferenceProblems, resolveReferences } from '../../../utils/references/codeReferences';
 import { columnsOfPreview, readInputPreview } from '../../../utils/references/inputScope';
 import { resetComputeStandIns } from '../../_support/autkComputeStandIns';
@@ -61,6 +66,12 @@ function shipped(id: string): Shipped {
 }
 const MEASURE = shipped('measure-shade');
 const CASTERS = shipped('shade-casters');
+/** The node *id* of the shipped example *file*, a Shade node with its document as the example writes it and its widgets as it sets them. */
+function inExample(file: string, id: string): Shipped {
+  const { dataflow } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs', 'examples', file), 'utf8'));
+  const { content, metadata } = dataflow.nodes.find((node: any) => node.id === id);
+  return { document: content, widgets: metadata.widgets };
+}
 
 /** The table *name* of the block. The sun's rows have the columns Sun Steps gives beside those a pass reads. */
 function tableOf(name: SceneTable, crs = ZONE) {
@@ -73,21 +84,34 @@ function tableOf(name: SceneTable, crs = ZONE) {
   return made;
 }
 type Layer = [named: string, of: SceneTable];
-/** What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on. */
-type Circle = { of: SceneTable; crs?: string } | { layers: Layer[] };
-const layerOf = ([named, of]: Layer) => ({ dataType: 'geodataframe', data: tableOf(of), layerName: named, layerType: typeOf(of) });
+/**
+ * What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on, from
+ * *workspace* when it keeps them in one of their own, through a Data Pool when *pooled*.
+ */
+type Circle = { of: SceneTable; crs?: string } | { layers: Layer[]; pooled?: boolean; workspace?: string };
+const layerOf = ([named, of]: Layer, workspace?: string) =>
+  ({ dataType: 'geodataframe', data: tableOf(of), layerName: named, layerType: typeOf(of), ...(workspace ? { workspace } : {}) });
 
 /** The input of a node of *circles*: each one's output as the sandbox keeps it, by its path. */
 function bring(circles: Circle[]): any {
   const outputs = circles.map((circle) => {
     if ('of' in circle) return { dataType: 'geodataframe', data: tableOf(circle.of, circle.crs) };
-    const layers = circle.layers.map(layerOf);
+    const layers = circle.layers.map((layer) => layerOf(layer, circle.workspace));
     return layers.length === 1 ? layers[0] : { dataType: 'dict', data: { dataType: 'outputs', data: layers } };
   });
   inputsByPath.current = Object.fromEntries(outputs.map((output, i) => [`art-${i}`, output]));
   return { dataType: 'outputs', data: outputs.map(({ dataType }, i) => ({ path: `art-${i}`, dataType })) };
 }
 const BLOCK: Circle[] = [{ of: 'city' }, { of: 'sun' }, { of: 'yards' }];
+
+/** What a Data Pool fed *output* hands on, as the canvas holds it: its tabs, which travel in the page. */
+async function throughAPool(output: any): Promise<any> {
+  const outputCallback = jest.fn();
+  const data = { nodeId: 'pool', input: output, outputCallback } as any;
+  const { result } = renderHook(() => useTableData({ data }));
+  await act(async () => { await result.current.processDataAsync(); });
+  return normalizeFlowInput(outputCallback.mock.calls[0][1]);
+}
 
 /** The document of *node* as a run gets it over *input*, its widgets at *values*, and why it does not run, when it does not. */
 async function filled({ document, widgets }: Shipped, input: any, values: Record<string, unknown> = {}) {
@@ -131,6 +155,7 @@ const rowsOf = (table: any): any[] => table.data.features.map((row: any) => row.
 /** Plays *node* over *circles*, its widgets at *values*: what it says, and the tables it hands on. */
 async function play(node: Shipped, circles: Circle[], values: Record<string, unknown> = {}) {
   const input = bring(circles);
+  for (const [at, circle] of circles.entries()) if ('pooled' in circle) input.data[at] = await throughAPool(input.data[at]);
   const { code, problem } = await filled(node, input, values);
   expect(problem).toBeNull();
   const played = mount(input);
@@ -169,6 +194,34 @@ describe('Measure Shade, over the block', () => {
     const document = MEASURE.document.replace('"[!! input_0 !!]"', '"[!! input_0:buildings !!]"').replace('"[!! input_2 !!]"', '"[!! input_2:parks !!]"');
     const { handed } = await play({ ...MEASURE, document }, circles, INSIDE);
     expect(Object.keys(handed)).toEqual(['shade']);
+    holds(rowsOf(handed.shade), BY_HAND.inside);
+  });
+
+  test("as example 06 writes it, reads the city's layers through a Data Pool, beside the sun, and drops them all", async () => {
+    const layers: Layer[] = [['table_osm_parks', 'yards'], ['table_osm_roads', 'street'], ['table_osm_buildings', 'city']];
+    const circles: Circle[] = [{ layers, pooled: true }, { of: 'sun' }];
+    const { said, handed } = await play(inExample('06-back-bay-road-sunlight.json', 'whatif-baseline-compute'), circles, { ...INSIDE, measure_on: 'along' });
+    expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: shade (1 rows)' });
+    expect(Object.keys(handed)).toEqual(['shade']);
+    holds(rowsOf(handed.shade), BY_HAND.along);
+  });
+
+  test("as example 38 writes it, reads a city from the workspace its loader keeps it in, and hands its roads on there beside the layers a map draws", async () => {
+    const layers: Layer[] = [['table_osm_parks', 'yards'], ['table_osm_roads', 'street'], ['table_osm_buildings', 'city'], ['place', 'eyes']];
+    const { said, handed } = await play(
+      inExample('38-autark-solstice-sun-two-cities.json', 'back-bay-shade'), [{ layers, workspace: 'boston' }, { of: 'sun' }], { ...INSIDE, measure_on: 'along' },
+    );
+    expect(said).toEqual({ code: 'success', content: 'Computed 3 layers: boston/table_osm_parks (2 rows), boston/table_osm_buildings (2 rows), boston/shade (1 rows)' });
+    expect(Object.values(handed).map(({ layerName, workspace }) => [layerName, workspace]))
+      .toEqual([['table_osm_parks', 'boston'], ['table_osm_buildings', 'boston'], ['shade', 'boston']]);
+    holds(rowsOf(handed.shade), BY_HAND.along);
+  });
+
+  test.each([false, true])('measures layers that came from a workspace, which it does not name, and hands its one table on there; through a Data Pool: %s', async (pooled) => {
+    const circles: Circle[] = [{ layers: [['table_osm_buildings', 'city']], workspace: 'boston', pooled }, { of: 'sun' }, { layers: [['area', 'yards']], workspace: 'boston', pooled }];
+    const { said, handed } = await play(MEASURE, circles, INSIDE);
+    expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: boston/shade (2 rows)' });
+    expect(Object.values(handed).map(({ layerName, workspace }) => [layerName, workspace])).toEqual([['shade', 'boston']]);
     holds(rowsOf(handed.shade), BY_HAND.inside);
   });
 

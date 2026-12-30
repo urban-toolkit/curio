@@ -22,7 +22,7 @@ import re
 
 import pytest
 
-from utk_curio.backend.tests._support.lunchtime_sun import EXAMPLE, FLOW, NODES, REPO, TOLD, benches_by_hand, feeds, made, run, streets_by_hand
+from utk_curio.backend.tests._support.lunchtime_sun import EXAMPLE, NODES, REPO, TOLD, benches_by_hand, feeds, made, run, streets_by_hand
 
 LOADING = ["city-buildings", "the-park", "city-streets", "city-benches"]
 SHADE = {node_id: node for node_id, node in NODES.items() if node["type"] in ("curio.shade/measure-shade", "curio.shade/shade-casters")}

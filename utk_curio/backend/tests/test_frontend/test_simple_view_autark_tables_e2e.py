@@ -37,7 +37,8 @@ EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "06-back-bay-road-sunlight.jso
 DATA = "whatif-data"
 POOL = "whatif-pool"
 VIEW = "whatif-view"
-LAYERS = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings"]
+#: Back Bay's layers, then the point that brings its clock.
+LAYERS = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings", "place"]
 #: A table with columns to show.
 ROADS = "table_osm_roads"
 POOL_TABS = '[data-testid="data-pool-tabs"] .nav-link'

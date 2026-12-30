@@ -5,8 +5,14 @@
  * job, which hands it that stack's id, names it as its docker-compose.site.yml
  * does, and fails when a dataflow does, unless a later deploy replaced the
  * stack, before the job ran or meanwhile. The files
- * are read as text, as deployBackendProcesses.test.ts reads deploy.yml.
+ * are read as text, as deployBackendProcesses.test.ts reads deploy.yml, and
+ * the job's step is run too, with stand-ins for Docker and Python.
  */
+import { spawnSync } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+
 import { read } from "./_support/workflowPaths";
 
 const text = read(".github/workflows/deploy.yml");
@@ -94,5 +100,84 @@ describe("what each of those jobs runs", () => {
         expect(steps).toMatch(
             /if \[ "\$failed" = 1 \] && replaced; then\n[^\n]*::notice::[^\n]*\n +exit 0\n +fi\n +exit "\$failed"\n/,
         );
+    });
+});
+
+describe("how that step ends, run with stand-ins for Docker and Python", () => {
+    const step = job("examples-dev").split("\n        run: |\n")[1].split("\n").map((line) => line.slice(10)).join("\n");
+    let world: string;
+
+    beforeEach(() => {
+        world = fs.mkdtempSync(path.join(os.tmpdir(), "curio-deploy-examples-"));
+    });
+    afterEach(() => {
+        fs.rmSync(world, { recursive: true });
+    });
+
+    function file(name: string, content: string): void {
+        fs.mkdirSync(path.dirname(path.join(world, name)), { recursive: true });
+        fs.writeFileSync(path.join(world, name), content, { mode: 0o755 });
+    }
+
+    /** What the step ends with when the run of the dataflows does *run* to the stack, and each wait brings *pause*. */
+    function ended(run: string, pause = ""): { status: number | null; waits: number; replaced: boolean } {
+        file("named", "this-stack\n");
+        file("running", "true\n");
+        file("waits", "");
+        file("run", run);
+        file("pause", pause);
+        file("checkout/scripts/examples_in_browser.py", "");
+        file("bin/docker", `#!/bin/bash
+case "$1 $3 $6" in
+  "inspect {{.Id}} ") cat "$WORLD/named" ;;
+  "inspect {{.State.Running}} ") cat "$WORLD/running" ;;
+  "exec python run") bash "$WORLD/run" ;;
+  "exec python sign-in") grep -q true "$WORLD/running" ;;
+  *) echo "docker $*: not expected" >&2; exit 99 ;;
+esac
+`);
+        file("bin/python3", `#!/bin/bash
+mkdir -p "$3/bin"
+printf '#!/bin/bash\\nexit 0\\n' > "$3/bin/pip"
+printf '#!/bin/bash\\ncat > /dev/null\\n' > "$3/bin/python"
+chmod +x "$3/bin/pip" "$3/bin/python"
+`);
+        file("bin/sleep", '#!/bin/bash\necho >> "$WORLD/waits"\nbash "$WORLD/pause"\n');
+        const { status, stdout } = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step], {
+            encoding: "utf-8",
+            env: {
+                PATH: `${path.join(world, "bin")}:${process.env.PATH}`, WORLD: world, RUNNER_TEMP: world,
+                GITHUB_STEP_SUMMARY: path.join(world, "summary"), CHECKOUT: path.join(world, "checkout"),
+                STACK: "this-stack", CONTAINER: "curio-dev", BACKEND_PORT: "5012", FRONTEND_PORT: "8090",
+            },
+        });
+        return {
+            status,
+            waits: fs.readFileSync(path.join(world, "waits"), "utf-8").length,
+            replaced: stdout.includes("::notice::a later deploy replaced this stack while its dataflows ran"),
+        };
+    }
+
+    const STOPS = 'echo false > "$WORLD/running"; exit 137\n';
+
+    test("well when every dataflow ran", () => {
+        expect(ended("exit 0\n")).toEqual({ status: 0, waits: 0, replaced: false });
+    });
+
+    test("red at once when a dataflow failed on a stack that runs", () => {
+        expect(ended("exit 1\n")).toEqual({ status: 1, waits: 0, replaced: false });
+    });
+
+    test("well when a later deploy stopped the stack and its own took the name some seconds later", () => {
+        const secondWait = '[ "$(wc -l < "$WORLD/waits")" -lt 2 ] || echo a-later-stack > "$WORLD/named"\n';
+        expect(ended(STOPS, secondWait)).toEqual({ status: 0, waits: 2, replaced: true });
+    });
+
+    test("red when the stack stopped and none took its place, after 5 minutes", () => {
+        expect(ended(STOPS)).toEqual({ status: 1, waits: 60, replaced: false });
+    });
+
+    test("red when the stack stopped by itself and Docker started it again", () => {
+        expect(ended(STOPS, 'echo true > "$WORLD/running"\n')).toEqual({ status: 1, waits: 1, replaced: false });
     });
 });

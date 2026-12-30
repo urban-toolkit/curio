@@ -58,14 +58,15 @@ def test_the_rail_lists_the_tests(app_frontend: "FrontendPage", frontend_server:
     """The deploy question that started this: the fixtures were never seeded."""
     _sign_up(page, frontend_server)
 
-    # 28 test dataflows: #662 added scenarios, quad-cities-flood-vulnerability, chicago-loop-shadow-towers,
+    # 34 test dataflows: 28 when #662 added scenarios, quad-cities-flood-vulnerability, chicago-loop-shadow-towers,
     # chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914 lower-manhattan-park-shade,
     # and komar41's #914 the scenario comparison charts; 29 with chicago-loop-layers, 30 with
-    # komar41's crown-heights-1550-bedford-shadow, and 31 with filter-rows-with-widgets.
-    _rail_entry(page, "Tests", 31).click()
+    # komar41's crown-heights-1550-bedford-shadow, 31 with filter-rows-with-widgets, and 34 with
+    # the three that keep the WGSL passes of examples 06, 07 and 38, which test the Autark grammar.
+    _rail_entry(page, "Tests", 34).click()
 
     expect(project_card(page, FIXTURE)).to_have_count(1, timeout=10000)
-    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(31)
+    expect(page.locator("[data-curio-projects-scroll] [data-project-id]")).to_have_count(34)
 
     # One entry per section: picking the use cases, the nine that
     # docs/examples/use-cases.json names, replaces the tests.

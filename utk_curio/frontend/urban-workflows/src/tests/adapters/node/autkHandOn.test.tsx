@@ -15,9 +15,9 @@
  * on one of several.
  *
  * So a map that loads tables or runs passes hands on what it loads and
- * computes, as a compute step does: example 38's node hands on its roads with
- * their minutes of sun, and example 35's sky map its streets with the share of
- * sky each sees. Each pass's result is the one the node's own run computed
+ * computes, as a compute step does: the one node of the test dataflow
+ * autark-grammar-two-workspaces hands on its roads with their minutes of sun, and
+ * example 35's sky map its streets with the share of sky each sees. Each pass's result is the one the node's own run computed
  * (autk-grammar's `data`, which lists each table a pass wrote under its key):
  * no pass runs twice.
  *

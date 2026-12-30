@@ -1284,6 +1284,16 @@ jobs:
                 --page "http://localhost:$FRONTEND_PORT" --backend-port "$BACKEND_PORT" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || failed=1
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+          # A later deploy stops this stack some seconds before its own takes
+          # the name, so a stack that stopped gets 5 minutes to be replaced.
+          # One that runs, or runs again, is not waited for.
+          stopped() { [ "$(docker inspect -f '{{.State.Running}}' "$STACK" 2>/dev/null || true)" != true ]; }
+          if [ "$failed" = 1 ]; then
+            for _ in {1..60}; do
+              if replaced || ! stopped; then break; fi
+              sleep 5
+            done
+          fi
           if [ "$failed" = 1 ] && replaced; then
             echo "::notice::a later deploy replaced this stack while its dataflows ran, and runs them itself"
             exit 0

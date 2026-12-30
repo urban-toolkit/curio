@@ -95,8 +95,9 @@ def test_a_dataflow_that_only_charts_is_not_tagged_scout_and_one_with_raster_nod
     assert "SCOUT" in derive({"dataflow": flood}, kinds)["tags"]
 
 
-def test_example_06_draws_its_mean_sunlight_with_the_vega_lite_packages_bars_and_lists_that_package_alone():
+def test_example_06_draws_its_mean_sunlight_with_the_vega_lite_packages_bars_and_lists_that_package():
     dataflow = _shipped()["docs/examples/06-back-bay-road-sunlight.json"]
     [chart] = [node for node in dataflow["nodes"] if node.get("title") == "Mean sunlight"]
     assert _template(chart) == f"{VEGA_LITE}/bars", chart.get("type")
-    assert dataflow.get("packages") == [f"{VEGA_LITE}@1"]
+    # The other is the Shade package, whose nodes measure the sunlight.
+    assert dataflow.get("packages") == ["curio.shade@1", f"{VEGA_LITE}@1"]

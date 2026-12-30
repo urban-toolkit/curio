@@ -1928,7 +1928,8 @@ interaction dot of its own, which links that view alone (see
   at a place or draws windows, clips none (see [View impact](#view-impact) and
   [Shade](#shade)).
 - A table an upstream Autark node hands on from a workspace stays in it: name
-  that `workspace` on the map, plot or compute pass that reads it.
+  that `workspace` on the map, plot or compute pass that reads it. In a node that
+  only computes, a pass can leave it out (see [Workspaces](#workspaces)).
 - A map draws up to 3.3 million corners in a layer of lines or buildings, such
   as 900,000 streets of three corners each. A layer that has to pass through
   Autark's database takes at most 100 MB as GeoJSON, about 280,000 streets with
@@ -2044,6 +2045,13 @@ node it feeds draws one of them by naming its workspace:
 {"map": {"workspace": "chicago", "layerRefs": [{"dataRef": "area_roads"}]}}
 ```
 
+In a node that only computes, a pass that names no workspace runs in the one its
+input's tables came in, when a single workspace holds every table it reads and
+the default one holds none. Its new table stays there, and a source after
+compute, such as a `drop`, follows the same rule. So the document of a package's
+node, such as Measure Shade, is the same for each of two cities: see
+[example 38](examples/38-autark-solstice-sun-two-cities.md).
+
 `workspaces` sets how a workspace stores its tables, one entry per workspace,
 before the first source loads: `coordinateFormat` is the CRS its tables are
 kept in, its maps draw in, and its lengths are measured in, such as a
@@ -2132,7 +2140,7 @@ that table, unless it names a new one:
 - A document that draws a map or a plot and also loads data or runs passes
   hands on what a compute step would: its input's tables when a view or a
   pass names one, then the tables it loads, then each new table. A Python node
-  after example 38's node reads the Loop's roads with their minutes of sun as
+  after one whose pass writes the table `loop_road_sun` reads it as
   `loop = [!! input_0:loop_road_sun !!]`. A document that only draws its input
   hands that input on as it came.
 - A pass over a table with no rows does not run, and the table it would write
@@ -2147,6 +2155,100 @@ that table, unless it names a new one:
   metres, with `to_crs` in the Python node that makes a table, or with
   [`workspaces`](#workspaces) in the Autark node that loads it. A
   [shade](#shade) pass takes each in its own.
+
+**A shader that reads another table.** A GPGPU pass runs its function once for
+each row of its `dataRef` table. `fromFeature` gives the function the rows of
+another table too: a number of each in `uniforms`, and a shape of each in
+`uniformMatrices`. This pass gives each road the hours of a June day in which no
+building's box shades it. It is the pass of a dataflow under **Tests** on the
+projects page, *Autark grammar: a WGSL pass over every building*:
+
+```json
+{"compute": [{
+  "dataRef": "table_osm_roads",
+  "attributes": {"seg": "geometry"},
+  "uniforms": {
+    "bld_height": {"fromFeature": {"layer": "table_osm_buildings", "iterate": "batched",
+                                   "path": "properties.height", "required": true}},
+    "doy": 172
+  },
+  "uniformMatrices": {
+    "ring": {"fromFeature": {"layer": "table_osm_buildings", "iterate": "batched",
+                             "path": "geometry.coordinates.0"}, "cols": 2}
+  },
+  "outputColumnName": "sunlight",
+  "wgslFunction": ["...the shader below, a line in each text..."]
+}]}
+```
+
+- With `"iterate": "batched"`, the runtime stacks every source feature's values
+  into arrays, `bld_height` and `ring`, and runs the shader once. The shader
+  loops over `num_features` of them, and combines them as the question asks:
+  here, whether *any* building shades the road at an hour.
+- With `"iterate": "all"`, the runtime runs the shader once for each source
+  feature and sums what the runs write. It is shorter to write and slower, and
+  two buildings that shade one road at noon both add their 60 minutes.
+- A shape arrives as its box, four corners of two numbers each, so 8 numbers
+  for each polygon. A part of several polygons gives a box for each, with its
+  height beside each. A box is a rough stand-in for a building that is turned
+  or bent.
+- `"required": true` leaves out a feature whose value is not a number. Curio
+  gives every building part a height: its OSM `height`, else its
+  `building:height`, else its `levels` at 3.4 m each, else its
+  `building:levels` at 3.4 m each, or 6 m above its base, so none is dropped
+  here.
+- An attribute bound to `geometry` brings the row's own shape: `seg.kind`, and
+  its points in `seg_points`, from `seg.pointStart` to `seg.pointEnd`.
+
+```wgsl
+let dec_rad = -0.40928 * cos(2.0 * pi / 365.0 * (doy + 10.0));
+// the road's first two points: those of its line, of its lines one after another, or of its points
+var pa = vec2f(0.0); var pb = vec2f(0.0);
+if seg.kind >= 2u && seg.kind <= 4u {
+    if seg.pointStart < seg.pointEnd { pa = seg_points[seg.pointStart].xy; }
+    if seg.pointStart + 1u < seg.pointEnd { pb = seg_points[seg.pointStart + 1u].xy; }
+}
+// every coordinate is measured from the road's first point: World Mercator's are near
+// 10 million meters, where an f32 is good to about one meter
+let ox = pa.x; let oy = pa.y;
+let ax = pa.x - ox; let ay = pa.y - oy;
+let bx = pb.x - ox; let by = pb.y - oy;
+
+var sunlight: f32 = 0.0;
+for (var hour = 7i; hour <= 19i; hour++) {
+    // ... the sun's altitude and azimuth at this hour, from dec_rad and the city's place ...
+    if alt_rad <= 0.0 { continue; }  // the sun is below the horizon
+    let sdx = -sin(az_rad); let sdy = -cos(az_rad);  // the way a shadow falls
+    let perp_x = sdy; let perp_y = -sdx;             // and across it
+
+    // the two points, across the shadow and along it
+    let au = ax * perp_x + ay * perp_y; let av = ax * sdx + ay * sdy;
+    let bu = bx * perp_x + by * perp_y; let bv = bx * sdx + by * sdy;
+
+    var any_hit = false;
+    for (var bi = 0u; bi < u32(num_features); bi++) {
+        let shadow_len = bld_height[bi] / tan(alt_rad);
+        // this building's box across the shadow and along it
+        var u_lo = 1e30; var u_hi = -1e30;
+        var v_lo = 1e30; var v_hi = -1e30;
+        for (var ci = 0u; ci < 4u; ci++) {
+            let rx = ring[bi * 8u + ci * 2u] - ox;
+            let ry = ring[bi * 8u + ci * 2u + 1u] - oy;
+            u_lo = min(u_lo, rx * perp_x + ry * perp_y); u_hi = max(u_hi, rx * perp_x + ry * perp_y);
+            v_lo = min(v_lo, rx * sdx + ry * sdy); v_hi = max(v_hi, rx * sdx + ry * sdy);
+        }
+        // ... hit: the line from (au, av) to (bu, bv) meets [u_lo, u_hi] by [v_lo, v_hi + shadow_len] ...
+        if hit { any_hit = true; break; }
+    }
+    if !any_hit { sunlight += 60.0; }
+}
+return sunlight;
+```
+
+To measure sunlight, use the [Shade package](../packages/curio.shade@1/README.md)
+in place of this shader. Its nodes follow each building's own shape: they give a
+road of the Chicago Loop 375 minutes of sun on average
+([example 7](examples/07-autark-gpu-shader.md)), where these boxes leave it 243.
 
 ### Render passes
 
