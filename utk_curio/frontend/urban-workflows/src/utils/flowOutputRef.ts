@@ -184,6 +184,19 @@ export function tabsAlone<T>(input: T): T | Record<string, unknown> {
   return { ...r, data: r.data.map((each) => tabsAlone(each)) };
 }
 
+/** The data types of an output that is one table or one raster (`ONE_FRAME_TYPES` in execution/code_references.py). */
+const ONE_TABLE = new Set<unknown>(["dataframe", "geodataframe", "raster"]);
+
+/**
+ * Whether *input*, what one circle of a node holds, may bring it more than one
+ * table: anything but a table or a raster by itself, a value that is not there
+ * yet among them, and a Data Pool's one tab beside inputs with no rows.
+ */
+export function mayHoldSeveral(input: unknown): boolean {
+  const { dataType, gathered, tabsOf } = (input ?? {}) as { dataType?: unknown; gathered?: unknown; tabsOf?: unknown };
+  return !ONE_TABLE.has(dataType) || gathered !== undefined || tabsOf !== undefined;
+}
+
 /** The data types of a stored output that may hold several tables (`WRAPPER_KINDS` in execution/node_exec.py). */
 const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefined]);
 

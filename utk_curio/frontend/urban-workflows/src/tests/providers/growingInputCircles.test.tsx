@@ -294,9 +294,9 @@ async function connect(source: string, target: string, targetHandle = 'in') {
   await flush();
 }
 
-async function output(nodeId: string, path: string) {
+async function output(nodeId: string, path: string, dataType = 'dataframe') {
   await act(async () => {
-    api.applyNewOutput({ nodeId, output: { path, dataType: 'dataframe' } } as any);
+    api.applyNewOutput({ nodeId, output: { path, dataType } } as any);
   });
   await flush();
 }
@@ -791,9 +791,23 @@ describe("deleting an edge into a Map Editor, whose edits name layers after its 
     // The code does not say which of the two brings the layer.
     await disconnect('a');
     expect(dataOf('t').code).toBe(written(
-      '[[!! input_? !!], input_0]', 'input_?', 'input_0',
-      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_0": "building_id"}, by_input=True',
+      '[[!! input_? !!], input_0]', 'input_?', 'input_1',
+      'layer="table_osm_buildings", keys={"input_?": "osm_id", "input_1": "building_id"}, by_input=True',
     ));
+  });
+
+  test.each(['outputs', 'list', 'dict', ''])('the one input left can hold several layers (%s): the call stops, each layer under the name it had', async (dataType) => {
+    const ofTwo = (inputs: string, first: string, second: string, own: string) => written(
+      inputs, first, second, `layer="${own}", keys={"${first}": "osm_id", "${second}": "building_id"}, by_input=True`,
+    );
+    await fedByThree(MAP_EDITOR, ofTwo('[input_0, input_1, input_2]', 'input_2', 'input_2_1', 'input_0'));
+    await output('c', 'artifact-c', dataType);
+    // Two are left: the map still calls their layers after their circles.
+    await disconnect('a');
+    expect(dataOf('t').code).toBe(ofTwo('[input_0, input_1]', 'input_1', 'input_1_1', 'input_?'));
+    // One is: the map calls its layers by their places in it, which the code does not say.
+    await disconnect('b');
+    expect(dataOf('t').code).toBe(ofTwo('[[!! input_? !!], input_0]', 'input_1', 'input_1_1', 'input_?'));
   });
 
   test('the last one goes with no edit rewritten', async () => {

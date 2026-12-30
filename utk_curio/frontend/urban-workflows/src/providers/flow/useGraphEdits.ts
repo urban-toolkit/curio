@@ -23,7 +23,7 @@ import { editsWithoutInputs } from "../../utils/editFeatures/editFeatures";
 import { VEGA_LITE, renumberInputReferences, renumberPicks } from "../../utils/references/codeReferences";
 import { AUTK_GRAMMAR, renumberTypedInputs } from "../../utils/references/typedInputs";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
-import { normalizeFlowInput } from "../../utils/flowOutputRef";
+import { mayHoldSeveral, normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
 import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
 import { nodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
@@ -328,17 +328,17 @@ export function useGraphEdits({
         // A document types an input by its place among the wired ones, which
         // is its circle but where an agent took out an earlier connection.
         const places = Array.from(new Set([...kept, ...removed])).sort((a, b) => a - b);
-        const rewritten = (isMapEditorNodeType(type) ? editsWithoutInputs(code, closed) : null)
-            ?? closed.reduce((text, slot) => {
-                const chips = renumberInputReferences(text, slot, language);
-                return grammar === null ? chips : renumberTypedInputs(chips, places.indexOf(slot), grammar);
-            }, code);
         let inputSlots: unknown[] = target.data?.inputSlots ?? [];
         let sourceSlots: unknown[] = target.data?.sourceSlots ?? [];
         for (const slot of removed) {
             inputSlots = withoutSlot(inputSlots, slot);
             sourceSlots = withoutSlot(sourceSlots, slot);
         }
+        const rewritten = (isMapEditorNodeType(type) ? editsWithoutInputs(code, closed, mayHoldSeveral(inputSlots[0])) : null)
+            ?? closed.reduce((text, slot) => {
+                const chips = renumberInputReferences(text, slot, language);
+                return grammar === null ? chips : renumberTypedInputs(chips, places.indexOf(slot), grammar);
+            }, code);
         const wired = Array.from(new Set(Array.from(handles.values()).map(inputSlotOf).filter((s) => s >= 0)))
             .sort((a, b) => a - b);
         const written = rewritten === code ? {} : { code: rewritten, ...writtenCode(rewritten) };
