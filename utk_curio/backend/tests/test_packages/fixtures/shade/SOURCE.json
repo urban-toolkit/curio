@@ -12,14 +12,14 @@
   },
   "crown_heights_day.txt": {
     "what": "The code of the node that lists the sun's steps on one of Crown Heights' four days.",
-    "made_by": "steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json holds it",
+    "made_by": "steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json held it at the commit",
     "recorded": "2026-12-28",
     "upstream": "https://github.com/urban-toolkit/curio",
     "commit": "5ab080a240c0c651cd98bd131d016be8aa848721"
   },
   "crown_heights_year.txt": {
     "what": "The code of the node that lists them on every day of the year.",
-    "made_by": "year_steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json holds it",
+    "made_by": "year_steps_code in scripts/build_example_bedford_shadow.py, as docs/examples/dataflows/crown-heights-1550-bedford-shadow.json held it at the commit",
     "recorded": "2026-12-28",
     "upstream": "https://github.com/urban-toolkit/curio",
     "commit": "5ab080a240c0c651cd98bd131d016be8aa848721"

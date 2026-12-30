@@ -31,11 +31,11 @@ CROWN_HEIGHTS = REPO_ROOT / "docs" / "examples" / "dataflows" / "crown-heights-1
 BUILDER = "agent.curio.dataflow-builder@1"
 NODE_BUILDER = "agent.curio.node-builder@1"
 RESEARCHER = "agent.curio.researcher@1"
-#: "List the year's sun steps", a Python node of Crown Heights.
+#: "List the year's sun steps", a Sun Steps node of Crown Heights.
 SUN_STEPS = "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b"
 #: A line of the sun steps' code, and a line of other nodes' code, each found
 #: in Crown Heights only in node code: in no title, goal, widget or setting.
-SUN_STEPS_CODE = "from astral.sun import azimuth, elevation"
+SUN_STEPS_CODE = "from sun_steps import sun_steps"
 OTHER_CODE = "from shapely.geometry import box"
 
 

@@ -492,11 +492,12 @@ class TestTheShippedCorpus:
     def test_these_are_the_examples_whose_templates_need_a_package(self):
         """Examples 06, 09, 10, 18, 21, 22, 24, 31, 33, 41, 42 and 52 and the
         chicago-loop-shadow-towers, chicago-rain-wind-routing,
-        lower-manhattan-park-shade, quad-cities-flood-vulnerability and
-        scenario-comparison-charts test dataflows, whose templates themselves
-        live in a package (``curio.media@1``, ``curio.parcel-history@1``,
-        ``curio.rasterization@1``, ``curio.vega-lite@1``, ``curio.weather@1``,
-        and the model packages
+        crown-heights-1550-bedford-shadow, lower-manhattan-park-shade,
+        quad-cities-flood-vulnerability and scenario-comparison-charts test
+        dataflows, whose templates themselves live in a package
+        (``curio.media@1``, ``curio.parcel-history@1``,
+        ``curio.rasterization@1``, ``curio.shade@1``, ``curio.vega-lite@1``,
+        ``curio.weather@1``, and the model packages
         ``model.curio.ddrnet23-slim@1``, ``model.curio.sam3@1``,
         ``model.curio.tile2net@1``, ``model.scout.deep-umbra@1`` and
         ``model.scout.weather-gnn@1``).
@@ -518,7 +519,10 @@ class TestTheShippedCorpus:
         package's Dots with a range and takes its changes in shadow with
         Raster Calculators, and quad-cities-flood-vulnerability charts with
         the Vega-Lite package's Bars, Points and Grouped bars and takes its
-        change in depth with a Raster Calculator."""
+        change in depth with a Raster Calculator.
+        crown-heights-1550-bedford-shadow lists the sun's steps and measures
+        its shade with the Shade package's nodes, and takes the shade a tower
+        adds with a Raster Calculator."""
         needs_package_templates = {}
         for path in example_paths():
             spec = json.loads(path.read_text(encoding="utf-8"))
@@ -544,9 +548,15 @@ class TestTheShippedCorpus:
             "52-downtown-brooklyn-lots",
             "chicago-loop-shadow-towers",
             "chicago-rain-wind-routing",
+            "crown-heights-1550-bedford-shadow",
             "lower-manhattan-park-shade",
             "quad-cities-flood-vulnerability",
             "scenario-comparison-charts",
+        ]
+        assert needs_package_templates["crown-heights-1550-bedford-shadow"] == [
+            "curio.rasterization/raster-calculator",
+            "curio.shade/measure-shade",
+            "curio.shade/sun-steps",
         ]
         assert needs_package_templates["09-heterogeneous-data-linked-views"] == [
             "curio.weather/census-load",
