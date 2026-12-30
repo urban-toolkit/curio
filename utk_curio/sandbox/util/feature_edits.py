@@ -148,6 +148,9 @@ _NAME = "Map Editor"
 #: What the node's map calls an unnamed layer: input_<circle>, then
 #: input_<circle>_<n> for the n-th more on that circle.
 _INPUT_PLACE = re.compile(r"input_(\d+)(?:_(\d+))?")
+#: What an edit calls a layer of an input whose connection was deleted, as the
+#: canvas writes it (``editsWithoutInputs`` in ``utils/editFeatures/editFeatures.ts``).
+_INPUT_GONE = "input_?"
 
 
 class _Layer:
@@ -424,15 +427,22 @@ def _pick_layer(layers, layer_name):
         for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name, layer.turn) for layer in first)):
             if layer_name in names:
                 return first[names.index(layer_name)]
-        if len(editable) == 1 and not editable[0].name and not any(layer_name in layer.names for layer in layers):
+        if layer_name == _INPUT_GONE:
+            raise ValueError(
+                f"{_NAME}: {layer_name}: the edge for this input was deleted. "
+                "Delete the edits on it, or switch them off."
+            )
+        place = _INPUT_PLACE.fullmatch(layer_name)
+        if (len(editable) == 1 and not editable[0].name and not place
+                and not any(layer_name in layer.names for layer in layers)):
             # One layer that lost its name on the way (a table saved without
-            # it): the one the node's map showed.
+            # it): the one the node's map showed. A layer named after its
+            # input had none to lose: its input is not there.
             return editable[0]
         # An unnamed layer, such as a table an Autark map hands on as its
         # input gave it: the node's map calls it by its place, input_<k>
         # for the k-th, or input_0_<n> for the n-th more of one input
         # (``autkSourcesFrom``).
-        place = _INPUT_PLACE.fullmatch(layer_name)
         if place:
             index = int(place.group(2)) if place.group(2) is not None else int(place.group(1))
             if index < len(layers) and _editable(layers[index]) and not layers[index].name:

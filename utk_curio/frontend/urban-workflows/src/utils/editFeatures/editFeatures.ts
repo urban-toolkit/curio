@@ -26,7 +26,7 @@
 import type { SelectDetail } from "../selectionMatch";
 import { featureRows } from "../selectionMatch";
 import { idColumns, selectedIds, STABLE_ID_COLUMNS, type SelectionId } from "../references/selectionTags";
-import { REFERENCE_PATTERN } from "../references/codeReferences";
+import { REFERENCE_PATTERN, inputName, renumberInputReferences } from "../references/codeReferences";
 import { exprProblem } from "./editExpr";
 import { jsonOf, pyLiteral, readCallArgs, shown, Unreadable, type JsonValue, type Literal } from "./pyLiteral";
 
@@ -535,6 +535,48 @@ export function readEditFeaturesCode(code: string | null | undefined): EditFeatu
     if (error instanceof Unreadable) return { problem: error.message };
     throw error;
   }
+}
+
+/** A layer named after its input, `input_1`, or `input_1_1`, the next one of that input with no name of its own. */
+const INPUT_LAYER_RE = /^input_(\d+)((?:_\d+)?)$/;
+
+/**
+ * *code*, a Map Editor node's, after the circles *removed*, the lowest one
+ * last, lost their edges and those below each moved up one; null when the node
+ * cannot read it as edits of several inputs. A layer named after its input
+ * follows it, and a removed input's reads `input_?`, which a run refuses. The
+ * call hands the step the inputs left. But once one is left, a run reads a name
+ * a layer gives itself on that input's table when the table has none, and the
+ * code does not say which input brought the layer: with such a name, the call
+ * keeps the removed inputs' places, `[!! input_? !!]`, and stops.
+ */
+export function editsWithoutInputs(code: string, removed: readonly number[]): string | null {
+  if (removed.length === 0) return code;
+  const read = readEditFeaturesCode(code);
+  if ("problem" in read || read.circles === undefined || read.circles < 2) return null;
+  const { settings = {}, circles, comments } = read;
+  const left = circles - removed.length;
+  const made = new Set((settings.newLayers ?? []).map(({ name }) => name));
+  let namesItself = false;
+  const moved = (layer: string): string => {
+    const named = made.has(layer) ? null : INPUT_LAYER_RE.exec(layer);
+    if (named === null) {
+      namesItself ||= !made.has(layer);
+      return layer;
+    }
+    let circle = Number(named[1]);
+    for (const slot of removed) {
+      if (circle === slot) return inputName(null);
+      if (circle > slot) circle -= 1;
+    }
+    return `${inputName(circle)}${named[2]}`;
+  };
+  const next: EditFeaturesSettings = { ...settings };
+  if (settings.layer) next.layer = moved(settings.layer);
+  if (settings.keys) next.keys = Object.fromEntries(Object.entries(settings.keys).map(([layer, key]) => [moved(layer), key]));
+  if (settings.edits) next.edits = settings.edits.map((edit) => (edit.layer ? { ...edit, layer: moved(edit.layer) } : edit));
+  if (left > 1 || !namesItself) return editFeaturesCode(next, left, comments);
+  return removed.reduce((text, slot) => renumberInputReferences(text, slot), editFeaturesCode(next, circles, comments));
 }
 
 /** The columns the features of *fc* carry, in the order the first ones name them. */
