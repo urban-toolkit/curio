@@ -2326,7 +2326,12 @@ The pass measures in meters whatever its tables come in:
   first one that reaches over every building whose shade can fall on the areas.
 - The node fails, and says why, when it does not have a table the pass names,
   when none of its layers has a building, and when the sun's table is empty, is
-  out of the order of time or never has the sun up.
+  out of the order of time or never has the sun up. A compute step also fails
+  when buildings stand on all the ground of its areas, or when its areas are the
+  buildings themselves.
+- A layer drawn in a [Map Editor](#the-map-editor-node) is measured only when the
+  document names it, by its tag. A compute step that measured the table beside
+  one says so.
 
 A compute step that only measures hands on its new table alone when it drops
 the others once the pass has run:

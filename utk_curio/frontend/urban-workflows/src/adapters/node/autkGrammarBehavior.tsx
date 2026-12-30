@@ -32,7 +32,7 @@ import {
     autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem, withoutEmptyIds,
 } from '../../contracts/autkGrammar';
 import {
-    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
+    autkReadsInput, autkSourcesFrom, documentTableRefs, drawnLayersUnread, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, namedByItsLayers, noPassRuns, ownTableNames, passKind, passesAtHand, readAutkInput, rowsAsGiven,
     selectFieldsOf, selectFieldsProblem, sunsAlone, tableKeyOf, tablePositions, tablesToLoad, tripsForMaps, withInputNames,
     withReadableHeights, writtenTables,
@@ -2952,9 +2952,9 @@ export const useAutkGrammarBehavior = (
                     // strip custom per-feature properties. Apply WGSL blocks
                     // directly so the outputs (feature.properties.compute.<col>)
                     // reach downstream untouched.
-                    const computeInput = data.input && handsOnInput
-                        ? autkSourcesFrom(await readInput(data.input), spec, { alias: false })
-                        : null;
+                    const read = data.input && handsOnInput ? await readInput(data.input) : null;
+                    const computeInput = read && autkSourcesFrom(read, spec, { alias: false });
+                    const drawnUnread = drawnLayersUnread(spec, read?.frames ?? []);
                     if (computeInput?.emptyReason && computeInput.sources.length === 0) {
                         inputProblemRef.current = { reason: computeInput.emptyReason, detail: computeInput.detail };
                     }
@@ -3029,7 +3029,7 @@ export const useAutkGrammarBehavior = (
                         if (computeFailures.length > 0) {
                             // Emitting here would hand downstream nodes the
                             // untouched input under a green "Done" badge.
-                            const message = computeFailedMessage(computeFailures);
+                            const message = [computeFailedMessage(computeFailures), ...drawnUnread].join(' ');
                             emit({ code: 'error', content: message });
                             showToast(message, 'error');
                             return;
@@ -3042,7 +3042,8 @@ export const useAutkGrammarBehavior = (
                             autkTableKey(l.workspace, l.name), loadedRows(l), l.type === RASTER_TABLE ? 'cells' : 'rows',
                         )),
                     );
-                    if (leftOut.length > 0) summary += `. ${leftOut.join(' ')}`;
+                    const told = [...leftOut, ...drawnUnread];
+                    if (told.length > 0) summary += `. ${told.join(' ')}`;
                     summaryListsItems = layers.length > 0;
                     runCounts = {
                         rowsIn,

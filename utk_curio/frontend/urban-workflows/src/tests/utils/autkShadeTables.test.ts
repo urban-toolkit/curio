@@ -16,7 +16,8 @@
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 
 import {
-  autkSourcesFrom, documentTableRefs, heightUses, namedByItsLayers, passesAtHand, passSource, sunsAlone, tablesToLoad, withInputNames, writtenTables,
+  autkSourcesFrom, documentTableRefs, drawnLayersUnread, heightUses, namedByItsLayers, passesAtHand, passSource, sunsAlone, tablesToLoad, withInputNames,
+  writtenTables,
 } from "../../utils/autkInput";
 import type { GrammarFrame } from "../../utils/grammarInput";
 
@@ -213,6 +214,20 @@ describe("an input's name in a compute step", () => {
     expect(read.compute.map(({ dataRef }: any) => dataRef)).toEqual(["roads", "input_0"]);
     expect(read.data).toEqual([{ type: "csv", outputTableName: "x" }, drop]);
     expect(withInputNames({ compute: [again] }, undefined).compute[0]).toBe(again);
+  });
+
+  test("is said to stand for the table that came, where layers drawn in a Map Editor came beside it and the document names none of them", () => {
+    const drawn = (circle: number, name: string) => frame(circle, name, { mapEditor: { made: true } });
+    const tables = [frame(0, "city"), drawn(0, "tower"), frame(1, null), frame(2, "zones")];
+    const both = [...tables, drawn(2, "area"), drawn(2, "path")];
+    expect(drawnLayersUnread({ compute: [measure], data: drops }, both)).toEqual([
+      "On input_2 it took zones, and not area or path, drawn in a Map Editor. "
+      + "To take that, put its tag in place of [!! input_2 !!]: [!! input_2:area !!] or [!! input_2:path !!].",
+    ]);
+    // Not of a circle whose drawn layer is no place to measure, once the document names one, or of a pass that measures no shade.
+    expect(drawnLayersUnread({ compute: [measure] }, tables)).toEqual([]);
+    expect(drawnLayersUnread({ compute: [{ ...measure, receivers: { ...measure.receivers, dataRef: "path" } }] }, both)).toEqual([]);
+    expect(drawnLayersUnread({ compute: [{ type: "clusters", dataRef: "input_2", outputColumnName: "block" }] }, both)).toEqual([]);
   });
 
   test("reads a plain table as a sun, and refuses it as anything else", () => {

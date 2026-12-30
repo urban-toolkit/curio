@@ -70,7 +70,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // to metres itself, so each of its tables may be in a system of its own, in
 // degrees or in feet: the step hands it copies in the one of the table whose
 // rows it gives (`inOneSystem`), and its rows go on with the shapes they came
-// with.
+// with. One whose areas lie under the buildings, or are the buildings, gives
+// blanks alone and is a failure too, which says what to do (`groundBuiltOn`).
 //
 // A pass reads a buildings layer as a map draws it: a building with no height
 // is `DEFAULT_BUILDING_HEIGHT` m tall above its base (utils/autkInput
@@ -169,6 +170,8 @@ export async function applyComputeBlocks(
                 // The step holds each table as it came: the copies were for this pass alone.
                 shade?.moved.forEach(({ came, copy }, table) => { if (cache.get(table) === copy) cache.set(table, came); });
             }
+            const builtOn = shade && groundBuiltOn(pass, cache.get(key), (dataRef) => cache.get(tableKey(workspace, dataRef))?.features ?? []);
+            if (builtOn) throw new Error(`${name}: Shade pass "${name}": ${builtOn}`);
         } catch (e) {
             // A failed pass leaves the layers as they were: one the GPU
             // refused has stored what it read back. And it is recorded, not
@@ -180,7 +183,8 @@ export async function applyComputeBlocks(
             if (before.type === undefined) types.delete(key);
             else types.set(key, before.type);
             console.warn('[autk-grammar] compute pass failed', e);
-            failures.push((e as Error)?.message ?? 'compute failed');
+            const why = (e as Error)?.message ?? 'compute failed';
+            failures.push(/ holds the buildings themselves| stand on all the ground of /.test(why) ? `${why} ${GIVE_IT_AREAS}` : why);
             continue;
         }
         ran.push(pass);
@@ -338,6 +342,27 @@ async function inOneSystem(
         }
     }
     return { rowsOf, crs, moved };
+}
+
+/** What to do about a shade pass whose areas lie under the buildings. */
+const GIVE_IT_AREAS = "Give it areas with open ground. One drawn in a Map Editor is named by its layer's tag.";
+
+/**
+ * Why a shade pass on the ground of areas gave nothing to hand on (*made*), in
+ * words, or null: its areas are the buildings of one of its layers themselves,
+ * the same rows, which leave open a corner at most, or buildings stand on all
+ * their ground. *rowsOf* gives the rows of a table.
+ */
+function groundBuiltOn({ receivers: { dataRef, strategy }, layers, aggregation }: any, made: any, rowsOf: (dataRef: string) => any[]): string | null {
+    if (strategy.type !== 'cells' && strategy.type !== 'inside') return null;
+    const areas = rowsOf(dataRef);
+    const theBuildings = layers.map((layer: any) => rowsOf(layer.dataRef)).some((city: any[]) => city.length === areas.length
+        && [0, areas.length - 1].every((at) => JSON.stringify(city[at].geometry) === JSON.stringify(areas[at].geometry)));
+    if (theBuildings) return `"${dataRef}" holds the buildings themselves${aggregation ? '' : ', whose walls and roofs "surfaces" measures'}.`;
+    const rows: any[] = made.features.map((row: any) => row.properties);
+    const open = aggregation !== undefined || (strategy.type === 'inside' ? rows.some(({ compute }) => compute.open_ground > 0)
+        : rows[0].bands.some(({ id }: any) => !rows[0][id].every(Number.isNaN)));
+    return open ? null : `buildings stand on all the ground of "${dataRef}".`;
 }
 
 /**

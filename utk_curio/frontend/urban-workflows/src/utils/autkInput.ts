@@ -782,6 +782,23 @@ export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], na
   return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
 }
 
+/**
+ * What a compute step says of each shade pass of *spec* that measures the table
+ * an input came with, where the input brings layers a Map Editor drew beside it
+ * and the document names none of them: which one it took, and their tags.
+ */
+export function drawnLayersUnread(spec: any, frames: readonly GrammarFrame[]): string[] {
+  const reads = (frame: GrammarFrame, keys: readonly string[]) => namesOf(frame, frames).some((name) => keys.includes(autkTableKey(frame.workspace, name)));
+  const measured = asList<any>(spec?.compute).filter((pass) => passKind(pass) === "shade").map((pass) => autkTableKey(autkWorkspaceOf(pass), pass.receivers?.dataRef));
+  return frames.filter((frame) => isAllItsInputBrings(frame, frames) && reads(frame, measured)).flatMap(({ circle, name }) => {
+    const drawn = frames.filter((frame) => frame.circle === circle && frame.mapEditor?.made);
+    if (drawn.length === 0 || drawn.some((frame) => reads(frame, documentTableRefs(spec)))) return [];
+    const input = inputTableName(circle);
+    return [`On ${input} it took ${name ?? "the table that came in"}, and not ${drawn.map((frame) => frame.name).join(" or ")}, drawn in a Map Editor. `
+      + `To take that, put its tag in place of [!! ${input} !!]: ${drawn.map((frame) => `[!! ${input}:${frame.name} !!]`).join(" or ")}.`];
+  });
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };

@@ -14,6 +14,9 @@
  *   by their measures.
  * - A pass and a drop read an input by its circle's name, also where it brings
  *   one named layer: Measure Shade hands on its one table then.
+ * - It gives no blank answer in silence: areas under the buildings, or the
+ *   buildings themselves in place of areas, fail it, and it says which table it
+ *   took where a layer drawn in a Map Editor came beside it.
  * - A node that draws gives its run every table whole, the tower outside the
  *   yards among them, with the sun before what bounds the others, in the zone
  *   the shade is measured in.
@@ -358,6 +361,84 @@ describe('a shade pass that reads its circles by their names', () => {
     const dropping = mountStep('drop-of-nothing', feed([['city'], ['sun'], ['yards']]));
     await dropping.run({ compute: [BY_CIRCLE], data: [{ type: 'drop', dataRef: 'input_3', after: 'compute' }] });
     expect(dropping.said().content).toContain('Drop of "input_3": the default workspace holds no table of that name.');
+  });
+});
+
+describe('a shade pass on ground that buildings stand on', () => {
+  const GIVE = "Give it areas with open ground. One drawn in a Map Editor is named by its layer's tag.";
+  /** The tower's own ground, as the area to measure. */
+  const underTower = () => ({ ...sceneTable('city'), features: sceneTable('city').features.slice(0, 1) });
+  const ONTO: Array<[string, any]> = [
+    ['cells', shadePass('cells')], ['inside', shadePass()], ['casters', shadePass('inside', { aggregation: { type: 'casters' } })],
+  ];
+
+  test.each(ONTO)('fails, and says what to do, where they stand on all of it: %s', async (_on, pass) => {
+    const { failures, tables } = await stepOver(withTable('yards', underTower()), pass);
+    expect(failures).toEqual([`shade: Shade pass "shade": buildings stand on all the ground of "yards". ${GIVE}`]);
+    expect(Object.keys(tables)).toEqual(['city', 'yards', 'street', 'eyes', 'sun']);
+  });
+
+  test.each(ONTO)('fails, and says so, where the areas are the buildings themselves, which can leave open a corner: %s', async (on, pass) => {
+    // An archway of the tower's: a row of the layer whose ground is open.
+    const city = sceneTable('city');
+    city.features.push({ ...sceneTable('yards').features[0], properties: { building_id: 'arch', height: 6, min_height: 5 } });
+    const layers = [...withTable('city', city), { name: 'input_2', type: 'polygons', geojson: JSON.parse(JSON.stringify(city)) }];
+    for (const dataRef of ['city', 'input_2']) {
+      const { failures } = await stepOver(layers, { ...pass, receivers: { ...pass.receivers, dataRef } });
+      expect(failures).toEqual([`shade: Shade pass "shade": "${dataRef}" holds the buildings themselves${on === 'casters' ? '' : ', whose walls and roofs "surfaces" measures'}. ${GIVE}`]);
+    }
+  });
+
+  test('gives an area with no open ground nulls beside one that has some', async () => {
+    const both = { ...sceneTable('yards'), features: [...sceneTable('yards').features, ...underTower().features] };
+    const [yard, court, plot] = rowsOf((await measure(shadePass(), ZONE, withTable('yards', both))).shade);
+    holds([yard, court], BY_HAND.inside);
+    expect([plot.shade_minutes, plot.open_ground]).toEqual([null, 0]);
+  });
+});
+
+describe('a shade pass on an input that brings a layer drawn in a Map Editor', () => {
+  const court = () => ({ ...sceneTable('yards'), features: sceneTable('yards').features.slice(1) });
+  /**
+   * The node's run over the block, its third circle a Map Editor's, which hands
+   * on the table *own* it was given, when it was given one, and both yards drawn
+   * in a new layer, `area`, as the sandbox keeps them. Its document names *third*.
+   */
+  async function runOn(own: object | null, third = 'input_2') {
+    const input: any = feed([['city'], ['sun'], ['yards']]);
+    const drawn = { dataType: 'geodataframe', data: { ...sceneTable('yards'), metadata: { curioMapEditor: { made: true } } }, layerName: 'area', layerType: 'polygons' };
+    (inputsByPath.current as any)['art-2'] = { dataType: 'dict', data: { dataType: 'outputs', data: [...(own ? [own] : []), drawn] } };
+    input.data[2].dataType = 'dict';
+    const step = mountStep(`drawn-${third}`, input);
+    await step.run({ compute: [{ ...BY_CIRCLE, receivers: { ...BY_CIRCLE.receivers, dataRef: third } }], data: DROPS });
+    return step;
+  }
+  const said = (took: string) =>
+    `On input_2 it took ${took}, and not area, drawn in a Map Editor. To take that, put its tag in place of [!! input_2 !!]: [!! input_2:area !!].`;
+
+  test.each([
+    ['a table with no name', {}, 'the table that came in'],
+    ['a layer with a name', { layerName: 'court', layerType: 'polygons' }, 'court'],
+  ])('says which one it took where the document names no drawn one: %s', async (_which, named, took) => {
+    const step = await runOn({ dataType: 'geodataframe', data: court(), ...named });
+    expect(step.said()).toEqual({ code: 'success', content: `Computed 1 layer: shade (1 rows). ${said(took)}` });
+    holds(rowsOf(step.handed().shade), BY_HAND.inside.slice(1));
+  });
+
+  test('says nothing of it where the document names the drawn one by its tag, or it is all that came', async () => {
+    for (const [own, third] of [[{ dataType: 'geodataframe', data: court() }, 'area'], [null, 'input_2']] as const) {
+      const step = await runOn(own, third);
+      expect(step.said()).toEqual({ code: 'success', content: 'Computed 1 layer: shade (2 rows)' });
+      holds(rowsOf(step.handed().shade), BY_HAND.inside);
+    }
+  });
+
+  test('says it with what failed where the table that came in is the buildings', async () => {
+    const step = await runOn({ dataType: 'geodataframe', data: sceneTable('city') });
+    expect(step.said().code).toBe('error');
+    expect(step.said().content).toBe('Compute failed: shade: Shade pass "shade": "input_2" holds the buildings themselves, whose walls and roofs "surfaces" measures. '
+      + `Give it areas with open ground. One drawn in a Map Editor is named by its layer's tag. ${said('the table that came in')}`);
+    expect(step.handed()).toEqual({});
   });
 });
 
