@@ -89,7 +89,7 @@ describe("the form", () => {
   const BLOCKS: InputScope = { slot: 1, label: "Blocks", dataType: "dict", value: { blocks: ["12", "174"], year: 2020 } };
   const LATER: InputScope = { slot: 2, label: "Later" };
   const LOTS: InputScope = { slot: 3, label: "Lots", dataType: "geodataframe" };
-  const from = () => screen.getByLabelText("Widget choices from") as HTMLSelectElement;
+  const from = () => screen.getByLabelText("Choices come from") as HTMLSelectElement;
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   const openForm = (name: string) => {
     click("Add widget");
@@ -145,7 +145,7 @@ describe("the form", () => {
   test("offers no input to a node whose code is not Python", () => {
     renderEditor({ inputs: [listed()], language: "json" });
     openForm("block");
-    expect(screen.queryByLabelText("Widget choices from")).toBeNull();
+    expect(screen.queryByLabelText("Choices come from")).toBeNull();
     expect(screen.getByLabelText("Widget choices")).toBeTruthy();
   });
 

@@ -207,7 +207,7 @@ export function WidgetForm({
       {sources.length > 0 ? (
         <label>
           Choices
-          <select aria-label="Widget choices from" value={from} onChange={(e) => pickFrom(e.target.value)}>
+          <select aria-label="Choices come from" value={from} onChange={(e) => pickFrom(e.target.value)}>
             <option value="">Typed here</option>
             {sources.map((source) => (
               <option key={source.from} value={source.from}>
