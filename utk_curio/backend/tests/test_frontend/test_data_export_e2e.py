@@ -6,7 +6,8 @@ Code tab, and opens on its Widgets tab, which shows only its File name, then
 its Download button, and its Part dropdown once its input holds several
 parts. A File name typed and not yet left is the one
 Download takes. A run writes the data on its input to a file, a table as CSV, a GeoDataFrame as
-GeoJSON and a raster as GeoTIFF, under the File name with its format's
+GeoJSON, or as vector map tiles for a File name that ends in ``.pmtiles``, and a raster as
+GeoTIFF, under the File name with its format's
 extension, and the button names that file. Download saves it; with no result
 of the node's code and widgets as they are, it first runs the node and the
 nodes before it. An empty File name downloads under the name of what feeds the
@@ -221,6 +222,19 @@ def test_a_geodataframe_downloads_as_geojson_whatever_extension_its_file_name_ha
         [447000.0, 4637000.0], [447500.0, 4637800.0],
     ]
     assert "32616" in json.dumps(document.get("crs")), document.get("crs")
+
+
+def test_a_geodataframe_whose_file_name_ends_in_pmtiles_downloads_as_vector_map_tiles(
+    app_frontend: "FrontendPage", current_server: str, page, tmp_path,
+):
+    _enter(page, app_frontend.base_url, current_server, "Data Export map tiles")
+    _source, export = _chain(page, STATIONS_CODE)
+    _name_the_file(page, export, "stations.pmtiles")
+
+    name, body = _download(page, export, tmp_path)
+
+    assert (name, body[:7]) == ("stations.pmtiles", b"PMTiles")
+    expect(_download_button(page, export)).to_have_text("Download stations.pmtiles", timeout=30000)
 
 
 def test_a_raster_downloads_as_a_geotiff_named_after_the_node_feeding_it(
