@@ -36,6 +36,9 @@ GAINED = {
     ("2026-06-01", STREETS, "As built"): (4.8, 2.0), ("2026-06-01", STREETS, "Half as tall"): (3.9, 2.4),
 }
 NEAR = 0.3
+#: Another city: the blocks around Praça da República, one of São Paulo's densest parts, 660 by 660 m of it as OpenStreetMap
+#: had them on 2026-12-30 (© OpenStreetMap contributors, ODbL), without the points that stand alone.
+SAO_PAULO = Path(__file__).with_name("sao-paulo-republica.osm.pbf")
 
 
 def feeds(node_id: str) -> list[str]:

@@ -264,6 +264,8 @@ class TestTowersOnThePark:
 
                 _set(visitor.page, CHANGE, "To scenario", "3")
                 visitor.waits_for("the shorter towers", lambda: _answers(visitor.page, NOVEMBER, PARK, HALF, canvas=False))
+                # What this control compares is saved with the dataflow and not on the page: the server reads it there.
+                assert _steps_sent(visitor.asked) == [], "the page measured the shade again" + visitor.story()
                 picked = time.monotonic()
                 _set(visitor.page, DAYS, "First day, or any of the year", JUNE)
                 visitor.waits_for("summer", lambda: _answers(visitor.page, JUNE, STREETS, HALF, canvas=False))

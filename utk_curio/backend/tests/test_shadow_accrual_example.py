@@ -9,7 +9,7 @@ package's own tests hold it to the recorded run of Autark's page of the paper
 - only the nodes that load know the city, and each Shade node is the package's;
 - the towers go whole and come back half as tall, with the floor area they had;
 - the nodes that add up, compare and weigh do so on a small made-up ground in
-  Sydney whose answers are worked out by hand, their code unchanged;
+  São Paulo whose answers are worked out by hand, their code unchanged;
 - exact rays through the same buildings give the walkthrough's answer.
 
 The libraries are imported inside the tests.
@@ -23,7 +23,7 @@ import re
 
 import pytest
 
-from utk_curio.backend.tests._support.shadow_accrual import EXAMPLE, FLOW, GAINED, NODES, PARK, REPO, SCENARIOS, STREETS, feeds, gained_by_rays, made, run
+from utk_curio.backend.tests._support.shadow_accrual import EXAMPLE, FLOW, GAINED, NODES, PARK, REPO, SAO_PAULO, SCENARIOS, STREETS, feeds, gained_by_rays, made, run
 
 #: The nodes that load: the city and its buildings, the ground and its clock, what a person draws on this city's map, and
 #: in which months its shade is welcome.
@@ -165,17 +165,18 @@ def test_the_tallest_ones_blocks_come_from_stack_blocks():
 # What is added up, on a ground worked out by hand
 # ---------------------------------------------------------------------------
 
-SYDNEY, HERE = 32756, (334000, 6252000)
+#: São Paulo's zone, and a corner by Praça da República.
+ZONE, HERE = 32723, (331900, 7394900)
 
 
 def _ground(tmp_path, name: str, bands: dict, tolerance: str = "2", side: int = 100):
-    """A raster as Measure Shade hands one on: a band for each measure, named, over cells of *side* meters in Sydney."""
+    """A raster as Measure Shade hands one on: a band for each measure, named, over cells of *side* meters in São Paulo."""
     import numpy as np
     import rasterio
 
     (x, y), (rows, cols) = HERE, np.shape(next(iter(bands.values())))
     path = tmp_path / f"{name}.tif"
-    with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows, count=len(bands), dtype="float32", crs=SYDNEY, nodata=float("nan"),
+    with rasterio.open(path, "w", driver="GTiff", width=cols, height=rows, count=len(bands), dtype="float32", crs=ZONE, nodata=float("nan"),
                        transform=rasterio.transform.from_origin(x, y + rows * side, side, side)) as raster:
         for number, (band, values) in enumerate(bands.items(), start=1):
             raster.write(np.array(values, "float32"), number)
@@ -198,7 +199,7 @@ def _parks():
     from shapely.geometry import box
 
     x, y = HERE
-    return gpd.GeoDataFrame({"name": ["North Lawn", 7]}, geometry=[box(x, y + 100, x + 200, y + 200), box(x, y, x + 100, y + 100)], crs=SYDNEY).to_crs(4326)
+    return gpd.GeoDataFrame({"name": ["North Lawn", 7]}, geometry=[box(x, y + 100, x + 200, y + 200), box(x, y, x + 100, y + 100)], crs=ZONE).to_crs(4326)
 
 
 NO = None
@@ -207,12 +208,12 @@ CELLS = {"Without the towers": [[0, 48, 480], [240, NO, 96]], "As built": [[48, 
 
 
 @pytest.fixture
-def sydney(tmp_path):
+def sao_paulo(tmp_path):
     return {name: _shade(tmp_path, name.replace(" ", "-"), minutes) for name, minutes in CELLS.items()}
 
 
-def test_the_shade_of_each_area_and_of_the_rest_counts_open_ground_alone(sydney):
-    table = run("study-area-shade", _parks(), *sydney.values())
+def test_the_shade_of_each_area_and_of_the_rest_counts_open_ground_alone(sao_paulo):
+    table = run("study-area-shade", _parks(), *sao_paulo.values())
     told = table.drop(columns="geometry").to_dict("records")
     keys = ("area", "scenario", "open_ground_ha", "shade_ha", "mean_minutes", "most_minutes")
     assert [tuple(row[key] for key in keys) for row in told] == [
@@ -224,11 +225,11 @@ def test_the_shade_of_each_area_and_of_the_rest_counts_open_ground_alone(sydney)
     assert table.geometry.isna().tolist() == [False, False, True] * 3
 
 
-def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(sydney):
+def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(sao_paulo):
     """North Lawn gains 48 and 96 minutes of 480, so 0.3 ha of shade, both past 30 and one past 60. The middle cell of the
     second row is open in one scenario alone, so it has no change."""
-    areas = run("study-area-shade", _parks(), *sydney.values())
-    change = run("change-in-shade", areas, *sydney.values())
+    areas = run("study-area-shade", _parks(), *sao_paulo.values())
+    change = run("change-in-shade", areas, *sao_paulo.values())
     assert [tuple(row) for row in change["totals"].itertuples(index=False)] == [
         ("North Lawn", "Without the towers", "As built", 0.3, 0, 0.3, 2, 1, 72, 96),
         (7, "Without the towers", "As built", 0, 0, 0, 0, 0, 0, 0),
@@ -240,16 +241,16 @@ def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(
     assert round(float(raster.read(2)[0, 1])) == 48
 
     # Two others by their numbers, where shade goes as well as comes.
-    back = run("change-in-shade", areas, *sydney.values(), before=2, after=3)["totals"]
+    back = run("change-in-shade", areas, *sao_paulo.values(), before=2, after=3)["totals"]
     assert back["from"].unique().tolist() == ["As built"] and back["to"].unique().tolist() == ["Half as tall"]
     lawn, seven, _rest = back.itertuples(index=False)
     assert (lawn.added_ha, lawn.removed_ha, lawn.in_all_ha, lawn.past_30_minutes_ha) == (0, 0.2, -0.2, 0)
     assert (seven.removed_ha, seven.mean_minutes) == (0.1, -40)
 
 
-def test_a_change_refuses_scenarios_that_were_not_measured_alike(sydney, tmp_path):
-    areas = run("study-area-shade", _parks(), *sydney.values())
-    one, _, three = sydney.values()
+def test_a_change_refuses_scenarios_that_were_not_measured_alike(sao_paulo, tmp_path):
+    areas = run("study-area-shade", _parks(), *sao_paulo.values())
+    one, _, three = sao_paulo.values()
     finer = _shade(tmp_path, "finer", CELLS["As built"], tolerance="5")
     with pytest.raises(ValueError, match="the same Sun directions as one within"):
         run("change-in-shade", areas, one, finer, three)
@@ -258,7 +259,7 @@ def test_a_change_refuses_scenarios_that_were_not_measured_alike(sydney, tmp_pat
         run("change-in-shade", areas, one, smaller, three)
 
 
-def test_areas_drawn_by_hand_are_told_apart_by_their_names(sydney):
+def test_areas_drawn_by_hand_are_told_apart_by_their_names(sao_paulo):
     """Two shapes with one name are one area, a shape with no name gets one, areas that take all the ground leave no rest,
     and an area drawn beside the ground that was measured is said by its name."""
     import geopandas as gpd
@@ -267,9 +268,9 @@ def test_areas_drawn_by_hand_are_told_apart_by_their_names(sydney):
     def told(*areas):
         (x, y), shapes = HERE, {}
         shapes = [box(x + left, y + low, x + right, y + high) for _name, left, low, right, high in areas]
-        drawn = gpd.GeoDataFrame({"name": [name for name, *_ in areas]}, geometry=shapes, crs=SYDNEY)
-        table = run("study-area-shade", drawn, *sydney.values())
-        change = run("change-in-shade", table, *sydney.values())["totals"]
+        drawn = gpd.GeoDataFrame({"name": [name for name, *_ in areas]}, geometry=shapes, crs=ZONE)
+        table = run("study-area-shade", drawn, *sao_paulo.values())
+        change = run("change-in-shade", table, *sao_paulo.values())["totals"]
         assert change["area"].tolist() == table.loc[table["number"] == 1, "area"].tolist()
         return [(row.area, row.open_ground_ha) for row in table[table["number"] == 2].itertuples()]
 
@@ -279,26 +280,26 @@ def test_areas_drawn_by_hand_are_told_apart_by_their_names(sydney):
         told(("Lawn", 0, 100, 100, 200), ("Far away", 900, 900, 1000, 1000))
 
 
-def test_a_scenario_with_no_name_is_said(sydney):
+def test_a_scenario_with_no_name_is_said(sao_paulo):
     with pytest.raises(ValueError, match="there are 3, and 2 names"):
-        run("study-area-shade", _parks(), *sydney.values(), names=["One", "Two"])
+        run("study-area-shade", _parks(), *sao_paulo.values(), names=["One", "Two"])
 
 
-def test_what_a_map_shows_is_one_measure_on_the_ground_and_on_the_buildings(sydney):
+def test_what_a_map_shows_is_one_measure_on_the_ground_and_on_the_buildings(sao_paulo):
     """And with nothing on the ground under the least minutes, whichever way they changed."""
     import geopandas as gpd
     from shapely.geometry import box
 
-    buildings = gpd.GeoDataFrame({"building_id": ["a"], "shade_minutes": [300.0], "longest_shade_minutes": [90.0], "minutes": [15]}, geometry=[box(0, 0, 1, 1)], crs=SYDNEY)
-    shown = run("what-to-show", sydney["As built"], buildings, measure="Continuous", least=45)
+    buildings = gpd.GeoDataFrame({"building_id": ["a"], "shade_minutes": [300.0], "longest_shade_minutes": [90.0], "minutes": [15]}, geometry=[box(0, 0, 1, 1)], crs=ZONE)
+    shown = run("what-to-show", sao_paulo["As built"], buildings, measure="Continuous", least=45)
     assert shown["ground"].descriptions == ("minutes",)
     assert [[None if value != value else round(float(value)) for value in row] for row in shown["ground"].read(1)] == [[None, 72, 240], [120, 48, 48]]
     assert shown["buildings"]["minutes"].tolist() == [90] and shown["buildings"].metadata == {"layerType": "buildings"}
-    assert run("what-to-show", sydney["As built"], buildings)["buildings"]["minutes"].tolist() == [300]
+    assert run("what-to-show", sao_paulo["As built"], buildings)["buildings"]["minutes"].tolist() == [300]
 
     # The same node after a change, with no buildings on its second circle.
-    areas = run("study-area-shade", _parks(), *sydney.values())
-    change = run("change-in-shade", areas, *sydney.values(), before=2, after=3)
+    areas = run("study-area-shade", _parks(), *sao_paulo.values())
+    change = run("change-in-shade", areas, *sao_paulo.values(), before=2, after=3)
     shown = run("what-changed", change, least=40)
     assert list(shown) == ["ground"]
     assert [[None if value != value else round(float(value)) for value in row] for row in shown["ground"].read(1)] == [[None, -96, None], [-40, None, None]]
@@ -332,24 +333,42 @@ def test_weights_are_twelve_and_end_at_one():
 
 
 def test_another_city_goes_through_the_nodes_before_the_shade():
-    """A made-up street in Sydney, its ids whole numbers, one height missing and one raised piece, by its own clock."""
+    """A made-up street in São Paulo, its ids whole numbers, one height missing and one raised piece, by its own clock."""
     import geopandas as gpd
     from shapely.geometry import box
 
     x, y = HERE
     town = gpd.GeoDataFrame({
         "building_id": [1, 1, 2, 3], "height": [80.0, 12.0, None, 30.0], "min_height": [0.0, 0.0, 0.0, 20.0], "height_from": ["mapped", "mapped", None, "levels"],
-    }, geometry=[box(x, y, x + 20, y + 20), box(x + 20, y, x + 60, y + 20), box(x + 80, y, x + 90, y + 20), box(x + 900, y, x + 920, y + 20)], crs=SYDNEY)
+    }, geometry=[box(x, y, x + 20, y + 20), box(x + 20, y, x + 60, y + 20), box(x + 80, y, x + 90, y + 20), box(x + 900, y, x + 920, y + 20)], crs=ZONE)
     filled = run("city-layers", town)
     # 80 m and 30 m, a building each: a mean of 55, moved by at most a quarter of it, which is less than their deviation of 25.
     assert 41.2 <= filled["height"].iloc[2] <= 68.8 and filled["height_from"].tolist() == ["mapped", "mapped", "estimated", "levels"]
 
-    area = gpd.GeoDataFrame({"name": ["area"], "time_zone": ["Australia/Sydney"]}, geometry=[box(x - 50, y - 50, x + 10, y + 100)], crs=SYDNEY)
+    area = gpd.GeoDataFrame({"name": ["area"], "time_zone": ["America/Sao_Paulo"]}, geometry=[box(x - 50, y - 50, x + 10, y + 100)], crs=ZONE)
     assert run("buildings-on-the-area", filled, area)["building_id"].tolist() == [1, 1], "a building that reaches in keeps each of its pieces"
     steps = run("days-and-hours", area)
-    assert (steps["counted_from"].iloc[0], len(steps)) == ("8:00 AM AEDT", 1952)
+    assert (steps["counted_from"].iloc[0], len(steps)) == ("8:00 AM UTC-03", 1952)
     year = run("twelve-months", area)
     assert (year["day"].nunique(), sorted(year["month"].unique())) == (365, list(range(1, 13)))
+
+
+def test_a_dense_part_of_another_city_goes_through_them_too():
+    """The real blocks around Praça da República, where buildings stand wall to wall: 897 of them, nine with no height."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    loaded = run("city-buildings", extract=str(SAO_PAULO))
+    assert (len(loaded), loaded["building_id"].nunique(), int(loaded["height"].isna().sum())) == (930, 897, 9)
+    filled, known = run("city-layers", loaded), loaded["height"].notna()
+    mean = loaded[known].groupby("building_id")["height"].max().mean()
+    assert filled.loc[~known, "height"].between(0.75 * mean - 0.1, 1.25 * mean + 0.1).all() and filled.loc[~known, "height"].nunique() == 9
+    assert (filled.loc[known, "height"] == loaded.loc[known, "height"]).all() and (filled["height_from"] == "estimated").sum() == 9
+
+    square = gpd.GeoDataFrame({"name": ["Praça da República"], "time_zone": ["America/Sao_Paulo"]}, geometry=[box(-46.6440, -23.5445, -46.6415, -23.5425)], crs=4326).to_crs(ZONE)
+    reach_in = set(filled.loc[filled.to_crs(ZONE).intersects(square.union_all()), "building_id"])
+    on = run("buildings-on-the-area", filled, square)
+    assert len(reach_in) == 53 and set(on["building_id"]) == reach_in and len(on) == filled["building_id"].isin(reach_in).sum() == 57
 
 
 # ---------------------------------------------------------------------------
@@ -379,15 +398,19 @@ def test_the_walkthrough_tells_these_numbers():
 
 
 def test_what_the_dashboard_carries_fits_its_page():
-    """A dashboard's page holds what its tiles draw, up to 25 MB. The Python nodes' layers are weighed. A cell of a map's
-    raster is 32 bits, written in base64, and a measured building, with its shape and its pieces, under 1.3 kB."""
-    from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES
+    """A dashboard's page holds what its tiles draw, up to 25 MB, by the server's own rule. What a graphics card measures is
+    weighed by its cells, 32 bits each in base64, and by its buildings, each with its shape and its pieces under 1.3 kB."""
+    from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES, dashboard_source_node_ids
 
-    pinned = {node_id for node_id, node in NODES.items() if node.get("dashboardPinned")}
-    assert not pinned & {"without-city", "half-city"}, "each would bring a whole city"
     west, south, east, north = made("the-area").total_bounds
-    cells = (east - west) / 4 * (north - south) / 4
-    rasters = 2 * cells * 4 * 4 / 3  # what the two shade maps draw; the score's is smaller than either
-    measured = (made("buildings-on-the-area")["building_id"].nunique() + 1000) * 1300
-    city = 1_000_000  # the parks, the water and the streets
-    assert rasters * 1.5 + measured + city + len(made("days-and-hours").to_json()) < DEFAULT_PAYLOAD_LIMIT_BYTES * 0.6
+    raster = (east - west) / 4 * (north - south) / 4 * 4 * 4 / 3
+    weighs = {
+        **dict.fromkeys(("the-area", "study-area", "study-area-shade", "change-in-shade", "month-by-month"), 100_000),
+        "city-ground": 1_000_000,  # the parks, the water and the streets
+        "what-to-show": raster + made("buildings-on-the-area")["building_id"].nunique() * 1300,
+        "what-changed": raster, "score-by-weight": raster,  # the score's cells are wider
+        "who-casts-it": 1000 * 1300,
+    }
+    # The controls among the tiles bring none of their inputs: the shade of each scenario, and the shaded buildings.
+    assert dashboard_source_node_ids({"dataflow": FLOW}) == set(weighs)
+    assert sum(weighs.values()) < DEFAULT_PAYLOAD_LIMIT_BYTES * 0.6
