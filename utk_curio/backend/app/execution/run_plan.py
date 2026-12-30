@@ -60,6 +60,16 @@ INTERACTION_PLAN_KIND: str = _RULE["planKind"]
 _FORWARD_BEHAVIORS = frozenset({"note"})
 _FORWARD_TYPES = frozenset({"curio.builtin/note"})
 
+_DATA_POOL_BEHAVIORS = frozenset({"data-pool"})
+_DATA_POOL_TYPES = frozenset({"curio.builtin/data-pool"})
+#: How a node that goes by a Data Pool's tabs reads them: in a list, by their
+#: places in it, each as an input of its own, or the one the pool shows alone.
+COUNTED, EACH, ONE = "counted", "each", "one"
+#: The behaviors of the nodes that go by the tables, the layers or the tabs of
+#: their input (:func:`goes_by_tabs`), and how, as each one's file on the canvas
+#: says (``byTabs``, ``registry/declaredNodes.ts``).
+_BY_TABS_BEHAVIORS = {"autk-grammar": EACH, "data-export": COUNTED, "data-summary": ONE, "edit-features": COUNTED}
+
 
 def interaction_handle_view(handle: object) -> Optional[str]:
     """The id of the view *handle* names (``in/out@<id>``): None for a node's
@@ -164,6 +174,26 @@ def missing_type_message(node_type: object) -> str:
     the card the canvas shows for it (``unresolvedNodeMessage`` in
     ``components/UnresolvedNode.tsx``)."""
     return f"No installed package provides {node_type}"
+
+
+def is_data_pool(node: dict, packages: Optional["TemplateGrammars"] = None) -> bool:
+    """Whether a saved *node* is a Data Pool, as its template declares
+    (``isDataPoolNodeType`` in ``registry/declaredNodes.ts``)."""
+    from utk_curio.backend.app.projects.template_grammars import declares_behavior
+
+    return declares_behavior(node.get("type"), _DATA_POOL_BEHAVIORS, _DATA_POOL_TYPES, packages)
+
+
+def goes_by_tabs(node: dict, packages: Optional["TemplateGrammars"] = None) -> Optional[str]:
+    """How a saved *node* goes by the tables, the layers or the tabs of its
+    input (:data:`COUNTED`, :data:`EACH` or :data:`ONE`), as its template
+    declares: below a Data Pool it reads the pool's tabs, as its page counts
+    them, where any other node, None here, reads the pool's inputs
+    (``workflow_spec.input_by_tabs``). ``goesByTabs`` in
+    ``registry/declaredNodes.ts``."""
+    from utk_curio.backend.app.projects.template_grammars import node_template
+
+    return _BY_TABS_BEHAVIORS.get(node_template(node.get("type"), packages).behavior)
 
 
 def _provided(node_type: str, templates: dict | None, packages: "TemplateGrammars") -> bool:

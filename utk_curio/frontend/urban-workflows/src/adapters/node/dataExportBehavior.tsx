@@ -10,6 +10,7 @@ import { exportDownloadName } from '../../utils/dataExportTarget';
 import { exportParts, type ExportPart } from '../../utils/dataExportParts';
 import { NEEDS_PACKAGE } from '../../utils/nodeRunStatus';
 import { nodeSettingWriter } from '../../utils/nodeSettingsWriters';
+import { withEveryTab } from '../../utils/poolNumbers';
 import { runKeyOf } from '../../utils/references/runKeys';
 import { DataExportPartPicker } from './DataExportPartPicker';
 
@@ -142,7 +143,8 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
       return null;
     }
   }, [upstreamId, getNode]);
-  const input = data.input && typeof data.input === 'object' ? (data.input as any) : null;
+  // A Data Pool's tables with no rows are parts too, each in its place: the zip holds them.
+  const input = useMemo(() => (data.input && typeof data.input === 'object' ? withEveryTab(data.input) : null), [data.input]);
 
   // The parts the input holds, read once per input while the node is wired.
   const partsKey = wired ? inputKey(input) : null;
@@ -300,4 +302,4 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
   return { controlsComponent, ownWidgets: OWN_WIDGETS };
 };
 // Its Part list, and the zip its run writes, hold each table and raster of a Data Pool's tabs.
-useDataExportBehavior.byTabs = true;
+useDataExportBehavior.byTabs = 'counted';

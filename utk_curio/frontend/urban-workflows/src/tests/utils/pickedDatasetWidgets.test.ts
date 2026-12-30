@@ -105,6 +105,18 @@ describe("what the node reads and takes", () => {
     );
   });
 
+  test("a drop on one whose input's connection was deleted is refused, naming no input to change", () => {
+    const left = { ...PICKED, options: { ...PICKED.options, pickedBy: "input_?.camera" } };
+    expect(pickedDropRefusal([left], STARTER)).toBe(
+      "Data is picked by input_?.camera, and the edge for this input was deleted. "
+        + "Write input_<k>.camera in its pickedBy, for a circle that has one.",
+    );
+    // Its code is at fault: it is no node that waits for its data.
+    const scope = { widgets: normalizeWidgets([left]), inputs: [{ slot: 0, dataType: "dict" }] };
+    const { problems } = resolveReferences(STARTER, scope, "python");
+    expect([problems.length, waitsForData(problems[0], scope)]).toEqual([1, false]);
+  });
+
   test("a plain Data box takes a drop", () => {
     expect(pickedDropRefusal([{ name: "data", type: "dataset", label: "Data", default: "" }], STARTER)).toBeNull();
   });

@@ -886,6 +886,25 @@ class TestDrawnOnTheMap:
         with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are table_osm_roads\."):
             _edit(wrapper, [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id")
 
+    @pytest.mark.parametrize("gone, says", [
+        ("input_1", "the input has no layer input_1. Its layers are none with a name."),
+        ("input_?", "input_?: the edge for this input was deleted. Delete the edits on it, or switch them off."),
+    ], ids=["the-last", "one-the-canvas-closed-up-over"])
+    def test_an_edit_of_an_input_that_went_never_lands_on_the_only_table_left(self, gone, says):
+        """Two tables of the same buildings fed the node, and one connection
+        was deleted. An edit of its table, named after that input, is refused,
+        and switched off it stops nothing. A name a table lost on the way still
+        means the only one there is."""
+        left = gpd.GeoDataFrame({"building_id": [7, 8], "height": [10, 20]},
+                                geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1)], crs=3395)
+        raised = {"op": "set", "layer": gone, "ids": [7], "column": "height", "value": 99}
+        with pytest.raises(ValueError) as refused:
+            _edit(left, [raised], key="building_id")
+        assert str(refused.value) == f"Map Editor: {says}"
+        assert list(_edit(left, [{**raised, "enabled": False}], key="building_id")["height"]) == [10, 20]
+        out = _edit(left, [{**raised, "layer": "table_osm_buildings"}], key="building_id")
+        assert list(out["height"]) == [99, 20]
+
     def test_the_only_layer_of_an_input_is_named_by_that_input_too_whatever_its_own_name(self):
         """The node's map shows no name a table gives itself: the table is
         called as its input is, which an edit made on the map writes. Where no

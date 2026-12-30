@@ -85,6 +85,14 @@ test("tells of the runs of every circle", async () => {
   expect(await toldOf({ dataType: "outputs", data: [ref("load-1"), ref("rain-1")] })).toEqual(["load-1", "rain-1"]);
 });
 
+test.each(["tabs", "tab"])("tells of the runs above a node that goes by a Data Pool's %s", async (dataType) => {
+  await run("load", "load-1");
+  await run("rain", "rain-1");
+  await run("summary", "summary-1", { dataType, data: [ref("load-1"), ref("rain-1")] });
+
+  expect(await toldOf(ref("summary-1"))).toEqual(["summary-1", "load-1", "rain-1"]);
+});
+
 test.each([
   ["it stored", {}],
   ["stored already", { storedAs: "map-1" }],

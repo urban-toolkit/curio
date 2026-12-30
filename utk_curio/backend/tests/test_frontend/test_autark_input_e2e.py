@@ -5,7 +5,8 @@ run, and when the loader runs it fills with a starter document chosen from the
 input (``utils/autkDefaultSpec.ts``). An input it cannot draw is refused with the
 reason, in the node body and in its error, instead of an empty map under a green
 Done. A layer autk-db refuses, here for a polygon that collapses on its 1 cm
-grid, gives autk-db's reason alone, with no CRS advice (#899). A DataFrame with
+grid, gives autk-db's reason alone, with no CRS advice (#899), and a map that
+only draws that layer, which goes without autk-db, draws it. A DataFrame with
 a geometry column is drawn. A node with several inputs draws a layer from each
 (#662), and a layer chip on an input of one frame with no layer name draws that
 frame, whatever the chip names. A table the document does not draw, loaded
@@ -69,6 +70,11 @@ pytestmark = pytest.mark.accounts
 LOADER_ID = "autk-input-loader"
 AUTK_ID = "autk-input-map"
 MAP_ON_INPUT = json.dumps({"map": {"layerRefs": [{"dataRef": "input_0"}]}}, indent=2)
+#: The same map in a workspace the document sets up, which autk-db holds: a map
+#: that only draws its input goes without it (adapters/node/autkDrawnDirectly.ts).
+MAP_ON_A_GRID = json.dumps(
+    {"workspaces": [{"coordinateFormat": "EPSG:3395", "precisionGrid": 0.01}], **json.loads(MAP_ON_INPUT)}, indent=2,
+)
 
 GDF_LOADER = (
     "import geopandas as gpd\n"
@@ -612,17 +618,17 @@ def test_a_polygon_that_collapses_on_the_grid_is_refused_with_autk_dbs_reason_al
     app_frontend: "FrontendPage", current_server: str, page, play_run,
 ):
     """#899: autk-db refuses a layer when one of its polygons collapses on the
-    workspace's 1 cm grid. The node's error is autk-db's message under the
-    layer's name. It carries no CRS advice, since the coordinates are the
-    degrees the frame declares; autk-grammar 4.4.0 added that advice to every
-    load error.
+    workspace's 1 cm grid, which the document here sets up. The node's error is
+    autk-db's message under the layer's name. It carries no CRS advice, since
+    the coordinates are the degrees the frame declares; autk-grammar 4.4.0 added
+    that advice to every load error.
 
     *play_run* ``held`` plays the order run 46179807052 had, as the test above
     does."""
     if play_run == "held":
         page.add_init_script(_map_draws_first_script(AUTK_ID))
     _open(page, app_frontend, current_server, username="autark_input_grid",
-          spec=_spec(FLAT_POLYGON_LOADER, MAP_ON_INPUT))
+          spec=_spec(FLAT_POLYGON_LOADER, MAP_ON_A_GRID))
     adapter = webgpu_adapter(page)
     assert adapter, f"running an Autark node needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
@@ -636,6 +642,23 @@ def test_a_polygon_that_collapses_on_the_grid_is_refused_with_autk_dbs_reason_al
     assert "coordinateFormat" not in error, error
     if play_run == "held":
         _assert_the_map_drew_first(page)
+
+
+def test_a_map_that_only_draws_a_layer_draws_it_beside_a_polygon_with_no_area(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """The same layer on a map that only draws its input, which goes without
+    autk-db: the polygon with no area takes nothing from the box beside it. The
+    map ends in Done, with both rows on it."""
+    _open(page, app_frontend, current_server, username="autark_input_flat",
+          spec=_spec(FLAT_POLYGON_LOADER, MAP_ON_INPUT))
+    require_webgpu(page)
+
+    run_node_and_wait_for_the_maps_it_feeds(page, LOADER_ID, [AUTK_ID], node_type="DATA_LOADING", timeout_ms=120000)
+    status = play_node_and_wait_for_its_run(page, AUTK_ID, node_type="autk-grammar", timeout_ms=120000)
+    assert status == "done", f"the map did not draw: {read_node_error_text(node_locator(page, AUTK_ID))}"
+    state = page.evaluate("(id) => window.__curio_mapState(id)", AUTK_ID)
+    assert (state["input_0"]["drawn"], state["input_0"]["rows"]) == (2, 2), state
 
 
 def test_a_play_that_reaches_the_map_while_it_draws_its_input_ends_once_its_own_drawing_hands_on(

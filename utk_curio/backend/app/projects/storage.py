@@ -1242,8 +1242,9 @@ def write_manifest(
     thumbnail_accent: str = "peach",
     produced_at: Optional[Dict[str, Optional[str]]] = None,
 ) -> Path:
-    """Write ``manifest.json``. *produced_at* maps a node id to when the server
-    first saw that node's output; an entry without one counts as oldest."""
+    """Write ``manifest.json``. *produced_at* maps a node id to when that node's
+    output was last made or reused (``services._merge_outputs``); an entry
+    without one counts as oldest."""
     d = ensure_project_dir(user_key, project_id)
     p = d / "manifest.json"
     entries: List[Dict] = []

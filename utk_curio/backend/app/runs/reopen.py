@@ -205,13 +205,13 @@ class _Steps:
         when its turn comes, *outputs*, and *made* says what made each output
         by its name: whoever walks sets both for each node it is given, and a
         node a run forwards hands its input on by itself."""
-        from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
+        from utk_curio.backend.app.execution.run_engine import step_input
 
         for level in self.plan.levels:
             for node_id in level:
                 step = self.plan.steps[node_id]
                 if step.role == "forward":
-                    input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
+                    input_ref = step_input(self.plan, node_id, outputs)
                     if input_ref is not None:
                         outputs[node_id] = input_ref
                     continue
@@ -225,10 +225,10 @@ class _Steps:
         of Curio, the last one made from what makes this input tells: the
         input can have been made again since, and hold another value. Both None
         when no output does."""
-        from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
+        from utk_curio.backend.app.execution.run_engine import reads_no_input, step_input
 
         step = self.plan.steps[node_id]
-        input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
+        input_ref = step_input(self.plan, node_id, outputs)
         # A node waiting on a missing input has nothing to key.
         if input_ref is None and not reads_no_input(step) and self.plan.spec.upstream_nodes(node_id):
             return None, None
@@ -696,12 +696,13 @@ def shown_outputs(
     only a browser runs it, shows what reaches its input as a node a run
     forwards does, with the role ``forward``, unless a node above it is one
     only a browser runs. The node *fed* names, whatever runs it, shows its
-    input alone, never what it made of it: with the role ``forward``, or none
+    input alone, never what it made of it, as its page shows it
+    (``run_engine.tabs_input``): with the role ``forward``, or none
     and the role ``browser`` when only a browser holds a part of it. A
     dataflow that cannot be planned gives the outputs :func:`last_results`
     gives, *fed*'s left out, and no role. Nothing runs and nothing is
     written."""
-    from utk_curio.backend.app.execution.run_engine import PlanError, node_input, reads_no_input
+    from utk_curio.backend.app.execution.run_engine import PlanError, node_input, reads_no_input, tabs_input
 
     refs = last_results(owner, user_key, project_id, spec, saved, member=member, kept_on=kept_on)
     outputs = {ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""} for ref in refs}
@@ -729,7 +730,7 @@ def shown_outputs(
                 if given is not None:
                     outputs[node_id] = given
     if fed in plan.steps:
-        given = node_input(plan.spec, fed, outputs)
+        given = tabs_input(plan, fed, outputs)
         outputs.pop(fed, None)
         roles[fed] = "browser" if any(
             roles.get(upstream) == "browser" for upstream in plan.spec.upstream_nodes(fed)

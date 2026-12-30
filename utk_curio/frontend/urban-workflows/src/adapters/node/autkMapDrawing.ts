@@ -41,6 +41,7 @@ import {
     drawFailed, drawsSomething, loadImage, overlayOf, PICTURE_WARNING, pictureWithinBounds, pngOf, scaledCopy,
     scaleWithin, svgPicture, type ImageLoader, type Overlay, type ViewPicture,
 } from '../../utils/viewPictures';
+import { RunCancelled } from './autkDbClose';
 
 type KeptMap = Pick<AutkMap, 'requestRender' | 'destroy'>;
 
@@ -168,6 +169,32 @@ function renderForReading(maps: Iterable<Pick<AutkMap, 'requestRender'>>): Promi
 export async function mapsShown(grammar: unknown): Promise<void> {
     await renderForReading(grammarMaps(grammar));
     await renderForReading([]);
+}
+
+/**
+ * How long a run waits for the page to show it (`runShown`), in milliseconds:
+ * a hidden page draws no frames, and a loaded graphics card can hold one back.
+ */
+const RUN_SHOWN_WITHIN_MS = 100;
+
+/**
+ * Wait until the page has shown that the node runs: a task of its own, once
+ * the page's next frame is drawn, or RUN_SHOWN_WITHIN_MS later. A run on its
+ * layers in memory (autkLayersInMemory) can go from its start to its end in
+ * one task, in which the page draws nothing and nothing else reads it. The
+ * node then keeps the Done of its last run until it has drawn again, seconds
+ * later for a large layer. Fails only with `RunCancelled`, when *signal*, its
+ * run's, aborts first.
+ */
+export async function runShown(signal?: AbortSignal): Promise<void> {
+    await new Promise<void>((resolve) => {
+        const late = setTimeout(resolve, RUN_SHOWN_WITHIN_MS);
+        requestAnimationFrame(() => {
+            clearTimeout(late);
+            setTimeout(resolve, 0);
+        });
+    });
+    if (signal?.aborted) throw new RunCancelled();
 }
 
 /**

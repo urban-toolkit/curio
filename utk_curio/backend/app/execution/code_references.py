@@ -246,6 +246,29 @@ def picked_by(widget: dict) -> tuple[int, str | None] | None:
     return int(match.group(1)), match.group(2)
 
 
+#: A ``pickedBy`` whose input's edge was deleted, ``input_?`` or
+#: ``input_?.camera``, as that input's chip reads in the code. It names no
+#: circle, so nothing picks the widget's dataset. The canvas writes it as it
+#: closes a node's circles up. Kept in sync with ``GONE_PICK_RE`` in
+#: ``widgetModel.ts``.
+GONE_PICK_RE = re.compile(r"^input_\?(?:\.(.+))?$")
+
+
+def gone_pick(widget: dict) -> str | None:
+    """What is said of a dataset widget whose picking input's edge was
+    deleted, or None for any other widget; ``gonePick`` in ``widgetModel.ts``."""
+    options = widget.get("options") if isinstance(widget.get("options"), dict) else {}
+    by = options.get("pickedBy")
+    match = GONE_PICK_RE.fullmatch(by) if isinstance(by, str) else None
+    if match is None:
+        return None
+    named = "input_<k>" + (f".{match.group(1)}" if match.group(1) is not None else "")
+    return (
+        f"{widget.get('label') or widget.get('name')} is picked by {by}, and the edge for this input was deleted. "
+        f"Write {named} in its pickedBy, for a circle that has one."
+    )
+
+
 def picked_choices(widget: dict) -> dict:
     """``{value: dataset id}``: a picked dataset widget's choices, or {}."""
     options = widget.get("options") if isinstance(widget.get("options"), dict) else {}
@@ -324,7 +347,7 @@ def _picked(reference: str, widget: dict, inputs: list, language: str) -> tuple[
     by = (widget.get("options") or {}).get("pickedBy")
     if language != "python":
         return None, f"{reference}: {label} is picked by {by}, and only a Python node's code reads it."
-    problem = pick_problem(widget)
+    problem = gone_pick(widget) or pick_problem(widget)
     if problem is not None:
         return None, f"{reference}: {problem}"
     slot, key = picked_by(widget)

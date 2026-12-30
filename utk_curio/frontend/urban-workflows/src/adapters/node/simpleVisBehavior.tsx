@@ -26,9 +26,11 @@ import {
   inputTabsAtOnce,
   previewedInput,
   readInputTabs,
+  tabsInAll,
   type InputRead,
   type InputReadOptions,
 } from '../../utils/inputTabs';
+import { tabNumbers } from '../../utils/poolNumbers';
 import { poolTabKind, type PoolTabKind } from '../../utils/poolTabs';
 import {
   registerNodeSettingWriter,
@@ -107,18 +109,22 @@ interface InputView {
   inputs: any[];
   /** Their tabs, in order: a tab per table, layer, raster or value. */
   tabs: any[];
+  /** The number of each tab, those of tables with no rows counted, as a Data Pool titles its own. */
+  numbers: number[];
   /** What each tab's text reads: its own data, else what was read of its input. */
   values: any[];
   /** Whether what was read of an input is a table, rows or none. */
   tabular: boolean;
 }
 
-const NO_VIEW: InputView = { inputs: [], tabs: [], values: [], tabular: false };
+const NO_VIEW: InputView = { inputs: [], tabs: [], numbers: [], values: [], tabular: false };
 
-function viewOf(reads: InputRead[]): InputView {
+function viewOf(input: any, reads: InputRead[]): InputView {
+  const { tabs, noRows } = tabsInAll(input, reads);
   return {
     inputs: reads.map((read) => read.input),
-    tabs: reads.flatMap((read) => read.tabs),
+    tabs,
+    numbers: tabNumbers(tabs.length, noRows),
     values: reads.flatMap((read) => read.tabs.map((tab) => (tab?.data !== undefined ? tab : read.read))),
     tabular: reads.some((read) => isTabularPayload(read.read)),
   };
@@ -254,7 +260,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // their artifact.
   const initial = useMemo(() => inputTabsAtOnce(inputsOf(data.input), READ), []);
   // The view's inputs and their tabs, and the open one, which the view shows.
-  const [view, setView] = useState<InputView>(() => (initial ? viewOf(initial) : NO_VIEW));
+  const [view, setView] = useState<InputView>(() => (initial ? viewOf(data.input, initial) : NO_VIEW));
   const [openTab, setOpenTab] = useState<number>(0);
   const viewRef = useRef<InputView>(view);
   const openTabRef = useRef<number>(0);
@@ -379,7 +385,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
           nodeExecProv(startTime, startTime, workflowNameRef.current, data.nodeId, mapTypes(typesInput), mapTypes(typesInput), '');
         }
 
-        show(viewOf(reads));
+        show(viewOf(input, reads));
 
         // Downstream first, then the outcome: the outcome is what tells a Run All
         // this node is done, and the nodes it feeds must have the rows by then.
@@ -565,7 +571,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
     // the open one. One tab shows alone, with no strip.
     const inTabs = (body: React.ReactNode) => (view.tabs.length > 1 ? (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <FrameTabs tabs={view.tabs} activeKey={String(openTab)} onSelect={selectTab} testId="simple-view-tabs" />
+        <FrameTabs tabs={view.tabs} numbers={view.numbers} activeKey={String(openTab)} onSelect={selectTab} testId="simple-view-tabs" />
         <div style={{ flex: 1, minHeight: 0 }}>{body}</div>
       </div>
     ) : body);

@@ -21,7 +21,8 @@ from utk_curio.backend.app.execution.code_references import (
     picked_slots,
     resolve_references,
 )
-from utk_curio.backend.app.execution.run_plan import is_interaction_edge
+from utk_curio.backend.app.execution.run_plan import EACH, ONE, is_interaction_edge
+from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, POOL_TAB, POOL_TABS
 
 
 def named_input_slot(edge: dict) -> int | None:
@@ -441,11 +442,12 @@ class WorkflowSpec:
     def input_refs(self, node_id: str, input_ref) -> dict:
         """``{circle: reference}``: what each wired circle of *node_id* holds,
         out of *input_ref*, one upstream's output or an ``outputs`` bundle in
-        circle order, as a run hands it the node."""
+        circle order, as a run hands it the node. A Data Pool's (``tabs``) is
+        told by its first input."""
         slots = self.input_slots(node_id)
         if not isinstance(input_ref, dict) or not slots:
             return {}
-        if input_ref.get("dataType") == "outputs" and isinstance(input_ref.get("data"), list):
+        if input_ref.get("dataType") in LISTS_INPUTS and isinstance(input_ref.get("data"), list):
             return dict(zip(slots, input_ref["data"]))
         return {slots[0]: input_ref} if len(slots) == 1 else {}
 
@@ -673,17 +675,85 @@ def parse_workflow_dict(
 # "dataType": <sandbox data type | "outputs">}``.
 
 
+def bundled(ref: dict) -> dict:
+    """*ref*, what a node hands on, as a run on the server holds it
+    (``run_engine.node_input``): several inputs, as a Data Pool or a view of
+    several gathers them, are an ``outputs`` bundle."""
+    return {"dataType": "outputs", "data": ref["path"]} if isinstance(ref.get("path"), list) else ref
+
+
 def several_inputs(refs: list) -> dict:
-    """The reference of several inputs, *refs*, in circle order. One that is
-    several itself, as a Data Pool or a view of several inputs hands them on,
-    is the bundle a run on the server holds in its place
-    (``run_engine.node_input``)."""
-    return {
-        "path": [
-            {"dataType": "outputs", "data": ref["path"]} if isinstance(ref.get("path"), list) else ref for ref in refs
-        ],
-        "dataType": "outputs",
-    }
+    """The reference of several inputs, *refs*, in circle order, one that is
+    several itself among them (:func:`bundled`)."""
+    return {"path": [bundled(ref) for ref in refs], "dataType": "outputs"}
+
+
+def with_every_tab(handed: dict) -> dict:
+    """*handed*, what a page says a Data Pool holds, with the tables with no
+    rows it names beside the pool's tabs (``noRows``) among them, each in the
+    place its number says; *handed* itself when it names none.
+    ``withEveryTab`` in ``utils/poolNumbers.ts``."""
+    if not isinstance(handed.get("noRows"), list):
+        return handed
+    several = handed.get("dataType") == "outputs" and isinstance(handed.get("data"), list)
+    tabs = list(handed["data"]) if several else [{key: held for key, held in handed.items() if key != "noRows"}]
+    named = [one for one in handed["noRows"] if isinstance(one, dict) and isinstance(one.get("at"), int)]
+    for one in sorted(named, key=lambda one: one["at"]):
+        tabs.insert(one["at"], one.get("tab"))
+    return {"dataType": "outputs", "data": tabs}
+
+
+def as_tabs(handed, how: str):
+    """*handed*, what a Data Pool hands on in a run on the server, for a node
+    that goes by the pool's tabs, *how* (``run_plan.goes_by_tabs``): under the
+    type by which the sandbox gives it the tabs, or the one tab, in its place
+    (``stored_inputs.OF_A_POOL``), or as it is where that is the same. So are a
+    table, a raster or a value alone, the pool's one tab, and several inputs of
+    one table each, whose list counts as the pool does, those with no rows too.
+    One that may hold several (``WRAPPER_KINDS``) is opened, but a pool's only
+    one by a node that counts places: each thing in a tuple or a dict has its
+    own there, and in a list, which may hold values, the pool makes no tab of
+    those. The tabs a page gives in the place of the inputs count with those of
+    tables with no rows (:func:`with_every_tab`), but for the one tab.
+    ``tabsAlone`` in ``utils/flowOutputRef.ts``."""
+    from utk_curio.backend.app.execution.node_exec import WRAPPER_KINDS, _named_output
+
+    if not isinstance(handed, dict):
+        return handed
+    if how != ONE:
+        handed = with_every_tab(handed)
+    gathered = handed.get("dataType") == "outputs" and isinstance(handed.get("data"), list) and _named_output(handed) is None
+    inputs = handed["data"] if gathered else [handed]
+    kinds = {str(one.get("dataType") or "") for one in inputs if isinstance(one, dict)} & WRAPPER_KINDS
+    if how == ONE:
+        return {"dataType": POOL_TAB, "data": inputs} if gathered or kinds else handed
+    opened = kinds if gathered or how == EACH else kinds & {"list", ""}
+    return {"dataType": POOL_TABS, "data": inputs} if opened else handed
+
+
+def input_by_tabs(spec, node_id: str, outputs: dict, *, forwards, pools, how: str):
+    """What *node_id*, a node that goes by the tabs of its input, *how*
+    (``run_plan.goes_by_tabs``), reads: what ``run_engine.node_input`` gives any
+    other node, with each Data Pool above it handing on its tabs
+    (:func:`as_tabs`), straight to it or through the views between. *outputs* is
+    what each node hands on, *forwards* the nodes that hand on their input, and
+    *pools* the Data Pools among them."""
+    def handed(source, below):
+        held = outputs.get(source)
+        if source in pools:
+            return as_tabs(held, how)
+        # A view shows what it is given, unless the run holds its output alone.
+        through = source in forwards and held is not None and source not in below
+        given = reads(source, below) if through else None
+        return held if given is None else given
+
+    def reads(reader, below=()):
+        values = [handed(source, (*below, reader)) for source in spec.upstream_nodes(reader)]
+        if not values or any(value is None for value in values):
+            return None
+        return values[0] if len(values) == 1 else {"dataType": "outputs", "data": values}
+
+    return reads(node_id)
 
 
 def resolve_node_input(spec, node_id: str, outputs: dict) -> dict:
