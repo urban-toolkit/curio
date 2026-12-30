@@ -98,16 +98,14 @@ def made(node_id: str, **values):
 # Exact rays
 # ---------------------------------------------------------------------------
 
-@lru_cache(maxsize=None)
-def _city():
-    """The buildings in the meters of the place's zone: their footprints, bases
-    and tops, and how far the zone's north is turned from the true one there. A
+def city_of(buildings, place) -> tuple:
+    """*buildings* in the meters of *place*'s zone: their footprints, bases and
+    tops, and how far the zone's north is turned from the true one there. A
     piece with no height stands 6 m above its base, as on an Autark map."""
     import shapely
     from pyproj import Proj
 
-    buildings, place = made("city-buildings"), made("the-park")
-    zone, middle = place.estimate_utm_crs(), place.union_all().centroid
+    zone, middle = place.estimate_utm_crs(), place.to_crs(4326).union_all().centroid
     shapes = buildings.to_crs(zone).geometry.values
     base = np.nan_to_num(buildings["min_height"].to_numpy(float))
     top = buildings["height"].to_numpy(float)
@@ -115,12 +113,18 @@ def _city():
     return zone, Proj(zone).get_factors(middle.x, middle.y).meridian_convergence, shapely.STRtree(shapes), np.asarray(shapes), base, top
 
 
-def minutes_in_the_sun(places: np.ndarray, suns: list[dict]) -> np.ndarray:
+@lru_cache(maxsize=None)
+def _city():
+    return city_of(made("city-buildings"), made("the-park"))
+
+
+def minutes_in_the_sun(places: np.ndarray, suns: list[dict], city: tuple | None = None) -> np.ndarray:
     """The minutes of each step that each of *places*, x and y on the ground,
-    is in the sun: a row for each place and a column for each step."""
+    is in the sun: a row for each place and a column for each step. *city* is
+    :func:`city_of`'s, this example's unless given."""
     import shapely
 
-    _zone, turned, footprints, shapes, base, top = _city()
+    _zone, turned, footprints, shapes, base, top = city or _city()
     out = np.zeros((len(places), len(suns)))
     for column, sun in enumerate(suns):
         way = np.radians(sun["azimuth"] - turned)
