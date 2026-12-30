@@ -1,0 +1,36 @@
+{
+ "id": "data.nyc.manhattan-indicators",
+ "name": "Manhattan's neighborhoods and what is in them",
+ "version": "1.0.0",
+ "format": "bundle",
+ "description": "Where things are in Manhattan: 61,967 arrests, 14,058 noise complaints, 12,309 restaurants, 372 public schools, 153 subway stations, 65,423 street trees, 2,912 new buildings, each a point, and 41,714 lots with the share of the floor area allowed there that is built, and 40,056 with the year of their building. Loads as a dict: areas, the 32 neighborhoods where people live, each with its name and its outline; points, each with its kind and, for the lots, its value; and measures, what each kind counts, over what time, in what unit, and whether more of it is better or less. From NYC Open Data and the MTA's open data: Neighborhood Tabulation Areas 2020 (9nt8-h7nd) and PLUTO (64uk-42ks) of the Department of City Planning, NYPD arrests of 2024 (8h9b-rp9u), noise complaints to 311 of March 2025 (erm2-nwe9), the Health Department's restaurants (43nn-pn8j), the schools of 2019 to 2020 (wg9x-4ke6), the subway stations (39hk-dx4f of data.ny.gov), the street tree census of 2015 (uvpi-gqnh), and the places with a permit for a new building since 1992 (ipu4-2q9a).",
+ "publisher": "City of New York",
+ "license": "NYC Open Data Terms of Use",
+ "tags": [
+  "new-york",
+  "manhattan",
+  "neighborhoods",
+  "indicators",
+  "points",
+  "bundle"
+ ],
+ "dataFile": "data/bundle.json",
+ "compatibility": {
+  "major": 1
+ },
+ "sourceLabel": "NYC Open Data and data.ny.gov",
+ "rowCount": null,
+ "featureCount": null,
+ "schema": null,
+ "createdAt": "2026-11-16T00:00:00Z",
+ "updatedAt": "2026-11-16T00:00:00Z",
+ "sourceUpdatedAt": null,
+ "sourceEncoding": null,
+ "groupId": null,
+ "layerName": null,
+ "producerNodeId": null,
+ "producerNodeType": null,
+ "producerDataflowId": null,
+ "producerDataflowName": null,
+ "upstreamInputs": null
+}
