@@ -666,7 +666,7 @@ def _with_tables_among_them(layers):
 
 
 FORMS = {
-    "an Autark node's records": lambda: _autark_layers(),
+    "an Autark node's records": _autark_layers,
     "an Autark node's layers after a compute step": lambda: _through_a_compute_step(_autark_layers()),
     "the same with tables among them": lambda: _with_tables_among_them(_autark_layers()),
     "a Python node's dict": lambda: dict(zip(("area", "place"), _through_a_compute_step(_autark_layers()))),
@@ -825,7 +825,7 @@ def test_a_new_node_lists_the_eight_hours_of_a_june_solstice_and_the_next_node_r
     assert out["time"].iloc[[0, -1]].tolist() == ["2027-06-21T08:07:30Z", "2027-06-21T15:52:30Z"]
     assert out["clock"].iloc[[0, -1]].tolist() == ["8:08 AM EDT", "3:53 PM EDT"]
     assert set(out["counted_from"]) == {"8:00 AM EDT"} and set(out["counted_to"]) == {"4:00 PM EDT"}
-    assert out["azimuth"].is_monotonic_increasing and out["azimuth"].iloc[0] < 90 < 180 < out["azimuth"].iloc[-1] < 270
+    assert out["azimuth"].is_monotonic_increasing and out["azimuth"].iloc[0] < 90 and 180 < out["azimuth"].iloc[-1] < 270
     assert out["clock"].iloc[out["elevation"].argmax()] == "12:53 PM EDT"
     # The highest the sun gets there: 90 degrees less the latitude, more the tilt of the Earth.
     assert out["elevation"].max() == pytest.approx(90 - PLACES["New York"][0] + 23.44, abs=0.05)

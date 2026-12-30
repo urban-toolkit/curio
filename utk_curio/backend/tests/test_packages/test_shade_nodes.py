@@ -219,7 +219,7 @@ def test_a_run_on_the_server_leaves_it_to_a_browser_and_a_dashboard_carries_it(t
         "metadata": {"widgets": _template(template_id)["widgets"]}, "dashboardPinned": True,
     }
     assert node_role(node) == "browser" and not passes_through(node)
-    page = build_dashboard_payload(spec={"dataflow": {"nodes": [node], "edges": []}}, output_refs=[], fetch_envelope=lambda name: pytest.fail(name))
+    page = build_dashboard_payload(spec={"dataflow": {"nodes": [node], "edges": []}}, output_refs=[], fetch_envelope=pytest.fail)
     assert page.outputs == {}
 
 
