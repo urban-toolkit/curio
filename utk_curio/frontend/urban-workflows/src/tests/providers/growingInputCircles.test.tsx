@@ -569,6 +569,22 @@ describe('deleting an edge, with a dataset an input picks', () => {
     ]);
   });
 
+  test('a menu follows the input that lists its choices, and says when that one went', async () => {
+    const widgets = ['input_1.schemes', 'input_0'].map((choicesFrom, k) => ({
+      name: `menu_${k}`, type: 'choice', label: `Menu ${k}`, default: '', value: 'WSM6', options: { choicesFrom },
+    }));
+    await fedByThree(PYTHON, 'return [!! menu_0 !!]', { widgets });
+    await disconnect('a');
+    expect(dataOf('t').widgets.map((w: any) => w.options)).toEqual([{ choicesFrom: 'input_0.schemes' }, { choicesFrom: 'input_?' }]);
+    const listed = [0, 1].map((slot) => ({ slot, dataType: 'dict', value: { schemes: ['WSM6'] } }));
+    const written = (code: string) => resolveReferences(code, { widgets: dataOf('t').widgets, inputs: listed }, 'python');
+    expect(written('return [!! menu_0 !!]')).toEqual({ code: 'return "WSM6"', problems: [] });
+    expect(written('return [!! menu_1 !!]').problems.map((p) => p.message)).toEqual([
+      'Menu 1 takes its choices from input_?, and the edge for this input was deleted. '
+        + 'Edit the widget to take them from another input.',
+    ]);
+  });
+
   test('several edges deleted at once move each pick to its own input', async () => {
     await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_2.camera', 'input_1', 'input_0') });
     await disconnect('a', 'b');
