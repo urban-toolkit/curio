@@ -38,7 +38,7 @@ import pytest
 
 from .test_autark_shade_e2e import PYTHON, _block, _code, _rows
 from .test_autark_view_impact_e2e import _autark, _node, _open, _stored
-from .test_widget_tags_e2e import _open_tab, _set_number
+from .test_widget_tags_e2e import _open_tab
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
     REPO_ROOT,
@@ -64,6 +64,7 @@ GROUND, INSIDE, CASTERS = "ground", "inside-each-yard", "who-shades"
 MAP, BY_YARD, READS, BY_BUILDING = "ground-map", "yards-chart", "reads", "buildings-chart"
 #: How far a yard's minutes in shade may be from the count, and how long the day of the test is.
 MINUTES, COUNTED = 2, 6 * 60
+WIDGETS_TAB = '.nav-link[data-rr-ui-event-key="widgets"]'
 
 
 def _of_the_package(node_id: str, template_id: str, x: int, y: int, **values) -> dict:
@@ -164,12 +165,26 @@ def _cells(table: dict) -> list[float]:
     return [value for (value,) in values if not math.isnan(value)]
 
 
+def _set(page, node_id: str, name: str, label: str, value: float) -> None:
+    """Type *value* in the control *label* of a node's Widgets tab and leave it, as a person does, until its widget *name* holds it."""
+    control = node_locator(page, node_id).locator("[data-widget-controls]").get_by_label(label, exact=True)
+    control.fill(str(value))
+    control.press("Tab")
+    page.wait_for_function(
+        """([id, name, value]) => (window.__curio_reactFlow.getNodes().find((node) => node.id === id)?.data.widgets ?? [])
+            .some((widget) => widget.name === name && widget.value === value)""",
+        arg=[node_id, name, value], timeout=15000,
+    )
+
+
 def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_frontend, current_server, page):
     token, project_id = _open(page, app_frontend, current_server, _flow(), "shade_nodes")
-    # A new account gets the package as the dataflow opens.
+    # A new account gets the package as the dataflow opens, and each of its nodes opens on its widgets.
     for node_id in (SUN, GROUND, INSIDE, CASTERS):
-        node_locator(page, node_id).locator('.nav-link[data-rr-ui-event-key="widgets"]').first.wait_for(state="attached", timeout=120000)
+        node_locator(page, node_id).locator(WIDGETS_TAB).first.wait_for(state="attached", timeout=120000)
     dismiss_toasts(page)
+    elsewhere = [f"{node_id} does not open on its Widgets tab" for node_id in (SUN, GROUND, INSIDE, CASTERS)
+                 if node_locator(page, node_id).locator(f"{WIDGETS_TAB}.active").count() == 0]
     run_all_and_wait(page, timeout_ms=300000)
     for node_id, node_type in ((SUN, PYTHON), (GROUND, AUTARK), (INSIDE, AUTARK), (CASTERS, AUTARK), (MAP, AUTARK), (BY_YARD, CHART), (READS, PYTHON), (BY_BUILDING, CHART)):
         wait_for_node_done(page, node_id, node_type=node_type, timeout_ms=120000)
@@ -185,7 +200,7 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     assert {node_id: list(handed) for node_id, handed in tables.items()} == {GROUND: ["shade"], INSIDE: ["shade"], CASTERS: ["casters"]}
 
     inside = _rows(tables[INSIDE]["shade"])
-    problems = _far(inside, "name", yards)
+    problems = elsewhere + _far(inside, "name", yards)
     problems += [f"{row['name']}: a share of {row['shade_share']}" for row in inside if abs(row["shade_share"] - row["shade_minutes"] / COUNTED) > 0.001]
     casters = _rows(tables[CASTERS]["casters"])
     problems += _far(casters, "building_id", buildings)
@@ -208,7 +223,7 @@ def test_shade_is_measured_by_widgets_alone_and_again_once_one_is_changed(app_fr
     save_node_closeup(page, STEM, MAP, test_name="ground", still=True, sweep_toasts=True)
 
     # With every building half as tall, the same day leaves the yards more sun.
-    _set_number(page, INSIDE, "Building heights times", 0.5)
+    _set(page, INSIDE, "height_factor", "Building heights times", 0.5)
     assert play_node_and_wait_for_its_run(page, READS, node_type=PYTHON, timeout_ms=180000) == "done"
     lower, _buildings = _by_count(suns, tall=0.5)
     assert lower["yard"] < yards["yard"] - 10 * MINUTES, (lower, yards)
