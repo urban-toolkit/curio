@@ -498,18 +498,35 @@ def true_up(pitch: float, bearing: float) -> list[float]:
 ZOOM_WORLD_WIDTHS = {"EPSG:3395": 2 * math.pi * 6378137, "EPSG:3857": 2 * math.pi * 6378137, "EPSG:4326": 360.0}
 
 
-def zoom_distance(zoom: float, scale: dict) -> float | None:
+def crs_scale(crs: str, x: float, y: float) -> float:
+    """How far a step to the east goes in *crs* at (*x*, *y*), its own
+    coordinates, for each meter the same step goes in Web Mercator: autk-core's
+    ``crsScaleAt``, the scale the grammar gives the world of any CRS but
+    ``ZOOM_WORLD_WIDTHS``'. In a zone of UTM it is about the cosine of the
+    latitude."""
+    from pyproj import Transformer
+
+    step = 1e-3
+    lon, lat = Transformer.from_crs(crs, "EPSG:4326", always_xy=True).transform(x, y)
+    (x0, x1), (y0, y1) = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform([lon, lon + step], [lat, lat])
+    return math.hypot(x1 - x0, y1 - y0) / (6378137 * math.radians(step))
+
+
+def zoom_distance(zoom: float, scale: dict, at: Sequence[float] | None = None) -> float | None:
     """How far autk-grammar's ``applyCamera`` puts the eye from the point it
     looks at for a camera's *zoom*: the world's width a web map shows at that
     zoom in 2^zoom tiles of 256 pixels, over those pixels, times the pixels of
     the canvas's height that the view's field of view spans. *scale* is what
     the zoom was turned at, as a map's view hands it on (``zoomScale``): the
     canvas's height in CSS pixels, the camera's vertical field of view in
-    radians and the workspace's CRS. None in a CRS of no ``ZOOM_WORLD_WIDTHS``,
-    where the grammar scales the world by the CRS's own scale at the point."""
+    radians and the workspace's CRS. In a CRS of no ``ZOOM_WORLD_WIDTHS``, such
+    as a zone of UTM, the world is as wide as in Web Mercator times the CRS's
+    scale at the point looked at, *at*, x and y in that CRS; None without it."""
     world = ZOOM_WORLD_WIDTHS.get(scale["crs"])
     if world is None:
-        return None
+        if at is None:
+            return None
+        world = ZOOM_WORLD_WIDTHS["EPSG:3857"] * crs_scale(scale["crs"], *at)
     return world / (256 * 2 ** zoom) * scale["height"] / (2 * math.tan(scale["fovy"] / 2))
 
 
@@ -549,10 +566,12 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
             problems.append(f"map {index}'s zoom {zoom} was turned at a canvas {scale['height']} pixels high, which "
                             f"the page lays out {canvas_height} high")
             continue
-        far = zoom_distance(zoom, scale) if zoom is not None else high
+        # The place looked at, in the workspace's CRS: a view counts its places from the map's origin.
+        at = [look + start for look, start in zip(after["lookAt"][:2], after["origin"])] if after.get("origin") else None
+        far = zoom_distance(zoom, scale, at) if zoom is not None else high
         if far is None:
-            problems.append(f"map {index}'s workspace is in {scale['crs']}, where this check does not know how far "
-                            f"zoom {zoom} puts the eye")
+            problems.append(f"map {index}'s workspace is in {scale['crs']} and its view hands on no origin, so this "
+                            f"check does not know how far zoom {zoom} puts the eye")
             continue
         distance, at_pitch, at_bearing = _view_angles(after)
         apart = lambda a, b: max(abs(x - y) for x, y in zip(a, b))  # noqa: E731

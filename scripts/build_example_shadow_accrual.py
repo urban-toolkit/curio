@@ -137,10 +137,11 @@ return pd.DataFrame({"month": range(1, 13), "weight": weights}).clip({"month": 1
 """
 WEIGHTS_WIDGET = [{"name": "weights", "type": "number-list", "label": "Weight of each month, January to December", "default": [-1, -1, -0.5, 0, 0.5, 1, 1, 1, 0.5, 0, -0.5, -1]}]
 
-#: The study area, the park south of 79th Street, as a person draws it on the map. Outlines are in longitude and latitude, as the
-#: Map Editor writes them: the page draws an edit's numbers as those of its layer, and the buildings are in degrees.
+#: The study area, the park south of 79th Street, as a person draws it on the map. The page draws a shape's numbers as those of its
+#: layer, so each is in the system that the Map Editor would write it in: this one in the area's meters, since a layer that the node
+#: makes takes the system of its input, and the towers' outlines in the degrees of the buildings.
 STUDY_AREA = "Central Park south of 79th Street"
-PARK_OUTLINE: list = [[-73.9639644, 40.7769216], [-73.9699089, 40.7687592], [-73.9704044, 40.7681331], [-73.9726555, 40.7650632], [-73.9730323, 40.7652197], [-73.973198, 40.7652302], [-73.9732937, 40.765168], [-73.9735964, 40.7647473], [-73.9736796, 40.76473], [-73.9737505, 40.7647397], [-73.9811903, 40.7678955], [-73.9812209, 40.76822], [-73.9814069, 40.7684559], [-73.9812624, 40.7686078], [-73.9803173, 40.7699777], [-73.9726187, 40.7805303], [-73.9639644, 40.7769216]]
+PARK_OUTLINE: list = [[587426, 4514510], [586935, 4513598], [586894, 4513528], [586708, 4513185], [586676, 4513202], [586662, 4513203], [586654, 4513196], [586629, 4513149], [586622, 4513147], [586616, 4513148], [585984, 4513491], [585981, 4513527], [585965, 4513553], [585977, 4513570], [586055, 4513723], [586691, 4514902], [587426, 4514510]]
 
 #: The seven towers, by the id of their building, and each drawn again half as tall, on the ground its floor area then takes.
 #: The tallest is marked, so that *Tower* builds its blocks.
@@ -185,7 +186,7 @@ def edits(made: list[dict], tail: str) -> str:
 def study_area() -> str:
     drawn = {"op": "add", "id": 1, "layer": "study_area", "geometry": {"type": "Polygon", "coordinates": [PARK_OUTLINE]}, "values": {"name": STUDY_AREA}}
     layers = [{"name": "study_area", "geometry": "Polygon", "properties": [{"name": "name", "type": "text"}]}]
-    return edits([drawn], f'key="name", new_layers={json.dumps(layers)}, crs="EPSG:4326"')
+    return edits([drawn], f'key="name", new_layers={json.dumps(layers)}, crs="EPSG:32618"')
 
 
 def proposal(*, again: bool) -> str:
@@ -245,8 +246,8 @@ import numpy as np
 from rasterio.features import geometry_mask
 
 # The shade on each study area in each scenario, and on the rest of the ground measured. Open ground alone counts, and
-# the hours the sun is up.
-areas = [!! input_0:study_area !!]
+# the hours the sun is up. Shapes with one name are one area.
+areas = [!! input_0:study_area !!].fillna({"name": "Another area"}).dissolve("name", as_index=False, sort=False)
 scenarios, names = (input_1, input_2, input_3), [!! names !!]
 if len(names) != len(scenarios):
     raise ValueError(f"Name each scenario, in the order of the circles: there are {len(scenarios)}, and {len(names)} names.")
@@ -260,6 +261,10 @@ for number, (name, shade) in enumerate(zip(names, scenarios), start=1):
     within["The rest of the ground"] = ~np.any(list(within.values()), axis=0)
     for (place, cells), shape in zip(within.items(), [*areas.geometry, None]):
         cells = cells & ~np.isnan(share)
+        if not cells.any() and shape is not None:
+            raise ValueError(f"{place} holds none of the open ground that was measured. Draw it on the ground the map colors.")
+        if not cells.any():
+            continue
         rows.append({
             "area": place, "number": number, "scenario": name, "open_ground_ha": cells.sum() * hectares, "shade_ha": share[cells].sum() * hectares,
             "mean_minutes": minutes[cells].mean(), "most_minutes": minutes[cells].max(), "geometry": shape,
@@ -301,7 +306,7 @@ masks = {place: ~geometry_mask([shape], share.shape, before.transform) for place
 rows = []
 for place in places["area"]:
     cells = masks.get(place, ~np.any(list(masks.values()), axis=0)) & ~np.isnan(minutes)
-    gained, more = share[cells], minutes[cells]
+    gained, more = share[cells], pd.Series(minutes[cells])
     rows.append({
         "area": place, "from": names[first], "to": names[second],
         "added_ha": gained[gained > 0].sum() * hectares, "removed_ha": np.abs(gained[gained < 0]).sum() * hectares, "in_all_ha": gained.sum() * hectares,
@@ -579,7 +584,8 @@ SHARED = ["city-buildings", "city-layers", "the-area", "days-and-hours"]
 COMPARED = ["study-area-shade", "change-in-shade", "what-changed", "change-map", "totals-table"]
 SCENARIOS = [
     ("without", "Without the seven towers", "The city with the seven towers taken out.", ["without-proposal", "without-city", "without-shade"], [*SHARED, "city-ground"], COMPARED),
-    ("built", "As built", "The city as it stands, its walls and roofs measured too.", ["built-shade", "buildings-on-the-area", "shade-on-buildings"], SHARED, ["what-to-show", "shade-map", *COMPARED]),
+    ("built", "As built", "The city as it stands, with the shade on its walls and roofs too, on a map.",
+     ["built-shade", "buildings-on-the-area", "shade-on-buildings", "what-to-show", "shade-map"], [*SHARED, "city-ground", "study-area"], COMPARED),
     ("half", "Half as tall", "The seven towers half as tall, each on the ground its floor area then takes.",
      ["half-proposal", "half-city", "half-tower", "half-shade"], [*SHARED, "city-ground"], COMPARED),
 ]

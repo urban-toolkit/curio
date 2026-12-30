@@ -109,7 +109,7 @@ def added_by_rays(scenario: str, first_day: str, every: int = 10, days: int = 4)
 
     (area,) = [layer for layer in made("study-area")["data"] if layer.get("layerName") == "study_area"]
     ground = made("the-area")
-    park = gpd.GeoDataFrame.from_features(area["data"]["features"], crs=4326).to_crs(ground.crs).union_all()
+    park = gpd.GeoDataFrame.from_features(area["data"]["features"], crs=area["data"]["crs"]["properties"]["name"]).to_crs(ground.crs).union_all()
     west, south, east, north = ground.total_bounds
     side = 4 * every
     xs, ys = np.meshgrid(np.arange(west + 2 + side // 2, east, side), np.arange(south + 2 + side // 2, north, side))

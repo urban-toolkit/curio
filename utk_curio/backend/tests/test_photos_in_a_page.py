@@ -434,6 +434,16 @@ def test_the_view_a_map_has_now_is_read_from_where_its_camera_stands():
     assert (x, y) == (pytest.approx(WIDE / 2 - 30 / (opened.metres / 2), abs=0.01), pytest.approx(HIGH / 2, abs=0.01))
 
 
+def test_a_zoom_puts_the_eye_over_as_much_ground_in_a_zone_of_utm():
+    """A map draws in World Mercator, which stretches the ground at New York 1.32
+    times, or in the zone of UTM of a raster in it, in meters. The same zoom
+    shows the same ground, so in meters the eye stands that much nearer."""
+    lens = {"height": HIGH, "fovy": math.radians(45)}
+    in_meters = zoom_distance(15, {"crs": "EPSG:32618", **lens}, (586500, 4513500))
+    assert zoom_distance(15, {"crs": "EPSG:3395", **lens}) / in_meters == pytest.approx(1 / math.cos(math.radians(40.77)), rel=2e-3)
+    assert zoom_distance(15, {"crs": "EPSG:32618", **lens}) is None, "without the place looked at, the scale there is not known"
+
+
 @pytest.mark.parametrize("zoom, north, why", [
     (17.5, 0, None),
     (16, 0, "a speck under 75% of it"),

@@ -83,9 +83,15 @@ def test_the_scenarios_differ_in_the_towers_alone():
     assert [feeds(node_id)[0] for node_id in ("without-shade", "built-shade", "half-shade")] == list(SCENARIOS.values())
     boxes = {scenario["name"]: scenario["nodes"] for scenario in FLOW["scenarios"]}
     assert boxes == {
-        "Without the seven towers": ["without-proposal", "without-city", "without-shade"], "As built": ["built-shade", "buildings-on-the-area", "shade-on-buildings"],
+        "Without the seven towers": ["without-proposal", "without-city", "without-shade"],
+        "As built": ["built-shade", "buildings-on-the-area", "shade-on-buildings", "what-to-show", "shade-map"],
         "Half as tall": ["half-proposal", "half-city", "half-tower", "half-shade"],
     }
+    # Run scenario runs a scenario's own nodes, so what one scenario alone feeds is in its box.
+    fed_by_one = {node_id for node_id in NODES for box in boxes.values()
+                  if feeds(node_id) and node_id not in box and any(source in box for source in feeds(node_id))
+                  and not any(source in other for other in boxes.values() if other is not box for source in feeds(node_id))}
+    assert not fed_by_one
     # The measure's color scale and what a cell must have to be drawn are the same code before both maps that use them.
     assert NODES["what-to-show"]["content"] == NODES["what-changed"]["content"]
 
@@ -250,6 +256,27 @@ def test_a_change_refuses_scenarios_that_were_not_measured_alike(sydney, tmp_pat
     smaller = _shade(tmp_path, "smaller", CELLS["As built"], side=50)
     with pytest.raises(ValueError, match="the same area and spacing"):
         run("change-in-shade", areas, one, smaller, three)
+
+
+def test_areas_drawn_by_hand_are_told_apart_by_their_names(sydney):
+    """Two shapes with one name are one area, a shape with no name gets one, areas that take all the ground leave no rest,
+    and an area drawn beside the ground that was measured is said by its name."""
+    import geopandas as gpd
+    from shapely.geometry import box
+
+    def told(*areas):
+        (x, y), shapes = HERE, {}
+        shapes = [box(x + left, y + low, x + right, y + high) for _name, left, low, right, high in areas]
+        drawn = gpd.GeoDataFrame({"name": [name for name, *_ in areas]}, geometry=shapes, crs=SYDNEY)
+        table = run("study-area-shade", drawn, *sydney.values())
+        change = run("change-in-shade", table, *sydney.values())["totals"]
+        assert change["area"].tolist() == table.loc[table["number"] == 1, "area"].tolist()
+        return [(row.area, row.open_ground_ha) for row in table[table["number"] == 2].itertuples()]
+
+    assert told(("Lawn", 0, 100, 100, 200), ("Lawn", 200, 100, 300, 200), (None, 0, 0, 100, 100)) == [("Lawn", 2), ("Another area", 1), (STREETS, 3)]
+    assert told(("All of it", 0, 0, 300, 200)) == [("All of it", 6)]
+    with pytest.raises(ValueError, match="Far away holds none of the open ground that was measured"):
+        told(("Lawn", 0, 100, 100, 200), ("Far away", 900, 900, 1000, 1000))
 
 
 def test_a_scenario_with_no_name_is_said(sydney):
