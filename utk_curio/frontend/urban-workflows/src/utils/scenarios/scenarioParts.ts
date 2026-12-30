@@ -23,7 +23,7 @@
  * deleted since the last save, so everything here reads the nodes still on
  * the canvas.
  */
-import { dashboardSourceNodeIds, isPassThroughNode, producersFeeding } from "../dashboardLayout";
+import { isPassThroughNode, pinnedSourceNodeIds, producersFeeding } from "../dashboardLayout";
 import type { Scenario } from "./scenarioModel";
 import { isInteraction, keptContextOutcomes } from "./scenarioSets";
 
@@ -151,7 +151,7 @@ export function scenarioSourceNodeIds(
 
 /**
  * Every node whose output a save or a run records whatever its own Save toggle
- * says: what a pinned dashboard tile reads, and what stands for a scenario's
+ * says: what reaches a pinned node, and what stands for a scenario's
  * boundary, its own last nodes and its shared outcomes. The one rule both the run
  * (`isDashboardSource`) and the save (`buildOutputRefs`) read.
  */
@@ -160,7 +160,7 @@ export function savedSourceNodeIds(
   edges: readonly FlowEdgeLike[],
   scenarios: readonly Scenario[] | null | undefined,
 ): Set<string> {
-  const sources = dashboardSourceNodeIds(nodes, edges);
+  const sources = pinnedSourceNodeIds(nodes, edges);
   if (scenarios && scenarios.length > 0) {
     scenarioSourceNodeIds(nodes, edges, scenarios).forEach((id) => sources.add(id));
   }

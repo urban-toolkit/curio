@@ -189,4 +189,13 @@ describe("the outputs the scenarios save", () => {
     expect([...savedSourceNodeIds(nodes, edges, [])]).toEqual([...dashboardSourceNodeIds(nodes, edges)]);
     expect([...savedSourceNodeIds(nodes, edges, [scenario(["y"])])].sort()).toEqual(["a", "x", "y", "z"]);
   });
+
+  test("the save rule keeps what a pinned node's controls are fed, which the page leaves out", () => {
+    const nodes = [node("load"), node("pick"), chart("pinned")];
+    nodes[1].data = { ...nodes[1].data, dashboardPinned: true, widgets: [{ name: "floors", type: "number", default: 5 }] };
+    nodes[2].data.dashboardPinned = true;
+    const edges = [edge("load", "pick"), edge("pick", "pinned")];
+    expect([...savedSourceNodeIds(nodes, edges, [])].sort()).toEqual(["load", "pick"]);
+    expect([...dashboardSourceNodeIds(nodes, edges)]).toEqual(["pick"]);
+  });
 });

@@ -3655,8 +3655,9 @@ A pinned Autark map draws in the viewer's browser, so it needs WebGPU there. A m
 raster draws too: the raster travels with the page, and its size counts toward the 25 MB.
 A raster the dashboard draws only as [map tiles](#large-rasters-as-map-tiles) stays on the
 server, outside that limit, and so does a Python node's raster that reaches the map
-through an Autark node that loads or computes. A code node's console output does not show
-on a dashboard.
+through an Autark node that loads or computes. So do the inputs of a code node pinned for
+its controls, which its tile does not draw, but for one that a menu lists its choices from.
+A code node's console output does not show on a dashboard.
 
 ## Finding a dataflow
 
