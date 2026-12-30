@@ -374,7 +374,7 @@
             },
             "choicesFrom": {
               "type": "string",
-              "pattern": "^input_(\\d{1,3}|\\?)(\\..+)?$",
+              "pattern": "^input_(\\d+|\\?)(\\..+)?$",
               "description": "The input whose list of texts is a choice widget's choices, in place of `choices`: input_0, the list on circle 0, or input_0.schemes, the list under the key schemes of the dict on it. A run of the node, a Python one, reads that list before it writes the node's code and stops when the value picked is not in it. The number follows its input as that of pickedBy does."
             },
             "display": { "type": "string", "enum": ["dropdown", "radio"], "description": "How a choice widget is drawn; a dropdown when absent." },

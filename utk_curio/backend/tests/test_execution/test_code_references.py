@@ -411,11 +411,18 @@ class TestThePatternsAreShared:
         assert written and int(written.group(1)) == getattr(code_references, name)
 
     def test_the_schemas_name_a_menus_input_as_a_picks(self):
-        """One pattern for both options in each schema: a saved dataflow's also
-        takes ``input_?``, once the canvas deleted that input's connection."""
-        for schema in self._schemas():
-            options = schema["properties"]["options"]["properties"]
-            assert options["choicesFrom"]["pattern"] == options["pickedBy"]["pattern"]
+        """A saved dataflow's also takes ``input_?``, once the canvas deleted
+        that input's connection, which no template declares."""
+        names = ("input_0", "input_12.schemes", "input_?", "input_?.schemes", "input_0.", "input_", "input 0", "schemes")
+        saved, declared = (
+            [
+                [name for name in names if re.search(schema["properties"]["options"]["properties"][key]["pattern"], name)]
+                for key in ("choicesFrom", "pickedBy")
+            ]
+            for schema in self._schemas()
+        )
+        assert saved[0] == saved[1] == list(names[:4])
+        assert declared[0] == declared[1] == list(names[:2])
 
     def test_a_menu_takes_so_many_texts_and_no_more(self):
         from utk_curio.backend.app.execution.code_references import MAX_MENU_CHOICES, menu_choices

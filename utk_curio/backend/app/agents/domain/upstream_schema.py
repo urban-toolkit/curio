@@ -220,13 +220,15 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: i
 
 def with_fewer_rows(answer: object) -> object:
     """*answer*, which holds summaries (:func:`summarize`), with the first
-    :data:`MAX_SAMPLE_ROWS` rows of each table alone."""
+    :data:`MAX_SAMPLE_ROWS` rows of each table, and texts of each list, alone."""
     if isinstance(answer, list):
         return [with_fewer_rows(one) for one in answer]
     if not isinstance(answer, dict):
         return answer
     if "columns" in answer and isinstance(answer.get("sampleRows"), list):
         return {**answer, "sampleRows": answer["sampleRows"][:MAX_SAMPLE_ROWS]}
+    if answer.get("kind") == "list" and isinstance(answer.get("texts"), list):
+        return {**answer, "texts": answer["texts"][:MAX_SAMPLE_ROWS]}
     return {name: with_fewer_rows(one) for name, one in answer.items()}
 
 
