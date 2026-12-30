@@ -17,101 +17,20 @@
       "rasterstats": "^0.20"
     }
   },
-  "description": "Nodes for weather data ingestion and thermal-comfort analysis. Provides ERA5 meteorological loading, UTCI computation via pythermalcomfort, raster I/O via rasterio, raster zonal statistics via rasterstats, and census/polygon reprojection. Used by the 'Heterogeneous data + linked views' example workflow.",
+  "description": "Thermal comfort from weather data, for any city: the Universal Thermal Climate Index (UTCI) of each cell of a mean radiant temperature raster under an hour's weather, computed with pythermalcomfort, and its mean over polygons such as census tracts, with rasterstats. Used by the 'Heterogeneous data + linked views' example workflow.",
   "id": "curio.weather",
   "license": "MIT",
   "name": "Weather Analysis",
-  "permissions": [
-    "filesystem.read"
-  ],
+  "permissions": [],
   "publisher": "Curio",
   "templates": [
     {
-      "category": "data",
-      "dataflowCategories": {
-        "dataTypes": ["Rasters"]
-      },
-      "description": "Open the `data.utk.milan-mrt` GeoTIFF from the Data Catalog and return the rasterio dataset for downstream zonal stats / UTCI computation.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": false,
-      "icon": null,
-      "id": "mrt-load",
-      "inputPorts": [],
-      "label": "Milan MRT Loader",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "RASTER"
-          ]
-        }
-      ],
-      "source": "sources/mrt-load.py"
-    },
-    {
-      "category": "data",
-      "dataflowCategories": {
-        "tags": ["Pandas"],
-        "dataTypes": ["Tables"]
-      },
-      "description": "Load the `data.utk.milan-era5-weather` CSV from the Data Catalog (hourly ERA5 Td / Wind / RH per hour 'it') so a downstream UTCI step can pick the matching timestamp.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": false,
-      "icon": null,
-      "id": "weather-load",
-      "inputPorts": [],
-      "label": "ERA5 Milan Weather",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "DATAFRAME"
-          ]
-        }
-      ],
-      "source": "sources/weather-load.py"
-    },
-    {
-      "category": "data",
-      "dataflowCategories": {
-        "tags": ["GeoPandas"],
-        "dataTypes": ["Geometries"]
-      },
-      "description": "Load the `data.utk.milan-census-gt65` GeoJSON from the Data Catalog (Milan census tracts trimmed to the gt_65 column) as a GeoDataFrame so it can be reprojected and merged with UTCI.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": false,
-      "icon": null,
-      "id": "census-load",
-      "inputPorts": [],
-      "label": "Milan Census Polygons",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "GEODATAFRAME"
-          ]
-        }
-      ],
-      "source": "sources/census-load.py"
-    },
-    {
       "category": "computation",
       "dataflowCategories": {
+        "tags": ["Pandas"],
         "dataTypes": ["Rasters"]
       },
-      "description": "Compute the Universal Thermal Climate Index per raster pixel using pythermalcomfort. Reads raster + weather DataFrame on its two input circles (input_0 / input_1) and returns the UTCI grid + shape so the zonal-stats step can rebuild it. Its widgets: timestamp, the hour (the weather table's it) whose weather is used, and upscale_factor, how many times its width and height the raster is read at.",
+      "description": "Compute the Universal Thermal Climate Index per raster pixel using pythermalcomfort. Reads a mean radiant temperature raster (input_0) and an hourly weather DataFrame in the columns of UMEP's weather files (input_1: it the hour, Td the air temperature, Wind, RH), and returns the UTCI grid + shape so the zonal-stats step can rebuild it. Its widgets: timestamp, the hour (the weather table's it) whose weather is used, and upscale_factor, how many times its width and height the raster is read at.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -161,7 +80,11 @@
     },
     {
       "category": "computation",
-      "description": "Spatially join the UTCI grid into census polygons via rasterstats.zonal_stats, returning a GeoDataFrame keyed on geometry with mean UTCI + gt_65 columns. Inputs arrive in order (raster, UTCI tuple, polygons).",
+      "dataflowCategories": {
+        "tags": ["GeoPandas"],
+        "dataTypes": ["Geometries"]
+      },
+      "description": "The mean UTCI of each polygon, such as a census tract, via rasterstats.zonal_stats. Inputs arrive in order (the raster the index was computed from, UTCI from raster + weather's tuple, polygons in any coordinate system). Returns the polygons with their own columns and mean, the mean UTCI over each.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -190,86 +113,6 @@
         }
       ],
       "source": "sources/utci-zonal.py"
-    },
-    {
-      "category": "computation",
-      "description": "Reproject the merged census GeoDataFrame from UTM 32632 to EPSG:3395, drop polygons with non-positive UTCI, and tag the table with metadata.name='census' so downstream views can reference it by name. Its widgets source_crs and target_crs hold the two EPSG codes.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": true,
-      "icon": null,
-      "id": "census-reproject",
-      "inputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "GEODATAFRAME"
-          ]
-        }
-      ],
-      "label": "Reproject census to EPSG:3395",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "GEODATAFRAME"
-          ]
-        }
-      ],
-      "source": "sources/census-reproject.py",
-      "widgets": [
-        {
-          "name": "source_crs",
-          "type": "number",
-          "label": "Source CRS",
-          "default": 32632,
-          "options": {
-            "step": 1
-          }
-        },
-        {
-          "name": "target_crs",
-          "type": "number",
-          "label": "Target CRS",
-          "default": 3395,
-          "options": {
-            "step": 1
-          }
-        }
-      ]
-    },
-    {
-      "category": "computation",
-      "description": "Project the (Geo)DataFrame down to just the gt_65 column, used to feed a boxplot view that summarises the older-adult-population distribution independently of UTCI.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": false,
-      "icon": null,
-      "id": "gt65-projection",
-      "inputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "GEODATAFRAME"
-          ]
-        }
-      ],
-      "label": "Project gt_65 column",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": [
-            "DATAFRAME"
-          ]
-        }
-      ],
-      "source": "sources/gt65-projection.py"
     }
   ],
   "version": "1.2.0"
