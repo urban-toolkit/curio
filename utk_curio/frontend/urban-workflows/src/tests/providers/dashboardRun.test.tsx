@@ -135,7 +135,7 @@ describe("on open", () => {
     });
 
     test("a page without what only a code node's controls are fed asks nothing", async () => {
-        const python = (id: string, data: object) => ({ id, data: { nodeId: id, nodeType: NodeType.PYTHON_COMPUTATION, ...data } });
+        const python = (id: string, data: object) => ({ id, type: NodeType.PYTHON_COMPUTATION, data: { nodeId: id, ...data } });
         const { hook } = setUp({
             extra: [python("city", {}), python("pick", { dashboardPinned: true, widgets: [{ ...day }] })],
             edges: [...EDGES, { id: "city-pick", source: "city", target: "pick", targetHandle: "in" }],
@@ -987,7 +987,7 @@ describe("a raster that is gone, which an Autark node handed on by its name", ()
         ["nor with a table of them, which tells the page nothing", node("rows", { dashboardPinned: true }), undefined, 0],
         ["is asked for once a second map of it was told so too", map("rows"), ["saved-flood"], 1],
         ["and with a code node's controls beside the map, which draw none of it",
-            node("rows", { nodeType: NodeType.PYTHON_COMPUTATION, dashboardPinned: true, widgets: [{ ...day }] }), undefined, 1],
+            { ...node("rows", { dashboardPinned: true, widgets: [{ ...day }] }), type: NodeType.PYTHON_COMPUTATION }, undefined, 1],
     ])("%s", async (_what, tile, told, starts) => {
         const page = await open({ beside: [tile] });
         mockStart.mockResolvedValue(STARTED);
