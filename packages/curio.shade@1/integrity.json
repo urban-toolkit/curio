@@ -1,7 +1,9 @@
 {
   "sha256": {
-    "README.md": "2cff11170c6c17fb5810d7b36befbd2c55e4f387951f773915a2143921957866",
-    "manifest.json": "b583a090f850e38f3730fb38734547525de387e69c031a68877906e455e43167",
+    "README.md": "aee6799cbdac31fb1b1e593792262e78bc9217f05a1742a18e98e3cbb4a4a036",
+    "manifest.json": "53f098667803cee3392def349a60a33a854bc25f09c4578838c4f3cfd97d501e",
+    "sources/measure-shade.json": "a0356346832383b62d3f9b36e51320c96d1986092efb6dbc3e884297c1fde3c2",
+    "sources/shade-casters.json": "c040635da2d093683f26e59e564719629a6d0a0c1029eb24705e73c5c8daa291",
     "sources/sun-steps.py": "c05a88697f64388b5f8738e6adf5c3ecd1c2aacc9809acd59050afb9e4de94cc",
     "sources/sun_steps.py": "3428ba7eca26f4230d30798dbeecb9c72010208d434b5c6c2cd049654cd0740f"
   }

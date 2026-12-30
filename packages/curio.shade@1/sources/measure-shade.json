@@ -1,0 +1,30 @@
+{
+  "compute": [
+    {
+      "type": "shade",
+      "outputTableName": "shade",
+      "layers": [
+        {
+          "id": "buildings",
+          "dataRef": "[!! input_0 !!]",
+          "type": "buildings",
+          "objectIdProperty": "[!! id_column !!]",
+          "heightScale": [!! height_factor !!]
+        }
+      ],
+      "sun": {"dataRef": "[!! input_1 !!]", "tolerance": [!! as_one !!]},
+      "receivers": {
+        "dataRef": "[!! input_2 !!]",
+        "objectIdProperty": "[!! id_column !!]",
+        "strategy": {"type": "[!! measure_on !!]", "spacing": [!! spacing !!]}
+      },
+      "by": "[!! by !!]",
+      "measures": [!! measures !!]
+    }
+  ],
+  "data": [
+    {"type": "drop", "dataRef": "input_0", "after": "compute"},
+    {"type": "drop", "dataRef": "input_1", "after": "compute"},
+    {"type": "drop", "dataRef": "input_2", "after": "compute"}
+  ]
+}
