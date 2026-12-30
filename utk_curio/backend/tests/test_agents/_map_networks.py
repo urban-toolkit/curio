@@ -29,6 +29,23 @@ def names_in(file_path) -> list:
     return [file_path] if isinstance(file_path, str) else [ref["path"] for ref in leaves(request_list(file_path))]
 
 
+def _loaded(value):
+    """A copy of *value*, a stored output's: each read loads its own, and marks
+    the tables it is given. A table keeps what it says of itself, its name
+    among it (``metadata``), which pandas leaves out of a copy."""
+    import pandas as pd
+
+    if isinstance(value, pd.DataFrame):
+        own = value.copy()
+        own.__dict__.update({name: copy.deepcopy(held) for name, held in vars(value).items() if name not in vars(own)})
+        return own
+    if isinstance(value, dict):
+        return {key: _loaded(one) for key, one in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(map(_loaded, value))
+    return copy.deepcopy(value)
+
+
 def answered(frames: dict, body: dict, folder: str) -> tuple[int, dict]:
     """The status and the JSON the sandbox answers the *body* of ``/network``
     with. A stored output *frames* holds no value for, and one the body says
@@ -40,8 +57,7 @@ def answered(frames: dict, body: dict, folder: str) -> tuple[int, dict]:
     def value_of(given):
         if isinstance(given, list):
             return type(given)(map(value_of, given))
-        # A copy: each read loads its own, and marks the tables it is given.
-        return copy.deepcopy(frames[given if isinstance(given, str) else given["path"]])
+        return _loaded(frames[given if isinstance(given, str) else given["path"]])
 
     body = json.loads(json.dumps(body))
     given, names = body["file_path"], names_in(body["file_path"])
