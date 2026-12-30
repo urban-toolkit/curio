@@ -81,6 +81,7 @@ jest.mock("../../providers/UserProvider", () => ({
 }));
 
 import ToolsMenu from "../../components/menus/nodes/ToolsMenu";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 
 /** The groups the tiles came in before, top to bottom: data and flow, then
  *  computation, then the views. */
@@ -113,7 +114,7 @@ afterEach(() => {
 
 describe("the Built-in palette in the tool rail", () => {
     test("the rail starts with it closed: a trigger, and no tile drawn", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         const trigger = builtinTrigger();
         expect(trigger).toHaveAttribute("aria-expanded", "false");
         expect(trigger).toHaveAttribute("data-tooltip", "Open built-in palette");
@@ -124,7 +125,7 @@ describe("the Built-in palette in the tool rail", () => {
     });
 
     test("a click opens the tiles into the strip, grouped as before", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(builtinTrigger());
 
         expect(builtinTrigger()).toHaveAttribute("aria-expanded", "true");
@@ -141,7 +142,7 @@ describe("the Built-in palette in the tool rail", () => {
     });
 
     test("opening a catalog palette closes it, and opening it closes the catalog palette", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         for (const other of OTHER_PALETTES) {
             fireEvent.click(builtinTrigger());
             expect(builtinPanel()).not.toBeNull();
@@ -187,7 +188,7 @@ describe("the Built-in palette in the tool rail", () => {
     });
 
     test("its root and its panel carry the palette markers, the panel beside the trigger", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         const trigger = builtinTrigger();
         const root = trigger.closest("#builtin-palette") as HTMLElement;
         expect(root).not.toBeNull();
@@ -204,7 +205,7 @@ describe("the Built-in palette in the tool rail", () => {
     });
 
     test("a tile is a drag source for its node type", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(builtinTrigger());
         const setData = jest.fn();
         fireEvent.dragStart(document.getElementById("tile-data-loading") as HTMLElement, {
@@ -215,7 +216,7 @@ describe("the Built-in palette in the tool rail", () => {
 
     test("before the registry has answered, it says its nodes are loading", () => {
         mockPaletteTypes = [];
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         expect(builtinTrigger()).toHaveTextContent("0");
         fireEvent.click(builtinTrigger());
         expect(within(builtinPanel()!).getByText("Loading built-in nodes…")).toBeTruthy();
