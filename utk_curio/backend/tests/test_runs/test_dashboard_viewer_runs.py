@@ -1244,7 +1244,7 @@ class TestControlsFedByAnotherNode:
 
         _, token = user_and_token
         pid = _create(client, token, self.NODES, self.EDGES)
-        self._saves(saved, "walls", "grid")
+        self._saves(saved, "city", "walls", "grid")
 
         started = _month(client, pid)
 
