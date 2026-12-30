@@ -146,6 +146,25 @@ describe("a document that only draws its input", () => {
         }
     });
 
+    test("shows that it runs before it draws an input it has read again", async () => {
+        const node = mount(FROM_STREETS, PICKED);
+        await node.play();
+        const { ended } = await node.start(PICKED);
+        expect([node.lastOutput().code, mapsMade.length]).toEqual(["exec", 1]);
+        await act(async () => { await ended; });
+        expect([node.lastOutput(), mapsMade.length]).toEqual([DREW, 2]);
+    });
+
+    test("makes no map, and says nothing, once its node has left the page", async () => {
+        const node = mount(FROM_STREETS, PICKED);
+        await node.play();
+        const { ended } = await node.start(PICKED);
+        node.unmount();
+        await act(async () => { await ended; });
+        expect([node.lastOutput().code, mapsMade.length]).toEqual(["exec", 1]);
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
     test("tells the nodes linked to it the rows picked on its map, by a column where the layer names one", async () => {
         /** The table and the rows of each select a node of *spec* sends as the rows at *selections* are picked, one after the other. */
         const sent = async (spec: object, ...selections: number[][]) => {

@@ -108,7 +108,7 @@ import { areaLines, countedLoads, loadedAlone, workspacesForPlaces } from './aut
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { sayingWhatIsTooLarge, whyDatabase } from './autkDrawnDirectly';
 import { LayersInMemory } from './autkLayersInMemory';
-import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, trackMaps } from './autkMapDrawing';
+import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, runShown, trackMaps } from './autkMapDrawing';
 import {
     holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
     plotEntryOf, plotKey, receivedByView, showSheet, unnamedLandsOn, unseenSheet, viewElementId, viewTargets, workspaceOfLayer,
@@ -2516,11 +2516,14 @@ export const useAutkGrammarBehavior = (
                     // run ends as one stopped once they have settled
                     // (autkDbClose `whileItsWorkerLives`). A run that only
                     // draws layers autk-db would hand back as they are goes
-                    // on them in memory, and takes no place.
+                    // on them in memory, and takes no place: it waits for the
+                    // page to show that the node runs instead (`runShown`),
+                    // but for a redraw, which the node says nothing of.
                     const database = runDatabase(why === null ? async () => new LayersInMemory(core) : newAutkDb, signal);
                     let g: InstanceType<typeof AutkGrammar> | null = null;
                     try {
                         if (why !== null) await database.waitForPlace();
+                        else if (!preview) await runShown(signal);
                         fitPlots();
                         g = new AutkGrammar(targets, {
                             // A raster loads into it too (autkRasters), entering its
