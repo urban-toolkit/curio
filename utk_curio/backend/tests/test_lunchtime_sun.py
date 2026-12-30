@@ -45,7 +45,8 @@ def test_the_four_loading_nodes_alone_know_the_city():
 
 
 def test_the_day_and_the_hours_are_set_once():
-    written = re.compile(r"equinox|solstice|20\d\d|\b1[0-2] ?[AP]M|\b[1-9] ?[AP]M|\b180\b|\d\d:\d\d(?!')")
+    # 180 minutes, but not the 180 degrees of a camera that looks south.
+    written = re.compile(r"equinox|solstice|20\d\d|\b1[0-2] ?[AP]M|\b[1-9] ?[AP]M|(?<!\"bearing\": )\b180\b|\d\d:\d\d(?!')")
     says = {node_id: written.findall(NODES[node_id]["content"]) for node_id in [*VIEWS, *SHADE]}
     # A chart puts noon to a date of the rows to write it, and lays the hours of any day on one date.
     assert {node_id: found for node_id, found in says.items() if found} == {"benches-chart": ["2000", "2000"]}
@@ -130,7 +131,7 @@ def test_another_town_goes_through_every_other_node():
 
     place = gpd.GeoDataFrame({"name": ["Praça"], "time_zone": ["America/Sao_Paulo"]}, geometry=[at(0, 0, 60, 40)], crs=zone)
     town = gpd.GeoDataFrame({
-        "building_id": ["tower", "tower", "shop", "far"], "height": [80.0, 12.0, None, 30.0], "min_height": [0.0] * 4, "rank": [1, 1, 2, 11],
+        "building_id": ["tower", "tower", "shop", "far"], "height": [80.0, 12.0, None, 30.0], "min_height": [0.0] * 4,
     }, geometry=[at(150, 0, 170, 20), at(170, 0, 260, 20), at(0, 60, 20, 80), at(0, 141, 20, 160)], crs=zone)
 
     around = run("around-the-park", place)
@@ -152,9 +153,8 @@ def test_another_town_goes_through_every_other_node():
     assert (steps["counted_from"].iloc[0], len(steps)) == ("11:00 AM UTC-03", 12)
     assert ((steps["azimuth"] > 270) | (steps["azimuth"] < 90)).all(), "the sun stands in the north there"
 
-    shown = run("around-the-casters", town.to_crs(4326), place)
-    west, south, east, north = shown.to_crs(zone).total_bounds
-    assert [round(value) for value in (west - x, south - y, east - x, north - y)] == pytest.approx([0, 0, 260, 80], abs=2), "the ten first, and the place"
+    west, south, east, north = run("far-around-the-park", place).total_bounds
+    assert [round(value) for value in (x - west, y - south, east - x, north - y)] == [900, 900, 960, 940]
 
 
 def test_what_the_dashboard_carries_fits_its_page():
@@ -164,7 +164,7 @@ def test_what_the_dashboard_carries_fits_its_page():
     bench at a step is under 600 bytes, and one with a shape under 3 kB."""
     from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES
 
-    layers = ["city-buildings", "the-park", "nearby-streets", "park-benches", "around-the-park", "nearby-buildings", "day-and-hours"]
+    layers = ["city-buildings", "the-park", "nearby-streets", "park-benches", "around-the-park", "far-around-the-park", "nearby-buildings", "day-and-hours"]
     size = sum(len(made(node_id).to_json()) for node_id in layers)
     west, south, east, north = made("the-park").to_crs(32618).total_bounds
     squares = (east - west) / 2 * (north - south) / 2

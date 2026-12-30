@@ -127,13 +127,17 @@ return benches.rename(columns={{"osm_id": "bench"}})[["bench", "geometry"]]
 # ---------------------------------------------------------------------------
 
 AROUND = """\
-# The ground within some meters of the place, which is in it too. The maps show it, and the streets
-# and the buildings that are measured are those in it.
+# The ground within some meters of the place, which is in it too: what a map shows, or what is kept of
+# the streets and the buildings.
 zone = input_0.estimate_utm_crs()
 around = input_0.to_crs(zone).buffer([!! reach !!]).to_crs(input_0.crs)
 return around.to_frame("geometry").assign(around="the place")
 """
-REACH = [{"name": "reach", "type": "number", "label": "Meters around the place", "default": 100, "options": {"min": 1, "max": 1000, "step": 1, "units": "m"}}]
+
+
+def reach(meters: int) -> list:
+    return [{"name": "reach", "type": "number", "label": "Meters around the place", "default": meters, "options": {"min": 1, "max": 1000, "step": 1, "units": "m"}}]
+
 
 NEARBY = """\
 # The buildings that reach into the area, each with all its pieces.
@@ -158,18 +162,6 @@ PARK_BENCHES = """\
 # The benches that stand in the place.
 benches, place = input_0, input_1.to_crs(input_0.crs)
 return benches[benches.within(place.union_all())]
-"""
-
-AROUND_MOST = """\
-import geopandas as gpd
-import pandas as pd
-from shapely.geometry import box
-
-# A box around the place and the ten buildings that shade it most, so that the map shows each of them.
-casters, place = input_0, input_1.to_crs(input_0.crs)
-most = casters[casters["rank"] <= 10]
-bounds = pd.concat([most.geometry, place.geometry]).total_bounds
-return gpd.GeoDataFrame({"around": ["the ten that shade it most"]}, geometry=[box(*bounds)], crs=casters.crs)
 """
 
 # ---------------------------------------------------------------------------
@@ -354,11 +346,13 @@ BENCHES_MAP = {"map": {"layerRefs": [
     AREA, park(3), flat(2),
     {**MEASURE, **SHARE, "pointSize": 4, "isPick": True, "selectFields": ["bench"], "title": f"Share of the time in shade. {WHEN_SET}"},
 ]}}
-WALLS_MAP = {"map": {"camera": {"pitch": 45}, "layerRefs": [
+#: A map lifts its camera by its tallest building before it tilts, which leaves one in 3D small on its canvas. So these two
+#: write how near they open. The second looks south over the park: the buildings that shade it stand behind it, clear of the legend.
+WALLS_MAP = {"map": {"camera": {"pitch": 45, "zoom": 16.42}, "layerRefs": [
     AREA, park(2),
     {**MEASURE, **SHARE, "title": f"Share of the time in shade. {WHEN_SET}"},
 ]}}
-CASTERS_MAP = {"map": {"camera": {"pitch": 45}, "layerRefs": [
+CASTERS_MAP = {"map": {"camera": {"pitch": 64, "bearing": 180, "zoom": 16.3}, "layerRefs": [
     AREA, park(3), flat(2),
     {"dataRef": "casters", "getFnv": "shade_minutes", "colorMapInterpolator": "interpolateBlues", "legend": True, "isPick": True, "selectFields": ["building_id"],
      "title": f"Minutes of shade on the park. {WHEN_SET}"},
@@ -409,7 +403,8 @@ It measures every building it is given, so it gets those around the park alone.
 # The dataflow
 # ---------------------------------------------------------------------------
 
-VIEW = {"width": 560, "height": 440}
+#: A chart or a map in 3D, and a map from above, whose ground is about as wide as it is high.
+VIEW, FLAT = {"width": 560, "height": 440}, {"width": 500, "height": 440}
 #: id, title, goal, what it is, and its size on the canvas where it is not the default. A note opens each case, and the nodes
 #: up to the next note are the case's.
 NODES = [
@@ -419,20 +414,20 @@ NODES = [
     ("the-park", "The park", "Load the park, with the clock its hours are counted on.", own(LOADING, PARK), {}),
     ("day-and-hours", "Day and hours", "List where the sun stands over the park, step by step, from 11 AM to 2 PM.",
      lunchtime(), {"height": 520}),
-    ("around-the-park", "Around the park", "Take the park and the ground within 100 m of it, which the maps show.", own(PYTHON, AROUND, REACH), {}),
+    ("around-the-park", "Around the park", "Take the park and the ground within 100 m of it, which the maps show.", own(PYTHON, AROUND, reach(100)), {}),
     ("nearby-buildings", "Buildings around the park", "Keep the buildings in that area.", own(PYTHON, NEARBY), {}),
 
     ("case-park", None, "Say how case 1 is connected.", None, {}),
     ("ground-shade", "Shade on the ground", "Measure for how long each 2 m square of the park's open ground is in shade.",
      packaged(SHADE, "measure-shade", spacing=2), {}),
-    ("ground-map", "1. The park, square by square", "Draw the minutes in shade on the park's ground.", own(AUTARK, GROUND_MAP), VIEW),
+    ("ground-map", "1. The park, square by square", "Draw the minutes in shade on the park's ground.", own(AUTARK, GROUND_MAP), FLAT),
 
     ("case-streets", None, "Say how case 2 is connected.", None, {}),
     ("city-streets", "Streets", "Load the named streets that lie on the ground.", own(LOADING, STREETS), {}),
     ("nearby-streets", "Streets around the park", "Keep the streets in that area, a row for each.", own(PYTHON, NEARBY_STREETS), {}),
     ("street-shade", "Shade along the streets", "Measure for how long each street is in the sun, on average along it.",
      packaged(SHADE, "measure-shade", measure_on="along", measures=["shade_minutes", "sun_minutes", "shade_share"]), {}),
-    ("streets-map", "2. Streets on the map", "Draw each street by its share of the time in shade.", own(AUTARK, STREETS_MAP), VIEW),
+    ("streets-map", "2. Streets on the map", "Draw each street by its share of the time in shade.", own(AUTARK, STREETS_MAP), FLAT),
     ("streets-chart", "2. The sunniest streets", "Rank the streets by their minutes in the sun.", own(VEGA_LITE, STREETS_CHART), VIEW),
 
     ("case-benches", None, "Say how case 3 is connected.", None, {}),
@@ -443,7 +438,7 @@ NODES = [
     ("bench-shade", "Shade on the benches", "Measure for how long each bench is in shade.",
      packaged(SHADE, "measure-shade", measure_on="points"), {}),
     ("benches-chart", "3. Benches through the hours", "Show when each bench is in the sun and when in shade.", own(VEGA_LITE, BENCHES_CHART), VIEW),
-    ("benches-map", "3. Benches on the map", "Draw each bench by its share of the time in shade.", own(AUTARK, BENCHES_MAP), VIEW),
+    ("benches-map", "3. Benches on the map", "Draw each bench by its share of the time in shade.", own(AUTARK, BENCHES_MAP), FLAT),
 
     ("case-buildings", None, "Say how case 4 is connected.", None, {}),
     ("building-shade", "Shade on walls and roofs", "Measure for how long the walls and the roof of each building are in shade.",
@@ -454,8 +449,9 @@ NODES = [
     ("park-casters", "Who shades the park", "Find the buildings that shade the park's open ground, and how much each.",
      packaged(SHADE, "shade-casters"), {}),
     ("casters-chart", "5. The buildings that shade it most", "Rank the buildings by the shade they cast on the park.", own(VEGA_LITE, CASTERS_CHART), VIEW),
-    ("around-the-casters", "Around those buildings", "Take the area that holds the park and the ten buildings that shade it most.", own(PYTHON, AROUND_MOST), {}),
-    ("casters-map", "5. Those buildings on the map", "Draw the buildings that shade the park.", own(AUTARK, CASTERS_MAP), VIEW),
+    ("far-around-the-park", "Far around the park", "Take the park and the ground as far as the buildings are loaded, from where they can shade it.",
+     own(PYTHON, AROUND, reach(900)), {}),
+    ("casters-map", "5. Those buildings on the map", "Draw the buildings that shade the park, behind it as one looks south.", own(AUTARK, CASTERS_MAP), VIEW),
 ]
 MEASURED = [("ground-shade", "the-park"), ("street-shade", "nearby-streets"), ("bench-steps", "park-benches"), ("bench-shade", "park-benches"),
             ("building-shade", "nearby-buildings"), ("park-casters", "the-park")]
@@ -473,16 +469,16 @@ EDGES = [
     *((source, "benches-map") for source in ("around-the-park", "bench-shade", "nearby-buildings", "the-park")),
     *((source, "buildings-map") for source in ("around-the-park", "building-shade", "the-park")),
     ("park-casters", "casters-chart"), ("day-and-hours", "casters-chart"),
-    ("park-casters", "around-the-casters"), ("the-park", "around-the-casters"),
-    *((source, "casters-map") for source in ("around-the-casters", "park-casters", "nearby-buildings", "the-park")),
+    ("the-park", "far-around-the-park"),
+    *((source, "casters-map") for source in ("far-around-the-park", "park-casters", "city-buildings", "the-park")),
 ]
 #: The views that light each other.
 LINKED = [("streets-chart", "streets-map"), ("benches-chart", "benches-map"), ("casters-chart", "casters-map")]
 #: The dashboard: where each pinned node stands, x, y, width and height.
 LAYOUT = {
-    "the-question": (0, 0, 520, 470), "day-and-hours": (530, 0, 400, 470), "ground-map": (940, 0, 720, 470), "buildings-map": (1670, 0, 720, 470),
-    "streets-chart": (0, 480, 520, 470), "streets-map": (530, 480, 660, 470), "benches-chart": (1200, 480, 520, 470), "benches-map": (1730, 480, 660, 470),
-    "casters-chart": (0, 960, 930, 440), "casters-map": (940, 960, 1450, 440),
+    "the-question": (0, 0, 560, 470), "day-and-hours": (570, 0, 430, 470), "ground-map": (1010, 0, 530, 470), "buildings-map": (1550, 0, 600, 470),
+    "streets-chart": (0, 480, 530, 470), "streets-map": (540, 480, 530, 470), "benches-chart": (1080, 480, 530, 470), "benches-map": (1620, 480, 530, 470),
+    "casters-chart": (0, 960, 930, 470), "casters-map": (940, 960, 1210, 470),
 }
 
 

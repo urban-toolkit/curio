@@ -226,7 +226,7 @@ EXAMPLE_INVARIANTS = [
     # Lunchtime sun, a case for each kind of place under a note: one Sun Steps and
     # the buildings go to six Shade nodes, five maps draw what they give, and
     # three charts are each linked to a map.
-    ("54-lunchtime-sun.json", 30, 53,
+    ("54-lunchtime-sun.json", 30, 52,
      {"curio.builtin/note": 6, "curio.openstreetmap/openstreetmap-buildings": 1,
       "curio.builtin/data-loading": 3, "curio.shade/sun-steps": 1,
       "curio.builtin/python-computation": 5, "curio.shade/measure-shade": 5,
@@ -281,9 +281,9 @@ FAN_IN_NODES = {
     "52-downtown-brooklyn-lots.json": 5,
     # Each Shade node takes the buildings, the sun's steps and its place, and each
     # map the ground around the park, what was measured and what stands around it;
-    # the buildings, the streets and the benches kept near the park or in it, the
-    # area of the buildings that shade it, and their chart.
-    "54-lunchtime-sun.json": 16,
+    # the buildings, the streets and the benches kept near the park or in it, and
+    # the chart of the buildings that shade it.
+    "54-lunchtime-sun.json": 15,
 }
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which

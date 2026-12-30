@@ -81,7 +81,7 @@ park["time_zone"] = "America/New_York"
 
 **Around the park** is the ground within 100 m of it, a distance its widget sets, and the maps show it. Three short
 Python nodes keep what lies there: the 14 streets in it, a row for each, the 74 buildings that reach into it, and the 47
-benches in the park itself.
+benches in the park itself. **Far around the park** is the same code at 900 m, for the map of case 5.
 
 ## Step 2: Set the day and the hours once
 
@@ -155,7 +155,8 @@ them. Of the 74, Tweed Courthouse gets the most sun: it is in shade for 35% of t
 
 **Shade Casters** gives a row for each building that shades the park's open ground. **The buildings that shade it most**
 ranks ten, each with its part of all the shade there. The parts can add up to more than 100%, since two buildings can
-shade one place. Click a bar, and its building lights up on **Those buildings on the map**.
+shade one place. **Those buildings on the map** looks south over the park at them. Click a bar, and its building lights
+up there.
 
 ## Step 4: Change the day
 
@@ -192,6 +193,8 @@ Only the four loading nodes change:
 
 Every other node keeps its code and its settings.
 
+- **A place much larger or smaller than this park** needs another `zoom` in the two maps in 3D, on their **Grammar**
+  tab. South of the equator, where the sun stands in the north, set the `bearing` of **Those buildings on the map** to 0.
 - **A place of another source,** such as a layer of your Data Catalog, works too, in any coordinate system that has a
   code. For a dashboard that people open without an account, keep degrees, a UTM zone of WGS 84 or World Mercator.
 - **One node that loads several layers,** such as an Autark node that loads a city, can feed all three circles. Each
