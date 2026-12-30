@@ -636,10 +636,11 @@ def rebuild_input(spec, scratch_dir, accounts=()):
         return geo_open.raster(own_files.own_raster(path, accounts, scratch_dir))
 
     if kind == "sequence":
-        from utk_curio.sandbox.util.stored_inputs import Gathered, PoolInputs
+        from utk_curio.sandbox.util.stored_inputs import GATHERED_AS
 
         items = [rebuild_input(item, scratch_dir, accounts) for item in spec["items"]]
-        return {"tuple": tuple, "gathered": Gathered, "tabs": PoolInputs}.get(spec.get("container"), list)(items)
+        containers = {"tuple": tuple, **{one.container: one for one in GATHERED_AS.values()}}
+        return containers.get(spec.get("container"), list)(items)
 
     if kind == "mapping":
         return {

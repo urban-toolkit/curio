@@ -134,9 +134,10 @@ def _brought(value, one_table) -> list:
     except ValueError:
         return []  # it holds no layer
     return [
-        # The layer records an Autark data node hands on are all of its one input.
+        # The layer records an Autark data node hands on are all of its one input, but for a pool's tab.
         _Drawn(layer.shown, layer.workspace, layer.fc, layer.frame, index,
-               0 if input_layers._is_record(layer.item) else index, len(layers) > 1, own=layer.own, note=layer.note)
+               0 if input_layers._is_record(layer.item) and layer.way is None else index, len(layers) > 1,
+               own=layer.own, note=layer.note)
         for index, layer in enumerate(layers) if layer.placed
     ]
 

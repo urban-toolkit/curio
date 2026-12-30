@@ -36,7 +36,7 @@ from utk_curio.backend.app.monitor import errors as _monitor_errors
 from utk_curio.backend.app.monitor import usage as _monitor_usage
 from utk_curio.backend.config import CURIO_DEFAULT_SAVE_NODE_OUTPUT
 from utk_curio.sandbox import run_place
-from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, POOL_TABS
+from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, OF_A_POOL
 
 # The sandbox round trip for one node run, in seconds. It was 120 historically;
 # bumped so legitimate long-running nodes (large CSV loads, heavy spatial ops,
@@ -203,8 +203,8 @@ def _named_output(req_input: dict) -> str | None:
 
 def _one_of_a_pool(raw) -> dict | None:
     """The one input of *raw*, what a Data Pool gathered of one for a node that
-    goes by its tabs (``stored_inputs.POOL_TABS``); None for anything else."""
-    if not isinstance(raw, dict) or raw.get('dataType') != POOL_TABS or not isinstance(raw.get('data'), list):
+    goes by its tabs (``stored_inputs.OF_A_POOL``); None for anything else."""
+    if not isinstance(raw, dict) or raw.get('dataType') not in OF_A_POOL or not isinstance(raw.get('data'), list):
         return None
     return raw['data'][0] if len(raw['data']) == 1 and isinstance(raw['data'][0], dict) else None
 
@@ -242,7 +242,7 @@ def parse_input_ref(req_input: dict | None) -> dict:
     element, which must be a list (:func:`outputs_data_problem`), each element
     by the same rule (:func:`_element_ref`); one that gathers inputs no run
     reads (``stored_inputs.gathered_problem``) is read as none. What a Data
-    Pool gathered for a node that goes by its tabs (``stored_inputs.POOL_TABS``)
+    Pool gathered for a node that goes by its tabs (``stored_inputs.OF_A_POOL``)
     is the one input of such a bundle, and one that names its one stored output
     is read by that name, as that type. A reference
     that names no type (an output a dataflow saved before outputs carried
@@ -259,7 +259,7 @@ def parse_input_ref(req_input: dict | None) -> dict:
         result['dataType'] = data_type if data_type != 'outputs' else 'file'
     elif data_type in LISTS_INPUTS and 'data' in req_input:
         data = req_input['data']
-        if data_type == POOL_TABS and isinstance(data, list):
+        if data_type in OF_A_POOL and isinstance(data, list):
             data = [req_input]
         if isinstance(data, list):
             data = '' if gathered_problem(data) else [_element_ref(element) for element in data]
@@ -317,7 +317,7 @@ def element_names(input_ref: dict) -> list:
 
     def names(elements) -> list:
         read = [names(element) if isinstance(element, Gathered) else _name_of(element) for element in elements]
-        by_tabs = [POOL_TABS] if isinstance(elements, PoolInputs) else []
+        by_tabs = [elements.container] if isinstance(elements, PoolInputs) else []
         return by_tabs + [name for name in read if name is not None]
 
     return names(_elements(input_ref))

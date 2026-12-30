@@ -44,7 +44,7 @@ import { historyApi } from "../../api/historyApi";
 import { autoRunTargets } from "../../providers/flow/useAutoRun";
 import { readAutkInput, autkSourcesFrom } from "../../utils/autkInput";
 import { readableBuildingFeatures } from "../../utils/buildingHeight";
-import type { GrammarFrame } from "../../utils/grammarInput";
+import { withNoRows, type GrammarFrame } from "../../utils/grammarInput";
 import { codeEditRevision, subscribeToCodeEdits } from "../../utils/references/codeEdits";
 import { holdsSelection, type SelectionId } from "../../utils/references/selectionTags";
 import { applyEdits, type EditCounts } from "../../utils/editFeatures/applyEdits";
@@ -65,8 +65,7 @@ import {
   type NewLayerDef,
   type PropertyDef,
 } from "../../utils/editFeatures/editFeatures";
-import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";
-import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
+import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
 import { CheckboxInput, FieldTheme } from "./fields";
 import { VisInteractionType } from "../../constants";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../../utils/inputSlots";
@@ -129,7 +128,9 @@ function useInputLayers(input: unknown): { layers: InputLayer[]; frames?: Gramma
     }
     setFound(null);
     readAutkInput(input)
-      .then((read) => {
+      .then((all) => {
+        // A Data Pool's tables with no rows too: an edit can name one.
+        const read = withNoRows(all);
         const named = new Map(read.frames.map((frame) => [frame.name, frame]));
         const { sources } = autkSourcesFrom(read, {}, { alias: false, asHeld: true });
         const layers = sources.map((source) => {

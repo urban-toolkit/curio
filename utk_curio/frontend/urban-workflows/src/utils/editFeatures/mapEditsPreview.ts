@@ -17,7 +17,7 @@ import { inputTableName } from "../../contracts/autkGrammar";
 import { interactionHandleView } from "../../contracts/interactionEdges";
 import { autkSourcesFrom, namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
-import { framesFromPayload, rasterAsItCame, type GrammarFrame, type GrammarInput } from "../grammarInput";
+import { framesFromPayload, rasterAsItCame, withNoRows, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { inputSlotOf, wiredInputSlots } from "../inputSlots";
 import { editedCollection } from "./applyEdits";
 import {
@@ -234,7 +234,8 @@ export async function drawnInput(
   for (const feed of feeds) {
     let read: GrammarInput;
     try {
-      read = await readFed(feed.input);
+      // The run hands on the tables with no rows of a Data Pool above it too, each in its place.
+      read = withNoRows(await readFed(feed.input));
     } catch {
       continue;
     }

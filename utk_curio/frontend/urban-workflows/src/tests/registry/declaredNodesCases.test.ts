@@ -145,7 +145,7 @@ test("the canvas sends a Data Pool's inputs for their tabs to the nodes that go 
   const { goesByTabs, isDataPoolNodeType } = require('../../registry/declaredNodes');
   const types = [...new Set(CASES.map(({ type }) => type))];
 
-  expect(types.filter(goesByTabs)).toEqual(cases.goesByTabs);
+  expect(Object.fromEntries(types.filter(goesByTabs).map((type) => [type, goesByTabs(type)]))).toEqual(cases.goesByTabs);
   expect(types.filter(isDataPoolNodeType)).toEqual(cases.dataPools);
 });
 

@@ -51,10 +51,11 @@ def _chain_spec(ids):
 
 
 class _RecordingExec:
-    def __init__(self, fail_for=(), raise_transport=False):
+    def __init__(self, fail_for=(), raise_transport=False, data_type="dataframe"):
         self.calls: list[tuple[str, dict]] = []
         self.fail_for = set(fail_for)
         self.raise_transport = raise_transport
+        self.data_type = data_type
 
     def __call__(self, endpoint, payload):
         self.calls.append((endpoint, payload))
@@ -67,7 +68,7 @@ class _RecordingExec:
             return {"stdout": [], "stderr": "Traceback: KeyError boom",
                     "output": {"path": "", "dataType": "str"}}
         return {"stdout": ["ran"], "stderr": "",
-                "output": {"path": f"art-{len(self.calls)}", "dataType": "dataframe"}}
+                "output": {"path": f"art-{len(self.calls)}", "dataType": self.data_type}}
 
 
 class TestRunThroughNode:
@@ -288,7 +289,7 @@ class TestRunThroughNode:
         from utk_curio.backend.app.execution import node_exec, run_engine
 
         roster = {f"curio.builtin/{name}": {"executable": True, "engine": "python"} for name in ("python-computation", "edit-features")}
-        for chain in (["pool"], ["pool", "view"]):
+        for chain, data_type in ((chain, kind) for chain in (["pool"], ["pool", "view"]) for kind in ("dataframe", "list")):
             spec = _spec(
                 [_node("a"), _node("b"), _node("pool", "curio.builtin/data-pool", ""), _node("view", "curio.builtin/vis-simple", ""),
                  _node("editor", "curio.builtin/edit-features", "return curio_edit_features(input_0, [])")],
@@ -297,7 +298,7 @@ class TestRunThroughNode:
                  *({"id": f"e-{source}", "source": source, "target": target, "targetHandle": "in"}
                    for source, target in zip(chain, [*chain[1:], "editor"]))],
             )
-            exec_fn = _RecordingExec()
+            exec_fn = _RecordingExec(data_type=data_type)
             report = runner.run_through_node(KEY, PID, spec, "editor", exec_fn=exec_fn, templates=roster)
             assert report["ok"] is True, report
             made, handed = {node_id: report["nodes"][node_id]["output"] for node_id in "ab"}, {}
@@ -311,8 +312,8 @@ class TestRunThroughNode:
             sent = node_exec.parse_input_ref(handed["editor"])
             payload = exec_fn.calls[-1][1]
             assert (payload["file_path"], payload["dataType"]) == (sent["path"], sent["dataType"]), chain
-            # Not the inputs, as a Python node there is sent them.
-            assert payload["file_path"] != [made["a"], made["b"]], chain
+            # Inputs of one table each are the pool's tabs, as a Python node there is sent them. One that may hold several is not.
+            assert (payload["file_path"] == [made["a"], made["b"]]) is (data_type == "dataframe"), chain
 
     def test_inputs_gathered_by_a_pool_arrive_on_one_circle_of_several_as_the_list_of_them(self, tmp_curio):
         """Its place holds the bundle a run on the server hands the node

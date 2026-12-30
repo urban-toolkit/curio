@@ -1071,26 +1071,28 @@ def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(clie
 
 
 def test_a_map_below_a_data_pool_is_selected_in_by_the_layers_it_draws(client, flow, script):
-    """The table with no rows that the pool gathers first is no layer of the
-    map, which calls the two after it ``input_0`` and ``input_1``. By either
-    name, values and a condition find that layer's own buildings, those every
-    tab then lights there."""
+    """The table with no rows that the pool gathers first keeps its number, so
+    the map calls the two after it ``input_1`` and ``input_2``. By either name,
+    values and a condition find that layer's own buildings, those every tab then
+    lights there."""
     tables = {"none": _on_the_map([], []), "heights": _on_the_map(range(1, 11), [3]), "towers": _on_the_map(range(101, 111), [105])}
     flow.sandbox["dataType"] = "geodataframe"
     for node_id in ("none", "towers"):
         _joins(flow, node_id, CODE, node_id.title(), _content(node_id))
     _joins(flow, "pool", "curio.builtin/data-pool", "All buildings", "", fed_by=tables)
-    layers = [{"dataRef": f"input_{number}", "selectFields": ["building_id"]} for number in (0, 1)]
+    layers = [{"dataRef": f"input_{number}", "selectFields": ["building_id"]} for number in (1, 2)]
     _a_map(flow, {"map": {"layerRefs": layers}}, fed_by="pool")
-    for node_id, table in tables.items():
-        flow.sandbox["frames"][_play(client, flow.token, flow.pid, node_id)] = table
+    made = {node_id: _play(client, flow.token, flow.pid, node_id) for node_id in tables}
+    flow.sandbox["frames"].update({made[node_id]: table for node_id, table in tables.items()})
 
-    for layer, values, tallest in (("input_0", [4, 2], 3), ("input_1", [104, 102], 105)):
+    for layer, node_id, values, tallest in (("input_1", "heights", [4, 2], 3), ("input_2", "towers", [104, 102], 105)):
         for way, picked in (({"values": values}, values), ({"top": {"column": "height_m", "n": 1}}, [tallest])):
             card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "layer": layer, **way}), script)
             entry = _held(flow, "map")["*"]
             assert (card["source"], entry["layer"], entry["values"]) == ("last", layer, picked)
-    assert flow.sandbox["matches"] == [], "a stored input was read by its place in the pool"
+            # Each input is one table, so the layer's number says whose stored rows are read, and no other's are.
+            assert {match["name"] for match in flow.sandbox["matches"]} == {made[node_id]}
+            flow.sandbox["matches"].clear()
 
 
 @pytest.mark.parametrize("code, reached", [

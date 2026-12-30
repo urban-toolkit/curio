@@ -21,8 +21,8 @@ from utk_curio.backend.app.execution.code_references import (
     picked_slots,
     resolve_references,
 )
-from utk_curio.backend.app.execution.run_plan import is_interaction_edge
-from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, POOL_TABS
+from utk_curio.backend.app.execution.run_plan import EACH, ONE, is_interaction_edge
+from utk_curio.sandbox.util.stored_inputs import LISTS_INPUTS, POOL_TAB, POOL_TABS
 
 
 def named_input_slot(edge: dict) -> int | None:
@@ -688,21 +688,32 @@ def several_inputs(refs: list) -> dict:
     return {"path": [bundled(ref) for ref in refs], "dataType": "outputs"}
 
 
-def as_tabs(handed):
+def as_tabs(handed, how: str):
     """*handed*, what a Data Pool hands on in a run on the server, for a node
-    that the sandbox gives the pool's tabs in its place
-    (``stored_inputs.POOL_TABS``). A table, a raster or a value alone is the one
-    tab as it is; any other output may hold several (``WRAPPER_KINDS``)."""
+    that goes by the pool's tabs, *how* (``run_plan.goes_by_tabs``): under the
+    type by which the sandbox gives it the tabs, or the one tab, in its place
+    (``stored_inputs.OF_A_POOL``), or as it is where that is the same. So are a
+    table, a raster or a value alone, the pool's one tab, and several inputs of
+    one table each, whose list counts as the pool does, those with no rows too.
+    One that may hold several (``WRAPPER_KINDS``) is opened, but a pool's only
+    one by a node that counts places: each thing in a tuple or a dict has its
+    own there, and in a list, which may hold values, the pool makes no tab of
+    those. ``tabsAlone`` in ``utils/flowOutputRef.ts``."""
     from utk_curio.backend.app.execution.node_exec import WRAPPER_KINDS, _named_output
 
-    if not isinstance(handed, dict) or str(handed.get("dataType") or "") not in WRAPPER_KINDS:
+    if not isinstance(handed, dict):
         return handed
     gathered = handed.get("dataType") == "outputs" and isinstance(handed.get("data"), list) and _named_output(handed) is None
-    return {"dataType": POOL_TABS, "data": handed["data"] if gathered else [handed]}
+    inputs = handed["data"] if gathered else [handed]
+    kinds = {str(one.get("dataType") or "") for one in inputs if isinstance(one, dict)} & WRAPPER_KINDS
+    if how == ONE:
+        return {"dataType": POOL_TAB, "data": inputs} if gathered or kinds else handed
+    opened = kinds if gathered or how == EACH else kinds & {"list", ""}
+    return {"dataType": POOL_TABS, "data": inputs} if opened else handed
 
 
-def input_by_tabs(spec, node_id: str, outputs: dict, *, forwards, pools):
-    """What *node_id*, a node that goes by the tabs of its input
+def input_by_tabs(spec, node_id: str, outputs: dict, *, forwards, pools, how: str):
+    """What *node_id*, a node that goes by the tabs of its input, *how*
     (``run_plan.goes_by_tabs``), reads: what ``run_engine.node_input`` gives any
     other node, with each Data Pool above it handing on its tabs
     (:func:`as_tabs`), straight to it or through the views between. *outputs* is
@@ -711,7 +722,7 @@ def input_by_tabs(spec, node_id: str, outputs: dict, *, forwards, pools):
     def handed(source, below):
         held = outputs.get(source)
         if source in pools:
-            return as_tabs(held)
+            return as_tabs(held, how)
         # A view shows what it is given, unless the run holds its output alone.
         through = source in forwards and held is not None and source not in below
         given = reads(source, below) if through else None

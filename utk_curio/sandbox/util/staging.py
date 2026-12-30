@@ -491,7 +491,7 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None, 
     rule, each under its place, as a list of their own there, which says when
     the node goes by a Data Pool's tabs of them (``stored_inputs.PoolInputs``).
     """
-    from utk_curio.sandbox.util.stored_inputs import Gathered, PoolInputs, is_ref, ref_name
+    from utk_curio.sandbox.util.stored_inputs import Gathered, is_ref, ref_name
 
     scratch_dir = Path(scratch_dir)
 
@@ -502,7 +502,7 @@ def stage_outputs_list(refs, scratch_dir, *, session_id=None, saved_paths=None, 
 
     def item(element, slot):
         if isinstance(element, Gathered):
-            return staged(element, slot, "tabs" if isinstance(element, PoolInputs) else "gathered")
+            return staged(element, slot, element.container)
         if is_ref(element):
             return stage_input(ref_name(element), scratch_dir, session_id=session_id, slot=slot,
                                saved_paths=saved_paths, read_as=READ_AS_CIRCLE, names=names)

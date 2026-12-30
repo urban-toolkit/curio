@@ -2,10 +2,10 @@
 in the table the view shows, and reads the rows of a selection from that table.
 
 The page counts the tables of such a view. A Data Pool gives each table of its
-inputs a tab, but one with no rows, and a map and a plot of an Autark node call
-the tabs ``input_0``, ``input_1`` and so on. Below a Simple View they count the
-inputs, and the second table of the first one is ``input_0_1``. A chart draws
-the first. So ``view.select``, and ``node.output.read`` with ``selected`` or
+inputs a number, one with no rows too, and a map and a plot of an Autark node
+call the tabs ``input_0``, ``input_1`` and so on by it. Below a Simple View they
+count the inputs, and the second table of the first one is ``input_0_1``. A
+chart that names none draws the first. So ``view.select``, and ``node.output.read`` with ``selected`` or
 with values of the view's key field, find the table by that count and not by
 the place of a stored input, whether a play of each node above made the inputs
 or a Run All did.
@@ -35,14 +35,17 @@ from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401
     _joins,
     _landed,
     _on_the_map,
+    _refused,
     flow,
     sandbox,
     script,
 )
 
 POOL, VIEW = "curio.builtin/data-pool", "curio.builtin/vis-simple"
-#: What the pool gathers: its first table has no rows, so it is no tab.
+#: What the pool gathers: its first table has no rows, and keeps its number.
 OF_A_POOL = ("none", "low", "towers")
+#: What a pool gathers of a table with no rows and an output of two tables.
+OF_A_PAIR = ("none", "pair")
 #: What the view gathers: its first input holds two tables.
 OF_A_VIEW = ("pair", "late")
 #: Each view: what feeds it and what is between, its kind, the table it shows as
@@ -50,12 +53,15 @@ OF_A_VIEW = ("pair", "late")
 #: building there. A chart draws nothing of an input of two tables, so the one
 #: below a view alone is given two inputs of one table each.
 SHOWN = {
-    "a-map-below-a-pool": (OF_A_POOL, (POOL,), "map", "input_1", 105),
-    "a-plot-below-a-pool": (OF_A_POOL, (POOL,), "plot", "input_1", 105),
-    "a-chart-below-a-pool": (OF_A_POOL, (POOL,), "chart", None, 3),
+    "a-map-below-a-pool": (OF_A_POOL, (POOL,), "map", "input_2", 105),
+    "a-plot-below-a-pool": (OF_A_POOL, (POOL,), "plot", "input_2", 105),
+    "a-chart-below-a-pool": (("low", "none", "towers"), (POOL,), "chart", None, 3),
+    "a-map-below-a-pool-of-a-pair": (OF_A_PAIR, (POOL,), "map", "input_2", 105),
+    "a-plot-below-a-pool-of-a-pair": (OF_A_PAIR, (POOL,), "plot", "input_1", 3),
+    "a-chart-below-a-pool-of-a-pair": (("pair", "none"), (POOL,), "chart", None, 3),
     "a-map-below-a-view": (OF_A_VIEW, (VIEW,), "map", "input_0_1", 105),
     "a-plot-below-a-view": (OF_A_VIEW, (VIEW,), "plot", "input_0_1", 105),
-    "a-chart-below-a-view-of-a-pool": (OF_A_POOL, (POOL, VIEW), "chart", None, 3),
+    "a-chart-below-a-view-of-a-pool": (("low", "none"), (POOL, VIEW), "chart", None, 3),
     "a-chart-below-a-view": (("low", "towers"), (VIEW,), "chart", None, 3),
 }
 each_view_by_each_route = pytest.mark.parametrize(
@@ -125,6 +131,26 @@ def test_a_selection_is_made_among_the_rows_the_view_shows(client, flow, script,
 
     entry = _held(flow, "shown")["*"]
     assert (card["source"], entry.get("layer"), entry["values"]) == ("last", layer, [tallest])
+
+
+@pytest.mark.parametrize("gathers", [("none", "low"), ("none", "pair")], ids=["then-a-table", "then-a-pair"])
+def test_a_chart_whose_first_table_has_no_rows_takes_no_selection_of_the_next_ones(client, flow, script, gathers):  # noqa: F811
+    """A filter above the pool left its first table empty: the chart draws that
+    one, and an agent's selection there finds no row, and never the next
+    table's."""
+    outputs = _outputs()
+    flow.sandbox["tables"] = {node_id: outputs[node_id] for node_id in gathers}
+    for node_id in gathers:
+        _joins(flow, node_id, CODE, node_id.title(), _content(node_id))
+    _joins(flow, "pool", POOL, "Pool", "", fed_by=gathers)
+    _joins(flow, "shown", CHART, "Shown", json.dumps(HEIGHTS), fed_by="pool")
+    for node_id in gathers:
+        _play(client, flow.token, flow.pid, node_id)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "shown", "top": {"column": "height_m", "n": 1}}), script)
+
+    assert "of Shown matches, so nothing changed" in said, said
+    assert _held(flow, "shown") == {}
 
 
 @each_view_by_each_route

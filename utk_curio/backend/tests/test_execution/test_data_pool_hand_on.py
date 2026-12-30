@@ -196,6 +196,8 @@ def _stored(kind: str, folder: Path) -> str:
         value = (layer("loop"), layer("parks"))
     elif kind == "three":
         value = (layer("bare"), layer("loop"), layer("parks"))
+    elif kind == "half":
+        value = (layer("bare"), layer("parks"))
     elif kind == "counted":
         value = [5, layer("loop"), layer("parks")]
     elif kind == "none":
@@ -356,15 +358,33 @@ def _tabs(case: dict):
     return case["receives"][0] if len(case["receives"]) == 1 else case["receives"]
 
 
-def test_a_node_that_goes_by_the_tabs_receives_each_of_them_in_its_place(store):
-    """What the page sends for it: all on its one circle, as for a Map Editor
-    and a Data Export, and with no circle named, as for an Autark node's load,
-    each as the ``input_k`` of its place."""
-    for case in _cases("byTabs"):
-        sent = _case_in_the_store(case, store)["sent"]["tabs"]
+def _shown(case: dict):
+    """What a Data Summary receives there: the only tab with rows by itself,
+    else the list of those with rows."""
+    with_rows = [tab for tab in case["receives"] if not isinstance(tab, dict) or any(map(len, tab.values()))]
+    return with_rows[0] if len(with_rows) == 1 else with_rows
 
-        assert _received_whole(sent) == [_tabs(case)], case["name"]
-        assert _received_whole(sent, range(len(case["receives"])), named=False) == case["receives"], case["name"]
+
+def _opened(sent: dict, how: str) -> dict:
+    """*sent*, what a page sends for a Map Editor of the pool of a case, under
+    the type *how*, by which any input that may hold several is opened."""
+    held = sent.get("held") or sent.get("pool") or sent["tabs"]
+    inputs = held["data"] if isinstance(held.get("data"), list) else [held]
+    return {"dataType": how, "data": inputs}
+
+
+def test_a_node_that_goes_by_the_tabs_receives_each_of_them_by_its_number(store):
+    """What the page sends for it: all on its one circle, as for a Map Editor
+    and a Data Export, with no circle named, as for an Autark node's load, each
+    as the ``input_k`` of its number, and for a Data Summary the one it shows."""
+    for case in _cases("byTabs"):
+        sent = _case_in_the_store(case, store)["sent"]
+
+        assert _received_whole(sent["tabs"]) == [_tabs(case)], case["name"]
+        each = sent["tabs"] if "pool" not in sent else _opened(sent, "tabs")
+        assert _received_whole(each, range(len(case["receives"])), named=False) == case["receives"], case["name"]
+        if "pool" in sent:
+            assert _received_whole(_opened(sent, "tab")) == [_shown(case)], case["name"]
 
 
 PYTHON, JAVASCRIPT = "curio.builtin/python-computation", "curio.builtin/js-computation"
@@ -437,7 +457,8 @@ def test_a_run_on_the_server_gives_each_node_below_a_data_pool_the_tabs_or_the_i
             handed = _handed_by_the_server(case["handedOn"], readers, POOL, reuse=reuse)
 
             for node_type in BY_TABS:
-                assert _received_whole(handed[node_type]) == [_tabs(case)], f"{case['name']}: {route} of {node_type}"
+                tabs = _shown(case) if node_type.endswith("data-summary") else _tabs(case)
+                assert _received_whole(handed[node_type]) == [tabs], f"{case['name']}: {route} of {node_type}"
             loads = _received_whole(handed["loads"], range(len(case["receives"])), named=False)
             assert loads == case["receives"], f"{case['name']}: {route} of a load"
             assert _received_whole(handed["python"]) == inputs, f"{case['name']}: {route} of a Python node"
@@ -525,22 +546,25 @@ def test_an_agent_reads_each_layer_of_the_map_by_the_name_the_page_gives_it(stor
 
 
 def test_an_agent_reads_for_a_chart_the_rows_of_the_first_tab(store):
-    """A chart names no table and draws the first tab, as the Jest half checks:
-    its rows are asked for as those of that tab. One that is no table has none."""
+    """A chart that names no table draws the first tab, one with no rows too, as
+    the Jest half checks: its rows are asked for as those of that tab. One that
+    is no table has none."""
     from utk_curio.sandbox.reads import ReadRefused, networks
 
+    everyone = [name for places in PLACES.values() for name, _at in places]
     for case in _stored_cases(store):
         sent = _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, POOL)["editor"]
         value, data_type = _as_a_read_gets(sent, store)
         asked = {"slots": [0], "dataType": data_type, "firstTab": True,
-                 "match": {"where": {"column": "name", "op": "!=", "value": ""}, "rows": 50}}
+                 "match": {"field": "name", "values": everyone, "rows": 50}}
         try:
             read = {"name": [row["cells"]["name"] for row in networks.answered(value, asked, str(store))["rows"]]}
         except ReadRefused as refused:
             read = refused.code
 
         first = case["receives"][0]
-        assert read == (first if isinstance(first, dict) else "not-a-table"), case["name"]
+        # A layer an Autark node found empty has no columns either.
+        assert read == ("not-a-table" if not isinstance(first, dict) else first or "no-column"), case["name"]
 
 
 def test_an_edit_lands_on_the_layer_its_map_calls_by_that_name_whoever_runs_the_map_editor(store):
@@ -565,30 +589,167 @@ def test_below_a_simple_view_an_edit_lands_on_the_layer_its_map_counts_by_input(
         assert _lands(case["calls"], handed) == _on_its_own_layer(case["calls"]), case["name"]
 
 
-def test_a_result_made_of_the_pools_inputs_is_none_of_a_node_that_goes_by_its_tabs():
-    """What a node reads keys the same by each route, and what goes by the tabs
-    apart from the same inputs each whole, as every node read them before, in
-    what a run looks up and in what says whether a result is up to date. A
-    Python node's result, and any node's below a pool of one table, stays good."""
+def _by_each_route(handed_on: dict, sent: dict, node_type: str = MAP_EDITOR) -> dict:
+    """What a node of *node_type* below a pool of *handed_on* is handed by each
+    way it runs, *sent* being what the page says of the pool (``sent``)."""
+    held = sent.get("held") or sent["pool"]
+    return {
+        "Run All": _handed_by_the_server(handed_on, {"node": node_type}, POOL)["node"],
+        "Run this node": _handed_by_the_server(handed_on, {"node": node_type}, POOL, reuse=held)["node"],
+        "a play in the page": sent["tabs"],
+    }
+
+
+def _gathering(*names) -> dict:
+    """What the page says of a pool of the outputs *names*, each a layer or a tuple of layers, a Map Editor its reader."""
+    refs = [{"path": f"art-{name}", "dataType": "outputs" if name in ("pair", "three", "half") else "geodataframe"} for name in names]
+    pool = {"dataType": "outputs", "data": refs}
+    return {"handedOn": pool, "sent": {"pool": pool, "tabs": {**pool, "dataType": "tabs"} if "outputs" in {ref["dataType"] for ref in refs} else pool}}
+
+
+@pytest.mark.parametrize("was, now, stays", [
+    (("loop", "parks", "river"), ("bare", "parks", "river"), {"input_1": "parks", "input_2": "river"}),
+    (("loop", "parks", "river"), ("loop", "bare", "river"), {"input_0": "loop", "input_2": "river"}),
+    (("loop", "parks"), ("bare", "parks"), {"input_1": "parks"}),
+    (("loop", "parks"), ("loop", "bare"), {"input_0": "loop"}),
+    (("pair", "river"), ("half", "river"), {"input_1": "parks", "input_2": "river"}),
+], ids=["the-first-of-three", "the-second-of-three", "the-first-of-two", "the-second-of-two", "the-first-of-a-tuple"])
+def test_an_edit_stays_on_its_table_when_a_filter_empties_another(store, was, now, stays):
+    """The edit is saved while every table has rows. Then a filter above the
+    pool leaves one of them none, and some row comes back later."""
+    for names in (was, now, was):
+        case = _case_in_the_store(_gathering(*names), store)
+        calls = {name: [place for place, _at in PLACES[kind]] for name, kind in stays.items()}
+        marked = {name: [each for each in _lands({name: features}, sent)[name] if each]
+                  for route, sent in _by_each_route(case["handedOn"], case["sent"]).items() for name, features in calls.items()}
+
+        assert marked == {name: [features[-1:]] for name, features in calls.items()}, names
+
+
+def test_an_edit_on_the_table_that_went_empty_changes_nothing_and_the_run_says_so(store):
+    """So does one saved when the page gave the first table with rows its
+    number. With no other table there, an edit of one that is not is refused."""
+    case = _case_in_the_store(_gathering("bare", "loop", "parks"), store)
+    for route, sent in _by_each_route(case["handedOn"], case["sent"]).items():
+        assert _lands({"input_0": ["Loop"]}, sent) == {"input_0": [[], []]}, route
+        said = _ran(EDIT.replace("LAYER", "'input_0'").replace("FEATURES", "['Loop']"), sent, [0])["stdout"]
+        assert "Map Editor: layer input_0 has no rows, so its edits change nothing. The layers with rows are input_1, input_2." in said, route
+        assert "has no layer input_3" in _lands({"input_3": ["Loop"]}, sent)["input_3"], route
+
+
+def test_a_data_exports_part_stays_on_its_table_when_a_filter_empties_another(store):
+    """By the label its menu gives the part, which counts the parts; and a part
+    with no rows is told as one."""
+    def wrote(sent, part) -> tuple:
+        result = _ran(f"    return curio_export(input_0, 'picked', part={part!r})", sent, [0])
+        assert result["stderr"] == "", result["stderr"]
+        [name] = {path for path in store.rglob("picked.geojson")}
+        features = json.loads(name.read_text(encoding="utf-8"))["features"]
+        name.unlink()
+        return [feature["properties"]["name"] for feature in features], result["stdout"]
+
+    parks = [name for name, _at in PLACES["parks"]]
+    for names in (("loop", "parks", "river"), ("bare", "parks", "river"), ("bare", "parks"), ("half", "river")):
+        case = _case_in_the_store(_gathering(*names), store)
+        for route, sent in _by_each_route(case["handedOn"], case["sent"], "curio.builtin/data-export").items():
+            assert wrote(sent, "Geo table · part 2")[0] == parks, f"{names}: {route}"
+            if "loop" not in names:
+                exported, said = wrote(sent, "Geo table · part 1")
+                assert exported == [] and any("'Geo table · part 1' has no rows" in line for line in said), f"{names}: {route}"
+
+
+#: What a node reads on its circle, in the shape it has: each list, tuple, dict
+#: and record by its kind, and the features of a table by their names, those an
+#: edit marked with a star.
+SHAPE = textwrap.indent(textwrap.dedent("""\
+    def shape(value):
+        if isinstance(value, dict) and "geojson" in value:
+            return ["a record", *(f["properties"]["name"] + "*" * ("seen" in f["properties"]) for f in value["geojson"]["features"])]
+        if isinstance(value, dict):
+            return {key: shape(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [type(value).__name__, *map(shape, value)]
+        if hasattr(value, "columns"):
+            seen = value["seen"].notna() if "seen" in value.columns else [False] * len(value)
+            return ["a table", *(name + "*" * bool(is_seen) for name, is_seen in zip(value["name"] if len(value) else [], seen))]
+        return value
+
+    return shape(input_0)
+"""), "    ")
+
+
+def test_below_a_map_editor_a_python_node_reads_the_inputs_in_the_shape_they_came(store):
+    """The inputs a view or a pool gathered, one of which holds several layers:
+    a tuple in their list is a tuple, and a list keeps its number, as with no
+    Map Editor between, with the edits made in them and the new layers after
+    them all."""
+    from utk_curio.sandbox.util.codec import detect_kind
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    def below(sent, edits, **more):
+        named = "".join(f", {name}={value!r}" for name, value in more.items())
+        made = _ran(f"    return curio_edit_features(input_0, {edits!r}, key='name'{named})", sent, [0])
+        assert made["stderr"] == "", made["stderr"]
+        return _returned(SHAPE, {"path": made["output"]["path"], "dataType": detect_kind(load_from_duckdb(made["output"]["path"]))}, [0])
+
+    gathered = [(case, _by_each_route(case["handedOn"], case["sent"])) for case in _stored_cases(store)]
+    gathered += [(case, {"Run All": _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, VIEW)["editor"]})
+                 for case in (_case_in_the_store(case, store) for case in _cases("views"))]
+    for case, routes in gathered:
+        came = _returned(SHAPE, case["handedOn"], [0])
+        holds_several = any(isinstance(one, dict) or one[0] in ("list", "tuple") for one in came[1:] if isinstance(one, (dict, list)))
+        for route, sent in routes.items():
+            assert below(sent, []) == came, f"{case['name']}: {route}, with no edit"
+            if not holds_several and came[:2] != ["list", 5]:
+                continue  # several tables, or one tuple: a list of its tables, as before
+            for name, features in case["calls"].items():
+                edit = {"op": "set", "column": "seen", "value": "yes", "ids": features[-1:]}
+                marked = json.loads(json.dumps(came).replace(f'"{features[-1]}"', f'"{features[-1]}*"'))
+                assert below(sent, [edit], layer=name) == marked, f"{case['name']}: {route}, an edit of {name}"
+            mine = {"name": "mine", "geometry": "Point"}
+            assert below(sent, [], new_layers=[mine]) == [*came, ["a record"]], f"{case['name']}: {route}, a new layer"
+
+
+def test_a_result_made_before_nodes_went_by_the_tabs_is_used_only_where_it_was_made_of_the_same():
+    """What a node reads keys the same by each route, in what a run looks up and
+    in what says whether a result is up to date. Where each input is one table,
+    and below a pool of one table or one tuple, a Map Editor reads what every
+    node read of it before, and its result stays good. Where an input is opened
+    into its tabs it does not, nor does a Data Summary, which could not read the
+    list, nor an Autark node's load, but for inputs of one table each. A Python
+    node's result stays good everywhere."""
     from utk_curio.backend.app.runs import kept
 
     def told(ref, node_type=MAP_EDITOR) -> tuple:
         call = kept.StepCall("return 1", "python", ref, (0,))
         return kept.input_identity(ref), kept.made_from(call, packages={}, node_type=node_type, datasets={})
 
+    readers = {"editor": MAP_EDITOR, "summary": "curio.builtin/data-summary", "loads": "curio.builtin/autk-grammar", "python": PYTHON}
     for case in _cases("byTabs"):
         if "pool" not in case["sent"]:
             continue
-        readers, handed_on = {"editor": MAP_EDITOR, "python": PYTHON}, case["handedOn"]
+        handed_on, sent = case["handedOn"], case["sent"]
         run_all, this_node = (_handed_by_the_server(handed_on, readers, POOL, reuse=reuse) for reuse in (None, _held(case)))
+        one_table_each = handed_on["dataType"] == "outputs" and all(ref["dataType"] == "geodataframe" for ref in handed_on.get("data", [{"dataType": ""}]))
+        played = {"editor": sent["tabs"], "summary": _opened(sent, "tab"), "python": handed_on,
+                  "loads": sent["pool"] if one_table_each else _opened(sent, "tabs")}
+        as_before = {"editor": sent["tabs"]["dataType"] != "tabs", "summary": False, "loads": one_table_each, "python": True}
 
-        by_tabs = [told(sent) for sent in (run_all["editor"], this_node["editor"], case["sent"]["tabs"])]
-        assert by_tabs[0] == by_tabs[1] == by_tabs[2], case["name"]
-        assert all(now != before for now, before in zip(by_tabs[0], told(handed_on))), case["name"]
-        assert told(run_all["python"], PYTHON) == told(this_node["python"], PYTHON) == told(handed_on, PYTHON), case["name"]
+        for reader, node_type in readers.items():
+            keys = [told(ref, node_type) for ref in (run_all[reader], this_node[reader], played[reader])]
+            assert keys[0] == keys[1] == keys[2], f"{case['name']}: {reader}"
+            same = {now == before for now, before in zip(keys[0], told(handed_on, node_type))}
+            assert same == {as_before[reader]}, f"{case['name']}: {reader}"
 
-    table = {"path": "art-loop", "dataType": "geodataframe"}
-    assert told(_handed_by_the_server(table, {"editor": MAP_EDITOR}, POOL)["editor"]) == told(table)
+
+@pytest.mark.parametrize("node_type", [MAP_EDITOR, "curio.builtin/data-export", "curio.builtin/data-summary", "curio.builtin/autk-grammar", PYTHON])
+def test_below_a_data_pool_of_one_table_every_node_gets_that_table_as_before(node_type):
+    """The reference itself, its name and its type, by Run All and by the
+    owner's Run this node, for a table, a layer, a raster and a value."""
+    for data_type in ("dataframe", "geodataframe", "raster", "str", "int"):
+        one = {"path": "art-loop", "dataType": data_type}
+        for reuse in (None, one):
+            assert _handed_by_the_server(one, {"node": node_type}, POOL, reuse=reuse)["node"] == one, data_type
 
 
 def test_every_output_that_the_inputs_gathered_on_a_circle_name_is_one_of_the_runs_inputs():

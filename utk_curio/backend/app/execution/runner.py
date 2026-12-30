@@ -261,13 +261,14 @@ def _resolve_input(spec: WorkflowSpec, node_id: str, outputs: dict, user_key: st
         return "", ""
     packages = TemplateGrammars.for_account(user_key)
     saved = {node.id: {"type": node.raw_type} for node in spec.nodes}
-    if goes_by_tabs(saved[node_id], packages):
+    how = goes_by_tabs(saved[node_id], packages)
+    if how is not None:
         from utk_curio.backend.app.execution.node_exec import parse_input_ref
 
         forwards = {node.id for node in spec.nodes if node.category != "code"}
         ref = parse_input_ref(input_by_tabs(
             spec, node_id, {uid: bundled(ref) for uid, ref in outputs.items()},
-            forwards=forwards, pools={uid for uid in forwards if is_data_pool(saved[uid], packages)},
+            forwards=forwards, pools={uid for uid in forwards if is_data_pool(saved[uid], packages)}, how=how,
         ))
         return ref["path"], ref["dataType"]
     if len(upstreams) == 1:

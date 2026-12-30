@@ -55,6 +55,7 @@ from utk_curio.backend.app.execution.code_references import (
     picked_choices,
 )
 from utk_curio.backend.app.execution.run_plan import (
+    EACH,
     ancestors,
     goes_by_tabs,
     is_data_pool,
@@ -100,9 +101,10 @@ class Step:
     #: (``autk_spec_kind.reads_input_tables``): its compiled document finds
     #: them in the input, which it runs on, as the node's run in the browser does.
     autk_input: bool = False
-    #: A node that goes by the tables, the layers or the tabs of its input
-    #: (``run_plan.goes_by_tabs``), or shows them as it hands it on: a pool's tabs.
-    by_tabs: bool = False
+    #: How a node goes by the tables, the layers or the tabs of its input
+    #: (``run_plan.goes_by_tabs``), one that shows them as it hands it on by
+    #: each; None for a node that reads its input whole.
+    by_tabs: Optional[str] = None
 
 
 def reads_no_input(step: "Step") -> bool:
@@ -291,7 +293,7 @@ def plan_run(
             content=parsed.content or "",
             autk_data=autk_data,
             autk_input=autk_data and reads_input_tables(node),
-            by_tabs=role == "forward" or goes_by_tabs(node, packages),
+            by_tabs=EACH if role == "forward" else goes_by_tabs(node, packages),
         )
     return Plan(
         spec=spec, steps=steps, levels=levels, unplanned=unplanned,
@@ -331,9 +333,10 @@ def step_input(plan: Plan, node_id: str, outputs: dict):
 def tabs_input(plan: Plan, node_id: str, outputs: dict):
     """What reaches *node_id*, by the tabs of a Data Pool above it when it goes
     by them (:attr:`Step.by_tabs`), as its page shows it."""
-    if not plan.steps[node_id].by_tabs:
+    how = plan.steps[node_id].by_tabs
+    if how is None:
         return node_input(plan.spec, node_id, outputs)
-    return input_by_tabs(plan.spec, node_id, outputs, forwards=plan.forwards, pools=plan.pools)
+    return input_by_tabs(plan.spec, node_id, outputs, forwards=plan.forwards, pools=plan.pools, how=how)
 
 
 def _tail(text, keys=None) -> str:

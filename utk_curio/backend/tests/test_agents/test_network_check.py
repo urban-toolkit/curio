@@ -703,10 +703,10 @@ def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_rea
 
 
 def test_below_a_data_pool_the_check_reads_the_layers_the_map_draws_by_the_names_it_gives_them(app, client, flow):
-    """The table with no rows that the pool gathers first is no layer of the
-    map, which calls the two after it input_0 and input_1, whether a Map Editor
+    """The table with no rows that the pool gathers first keeps its number, so
+    the map calls the two after it input_1 and input_2, whether a Map Editor
     feeds it or the pool does."""
-    both = {"map": {"layerRefs": [{"dataRef": f"input_{n}", "selectFields": ["segment_id"]} for n in (0, 1)]}}
+    both = {"map": {"layerRefs": [{"dataRef": f"input_{n}", "selectFields": ["segment_id"]} for n in (1, 2)]}}
     _join(
         flow, {"id": "bare", "type": CODE, "content": _content("bare")}, {"id": "more", "type": CODE, "content": _content("more")},
         {"id": "pool", "type": "curio.builtin/data-pool", "content": ""},
@@ -718,10 +718,10 @@ def test_below_a_data_pool_the_check_reads_the_layers_the_map_draws_by_the_names
         _played(client, flow, _walks(lines), node=node)
 
     checked = {(node, layer): _checked(app, flow, {"nodeId": node, "layer": layer})
-               for node in ("edited", "straight") for layer in ("input_0", "input_1")}
+               for node in ("edited", "straight") for layer in ("input_1", "input_2")}
 
     assert {asked: (answer["layer"], card["lines"]) for asked, (answer, card) in checked.items()} == {
-        (node, layer): (layer, lines) for node in ("edited", "straight") for layer, lines in (("input_0", 4), ("input_1", 3))}
+        (node, layer): (layer, lines) for node in ("edited", "straight") for layer, lines in (("input_1", 4), ("input_2", 3))}
 
 
 def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):

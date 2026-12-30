@@ -6,7 +6,8 @@ import { useProvenanceContext } from "../providers/ProvenanceProvider";
 import { outputOfTabs, rowsAlone, sandboxArtifactId, storedInputRef } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
-import { inputsOf, readInputTabs } from "../utils/inputTabs";
+import { inputsOf, readInputTabs, tabsInAll } from "../utils/inputTabs";
+import { tabNumbers } from "../utils/poolNumbers";
 
 /**
  * A tab's rows. One function for every render: the Data Pool's table, built
@@ -28,6 +29,8 @@ function createTableData(parsedOutput: ICodeDataContent) {
 
 const useTableData = ({ data }: { data: INodeData }) => {
   const [tabData, setTabData] = useState<any[]>([]);
+  // The number of each tab of `tabData`, among those of tables with no rows too.
+  const [numbers, setNumbers] = useState<number[]>([]);
   const [activeTab, setActiveTab] = useState<string>("0");
 
   const dataInputBypass = useRef(false);
@@ -79,11 +82,12 @@ const useTableData = ({ data }: { data: INodeData }) => {
         return { code: "success", content: "" };
       }
 
-      // Each input's tabs (utils/inputTabs), but its layers with no rows.
+      // Each input's tabs (utils/inputTabs), those of its layers with no rows
+      // apart: they keep their numbers, and show nothing.
       const reads = await readInputTabs(wrappers);
-      let tabd: any[] = reads.flatMap((read) => read.tabs);
+      const { tabs, noRows } = tabsInAll(data.input, reads);
 
-      tabd = tabd.map ((item) => {
+      const tabd: any[] = tabs.map ((item) => {
         // The flags go on a copy: an inline input is the upstream node's own
         // object (utils/poolFlagCopy). A tab of a pool before this one comes
         // without the inputs that pool names: this one names its own.
@@ -167,6 +171,8 @@ const useTableData = ({ data }: { data: INodeData }) => {
       // Autark node hands on does: a run reads that one among the tabs alone.
       // The one input of a pool is named too when it may hold several tables
       // (`tabsOf`): a node that goes by the tabs is sent that one as theirs.
+      // And the tables with no rows, each with its number (`noRows`,
+      // utils/poolNumbers), by which the nodes below count the tabs.
       const sourceIds = wrappers.map((w) => sandboxArtifactId(w));
       const inherited = data.input && typeof data.input === "object" && data.input.dataType === "outputs"
         && typeof data.input.filename === "string" && data.input.filename ? data.input.filename : null;
@@ -178,9 +184,10 @@ const useTableData = ({ data }: { data: INodeData }) => {
       const tabsOf = outputOfTabs(data.input, reads[0]?.read?.dataType);
       const names = {
         ...(source ? { filename: source } : {}), ...(gathered ? { gathered } : {}), ...(tabsOf ? { tabsOf } : {}),
+        ...(noRows.length > 0 && tabd.length > 0 ? { noRows } : {}),
       };
       if (tabd.length === 1) {
-        callbackOutput = source || gathered ? { ...tabd[0], ...names } : tabd[0];
+        callbackOutput = Object.keys(names).length > 0 ? { ...tabd[0], ...names } : tabd[0];
         contentOutput  = callbackOutput;    // object stored in output.content
       } else if (tabd.length > 1) {
         callbackOutput = { data: tabd, dataType: "outputs", ...names };
@@ -198,6 +205,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
       }
 
       setTabData(tabd);
+      setNumbers(tabNumbers(tabd.length, noRows));
 
       return { code: "success", content: contentOutput };
 
@@ -214,6 +222,7 @@ const useTableData = ({ data }: { data: INodeData }) => {
     setActiveTab,
     activeTab,
     tabData,
+    numbers,
   };
 };
 

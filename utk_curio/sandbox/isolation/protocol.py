@@ -79,7 +79,7 @@ class ProtocolError(ValueError):
 #   {"kind": "geodataframe", "file": "in_0.parquet",
 #    "encoded_object_columns": [...], "frame_metadata": {...}}
 #   {"kind": "raster", "file": "in_0.tif"}
-#   {"kind": "sequence", "container": "list"|"tuple"|"gathered"|"tabs",
+#   {"kind": "sequence", "container": "list"|"tuple"|"gathered"|"tabs"|"tab",
 #    "items": [spec, ...]}
 #   {"kind": "mapping", "items": {"key": spec, ...}}
 #
@@ -89,8 +89,9 @@ class ProtocolError(ValueError):
 # own (a 'list_of_ids' row, staging._stage_row); the child rebuilds the right
 # container so user code sees exactly what the in-process path would have
 # handed it. With 'gathered' they are the inputs gathered on one circle of an
-# 'outputs' input (stored_inputs.Gathered), a list too, and with 'tabs' those the
-# node gets a Data Pool's tabs in the place of (stored_inputs.PoolInputs).
+# 'outputs' input (stored_inputs.Gathered), a list too, and with 'tabs' or 'tab'
+# those the node gets a Data Pool's tabs, or its one tab, in the place of
+# (stored_inputs.PoolInputs).
 # ---------------------------------------------------------------------------
 
 INPUT_NONE = {"kind": "none"}

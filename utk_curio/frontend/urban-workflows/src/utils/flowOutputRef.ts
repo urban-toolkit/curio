@@ -4,6 +4,9 @@
  * Sandbox responses use ``{ path, dataType, dataset? }``.  Prefer the named
  * parquet ``dataset`` file when present; otherwise use DuckDB ``path``.
  */
+import type { ByTabs } from "../registry/types";
+import { withEveryTab } from "./poolNumbers";
+
 export interface FlowOutputRef {
   node_id: string;
   filename: string;
@@ -57,6 +60,8 @@ export interface FlowNodeInput {
   gathered?: unknown[];
   /** The one a Data Pool hands on, when it may hold several tables (`outputOfTabs`). */
   tabsOf?: unknown;
+  /** The tables with no rows of a Data Pool, beside its tabs (utils/poolNumbers). */
+  noRows?: unknown;
 }
 
 /**
@@ -81,6 +86,7 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
     data?: unknown;
     gathered?: unknown;
     tabsOf?: unknown;
+    noRows?: unknown;
   };
 
   // Rows that travel inline stay inline, even when the payload also names the
@@ -109,9 +115,11 @@ export function normalizeFlowInput(raw: unknown): FlowNodeInput | Record<string,
     normalized.dataset = r.dataset.trim();
   }
   // A Data Pool whose one tab is a reference, a raster's or a text's, names its
-  // several inputs beside it (`gathersInputs`), or its one (`outputOfTabs`).
+  // several inputs beside it (`gathersInputs`), or its one (`outputOfTabs`), and
+  // its tables with no rows.
   if (Array.isArray(r.gathered)) normalized.gathered = r.gathered;
   if (r.tabsOf) normalized.tabsOf = r.tabsOf;
+  if (r.noRows) normalized.noRows = r.noRows;
   return normalized;
 }
 
@@ -142,13 +150,13 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
   const r = input as Record<string, unknown>;
   if (Array.isArray(r.gathered)) return { dataType: "outputs", data: r.gathered };
-  if (r.data === undefined) return r.tabsOf ? rowsAlone(r) : input;
+  if (r.data === undefined) return namesBeside(r) ? rowsAlone(r) : input;
   const named = (v: unknown) => typeof v === "string" && v.trim() !== "";
   if (!named(r.filename) && !named(r.path)) {
-    if (!gathersInputs(r)) return input;
+    if (!gathersInputs(r)) return namesBeside(r) ? rowsAlone(r) : input;
     const held = r.data as unknown[];
-    const data = held.map((each: any) => (gathersInputs(each) ? executionInputRef(each) : each?.tabsOf ? rowsAlone(each) : each));
-    return data.every((each, at) => each === held[at]) ? input : { dataType: "outputs", data };
+    const data = held.map((each: any) => (gathersInputs(each) ? executionInputRef(each) : namesBeside(each) ? rowsAlone(each) : each));
+    return data.every((each, at) => each === held[at]) && !namesBeside(r) ? input : { dataType: "outputs", data };
   }
   const ref: Record<string, unknown> = {};
   for (const key of ["path", "filename", "dataset", "dataType"]) {
@@ -157,31 +165,45 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
   return ref;
 }
 
+/** Whether *value* names something beside its tabs, as a Data Pool does (`rowsAlone`). */
+const namesBeside = (value: any): boolean => Boolean(value?.gathered || value?.tabsOf || value?.noRows);
+
 /**
  * *input* without what a Data Pool names beside its tabs, at any depth: their
  * rows, for what reads those (a tab of another pool, a package's handler).
  */
 export function rowsAlone<T>(input: T): T {
   if (!input || typeof input !== "object" || Array.isArray(input)) return input;
-  const { gathered: _gathered, tabsOf: _tabsOf, ...rest } = input as Record<string, unknown>;
+  const { gathered: _gathered, tabsOf: _tabsOf, noRows: _noRows, ...rest } = input as Record<string, unknown>;
   if (rest.dataType === "outputs" && Array.isArray(rest.data)) rest.data = rest.data.map((each) => rowsAlone(each));
   return rest as T;
 }
 
 /**
- * What is sent of *input* for a node that goes by its tabs
- * (registry/declaredNodes `goesByTabs`): the inputs of a Data Pool under the
- * type that has the sandbox give the node the pool's tabs of them
- * (`POOL_TABS` in sandbox/util/stored_inputs.py), as a run on the server sends
- * them (`as_tabs` in execution/workflow_spec.py). The tabs themselves when no
- * stored output holds one of them.
+ * What is sent of *input* for a node that goes by its tabs, *how*
+ * (registry/declaredNodes `goesByTabs`), as a run on the server sends it
+ * (`as_tabs` in execution/workflow_spec.py): the inputs of a Data Pool under
+ * the type that has the sandbox give the node the pool's tabs of them, or its
+ * one tab (`OF_A_POOL` in sandbox/util/stored_inputs.py), or as any node is
+ * sent them, where each is one table, whose list counts as the pool does, and
+ * where the pool's one is a tuple or a dict, which a node that counts places
+ * opens itself. The tabs when no stored output holds one of them, those with
+ * no rows in their places, but for the one tab.
  */
-export function tabsAlone<T>(input: T): T | Record<string, unknown> {
+export function tabsAlone<T>(input: T, how: ByTabs): T | Record<string, unknown> {
   const r = input as { gathered?: unknown; tabsOf?: unknown; dataType?: unknown; data?: unknown } | null;
-  if (Array.isArray(r?.gathered)) return { dataType: "tabs", data: r!.gathered };
-  if (r?.tabsOf) return { dataType: "tabs", data: [r.tabsOf] };
-  if (r?.dataType !== "outputs" || !Array.isArray(r.data) || sandboxArtifactId(r) !== null) return rowsAlone(input);
-  return { ...r, data: r.data.map((each) => tabsAlone(each)) };
+  const several = Array.isArray(r?.gathered) ? (r!.gathered as Array<{ dataType?: unknown }>) : null;
+  const inputs = several ?? (r?.tabsOf ? [r.tabsOf as { dataType?: unknown }] : null);
+  if (inputs !== null) {
+    if (how === "one") return { dataType: "tab", data: inputs };
+    const opened = several || how === "each" ? MAY_HOLD_SEVERAL : LISTS;
+    if (inputs.some((each) => opened.has(each?.dataType))) return { dataType: "tabs", data: inputs };
+    return several ? { dataType: "outputs", data: several } : (inputs[0] as Record<string, unknown>);
+  }
+  const all = how === "one" ? input : withEveryTab(input);
+  if (r?.dataType !== "outputs" || !Array.isArray(r.data) || sandboxArtifactId(r) !== null) return rowsAlone(all);
+  const { noRows: _noRows, ...rest } = all;
+  return { ...rest, data: all.data.map((each: unknown) => tabsAlone(each, how)) };
 }
 
 /** The data types of an output that is one table or one raster (`ONE_FRAME_TYPES` in execution/code_references.py). */
@@ -193,12 +215,13 @@ const ONE_TABLE = new Set<unknown>(["dataframe", "geodataframe", "raster"]);
  * yet among them, and a Data Pool's one tab beside inputs with no rows.
  */
 export function mayHoldSeveral(input: unknown): boolean {
-  const { dataType, gathered, tabsOf } = (input ?? {}) as { dataType?: unknown; gathered?: unknown; tabsOf?: unknown };
-  return !ONE_TABLE.has(dataType) || gathered !== undefined || tabsOf !== undefined;
+  return !ONE_TABLE.has((input as { dataType?: unknown } | null)?.dataType) || namesBeside(input);
 }
 
 /** The data types of a stored output that may hold several tables (`WRAPPER_KINDS` in execution/node_exec.py). */
 const MAY_HOLD_SEVERAL = new Set<unknown>(["outputs", "list", "dict", "", undefined]);
+/** Those of one that may be a list, of whose values a Data Pool makes no tab. */
+const LISTS = new Set<unknown>(["list", "", undefined]);
 
 /**
  * The one stored output a Data Pool of *input* shows the tabs of, which it

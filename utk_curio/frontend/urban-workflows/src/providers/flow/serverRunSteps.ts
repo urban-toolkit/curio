@@ -231,7 +231,8 @@ function picksADataset(nodeId: string, willRun: ReadonlySet<string>, nodes: Node
  * (utils/flowOutputRef `executionInputRef`), and a pool of one output that may
  * hold several tables hands on that one: the server gives the tabs to each node
  * of the run that goes by them (`step_input` in execution/run_engine.py). Once
- * the pool picks a dataset widget (`picksADataset`), every node gets its tabs.
+ * the pool picks a dataset widget (`picksADataset`), every node gets the tabs
+ * it shows.
  */
 export function reuseFor(
   target: string | readonly string[],
@@ -246,7 +247,7 @@ export function reuseFor(
     if (willRun.has(nodeId)) continue;
     const held = outputs.find((o) => o.nodeId === nodeId)?.output as any;
     const output = picksADataset(nodeId, willRun, nodes, edges) ? rowsAlone(held)
-      : held?.tabsOf ?? (gathersInputs(held) ? executionInputRef(held) : held);
+      : held?.tabsOf ?? (gathersInputs(held) ? executionInputRef(held) : rowsAlone(held));
     if (output && typeof output === "object" && (output.path || output.data)) reuse[nodeId] = output;
   }
   return reuse;

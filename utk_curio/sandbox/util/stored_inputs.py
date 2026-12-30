@@ -35,7 +35,8 @@ element of that list, the request's own, can be inputs gathered on one circle,
 as a Data Pool or a Simple View of several hands them on: it reads as the list
 of them, each as an input of its own, at any depth (:func:`request_list`). A
 node that goes by the tables, layers or tabs its input holds gets a Data Pool's
-tabs in their place, which its request says (:data:`POOL_TABS`).
+tabs in their place, which its request says (:data:`POOL_TABS`), and one that
+reads one table, the pool's one tab (:data:`POOL_TAB`).
 """
 from __future__ import annotations
 
@@ -94,11 +95,17 @@ GATHERED_INPUTS = 1000
 
 #: The data type a request gives what a Data Pool gathered, in the place of
 #: ``outputs``, or its one stored output, in the place of that one's own, when
-#: the node goes by the tables, layers or tabs its input holds: the node gets
-#: the pool's tabs (``pool_tabs``), not the pool's inputs.
+#: the node goes by the tables, layers or tabs its input holds and one of the
+#: inputs may hold several: the node gets the pool's tabs (``pool_tabs``), not
+#: the pool's inputs. Inputs of one table each are the pool's tabs already.
 POOL_TABS = "tabs"
+#: The same for a node that reads one table, a Data Summary: it gets the one tab
+#: the pool shows, that of the only table with rows, by itself.
+POOL_TAB = "tab"
+#: The two of them, which name what a Data Pool gathered or its one output.
+OF_A_POOL = (POOL_TABS, POOL_TAB)
 #: The data types of the inputs gathered on one circle.
-LISTS_INPUTS = ("outputs", POOL_TABS)
+LISTS_INPUTS = ("outputs", *OF_A_POOL)
 
 
 class Gathered(list):
@@ -106,18 +113,45 @@ class Gathered(list):
     own list (:func:`request_list`), and what was read of it, until the node's
     code gets it as a plain list."""
 
+    #: What the isolated child is told of the list (``protocol.py``).
+    container = "gathered"
+
 
 class PoolInputs(Gathered):
     """Those a Data Pool gathered, for a node that goes by its tabs
     (:data:`POOL_TABS`), until ``input_names.split_inputs`` gives the node the
     tabs in their place."""
 
+    container = POOL_TABS
+
+
+class OneTab(PoolInputs):
+    """The same, for a node that reads the pool's one tab (:data:`POOL_TAB`)."""
+
+    container = POOL_TAB
+
+
+#: The list each data type's inputs are.
+GATHERED_AS = dict(zip(LISTS_INPUTS, (Gathered, PoolInputs, OneTab)))
+
+
+class PoolTabs(list):
+    """A Data Pool's tabs as a node that goes by them gets them: each in its
+    place, those with no rows among them. A Map Editor hands them on in the
+    shape *came*, the pool's inputs as any other node reads them, in which
+    *places* says where each tab is, by the keys and the positions that lead to
+    it (``pool_tabs.at``)."""
+
+    def __init__(self, tabs, came, places):
+        super().__init__(tabs)
+        self.came, self.places = came, places
+
 
 def _gathers(item) -> bool:
     """Whether *item*, an element of a run's own list, is inputs gathered on
     one circle, as a Data Pool or a Simple View of several hands them on: an
-    ``outputs`` or a ``tabs`` envelope that names no stored output that holds
-    them, as ``node_exec._element_ref`` tells it."""
+    envelope of one of :data:`LISTS_INPUTS` that names no stored output that
+    holds them, as ``node_exec._element_ref`` tells it."""
     return isinstance(item, dict) and item.get("dataType") in LISTS_INPUTS and not any(
         isinstance(item.get(key), str) and item[key].strip() for key in ("path", "filename")
     )
@@ -152,10 +186,7 @@ def request_list(elements) -> list:
         raise KeyError(problem)
 
     def read(items):
-        return [gathered(item) if _gathers(item) else item for item in items]
-
-    def gathered(item):
-        return (PoolInputs if item["dataType"] == POOL_TABS else Gathered)(read(item["data"]))
+        return [GATHERED_AS[item["dataType"]](read(item["data"])) if _gathers(item) else item for item in items]
 
     return read(elements)
 

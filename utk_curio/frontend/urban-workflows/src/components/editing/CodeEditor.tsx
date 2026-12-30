@@ -459,13 +459,14 @@ function CodeEditor({
             });
             return;
         }
+        const byTabs = goesByTabs(nodeType);
         const interpreter = (codeLanguage === "javascript" && data.jsInterpreter)
             ? data.jsInterpreter
             : data.pythonInterpreter;
         interpreter.interpretCode(
             code,
             replacedCode,
-            goesByTabs(nodeType) ? tabsAlone(data.input) : data.input,
+            byTabs === null ? data.input : tabsAlone(data.input, byTabs),
             data.inputTypes,
             (result: any) => processExecutionResult(result, runKey),
             nodeType,
