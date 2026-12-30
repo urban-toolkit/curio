@@ -1702,9 +1702,10 @@ def render_trill_block(schema: dict) -> str:
 
 
 def _compact_json(value, depth: int = 0) -> str:
-    """JSON indented two spaces, with a list of plain values on one line."""
+    """JSON indented two spaces, with a list or an object of plain values on
+    one line."""
     pad = "  " * depth
-    if isinstance(value, dict) and value:
+    if isinstance(value, dict) and any(isinstance(v, (dict, list)) for v in value.values()):
         items = [f"{pad}  {json.dumps(k)}: {_compact_json(v, depth + 1)}" for k, v in value.items()]
         return "{\n" + ",\n".join(items) + f"\n{pad}}}"
     if isinstance(value, list) and any(isinstance(v, (dict, list)) for v in value):
