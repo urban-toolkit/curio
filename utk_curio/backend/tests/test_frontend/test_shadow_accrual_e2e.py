@@ -54,6 +54,7 @@ from .utils import (
     save_dataflow,
     save_workflow_test_screenshot,
     street_tiles,
+    wait_for_run_guard_released,
 )
 
 if TYPE_CHECKING:
@@ -235,6 +236,8 @@ class TestTowersOnThePark:
         edit.get_by_test_id("interaction-update").click()
         frame_nodes(page, [TOTALS])
         _wait_until(page, lambda: list(_gained(page)), [PARK, STREETS], "the park alone is studied again", timeout_ms=RUN_MS)
+        # The nodes further down run on after the table has its rows.
+        wait_for_run_guard_released(page, timeout_ms=RUN_MS)
 
     def test_a_visitor_with_no_sign_in_compares_and_changes_the_season_on_the_dashboard(
         self, park: _Example, workflow_frontend: "FrontendPage", workflow_page, browser, monkeypatch, record_property,
