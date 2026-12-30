@@ -207,6 +207,19 @@ def test_a_page_is_sent_every_text_of_a_long_list(client, people, sandbox):
     assert _plain(read) == lots
 
 
+def test_a_list_beside_a_large_table_of_one_dict_is_read_without_the_tables_rows(client, people, sandbox):
+    """More rows than a run may read for a menu stand under another key. The node's own code gets them all."""
+    city = ('import pandas as pd\nlots = pd.DataFrame({"lot": [f"lot {n:06d} of the city" for n in range(20_000)]})\n'
+            'return {"names": ["Bronx", "Queens"], "lots": lots}')
+    menu = _menu("borough", "Queens")
+    menu["widgets"][0]["options"]["choicesFrom"] = "input_0.names"
+    picked = _node("picked", 'return f"{[!! borough !!]}, {len(input_0[\'lots\']):,} lots"', title="Picked", metadata=menu)
+
+    project_id, made = _ran(client, people, ([_node("city", city), picked], [_edge("city", "picked")]))
+
+    assert _value(client, people.tokens["alice"], project_id, made["picked"]) == "Queens, 20,000 lots"
+
+
 def test_a_visitor_changes_the_first_menu_and_then_the_second(client, people, sandbox):
     """The first change is not refused for the second menu's old pick: its own
     node runs, and the one below says what to pick."""

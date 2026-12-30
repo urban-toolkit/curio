@@ -40,6 +40,17 @@ def envelope_json(data) -> str:
         return dumps(finite_envelope(data))
 
 
+def without_rows(value):
+    """*value* with each table that a dict holds left with no rows: what
+    ``/get`` answers of a dict asked for a text or a list in it
+    (``noRows``), as a menu's list is, however large the table beside it."""
+    import pandas as pd
+
+    if not isinstance(value, dict):
+        return value
+    return {key: held.iloc[:0] if isinstance(held, pd.DataFrame) else held for key, held in value.items()}
+
+
 def finite_envelope(value):
     """*value* with each NaN and infinity as ``None``
     (``codec._json_safe_value``), and with each key that is a NaN or an

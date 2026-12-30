@@ -1371,10 +1371,12 @@ def read_artifact_value(
     *session_id*, else from the saved output's file *saved_path*, as a run
     reads an input (``parsers.load_artifact``), for the account *account*
     and the accounts whose files it reads for it, *owners*, as the run that
-    reads that input is made (``sandbox_client.sandbox_request``). Raises
+    reads that input is made (``sandbox_client.sandbox_request``). It is read
+    for a text or a list in it, so a table beside one in a dict comes with no
+    rows (``noRows``). Raises
     :class:`InputReadError` when the sandbox refuses it, or it holds more
     than :data:`INPUT_VALUE_MAX_BYTES`."""
-    params = {"fileName": name, "sessionId": session_id}
+    params = {"fileName": name, "sessionId": session_id, "noRows": 1}
     if saved_path:
         params["savedPath"] = str(saved_path)
     response = sandbox_request(

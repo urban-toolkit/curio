@@ -465,6 +465,31 @@ def test_get_reads_a_geo_table_in_a_child(read_children, monkeypatch, kept):
     assert json.loads(isolated[1]) == json.loads(in_process[1])
 
 
+def test_a_dict_asked_for_with_no_rows_comes_with_its_tables_empty(read_children, monkeypatch):
+    """As a run looks up a menu's list in one (``node_exec.read_artifact_value``): the texts and the kind of each
+    item, and none of the rows, from a child or in this process."""
+    import pandas as pd
+
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    art_id = save_to_duckdb({"names": ["Loop", "Near North"], "areas": _a_geo_table(), "riders": pd.DataFrame({"n": range(500)})})
+    whole = json.loads(_get(art_id)[1])["data"]
+    isolated = _get(art_id, noRows=1)
+    asked = read_children.reads()
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = _get(art_id, noRows=1)
+
+    assert asked == ["artifact.envelope"] * 2, "no child read the dict"
+    assert (isolated[0], in_process[0]) == (200, 200), isolated[1][:500]
+    held = json.loads(isolated[1])["data"]
+    assert held == json.loads(in_process[1])["data"]
+    assert held["names"] == whole["names"] and list(held) == list(whole)
+    assert [(item["dataType"], len(item["data"].get("features", []))) for item in (whole["areas"], held["areas"])] == [
+        ("geodataframe", len(_a_geo_table())), ("geodataframe", 0)]
+    assert len(json.dumps(held["riders"])) < 200 < len(json.dumps(whole["riders"]))
+
+
 def test_a_geo_tables_preview_reads_only_its_first_rows(read_children, monkeypatch):
     """With reads held to 128 MB, ``/get`` of a geo table's first 100 rows
     is served from a child, as a page of it, while the whole table, whose

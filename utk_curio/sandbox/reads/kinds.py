@@ -62,7 +62,8 @@ def artifact_envelope(values, options, folder):
     output names, as a read in the server names it
     (``envelopes.with_stored_names``). A geo table read as its first rows
     (``reads.FirstRows``) is answered as ``/get`` answers a page of a
-    table: ``preview``, ``previewRows`` and ``totalRows`` beside them."""
+    table: ``preview``, ``previewRows`` and ``totalRows`` beside them. With
+    *options*' ``noRows``, the tables of a dict come empty."""
     from utk_curio.sandbox.reads import ENVELOPE_FILE, FirstRows, written_now
     from utk_curio.sandbox.util import envelopes
     from utk_curio.sandbox.util.parsers import parseOutput
@@ -70,7 +71,7 @@ def artifact_envelope(values, options, folder):
     value, total = values[0], None
     if isinstance(value, FirstRows):
         value, total = value.frame, value.total
-    data = parseOutput(value)
+    data = parseOutput(envelopes.without_rows(value) if options.get("noRows") else value)
     envelopes.with_stored_names(data, options.get("names") or {}, folder)
     data["filename"] = options.get("filename")
     if total is not None:
