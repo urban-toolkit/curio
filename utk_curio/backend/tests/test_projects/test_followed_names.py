@@ -198,6 +198,19 @@ def test_nothing_is_asked_of_node_when_no_name_can_move(monkeypatch):
     # Python code reads its inputs by their circles, which stay.
     code = _on_its_own_circles(PYTHON, "return input_1", 0, 1)
     assert followed_names.follow(code, _without(code, "e0"), lambda: pytest.fail("the outputs were asked"), packages=PACKAGES) == []
+    # What names a number elsewhere is below no connection that went.
+    export = {"type": DATA_EXPORT, "content": "return curio_export(input_0)", "metadata": {"widgets": [{"name": "part", "value": "1"}]}}
+    for at, reader in enumerate(({"type": MAP, "content": _map("input_1")}, {"type": MAP_EDITOR, "content": _edits("input_1")}, export)):
+        code["nodes"].append({"id": f"elsewhere-{at}", **reader})
+        code["edges"].append({"id": f"to-elsewhere-{at}", "source": "source-0", "target": f"elsewhere-{at}", "targetHandle": "in"})
+    assert followed_names.follow(code, _without(code, "e0"), lambda: pytest.fail("the outputs were asked"), packages=PACKAGES) == []
+    # Below it, a chip names a circle, and a call with no edit and an export of it all name no table.
+    silent, _kinds = _flow({"pool": [{"dataType": "geodataframe"}] * 2}, {
+        "map": {"type": MAP, "content": _map("[!! input_0:roads !!]", "roads")},
+        "editor": {"type": MAP_EDITOR, "content": _edits()},
+        "export": {**export, "metadata": {"widgets": [{"name": "part", "value": ""}]}},
+    })
+    assert followed_names.follow(silent, _without(silent, "node-0-0"), lambda: pytest.fail("the outputs were asked"), packages=PACKAGES) == []
 
 
 def test_what_node_cannot_do_is_said_and_nothing_changes(monkeypatch, tmp_path):
@@ -206,5 +219,9 @@ def test_what_node_cannot_do_is_said_and_nothing_changes(monkeypatch, tmp_path):
     now = _without(was, "e0")
 
     with pytest.raises(autk_data_compiler.AutkCompileError, match="missing from the built frontend"):
+        followed_names.follow(was, now, dict, packages=PACKAGES)
+    # A frontend built before the bundle knew names compiles whatever it is asked.
+    (tmp_path / "none.cjs").write_text('process.stdout.write("const __sources = [];\\n");\n', encoding="utf-8")
+    with pytest.raises(autk_data_compiler.AutkCompileError, match="--force-rebuild"):
         followed_names.follow(was, now, dict, packages=PACKAGES)
     assert now["nodes"][-1]["content"] == _chart("input_1")

@@ -695,7 +695,8 @@ are what its scenario chips write.
   data compiler's bundle (`follow_names` in `utk_curio/common/autk_data_compiler.py`):
   for a program's change (`projects/followed_names.py`, from `change_dataflow`), and
   for the edges an agent takes out
-  (`agents/application/proposals/followed_names.py`), whose undo puts the names back.
+  (`agents/application/proposals/followed_names.py`), whose undo puts the names back,
+  and only when a text below the edge may call a table by its number.
   It reads no output there and knows each by its type (`output_kinds`), so a name
   after a tuple, a list or a dict can stop with `input_?` though its table is there.
   `followedNames.cases.json` holds the cases both sides run.

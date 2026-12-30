@@ -41,8 +41,14 @@ _KINDS = {
     "data-pool": "pool", "simple-vis": "view", "vega": "chart", "autk-grammar": "autark", "edit-features": "editor",
     "data-export": "export",
 }
-#: A text that may call a table by its number: a typed name, or a Part's place.
-_NUMBERED = re.compile(r"input_\d|· part \d|^\s*\d+\s*$")
+#: What may call a table by its number in the text of a node, by its kind: a
+#: name a document types, not a chip, which names a circle; a layer that a Map
+#: Editor's edits name, or an edit, which may name none; a Data Export's part.
+_NUMBERED = {
+    **dict.fromkeys(("chart", "autark"), re.compile(r"(?<!\[!! )input_\d")),
+    "editor": re.compile(r"""["'](?:input_\d|op["'])"""),
+    "export": re.compile(r"^input_\d|· part \d|^\s*\d+\s*$"),
+}
 
 
 def follow(was: dict, now: dict, kinds: Callable[[], dict], *, packages) -> list[str]:
@@ -54,13 +60,14 @@ def follow(was: dict, now: dict, kinds: Callable[[], dict], *, packages) -> list
     says what each node is. The nodes whose texts changed. Raises
     ``AutkCompileError`` when Node cannot say."""
     before, after = _edges(was), _edges(now)
-    if not _moves(before, after):
+    below = _with_those_below(_where_numbers_move(before, after), [*before, *after])
+    if not below:
         return []
     nodes, held, kind_of = nodes_of(was), nodes_of(now), _kinds_of(packages)
     unwritten = [
         node_id for node_id, node in held.items()
-        if node_id in nodes and texts_of(node) == texts_of(nodes[node_id])
-        and kind_of(node) in ("chart", "autark", "editor", "export") and any(map(_NUMBERED.search, _naming(node)))
+        if node_id in below and node_id in nodes and texts_of(node) == texts_of(nodes[node_id])
+        and _may_number(node, kind_of(node))
     ]
     if not unwritten:
         return []
@@ -116,11 +123,15 @@ def _widgets(node: dict):
     return metadata.get("widgets") if isinstance(metadata, dict) else None
 
 
-def _naming(node: dict) -> list[str]:
-    """The texts of *node* that may name a table: its code or its document, and the value of its Part."""
-    parts = [widget.get("value", widget.get("default")) for widget in _widgets(node) or []
-             if isinstance(widget, dict) and widget.get("name") == "part"]
-    return [text for text in (node.get("content"), *parts) if isinstance(text, str)]
+def _may_number(node: dict, kind: Optional[str]) -> bool:
+    """Whether *node*, of the *kind*, may call a table by its number, in its code or its document, or in the value of its Part."""
+    if kind not in _NUMBERED:
+        return False
+    texts = [node.get("content")] if kind != "export" else [
+        widget.get("value", widget.get("default")) for widget in _widgets(node) or []
+        if isinstance(widget, dict) and widget.get("name") == "part"
+    ]
+    return any(_NUMBERED[kind].search(text) for text in texts if isinstance(text, str))
 
 
 def _edges(flow: dict) -> list[dict]:
@@ -133,16 +144,27 @@ def _edges(flow: dict) -> list[dict]:
     ]
 
 
-def _moves(before: list, after: list) -> bool:
-    """Whether a number may move from *before* to *after*: a connection went
-    and none took its circle, or a new one is on a circle above another's."""
+def _where_numbers_move(before: list, after: list) -> set:
+    """The nodes whose inputs may count otherwise in *after* than in *before*: a
+    connection went and none took its circle, or a new one is on a circle above another's."""
     had, kept = ({edge["id"] for edge in edges} for edges in (before, after))
     left = {(edge["target"], edge["slot"]) for edge in before if edge["id"] not in kept}
     drawn = {(edge["target"], edge["slot"]) for edge in after if edge["id"] not in had}
-    return bool(left - drawn) or any(
-        target == edge["target"] and slot < edge["slot"]
-        for target, slot in drawn - left for edge in after if edge["id"] in had
-    )
+    return {target for target, _slot in left - drawn} | {
+        target for target, slot in drawn - left for edge in after
+        if edge["id"] in had and target == edge["target"] and slot < edge["slot"]
+    }
+
+
+def _with_those_below(targets: set, edges: list) -> set:
+    """*targets*, and every node below one of them along *edges*."""
+    found, pending = set(), list(targets)
+    while pending:
+        node_id = pending.pop()
+        if node_id not in found:
+            found.add(node_id)
+            pending += [edge["target"] for edge in edges if edge["source"] == node_id]
+    return found
 
 
 def _kinds_of(packages) -> Callable[[dict], Optional[str]]:

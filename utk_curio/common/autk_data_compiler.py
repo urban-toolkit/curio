@@ -61,12 +61,19 @@ def follow_names(before: dict, after: dict, tables: dict) -> dict:
     """The texts of *after* whose names followed the change from *before*, by
     node, each ``{"code"?, "widgets"?}``: ``followNames`` on two graphs of
     ``nodes`` and ``edges``. *tables* gives what the output each edge brings
-    holds, by its id. Raises :class:`AutkCompileError`."""
-    return json.loads(_in_node(
+    holds, by its id. Raises :class:`AutkCompileError`, for a frontend built
+    before the bundle knew names too, which compiles whatever it is asked."""
+    answer = _in_node(
         ["names"], json.dumps({"before": before, "after": after, "tables": tables}),
         needs="the names of a dataflow's tables need it to follow a connection",
         slow="Following the names of the tables", failed="The names of the tables could not follow the connection",
-    ))
+    )
+    try:
+        return json.loads(answer)
+    except ValueError as exc:
+        raise AutkCompileError(
+            "The frontend was built before this version of Curio. Start Curio with --force-rebuild to build it again."
+        ) from exc
 
 
 def _in_node(args: list, asked: str, *, needs: str, slow: str, failed: str) -> str:
