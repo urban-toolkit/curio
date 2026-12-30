@@ -8,8 +8,7 @@ write:
 - a tile past 500 KB or 200,000 rows it writes coarser (:data:`NO_LIMITS`);
 - an area that crosses itself it leaves out wherever a tile's edge cuts it, so
   such an area is mended first (:func:`_on_the_web_map`);
-- a row that shrinks to a point it leaves out: the node says how many the
-  deepest zoom lacks (:func:`_too_small`);
+- a row that shrinks to a point it leaves out: the node counts them;
 - a write that failed can leave a part of the file, and one that met a full
   disk at its end can say nothing. So GDAL writes in a folder of this write's
   own, and the file is read back before it takes its name.
@@ -163,9 +162,8 @@ def _by_gdal(table, path: str, first: int) -> None:
 
 def _rows_of(path: str):
     """The number of each row the deepest zoom of the file at *path* has a piece
-    of. The file has to be as long as it says it is: GDAL reads one cut short as
-    one with fewer rows. It is read uncut, since a piece that lies on a tile's
-    edge is in no tile once each is cut there."""
+    of. The file has to be as long as it says: GDAL reads one cut short as one
+    with fewer rows. Read uncut (``CLIP``), or no tile has a piece on its edge."""
     with contextlib.suppress(KeyError, OSError, RuntimeError, struct.error):
         with open(path, "rb") as file:
             tiles_at, tiles_long = struct.unpack_from("<QQ", file.read(127), 56)

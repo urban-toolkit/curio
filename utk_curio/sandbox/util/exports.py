@@ -5,13 +5,14 @@ the call returns the file's name, which is the output of a Data Export node:
 its Download button reads the file that name names (``util/output_files.py``).
 
 What the data is decides how it is written: a table as CSV, a GeoDataFrame as
-GeoJSON, or as vector map tiles when the name ends in ``.pmtiles``
-(``util/vector_tiles.py``), a raster as GeoTIFF, a tuple, list or dict that
-holds a table or a raster (a bundle's parts) as one zip of its parts
-(``util/bundle_zip.py``), and anything else as JSON. Nothing is written as
-its text: JSON refuses a table, a raster or any other object it cannot hold.
-``part`` writes one part of a tuple, list or dict, named by its label, its
-key or its position, in its own format; empty, it writes every part.
+GeoJSON, a raster as GeoTIFF, a tuple, list or dict that holds a table or a
+raster (a bundle's parts) as one zip of its parts (``util/bundle_zip.py``),
+and anything else as JSON. Nothing is written as its text: JSON refuses a
+table, a raster or any other object it cannot hold. ``part`` writes one part
+of a tuple, list or dict, named by its label, its key or its position, in its
+own format; empty, it writes every part. The name decides one thing: a
+GeoDataFrame's that ends in ``.pmtiles`` has it written as vector map tiles
+(``util/vector_tiles.py``).
 
 An empty name is ``data_export``, which the node's Download names after what
 feeds the node (``utils/dataExportTarget.ts`` in the canvas). The file's
