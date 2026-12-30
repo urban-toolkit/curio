@@ -24,26 +24,27 @@ gives its envelope:
 
 The filings give no floor plates, so this is the envelope, not the design.
 
-A day counts from 1.5 hours after its sunrise to 1.5 hours before its sunset
-(suntime), in New York time, in 10-minute steps; at the middle of each step
-astral gives the sun's azimuth and elevation. "List the day's sun steps" cuts
-the day the maps and the day's plot show, one of 2027's equinoxes and
-solstices picked with its Day widget, and "List the year's sun steps" every
-day of 2027 alike. Only open ground counts: the cells under a roof are left
-out.
+The nodes of the Shade package (``curio.shade@1``) measure the shade. Sun Steps
+lists where the sun stands from 1.5 hours after a day's sunrise to 1.5 hours
+before its sunset, by the clock the block's loader names, in 10-minute steps.
+"List the day's sun steps" does so for the day the maps and the day's plot
+show, one of 2027's equinoxes and solstices picked with its Day widget, and
+"List the year's sun steps" for every day of 2027. Only open ground counts: a
+cell under a roof has no value.
 
-In each scenario a Python node draws its buildings into a heights grid on the
-ground cells' grid, and three Autark compute steps, WebGPU shaders, march from
-the ground toward the sun across it: one gives each cell's minutes in shadow
-on the day picked, for the scenario's map; another the share of Block 1259's
-open ground in shadow at each step of that day; the third, a row per day of
-the year, the minutes the block's open ground spends in shadow, on average.
+In each scenario three Measure Shade nodes look at the buildings from the sun,
+one picture for each step: one measures the ground of the whole area on the day
+picked, in cells of 3 m, for the scenario's map; another Block 1259's open
+ground, in cells of 1 m, at each step of that day; the third the block's on
+each day of the year, a row per day. All three take every step's own sun, since
+two scenarios compare only at one tolerance.
 Outside the scenarios:
 - a plot draws both scenarios' shares through the day picked, with its window;
 - a plot draws both scenarios' time in shadow on each day of the year;
 - a table gives, for each month, the shade the proposed building adds a day,
   as the month's average and standard deviation;
-- a map draws the shade the proposed building adds on the day picked.
+- a map draws the shade the proposed building adds on the day picked, the one
+  scenario's raster less the other's.
 
     python scripts/build_example_bedford_shadow.py
 
@@ -65,6 +66,7 @@ OUT = REPO / "docs" / "examples" / "dataflows" / "crown-heights-1550-bedford-sha
 NAME = "Crown Heights shade from 1550 Bedford Avenue"
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, f"https://curio.dev/examples/{NAME}")
 DATA = "data.nyc.crown-heights-1550-bedford"
+SHADE, RASTERS = "curio.shade", "curio.rasterization"
 STAMP = "2026-10-22T00:00:00Z"
 TIMESTAMP = 1792627200000
 FEET = 0.3048
@@ -75,14 +77,17 @@ TOP_SETBACK_FT = {"eastern_parkway": 10, "bedford": 10, "union": 15}
 PROPOSED = "Proposed: 1550 Bedford Ave"
 COLUMN = 645
 ROW = 450
-#: The ground cells' side and the sun's step, which set how fine the shadow is.
-CELL_M, STEP_MIN = 3, 10
-#: The year every day of which is cut into sun steps.
+#: The side of a cell of the area's ground and of the block's, in meters.
+CELL_M, BLOCK_CELL_M = 3, 1
+#: What a day counts: the hours left out at sunrise and at sunset, and the
+#: minutes of a step.
+MARGIN_H, STEP_MIN = 1.5, 10
+#: The year every day of which is counted, and the equinoxes and solstices of
+#: which the Day widget offers.
 YEAR = 2027
-#: The days the Day widget offers: 2027's equinoxes and solstices, by their
-#: date in New York (the US Naval Observatory's table).
-DAYS = {"Spring equinox": "2027-03-20", "Summer solstice": "2027-06-21",
-        "Fall equinox": "2027-09-23", "Winter solstice": "2027-12-21"}
+#: The days the Day widget offers, each with Sun Steps' name for it.
+DAYS = {"Spring equinox": "March equinox", "Summer solstice": "June solstice",
+        "Fall equinox": "September equinox", "Winter solstice": "December solstice"}
 DAY = "Winter solstice"
 #: The two scenarios, in the order the comparison reads them, with the prefix
 #: of their nodes' keys; the colors are the SCOUT examples' for an existing
@@ -97,6 +102,26 @@ SCENARIOS = [
 
 def nid(key: str) -> str:
     return str(uuid.uuid5(NAMESPACE, key))
+
+
+def template(package: str, name: str) -> dict:
+    """A package's node as a new one opens: its type, its content and its widgets."""
+    folder = REPO / "packages" / f"{package}@1"
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    held = next(t for t in manifest["templates"] if t["id"] == name)
+    return {"type": f"{package}/{name}", "content": (folder / held["source"]).read_text(encoding="utf-8"),
+            "widgets": held.get("widgets", [])}
+
+
+SUN_STEPS, MEASURE_SHADE = template(SHADE, "sun-steps"), template(SHADE, "measure-shade")
+RASTER_CALCULATOR = template(RASTERS, "raster-calculator")
+
+
+def picked(widgets: list[dict], **values) -> list[dict]:
+    """*widgets* with *values* picked in them, by name."""
+    unknown = set(values) - {widget["name"] for widget in widgets}
+    assert not unknown, f"the node has no widget {sorted(unknown)}"
+    return [{**w, "value": values[w["name"]]} if w["name"] in values else w for w in widgets]
 
 
 # -- The proposed building ----------------------------------------------------
@@ -192,8 +217,11 @@ return buildings
 '''
 
 BLOCK = f'''# Block 1259, across Eastern Parkway from the site, Franklin Avenue to
-# Bedford Avenue: its lots, dissolved into one outline.
-return curio_load_data("{DATA}", part="block-1259.geojson")
+# Bedford Avenue: its lots, dissolved into one outline, with the clock its
+# hours are counted by.
+block = curio_load_data("{DATA}", part="block-1259.geojson")
+block["time_zone"] = "America/New_York"
+return block
 '''
 
 STREETS = f'''# NYC's street centerlines around the site, each segment with its street's
@@ -210,382 +238,61 @@ streets.metadata = {{"layerType": "polygons"}}
 return streets
 '''
 
+#: The day's Sun Steps. A dashboard tile shows every widget its node has, so
+#: the other settings are written out: the Day radio is the tile's one control.
+STEPS = f'''from sun_steps import sun_steps
 
-def steps_code(latitude: float, longitude: float) -> str:
-    """The day's window and its sun steps."""
-    return f'''import datetime
-import math
-from zoneinfo import ZoneInfo
+# The day the maps and the day's plot show, one of {YEAR}'s equinoxes and
+# solstices (the Day widget), each with Sun Steps' name for it.
+DAYS = {json.dumps(DAYS, indent=4)}
+day = [!! day !!]
 
-import geopandas as gpd
-import pyproj
-from astral import Observer
-from astral.sun import azimuth, elevation
-from shapely.geometry import Point
-from suntime import Sun
-
-# The day the maps and the day's plot show, one of 2027's equinoxes and
-# solstices (the Day widget), cut into the steps the GPU steps walk. The day
-# counts from 1.5 hours after its sunrise to 1.5 hours before its sunset
-# (suntime), in New York time, in steps of {STEP_MIN} minutes, the last one
-# shorter. At the middle of each step astral gives the sun's azimuth and its
-# elevation, with refraction. One point per step, at the site.
-DAYS = {json.dumps(DAYS)}
-LATITUDE, LONGITUDE = {latitude}, {longitude}  # the site, 1550 Bedford Avenue
-NEW_YORK = ZoneInfo("America/New_York")
-STEP = datetime.timedelta(minutes={STEP_MIN})
-MARGIN = datetime.timedelta(hours=1.5)
-
-label = [!! day !!]
-day = datetime.date.fromisoformat(DAYS[label])
-sun = Sun(LATITUDE, LONGITUDE)
-start = sun.get_sunrise_time(day, NEW_YORK) + MARGIN
-end = sun.get_sunset_time(day, NEW_YORK) - MARGIN
-# suntime works in UTC, where a summer sunset in New York falls on the next
-# day: a window that does not run forward is a wrong day, not an empty one.
-if not start < end:
-    raise ValueError(f"suntime gave {{label}} ({{day}}) no window: {{start}} to {{end}}")
-
-# The ground cells are in metres in the site's UTM zone, whose north is not
-# quite true north: turn the sun's azimuth by the angle between the two.
-utm = gpd.GeoSeries([Point(LONGITUDE, LATITUDE)], crs=4326).estimate_utm_crs()
-to_grid = pyproj.Transformer.from_crs(4326, utm, always_xy=True)
-x0, y0 = to_grid.transform(LONGITUDE, LATITUDE)
-x1, y1 = to_grid.transform(LONGITUDE, LATITUDE + 0.01)
-turn = math.degrees(math.atan2(x1 - x0, y1 - y0))
-
-
-def clock(moment):
-    """*moment* as a New York clock reads it, to the minute: 8:46 AM EST."""
-    moment = (moment + datetime.timedelta(seconds=30)).replace(second=0, microsecond=0)
-    noon = "AM" if moment.hour < 12 else "PM"
-    return f"{{moment.hour % 12 or 12}}:{{moment.minute:02d}} {{noon}} {{moment.tzname()}}"
-
-
-observer = Observer(latitude=LATITUDE, longitude=LONGITUDE)
-rows, moment = [], start
-while moment < end:
-    length = min(STEP, end - moment)
-    middle = moment + length / 2
-    toward = math.radians(azimuth(observer, middle) + turn)
-    rows.append({{
-        "east": math.sin(toward),
-        "north": math.cos(toward),
-        "cot": 1 / math.tan(math.radians(elevation(observer, middle))),
-        "minutes": length.total_seconds() / 60,
-        # The New York clock time written as if it were UTC, so a plot draws
-        # the same hours in a browser anywhere.
-        "time": middle.replace(tzinfo=None).isoformat(timespec="seconds") + "Z",
-        "clock": clock(middle),
-    }})
-    moment += length
-steps = gpd.GeoDataFrame(rows, geometry=[Point(LONGITUDE, LATITUDE)] * len(rows), crs=4326)
-steps["day"], steps["window_from"], steps["window_to"] = label, clock(start), clock(end)
-# Every step on the first point, for the GPU step that walks the whole day
-# from each ground cell.
-steps["steps"] = [steps[["east", "north", "cot", "minutes"]].to_numpy().tolist()] + [None] * (len(steps) - 1)
-steps.metadata = {{"layerType": "points"}}
-return steps
-'''
-
-
-def year_steps_code(latitude: float, longitude: float) -> str:
-    """Every day's window and its sun steps, cut as the day's are."""
-    return f'''import datetime
-import math
-from zoneinfo import ZoneInfo
-
-import geopandas as gpd
-import pyproj
-from astral import Observer
-from astral.sun import azimuth, elevation
-from shapely.geometry import Point
-from suntime import Sun
-
-# Every day of {YEAR} cut into the steps the GPU step walks. A day counts from
-# 1.5 hours after its sunrise to 1.5 hours before its sunset (suntime), in New
-# York time, in steps of {STEP_MIN} minutes, the last one shorter. At the middle
-# of each step astral gives the sun's azimuth and its elevation, with
-# refraction. One point per day, at the site: its date, its window
-# (window_from, window_to) and the minutes it counts (window_min), and where
-# its steps start among the year's (first_step) and how many there are
-# (step_count).
-YEAR = {YEAR}
-LATITUDE, LONGITUDE = {latitude}, {longitude}  # the site, 1550 Bedford Avenue
-NEW_YORK = ZoneInfo("America/New_York")
-STEP = datetime.timedelta(minutes={STEP_MIN})
-MARGIN = datetime.timedelta(hours=1.5)
-
-# The ground cells are in metres in the site's UTM zone, whose north is not
-# quite true north: turn the sun's azimuth by the angle between the two.
-utm = gpd.GeoSeries([Point(LONGITUDE, LATITUDE)], crs=4326).estimate_utm_crs()
-to_grid = pyproj.Transformer.from_crs(4326, utm, always_xy=True)
-x0, y0 = to_grid.transform(LONGITUDE, LATITUDE)
-x1, y1 = to_grid.transform(LONGITUDE, LATITUDE + 0.01)
-turn = math.degrees(math.atan2(x1 - x0, y1 - y0))
-
-
-def clock(moment):
-    """*moment* as a New York clock reads it, to the minute: 8:46 AM EST."""
-    moment = (moment + datetime.timedelta(seconds=30)).replace(second=0, microsecond=0)
-    noon = "AM" if moment.hour < 12 else "PM"
-    return f"{{moment.hour % 12 or 12}}:{{moment.minute:02d}} {{noon}} {{moment.tzname()}}"
-
-
-sun = Sun(LATITUDE, LONGITUDE)
-observer = Observer(latitude=LATITUDE, longitude=LONGITUDE)
-days, steps, day = [], [], datetime.date(YEAR, 1, 1)
-while day.year == YEAR:
-    start = sun.get_sunrise_time(day, NEW_YORK) + MARGIN
-    end = sun.get_sunset_time(day, NEW_YORK) - MARGIN
-    # suntime works in UTC, where a summer sunset in New York falls on the next
-    # day: a window that does not run forward is a wrong day, not an empty one.
-    if not start < end:
-        raise ValueError(f"suntime gave {{day}} no window: {{start}} to {{end}}")
-    first, moment = len(steps), start
-    while moment < end:
-        length = min(STEP, end - moment)
-        middle = moment + length / 2
-        toward = math.radians(azimuth(observer, middle) + turn)
-        steps.append([
-            math.sin(toward),  # toward east
-            math.cos(toward),  # toward north
-            1 / math.tan(math.radians(elevation(observer, middle))),
-            length.total_seconds() / 60,
-        ])
-        moment += length
-    days.append({{
-        "date": day.isoformat(),
-        "window_from": clock(start),
-        "window_to": clock(end),
-        "window_min": (end - start).total_seconds() / 60,
-        "first_step": first,
-        "step_count": len(steps) - first,
-    }})
-    day += datetime.timedelta(days=1)
-year = gpd.GeoDataFrame(days, geometry=[Point(LONGITUDE, LATITUDE)] * len(days), crs=4326)
-# Every step of the year on the first point (toward east, toward north, cot of
-# the elevation, minutes), for the GPU step that walks each day's.
-year["steps"] = [steps] + [None] * (len(year) - 1)
-year.metadata = {{"layerType": "points"}}
-return year
-'''
-
-
-GROUND = f'''import geopandas as gpd
-import numpy as np
-import shapely
-
-# The open ground the shadow is counted on: square cells of {CELL_M} m over the
-# area around the buildings, but for those whose centre lies in an existing
-# building (input_0). Each cell holds its column and row, its centre in metres
-# from the grid's south-west corner (x east, y north), and on_block, whether
-# it lies on Block 1259 (input_1). The grid rides along on every cell (its
-# corner in the site's UTM zone, epsg, the cell's side, its columns and rows),
-# so the nodes that draw buildings into it draw them on these same cells.
-CELL = {CELL_M}
-buildings, block = input_0, input_1
-utm = buildings.estimate_utm_crs()
-roofs = buildings.to_crs(utm)
-west, south, east, north = roofs.total_bounds
-cols, rows = int(np.ceil((east - west) / CELL)), int(np.ceil((north - south) / CELL))
-col, row = np.meshgrid(np.arange(cols), np.arange(rows))
-col, row = col.ravel(), row.ravel()
-x, y = (col + 0.5) * CELL, (row + 0.5) * CELL
-centres = shapely.points(west + x, south + y)
-# The rule the buildings are drawn by: a centre in a footprint is under its roof.
-under = np.zeros(len(centres), bool)
-under[shapely.STRtree(roofs.geometry.values).query(centres, predicate="within")[0]] = True
-on_block = shapely.contains_xy(block.to_crs(utm).union_all(), west + x, south + y)
-keep = ~under
-cells = gpd.GeoDataFrame(
-    {{"col": col[keep], "row": row[keep], "x": x[keep], "y": y[keep], "on_block": on_block[keep].astype(int)}},
-    geometry=shapely.box(west + x[keep] - CELL / 2, south + y[keep] - CELL / 2,
-                         west + x[keep] + CELL / 2, south + y[keep] + CELL / 2),
-    crs=utm,
+# It counts from {MARGIN_H} hours after its sunrise to {MARGIN_H} hours before its sunset,
+# by the clock input_0 names, in steps of {STEP_MIN} minutes, the last one shorter.
+return sun_steps(
+    input_0, period=DAYS[day], first_day="{YEAR}-01-01", hours="Sunrise to sunset", margin={MARGIN_H}, step={STEP_MIN},
 )
-cells["grid_west"], cells["grid_south"], cells["cell"] = float(west), float(south), float(CELL)
-cells["cols"], cells["rows"], cells["epsg"] = cols, rows, utm.to_epsg()
-cells = cells.to_crs(buildings.crs)
-# Tell the Autark map these are areas, so it fills them.
-cells.metadata = {{"layerType": "polygons"}}
-return cells
-'''
-
-PREPARE = '''import geopandas as gpd
-import numpy as np
-import shapely
-from shapely.geometry import box
-
-# This scenario's buildings (input_0) as the GPU steps read them, one feature:
-# heights, the roof over each cell of the ground grid (input_1), 0 where no
-# building stands, row by row from the south; tallest, the highest roof; and
-# spots, the centres of Block 1259's open-ground cells. A cell's height is the
-# roof of the building its centre lies in, the rule the grid drops cells by.
-buildings, grid = input_0, input_1
-first = grid.iloc[0]
-utm = f"EPSG:{int(first['epsg'])}"
-west, south, cell = float(first["grid_west"]), float(first["grid_south"]), float(first["cell"])
-cols, rows = int(first["cols"]), int(first["rows"])
-col, row = np.meshgrid(np.arange(cols), np.arange(rows))
-centres = shapely.points(west + (col.ravel() + 0.5) * cell, south + (row.ravel() + 0.5) * cell)
-roofs = buildings.to_crs(utm)
-centre, roof = shapely.STRtree(roofs.geometry.values).query(centres, predicate="within")
-heights = np.zeros(rows * cols)
-np.maximum.at(heights, centre, roofs["height"].to_numpy(dtype=float)[roof])
-on_block = grid[grid["on_block"] == 1]
-prepared = gpd.GeoDataFrame(
-    {
-        "heights": [np.round(heights.reshape(rows, cols), 2).tolist()],
-        "tallest": [float(heights.max())],
-        "spots": [on_block[["x", "y"]].to_numpy(dtype=float).tolist()],
-    },
-    geometry=[box(west, south, west + cols * cell, south + rows * cell)], crs=utm,
-).to_crs(4326)
-prepared.metadata = {"layerType": "polygons"}
-return prepared
-'''
-
-READ_CELLS = '''import pandas as pd
-
-# The ground cells with the minutes the GPU step found each in shadow that
-# day (shadow_min) and the share of the day's window that is (shadow_share,
-# in %). The step hands on the cells, input_0's first layer, with its result
-# under compute, and the day's steps as its third layer. A cell it marked -1
-# lies under a roof in this scenario, so it is left out.
-cells = [!! input_0:input_0 !!]
-steps = [!! input_0:input_2 !!]
-# The GPU step hands its layers on as GeoJSON, in longitude and latitude.
-if cells.crs is None:
-    cells = cells.set_crs(4326)
-if "shadow_min" not in cells.columns:
-    cells["shadow_min"] = [row.get("shadow_min") if isinstance(row, dict) else None for row in cells["compute"]]
-cells["shadow_min"] = pd.to_numeric(cells["shadow_min"])
-cells = cells[cells["shadow_min"] >= 0].copy()
-window = float(pd.to_numeric(steps["minutes"]).sum())
-cells["shadow_share"] = 100 * cells["shadow_min"] / window
-cells = cells[["col", "row", "x", "y", "on_block", "shadow_min", "shadow_share", "geometry"]]
-cells.metadata = {"layerType": "polygons"}
-return cells
-'''
-
-READ_STEPS = '''import pandas as pd
-
-# The share of Block 1259's open ground in shadow at each step of the day
-# (share, in %), with the step's time and minutes and the day's window, as a
-# table the day's plot reads. The GPU step hands on the steps, input_0's
-# first layer, with its result under compute.
-steps = [!! input_0:input_0 !!]
-if "share" not in steps.columns:
-    steps["share"] = [row.get("share") if isinstance(row, dict) else None for row in steps["compute"]]
-return pd.DataFrame({
-    "time": steps["time"],
-    "clock": steps["clock"],
-    "share": pd.to_numeric(steps["share"]),
-    "minutes": pd.to_numeric(steps["minutes"]),
-    "day": steps["day"],
-    "window_from": steps["window_from"],
-    "window_to": steps["window_to"],
-})
-'''
-
-READ_DAYS = '''import pandas as pd
-
-# Each day of the year on Block 1259's open ground: the minutes it spends in
-# shadow over the day's window, on average (shadow_min), the same as text
-# (in_shadow), and the window, a row per day. The GPU step hands on the days,
-# input_0's first layer, with its result under compute.
-def duration(minutes):
-    hours, rest = divmod(round(minutes), 60)
-    if not hours:
-        return f"{rest} min"
-    return f"{hours} h {rest} min" if rest else f"{hours} h"
-
-
-days = [!! input_0:input_0 !!]
-if "shadow_min" not in days.columns:
-    days["shadow_min"] = [row.get("shadow_min") if isinstance(row, dict) else None for row in days["compute"]]
-days = pd.DataFrame({
-    "date": days["date"],
-    "shadow_min": pd.to_numeric(days["shadow_min"]),
-    "window_from": days["window_from"],
-    "window_to": days["window_to"],
-    "window_min": pd.to_numeric(days["window_min"]),
-})
-days["in_shadow"] = [duration(minutes) for minutes in days["shadow_min"]]
-# Each day's noon written as UTC, so a plot draws the same date in a browser
-# anywhere.
-days["time"] = days["date"] + "T12:00:00Z"
-return days
-'''
-
-SHOWN = '''import numpy as np
-
-# What the map colors: the cells in shadow at all that day, by the share of
-# the day's window they spend in it (in %), in classes 5 points wide, each
-# drawn at its middle. Cells of a class that touch become one area: cell by
-# cell, the two scenarios' maps would outgrow the data a shared dashboard
-# carries. The map sets the scale from 0 to 100, so both maps color a share
-# alike.
-STEP = 5
-shaded = input_0.loc[input_0["shadow_share"] > 0, ["shadow_share", "geometry"]]
-shaded = shaded.assign(shadow_share=(np.ceil(shaded["shadow_share"] / STEP) - 0.5) * STEP)
-shown = shaded.dissolve(by="shadow_share", as_index=False).explode(index_parts=False).reset_index(drop=True)
-shown.metadata = {"layerType": "polygons"}
-return shown
-'''
-
-ADDED = '''# The shade the proposed building adds on each open-ground cell that day:
-# the minutes in shadow with it (input_1) less the minutes without it
-# (input_0), cell by cell. The cells under the building itself are not
-# ground with it, so they drop out.
-without, with_building = input_0, input_1
-added = with_building.merge(without[["col", "row", "shadow_min"]], on=["col", "row"], suffixes=("", "_without"))
-added["added_min"] = added["shadow_min"] - added["shadow_min_without"]
-added = added[["col", "row", "x", "y", "on_block", "added_min", "geometry"]]
-added.metadata = {"layerType": "polygons"}
-return added
-'''
-
-ADDED_SHOWN = '''import math
-
-import geopandas as gpd
-import pandas as pd
-from shapely.geometry import box
-
-# What the map colors: the cells the proposed building shades at all, by the
-# minutes it adds, the scale topped at the 90th percentile of them so the far
-# reach of its shadow stays visible beside the cells next to it, which it
-# shades almost all day. input_0 is the shade added per cell, input_1 the
-# buildings with the proposed one.
-shaded = input_0.loc[input_0["added_min"] > 0, ["added_min", "geometry"]].copy()
-if len(shaded):
-    top = float(shaded["added_min"].quantile(0.9))
-    shaded["added_shown"] = shaded["added_min"].clip(upper=top)
-    # Autark's legend runs from the layer's lowest value to its highest, so
-    # two small cells hidden under the proposed building hold the whole
-    # minutes below and above them: the legend reads from floor to ceiling.
-    low, high = math.floor(shaded["added_shown"].min()), math.ceil(shaded["added_shown"].max())
-    tower = input_1[input_1["status"] != "Existing"].to_crs(shaded.crs).union_all().centroid
-    side = 1e-6
-    anchors = gpd.GeoDataFrame(
-        {"added_shown": [float(low), float(high)]},
-        geometry=[box(tower.x - side, tower.y - side, tower.x, tower.y),
-                  box(tower.x, tower.y, tower.x + side, tower.y + side)],
-        crs=shaded.crs,
-    )
-    shaded = pd.concat([shaded, anchors], ignore_index=True)
-shaded.metadata = {"layerType": "polygons"}
-return shaded
 '''
 
 MAP_AREA = '''import geopandas as gpd
 from shapely.geometry import box
 
-# The area the maps show, one box around every building. A map loads it first
-# and does not draw it: Autark clips every layer it loads after the first to
-# the first one's outline, so with this box first every layer stays whole.
+# The area the maps show and measure the ground of, one box around every
+# building. A map loads it first and does not draw it: Autark clips every layer
+# it loads after the first to the first one's outline, so with this box first
+# every layer stays whole.
 return gpd.GeoDataFrame({"area": ["map"]}, geometry=[box(*input_0.total_bounds)], crs=input_0.crs)
+'''
+
+ADDED = '''# The shade the proposed building adds on each cell of open ground that day:
+# the minutes in shade with it (input_1) less the minutes without it (input_0),
+# cell by cell. The cells under the building itself are not ground with it, so
+# they have no value here.
+from scout_rasters.raster_algebra import raster_calculate
+
+return raster_calculate("subtract", [input_1, input_0], output_file=curio_output_file)
+'''
+
+ADDED_SHOWN = '''import math
+from pathlib import Path
+
+import numpy as np
+import rasterio
+
+# What the map colors: the minutes the proposed building adds to each cell,
+# topped at the 90th percentile of the cells it shades at all, rounded up to a
+# whole minute, so the far reach of its shadow stays visible beside the cells
+# next to it, which it shades almost all day. The minutes are 32-bit floats, so
+# they are read to a thousandth: 170.00002 is 170.
+added = input_0.read(input_0.descriptions.index("shade_minutes") + 1)
+shaded = added[added > 0]
+if len(shaded):
+    added = np.minimum(added, math.ceil(np.quantile(shaded, 0.9).round(3)))
+
+path = curio_output_file(f"{Path(input_0.name).stem}-shown.tif")
+with rasterio.open(path, "w", **{**input_0.profile, "count": 1}) as raster:
+    raster.write(added, 1)
+return rasterio.open(path)
 '''
 
 COMPARE = '''import calendar
@@ -599,11 +306,11 @@ import pandas as pd
 # deviation, in whole minutes. input_0 is the scenario without the proposed
 # building, input_1 the one with it, a row per day each.
 without, with_building = input_0, input_1
-days = without[["date", "shadow_min"]].merge(
-    with_building[["date", "shadow_min"]], on="date", suffixes=("_without", "_with"))
-added = days["shadow_min_with"] - days["shadow_min_without"]
+days = without[["day", "month", "shade_minutes"]].merge(
+    with_building[["day", "shade_minutes"]], on="day", suffixes=("_without", "_with"))
+added = days["shade_minutes_with"] - days["shade_minutes_without"]
 rows = []
-for month, minutes in added.groupby(pd.to_datetime(days["date"]).dt.month):
+for month, minutes in added.groupby(days["month"].astype(int)):
     rows.append({
         "Month": calendar.month_name[month],
         # The spread of the month's own days, all of them (ddof 0).
@@ -618,149 +325,24 @@ def grammar(document: dict) -> str:
     return json.dumps(document, indent=2) + "\n"
 
 
-def march(x: str, y: str) -> list[str]:
-    """WGSL lines that set ``shaded`` for the ray from the ground point
-    (*x*, *y*), in metres from the grid's south-west corner, toward the sun of
-    the step at hand (``sx``, ``sy``: the way to it, ``cot``: the cotangent
-    of its elevation). The ray rises ``t / cot`` over a run of ``t``; it
-    walks half a cell at a time until it is above the tallest roof or leaves
-    the grid, and a roof above it at any sample means shadow."""
-    half = CELL_M / 2
-    return [
-        "var shaded = false;",
-        f"for (var t: f32 = {half}; t <= tallest * cot; t += {half}) {{",
-        f"    let col = i32(floor(({x} + sx * t) / {CELL_M}.0));",
-        f"    let row = i32(floor(({y} + sy * t) / {CELL_M}.0));",
-        "    if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }",
-        "    if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }",
-        "}",
-    ]
-
-
-def cells_pass() -> str:
-    """The Autark compute step for the map: each ground cell's minutes in
-    shadow over the day's steps. input_0 is the ground cells, input_1 the
-    scenario's buildings for the GPU and input_2 the day's steps."""
-    shader = [
-        "// Minutes this ground cell spends in shadow over the day: at each step",
-        "// (steps: toward east, toward north, cot of the elevation, minutes), the",
-        "// ray from the cell toward the sun across the heights grid. A cell under",
-        "// a roof in this scenario gets -1, and the next node leaves it out.",
-        f"let own = heights[u32(floor(y / {CELL_M}.0)) * heights_cols + u32(floor(x / {CELL_M}.0))];",
-        "if (own > 0.0) { return -1.0; }",
-        "var total: f32 = 0.0;",
-        "for (var s = 0u; s < steps_rows; s++) {",
-        "    let sx = steps[s * 4u];",
-        "    let sy = steps[s * 4u + 1u];",
-        "    let cot = steps[s * 4u + 2u];",
-        *("    " + line for line in march("x", "y")),
-        "    if (shaded) { total += steps[s * 4u + 3u]; }",
-        "}",
-        "return total;",
-    ]
-    return grammar({"compute": [{
-        "dataRef": "[!! input_0 !!]",
-        "attributes": {"x": "properties.x", "y": "properties.y"},
-        "uniforms": {"tallest": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.tallest"}}},
-        "uniformMatrices": {
-            "heights": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.heights"}},
-            "steps": {"fromFeature": {"layer": "[!! input_2 !!]", "path": "properties.steps"}, "cols": 4},
-        },
-        "outputColumnName": "shadow_min",
-        "wgslFunction": shader,
-    }]})
-
-
-def block_pass() -> str:
-    """The Autark compute step for the block: at each step of the day, the
-    share of Block 1259's open ground in shadow. input_0 is the day's steps,
-    input_1 the scenario's buildings for the GPU."""
-    shader = [
-        "// The share of Block 1259's open ground in shadow at this step (in %):",
-        "// from each of its spots (spots: x, y), the ray toward the sun, marched",
-        "// across the heights grid as on the map.",
-        "var dark: f32 = 0.0;",
-        "for (var p = 0u; p < spots_rows; p++) {",
-        "    let px = spots[p * 2u];",
-        "    let py = spots[p * 2u + 1u];",
-        *("    " + line for line in march("px", "py")),
-        "    if (shaded) { dark += 1.0; }",
-        "}",
-        "return 100.0 * dark / f32(max(spots_rows, 1u));",
-    ]
-    return grammar({"compute": [{
-        "dataRef": "[!! input_0 !!]",
-        "attributes": {"sx": "properties.east", "sy": "properties.north", "cot": "properties.cot"},
-        "uniforms": {"tallest": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.tallest"}}},
-        "uniformMatrices": {
-            "heights": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.heights"}},
-            "spots": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.spots"}, "cols": 2},
-        },
-        "outputColumnName": "share",
-        "wgslFunction": shader,
-    }]})
-
-
-def year_pass() -> str:
-    """The Autark compute step for the year: each day's minutes in shadow on
-    Block 1259's open ground, on average. input_0 is the year's days, the
-    first carrying every step, input_1 the scenario's buildings for the GPU.
-    A day is a row, so the step hands on 365 rows, not the year's steps."""
-    shader = [
-        "// The minutes Block 1259's open ground spends in shadow this day, on",
-        "// average: at each of the day's steps (steps: toward east, toward north,",
-        "// cot of the elevation, minutes; the day's run from first_step, step_count",
-        "// of them), the share of its spots (spots: x, y) a roof keeps from the",
-        "// sun, the ray marched across the heights grid as on the map, times the",
-        "// step's minutes.",
-        "var dark: f32 = 0.0;",
-        "for (var i = 0u; i < u32(step_count); i++) {",
-        "    let s = u32(first_step) + i;",
-        "    let sx = steps[s * 4u];",
-        "    let sy = steps[s * 4u + 1u];",
-        "    let cot = steps[s * 4u + 2u];",
-        "    var shaded_spots: f32 = 0.0;",
-        "    for (var p = 0u; p < spots_rows; p++) {",
-        "        let px = spots[p * 2u];",
-        "        let py = spots[p * 2u + 1u];",
-        *("        " + line for line in march("px", "py")),
-        "        if (shaded) { shaded_spots += 1.0; }",
-        "    }",
-        "    dark += steps[s * 4u + 3u] * shaded_spots / f32(max(spots_rows, 1u));",
-        "}",
-        "return dark;",
-    ]
-    return grammar({"compute": [{
-        "dataRef": "[!! input_0 !!]",
-        "attributes": {"first_step": "properties.first_step", "step_count": "properties.step_count"},
-        "uniforms": {"tallest": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.tallest"}}},
-        "uniformMatrices": {
-            "heights": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.heights"}},
-            "spots": {"fromFeature": {"layer": "[!! input_1 !!]", "path": "properties.spots"}, "cols": 2},
-            "steps": {"fromFeature": {"layer": "[!! input_0 !!]", "path": "properties.steps"}, "cols": 4},
-        },
-        "outputColumnName": "shadow_min",
-        "wgslFunction": shader,
-    }]})
-
-
 def shadow_map(value: str, title: str, scale: dict) -> str:
-    """A map of one shaded layer, with the streets under it, Block 1259 over
+    """A map of one raster of shade, with the streets under it, Block 1259 over
     it and the buildings in 3D, the proposed one in its own color: input_0 is
-    the map's area (loaded, not drawn), input_1 the shaded cells, input_2 the
+    the map's area (loaded, not drawn), input_1 the raster, input_2 the
     buildings, input_3 the block and input_4 the streets."""
     return grammar({"map": {"layerRefs": [
         {"dataRef": "[!! input_0 !!]", "isSkip": True},
         {"dataRef": "[!! input_4 !!]", "color": "#d5d9df", "stroke": False, "title": "Streets"},
-        {"dataRef": "[!! input_2 !!]", "selectFields": ["building_id"],
+        # The one pickable layer: a raster takes no picks (Map Editor picks on
+        # the buildings itself while editing).
+        {"dataRef": "[!! input_2 !!]", "isPick": True, "selectFields": ["building_id"],
          "getFnv": "status", "getFnvType": "categorical", "colorMapInterpolator": "schemeTableau10",
          "title": "Building"},
-        # The last color-mapped layer, which Autark gives the map's only legend,
-        # and the one pickable layer (Map Editor picks on the buildings itself
-        # while editing).
-        {"dataRef": "[!! input_1 !!]", "isPick": True, "getFnv": value, "getFnvType": "quantitative",
-         "isColorMap": True, "colorMapInterpolator": "interpolateRdPu", **scale, "stroke": False, "opacity": 0.9,
-         "title": title},
+        # The layer whose scale the map's one legend shows. A cell with no
+        # shade is clear, and every other one as strong as the next.
+        {"dataRef": "[!! input_1 !!]", "getFnv": value, "colorMapInterpolator": "interpolateRdPu", **scale,
+         "transferFunction": {"mode": "far-zero", "opacityMin": 0, "opacityMax": 0.9, "gamma": 0.0001},
+         "legend": True, "title": title},
         # Over the shadow, so the block stays visible; a fixed color, so it
         # takes no legend.
         {"dataRef": "[!! input_3 !!]", "color": "#ffd166", "stroke": "#e09f00", "opacity": 0.4,
@@ -793,6 +375,7 @@ def plot() -> str:
     return vega({
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "data": {"name": "[!! inputs !!]"},
+        "transform": [{"calculate": "100 * datum.shade_share", "as": "share"}],
         "layer": [
             {
                 "mark": {"type": "line", "point": True},
@@ -819,7 +402,7 @@ def plot() -> str:
                 "transform": [
                     {"window": [{"op": "row_number", "as": "row"}]},
                     {"filter": "datum.row == 1"},
-                    {"calculate": "'Counted from ' + datum.window_from + ' to ' + datum.window_to", "as": "window"},
+                    {"calculate": "'Counted from ' + datum.counted_from + ' to ' + datum.counted_to", "as": "window"},
                 ],
                 "mark": {"type": "text", "baseline": "top", "fontSize": 11, "fontWeight": "bold", "color": "#333"},
                 "encoding": {"x": {"value": {"expr": "width / 2"}}, "y": {"value": {"expr": "height + 22"}},
@@ -837,7 +420,16 @@ def year_plot() -> str:
     return vega({
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "data": {"name": "[!! inputs !!]"},
-        "transform": [{"calculate": "datum.shadow_min / 60", "as": "hours"}],
+        "transform": [
+            # Each day's noon written as UTC, so the plot draws the same date
+            # in a browser anywhere.
+            {"calculate": "datum.day + 'T12:00:00Z'", "as": "time"},
+            {"calculate": "datum.shade_minutes / 60", "as": "hours"},
+            # The same as text, such as "3 h 53 min".
+            {"calculate": "round(datum.shade_minutes)", "as": "whole"},
+            {"calculate": "(datum.whole < 60 ? '' : floor(datum.whole / 60) + ' h ') + datum.whole % 60 + ' min'",
+             "as": "in_shadow"},
+        ],
         "mark": {"type": "line"},
         "encoding": {
             # The whole year, so its first month is labeled too, with four
@@ -857,10 +449,10 @@ def year_plot() -> str:
                             "scale": {"range": [4, 1.5]}},
             "tooltip": [
                 {"field": "scenario_name", "type": "nominal", "title": "Scenario"},
-                {"field": "date", "type": "nominal", "title": "Day"},
+                {"field": "day", "type": "nominal", "title": "Day"},
                 {"field": "in_shadow", "type": "nominal", "title": "In shadow"},
-                {"field": "window_from", "type": "nominal", "title": "Counted from"},
-                {"field": "window_to", "type": "nominal", "title": "To"},
+                {"field": "counted_from", "type": "nominal", "title": "Counted from"},
+                {"field": "counted_to", "type": "nominal", "title": "To"},
             ],
         },
     })
@@ -921,8 +513,7 @@ LAYOUT = {
 
 
 #: The nodes of a scenario's chain, by key without the scenario's prefix.
-CHAIN = ("tower", "sun-rays", "block-rays", "year-rays", "shadow-cells", "block-steps", "block-days",
-         "shadow-shown", "shadow-map")
+CHAIN = ("ground-shade", "block-shade", "year-shade", "shadow-map")
 
 
 def scenario_nodes(scenario: dict, top: int) -> list[dict]:
@@ -933,45 +524,33 @@ def scenario_nodes(scenario: dict, top: int) -> list[dict]:
     original = SCENARIOS[0]["prefix"]
     copied = (lambda key: None) if scenario is SCENARIOS[0] else (lambda key: original + key)
     which = scenario["name"][0].lower() + scenario["name"][1:]
+
+    def measure(key: str, y: int, goal: str, title: str, **values) -> dict:
+        """A Measure Shade node with *values* picked, each step of the sun on its own."""
+        return node(p + key, MEASURE_SHADE["type"], 2 * c, y, MEASURE_SHADE["content"], goal, title=title,
+                    widgets=picked(MEASURE_SHADE["widgets"], as_one=0, **values), copied=copied(key))
+
     return [
-        node(p + "tower", "curio.builtin/python-computation", 2 * c, top, PREPARE,
-             "Draw this scenario's buildings into a heights grid on the ground cells, with Block 1259's open cells "
-             "as the spots the block step reads.", title="Prepare buildings for the GPU", copied=copied("tower")),
-        node(p + "sun-rays", "curio.builtin/autk-grammar", 3 * c, top, cells_pass(),
-             f"On the GPU, march from every ground cell toward the sun at every {STEP_MIN}-minute step of the day "
-             "and add up the minutes a roof blocks it.", title="Cast sun rays on the GPU", copied=copied("sun-rays")),
-        node(p + "block-rays", "curio.builtin/autk-grammar", 3 * c, top + ROW, block_pass(),
-             "On the GPU, at every step of the day, find the share of Block 1259's open ground a roof keeps from the "
-             "sun.", title="Cast sun rays on Block 1259", copied=copied("block-rays")),
-        node(p + "year-rays", "curio.builtin/autk-grammar", 3 * c, top + 2 * ROW, year_pass(),
-             f"On the GPU, for every day of {YEAR}, find the minutes a roof keeps the sun from Block 1259's open "
-             "ground over the day's window, on average.", title="Cast sun rays on Block 1259 through the year",
-             copied=copied("year-rays")),
-        node(p + "shadow-cells", "curio.builtin/python-computation", 4 * c, top, READ_CELLS,
-             "Keep each open-ground cell's minutes in shadow and their share of the day's window.",
-             title="Read shadow per cell", copied=copied("shadow-cells")),
-        node(p + "block-steps", "curio.builtin/python-computation", 4 * c, top + ROW, READ_STEPS,
-             "Keep the share of Block 1259's open ground in shadow at each step, with its time.",
-             title="Read shadow on the block per step", copied=copied("block-steps")),
-        node(p + "block-days", "curio.builtin/python-computation", 4 * c, top + 2 * ROW, READ_DAYS,
-             "Add up each day's time in shadow on Block 1259's open ground, a row per day of the year.",
-             title="Read shadow on the block per day", copied=copied("block-days")),
-        node(p + "shadow-shown", "curio.builtin/python-computation", 5 * c, top, SHOWN,
-             "Gather the cells in shadow into classes of the share of the day's window for the map.",
-             title="Keep shaded cells for the map",
-             copied=copied("shadow-shown")),
-        node(p + "shadow-map", "curio.builtin/autk-grammar", 6 * c, top,
-             shadow_map("shadow_share", "Shadow (% of the day's window)", {"colorMapRange": [0, 100]}),
+        measure("ground-shade", top,
+                f"Measure how long this scenario's buildings shade each {CELL_M} m cell of open ground on the day picked, "
+                "in minutes and as a share of the day's window.",
+                "Measure shade on the ground", measure_on="cells", spacing=CELL_M, by="period"),
+        measure("block-shade", top + ROW,
+                "Measure the share of Block 1259's open ground this scenario's buildings shade at each step of the day "
+                "picked.", "Measure shade on Block 1259", measure_on="inside", spacing=BLOCK_CELL_M, by="time"),
+        measure("year-shade", top + 2 * ROW,
+                f"Measure the minutes this scenario's buildings shade Block 1259's open ground on each day of {YEAR}, on "
+                "average.", "Measure shade on Block 1259 through the year", measure_on="inside", spacing=BLOCK_CELL_M,
+                by="day"),
+        node(p + "shadow-map", "curio.builtin/autk-grammar", 3 * c, top,
+             shadow_map("shade_share", "Shadow (share of the day's window)", {"colorMapRange": [0, 1]}),
              f"Map the shadow on the open ground {which}, with the buildings, Block 1259 and the streets.",
              title=f"Map: {which}", copied=copied("shadow-map"), size=(980, 700)),
     ]
 
 
 def build() -> dict:
-    import geopandas as gpd
-
     edits = massing()
-    site = gpd.read_file(REPO / "datasets" / f"{DATA}@1" / "data" / "site.geojson").union_all().centroid
     c = COLUMN
     without, with_building = SCENARIOS
     nodes = [
@@ -980,27 +559,25 @@ def build() -> dict:
              "Load NYC's building footprints around 1550 Bedford Avenue with their roof heights in metres.",
              title="Load existing buildings"),
         node("block", "curio.builtin/data-loading", 0, ROW, BLOCK,
-             "Load Block 1259, across Eastern Parkway from the site, Franklin Avenue to Bedford Avenue.",
-             title="Load Block 1259 outline"),
+             "Load Block 1259, across Eastern Parkway from the site, Franklin Avenue to Bedford Avenue, with New "
+             "York's clock.", title="Load Block 1259 outline"),
         node("streets", "curio.builtin/data-loading", 0, 2 * ROW, STREETS,
              "Load NYC's street centerlines around the site, each drawn as wide as its roadway.", title="Load streets"),
-        node("year-steps", "curio.builtin/python-computation", c, -ROW,
-             year_steps_code(round(site.y, 4), round(site.x, 4)),
-             f"For every day of {YEAR}, count from 1.5 hours after sunrise to 1.5 hours before sunset in New York "
-             f"time, in {STEP_MIN}-minute steps, with the sun's direction and height at each.",
-             title="List the year's sun steps"),
-        node("steps", "curio.builtin/python-computation", c, 0, steps_code(round(site.y, 4), round(site.x, 4)),
-             "For the day picked, an equinox or a solstice of 2027, count from 1.5 hours after sunrise to 1.5 hours "
-             f"before sunset in New York time, in {STEP_MIN}-minute steps, with the sun's direction and height at "
+        node("year-steps", SUN_STEPS["type"], c, -ROW, SUN_STEPS["content"],
+             f"For every day of {YEAR}, count from {MARGIN_H} hours after sunrise to {MARGIN_H} hours before sunset in New "
+             f"York time, in {STEP_MIN}-minute steps, with where the sun stands at each.",
+             title="List the year's sun steps",
+             widgets=picked(SUN_STEPS["widgets"], period="Whole year", first_day=f"{YEAR}-01-01",
+                            hours="Sunrise to sunset", margin=MARGIN_H, step=STEP_MIN)),
+        node("steps", SUN_STEPS["type"], c, 0, STEPS,
+             f"For the day picked, an equinox or a solstice of {YEAR}, count from {MARGIN_H} hours after sunrise to "
+             f"{MARGIN_H} hours before sunset in New York time, in {STEP_MIN}-minute steps, with where the sun stands at "
              "each.", title="List the day's sun steps",
              widgets=[{"name": "day", "type": "choice", "label": "Day", "default": DAY,
                        "options": {"choices": list(DAYS), "display": "radio"}}]),
-        node("ground", "curio.builtin/python-computation", c, ROW, GROUND,
-             f"Cover the area with {CELL_M} m cells and keep the open ground, the cells outside every existing "
-             "building, marking the ones on Block 1259.", title="Make open-ground grid"),
-        node("map-area", "curio.builtin/python-computation", c, 2 * ROW, MAP_AREA,
-             "Make the box around every building that the maps load first, so Autark keeps their layers whole.",
-             title="Map extent (keeps layers whole)"),
+        node("map-area", "curio.builtin/python-computation", c, ROW, MAP_AREA,
+             "Make the box around every building, whose open ground is measured and which the maps load first, so "
+             "Autark keeps their layers whole.", title="Map extent (keeps layers whole)"),
         # 2. The scenarios: without the proposed building above, with it below.
         *scenario_nodes(without, -2 * ROW),
         node("add-building", "curio.builtin/edit-features", c, 3 * ROW, edit_code(edits),
@@ -1009,60 +586,57 @@ def build() -> dict:
              "Commit edits.", title="Add proposed tower (1550 Bedford Ave)"),
         *scenario_nodes(with_building, 3 * ROW),
         # 3. The comparison, on the right.
-        node("added", "curio.builtin/python-computation", 7 * c + 400, 0, ADDED,
+        node("added", RASTER_CALCULATOR["type"], 4 * c + 400, 0, ADDED,
              "Subtract each open-ground cell's minutes in shadow without the proposed building from its minutes "
              "with it.", title="Shade the tower adds"),
-        node("added-shown", "curio.builtin/python-computation", 8 * c + 400, 0, ADDED_SHOWN,
-             "Keep the cells the proposed building shades and set the map's color scale.",
+        node("added-shown", "curio.builtin/python-computation", 5 * c + 400, 0, ADDED_SHOWN,
+             "Top the shade the proposed building adds at its 90th percentile, for the map's color scale.",
              title="Keep added shade for the map"),
-        node("added-map", "curio.builtin/autk-grammar", 9 * c + 400, -ROW,
-             shadow_map("added_shown", "Shade added (minutes)", {}),
+        node("added-map", "curio.builtin/autk-grammar", 6 * c + 400, -ROW,
+             shadow_map("band_1", "Shade added (minutes)", {}),
              "Map the shade the proposed building adds that day, with Block 1259, the buildings and the streets.",
              title="Map: shade the tower adds", size=(980, 700)),
-        node("plot", "curio.builtin/vis-vega", 8 * c + 400, ROW, plot(),
+        node("plot", "curio.builtin/vis-vega", 5 * c + 400, ROW, plot(),
              "Plot the share of Block 1259's open ground in shadow through the day picked, a line per scenario, "
              "with the day's window.", title="Plot: shadow on Block 1259 through the day", size=(980, 500)),
-        node("year-plot", "curio.builtin/vis-vega", 8 * c + 400, 2 * ROW + ROW // 2, year_plot(),
+        node("year-plot", "curio.builtin/vis-vega", 5 * c + 400, 2 * ROW + ROW // 2, year_plot(),
              f"Plot Block 1259's open ground's time in shadow on each day of {YEAR}, a line per scenario.",
              title=f"Plot: shadow on Block 1259 each day of {YEAR}", size=(980, 500)),
-        node("compare", "curio.builtin/python-computation", 7 * c + 400, 4 * ROW, COMPARE,
+        node("compare", "curio.builtin/python-computation", 4 * c + 400, 4 * ROW, COMPARE,
              "Average the shade the proposed building adds to Block 1259's open ground a day over each month, with "
              "the standard deviation.", title="Compare the scenarios by month"),
-        node("summary-view", "curio.builtin/vis-simple", 8 * c + 400, 4 * ROW, "",
+        node("summary-view", "curio.builtin/vis-simple", 5 * c + 400, 4 * ROW, "",
              "Show, for each month, the shade the proposed building adds to Block 1259's open ground a day.",
              title="Table: shade added on Block 1259 by month", size=(980, 720)),
     ]
     edges = [
-        edge("buildings", "ground"), edge("block", "ground"),
+        # The block brings the place and its clock.
+        edge("block", "year-steps"), edge("block", "steps"),
         edge("buildings", "map-area"),
         edge("buildings", "add-building"),
     ]
     for scenario, buildings in ((without, "buildings"), (with_building, "add-building")):
         p = scenario["prefix"]
         edges += [
-            edge(buildings, p + "tower"), edge("ground", p + "tower"),
-            edge("ground", p + "sun-rays"), edge(p + "tower", p + "sun-rays"), edge("steps", p + "sun-rays"),
-            edge("steps", p + "block-rays"), edge(p + "tower", p + "block-rays"),
-            edge("year-steps", p + "year-rays"), edge(p + "tower", p + "year-rays"),
-            edge(p + "sun-rays", p + "shadow-cells"),
-            edge(p + "block-rays", p + "block-steps"),
-            edge(p + "year-rays", p + "block-days"),
-            edge(p + "shadow-cells", p + "shadow-shown"),
-            edge("map-area", p + "shadow-map"), edge(p + "shadow-shown", p + "shadow-map"),
+            # The buildings, the sun's steps, and where to measure.
+            edge(buildings, p + "ground-shade"), edge("steps", p + "ground-shade"), edge("map-area", p + "ground-shade"),
+            edge(buildings, p + "block-shade"), edge("steps", p + "block-shade"), edge("block", p + "block-shade"),
+            edge(buildings, p + "year-shade"), edge("year-steps", p + "year-shade"), edge("block", p + "year-shade"),
+            edge("map-area", p + "shadow-map"), edge(p + "ground-shade", p + "shadow-map"),
             edge(buildings, p + "shadow-map"), edge("block", p + "shadow-map"), edge("streets", p + "shadow-map"),
         ]
     edges += [
         # Map Editor edits on the map of its own scenario.
         edge("add-building", "shadow-map", interaction=True),
-        edge("base-shadow-cells", "added"), edge("shadow-cells", "added"),
-        edge("added", "added-shown"), edge("add-building", "added-shown"),
+        edge("base-ground-shade", "added"), edge("ground-shade", "added"),
+        edge("added", "added-shown"),
         edge("map-area", "added-map"), edge("added-shown", "added-map"), edge("add-building", "added-map"),
         edge("block", "added-map"), edge("streets", "added-map"),
         # The scenario without the proposed building first: Curio stacks a
         # node's inputs in the order of its circles.
-        edge("base-block-steps", "plot"), edge("block-steps", "plot"),
-        edge("base-block-days", "year-plot"), edge("block-days", "year-plot"),
-        edge("base-block-days", "compare"), edge("block-days", "compare"),
+        edge("base-block-shade", "plot"), edge("block-shade", "plot"),
+        edge("base-year-shade", "year-plot"), edge("year-shade", "year-plot"),
+        edge("base-year-shade", "compare"), edge("year-shade", "compare"),
         edge("compare", "summary-view"),
     ]
     # A key that names no node would silently leave its tile off the dashboard.
@@ -1083,7 +657,7 @@ def build() -> dict:
         "categories": {"complexity": ["Beginner"]},
         "nodes": nodes,
         "edges": edges,
-        "packages": [],
+        "packages": [f"{RASTERS}@1", f"{SHADE}@1"],
         "datasets": [{"datasetId": DATA, "dirName": f"{DATA}@1", "origin": "imported", "producerNodeId": None,
                       "consumerNodeIds": [], "installedAt": STAMP}],
         "scenarios": scenarios,
