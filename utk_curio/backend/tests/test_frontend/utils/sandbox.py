@@ -766,8 +766,6 @@ def execute_workflow_programmatically(
 
     sandbox_url = sandbox_base_url()
 
-    from utk_curio.backend.app.execution.autk_spec_kind import classify_autk_spec_string
-
     from ..workflow_spec import (
         PY_CODE_TYPES,
         propagate_node_input,
@@ -786,10 +784,7 @@ def execute_workflow_programmatically(
         # Python-exec path below would parse-error on JS source. A Map Editor
         # has no code editor, and runs the Python its edits are written in.
         if node.type != MAP_EDITOR and (node.category != "code" or node.type not in PY_CODE_TYPES):
-            # An Autark compute step, a package's too, hands on what it makes on
-            # a graphics card: what it was given is no ground truth of that.
-            computes = node.type == "AUTK_GRAMMAR" and classify_autk_spec_string(node.content) == "compute"
-            propagated = None if computes else propagate_node_input(spec, node.id, outputs)
+            propagated = propagate_node_input(spec, node.id, outputs)
             if propagated is not None:
                 outputs[node.id] = propagated
             else:
