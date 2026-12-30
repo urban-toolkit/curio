@@ -376,6 +376,7 @@ return buildings
 """
 
 BUILDING_MEASURES = f"""\
+import geopandas as gpd
 import pandas as pd
 import shapely
 
@@ -413,8 +414,11 @@ names = names.where(~names.duplicated(keep=False), names + " (" + tallest.index 
 whole["landmark"] = names
 buildings = buildings.drop(columns="name").merge(whole.reset_index(), on="building_id", how="left")
 around = streets[["piece_id", "name", "sky", "geometry"]]
+# The ground under them all comes first, since a map cuts what it draws to its first layer.
+box = shapely.box(*pd.concat([buildings.geometry, around.geometry]).total_bounds)
+ground = gpd.GeoDataFrame({{"name": ["The ground under them"]}}, geometry=[box], crs=buildings.crs)
 buildings.metadata, around.metadata = {{"layerType": "buildings"}}, {{"layerType": "roads"}}
-return {{"buildings": buildings, "streets": around, "kinds": ["{SCORE}", *measures["kind"]], "tallest": ["The tallest of them", *names]}}
+return {{"ground": ground, "buildings": buildings, "streets": around, "kinds": ["{SCORE}", *measures["kind"]], "tallest": ["The tallest of them", *names]}}
 """
 REACH = [{"name": "reach", "type": "number", "label": "What counts as near", "default": 300, "options": {"min": 10, "units": "m"}}]
 
@@ -450,8 +454,8 @@ near = buildings.loc[buildings.dwithin(landmark.union_all(), reach), "building_i
 around = buildings[buildings["building_id"].isin(near) & (buildings["building_id"] != landmark_id)].assign(design=0)
 print(f"{tall.loc[tall['building_id'] == landmark_id, 'landmark'].iloc[0]}, {landmark['height'].max():.0f} m tall, with {len(near) - 1:,} buildings within {reach:,} m.")
 
-# The ground they stand on, a little wider.
-ground = [!! input_0:ground !!].clip(shapely.box(*landmark.buffer(reach + 150).total_bounds))
+# The ground they all stand on, a little wider.
+ground = [!! input_0:ground !!].clip(shapely.box(*buildings[buildings["building_id"].isin(near)].total_bounds).buffer(150).envelope)
 ground.metadata, around.metadata, landmark.metadata = {"layerType": "surface"}, {"layerType": "buildings"}, {"layerType": "buildings"}
 return {"ground": ground, "around": around, "landmark": landmark}
 """
@@ -624,7 +628,7 @@ NEIGHBORHOOD_MAP = {
 BUILDING_MAP = {
     "layout": {"type": "horizontal", "gap": 10},
     "map": {"id": "map", **STREET_MAP, "camera": TILTED, "layerRefs": [
-        streets_by_sky("streets", 12),
+        {"dataRef": "ground", "title": "The ground under them", "isSkip": True}, streets_by_sky("streets", 12),
         {"dataRef": "input_1", "title": "What the map is colored by: see Building score", "layerType": "buildings", "getFnv": "shown", "getFnvType": "quantitative",
          "colorMapInterpolator": "interpolateYlGnBu", "opacity": "[!! opacity !!]", "legend": True, "isPick": True, "selectFields": ["building_id"]},
     ]},

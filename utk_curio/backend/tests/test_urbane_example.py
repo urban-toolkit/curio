@@ -91,6 +91,13 @@ def test_each_menu_lists_what_the_node_above_it_hands_on():
         assert all(f'"{key}": [' in NODES[node_id]["content"] for key in keys), node_id
 
 
+def test_each_map_loads_first_the_ground_under_all_it_draws():
+    """A map cuts its layers to the first one, and a building on a pier can stand past the streets."""
+    first = {node_id: document["map"]["layerRefs"][0]["dataRef"] for node_id, node in NODES.items()
+             if node["type"] == "curio.builtin/autk-grammar" and "map" in (document := json.loads(re.sub(r": \[!! \w+ !!\]", ": 0", node["content"])))}
+    assert first == {**dict.fromkeys(("neighborhood-map", "density-map"), "city_surface"), **dict.fromkeys(("building-map", "existing", "wide-changes", "slender-changes"), "ground")}
+
+
 # ---------------------------------------------------------------------------
 # Against the original
 # ---------------------------------------------------------------------------
@@ -288,6 +295,8 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
     assert first.equals(run(NODES["picked-buildings"], city, scored, made, neighborhood="West")) and first["building_id"].nunique() == 717
 
     near = run(NODES["building-measures"], first, held["data"], streets, no_points_of_ones_own(), reach=100)
+    assert next(iter(near)) == "ground" and near["ground"].covers(shapely.box(*near["buildings"].total_bounds)).all()
+    assert near["ground"].covers(shapely.box(*near["streets"].total_bounds)).all()
     buildings = near["buildings"].drop_duplicates("building_id").set_index("building_id")
     italia = buildings.loc[ITALIA]
     assert [italia[f"value_{kind}"] for kind in ("Cafes", "Crashes", "Rents", "Seats")] == [3, 2, 50, 12]
@@ -309,6 +318,7 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
 def test_a_tower_in_another_city_stands_on_the_building_one_picks():
     """Copan's place taken by the wide tower, seen from Edifício Itália, whose height the cameras climb from the ground."""
     import numpy as np
+    import shapely
 
     held = sao_paulo()
     streets, _cameras = its_streets()
@@ -316,6 +326,7 @@ def test_a_tower_in_another_city_stands_on_the_building_one_picks():
     near = run(NODES["building-measures"], city["buildings"], held["data"], streets, none, reach=100)
     around = run(NODES["around-the-landmark"], city, near, landmark="The tallest of them", reach=200)
     assert around["landmark"]["building_id"].unique().tolist() == [ITALIA] and ITALIA not in set(around["around"]["building_id"])
+    assert next(iter(around)) == "ground" and around["ground"].envelope.covers(shapely.box(*around["around"].total_bounds)).all()
     apart = city["buildings"].distance(around["landmark"].union_all()).groupby(city["buildings"]["building_id"]).min()
     assert set(around["around"]["building_id"]) == set(apart[apart <= 200].index) - {ITALIA}
     assert run(NODES["around-the-landmark"], city, near, landmark="Edifício Copan", reach=200)["landmark"]["building_id"].unique().tolist() == [COPAN]
