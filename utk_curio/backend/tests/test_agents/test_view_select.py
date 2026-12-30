@@ -23,7 +23,8 @@ A tab replaces the chip of a map's layer before it draws, so a selection in
 that layer is kept under the table the tab then reads, and its rows are read
 as those of a layer written by its name. Below a Map Editor the rows are what
 the map draws before any run, the Map Editor's edits among them, or what the
-map last ran with when they cannot be read.
+map last ran with when they cannot be read. Below a Data Pool they are those
+of the pool's tab that the map calls so.
 
 A node is a view when its template declares one. A package's ring chart,
 which draws with a grammar of its own, is selected in by the field its
@@ -36,7 +37,7 @@ node, a refusal's among them, and holds it from then on.
 
 The sandbox is a fake, as in ``test_node_output_read.py``, but for its
 answer to a match, which the sandbox's own read makes
-(``sandbox/reads/matches.py``, and for a map below a Map Editor
+(``sandbox/reads/matches.py``, and for a map below a Map Editor or a Data Pool
 ``sandbox/reads/networks.py``) on a table each output name stands for. New
 names are imported inside each test, so the module imports on a checkout
 without them and each test fails on its own.
@@ -97,7 +98,8 @@ def sandbox(monkeypatch, tmp_path):
     turn, one table unless ``dataType`` says otherwise. A match answers what
     the sandbox's own read finds on the table ``frames`` holds for its output
     name, or what ``answers`` holds for it, or not found; each is noted in
-    ``matches``, and one of a map below a Map Editor in ``networks``."""
+    ``matches``, and one of a map below a Map Editor or a Data Pool in
+    ``networks``."""
     from utk_curio.backend import config
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.projects import output_reads
@@ -890,14 +892,16 @@ def _a_layer(ref) -> dict:
     return {"map": {"layerRefs": [{"dataRef": ref, "selectFields": ["building_id"]}]}}
 
 
-def _joins(flow, node_id, node_type, title, content, *, fed_by) -> None:
-    """The node *node_id* joins alice's dataflow, fed by *fed_by*."""
+def _joins(flow, node_id, node_type, title, content, *, fed_by=()) -> None:
+    """The node *node_id* joins alice's dataflow, fed by *fed_by*, one node or
+    several, each on a circle of its own."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
     spec = dataflow_docs.live(flow.key, flow.pid)
     spec["dataflow"]["nodes"].append({"id": node_id, "type": node_type, "title": title, "content": content})
-    spec["dataflow"]["edges"].append({"id": f"{fed_by}-{node_id}", "source": fed_by, "target": node_id,
-                                      "targetHandle": "in"})
+    for circle, source in enumerate([fed_by] if isinstance(fed_by, str) else fed_by):
+        spec["dataflow"]["edges"].append({"id": f"{source}-{node_id}", "source": source, "target": node_id,
+                                          "targetHandle": f"in_{circle}" if circle else "in"})
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
 
 
@@ -1060,6 +1064,29 @@ def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(clie
     assert flow.sandbox["networks"][0] == {"name": mine, "match": {"field": "building_id", "values": [31, 3]},
                                            "account": output_reads.reader_account(flow.alice, flow.pid)}
     assert {asked["name"] for asked in flow.sandbox["networks"]} == {mine}
+
+
+def test_a_map_below_a_data_pool_is_selected_in_by_the_layers_it_draws(client, flow, script):
+    """The table with no rows that the pool gathers first is no layer of the
+    map, which calls the two after it ``input_0`` and ``input_1``. By either
+    name, values and a condition find that layer's own buildings, those every
+    tab then lights there."""
+    tables = {"none": _on_the_map([], []), "heights": _on_the_map(range(1, 11), [3]), "towers": _on_the_map(range(101, 111), [105])}
+    flow.sandbox["dataType"] = "geodataframe"
+    for node_id in ("none", "towers"):
+        _joins(flow, node_id, CODE, node_id.title(), _content(node_id))
+    _joins(flow, "pool", "curio.builtin/data-pool", "All buildings", "", fed_by=tables)
+    layers = [{"dataRef": f"input_{number}", "selectFields": ["building_id"]} for number in (0, 1)]
+    _a_map(flow, {"map": {"layerRefs": layers}}, fed_by="pool")
+    for node_id, table in tables.items():
+        flow.sandbox["frames"][_play(client, flow.token, flow.pid, node_id)] = table
+
+    for layer, values, tallest in (("input_0", [4, 2], 3), ("input_1", [104, 102], 105)):
+        for way, picked in (({"values": values}, values), ({"top": {"column": "height_m", "n": 1}}, [tallest])):
+            card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "layer": layer, **way}), script)
+            entry = _held(flow, "map")["*"]
+            assert (card["source"], entry["layer"], entry["values"]) == ("last", layer, picked)
+    assert flow.sandbox["matches"] == [], "a stored input was read by its place in the pool"
 
 
 @pytest.mark.parametrize("code, reached", [
