@@ -69,6 +69,7 @@ NOT_SCANNED = {
     "scripts/build_example_downtown_brooklyn_lots.py": "builds the Downtown Brooklyn lots example from its datasets and package",
     "scripts/build_example_idot.py": "builds the SAGE-IDOT example's datasets from its source and the team's files",
     "scripts/build_example_loop_tallest_buildings.py": "builds the Loop's tallest buildings example from its dataset",
+    "scripts/build_example_lunchtime_sun.py": "builds the lunchtime sun example from its extract and packages",
     "scripts/build_example_mapillary.py": "builds the Mapillary sample dataset",
     "scripts/build_example_scenario_charts.py": "builds the datasets the scenario chart examples read",
     "scripts/build_example_sideseeing.py": "builds the SideSeeing walk's datasets from its source",

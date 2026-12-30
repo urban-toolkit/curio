@@ -242,6 +242,9 @@ class TestReachability:
             # What the maps and the charts show, the rule that links lots, the
             # filters, what two charts plot, a block's rank and a lot's age.
             "52-downtown-brooklyn-lots",
+            # The extract and its box, how far around the park to look, the day
+            # and the hours, and what each Shade node measures and how.
+            "54-lunchtime-sun",
         }
         for fixture in with_widgets:
             example = _example(fixture)

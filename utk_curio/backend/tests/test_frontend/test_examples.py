@@ -230,6 +230,15 @@ EXAMPLE_INVARIANTS = [
      {"curio.builtin/data-loading": 2, "curio.parcel-history/link-lots": 1,
       "curio.builtin/python-computation": 9, "curio.builtin/vis-vega": 8,
       "curio.builtin/autk-grammar": 3}, True),
+    # Lunchtime sun, a case for each kind of place under a note: one Sun Steps and
+    # the buildings go to six Shade nodes, five maps draw what they give, and
+    # three charts are each linked to a map.
+    ("54-lunchtime-sun.json", 30, 52,
+     {"curio.builtin/note": 6, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/data-loading": 3, "curio.shade/sun-steps": 1,
+      "curio.builtin/python-computation": 5, "curio.shade/measure-shade": 5,
+      "curio.shade/shade-casters": 1, "curio.builtin/autk-grammar": 5,
+      "curio.builtin/vis-vega": 3}, True),
 ]
 
 
@@ -280,11 +289,16 @@ FAN_IN_NODES = {
     # The three nodes in view, of what the settings choose and of the lots of
     # one block, the filter and the lots to plot.
     "52-downtown-brooklyn-lots.json": 5,
+    # Each Shade node takes the buildings, the sun's steps and its place, and each
+    # map the ground around the park, what was measured and what stands around it;
+    # the buildings, the streets and the benches kept near the park or in it, and
+    # the chart of the buildings that shade it.
+    "54-lunchtime-sun.json": 15,
 }
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 52)) - {48}
+KEPT_FOR_PORTS = set(range(43, 54)) - {48, 52}
 
 
 def test_examples_present():

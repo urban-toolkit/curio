@@ -43,6 +43,7 @@ describe("metadata.widgets", () => {
       { name: "rain", type: "slider", default: 0, value: 12.5, options: { min: 0, max: 50, step: 0.5, units: "mm" } },
       { name: "k", type: "number", default: 1, options: { min: 1, max: 3, step: 1 } },
       { name: "season", type: "choice", default: "winter", options: { choices: ["summer", "winter"], display: "radio" } },
+      { name: "block", type: "choice", default: "", value: "174", options: { choicesFrom: "input_0.blocks" } },
       { name: "classes", type: "checkbox-group", default: [], value: ["water"], options: { choices: ["water", "forest"] } },
       { name: "modes", type: "multi-select", default: ["walk"], options: { choices: ["walk", "bike"] } },
       { name: "when", type: "datetime", default: "2026-06-21T12:00:00" },

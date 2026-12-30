@@ -323,7 +323,7 @@ function NodeEditor({
     // #662: what the node's references name: its widgets, its wired inputs
     // and its selection tags. Input, layer, column and selection tags sit above
     // its code or spec.
-    const { inputs: readInputs, emptyInputs, loadColumns, previews: readPreviews, loadPreview } = useInputScope(
+    const { inputs: readInputs, emptyInputs, loadColumns, previews: readPreviews, loadPreview, readEvery } = useInputScope(
         data, isAutarkNodeType(nodeType), code && !grammar && !goesByTabs(nodeType),
     );
     // A DataFrame's index levels are the next node's index in Python alone:
@@ -392,8 +392,11 @@ function NodeEditor({
     // The play callback is registered once, so a run without the full Widgets
     // tab reads the scope from here, and whether WidgetsEditor resolves it.
     const editorResolves = widgetsTab && !controlsOnly;
-    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter });
-    runScopeRef.current = { scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter };
+    // Whether the value a widget of the node reads is on its way: a run waits
+    // for it (`sendRun`), so it goes by what its inputs hold now.
+    const valuesOnTheWay = inputs.some((input) => input.reading);
+    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter, valuesOnTheWay });
+    runScopeRef.current = { scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter, valuesOnTheWay };
     // The code last handed to the widgets, its chips unresolved, and what the
     // last resolution came from, so a grammar node's spec can be written again
     // for new scenario labels.
@@ -431,8 +434,13 @@ function NodeEditor({
         ? widgets.filter((widget) => !ownWidgets.includes(widget.name))
         : widgets;
     // As the controls show them: a dataset widget an input picks holds the
-    // dataset the value on its input picks.
-    const shownControls = withPickedValues(controlWidgets, inputs);
+    // dataset the value on its input picks, and a menu its choices and what is
+    // said of a pick they lack, with no word of a node to run on a dashboard,
+    // whose visitor runs none.
+    const shownControls = useMemo(
+        () => withPickedValues(controlWidgets, inputs, !dashboardOn),
+        [widgets, ownWidgets, inputs, dashboardOn],
+    );
     const tileControls = Boolean(dashboardOn) && ((widgetsTab && controlWidgets.length > 0) || hasOwnControls);
     const controlsAboveOutput = tileControls && hasOutputPane;
     // A notebook cell shows its input and its output at once: the output pane
@@ -532,12 +540,16 @@ function NodeEditor({
 
     /** ``sendCodeToWidgets`` for a run. One that comes while the node is
      * choosing the starter of its empty editor waits for it, on the output
-     * tab as any run. An empty spec goes as the empty document, so its run
-     * ends too. */
+     * tab as any run, and one that comes while the value a widget reads is on
+     * its way waits for that, as when the node above it just made it. An
+     * empty spec goes as the empty document, so its run ends too. */
+    const heldRunRef = useRef<string | null>(null);
     const sendRun = (code: string) => {
         if (runScopeRef.current.choosingStarter) {
             runWaitsRef.current = true;
             setActiveTab("output");
+        } else if (runScopeRef.current.valuesOnTheWay) {
+            heldRunRef.current = code;
         } else {
             sendCodeToWidgets(grammar && !code ? "{}" : code);
         }
@@ -551,6 +563,12 @@ function NodeEditor({
         runWaitsRef.current = false;
         if (output?.code === "exec") sendRun(editorText);
     }, [choosingStarter]);
+    useEffect(() => {
+        const held = heldRunRef.current;
+        if (valuesOnTheWay || held === null) return;
+        heldRunRef.current = null;
+        if (output?.code === "exec") sendRun(held);
+    }, [valuesOnTheWay]);
 
     useEffect(() => {
         // The play path deliberately gets the un-suppressed version.
@@ -947,6 +965,7 @@ function NodeEditor({
                                                 grammar={referenceGrammar}
                                                 onResolveError={resolveError}
                                                 inputs={inputs}
+                                                onReadInputs={readEvery}
                                                 emptyInputs={emptyInputs}
                                                 selections={selections}
                                                 onSelectionsChange={updateSelections}

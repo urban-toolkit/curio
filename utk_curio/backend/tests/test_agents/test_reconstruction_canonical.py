@@ -426,7 +426,7 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 44, [p.name for p in curated]
+        assert len(curated) == 45, [p.name for p in curated]
         assert len(legacy) == 33, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
@@ -457,7 +457,7 @@ class TestTheShippedCorpus:
         """The examples whose graphs carry an interaction edge: views linked
         to each other or to a pool (31's player to its swimlane and its map,
         33's blocks' player to its map, 40's chart to its map, 42's plot to
-        its map and 52's maps to their charts, among them), and Map Editor
+        its map, and 52's and 54's maps to their charts, among them), and Map Editor
         nodes linked to the Autark maps they feed and edit on (06's, 42's, chicago-loop-shadow-towers' and
         lower-manhattan-park-shade's levers among them)."""
         with_interaction = set()
@@ -478,6 +478,7 @@ class TestTheShippedCorpus:
             "42-west-loop-sidewalk-review",
             "48-urban-pulse-city-rhythms",
             "52-downtown-brooklyn-lots",
+            "54-lunchtime-sun",
             "autark-grammar-wgsl-pass",
             "chicago-loop-layers",
             "chicago-loop-shadow-towers",
@@ -548,6 +549,7 @@ class TestTheShippedCorpus:
             "42-west-loop-sidewalk-review",
             "48-urban-pulse-city-rhythms",
             "52-downtown-brooklyn-lots",
+            "54-lunchtime-sun",
             "chicago-loop-shadow-towers",
             "chicago-rain-wind-routing",
             "crown-heights-1550-bedford-shadow",

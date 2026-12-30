@@ -4,14 +4,16 @@
 // chips write (utils/scenarios/inputScenarios). And what a chip's hover shows
 // of each input: the node feeding it and the state of its output, and its
 // preview once read, from the same read as its columns. The value on a
-// circle a dataset widget of the node is picked by (`options.pickedBy`) is
-// read as it arrives, so the widget shows the dataset that value picks.
+// circle a dataset widget of the node is picked by (`options.pickedBy`), or a
+// menu lists (`options.choicesFrom`), is read as it arrives, so the widget
+// shows the dataset that value picks, or its choices.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowContext } from "../providers/FlowProvider";
 import { executionInputRef, gathersInputs } from "../utils/flowOutputRef";
-import { circleValue, emptyWiredSlots, holdsValuePerCircle } from "../utils/inputSlots";
+import { circleValue, emptyWiredSlots, holdsValuePerCircle, wiredInputSlots } from "../utils/inputSlots";
 import type { InputScope } from "../utils/references/codeReferences";
 import {
+    changedSince,
     columnsOfPreview,
     hasNoColumns,
     inputScopeFor,
@@ -54,6 +56,9 @@ export function useInputScope(data: any, forMap = false, whole = false): {
     /** Read input *slot*, once per value: a chip's hover asks as it shows, as
      * the header asks for the columns, which this same read gives. */
     loadPreview: (slot: number) => void;
+    /** Read the value on every circle too, while a form lists what a menu can
+     * take its choices from. */
+    readEvery: (on: boolean) => void;
 } {
     const flow = useFlowContext() as {
         nodes?: any[];
@@ -113,11 +118,14 @@ export function useInputScope(data: any, forMap = false, whole = false): {
         return `inline ${id}`;
     };
 
-    // The value on each circle a dataset widget is picked by, read once per
-    // value it holds, by the value's key.
+    // The value on each circle a dataset widget is picked by or a menu lists,
+    // read once per value it holds, by the value's key.
     const pickedValues = useRef(new Map<string, unknown>());
     const pickedReading = useRef(new Set<string>());
-    const pickedSlots = pickedSlotsOf(data.widgets);
+    // Those a read gave no value of, until the circle is read again.
+    const pickedFailed = useRef(new Set<string>());
+    const [every, readEvery] = useState(false);
+    const pickedSlots = every ? wiredInputSlots(edges, data.nodeId) : pickedSlotsOf(data.widgets, true);
     const pickedKeys = pickedSlots.map((slot) => inputValueKey(valueOf(slot)));
     const pickedSignature = JSON.stringify([pickedSlots, pickedKeys]);
     useEffect(() => {
@@ -125,26 +133,44 @@ export function useInputScope(data: any, forMap = false, whole = false): {
             const key = pickedKeys[index];
             if (!key || pickedValues.current.has(key) || pickedReading.current.has(key)) return;
             pickedReading.current.add(key);
+            pickedFailed.current.delete(key);
             readInputValue(valueOf(slot))
                 .catch((): unknown => undefined)
                 .then((value) => {
                     pickedReading.current.delete(key);
-                    if (value === undefined) return;
-                    pickedValues.current.set(key, value);
+                    if (value === undefined) pickedFailed.current.add(key);
+                    else pickedValues.current.set(key, value);
                     setReadCount((n) => n + 1);
                 });
         });
     }, [pickedSignature]);
 
+    /** What a widget of the node knows of the value on circle *slot*: the value
+     * once it is read, that it is on its way, or that it could not be read;
+     * and whether what made it changed since. */
+    const readOf = (slot: number): Pick<InputScope, "value" | "reading" | "unreadable" | "several" | "outOfDate"> => {
+        const held = valueOf(slot);
+        if (held == null || held === "") return {};
+        const key = inputValueKey(held);
+        const changed = changedSince(data.nodeId, slot, edges, nodes, flow?.nodeExecStatus ?? {});
+        return {
+            ...(key && pickedValues.current.has(key)
+                ? { value: pickedValues.current.get(key) }
+                : key && !pickedFailed.current.has(key) ? { reading: true } : { unreadable: true }),
+            ...(gathersInputs(held) ? { several: true } : {}),
+            ...(changed ? { outOfDate: true } : {}),
+        };
+    };
     const labels = new Map(inputScenarios(data.nodeId, nodes, edges, scenarios).map((input) => [input.slot, input.label]));
-    const computed = inputScopeFor(data.nodeId, edges, nodes, valueOf, labelOf, columnsOf).map((input) => {
-        const labelled = labels.has(input.slot) ? { ...input, scenario: labels.get(input.slot) } : input;
-        const key = pickedSlots.includes(input.slot) ? inputValueKey(valueOf(input.slot)) : null;
-        return key && pickedValues.current.has(key) ? { ...labelled, value: pickedValues.current.get(key) } : labelled;
-    });
+    const computed = inputScopeFor(data.nodeId, edges, nodes, valueOf, labelOf, columnsOf).map((input) => ({
+        ...input,
+        ...(labels.has(input.slot) ? { scenario: labels.get(input.slot) } : {}),
+        ...(pickedSlots.includes(input.slot) ? readOf(input.slot) : {}),
+    }));
     // The same list keeps its identity, so editors do not redraw their chips
-    // whenever an unrelated node moves; a box renamed or recolored is a new one.
-    const signature = JSON.stringify(computed);
+    // whenever an unrelated node moves; a box renamed or recolored is a new
+    // one. A value goes by its key: a menu's list can be long.
+    const signature = JSON.stringify([computed, pickedKeys], (name, part) => (name === "value" ? undefined : part));
     const inputs = useMemo(() => computed, [signature, readCount]);
 
     const sources = inputSourcesFor(data.nodeId, edges, nodes, valueOf, kindOf, flow?.nodeExecStatus ?? {});
@@ -198,5 +224,5 @@ export function useInputScope(data: any, forMap = false, whole = false): {
         for (const slot of wiredSlots) held[slot] = valueOf(slot);
     }
     const emptyInputs = perCircle || inputs.length > 1 ? emptyWiredSlots(held, wiredSlots) : [];
-    return { inputs, emptyInputs, loadColumns, previews, loadPreview };
+    return { inputs, emptyInputs, loadColumns, previews, loadPreview, readEvery };
 }

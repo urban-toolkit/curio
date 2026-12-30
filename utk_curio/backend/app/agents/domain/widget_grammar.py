@@ -40,6 +40,7 @@ from utk_curio.backend.app.execution.code_references import (
     NUMERIC_KINDS,
     check_widget_def,
     check_widget_value,
+    choices_from,
     effective_value,
     gone_pick,
     is_picked,
@@ -56,7 +57,7 @@ from utk_curio.backend.app.agents.domain import agent_text
 #: The keys a widget has, in the order a node stores them.
 WIDGET_KEYS = ("name", "type", "label", "default", "value", "options")
 #: The keys of a widget's options.
-OPTION_KEYS = ("choices", "pickedBy", "display", "min", "max", "step", "units")
+OPTION_KEYS = ("choices", "pickedBy", "choicesFrom", "display", "min", "max", "step", "units")
 #: How a choice widget is drawn.
 CHOICE_DISPLAYS = ("dropdown", "radio")
 
@@ -117,6 +118,8 @@ def _options_problems(options: object, where: str) -> list[str]:
         problems.append(agent_text.message("widget.choices-shape", where=where, choices_max=_CHOICES_MAX))
     if "pickedBy" in options and not isinstance(options["pickedBy"], str):
         problems.append(agent_text.message("widget.picked-by-shape", where=where))
+    if "choicesFrom" in options and not isinstance(options["choicesFrom"], str):
+        problems.append(agent_text.message("widget.choices-from-shape", where=where))
     if options.get("display") is not None and options["display"] not in CHOICE_DISPLAYS:
         problems.append(agent_text.message(
             "widget.display-choice", where=where, choice_displays=', '.join(CHOICE_DISPLAYS),
@@ -158,7 +161,7 @@ def _shape_problems(entry: object, where: str) -> list[str]:
 
 #: The options that bound a kind's value, which a template's widget keeps.
 _BOUNDING = {
-    **{kind: ("choices",) for kind in CHOICE_KINDS},
+    **{kind: ("choices", "choicesFrom") for kind in CHOICE_KINDS},
     **{kind: ("min", "max", "step") for kind in NUMERIC_KINDS},
 }
 
@@ -176,13 +179,14 @@ def _choices_of(widget: dict) -> list:
 
 def sets_by_name(entry: dict) -> bool:
     """Whether *entry*, a widget an agent declares on a new node, cannot stand
-    as a widget of its own: a choice kind that gives no choices, or a slider
+    as a widget of its own: a choice kind that gives no choices, nor the input
+    they come from, or a slider
     that gives no minimum or no maximum. It sets the widget of its name that
     the node's template declares, whose options it keeps, which only the
     template knows (:func:`template_problems`)."""
     options = _options_of(entry)
     if entry.get("type") in CHOICE_KINDS:
-        return "choices" not in options
+        return "choices" not in options and "choicesFrom" not in options
     return entry.get("type") == "slider" and not ("min" in options and "max" in options)
 
 
@@ -236,13 +240,37 @@ def picked_problem(widget: dict, where: str, feeds: Callable[[], dict] | None = 
     )
 
 
-def value_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None = None) -> str | None:
+def menu_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None,
+                 listed: Callable[[str, dict], tuple] | None) -> str | None:
+    """Why *value*, written at *where*, is no pick of *widget*, a choice whose
+    choices the node on one of its inputs hands on (``options.choicesFrom``):
+    that node's list lacks it, by *listed*, ``(source id, widget)`` to its
+    choices and the first of them as an agent may read them
+    (``node_outputs.menu_choices``). None for any other widget, and while
+    nobody knows the list, as of a node yet to run: a run looks the pick up."""
+    address = choices_from(widget)
+    source = feeds()["inputs"].get(address[0]) if address and feeds and listed else None
+    choices, shown = listed(source["id"], widget) if source else (None, [])
+    if choices is None or value in choices:
+        return None
+    more = len(choices) - len(shown)
+    return agent_text.message(
+        "widget.not-in-the-list", where=where, widget=widget.get("label") or widget["name"], source=source["name"],
+        choices=", ".join(shown) + (f" and {more:,} more" if more else ""),
+        value=json.dumps(value, ensure_ascii=False, default=str),
+    )
+
+
+def value_problem(widget: dict, value: object, where: str, feeds: Callable[[], dict] | None = None,
+                  listed: Callable[[str, dict], tuple] | None = None) -> str | None:
     """Why *value* cannot be *widget*'s value, or None: as the Widgets tab
-    judges a value the user sets, a choice's naming its choices, and one an
+    judges a value the user sets, a choice's naming its choices, one an
     input picks taking none but the empty one, which sets nothing
-    (:func:`picked_problem`, with *feeds*)."""
+    (:func:`picked_problem`, with *feeds*), and a menu's one of its list
+    (:func:`menu_problem`, with *listed*)."""
     picked = picked_problem(widget, where, feeds) if value != "" else None
-    problem = picked or _size_problem(value, where) or choice_problem(widget, value, where)
+    problem = (picked or _size_problem(value, where) or choice_problem(widget, value, where)
+               or menu_problem(widget, value, where, feeds, listed))
     if problem:
         return problem
     message = check_widget_value(widget, value)
@@ -374,7 +402,7 @@ def _keeps_problem(written: dict, template: dict, here: str) -> str | None:
     if kind in CHOICE_KINDS:
         return agent_text.message(
             "widget.template-choices", where=here, widget=written["name"], kind=kind,
-            choices=", ".join(_choices_of(template)),
+            choices=", ".join(_choices_of(template)) or f"those {theirs.get('choicesFrom')} holds",
         )
     if kind in NUMERIC_KINDS:
         bounds = ", ".join(f"{key} {js_number(theirs[key])}" for key in bounding if theirs.get(key) is not None)
@@ -487,14 +515,16 @@ def values_over(widgets: list[dict], values: dict) -> list[dict]:
 
 
 def parse_values(raw: object, widgets: list[dict], where: str, label: object,
-                 feeds: Callable[[], dict] | None = None) -> tuple[dict | None, list[str]]:
+                 feeds: Callable[[], dict] | None = None,
+                 listed: Callable[[str, dict], tuple] | None = None) -> tuple[dict | None, list[str]]:
     """The new values *raw* (``node.settings.write``'s ``widgets``, a widget's
     name to its value) gives a node on the canvas whose widgets are *widgets*
     (its ``metadata.widgets``, as ``normalize_widgets`` reads them), or an
     error for each name the node has no widget by and each value its widget
     would not take, in the Widgets tab's words (:func:`value_problem`);
-    *label* names the node, and *feeds* what is on its inputs
-    (:func:`picked_problem`). Absent changes nothing."""
+    *label* names the node, *feeds* what is on its inputs
+    (:func:`picked_problem`), and *listed* what a menu lists
+    (:func:`menu_problem`). Absent changes nothing."""
     if raw is None:
         return None, []
     if not isinstance(raw, dict) or not raw:
@@ -509,7 +539,7 @@ def parse_values(raw: object, widgets: list[dict], where: str, label: object,
                 widgets=", ".join(held) or "none",
             ))
             continue
-        problem = value_problem(held[name], value, here, feeds)
+        problem = value_problem(held[name], value, here, feeds, listed)
         if problem:
             problems.append(problem)
     return (None, problems) if problems else (dict(raw), [])

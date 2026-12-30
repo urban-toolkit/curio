@@ -503,6 +503,18 @@
       "Geometries"
     ]
   },
+  "54-lunchtime-sun": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",

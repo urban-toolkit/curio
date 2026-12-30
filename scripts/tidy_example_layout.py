@@ -30,7 +30,9 @@ A dataflow with scenario boxes gets one more promise: the frame the app draws
 around each box's members covers no other box. Each box takes a band of its
 own, top to bottom in the order the dataflow lists the boxes, and the nodes in
 no box keep their places in the flow around them (``_place_in_bands``). A
-dataflow without boxes is laid out exactly as before.
+dataflow without boxes is laid out exactly as before, but for one with several
+notes: each note names the nodes after it in the file, up to the next note, and
+heads a row of them, in the order of the file (``_note_bands``).
 
 Layout is plain stdlib, deliberately not the frontend's ``dagre``: these
 coordinates are a committed artifact that gates dozens of PNG baselines, and a
@@ -458,6 +460,24 @@ def _scenario_bands(dataflow: dict, known: set[str]) -> list[list[str]]:
     return bands
 
 
+def _note_bands(dataflow: dict, known: set[str]) -> list[list[str]]:
+    """The parts a dataflow's notes name, when it has several: each note and
+    the nodes after it in the file, up to the next note."""
+    bands: list[list[str]] = []
+    for node in dataflow.get("nodes") or []:
+        if not isinstance(node, dict) or node.get("id") not in known:
+            continue
+        if _is_note(node):
+            bands.append([])
+        if bands:
+            bands[-1].append(node["id"])
+    return bands if len(bands) > 1 else []
+
+
+def _is_note(node: dict) -> bool:
+    return unversioned_node_type(node.get("type") or "") == "curio.builtin/note"
+
+
 def _place_in_bands(bands, slots, ranking, size, x, y, v_gutter):
     """Give each scenario box a band of its own, so the frames the app draws
     around their members never cover one another.
@@ -553,6 +573,14 @@ def tidy_layout(dataflow: dict, templates: dict[str, dict], *,
     ranking, interaction = _partition_edges(dataflow.get("edges") or [], known)
     acyclic = _break_cycles(ranking, order)
     rank = _longest_path_ranks(acyclic, order)
+    bands = _scenario_bands(dataflow, known)
+    if not bands:
+        bands = _note_bands(dataflow, known)
+        if bands:
+            # A note heads its row, in a column of notes alone, and no column
+            # wraps: a band's own rows are few.
+            rank = {n["id"]: -1 if _is_note(n) else rank[n["id"]] for n in nodes}
+            max_rows = 0
 
     # Columns are seeded in file order -- see _order_within_ranks on why the
     # authored y deliberately plays no part.
@@ -582,7 +610,6 @@ def tidy_layout(dataflow: dict, templates: dict[str, dict], *,
             top += size[node][1] + v_gutter
         cursor += slot_width + h_gutter
 
-    bands = _scenario_bands(dataflow, known)
     if bands:
         _place_in_bands(bands, slots, acyclic, size, x, y, v_gutter)
     else:

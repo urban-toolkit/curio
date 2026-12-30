@@ -49,6 +49,9 @@ export interface WidgetOptions {
    * `input_<k>`, the value on circle k, or `input_<k>.<key>`, the value under
    * a key of the dict on it (`PICKED_BY_PATTERN`). */
   pickedBy?: string;
+  /** The input whose list of texts is a choice widget's choices, named the
+   * same way: a menu (`isMenu`), which types none of its own. */
+  choicesFrom?: string;
   /** How a choice widget is drawn; a dropdown when absent. */
   display?: "dropdown" | "radio";
   /** A number or slider widget's bounds and step; a slider needs both bounds. */
@@ -59,6 +62,16 @@ export interface WidgetOptions {
   units?: string;
 }
 
+/** What the control of a menu (`isMenu`) shows beside its pick. */
+export interface Menu {
+  /** Its choices; null until its list is known, or when it is none a menu takes. */
+  choices: string[] | null;
+  /** The node to run for them, or how old they are. */
+  note: string | null;
+  /** What is said of a pick they lack, where no list of problems says it. */
+  gone?: string | null;
+}
+
 export interface WidgetDef {
   name: string;
   type: WidgetKind;
@@ -66,6 +79,8 @@ export interface WidgetDef {
   default: WidgetValue;
   value?: WidgetValue;
   options?: WidgetOptions;
+  /** A menu's, as its control is drawn (`withMenu`); never saved. */
+  menu?: Menu;
 }
 
 export const WIDGET_KIND_LABELS: Record<WidgetKind, string> = {
@@ -156,12 +171,54 @@ export function isPicked(widget: Pick<WidgetDef, "options">): boolean {
 
 /** The circle and the key a picked dataset widget reads, or null when its
  * `pickedBy` names no circle. Kept in sync with `picked_by`. */
-export function pickedBy(widget: Pick<WidgetDef, "options">): { slot: number; key: string | null } | null {
-  const by = widget.options?.pickedBy;
+export function pickedBy(widget: Pick<WidgetDef, "options">): InputAddress | null {
+  return inputAddress(widget.options?.pickedBy);
+}
+
+/** A circle of a node, and a key of the dict on it. */
+export interface InputAddress { slot: number; key: string | null }
+
+function inputAddress(by: unknown): InputAddress | null {
   const match = typeof by === "string" ? PICKED_BY_RE.exec(by) : null;
   if (!match || match[0] !== by || Number(match[1]) > MAX_PICKED_SLOT) return null;
   return { slot: Number(match[1]), key: match[2] ?? null };
 }
+
+/** The most choices a menu takes from an input, and the longest pick it takes
+ * before its list is known. Kept in sync with `MAX_MENU_CHOICES` and
+ * `MAX_PICK_CHARS` in `code_references.py`. */
+export const MAX_MENU_CHOICES = 5000;
+export const MAX_PICK_CHARS = 1000;
+
+/** Whether *widget* is a menu: a choice whose choices are the texts another
+ * node hands on (`options.choicesFrom`). Its pick is kept as it is saved; a run
+ * looks it up in that list (`menuProblem` in codeReferences.ts). Kept in sync
+ * with `is_menu`. */
+export function isMenu(widget: Pick<WidgetDef, "type" | "options">): boolean {
+  return widget.type === "choice" && widget.options !== undefined && "choicesFrom" in widget.options;
+}
+
+/** The circle and the key a menu's list is on, or null for a widget that is no
+ * menu, or whose `choicesFrom` names no circle. Kept in sync with `choices_from`. */
+export function choicesFrom(widget: Pick<WidgetDef, "type" | "options">): InputAddress | null {
+  return isMenu(widget) ? inputAddress(widget.options?.choicesFrom) : null;
+}
+
+/** What is wrong with how *def* takes its choices from an input, or null. Kept
+ * in sync with `menu_definition_problem`. */
+export function menuDefinitionProblem(def: Pick<WidgetDef, "type" | "options">): string | null {
+  const options = def.options ?? {};
+  if (!("choicesFrom" in options)) return null;
+  if (def.type !== "choice") return "Only a choice widget takes its choices from an input.";
+  if (choicesFrom(def) === null) {
+    return "choicesFrom names an input circle, such as input_0, or a key of the dict on it, such as input_0.schemes.";
+  }
+  return "choices" in options ? "A choice widget gives its choices, or the input they come from, not both." : null;
+}
+
+/** Whether *by*, a `pickedBy` or a `choicesFrom`, named an input whose edge was
+ * deleted: `input_?`, as that input's chip reads in the code. */
+export const isGoneInput = (by: unknown): boolean => typeof by === "string" && GONE_PICK_RE.test(by);
 
 /** A `pickedBy` whose input's edge was deleted, `input_?` or `input_?.camera`,
  * as that input's chip reads in the code. It names no circle, so nothing picks
@@ -180,12 +237,13 @@ export function gonePick(widget: Pick<WidgetDef, "name" | "label" | "options">):
     + `Write ${input} in its pickedBy, for a circle that has one.`;
 }
 
-/** The circles the dataset widgets an input picks read among *widgets*. Kept in
- * sync with `picked_slots`. */
-export function pickedSlotsOf(widgets: unknown): number[] {
+/** The circles the dataset widgets an input picks read among *widgets*, and,
+ * with *menus*, those the menus list. Kept in sync with `picked_slots`, which
+ * gives both. */
+export function pickedSlotsOf(widgets: unknown, menus = false): number[] {
   const slots = new Set<number>();
   for (const widget of normalizeWidgets(widgets)) {
-    const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : null;
+    const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : menus ? choicesFrom(widget) : null;
     if (address !== null) slots.add(address.slot);
   }
   return Array.from(slots).sort((a, b) => a - b);
@@ -346,7 +404,9 @@ export function checkWidgetValue(
     case "choice": {
       const choices = listedChoices(widget.options);
       if (typeof value !== "string") return "Pick one of the choices.";
-      return choices.includes(value) ? null : "Pick one of the choices.";
+      // Any short text for a menu, whose list only a run reads.
+      const fine = isMenu(widget) ? value.length <= MAX_PICK_CHARS : choices.includes(value);
+      return fine ? null : "Pick one of the choices.";
     }
     case "checkbox-group":
     case "multi-select": {
@@ -405,9 +465,9 @@ export function checkWidgetDef(def: WidgetDef, others: WidgetDef[]): string | nu
   if (INPUT_NAME_ONLY_RE.test(def.name)) return `${def.name} names one of the node's inputs. Pick another name.`;
   if (others.some((w) => w.name === def.name)) return `This node already has a widget named ${def.name}.`;
   if (!(WIDGET_KINDS as readonly string[]).includes(def.type)) return "Pick a widget type.";
-  const picking = pickProblem(def);
+  const picking = pickProblem(def) ?? menuDefinitionProblem(def);
   if (picking) return picking;
-  if (CHOICE_KINDS.includes(def.type)) {
+  if (CHOICE_KINDS.includes(def.type) && !isMenu(def)) {
     const choices = listedChoices(def.options);
     if (choices.length === 0) return "Give at least one choice.";
     if (new Set(choices).size !== choices.length) return "Each choice can appear only once.";
@@ -433,6 +493,7 @@ function normalizeOptions(raw: unknown): WidgetOptions | undefined {
   // are kept as written, so its check (pickProblem) and its save see them.
   else if (o.choices && typeof o.choices === "object") out.choices = { ...(o.choices as PickedChoices) };
   if ("pickedBy" in o) out.pickedBy = o.pickedBy as string;
+  if ("choicesFrom" in o) out.choicesFrom = o.choicesFrom as string;
   if (o.display === "dropdown" || o.display === "radio") out.display = o.display;
   if (isFiniteNumber(o.min)) out.min = o.min;
   if (isFiniteNumber(o.max)) out.max = o.max;
