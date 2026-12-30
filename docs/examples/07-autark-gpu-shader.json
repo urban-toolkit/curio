@@ -1,41 +1,249 @@
 {
   "dataflow": {
-    "categories": {"city": ["Chicago"], "topic": ["Heat and climate"], "complexity": ["Advanced"]},
+    "categories": {
+      "city": [
+        "Chicago"
+      ],
+      "topic": [
+        "Heat and climate"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
     "nodes": [
       {
         "id": "sh-data",
         "type": "curio.builtin/autk-grammar",
         "x": 0,
         "y": 458,
-        "content": "{\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/chicago_loop.osm.pbf\",\n      \"queryArea\": {\n        \"geocodeArea\": \"Chicago\",\n        \"areas\": [\n          \"Loop\"\n        ]\n      },\n      \"outputTableName\": \"table_osm\",\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"parks\",\n          \"water\",\n          \"roads\",\n          \"buildings\"\n        ]\n      }\n    }\n  ]\n}",
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/chicago_loop.osm.pbf\",\n      \"queryArea\": {\n        \"geocodeArea\": \"Chicago\",\n        \"areas\": [\n          \"Loop\"\n        ]\n      },\n      \"outputTableName\": \"table_osm\",\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"parks\",\n          \"water\",\n          \"roads\",\n          \"buildings\"\n        ]\n      }\n    },\n    {\n      \"type\": \"geojson\",\n      \"outputTableName\": \"place\",\n      \"geojsonObject\": {\n        \"type\": \"FeatureCollection\",\n        \"features\": [\n          {\n            \"type\": \"Feature\",\n            \"geometry\": {\n              \"type\": \"Point\",\n              \"coordinates\": [\n                -87.6278,\n                41.8819\n              ]\n            },\n            \"properties\": {\n              \"time_zone\": \"America/Chicago\"\n            }\n          }\n        ]\n      }\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Load Chicago Loop OSM layers (surface, parks, water, roads, buildings) from PBF.",
+        "goal": "Load Chicago Loop OSM layers (surface, parks, water, roads, buildings) from PBF, and the place's clock: a point with its time zone.",
         "metadata": {
           "keywords": []
         }
       },
       {
-        "id": "sh-compute",
-        "type": "curio.builtin/autk-grammar",
+        "id": "sh-sun",
+        "type": "curio.shade/sun-steps",
         "x": 645,
         "y": 458,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"table_osm_roads\",\n      \"attributes\": {\n        \"seg\": \"geometry\"\n      },\n      \"uniforms\": {\n        \"bld_height\": {\n          \"fromFeature\": {\n            \"layer\": \"table_osm_buildings\",\n            \"iterate\": \"batched\",\n            \"path\": \"properties.height\",\n            \"required\": true\n          }\n        },\n        \"doy\": 172\n      },\n      \"uniformMatrices\": {\n        \"ring\": {\n          \"fromFeature\": {\n            \"layer\": \"table_osm_buildings\",\n            \"iterate\": \"batched\",\n            \"path\": \"geometry.coordinates.0\"\n          },\n          \"cols\": 2\n        }\n      },\n      \"outputColumnName\": \"sunlight\",\n      \"wgslFunction\": [\n        \"let pi      = 3.14159265359;\",\n        \"let lat_rad = 0.73027;\",\n        \"let lon_ref = -75.0;\",\n        \"let lon_loc = -87.65;\",\n        \"\",\n        \"let dec_rad = -0.40928 * cos(2.0 * pi / 365.0 * (doy + 10.0));\",\n        \"\",\n        \"// seg is the road's geometry: its kind, and where its points lie in seg_points. Its first two points are\",\n        \"// those of its line, of its lines one after another, or of its points; (0, 0) for a road of any other shape.\",\n        \"var pa = vec2f(0.0); var pb = vec2f(0.0);\",\n        \"if seg.kind >= 2u && seg.kind <= 4u {\",\n        \"    if seg.pointStart < seg.pointEnd { pa = seg_points[seg.pointStart].xy; }\",\n        \"    if seg.pointStart + 1u < seg.pointEnd { pb = seg_points[seg.pointStart + 1u].xy; }\",\n        \"}\",\n        \"// Every coordinate is measured from the road's first point. World Mercator coordinates are near 1e7 m,\",\n        \"// where an f32 holds only about a metre, so which roads a shadow touches would depend on each GPU's rounding.\",\n        \"let ox = pa.x; let oy = pa.y;\",\n        \"let ax = pa.x - ox; let ay = pa.y - oy;\",\n        \"let bx = pb.x - ox; let by = pb.y - oy;\",\n        \"\",\n        \"let n_buildings: u32 = u32(num_features);\",\n        \"\",\n        \"var sunlight: f32 = 0.0;\",\n        \"for (var hour = 7i; hour <= 19i; hour++) {\",\n        \"    let solar_time = f32(hour) + (lon_ref - lon_loc) / 15.0;\",\n        \"    let h_rad = (solar_time - 12.0) * pi / 12.0;\",\n        \"    let sin_alt = sin(lat_rad) * sin(dec_rad) + cos(lat_rad) * cos(dec_rad) * cos(h_rad);\",\n        \"    let alt_rad = asin(clamp(sin_alt, -1.0, 1.0));\",\n        \"    if alt_rad <= 0.0 { continue; }\",\n        \"\",\n        \"    let az_rad = atan2(sin(h_rad), sin(lat_rad) * cos(h_rad) - cos(lat_rad) * tan(dec_rad)) + pi;\",\n        \"    let sdx = -sin(az_rad);\",\n        \"    let sdy = -cos(az_rad);\",\n        \"    let perp_x = sdy;\",\n        \"    let perp_y = -sdx;\",\n        \"\",\n        \"    let au = ax * perp_x + ay * perp_y;\",\n        \"    let av = ax * sdx + ay * sdy;\",\n        \"    let bu = bx * perp_x + by * perp_y;\",\n        \"    let bv = bx * sdx + by * sdy;\",\n        \"\",\n        \"    var any_hit = false;\",\n        \"    for (var bi = 0u; bi < n_buildings; bi++) {\",\n        \"        let height = bld_height[bi];\",\n        \"        let shadow_len = height / tan(alt_rad);\",\n        \"        let base = bi * 8u;\",\n        \"\",\n        \"        var u_lo: f32 =  1e30; var u_hi: f32 = -1e30;\",\n        \"        var v_lo: f32 =  1e30; var v_hi: f32 = -1e30;\",\n        \"        for (var ci = 0u; ci < 4u; ci++) {\",\n        \"            let rx = ring[base + ci * 2u] - ox;\",\n        \"            let ry = ring[base + ci * 2u + 1u] - oy;\",\n        \"            let ru = rx * perp_x + ry * perp_y;\",\n        \"            let rv = rx * sdx + ry * sdy;\",\n        \"            u_lo = min(u_lo, ru); u_hi = max(u_hi, ru);\",\n        \"            v_lo = min(v_lo, rv); v_hi = max(v_hi, rv);\",\n        \"        }\",\n        \"        let v_hi_shadow = v_hi + shadow_len;\",\n        \"\",\n        \"        var hit = false;\",\n        \"        if au >= u_lo && au <= u_hi && av >= v_lo && av <= v_hi_shadow { hit = true; }\",\n        \"        else if bu >= u_lo && bu <= u_hi && bv >= v_lo && bv <= v_hi_shadow { hit = true; }\",\n        \"        else if !(max(au, bu) < u_lo || min(au, bu) > u_hi) &&\",\n        \"                !(max(av, bv) < v_lo || min(av, bv) > v_hi_shadow) {\",\n        \"            let du = bu - au;\",\n        \"            let dv = bv - av;\",\n        \"            if abs(du) > 0.001 {\",\n        \"                let t0 = (u_lo - au) / du;\",\n        \"                let t1 = (u_hi - au) / du;\",\n        \"                let t_enter = max(min(t0, t1), 0.0);\",\n        \"                let t_exit  = min(max(t0, t1), 1.0);\",\n        \"                if t_enter <= t_exit {\",\n        \"                    let v_enter = av + t_enter * dv;\",\n        \"                    let v_exit  = av + t_exit  * dv;\",\n        \"                    if max(v_enter, v_exit) >= v_lo && min(v_enter, v_exit) <= v_hi_shadow {\",\n        \"                        hit = true;\",\n        \"                    }\",\n        \"                }\",\n        \"            } else {\",\n        \"                if max(av, bv) >= v_lo && min(av, bv) <= v_hi_shadow { hit = true; }\",\n        \"            }\",\n        \"        }\",\n        \"        if hit { any_hit = true; break; }\",\n        \"    }\",\n        \"\",\n        \"    if !any_hit { sunlight += 60.0; }\",\n        \"}\",\n        \"\",\n        \"return sunlight;\"\n      ]\n    }\n  ]\n}",
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Run a batched WGSL shader once per road: for every daylight hour, check every loaded Chicago Loop building's AABB shadow projection against the road segment; accumulate 60 minutes of sunlight only when no building shades the segment that hour. Every building part casts a shadow. Its height is its OSM `height`, else its `building:height`, else its `levels` at 3.4 m each, else its `building:levels` at 3.4 m each, else 6 m above its base.",
+        "goal": "List where the sun stands over the place on the June solstice, every 15 minutes from 7 AM to 8 PM.",
         "metadata": {
-          "keywords": []
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              }
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              }
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00",
+              "value": "07:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 13
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "sh-compute",
+        "type": "curio.shade/measure-shade",
+        "x": 1290,
+        "y": 458,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0:table_osm_buildings !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_0:table_osm_roads !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"[!! input_0:table_osm_roads !!]\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"[!! input_0:place !!]\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"}\n  ]\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure each road's minutes of sun: for how long no building stands between it and the sun. Hand the roads on with them, beside the layers the map draws.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "along"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              }
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              },
+              "value": [
+                "sun_minutes"
+              ]
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              }
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
         }
       },
       {
         "id": "sh-map",
         "type": "curio.builtin/autk-grammar",
-        "x": 1296,
+        "x": 1940,
         "y": 657,
         "width": 759,
         "height": 640,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"table_osm_surface\"\n      },\n      {\n        \"dataRef\": \"table_osm_parks\"\n      },\n      {\n        \"dataRef\": \"table_osm_water\"\n      },\n      {\n        \"dataRef\": \"table_osm_buildings\"\n      },\n      {\n        \"dataRef\": \"table_osm_roads\",\n        \"isPick\": true,\n        \"isColorMap\": true,\n        \"getFnv\": \"sunlight\",\n        \"getFnvType\": \"quantitative\",\n        \"defaultFnv\": 0,\n        \"title\": \"Sunlight (minutes)\"\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"table_osm_surface\"\n      },\n      {\n        \"dataRef\": \"table_osm_parks\"\n      },\n      {\n        \"dataRef\": \"table_osm_water\"\n      },\n      {\n        \"dataRef\": \"table_osm_buildings\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"isPick\": true,\n        \"isColorMap\": true,\n        \"getFnv\": \"sun_minutes\",\n        \"getFnvType\": \"quantitative\",\n        \"defaultFnv\": 0,\n        \"title\": \"Sunlight (minutes)\"\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Render the full layer stack in 3D with roads coloured by minutes of sunlight.",
@@ -46,11 +254,11 @@
       {
         "id": "sh-plot",
         "type": "curio.builtin/autk-grammar",
-        "x": 1290,
+        "x": 1935,
         "y": 0,
         "width": 770,
         "height": 577,
-        "content": "{\n  \"plot\": {\n    \"dataRef\": \"table_osm_roads\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"sunlight\",\n      \"@transform\"\n    ],\n    \"title\": \"Minutes of sunlight per Chicago Loop road segment\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 13\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}",
+        "content": "{\n  \"plot\": {\n    \"dataRef\": \"shade\",\n    \"mark\": \"bar\",\n    \"axis\": [\n      \"sun_minutes\",\n      \"@transform\"\n    ],\n    \"title\": \"Minutes of sunlight per road segment\",\n    \"transform\": {\n      \"preset\": \"binning-1d\",\n      \"options\": {\n        \"bins\": 13\n      }\n    },\n    \"events\": [\n      \"brushX\"\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Show a brushable sunlight-minutes histogram; brushing highlights the matching roads on the 3D map.",
@@ -61,9 +269,25 @@
     ],
     "edges": [
       {
+        "id": "reactflow__edge-sh-dataout-sh-sunin",
+        "source": "sh-data",
+        "target": "sh-sun",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
         "id": "reactflow__edge-sh-dataout-sh-computein",
         "source": "sh-data",
-        "target": "sh-compute"
+        "target": "sh-compute",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sh-sunout-sh-computein_1",
+        "source": "sh-sun",
+        "target": "sh-compute",
+        "sourceHandle": "out",
+        "targetHandle": "in_1"
       },
       {
         "id": "reactflow__edge-sh-computeout-sh-mapin",
@@ -82,11 +306,13 @@
         "target": "sh-map"
       }
     ],
-    "name": "Autark GPU shader",
+    "name": "Chicago Loop road sunlight on a June day",
     "task": "",
     "timestamp": 1780980029492,
-    "provenance_id": "Autark GPU shader",
-    "packages": [],
-    "description": "WebGPU compute via AutkGrammar: a per-road sunlight-accumulation shader checks every loaded Chicago Loop building's shadow projection at each daylight hour on the June solstice. A road segment earns 60 minutes of sunlight for an hour only when NO building shades it that hour. The shader runs in one dispatch, looping over buildings inside the WGSL via uniform arrays packed by the autk-grammar runtime."
+    "provenance_id": "Chicago Loop road sunlight on a June day",
+    "packages": [
+      "curio.shade@1"
+    ],
+    "description": "How many minutes of sunlight each road of the Chicago Loop gets on the June solstice, between 7 AM and 8 PM, with the nodes of the Shade package. An Autark node loads the Loop's OpenStreetMap layers and a point that names its clock. Sun Steps lists where the sun stands every 15 minutes, and Measure Shade measures, on the graphics card, for how long no building stands between each road and the sun. A 3D map colors the roads by their minutes, and a histogram counts them. The two are linked, so a brush on the histogram lights up its roads on the map."
   }
 }
