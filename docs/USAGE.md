@@ -1937,7 +1937,10 @@ interaction dot of its own, which links that view alone (see
   so on, bring its `surface` the same way.
 - Autark clips every table after the first to the box around the first, and to
   the first's outline when it holds polygons. So a map of OpenStreetMap layers
-  is cut to its load's area, and the tables one map draws lie in one area.
+  is cut to its load's area, and the tables one map draws lie in one area. A row
+  that touches nothing of the first is not drawn, such as a tree between
+  buildings when the buildings are the node's first input. To draw every row,
+  connect a layer that covers them all to the node's first input, and draw it.
   Load another area in a workspace of its own (see [Workspaces](#workspaces)).
   A node that measures what is seen from places or the shade on them, or stands
   at a place or draws windows, clips none (see [View impact](#view-impact) and
