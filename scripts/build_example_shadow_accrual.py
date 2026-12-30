@@ -589,16 +589,15 @@ SCENARIOS = [
     ("half", "Half as tall", "The seven towers half as tall, each on the ground its floor area then takes.",
      ["half-proposal", "half-city", "half-tower", "half-shade"], [*SHARED, "city-ground"], COMPARED),
 ]
-#: The dashboard: where each pinned node stands, x, y, width and height, each map under its own controls. The page draws a frame
-#: around the two tiles of "As built", 18 wide and 46 above them. The two maps of the proposed cities stay on the canvas: each
-#: draws a whole city of its own, 22 MB together, of the 25 MB that a dashboard's page may carry.
+#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie wider
+#: than high, each map under its own controls. It draws a frame around the two tiles of "As built", 18 wide and 46 above them. The two
+#: maps of the proposed cities stay on the canvas: each draws a whole city, 22 MB together, of the 25 MB that a page may carry.
 LAYOUT = {
-    "the-question": (0, 0, 560, 440), "days-and-hours": (570, 0, 420, 440), "top-buildings": (1000, 0, 890, 440),
-    "totals-table": (0, 450, 1890, 360),
-    "what-to-show": (18, 870, 900, 190), "shade-map": (18, 1070, 900, 570), "casters-map": (966, 870, 924, 770),
-    "change-in-shade": (0, 1690, 465, 190), "what-changed": (475, 1690, 465, 190), "change-map": (0, 1890, 940, 570),
-    "month-weights": (950, 1690, 940, 190), "score-map": (950, 1890, 940, 570),
-    "shade-by-month": (0, 2470, 940, 330), "weighted-shade": (950, 2470, 940, 330),
+    "the-question": (0, 0, 480, 440), "days-and-hours": (490, 0, 410, 440), "totals-table": (940, 0, 1810, 440),
+    "what-to-show": (18, 500, 864, 190), "shade-map": (18, 700, 864, 560),
+    "change-in-shade": (940, 450, 445, 190), "what-changed": (1395, 450, 445, 190), "change-map": (940, 650, 900, 610),
+    "casters-map": (1850, 450, 900, 810), "top-buildings": (1850, 1270, 900, 520),
+    "month-weights": (0, 1290, 900, 130), "weighted-shade": (0, 1430, 445, 360), "shade-by-month": (455, 1430, 445, 360), "score-map": (940, 1270, 900, 520),
 }
 
 
