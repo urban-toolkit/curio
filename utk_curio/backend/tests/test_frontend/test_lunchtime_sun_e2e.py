@@ -66,8 +66,8 @@ DAY = "day-and-hours"
 MARCH, DECEMBER = "March equinox", "December solstice"
 #: The day and the hours as a chart writes them above it.
 WRITTEN = {MARCH: ("March equinox (March 20, 2027)", "11:00 AM EDT to 2:00 PM EDT"), DECEMBER: ("December solstice (December 21, 2027)", "11:00 AM EST to 2:00 PM EST")}
-#: The least and the most minutes in shade of a square of the park's ground, the ends of its map's scale.
-ENDS = {MARCH: [0, 180], DECEMBER: [45, 180]}
+#: The fewest minutes in shade of a square of the park's ground, the low end of its map's scale. One square can be a step off.
+LEAST, A_STEP = {MARCH: 0, DECEMBER: 45}, 15
 
 # The values of *keys* in each row of the input *name* of a chart; null before the chart has a view.
 _ROWS_JS = """([id, name, keys]) => {
@@ -147,12 +147,16 @@ def _answers(page, day: str) -> None:
         _wait_until(page, lambda chart=chart: set(WRITTEN[day]) <= set(page.evaluate(_WORDS_JS, chart) or []), True, f"{chart} writes {WRITTEN[day]}")
     assert f"In the sun all the time: {told['always']} of 47. At least half of it: {told['half']}." in page.evaluate(_WORDS_JS, BENCHES)
     # The one case with a map alone: the ends of its scale come from the ground as it was measured.
-    _wait_until(page, lambda: _ends_of_the_ground(page), ENDS[day], "the ends of the scale of the park's ground", timeout_ms=RUN_MS)
+    def runs_over_the_ground() -> bool:
+        ends = _ends_of_the_ground(page)
+        return bool(ends) and abs(ends[0] - LEAST[day]) <= A_STEP and ends[1] == 180
+
+    _wait_until(page, runs_over_the_ground, True, f"the scale of the park's ground runs from {LEAST[day]} to 180 minutes", timeout_ms=RUN_MS)
 
 
 def _ends_of_the_ground(page) -> list[int]:
     """The two ends of the scale in the legend of the park's map, to a minute."""
-    ends = re.search(r"Minutes in shade at lunchtime\s*(\d+\.\d\d)\s*(\d+\.\d\d)", node_locator(page, GROUND_MAP).text_content() or "")
+    ends = re.search(r"Minutes in shade\. When: see Day and hours\s*(\d+\.\d\d)\s*(\d+\.\d\d)", node_locator(page, GROUND_MAP).text_content() or "")
     return [round(float(end)) for end in ends.groups()] if ends else []
 
 

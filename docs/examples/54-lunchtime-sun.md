@@ -90,7 +90,7 @@ Shade nodes read it:
 | **Start by the clock** | `11:00` |
 | **Length by the clock** | 3 h |
 
-The others stay as they come. The year is 2027, from **First day, or any of the year**.
+The others stay as they are. The year is 2027, from **First day, or any of the year**.
 
 ## Step 3: Measure each kind of place
 
@@ -163,9 +163,10 @@ away. 25 Park Row leads, with 24% of the shade.
 
 Try another hour too, such as `15:00` in **Start by the clock** on the June solstice.
 
-**Days** can also be a season or the whole year. The minutes are then those of a mean day, and **Benches through the
-hours** shows on how many of the days a bench is in shade. That chart's node gives a row for each bench, day and step,
-which makes 205,860 for a whole year, so pick a season instead.
+**Days** also takes **From the first day**, for up to a week. The minutes are then those of a mean day, and **Benches
+through the hours** shows on how many of the days a bench is in shade. A new Sun Steps offers a season and the whole year
+too. This one leaves them out, since that chart's node gives a row for each bench, day and step: 205,860 for a year,
+which no dashboard could carry.
 
 ## Dashboard
 
@@ -173,8 +174,8 @@ which makes 205,860 for a whole year, so pick a season instead.
 day, the length of lunch or the step. **Day and hours** then runs on Curio's server, and the Shade nodes in the
 visitor's own browser. Without WebGPU they cannot, and say so: the charts keep what was saved, and the maps do not draw.
 
-A chart writes the day and the hours above it. A map's legend is a fixed text, so it says **at lunchtime**, which
-**Day and hours** beside it sets.
+A chart writes the day and the hours above it. A map's legend is a fixed text, so it names **Day and hours**, the tile
+that says when.
 
 ## Put in another place
 

@@ -69,6 +69,17 @@ def own(kind: str, content: str | dict, widgets: list | None = None) -> dict:
     return {"type": kind, "content": content, "metadata": {"keywords": [], **({"widgets": widgets} if widgets else {})}}
 
 
+def lunchtime() -> dict:
+    """Sun Steps at lunchtime, for a day or up to a week. The chart of case 3
+    reads a row for each bench, day and step, and a season of them is as much as
+    a dashboard's page can carry."""
+    node = packaged(SHADE, "sun-steps", period="March equinox", start="11:00", length=3)
+    widgets = {widget["name"]: widget for widget in node["metadata"]["widgets"]}
+    widgets["period"]["options"] = {"choices": ["March equinox", "June solstice", "September equinox", "December solstice", "From the first day"]}
+    widgets["days"]["options"] = {**widgets["days"]["options"], "max": 7}
+    return node
+
+
 # ---------------------------------------------------------------------------
 # Loading: the only nodes that know the city
 # ---------------------------------------------------------------------------
@@ -290,7 +301,7 @@ CASTERS_CHART = {
                 "text": {"field": "share", "type": "quantitative", "format": ".0%"},
             },
         },
-        *titled("The buildings that shade the park most", data={"name": "[!! input_1 !!]"}),
+        *titled("Who shades the park most", data={"name": "[!! input_1 !!]"}),
     ],
     "config": {"view": {"stroke": None}},
 }
@@ -302,6 +313,8 @@ CASTERS_CHART = {
 # `input_1`, it would be loaded before the area.
 # ---------------------------------------------------------------------------
 
+#: A legend's title is a fixed text, so it names the node that says when.
+WHEN_SET = "When: see Day and hours"
 AREA = {"dataRef": "[!! input_0 !!]", "color": GROUND, "stroke": False, "title": "Ground"}
 MEASURE = {"dataRef": "shade"}
 SHARE = {"getFnv": "shade_share", "colorMapInterpolator": SCALE, "colorMapRange": [0, 1], "legend": True}
@@ -318,24 +331,24 @@ def park(circle: int) -> dict:
 
 GROUND_MAP = {"map": {"layerRefs": [
     AREA, flat(2),
-    {**MEASURE, "getFnv": "shade_minutes", "colorMapInterpolator": SCALE, "legend": True, "title": "Minutes in shade at lunchtime"},
+    {**MEASURE, "getFnv": "shade_minutes", "colorMapInterpolator": SCALE, "legend": True, "title": f"Minutes in shade. {WHEN_SET}"},
 ]}}
 STREETS_MAP = {"map": {"layerRefs": [
     AREA, park(3), flat(2),
-    {**MEASURE, **SHARE, "width": 9, "isPick": True, "selectFields": ["street"], "title": "Share of lunchtime in shade"},
+    {**MEASURE, **SHARE, "width": 9, "isPick": True, "selectFields": ["street"], "title": f"Share of the time in shade. {WHEN_SET}"},
 ]}}
 BENCHES_MAP = {"map": {"layerRefs": [
     AREA, park(3), flat(2),
-    {**MEASURE, **SHARE, "pointSize": 4, "isPick": True, "selectFields": ["bench"], "title": "Share of lunchtime in shade"},
+    {**MEASURE, **SHARE, "pointSize": 4, "isPick": True, "selectFields": ["bench"], "title": f"Share of the time in shade. {WHEN_SET}"},
 ]}}
 WALLS_MAP = {"map": {"camera": {"pitch": 45}, "layerRefs": [
     AREA, park(2),
-    {**MEASURE, **SHARE, "title": "Share of lunchtime in shade, walls and roofs"},
+    {**MEASURE, **SHARE, "title": f"Share of the time in shade. {WHEN_SET}"},
 ]}}
 CASTERS_MAP = {"map": {"camera": {"pitch": 45}, "layerRefs": [
     AREA, park(3), flat(2),
     {"dataRef": "casters", "getFnv": "shade_minutes", "colorMapInterpolator": "interpolateBlues", "legend": True, "isPick": True, "selectFields": ["building_id"],
-     "title": "Minutes of shade on the park at lunchtime"},
+     "title": f"Minutes of shade on the park. {WHEN_SET}"},
 ]}}
 
 # ---------------------------------------------------------------------------
@@ -392,7 +405,7 @@ NODES = [
      packaged(OPENSTREETMAP, "openstreetmap-buildings", extract=EXTRACT, bounds=BOUNDS), {}),
     ("the-park", "The park", "Load the park, with the clock its hours are counted on.", own(LOADING, PARK), {}),
     ("day-and-hours", "Day and hours", "List where the sun stands over the park, step by step, from 11 AM to 2 PM.",
-     packaged(SHADE, "sun-steps", period="March equinox", start="11:00", length=3), {"height": 520}),
+     lunchtime(), {"height": 520}),
     ("around-the-park", "Around the park", "Take the park and the ground within 100 m of it, which the maps show.", own(PYTHON, AROUND, REACH), {}),
     ("nearby-buildings", "Buildings around the park", "Keep the buildings in that area.", own(PYTHON, NEARBY), {}),
 

@@ -148,15 +148,24 @@ def test_another_town_goes_through_every_other_node():
 
 
 def test_what_the_dashboard_carries_fits_its_page():
-    """A dashboard's page holds what its tiles draw, up to 25 MB. The layers of
-    the Python nodes are weighed here. The raster holds two measures of 32 bits a
-    square, and a row that a Shade node gives is under 3 kB, as the browser's
-    test saw them."""
+    """A dashboard's page holds what its tiles draw, up to 25 MB, on the longest
+    time that **Day and hours** offers here too. The layers of the Python nodes
+    are weighed. The raster holds two measures of 32 bits a square. A row of a
+    bench at a step is under 600 bytes, and one with a shape under 3 kB."""
     from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES
 
     layers = [*LOADING, "around-the-park", "nearby-buildings", "day-and-hours"]
     size = sum(len(made(node_id).to_json()) for node_id in layers)
     west, south, east, north = made("the-park").to_crs(32618).total_bounds
     squares = (east - west) / 2 * (north - south) / 2
-    rows = len(made("nearby-streets")) + 47 * 12 + 47 + 74 + 40
-    assert size + squares * 2 * 4 * 4 / 3 + rows * 3000 < DEFAULT_PAYLOAD_LIMIT_BYTES / 3
+    days = next(widget for widget in NODES["day-and-hours"]["metadata"]["widgets"] if widget["name"] == "days")["options"]["max"]
+    drawn = 47 * 12 * days * 600 + (len(made("nearby-streets")) + 47 + 74 + 40) * 3000
+    assert size + squares * 2 * 4 * 4 / 3 + drawn < DEFAULT_PAYLOAD_LIMIT_BYTES / 3
+
+
+def test_the_days_offered_are_those_the_benches_chart_can_draw():
+    """A row for each bench, day and step: a season or a year of them is more than a dashboard carries."""
+    offered = next(widget for widget in NODES["day-and-hours"]["metadata"]["widgets"] if widget["name"] == "period")["options"]["choices"]
+    assert set(TOLD) < set(offered) and offered[-1] == "From the first day" and not [day for day in offered if "90 days" in day or "year" in day.lower()]
+    week = made("day-and-hours", period="From the first day", days=7)
+    assert (week["day"].nunique(), len(week)) == (7, 84)
