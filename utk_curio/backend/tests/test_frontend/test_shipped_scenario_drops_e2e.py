@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from .test_scenario_drop_e2e import (
@@ -173,6 +174,13 @@ _OUTPUT_JS = """(id) => {
     const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
     const output = node && node.data && node.data.output;
     return output ? { code: output.code, content: String(output.content || '') } : null;
+}"""
+
+#: Whether an Autark node with no view says what its run computed.
+_COMPUTED_JS = r"""(id) => {
+    const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
+    const output = node && node.data && node.data.output;
+    return !!output && output.code === 'success' && /^Computed \d+ layers?: \S/.test(String(output.content));
 }"""
 
 
@@ -313,10 +321,12 @@ def test_a_shipped_scenario_drops_from_a_project_never_run_and_runs(
             frame_nodes(page, [node_id])
             assert_vega_canvas_rendered(page, node_id)
         elif normalize_type(node_type) == "AUTK_GRAMMAR":
-            output = page.evaluate(_OUTPUT_JS, node_id)
-            assert output and output["code"] == "success" and re.match(r"Computed \d+ layers?: \S", output["content"]), (
-                f"{outcome['label']} ({node_id}) does not say what it computed: {output}"
-            )
+            try:
+                page.wait_for_function(_COMPUTED_JS, arg=node_id, timeout=15000)
+            except PlaywrightTimeoutError:
+                raise AssertionError(
+                    f"{outcome['label']} ({node_id}) does not say what it computed: {page.evaluate(_OUTPUT_JS, node_id)}"
+                ) from None
         else:
             output = page.evaluate(_OUTPUT_JS, node_id)
             assert output and output["code"] == "success" and "Saved to file:" in output["content"], (
