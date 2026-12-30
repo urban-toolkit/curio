@@ -445,14 +445,15 @@ def test_each_scenario_measures_its_own_buildings_and_both_ask_alike():
 def test_the_place_and_its_clock_stand_in_the_loading_nodes_alone():
     """Another city changes the loaders, and the Map Editor's own building."""
     names = ("New_York", "1259", "Bedford", "data.nyc.", "40.6", "73.9", "4326", "32618", "2263")
+    computing = ("sun-steps", "measure-shade", "python-computation", "raster-calculator")
     said = {
         node["title"]: [name for name in names if name in node["content"]]
-        for node in _spec()["nodes"] if node["type"].partition("/")[2] in ("sun-steps", "measure-shade", "python-computation", "raster-calculator")
+        for node in _spec()["nodes"] if node["type"].partition("/")[2] in computing
     }
-    # A comment may say which block it is.
-    code = {"Compare the scenarios by month": ["1259"]}
-    assert len(said) == 9 and {title: found for title, found in said.items() if found} == code
-    assert _node("compare")["content"].count("1259") == 1 and "# The shade the proposed building adds on Block 1259's" in _node("compare")["content"]
+    assert len(said) == 9
+    # The months' own comment says which block they are of, and no line of code does.
+    assert {title: found for title, found in said.items() if found} == {"Compare the scenarios by month": ["1259"]}
+    assert not [line for line in _node("compare")["content"].splitlines() if "1259" in line and not line.startswith("#")]
 
 
 def test_two_scenarios_share_no_node_and_the_map_editor_edits_a_map_of_its_own():
