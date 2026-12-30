@@ -774,7 +774,8 @@ widgets it comes with: its **Widgets** tab shows only their controls.
 2. Give it a name (letters, digits and underscores), a type, a label, and a
    default. A **Choice**, **Checkbox group** or **Multi-select** also takes its
    choices, separated by commas, and a **Choice** shows as a dropdown or as
-   radio buttons. A **Number** can take a minimum, a maximum, a step and units;
+   radio buttons, and can take its choices from another node
+   ([Choices that follow the data](#choices-that-follow-the-data)). A **Number** can take a minimum, a maximum, a step and units;
    a **Slider** needs the minimum and the maximum.
 3. Open **Widgets** above the code or spec and drag the widget's tag into it,
    or click the tag to insert it at the cursor. It appears as a chip; hover it
@@ -827,6 +828,41 @@ variable per input circle, or through input chips (see
 To give several nodes one value, such as a season, put its widget on one Python
 node whose code returns it, `return [!! season !!]`, and connect that node to
 each node that reads it.
+
+### Choices that follow the data
+
+A **Choice** on a Python node can list what another node hands on, such as the
+blocks of a borough, in place of choices you type:
+
+1. Have a node return the list, each choice a text, in the order the menu shows
+   them, and run it:
+
+   ```python
+   blocks = sorted(input_0["block"].unique(), key=len)
+   return ["the one that changed the most", *blocks]
+   ```
+
+2. Connect it to a Python node. In that node's **Widgets** tab, add a **Choice**
+   and set its **Choices** to **From input_0**. A list under a key of a dict is
+   offered by its key, such as **From input_0.blocks**.
+3. Place the widget in the node's code, such as `return [!! block !!]`, and pick
+   a block in the menu.
+
+With other data, the menu lists other blocks, and no setting changes.
+
+- Before the node above has run, the menu shows the saved value and says which
+  node to run. After a change above it, the menu keeps the list of the last run,
+  and says so.
+- When the value is not in the list, the menu marks it **(not in the list
+  now)**, and the node stops before its code runs. Pick another, or put the
+  data back.
+- A text of your own at the start of the list, such as `all of them`, is right
+  with any data, so it makes a good default. The node's code says what it means.
+- The list holds texts: write a number or a date as you want it read, such as
+  `str(year)`. Empty texts are left out, and a list holds at most 5,000.
+- When you delete the connection above the list's, the menu follows its list to
+  its new circle. When you delete the list's own, with another below, the node
+  stops until you **Edit** the widget and give it another input.
 
 ### Selection tags
 
@@ -3276,7 +3312,9 @@ the page opens. A node there whose last result **Run All** would show again
   again.
 - **A node only a browser runs**, such as an Autark compute on the GPU, runs in each
   viewer's own browser, which needs WebGPU for it. What it makes there, and what the
-  nodes below make from it, serve that viewer's page alone, for an hour.
+  nodes below make from it, serve that viewer's page alone, for an hour. A **Choice**
+  below it that lists what another node hands on keeps its saved value: a viewer who
+  picks another sees its node stop.
 - **Edit layout** (the owner, signed in on this browser) unlocks the tiles to drag by
   their title band and resize, and **Save layout** records where they sit, without
   touching the canvas positions.
