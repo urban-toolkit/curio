@@ -34,6 +34,7 @@ A_CENTIMETER = 0.01
 #: A shipped layer of each kind: the outlines of the areas for the lines.
 SHIPPED = {
     "lines": "datasets/data.cityofchicago.neighborhoods@1/data/neighborhoods.geojson",
+    "points": "datasets/data.sideseeing.west-loop-corners@1/data/corners.geojson",
 }
 
 #: Run as ``node both_ways.mjs <what to do> <its settings, as JSON>``: loads
@@ -67,6 +68,12 @@ const CASES = {
     "heights of their own": rows(line(at(0, 0, 12.5), at(9, 9, 14)), line(at(20, 0, 1), at(9, 30, -4))),
     "several lines in one row": rows({ type: "MultiLineString", coordinates: [[at(0, 0), at(4, 4)], [at(10, 0), at(14, 4), at(18, 0)]] }, parts(line(at(0, 20), at(4, 24)), line(at(8, 20), at(12, 24)))),
     "a ring, and a line across itself": rows(line(...box(10, 0, 5, 5)), line(at(0, 0), at(10, 10), at(10, 0), at(0, 10))),
+  },
+  points: {
+    plain: rows(point(...at(0, 0)), point(...at(10, 1)), point(...at(20, 2))),
+    "rows with no shape": rows(point(...at(0, 0)), EMPTY, point(...at(5, 5))),
+    "heights of their own": rows(point(...at(0, 0, 12.5)), point(...at(9, 9, 3))),
+    "several points in one row, and two in one place": rows({ type: "MultiPoint", coordinates: [at(0, 0), at(4, 4)] }, point(...at(9, 9)), point(...at(9, 9))),
   },
 };
 /** What autk-db refuses a whole layer for, though each has a shape a map can draw, or does without. */

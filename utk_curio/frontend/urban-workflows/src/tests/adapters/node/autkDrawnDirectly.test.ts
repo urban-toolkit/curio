@@ -38,6 +38,7 @@ const why = (spec: any, onlyDraws = true) => whyDatabase(spec, onlyDraws, core);
 describe("a document goes without autk-db", () => {
     test.each([
         ["polylines", line([0, 0], [1, 1])], ["roads", line([0, 0], [1, 1])],
+        ["points", point(0, 0)],
     ])("that draws a layer of %s", (layerType, shape) => {
         expect(why(drawing(table("layer", [shape], { layerType })))).toBeNull();
         expect(why({ plot: { dataRef: "layer" }, data: [table("layer", [shape], { layerType })] })).toBeNull();
@@ -46,7 +47,12 @@ describe("a document goes without autk-db", () => {
     test.each([
         ["of a layer whose type is its first row's", drawing(STREETS)],
         ["of tiles alone", { map: { basemap: {} }, data: [] }],
+        ["of rows with no shape beside others", drawing(table("rows", [EMPTY, point(1, 1)]))],
+        ["in another system a map knows", drawing(table("layer", [point(449000, 4636000)], { coordinateFormat: "EPSG:32616" }))],
+        ["of a second layer within the box around the first", drawing(STREETS, table("stops", [point(0.5, 1.5), point(2, 0)]))],
         ["of a second layer whose rows reach out of the box around the first", drawing(STREETS, table("roads", [line([1, 1], [9, 9])]))],
+        ["of a second layer in another system", drawing(STREETS, table("stops", [point(111319, 111325)], { coordinateFormat: "EPSG:3857" }))],
+        ["of a second layer with a row of no shape", drawing(STREETS, table("stops", [EMPTY, point(1, 1)]))],
     ])("%s", (_name, spec) => {
         expect(why(spec)).toBeNull();
     });
@@ -67,6 +73,8 @@ describe("a document goes through autk-db", () => {
         ["of trips", { ...drawing(STREETS), map: { ...refs("streets"), flowData: TRIPS } }, "a map draws trips"],
         ["of a raster over a layer", drawing(STREETS, RASTER), "heat is a raster"],
         ["of a table typed as windows", drawing(table("panes", [point(0, 0)], { layerType: "windows" })), "panes is a layer of windows"],
+        ["of a second layer with a row out of the box around the first", drawing(STREETS, table("stops", [point(1, 1), point(5, 5)])),
+            "it cuts stops to streets, the first layer it loads"],
     ])("%s", (_name, spec, said) => {
         expect(why(spec)).toBe(said);
     });
