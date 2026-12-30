@@ -21,9 +21,10 @@
    node again, empty. A node of another box, or one another scenario reads or
    feeds, is refused.
 
-The plan's Undo takes each back. On the shipped Crown Heights example, after
-what each model wrote in the dev check. Each test imports what main lacks
-inside itself, so a before-run fails test by test.
+The plan's Undo takes each back. On Crown Heights as it was in the dev check
+(``test_scenario_duplicate.CROWN_HEIGHTS``), after what each model wrote in
+it. Each test imports what main lacks inside itself, so a before-run fails
+test by test.
 """
 from __future__ import annotations
 

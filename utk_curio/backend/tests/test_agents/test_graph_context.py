@@ -26,8 +26,8 @@ import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-CROWN_HEIGHTS = REPO_ROOT / "docs" / "examples" / "dataflows" / "crown-heights-1550-bedford-shadow.json"
+#: Crown Heights as it computed its shade itself: 33 nodes, 20 of them Python.
+CROWN_HEIGHTS = Path(__file__).with_name("fixtures") / "crown-heights-before-shade.json"
 BUILDER = "agent.curio.dataflow-builder@1"
 NODE_BUILDER = "agent.curio.node-builder@1"
 RESEARCHER = "agent.curio.researcher@1"

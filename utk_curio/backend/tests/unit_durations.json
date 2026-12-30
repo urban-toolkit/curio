@@ -842,7 +842,7 @@
  "test_scripts.test_backend_startup_once": 4.5,
  "test_scripts.test_backend_startup_ownership": 0.1,
  "test_scripts.test_backend_thread_stacks": 0.5,
- "test_scripts.test_bedford_shadow_example": 81.0,
+ "test_scripts.test_bedford_shadow_example": 69.0,
  "test_scripts.test_build_example_niteroi_parks": 1.5,
  "test_scripts.test_build_example_pbfs": 61.9,
  "test_scripts.test_build_stamp_after_npm_build": 0.0,

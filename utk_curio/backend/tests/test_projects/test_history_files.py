@@ -35,7 +35,7 @@ SMALL_EXAMPLE = EXAMPLES / "01-vega-lite-chained-transforms.json"
 VALIDATOR = REPO / "scripts" / "validate_trill.py"
 HISTORY = ("nodeProvenance", "dataflowProvenance")
 KiB = 1024
-#: What an edit to Crown Heights may write, with its 90 versions on record.
+#: What an edit to Crown Heights may write, with its 70 versions on record.
 EDIT_BUDGET = 100 * KiB
 
 
@@ -288,16 +288,16 @@ def _assert_no_history_in_spec(folder) -> None:
 # What a save writes
 # ---------------------------------------------------------------------------
 
-def test_an_edit_to_crown_heights_with_its_90_versions_writes_under_100_kib(client, user_and_token, tmp_curio):
-    """Crown Heights saved with the 90 versions its first open recorded, each a
-    whole copy of its 33 nodes and 57 connections, and a run of each node: its
+def test_an_edit_to_crown_heights_with_its_70_versions_writes_under_100_kib(client, user_and_token, tmp_curio):
+    """Crown Heights saved with the 70 versions its first open recorded, each a
+    whole copy of its 22 nodes and 48 connections, and a run of each node: its
     doc's first open imports them as its points. An edit after that sends the
     whole document again, as a page saves, and writes the live dataflow: no
     version again."""
     user, token = user_and_token
     user_key = _user_dir_key(user)
     first = _with_history(json.loads(CROWN_HEIGHTS.read_text(encoding="utf-8")))
-    assert len(first["dataflowProvenance"]["versions"]) == 90
+    assert len(first["dataflowProvenance"]["versions"]) == 70
     project_id = _create(client, token, "Crown Heights", first)
     folder = storage.project_dir(user_key, project_id)
     _opened(user_key, project_id)

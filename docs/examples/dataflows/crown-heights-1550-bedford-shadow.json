@@ -25,10 +25,10 @@
         "type": "curio.builtin/data-loading",
         "x": 0,
         "y": 450,
-        "content": "# Block 1259, across Eastern Parkway from the site, Franklin Avenue to\n# Bedford Avenue: its lots, dissolved into one outline.\nreturn curio_load_data(\"data.nyc.crown-heights-1550-bedford\", part=\"block-1259.geojson\")\n",
+        "content": "# Block 1259, across Eastern Parkway from the site, Franklin Avenue to\n# Bedford Avenue: its lots, dissolved into one outline, with the clock its\n# hours are counted by.\nblock = curio_load_data(\"data.nyc.crown-heights-1550-bedford\", part=\"block-1259.geojson\")\nblock[\"time_zone\"] = \"America/New_York\"\nreturn block\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Load Block 1259, across Eastern Parkway from the site, Franklin Avenue to Bedford Avenue.",
+        "goal": "Load Block 1259, across Eastern Parkway from the site, Franklin Avenue to Bedford Avenue, with New York's clock.",
         "metadata": {
           "keywords": []
         },
@@ -50,27 +50,126 @@
       },
       {
         "id": "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
-        "type": "curio.builtin/python-computation",
+        "type": "curio.shade/sun-steps",
         "x": 645,
         "y": -450,
-        "content": "import datetime\nimport math\nfrom zoneinfo import ZoneInfo\n\nimport geopandas as gpd\nimport pyproj\nfrom astral import Observer\nfrom astral.sun import azimuth, elevation\nfrom shapely.geometry import Point\nfrom suntime import Sun\n\n# Every day of 2027 cut into the steps the GPU step walks. A day counts from\n# 1.5 hours after its sunrise to 1.5 hours before its sunset (suntime), in New\n# York time, in steps of 10 minutes, the last one shorter. At the middle\n# of each step astral gives the sun's azimuth and its elevation, with\n# refraction. One point per day, at the site: its date, its window\n# (window_from, window_to) and the minutes it counts (window_min), and where\n# its steps start among the year's (first_step) and how many there are\n# (step_count).\nYEAR = 2027\nLATITUDE, LONGITUDE = 40.6696, -73.9558  # the site, 1550 Bedford Avenue\nNEW_YORK = ZoneInfo(\"America/New_York\")\nSTEP = datetime.timedelta(minutes=10)\nMARGIN = datetime.timedelta(hours=1.5)\n\n# The ground cells are in metres in the site's UTM zone, whose north is not\n# quite true north: turn the sun's azimuth by the angle between the two.\nutm = gpd.GeoSeries([Point(LONGITUDE, LATITUDE)], crs=4326).estimate_utm_crs()\nto_grid = pyproj.Transformer.from_crs(4326, utm, always_xy=True)\nx0, y0 = to_grid.transform(LONGITUDE, LATITUDE)\nx1, y1 = to_grid.transform(LONGITUDE, LATITUDE + 0.01)\nturn = math.degrees(math.atan2(x1 - x0, y1 - y0))\n\n\ndef clock(moment):\n    \"\"\"*moment* as a New York clock reads it, to the minute: 8:46 AM EST.\"\"\"\n    moment = (moment + datetime.timedelta(seconds=30)).replace(second=0, microsecond=0)\n    noon = \"AM\" if moment.hour < 12 else \"PM\"\n    return f\"{moment.hour % 12 or 12}:{moment.minute:02d} {noon} {moment.tzname()}\"\n\n\nsun = Sun(LATITUDE, LONGITUDE)\nobserver = Observer(latitude=LATITUDE, longitude=LONGITUDE)\ndays, steps, day = [], [], datetime.date(YEAR, 1, 1)\nwhile day.year == YEAR:\n    start = sun.get_sunrise_time(day, NEW_YORK) + MARGIN\n    end = sun.get_sunset_time(day, NEW_YORK) - MARGIN\n    # suntime works in UTC, where a summer sunset in New York falls on the next\n    # day: a window that does not run forward is a wrong day, not an empty one.\n    if not start < end:\n        raise ValueError(f\"suntime gave {day} no window: {start} to {end}\")\n    first, moment = len(steps), start\n    while moment < end:\n        length = min(STEP, end - moment)\n        middle = moment + length / 2\n        toward = math.radians(azimuth(observer, middle) + turn)\n        steps.append([\n            math.sin(toward),  # toward east\n            math.cos(toward),  # toward north\n            1 / math.tan(math.radians(elevation(observer, middle))),\n            length.total_seconds() / 60,\n        ])\n        moment += length\n    days.append({\n        \"date\": day.isoformat(),\n        \"window_from\": clock(start),\n        \"window_to\": clock(end),\n        \"window_min\": (end - start).total_seconds() / 60,\n        \"first_step\": first,\n        \"step_count\": len(steps) - first,\n    })\n    day += datetime.timedelta(days=1)\nyear = gpd.GeoDataFrame(days, geometry=[Point(LONGITUDE, LATITUDE)] * len(days), crs=4326)\n# Every step of the year on the first point (toward east, toward north, cot of\n# the elevation, minutes), for the GPU step that walks each day's.\nyear[\"steps\"] = [steps] + [None] * (len(year) - 1)\nyear.metadata = {\"layerType\": \"points\"}\nreturn year\n",
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "For every day of 2027, count from 1.5 hours after sunrise to 1.5 hours before sunset in New York time, in 10-minute steps, with the sun's direction and height at each.",
+        "goal": "For every day of 2027, count from 1.5 hours after sunrise to 1.5 hours before sunset in New York time, in 10-minute steps, with where the sun stands at each.",
         "metadata": {
-          "keywords": []
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "period",
+              "type": "choice",
+              "label": "Days",
+              "default": "June solstice",
+              "options": {
+                "choices": [
+                  "March equinox",
+                  "June solstice",
+                  "September equinox",
+                  "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
+                  "From the first day"
+                ]
+              },
+              "value": "Whole year"
+            },
+            {
+              "name": "first_day",
+              "type": "date",
+              "label": "First day, or any of the year",
+              "default": "2027-01-01",
+              "value": "2027-01-01"
+            },
+            {
+              "name": "days",
+              "type": "number",
+              "label": "Days from the first day",
+              "default": 1,
+              "options": {
+                "min": 1,
+                "max": 366,
+                "step": 1
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours of each day",
+              "default": "By the clock",
+              "options": {
+                "choices": [
+                  "By the clock",
+                  "Sunrise to sunset"
+                ],
+                "display": "radio"
+              },
+              "value": "Sunrise to sunset"
+            },
+            {
+              "name": "start",
+              "type": "text",
+              "label": "Start by the clock",
+              "default": "08:00"
+            },
+            {
+              "name": "length",
+              "type": "number",
+              "label": "Length by the clock",
+              "default": 8,
+              "options": {
+                "min": 0,
+                "max": 24,
+                "step": 0.5,
+                "units": "h"
+              }
+            },
+            {
+              "name": "margin",
+              "type": "number",
+              "label": "Left out at sunrise and sunset",
+              "default": 1.5,
+              "options": {
+                "min": 0,
+                "max": 12,
+                "step": 0.5,
+                "units": "h"
+              },
+              "value": 1.5
+            },
+            {
+              "name": "step",
+              "type": "number",
+              "label": "Step",
+              "default": 15,
+              "options": {
+                "min": 1,
+                "max": 1440,
+                "step": 1,
+                "units": "min"
+              },
+              "value": 10
+            }
+          ]
         },
         "title": "List the year's sun steps"
       },
       {
         "id": "8f8b8c77-6778-56b8-a500-39601670fee7",
-        "type": "curio.builtin/python-computation",
+        "type": "curio.shade/sun-steps",
         "x": 645,
         "y": 0,
-        "content": "import datetime\nimport math\nfrom zoneinfo import ZoneInfo\n\nimport geopandas as gpd\nimport pyproj\nfrom astral import Observer\nfrom astral.sun import azimuth, elevation\nfrom shapely.geometry import Point\nfrom suntime import Sun\n\n# The day the maps and the day's plot show, one of 2027's equinoxes and\n# solstices (the Day widget), cut into the steps the GPU steps walk. The day\n# counts from 1.5 hours after its sunrise to 1.5 hours before its sunset\n# (suntime), in New York time, in steps of 10 minutes, the last one\n# shorter. At the middle of each step astral gives the sun's azimuth and its\n# elevation, with refraction. One point per step, at the site.\nDAYS = {\"Spring equinox\": \"2027-03-20\", \"Summer solstice\": \"2027-06-21\", \"Fall equinox\": \"2027-09-23\", \"Winter solstice\": \"2027-12-21\"}\nLATITUDE, LONGITUDE = 40.6696, -73.9558  # the site, 1550 Bedford Avenue\nNEW_YORK = ZoneInfo(\"America/New_York\")\nSTEP = datetime.timedelta(minutes=10)\nMARGIN = datetime.timedelta(hours=1.5)\n\nlabel = [!! day !!]\nday = datetime.date.fromisoformat(DAYS[label])\nsun = Sun(LATITUDE, LONGITUDE)\nstart = sun.get_sunrise_time(day, NEW_YORK) + MARGIN\nend = sun.get_sunset_time(day, NEW_YORK) - MARGIN\n# suntime works in UTC, where a summer sunset in New York falls on the next\n# day: a window that does not run forward is a wrong day, not an empty one.\nif not start < end:\n    raise ValueError(f\"suntime gave {label} ({day}) no window: {start} to {end}\")\n\n# The ground cells are in metres in the site's UTM zone, whose north is not\n# quite true north: turn the sun's azimuth by the angle between the two.\nutm = gpd.GeoSeries([Point(LONGITUDE, LATITUDE)], crs=4326).estimate_utm_crs()\nto_grid = pyproj.Transformer.from_crs(4326, utm, always_xy=True)\nx0, y0 = to_grid.transform(LONGITUDE, LATITUDE)\nx1, y1 = to_grid.transform(LONGITUDE, LATITUDE + 0.01)\nturn = math.degrees(math.atan2(x1 - x0, y1 - y0))\n\n\ndef clock(moment):\n    \"\"\"*moment* as a New York clock reads it, to the minute: 8:46 AM EST.\"\"\"\n    moment = (moment + datetime.timedelta(seconds=30)).replace(second=0, microsecond=0)\n    noon = \"AM\" if moment.hour < 12 else \"PM\"\n    return f\"{moment.hour % 12 or 12}:{moment.minute:02d} {noon} {moment.tzname()}\"\n\n\nobserver = Observer(latitude=LATITUDE, longitude=LONGITUDE)\nrows, moment = [], start\nwhile moment < end:\n    length = min(STEP, end - moment)\n    middle = moment + length / 2\n    toward = math.radians(azimuth(observer, middle) + turn)\n    rows.append({\n        \"east\": math.sin(toward),\n        \"north\": math.cos(toward),\n        \"cot\": 1 / math.tan(math.radians(elevation(observer, middle))),\n        \"minutes\": length.total_seconds() / 60,\n        # The New York clock time written as if it were UTC, so a plot draws\n        # the same hours in a browser anywhere.\n        \"time\": middle.replace(tzinfo=None).isoformat(timespec=\"seconds\") + \"Z\",\n        \"clock\": clock(middle),\n    })\n    moment += length\nsteps = gpd.GeoDataFrame(rows, geometry=[Point(LONGITUDE, LATITUDE)] * len(rows), crs=4326)\nsteps[\"day\"], steps[\"window_from\"], steps[\"window_to\"] = label, clock(start), clock(end)\n# Every step on the first point, for the GPU step that walks the whole day\n# from each ground cell.\nsteps[\"steps\"] = [steps[[\"east\", \"north\", \"cot\", \"minutes\"]].to_numpy().tolist()] + [None] * (len(steps) - 1)\nsteps.metadata = {\"layerType\": \"points\"}\nreturn steps\n",
+        "content": "from sun_steps import sun_steps\n\n# The day the maps and the day's plot show, one of 2027's equinoxes and\n# solstices (the Day widget), each with Sun Steps' name for it.\nDAYS = {\n    \"Spring equinox\": \"March equinox\",\n    \"Summer solstice\": \"June solstice\",\n    \"Fall equinox\": \"September equinox\",\n    \"Winter solstice\": \"December solstice\"\n}\nday = [!! day !!]\n\n# It counts from 1.5 hours after its sunrise to 1.5 hours before its sunset,\n# by the clock input_0 names, in steps of 10 minutes, the last one shorter.\nreturn sun_steps(\n    input_0, period=DAYS[day], first_day=\"2027-01-01\", hours=\"Sunrise to sunset\", margin=1.5, step=10,\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "For the day picked, an equinox or a solstice of 2027, count from 1.5 hours after sunrise to 1.5 hours before sunset in New York time, in 10-minute steps, with the sun's direction and height at each.",
+        "goal": "For the day picked, an equinox or a solstice of 2027, count from 1.5 hours after sunrise to 1.5 hours before sunset in New York time, in 10-minute steps, with where the sun stands at each.",
         "metadata": {
           "keywords": [],
           "widgets": [
@@ -99,151 +198,334 @@
         "dashboardHeight": 230
       },
       {
-        "id": "e891762d-1198-5a8c-b43a-b41b22582249",
-        "type": "curio.builtin/python-computation",
-        "x": 645,
-        "y": 450,
-        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\n\n# The open ground the shadow is counted on: square cells of 3 m over the\n# area around the buildings, but for those whose centre lies in an existing\n# building (input_0). Each cell holds its column and row, its centre in metres\n# from the grid's south-west corner (x east, y north), and on_block, whether\n# it lies on Block 1259 (input_1). The grid rides along on every cell (its\n# corner in the site's UTM zone, epsg, the cell's side, its columns and rows),\n# so the nodes that draw buildings into it draw them on these same cells.\nCELL = 3\nbuildings, block = input_0, input_1\nutm = buildings.estimate_utm_crs()\nroofs = buildings.to_crs(utm)\nwest, south, east, north = roofs.total_bounds\ncols, rows = int(np.ceil((east - west) / CELL)), int(np.ceil((north - south) / CELL))\ncol, row = np.meshgrid(np.arange(cols), np.arange(rows))\ncol, row = col.ravel(), row.ravel()\nx, y = (col + 0.5) * CELL, (row + 0.5) * CELL\ncentres = shapely.points(west + x, south + y)\n# The rule the buildings are drawn by: a centre in a footprint is under its roof.\nunder = np.zeros(len(centres), bool)\nunder[shapely.STRtree(roofs.geometry.values).query(centres, predicate=\"within\")[0]] = True\non_block = shapely.contains_xy(block.to_crs(utm).union_all(), west + x, south + y)\nkeep = ~under\ncells = gpd.GeoDataFrame(\n    {\"col\": col[keep], \"row\": row[keep], \"x\": x[keep], \"y\": y[keep], \"on_block\": on_block[keep].astype(int)},\n    geometry=shapely.box(west + x[keep] - CELL / 2, south + y[keep] - CELL / 2,\n                         west + x[keep] + CELL / 2, south + y[keep] + CELL / 2),\n    crs=utm,\n)\ncells[\"grid_west\"], cells[\"grid_south\"], cells[\"cell\"] = float(west), float(south), float(CELL)\ncells[\"cols\"], cells[\"rows\"], cells[\"epsg\"] = cols, rows, utm.to_epsg()\ncells = cells.to_crs(buildings.crs)\n# Tell the Autark map these are areas, so it fills them.\ncells.metadata = {\"layerType\": \"polygons\"}\nreturn cells\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Cover the area with 3 m cells and keep the open ground, the cells outside every existing building, marking the ones on Block 1259.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Make open-ground grid"
-      },
-      {
         "id": "2be9fdd4-c902-5a3e-af89-e0ad66f45a2c",
         "type": "curio.builtin/python-computation",
         "x": 645,
-        "y": 900,
-        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The area the maps show, one box around every building. A map loads it first\n# and does not draw it: Autark clips every layer it loads after the first to\n# the first one's outline, so with this box first every layer stays whole.\nreturn gpd.GeoDataFrame({\"area\": [\"map\"]}, geometry=[box(*input_0.total_bounds)], crs=input_0.crs)\n",
+        "y": 450,
+        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The area the maps show and measure the ground of, one box around every\n# building. A map loads it first and does not draw it: Autark clips every layer\n# it loads after the first to the first one's outline, so with this box first\n# every layer stays whole.\nreturn gpd.GeoDataFrame({\"area\": [\"map\"]}, geometry=[box(*input_0.total_bounds)], crs=input_0.crs)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Make the box around every building that the maps load first, so Autark keeps their layers whole.",
+        "goal": "Make the box around every building, whose open ground is measured and which the maps load first, so Autark keeps their layers whole.",
         "metadata": {
           "keywords": []
         },
         "title": "Map extent (keeps layers whole)"
       },
       {
-        "id": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-        "type": "curio.builtin/python-computation",
+        "id": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
+        "type": "curio.shade/measure-shade",
         "x": 1290,
         "y": -900,
-        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\nfrom shapely.geometry import box\n\n# This scenario's buildings (input_0) as the GPU steps read them, one feature:\n# heights, the roof over each cell of the ground grid (input_1), 0 where no\n# building stands, row by row from the south; tallest, the highest roof; and\n# spots, the centres of Block 1259's open-ground cells. A cell's height is the\n# roof of the building its centre lies in, the rule the grid drops cells by.\nbuildings, grid = input_0, input_1\nfirst = grid.iloc[0]\nutm = f\"EPSG:{int(first['epsg'])}\"\nwest, south, cell = float(first[\"grid_west\"]), float(first[\"grid_south\"]), float(first[\"cell\"])\ncols, rows = int(first[\"cols\"]), int(first[\"rows\"])\ncol, row = np.meshgrid(np.arange(cols), np.arange(rows))\ncentres = shapely.points(west + (col.ravel() + 0.5) * cell, south + (row.ravel() + 0.5) * cell)\nroofs = buildings.to_crs(utm)\ncentre, roof = shapely.STRtree(roofs.geometry.values).query(centres, predicate=\"within\")\nheights = np.zeros(rows * cols)\nnp.maximum.at(heights, centre, roofs[\"height\"].to_numpy(dtype=float)[roof])\non_block = grid[grid[\"on_block\"] == 1]\nprepared = gpd.GeoDataFrame(\n    {\n        \"heights\": [np.round(heights.reshape(rows, cols), 2).tolist()],\n        \"tallest\": [float(heights.max())],\n        \"spots\": [on_block[[\"x\", \"y\"]].to_numpy(dtype=float).tolist()],\n    },\n    geometry=[box(west, south, west + cols * cell, south + rows * cell)], crs=utm,\n).to_crs(4326)\nprepared.metadata = {\"layerType\": \"polygons\"}\nreturn prepared\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Draw this scenario's buildings into a heights grid on the ground cells, with Block 1259's open cells as the spots the block step reads.",
+        "goal": "Measure how long this scenario's buildings shade each 3 m cell of open ground on the day picked, in minutes and as a share of the day's window.",
         "metadata": {
-          "keywords": []
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "cells"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 3
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "period"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
         },
-        "title": "Prepare buildings for the GPU"
+        "title": "Measure shade on the ground"
       },
       {
-        "id": "7e4abb6d-a6df-538b-ba78-eff580600cbd",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
-        "y": -900,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"x\": \"properties.x\",\n        \"y\": \"properties.y\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"steps\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_2 !!]\",\n            \"path\": \"properties.steps\"\n          },\n          \"cols\": 4\n        }\n      },\n      \"outputColumnName\": \"shadow_min\",\n      \"wgslFunction\": [\n        \"// Minutes this ground cell spends in shadow over the day: at each step\",\n        \"// (steps: toward east, toward north, cot of the elevation, minutes), the\",\n        \"// ray from the cell toward the sun across the heights grid. A cell under\",\n        \"// a roof in this scenario gets -1, and the next node leaves it out.\",\n        \"let own = heights[u32(floor(y / 3.0)) * heights_cols + u32(floor(x / 3.0))];\",\n        \"if (own > 0.0) { return -1.0; }\",\n        \"var total: f32 = 0.0;\",\n        \"for (var s = 0u; s < steps_rows; s++) {\",\n        \"    let sx = steps[s * 4u];\",\n        \"    let sy = steps[s * 4u + 1u];\",\n        \"    let cot = steps[s * 4u + 2u];\",\n        \"    var shaded = false;\",\n        \"    for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"        let col = i32(floor((x + sx * t) / 3.0));\",\n        \"        let row = i32(floor((y + sy * t) / 3.0));\",\n        \"        if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"        if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"    }\",\n        \"    if (shaded) { total += steps[s * 4u + 3u]; }\",\n        \"}\",\n        \"return total;\"\n      ]\n    }\n  ]\n}\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "On the GPU, march from every ground cell toward the sun at every 10-minute step of the day and add up the minutes a roof blocks it.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Cast sun rays on the GPU"
-      },
-      {
-        "id": "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
+        "id": "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
+        "type": "curio.shade/measure-shade",
+        "x": 1290,
         "y": -450,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"sx\": \"properties.east\",\n        \"sy\": \"properties.north\",\n        \"cot\": \"properties.cot\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"spots\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.spots\"\n          },\n          \"cols\": 2\n        }\n      },\n      \"outputColumnName\": \"share\",\n      \"wgslFunction\": [\n        \"// The share of Block 1259's open ground in shadow at this step (in %):\",\n        \"// from each of its spots (spots: x, y), the ray toward the sun, marched\",\n        \"// across the heights grid as on the map.\",\n        \"var dark: f32 = 0.0;\",\n        \"for (var p = 0u; p < spots_rows; p++) {\",\n        \"    let px = spots[p * 2u];\",\n        \"    let py = spots[p * 2u + 1u];\",\n        \"    var shaded = false;\",\n        \"    for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"        let col = i32(floor((px + sx * t) / 3.0));\",\n        \"        let row = i32(floor((py + sy * t) / 3.0));\",\n        \"        if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"        if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"    }\",\n        \"    if (shaded) { dark += 1.0; }\",\n        \"}\",\n        \"return 100.0 * dark / f32(max(spots_rows, 1u));\"\n      ]\n    }\n  ]\n}\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "On the GPU, at every step of the day, find the share of Block 1259's open ground a roof keeps from the sun.",
+        "goal": "Measure the share of Block 1259's open ground this scenario's buildings shade at each step of the day picked.",
         "metadata": {
-          "keywords": []
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 1
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "time"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
         },
-        "title": "Cast sun rays on Block 1259"
+        "title": "Measure shade on Block 1259"
       },
       {
-        "id": "d01c6cc7-690f-5186-9730-0b3821fe7c85",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
+        "id": "56ea6137-763a-5a7d-8d26-6da8489225eb",
+        "type": "curio.shade/measure-shade",
+        "x": 1290,
         "y": 0,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"first_step\": \"properties.first_step\",\n        \"step_count\": \"properties.step_count\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"spots\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.spots\"\n          },\n          \"cols\": 2\n        },\n        \"steps\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_0 !!]\",\n            \"path\": \"properties.steps\"\n          },\n          \"cols\": 4\n        }\n      },\n      \"outputColumnName\": \"shadow_min\",\n      \"wgslFunction\": [\n        \"// The minutes Block 1259's open ground spends in shadow this day, on\",\n        \"// average: at each of the day's steps (steps: toward east, toward north,\",\n        \"// cot of the elevation, minutes; the day's run from first_step, step_count\",\n        \"// of them), the share of its spots (spots: x, y) a roof keeps from the\",\n        \"// sun, the ray marched across the heights grid as on the map, times the\",\n        \"// step's minutes.\",\n        \"var dark: f32 = 0.0;\",\n        \"for (var i = 0u; i < u32(step_count); i++) {\",\n        \"    let s = u32(first_step) + i;\",\n        \"    let sx = steps[s * 4u];\",\n        \"    let sy = steps[s * 4u + 1u];\",\n        \"    let cot = steps[s * 4u + 2u];\",\n        \"    var shaded_spots: f32 = 0.0;\",\n        \"    for (var p = 0u; p < spots_rows; p++) {\",\n        \"        let px = spots[p * 2u];\",\n        \"        let py = spots[p * 2u + 1u];\",\n        \"        var shaded = false;\",\n        \"        for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"            let col = i32(floor((px + sx * t) / 3.0));\",\n        \"            let row = i32(floor((py + sy * t) / 3.0));\",\n        \"            if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"            if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"        }\",\n        \"        if (shaded) { shaded_spots += 1.0; }\",\n        \"    }\",\n        \"    dark += steps[s * 4u + 3u] * shaded_spots / f32(max(spots_rows, 1u));\",\n        \"}\",\n        \"return dark;\"\n      ]\n    }\n  ]\n}\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "On the GPU, for every day of 2027, find the minutes a roof keeps the sun from Block 1259's open ground over the day's window, on average.",
+        "goal": "Measure the minutes this scenario's buildings shade Block 1259's open ground on each day of 2027, on average.",
         "metadata": {
-          "keywords": []
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 1
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "day"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ]
         },
-        "title": "Cast sun rays on Block 1259 through the year"
-      },
-      {
-        "id": "755fbc3c-68d1-50cf-ae8e-f72f9dac8413",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": -900,
-        "content": "import pandas as pd\n\n# The ground cells with the minutes the GPU step found each in shadow that\n# day (shadow_min) and the share of the day's window that is (shadow_share,\n# in %). The step hands on the cells, input_0's first layer, with its result\n# under compute, and the day's steps as its third layer. A cell it marked -1\n# lies under a roof in this scenario, so it is left out.\ncells = [!! input_0:input_0 !!]\nsteps = [!! input_0:input_2 !!]\n# The GPU step hands its layers on as GeoJSON, in longitude and latitude.\nif cells.crs is None:\n    cells = cells.set_crs(4326)\nif \"shadow_min\" not in cells.columns:\n    cells[\"shadow_min\"] = [row.get(\"shadow_min\") if isinstance(row, dict) else None for row in cells[\"compute\"]]\ncells[\"shadow_min\"] = pd.to_numeric(cells[\"shadow_min\"])\ncells = cells[cells[\"shadow_min\"] >= 0].copy()\nwindow = float(pd.to_numeric(steps[\"minutes\"]).sum())\ncells[\"shadow_share\"] = 100 * cells[\"shadow_min\"] / window\ncells = cells[[\"col\", \"row\", \"x\", \"y\", \"on_block\", \"shadow_min\", \"shadow_share\", \"geometry\"]]\ncells.metadata = {\"layerType\": \"polygons\"}\nreturn cells\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Keep each open-ground cell's minutes in shadow and their share of the day's window.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Read shadow per cell"
-      },
-      {
-        "id": "ca233f8e-302e-5e89-977a-c93dd5f2abba",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": -450,
-        "content": "import pandas as pd\n\n# The share of Block 1259's open ground in shadow at each step of the day\n# (share, in %), with the step's time and minutes and the day's window, as a\n# table the day's plot reads. The GPU step hands on the steps, input_0's\n# first layer, with its result under compute.\nsteps = [!! input_0:input_0 !!]\nif \"share\" not in steps.columns:\n    steps[\"share\"] = [row.get(\"share\") if isinstance(row, dict) else None for row in steps[\"compute\"]]\nreturn pd.DataFrame({\n    \"time\": steps[\"time\"],\n    \"clock\": steps[\"clock\"],\n    \"share\": pd.to_numeric(steps[\"share\"]),\n    \"minutes\": pd.to_numeric(steps[\"minutes\"]),\n    \"day\": steps[\"day\"],\n    \"window_from\": steps[\"window_from\"],\n    \"window_to\": steps[\"window_to\"],\n})\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Keep the share of Block 1259's open ground in shadow at each step, with its time.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Read shadow on the block per step"
-      },
-      {
-        "id": "95b43de1-57a0-507a-8770-4c476dd1f4ec",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": 0,
-        "content": "import pandas as pd\n\n# Each day of the year on Block 1259's open ground: the minutes it spends in\n# shadow over the day's window, on average (shadow_min), the same as text\n# (in_shadow), and the window, a row per day. The GPU step hands on the days,\n# input_0's first layer, with its result under compute.\ndef duration(minutes):\n    hours, rest = divmod(round(minutes), 60)\n    if not hours:\n        return f\"{rest} min\"\n    return f\"{hours} h {rest} min\" if rest else f\"{hours} h\"\n\n\ndays = [!! input_0:input_0 !!]\nif \"shadow_min\" not in days.columns:\n    days[\"shadow_min\"] = [row.get(\"shadow_min\") if isinstance(row, dict) else None for row in days[\"compute\"]]\ndays = pd.DataFrame({\n    \"date\": days[\"date\"],\n    \"shadow_min\": pd.to_numeric(days[\"shadow_min\"]),\n    \"window_from\": days[\"window_from\"],\n    \"window_to\": days[\"window_to\"],\n    \"window_min\": pd.to_numeric(days[\"window_min\"]),\n})\ndays[\"in_shadow\"] = [duration(minutes) for minutes in days[\"shadow_min\"]]\n# Each day's noon written as UTC, so a plot draws the same date in a browser\n# anywhere.\ndays[\"time\"] = days[\"date\"] + \"T12:00:00Z\"\nreturn days\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Add up each day's time in shadow on Block 1259's open ground, a row per day of the year.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Read shadow on the block per day"
-      },
-      {
-        "id": "6336c9a7-c75a-527f-9b35-254eb952b512",
-        "type": "curio.builtin/python-computation",
-        "x": 3225,
-        "y": -900,
-        "content": "import numpy as np\n\n# What the map colors: the cells in shadow at all that day, by the share of\n# the day's window they spend in it (in %), in classes 5 points wide, each\n# drawn at its middle. Cells of a class that touch become one area: cell by\n# cell, the two scenarios' maps would outgrow the data a shared dashboard\n# carries. The map sets the scale from 0 to 100, so both maps color a share\n# alike.\nSTEP = 5\nshaded = input_0.loc[input_0[\"shadow_share\"] > 0, [\"shadow_share\", \"geometry\"]]\nshaded = shaded.assign(shadow_share=(np.ceil(shaded[\"shadow_share\"] / STEP) - 0.5) * STEP)\nshown = shaded.dissolve(by=\"shadow_share\", as_index=False).explode(index_parts=False).reset_index(drop=True)\nshown.metadata = {\"layerType\": \"polygons\"}\nreturn shown\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Gather the cells in shadow into classes of the share of the day's window for the map.",
-        "metadata": {
-          "keywords": []
-        },
-        "title": "Keep shaded cells for the map"
+        "title": "Measure shade on Block 1259 through the year"
       },
       {
         "id": "58433a36-c808-5c66-98dc-1b82661d8944",
         "type": "curio.builtin/autk-grammar",
-        "x": 3870,
+        "x": 1935,
         "y": -900,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"isPick\": true,\n        \"getFnv\": \"shadow_share\",\n        \"getFnvType\": \"quantitative\",\n        \"isColorMap\": true,\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"colorMapRange\": [\n          0,\n          100\n        ],\n        \"stroke\": false,\n        \"opacity\": 0.9,\n        \"title\": \"Shadow (% of the day's window)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0,\n          \"opacityMax\": 0.9,\n          \"gamma\": 0.0001\n        },\n        \"legend\": true,\n        \"title\": \"Shadow (share of the day's window)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Map the shadow on the open ground without the proposed building, with the buildings, Block 1259 and the streets.",
@@ -279,147 +561,329 @@
         "dashboardHeight": 230
       },
       {
-        "id": "72b34012-476a-50d2-abf3-f6c271a50f54",
-        "type": "curio.builtin/python-computation",
+        "id": "6388ba90-1e00-5a67-ba49-4838fb507b12",
+        "type": "curio.shade/measure-shade",
         "x": 1290,
         "y": 1350,
-        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\nfrom shapely.geometry import box\n\n# This scenario's buildings (input_0) as the GPU steps read them, one feature:\n# heights, the roof over each cell of the ground grid (input_1), 0 where no\n# building stands, row by row from the south; tallest, the highest roof; and\n# spots, the centres of Block 1259's open-ground cells. A cell's height is the\n# roof of the building its centre lies in, the rule the grid drops cells by.\nbuildings, grid = input_0, input_1\nfirst = grid.iloc[0]\nutm = f\"EPSG:{int(first['epsg'])}\"\nwest, south, cell = float(first[\"grid_west\"]), float(first[\"grid_south\"]), float(first[\"cell\"])\ncols, rows = int(first[\"cols\"]), int(first[\"rows\"])\ncol, row = np.meshgrid(np.arange(cols), np.arange(rows))\ncentres = shapely.points(west + (col.ravel() + 0.5) * cell, south + (row.ravel() + 0.5) * cell)\nroofs = buildings.to_crs(utm)\ncentre, roof = shapely.STRtree(roofs.geometry.values).query(centres, predicate=\"within\")\nheights = np.zeros(rows * cols)\nnp.maximum.at(heights, centre, roofs[\"height\"].to_numpy(dtype=float)[roof])\non_block = grid[grid[\"on_block\"] == 1]\nprepared = gpd.GeoDataFrame(\n    {\n        \"heights\": [np.round(heights.reshape(rows, cols), 2).tolist()],\n        \"tallest\": [float(heights.max())],\n        \"spots\": [on_block[[\"x\", \"y\"]].to_numpy(dtype=float).tolist()],\n    },\n    geometry=[box(west, south, west + cols * cell, south + rows * cell)], crs=utm,\n).to_crs(4326)\nprepared.metadata = {\"layerType\": \"polygons\"}\nreturn prepared\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Draw this scenario's buildings into a heights grid on the ground cells, with Block 1259's open cells as the spots the block step reads.",
+        "goal": "Measure how long this scenario's buildings shade each 3 m cell of open ground on the day picked, in minutes and as a share of the day's window.",
         "metadata": {
           "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "cells"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 3
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "period"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ],
           "copiedFrom": [
-            "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1"
+            "40cd8471-74e1-57d4-8fb0-954cfb444c38"
           ]
         },
-        "title": "Prepare buildings for the GPU"
+        "title": "Measure shade on the ground"
       },
       {
-        "id": "905ccc99-694a-519b-93b4-5f22778d5c32",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
-        "y": 1350,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"x\": \"properties.x\",\n        \"y\": \"properties.y\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"steps\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_2 !!]\",\n            \"path\": \"properties.steps\"\n          },\n          \"cols\": 4\n        }\n      },\n      \"outputColumnName\": \"shadow_min\",\n      \"wgslFunction\": [\n        \"// Minutes this ground cell spends in shadow over the day: at each step\",\n        \"// (steps: toward east, toward north, cot of the elevation, minutes), the\",\n        \"// ray from the cell toward the sun across the heights grid. A cell under\",\n        \"// a roof in this scenario gets -1, and the next node leaves it out.\",\n        \"let own = heights[u32(floor(y / 3.0)) * heights_cols + u32(floor(x / 3.0))];\",\n        \"if (own > 0.0) { return -1.0; }\",\n        \"var total: f32 = 0.0;\",\n        \"for (var s = 0u; s < steps_rows; s++) {\",\n        \"    let sx = steps[s * 4u];\",\n        \"    let sy = steps[s * 4u + 1u];\",\n        \"    let cot = steps[s * 4u + 2u];\",\n        \"    var shaded = false;\",\n        \"    for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"        let col = i32(floor((x + sx * t) / 3.0));\",\n        \"        let row = i32(floor((y + sy * t) / 3.0));\",\n        \"        if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"        if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"    }\",\n        \"    if (shaded) { total += steps[s * 4u + 3u]; }\",\n        \"}\",\n        \"return total;\"\n      ]\n    }\n  ]\n}\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "On the GPU, march from every ground cell toward the sun at every 10-minute step of the day and add up the minutes a roof blocks it.",
-        "metadata": {
-          "keywords": [],
-          "copiedFrom": [
-            "7e4abb6d-a6df-538b-ba78-eff580600cbd"
-          ]
-        },
-        "title": "Cast sun rays on the GPU"
-      },
-      {
-        "id": "85ff60ea-93e6-551d-aae1-eeac331a801c",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
+        "id": "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
+        "type": "curio.shade/measure-shade",
+        "x": 1290,
         "y": 1800,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"sx\": \"properties.east\",\n        \"sy\": \"properties.north\",\n        \"cot\": \"properties.cot\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"spots\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.spots\"\n          },\n          \"cols\": 2\n        }\n      },\n      \"outputColumnName\": \"share\",\n      \"wgslFunction\": [\n        \"// The share of Block 1259's open ground in shadow at this step (in %):\",\n        \"// from each of its spots (spots: x, y), the ray toward the sun, marched\",\n        \"// across the heights grid as on the map.\",\n        \"var dark: f32 = 0.0;\",\n        \"for (var p = 0u; p < spots_rows; p++) {\",\n        \"    let px = spots[p * 2u];\",\n        \"    let py = spots[p * 2u + 1u];\",\n        \"    var shaded = false;\",\n        \"    for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"        let col = i32(floor((px + sx * t) / 3.0));\",\n        \"        let row = i32(floor((py + sy * t) / 3.0));\",\n        \"        if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"        if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"    }\",\n        \"    if (shaded) { dark += 1.0; }\",\n        \"}\",\n        \"return 100.0 * dark / f32(max(spots_rows, 1u));\"\n      ]\n    }\n  ]\n}\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "On the GPU, at every step of the day, find the share of Block 1259's open ground a roof keeps from the sun.",
+        "goal": "Measure the share of Block 1259's open ground this scenario's buildings shade at each step of the day picked.",
         "metadata": {
           "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 1
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "time"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ],
           "copiedFrom": [
-            "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17"
+            "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b"
           ]
         },
-        "title": "Cast sun rays on Block 1259"
+        "title": "Measure shade on Block 1259"
       },
       {
-        "id": "69d11a2b-ff38-5c9f-901e-173c7d9102ae",
-        "type": "curio.builtin/autk-grammar",
-        "x": 1935,
+        "id": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
+        "type": "curio.shade/measure-shade",
+        "x": 1290,
         "y": 2250,
-        "content": "{\n  \"compute\": [\n    {\n      \"dataRef\": \"[!! input_0 !!]\",\n      \"attributes\": {\n        \"first_step\": \"properties.first_step\",\n        \"step_count\": \"properties.step_count\"\n      },\n      \"uniforms\": {\n        \"tallest\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.tallest\"\n          }\n        }\n      },\n      \"uniformMatrices\": {\n        \"heights\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.heights\"\n          }\n        },\n        \"spots\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_1 !!]\",\n            \"path\": \"properties.spots\"\n          },\n          \"cols\": 2\n        },\n        \"steps\": {\n          \"fromFeature\": {\n            \"layer\": \"[!! input_0 !!]\",\n            \"path\": \"properties.steps\"\n          },\n          \"cols\": 4\n        }\n      },\n      \"outputColumnName\": \"shadow_min\",\n      \"wgslFunction\": [\n        \"// The minutes Block 1259's open ground spends in shadow this day, on\",\n        \"// average: at each of the day's steps (steps: toward east, toward north,\",\n        \"// cot of the elevation, minutes; the day's run from first_step, step_count\",\n        \"// of them), the share of its spots (spots: x, y) a roof keeps from the\",\n        \"// sun, the ray marched across the heights grid as on the map, times the\",\n        \"// step's minutes.\",\n        \"var dark: f32 = 0.0;\",\n        \"for (var i = 0u; i < u32(step_count); i++) {\",\n        \"    let s = u32(first_step) + i;\",\n        \"    let sx = steps[s * 4u];\",\n        \"    let sy = steps[s * 4u + 1u];\",\n        \"    let cot = steps[s * 4u + 2u];\",\n        \"    var shaded_spots: f32 = 0.0;\",\n        \"    for (var p = 0u; p < spots_rows; p++) {\",\n        \"        let px = spots[p * 2u];\",\n        \"        let py = spots[p * 2u + 1u];\",\n        \"        var shaded = false;\",\n        \"        for (var t: f32 = 1.5; t <= tallest * cot; t += 1.5) {\",\n        \"            let col = i32(floor((px + sx * t) / 3.0));\",\n        \"            let row = i32(floor((py + sy * t) / 3.0));\",\n        \"            if (col < 0 || row < 0 || col >= i32(heights_cols) || row >= i32(heights_rows)) { break; }\",\n        \"            if (heights[u32(row) * heights_cols + u32(col)] * cot > t) { shaded = true; break; }\",\n        \"        }\",\n        \"        if (shaded) { shaded_spots += 1.0; }\",\n        \"    }\",\n        \"    dark += steps[s * 4u + 3u] * shaded_spots / f32(max(spots_rows, 1u));\",\n        \"}\",\n        \"return dark;\"\n      ]\n    }\n  ]\n}\n",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"shade\",\n      \"outputTableName\": \"shade\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"[!! id_column !!]\",\n          \"heightScale\": [!! height_factor !!]\n        }\n      ],\n      \"sun\": {\"dataRef\": \"[!! input_1 !!]\", \"tolerance\": [!! as_one !!]},\n      \"receivers\": {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"objectIdProperty\": \"[!! id_column !!]\",\n        \"strategy\": {\"type\": \"[!! measure_on !!]\", \"spacing\": [!! spacing !!]}\n      },\n      \"by\": \"[!! by !!]\",\n      \"measures\": [!! measures !!]\n    }\n  ],\n  \"data\": [\n    {\"type\": \"drop\", \"dataRef\": \"input_0\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_1\", \"after\": \"compute\"},\n    {\"type\": \"drop\", \"dataRef\": \"input_2\", \"after\": \"compute\"}\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "On the GPU, for every day of 2027, find the minutes a roof keeps the sun from Block 1259's open ground over the day's window, on average.",
+        "goal": "Measure the minutes this scenario's buildings shade Block 1259's open ground on each day of 2027, on average.",
         "metadata": {
           "keywords": [],
+          "widgets": [
+            {
+              "name": "measure_on",
+              "type": "choice",
+              "label": "Measure on",
+              "default": "cells",
+              "options": {
+                "choices": [
+                  "cells",
+                  "inside",
+                  "along",
+                  "points",
+                  "surfaces"
+                ]
+              },
+              "value": "inside"
+            },
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Spacing",
+              "default": 4,
+              "options": {
+                "min": 0.1,
+                "units": "m"
+              },
+              "value": 1
+            },
+            {
+              "name": "by",
+              "type": "choice",
+              "label": "A result for each",
+              "default": "period",
+              "options": {
+                "choices": [
+                  "period",
+                  "month",
+                  "day",
+                  "time"
+                ]
+              },
+              "value": "day"
+            },
+            {
+              "name": "measures",
+              "type": "checkbox-group",
+              "label": "Measures to give",
+              "default": [
+                "shade_minutes",
+                "shade_share"
+              ],
+              "options": {
+                "choices": [
+                  "shade_minutes",
+                  "longest_shade_minutes",
+                  "sun_minutes",
+                  "shade_share"
+                ]
+              }
+            },
+            {
+              "name": "as_one",
+              "type": "number",
+              "label": "Sun directions as one within",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "max": 45,
+                "units": "degrees"
+              },
+              "value": 0
+            },
+            {
+              "name": "height_factor",
+              "type": "number",
+              "label": "Building heights times",
+              "default": 1,
+              "options": {
+                "min": 0.01,
+                "max": 100
+              }
+            },
+            {
+              "name": "id_column",
+              "type": "text",
+              "label": "Building id column, if any",
+              "default": "building_id"
+            }
+          ],
           "copiedFrom": [
-            "d01c6cc7-690f-5186-9730-0b3821fe7c85"
+            "56ea6137-763a-5a7d-8d26-6da8489225eb"
           ]
         },
-        "title": "Cast sun rays on Block 1259 through the year"
-      },
-      {
-        "id": "9439839c-cf4e-5d3f-b3a5-3977577f7e76",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": 1350,
-        "content": "import pandas as pd\n\n# The ground cells with the minutes the GPU step found each in shadow that\n# day (shadow_min) and the share of the day's window that is (shadow_share,\n# in %). The step hands on the cells, input_0's first layer, with its result\n# under compute, and the day's steps as its third layer. A cell it marked -1\n# lies under a roof in this scenario, so it is left out.\ncells = [!! input_0:input_0 !!]\nsteps = [!! input_0:input_2 !!]\n# The GPU step hands its layers on as GeoJSON, in longitude and latitude.\nif cells.crs is None:\n    cells = cells.set_crs(4326)\nif \"shadow_min\" not in cells.columns:\n    cells[\"shadow_min\"] = [row.get(\"shadow_min\") if isinstance(row, dict) else None for row in cells[\"compute\"]]\ncells[\"shadow_min\"] = pd.to_numeric(cells[\"shadow_min\"])\ncells = cells[cells[\"shadow_min\"] >= 0].copy()\nwindow = float(pd.to_numeric(steps[\"minutes\"]).sum())\ncells[\"shadow_share\"] = 100 * cells[\"shadow_min\"] / window\ncells = cells[[\"col\", \"row\", \"x\", \"y\", \"on_block\", \"shadow_min\", \"shadow_share\", \"geometry\"]]\ncells.metadata = {\"layerType\": \"polygons\"}\nreturn cells\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Keep each open-ground cell's minutes in shadow and their share of the day's window.",
-        "metadata": {
-          "keywords": [],
-          "copiedFrom": [
-            "755fbc3c-68d1-50cf-ae8e-f72f9dac8413"
-          ]
-        },
-        "title": "Read shadow per cell"
-      },
-      {
-        "id": "da085a5c-60a6-5023-80b0-1f5a1dfc0e06",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": 1800,
-        "content": "import pandas as pd\n\n# The share of Block 1259's open ground in shadow at each step of the day\n# (share, in %), with the step's time and minutes and the day's window, as a\n# table the day's plot reads. The GPU step hands on the steps, input_0's\n# first layer, with its result under compute.\nsteps = [!! input_0:input_0 !!]\nif \"share\" not in steps.columns:\n    steps[\"share\"] = [row.get(\"share\") if isinstance(row, dict) else None for row in steps[\"compute\"]]\nreturn pd.DataFrame({\n    \"time\": steps[\"time\"],\n    \"clock\": steps[\"clock\"],\n    \"share\": pd.to_numeric(steps[\"share\"]),\n    \"minutes\": pd.to_numeric(steps[\"minutes\"]),\n    \"day\": steps[\"day\"],\n    \"window_from\": steps[\"window_from\"],\n    \"window_to\": steps[\"window_to\"],\n})\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Keep the share of Block 1259's open ground in shadow at each step, with its time.",
-        "metadata": {
-          "keywords": [],
-          "copiedFrom": [
-            "ca233f8e-302e-5e89-977a-c93dd5f2abba"
-          ]
-        },
-        "title": "Read shadow on the block per step"
-      },
-      {
-        "id": "cb9f7863-af5c-5ace-a1f3-52027f8bf6f4",
-        "type": "curio.builtin/python-computation",
-        "x": 2580,
-        "y": 2250,
-        "content": "import pandas as pd\n\n# Each day of the year on Block 1259's open ground: the minutes it spends in\n# shadow over the day's window, on average (shadow_min), the same as text\n# (in_shadow), and the window, a row per day. The GPU step hands on the days,\n# input_0's first layer, with its result under compute.\ndef duration(minutes):\n    hours, rest = divmod(round(minutes), 60)\n    if not hours:\n        return f\"{rest} min\"\n    return f\"{hours} h {rest} min\" if rest else f\"{hours} h\"\n\n\ndays = [!! input_0:input_0 !!]\nif \"shadow_min\" not in days.columns:\n    days[\"shadow_min\"] = [row.get(\"shadow_min\") if isinstance(row, dict) else None for row in days[\"compute\"]]\ndays = pd.DataFrame({\n    \"date\": days[\"date\"],\n    \"shadow_min\": pd.to_numeric(days[\"shadow_min\"]),\n    \"window_from\": days[\"window_from\"],\n    \"window_to\": days[\"window_to\"],\n    \"window_min\": pd.to_numeric(days[\"window_min\"]),\n})\ndays[\"in_shadow\"] = [duration(minutes) for minutes in days[\"shadow_min\"]]\n# Each day's noon written as UTC, so a plot draws the same date in a browser\n# anywhere.\ndays[\"time\"] = days[\"date\"] + \"T12:00:00Z\"\nreturn days\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Add up each day's time in shadow on Block 1259's open ground, a row per day of the year.",
-        "metadata": {
-          "keywords": [],
-          "copiedFrom": [
-            "95b43de1-57a0-507a-8770-4c476dd1f4ec"
-          ]
-        },
-        "title": "Read shadow on the block per day"
-      },
-      {
-        "id": "d89f7440-724b-578f-b68f-896974b76ade",
-        "type": "curio.builtin/python-computation",
-        "x": 3225,
-        "y": 1350,
-        "content": "import numpy as np\n\n# What the map colors: the cells in shadow at all that day, by the share of\n# the day's window they spend in it (in %), in classes 5 points wide, each\n# drawn at its middle. Cells of a class that touch become one area: cell by\n# cell, the two scenarios' maps would outgrow the data a shared dashboard\n# carries. The map sets the scale from 0 to 100, so both maps color a share\n# alike.\nSTEP = 5\nshaded = input_0.loc[input_0[\"shadow_share\"] > 0, [\"shadow_share\", \"geometry\"]]\nshaded = shaded.assign(shadow_share=(np.ceil(shaded[\"shadow_share\"] / STEP) - 0.5) * STEP)\nshown = shaded.dissolve(by=\"shadow_share\", as_index=False).explode(index_parts=False).reset_index(drop=True)\nshown.metadata = {\"layerType\": \"polygons\"}\nreturn shown\n",
-        "out": "DEFAULT",
-        "in": "DEFAULT",
-        "goal": "Gather the cells in shadow into classes of the share of the day's window for the map.",
-        "metadata": {
-          "keywords": [],
-          "copiedFrom": [
-            "6336c9a7-c75a-527f-9b35-254eb952b512"
-          ]
-        },
-        "title": "Keep shaded cells for the map"
+        "title": "Measure shade on Block 1259 through the year"
       },
       {
         "id": "6cb649f2-b091-5fcc-8214-1e76ee7b94e4",
         "type": "curio.builtin/autk-grammar",
-        "x": 3870,
+        "x": 1935,
         "y": 1350,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"isPick\": true,\n        \"getFnv\": \"shadow_share\",\n        \"getFnvType\": \"quantitative\",\n        \"isColorMap\": true,\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"colorMapRange\": [\n          0,\n          100\n        ],\n        \"stroke\": false,\n        \"opacity\": 0.9,\n        \"title\": \"Shadow (% of the day's window)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0,\n          \"opacityMax\": 0.9,\n          \"gamma\": 0.0001\n        },\n        \"legend\": true,\n        \"title\": \"Shadow (share of the day's window)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Map the shadow on the open ground with the proposed building, with the buildings, Block 1259 and the streets.",
@@ -440,10 +904,10 @@
       },
       {
         "id": "d0649118-6943-5803-86a0-e9f3e56c8fb6",
-        "type": "curio.builtin/python-computation",
-        "x": 4915,
+        "type": "curio.rasterization/raster-calculator",
+        "x": 2980,
         "y": 0,
-        "content": "# The shade the proposed building adds on each open-ground cell that day:\n# the minutes in shadow with it (input_1) less the minutes without it\n# (input_0), cell by cell. The cells under the building itself are not\n# ground with it, so they drop out.\nwithout, with_building = input_0, input_1\nadded = with_building.merge(without[[\"col\", \"row\", \"shadow_min\"]], on=[\"col\", \"row\"], suffixes=(\"\", \"_without\"))\nadded[\"added_min\"] = added[\"shadow_min\"] - added[\"shadow_min_without\"]\nadded = added[[\"col\", \"row\", \"x\", \"y\", \"on_block\", \"added_min\", \"geometry\"]]\nadded.metadata = {\"layerType\": \"polygons\"}\nreturn added\n",
+        "content": "# The shade the proposed building adds on each cell of open ground that day:\n# the minutes in shade with it (input_1) less the minutes without it (input_0),\n# cell by cell. The cells under the building itself are not ground with it, so\n# they have no value here.\nfrom scout_rasters.raster_algebra import raster_calculate\n\nreturn raster_calculate(\"subtract\", [input_1, input_0], output_file=curio_output_file)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Subtract each open-ground cell's minutes in shadow without the proposed building from its minutes with it.",
@@ -455,12 +919,12 @@
       {
         "id": "93f86091-2454-52f6-920a-dd11f6e39cda",
         "type": "curio.builtin/python-computation",
-        "x": 5560,
+        "x": 3625,
         "y": 0,
-        "content": "import math\n\nimport geopandas as gpd\nimport pandas as pd\nfrom shapely.geometry import box\n\n# What the map colors: the cells the proposed building shades at all, by the\n# minutes it adds, the scale topped at the 90th percentile of them so the far\n# reach of its shadow stays visible beside the cells next to it, which it\n# shades almost all day. input_0 is the shade added per cell, input_1 the\n# buildings with the proposed one.\nshaded = input_0.loc[input_0[\"added_min\"] > 0, [\"added_min\", \"geometry\"]].copy()\nif len(shaded):\n    top = float(shaded[\"added_min\"].quantile(0.9))\n    shaded[\"added_shown\"] = shaded[\"added_min\"].clip(upper=top)\n    # Autark's legend runs from the layer's lowest value to its highest, so\n    # two small cells hidden under the proposed building hold the whole\n    # minutes below and above them: the legend reads from floor to ceiling.\n    low, high = math.floor(shaded[\"added_shown\"].min()), math.ceil(shaded[\"added_shown\"].max())\n    tower = input_1[input_1[\"status\"] != \"Existing\"].to_crs(shaded.crs).union_all().centroid\n    side = 1e-6\n    anchors = gpd.GeoDataFrame(\n        {\"added_shown\": [float(low), float(high)]},\n        geometry=[box(tower.x - side, tower.y - side, tower.x, tower.y),\n                  box(tower.x, tower.y, tower.x + side, tower.y + side)],\n        crs=shaded.crs,\n    )\n    shaded = pd.concat([shaded, anchors], ignore_index=True)\nshaded.metadata = {\"layerType\": \"polygons\"}\nreturn shaded\n",
+        "content": "import math\nfrom pathlib import Path\n\nimport numpy as np\nimport rasterio\n\n# What the map colors: the minutes the proposed building adds to each cell,\n# topped at the 90th percentile of the cells it shades at all, rounded up to a\n# whole minute, so the far reach of its shadow stays visible beside the cells\n# next to it, which it shades almost all day. The minutes are 32-bit floats, so\n# they are read to a thousandth: 170.00002 is 170.\nadded = input_0.read(input_0.descriptions.index(\"shade_minutes\") + 1)\nshaded = added[added > 0]\nif len(shaded):\n    added = np.minimum(added, math.ceil(np.quantile(shaded, 0.9).round(3)))\n\npath = curio_output_file(f\"{Path(input_0.name).stem}-shown.tif\")\nwith rasterio.open(path, \"w\", **{**input_0.profile, \"count\": 1}) as raster:\n    raster.write(added, 1)\nreturn rasterio.open(path)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Keep the cells the proposed building shades and set the map's color scale.",
+        "goal": "Top the shade the proposed building adds at its 90th percentile, for the map's color scale.",
         "metadata": {
           "keywords": []
         },
@@ -469,9 +933,9 @@
       {
         "id": "90e511a7-098e-5cbf-b7c3-759e11ef6439",
         "type": "curio.builtin/autk-grammar",
-        "x": 6205,
+        "x": 4270,
         "y": -450,
-        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"isPick\": true,\n        \"getFnv\": \"added_shown\",\n        \"getFnvType\": \"quantitative\",\n        \"isColorMap\": true,\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"stroke\": false,\n        \"opacity\": 0.9,\n        \"title\": \"Shade added (minutes)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
+        "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_4 !!]\",\n        \"color\": \"#d5d9df\",\n        \"stroke\": false,\n        \"title\": \"Streets\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"status\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapInterpolator\": \"schemeTableau10\",\n        \"title\": \"Building\"\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"getFnv\": \"band_1\",\n        \"colorMapInterpolator\": \"interpolateRdPu\",\n        \"transferFunction\": {\n          \"mode\": \"far-zero\",\n          \"opacityMin\": 0,\n          \"opacityMax\": 0.9,\n          \"gamma\": 0.0001\n        },\n        \"legend\": true,\n        \"title\": \"Shade added (minutes)\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#ffd166\",\n        \"stroke\": \"#e09f00\",\n        \"opacity\": 0.4,\n        \"title\": \"Block 1259\"\n      }\n    ]\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Map the shade the proposed building adds that day, with Block 1259, the buildings and the streets.",
@@ -490,9 +954,9 @@
       {
         "id": "2b37c095-3ed8-5653-847f-28f3850733ee",
         "type": "curio.builtin/vis-vega",
-        "x": 5560,
+        "x": 3625,
         "y": 450,
-        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"data\": {\n    \"name\": \"[!! inputs !!]\"\n  },\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"line\",\n        \"point\": true\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"time\",\n          \"type\": \"temporal\",\n          \"scale\": {\n            \"type\": \"utc\"\n          },\n          \"axis\": {\n            \"format\": \"%-I %p\",\n            \"tickMinStep\": 3600000\n          },\n          \"title\": null\n        },\n        \"y\": {\n          \"field\": \"share\",\n          \"type\": \"quantitative\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              100\n            ]\n          },\n          \"title\": \"In shadow (%)\"\n        },\n        \"color\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"scale\": [!! scenario colors !!],\n          \"sort\": [!! scenario order !!],\n          \"legend\": {\n            \"orient\": \"top\",\n            \"direction\": \"vertical\",\n            \"title\": null,\n            \"labelLimit\": 0\n          }\n        },\n        \"strokeWidth\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"sort\": [!! scenario order !!],\n          \"scale\": {\n            \"range\": [\n              5,\n              2\n            ]\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"scenario_name\",\n            \"type\": \"nominal\",\n            \"title\": \"Scenario\"\n          },\n          {\n            \"field\": \"clock\",\n            \"type\": \"nominal\",\n            \"title\": \"Time\"\n          },\n          {\n            \"field\": \"share\",\n            \"type\": \"quantitative\",\n            \"title\": \"In shadow (%)\",\n            \"format\": \".0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row == 1\"\n        },\n        {\n          \"calculate\": \"'Counted from ' + datum.window_from + ' to ' + datum.window_to\",\n          \"as\": \"window\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"baseline\": \"top\",\n        \"fontSize\": 11,\n        \"fontWeight\": \"bold\",\n        \"color\": \"#333\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width / 2\"\n          }\n        },\n        \"y\": {\n          \"value\": {\n            \"expr\": \"height + 22\"\n          }\n        },\n        \"text\": {\n          \"field\": \"window\",\n          \"type\": \"nominal\"\n        }\n      }\n    }\n  ]\n}\n",
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"data\": {\n    \"name\": \"[!! inputs !!]\"\n  },\n  \"transform\": [\n    {\n      \"calculate\": \"100 * datum.shade_share\",\n      \"as\": \"share\"\n    }\n  ],\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"line\",\n        \"point\": true\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"time\",\n          \"type\": \"temporal\",\n          \"scale\": {\n            \"type\": \"utc\"\n          },\n          \"axis\": {\n            \"format\": \"%-I %p\",\n            \"tickMinStep\": 3600000\n          },\n          \"title\": null\n        },\n        \"y\": {\n          \"field\": \"share\",\n          \"type\": \"quantitative\",\n          \"scale\": {\n            \"domain\": [\n              0,\n              100\n            ]\n          },\n          \"title\": \"In shadow (%)\"\n        },\n        \"color\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"title\": \"Scenario\",\n          \"scale\": [!! scenario colors !!],\n          \"sort\": [!! scenario order !!],\n          \"legend\": {\n            \"orient\": \"top\",\n            \"direction\": \"vertical\",\n            \"title\": null,\n            \"labelLimit\": 0\n          }\n        },\n        \"strokeWidth\": {\n          \"field\": \"scenario_name\",\n          \"type\": \"nominal\",\n          \"sort\": [!! scenario order !!],\n          \"scale\": {\n            \"range\": [\n              5,\n              2\n            ]\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"scenario_name\",\n            \"type\": \"nominal\",\n            \"title\": \"Scenario\"\n          },\n          {\n            \"field\": \"clock\",\n            \"type\": \"nominal\",\n            \"title\": \"Time\"\n          },\n          {\n            \"field\": \"share\",\n            \"type\": \"quantitative\",\n            \"title\": \"In shadow (%)\",\n            \"format\": \".0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row == 1\"\n        },\n        {\n          \"calculate\": \"'Counted from ' + datum.counted_from + ' to ' + datum.counted_to\",\n          \"as\": \"window\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"baseline\": \"top\",\n        \"fontSize\": 11,\n        \"fontWeight\": \"bold\",\n        \"color\": \"#333\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width / 2\"\n          }\n        },\n        \"y\": {\n          \"value\": {\n            \"expr\": \"height + 22\"\n          }\n        },\n        \"text\": {\n          \"field\": \"window\",\n          \"type\": \"nominal\"\n        }\n      }\n    }\n  ]\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Plot the share of Block 1259's open ground in shadow through the day picked, a line per scenario, with the day's window.",
@@ -511,9 +975,9 @@
       {
         "id": "756ef4b8-cbed-5c42-abc5-f3bac5ee294b",
         "type": "curio.builtin/vis-vega",
-        "x": 5560,
+        "x": 3625,
         "y": 1125,
-        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"data\": {\n    \"name\": \"[!! inputs !!]\"\n  },\n  \"transform\": [\n    {\n      \"calculate\": \"datum.shadow_min / 60\",\n      \"as\": \"hours\"\n    }\n  ],\n  \"mark\": {\n    \"type\": \"line\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"time\",\n      \"type\": \"temporal\",\n      \"scale\": {\n        \"type\": \"utc\",\n        \"domain\": [\n          {\n            \"year\": 2027,\n            \"month\": 1,\n            \"date\": 1,\n            \"utc\": true\n          },\n          {\n            \"year\": 2027,\n            \"month\": 12,\n            \"date\": 31,\n            \"hours\": 23,\n            \"minutes\": 59,\n            \"utc\": true\n          }\n        ]\n      },\n      \"axis\": {\n        \"format\": \"%b\",\n        \"tickMinStep\": 2419200000\n      },\n      \"title\": \"Day (2027)\"\n    },\n    \"y\": {\n      \"field\": \"hours\",\n      \"type\": \"quantitative\",\n      \"scale\": {\n        \"zero\": false\n      },\n      \"title\": \"In shadow (h)\"\n    },\n    \"color\": {\n      \"field\": \"scenario_name\",\n      \"type\": \"nominal\",\n      \"title\": \"Scenario\",\n      \"scale\": [!! scenario colors !!],\n      \"sort\": [!! scenario order !!],\n      \"legend\": {\n        \"orient\": \"top\",\n        \"direction\": \"horizontal\",\n        \"title\": null,\n        \"labelLimit\": 0\n      }\n    },\n    \"strokeWidth\": {\n      \"field\": \"scenario_name\",\n      \"type\": \"nominal\",\n      \"sort\": [!! scenario order !!],\n      \"scale\": {\n        \"range\": [\n          4,\n          1.5\n        ]\n      }\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"scenario_name\",\n        \"type\": \"nominal\",\n        \"title\": \"Scenario\"\n      },\n      {\n        \"field\": \"date\",\n        \"type\": \"nominal\",\n        \"title\": \"Day\"\n      },\n      {\n        \"field\": \"in_shadow\",\n        \"type\": \"nominal\",\n        \"title\": \"In shadow\"\n      },\n      {\n        \"field\": \"window_from\",\n        \"type\": \"nominal\",\n        \"title\": \"Counted from\"\n      },\n      {\n        \"field\": \"window_to\",\n        \"type\": \"nominal\",\n        \"title\": \"To\"\n      }\n    ]\n  }\n}\n",
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"data\": {\n    \"name\": \"[!! inputs !!]\"\n  },\n  \"transform\": [\n    {\n      \"calculate\": \"toDate(datum.day + 'T12:00:00Z')\",\n      \"as\": \"time\"\n    },\n    {\n      \"calculate\": \"datum.shade_minutes / 60\",\n      \"as\": \"hours\"\n    },\n    {\n      \"calculate\": \"round(datum.shade_minutes)\",\n      \"as\": \"whole\"\n    },\n    {\n      \"calculate\": \"replace(floor(datum.whole / 60) + ' h ' + datum.whole % 60 + ' min', /^0 h | 0 min$/, '')\",\n      \"as\": \"in_shadow\"\n    }\n  ],\n  \"mark\": {\n    \"type\": \"line\"\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"time\",\n      \"type\": \"temporal\",\n      \"scale\": {\n        \"type\": \"utc\",\n        \"domain\": [\n          {\n            \"year\": 2027,\n            \"month\": 1,\n            \"date\": 1,\n            \"utc\": true\n          },\n          {\n            \"year\": 2027,\n            \"month\": 12,\n            \"date\": 31,\n            \"hours\": 23,\n            \"minutes\": 59,\n            \"utc\": true\n          }\n        ]\n      },\n      \"axis\": {\n        \"format\": \"%b\",\n        \"tickMinStep\": 2419200000\n      },\n      \"title\": \"Day (2027)\"\n    },\n    \"y\": {\n      \"field\": \"hours\",\n      \"type\": \"quantitative\",\n      \"scale\": {\n        \"zero\": false\n      },\n      \"title\": \"In shadow (h)\"\n    },\n    \"color\": {\n      \"field\": \"scenario_name\",\n      \"type\": \"nominal\",\n      \"title\": \"Scenario\",\n      \"scale\": [!! scenario colors !!],\n      \"sort\": [!! scenario order !!],\n      \"legend\": {\n        \"orient\": \"top\",\n        \"direction\": \"horizontal\",\n        \"title\": null,\n        \"labelLimit\": 0\n      }\n    },\n    \"strokeWidth\": {\n      \"field\": \"scenario_name\",\n      \"type\": \"nominal\",\n      \"sort\": [!! scenario order !!],\n      \"scale\": {\n        \"range\": [\n          4,\n          1.5\n        ]\n      }\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"scenario_name\",\n        \"type\": \"nominal\",\n        \"title\": \"Scenario\"\n      },\n      {\n        \"field\": \"day\",\n        \"type\": \"nominal\",\n        \"title\": \"Day\"\n      },\n      {\n        \"field\": \"in_shadow\",\n        \"type\": \"nominal\",\n        \"title\": \"In shadow\"\n      },\n      {\n        \"field\": \"counted_from\",\n        \"type\": \"nominal\",\n        \"title\": \"Counted from\"\n      },\n      {\n        \"field\": \"counted_to\",\n        \"type\": \"nominal\",\n        \"title\": \"To\"\n      }\n    ]\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Plot Block 1259's open ground's time in shadow on each day of 2027, a line per scenario.",
@@ -532,9 +996,9 @@
       {
         "id": "6920455d-0912-512e-8c3e-97d0ed207152",
         "type": "curio.builtin/python-computation",
-        "x": 4915,
+        "x": 2980,
         "y": 1800,
-        "content": "import calendar\n\nimport numpy as np\nimport pandas as pd\n\n# The shade the proposed building adds on Block 1259's open ground a day (its\n# time in shadow with the building less its time without it, day by day),\n# month by month: the average over the month's days and their standard\n# deviation, in whole minutes. input_0 is the scenario without the proposed\n# building, input_1 the one with it, a row per day each.\nwithout, with_building = input_0, input_1\ndays = without[[\"date\", \"shadow_min\"]].merge(\n    with_building[[\"date\", \"shadow_min\"]], on=\"date\", suffixes=(\"_without\", \"_with\"))\nadded = days[\"shadow_min_with\"] - days[\"shadow_min_without\"]\nrows = []\nfor month, minutes in added.groupby(pd.to_datetime(days[\"date\"]).dt.month):\n    rows.append({\n        \"Month\": calendar.month_name[month],\n        # The spread of the month's own days, all of them (ddof 0).\n        \"Shade added per day (average ± standard deviation)\":\n            f\"{round(float(minutes.mean()))} ± {round(float(np.std(minutes)))} min\",\n    })\nreturn pd.DataFrame(rows)\n",
+        "content": "import calendar\n\nimport numpy as np\nimport pandas as pd\n\n# The shade the proposed building adds on Block 1259's open ground a day (its\n# time in shadow with the building less its time without it, day by day),\n# month by month: the average over the month's days and their standard\n# deviation, in whole minutes. input_0 is the scenario without the proposed\n# building, input_1 the one with it, a row per day each.\nwithout, with_building = input_0, input_1\ndays = without[[\"day\", \"month\", \"shade_minutes\"]].merge(\n    with_building[[\"day\", \"shade_minutes\"]], on=\"day\", suffixes=(\"_without\", \"_with\"))\nadded = days[\"shade_minutes_with\"] - days[\"shade_minutes_without\"]\nrows = []\nfor month, minutes in added.groupby(days[\"month\"].astype(int)):\n    rows.append({\n        \"Month\": calendar.month_name[month],\n        # The spread of the month's own days, all of them (ddof 0).\n        \"Shade added per day (average ± standard deviation)\":\n            f\"{round(float(minutes.mean()))} ± {round(float(np.std(minutes)))} min\",\n    })\nreturn pd.DataFrame(rows)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Average the shade the proposed building adds to Block 1259's open ground a day over each month, with the standard deviation.",
@@ -546,7 +1010,7 @@
       {
         "id": "cc1be78d-9348-5650-9a91-d98f08959fcd",
         "type": "curio.builtin/vis-simple",
-        "x": 5560,
+        "x": 3625,
         "y": 1800,
         "content": "",
         "out": "DEFAULT",
@@ -567,18 +1031,18 @@
     ],
     "edges": [
       {
-        "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-e891762d-1198-5a8c-b43a-b41b22582249in",
-        "source": "e6bf2bc2-e88b-570d-8b5c-b121a93e5f42",
-        "target": "e891762d-1198-5a8c-b43a-b41b22582249",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-3c72fe30-65b0-5a65-a3a6-3ee0d55ca00bin",
+        "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
+        "target": "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-e891762d-1198-5a8c-b43a-b41b22582249in_1",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-8f8b8c77-6778-56b8-a500-39601670fee7in",
         "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
-        "target": "e891762d-1198-5a8c-b43a-b41b22582249",
+        "target": "8f8b8c77-6778-56b8-a500-39601670fee7",
         "sourceHandle": "out",
-        "targetHandle": "in_1"
+        "targetHandle": "in"
       },
       {
         "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cin",
@@ -595,95 +1059,67 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1in",
+        "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-40cd8471-74e1-57d4-8fb0-954cfb444c38in",
         "source": "e6bf2bc2-e88b-570d-8b5c-b121a93e5f42",
-        "target": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
+        "target": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-e891762d-1198-5a8c-b43a-b41b22582249out-6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1in_1",
-        "source": "e891762d-1198-5a8c-b43a-b41b22582249",
-        "target": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-        "sourceHandle": "out",
-        "targetHandle": "in_1"
-      },
-      {
-        "id": "reactflow__edge-e891762d-1198-5a8c-b43a-b41b22582249out-7e4abb6d-a6df-538b-ba78-eff580600cbdin",
-        "source": "e891762d-1198-5a8c-b43a-b41b22582249",
-        "target": "7e4abb6d-a6df-538b-ba78-eff580600cbd",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1out-7e4abb6d-a6df-538b-ba78-eff580600cbdin_1",
-        "source": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-        "target": "7e4abb6d-a6df-538b-ba78-eff580600cbd",
-        "sourceHandle": "out",
-        "targetHandle": "in_1"
-      },
-      {
-        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-7e4abb6d-a6df-538b-ba78-eff580600cbdin_2",
+        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-40cd8471-74e1-57d4-8fb0-954cfb444c38in_1",
         "source": "8f8b8c77-6778-56b8-a500-39601670fee7",
-        "target": "7e4abb6d-a6df-538b-ba78-eff580600cbd",
+        "target": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
+        "sourceHandle": "out",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cout-40cd8471-74e1-57d4-8fb0-954cfb444c38in_2",
+        "source": "2be9fdd4-c902-5a3e-af89-e0ad66f45a2c",
+        "target": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
         "sourceHandle": "out",
         "targetHandle": "in_2"
       },
       {
-        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-50a5d9e8-a6f1-5386-b26a-4ad8e5076c17in",
+        "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-78ab6b3a-d83b-5a9f-8d7d-d6645ae4674bin",
+        "source": "e6bf2bc2-e88b-570d-8b5c-b121a93e5f42",
+        "target": "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-78ab6b3a-d83b-5a9f-8d7d-d6645ae4674bin_1",
         "source": "8f8b8c77-6778-56b8-a500-39601670fee7",
-        "target": "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1out-50a5d9e8-a6f1-5386-b26a-4ad8e5076c17in_1",
-        "source": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-        "target": "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17",
+        "target": "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-3c72fe30-65b0-5a65-a3a6-3ee0d55ca00bout-d01c6cc7-690f-5186-9730-0b3821fe7c85in",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-78ab6b3a-d83b-5a9f-8d7d-d6645ae4674bin_2",
+        "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
+        "target": "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
+        "sourceHandle": "out",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-e6bf2bc2-e88b-570d-8b5c-b121a93e5f42out-56ea6137-763a-5a7d-8d26-6da8489225ebin",
+        "source": "e6bf2bc2-e88b-570d-8b5c-b121a93e5f42",
+        "target": "56ea6137-763a-5a7d-8d26-6da8489225eb",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-3c72fe30-65b0-5a65-a3a6-3ee0d55ca00bout-56ea6137-763a-5a7d-8d26-6da8489225ebin_1",
         "source": "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
-        "target": "d01c6cc7-690f-5186-9730-0b3821fe7c85",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1out-d01c6cc7-690f-5186-9730-0b3821fe7c85in_1",
-        "source": "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-        "target": "d01c6cc7-690f-5186-9730-0b3821fe7c85",
+        "target": "56ea6137-763a-5a7d-8d26-6da8489225eb",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-7e4abb6d-a6df-538b-ba78-eff580600cbdout-755fbc3c-68d1-50cf-ae8e-f72f9dac8413in",
-        "source": "7e4abb6d-a6df-538b-ba78-eff580600cbd",
-        "target": "755fbc3c-68d1-50cf-ae8e-f72f9dac8413",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-56ea6137-763a-5a7d-8d26-6da8489225ebin_2",
+        "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
+        "target": "56ea6137-763a-5a7d-8d26-6da8489225eb",
         "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-50a5d9e8-a6f1-5386-b26a-4ad8e5076c17out-ca233f8e-302e-5e89-977a-c93dd5f2abbain",
-        "source": "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17",
-        "target": "ca233f8e-302e-5e89-977a-c93dd5f2abba",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-d01c6cc7-690f-5186-9730-0b3821fe7c85out-95b43de1-57a0-507a-8770-4c476dd1f4ecin",
-        "source": "d01c6cc7-690f-5186-9730-0b3821fe7c85",
-        "target": "95b43de1-57a0-507a-8770-4c476dd1f4ec",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-755fbc3c-68d1-50cf-ae8e-f72f9dac8413out-6336c9a7-c75a-527f-9b35-254eb952b512in",
-        "source": "755fbc3c-68d1-50cf-ae8e-f72f9dac8413",
-        "target": "6336c9a7-c75a-527f-9b35-254eb952b512",
-        "sourceHandle": "out",
-        "targetHandle": "in"
+        "targetHandle": "in_2"
       },
       {
         "id": "reactflow__edge-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cout-58433a36-c808-5c66-98dc-1b82661d8944in",
@@ -693,8 +1129,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-6336c9a7-c75a-527f-9b35-254eb952b512out-58433a36-c808-5c66-98dc-1b82661d8944in_1",
-        "source": "6336c9a7-c75a-527f-9b35-254eb952b512",
+        "id": "reactflow__edge-40cd8471-74e1-57d4-8fb0-954cfb444c38out-58433a36-c808-5c66-98dc-1b82661d8944in_1",
+        "source": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
         "target": "58433a36-c808-5c66-98dc-1b82661d8944",
         "sourceHandle": "out",
         "targetHandle": "in_1"
@@ -721,95 +1157,67 @@
         "targetHandle": "in_4"
       },
       {
-        "id": "reactflow__edge-cc3e211a-6d1f-5b77-8afa-0918a1378fc0out-72b34012-476a-50d2-abf3-f6c271a50f54in",
+        "id": "reactflow__edge-cc3e211a-6d1f-5b77-8afa-0918a1378fc0out-6388ba90-1e00-5a67-ba49-4838fb507b12in",
         "source": "cc3e211a-6d1f-5b77-8afa-0918a1378fc0",
-        "target": "72b34012-476a-50d2-abf3-f6c271a50f54",
+        "target": "6388ba90-1e00-5a67-ba49-4838fb507b12",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-e891762d-1198-5a8c-b43a-b41b22582249out-72b34012-476a-50d2-abf3-f6c271a50f54in_1",
-        "source": "e891762d-1198-5a8c-b43a-b41b22582249",
-        "target": "72b34012-476a-50d2-abf3-f6c271a50f54",
-        "sourceHandle": "out",
-        "targetHandle": "in_1"
-      },
-      {
-        "id": "reactflow__edge-e891762d-1198-5a8c-b43a-b41b22582249out-905ccc99-694a-519b-93b4-5f22778d5c32in",
-        "source": "e891762d-1198-5a8c-b43a-b41b22582249",
-        "target": "905ccc99-694a-519b-93b4-5f22778d5c32",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-72b34012-476a-50d2-abf3-f6c271a50f54out-905ccc99-694a-519b-93b4-5f22778d5c32in_1",
-        "source": "72b34012-476a-50d2-abf3-f6c271a50f54",
-        "target": "905ccc99-694a-519b-93b4-5f22778d5c32",
-        "sourceHandle": "out",
-        "targetHandle": "in_1"
-      },
-      {
-        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-905ccc99-694a-519b-93b4-5f22778d5c32in_2",
+        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-6388ba90-1e00-5a67-ba49-4838fb507b12in_1",
         "source": "8f8b8c77-6778-56b8-a500-39601670fee7",
-        "target": "905ccc99-694a-519b-93b4-5f22778d5c32",
+        "target": "6388ba90-1e00-5a67-ba49-4838fb507b12",
+        "sourceHandle": "out",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cout-6388ba90-1e00-5a67-ba49-4838fb507b12in_2",
+        "source": "2be9fdd4-c902-5a3e-af89-e0ad66f45a2c",
+        "target": "6388ba90-1e00-5a67-ba49-4838fb507b12",
         "sourceHandle": "out",
         "targetHandle": "in_2"
       },
       {
-        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-85ff60ea-93e6-551d-aae1-eeac331a801cin",
+        "id": "reactflow__edge-cc3e211a-6d1f-5b77-8afa-0918a1378fc0out-72a6a972-b81c-5bb9-9f38-27745a6ecf71in",
+        "source": "cc3e211a-6d1f-5b77-8afa-0918a1378fc0",
+        "target": "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-8f8b8c77-6778-56b8-a500-39601670fee7out-72a6a972-b81c-5bb9-9f38-27745a6ecf71in_1",
         "source": "8f8b8c77-6778-56b8-a500-39601670fee7",
-        "target": "85ff60ea-93e6-551d-aae1-eeac331a801c",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-72b34012-476a-50d2-abf3-f6c271a50f54out-85ff60ea-93e6-551d-aae1-eeac331a801cin_1",
-        "source": "72b34012-476a-50d2-abf3-f6c271a50f54",
-        "target": "85ff60ea-93e6-551d-aae1-eeac331a801c",
+        "target": "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-3c72fe30-65b0-5a65-a3a6-3ee0d55ca00bout-69d11a2b-ff38-5c9f-901e-173c7d9102aein",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-72a6a972-b81c-5bb9-9f38-27745a6ecf71in_2",
+        "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
+        "target": "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
+        "sourceHandle": "out",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-cc3e211a-6d1f-5b77-8afa-0918a1378fc0out-e4809fe2-6f9a-58c8-9a53-7f057ef94839in",
+        "source": "cc3e211a-6d1f-5b77-8afa-0918a1378fc0",
+        "target": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
+        "sourceHandle": "out",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-3c72fe30-65b0-5a65-a3a6-3ee0d55ca00bout-e4809fe2-6f9a-58c8-9a53-7f057ef94839in_1",
         "source": "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
-        "target": "69d11a2b-ff38-5c9f-901e-173c7d9102ae",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-72b34012-476a-50d2-abf3-f6c271a50f54out-69d11a2b-ff38-5c9f-901e-173c7d9102aein_1",
-        "source": "72b34012-476a-50d2-abf3-f6c271a50f54",
-        "target": "69d11a2b-ff38-5c9f-901e-173c7d9102ae",
+        "target": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-905ccc99-694a-519b-93b4-5f22778d5c32out-9439839c-cf4e-5d3f-b3a5-3977577f7e76in",
-        "source": "905ccc99-694a-519b-93b4-5f22778d5c32",
-        "target": "9439839c-cf4e-5d3f-b3a5-3977577f7e76",
+        "id": "reactflow__edge-f621df4f-9471-5b08-b29f-cd7fd34b22faout-e4809fe2-6f9a-58c8-9a53-7f057ef94839in_2",
+        "source": "f621df4f-9471-5b08-b29f-cd7fd34b22fa",
+        "target": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
         "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-85ff60ea-93e6-551d-aae1-eeac331a801cout-da085a5c-60a6-5023-80b0-1f5a1dfc0e06in",
-        "source": "85ff60ea-93e6-551d-aae1-eeac331a801c",
-        "target": "da085a5c-60a6-5023-80b0-1f5a1dfc0e06",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-69d11a2b-ff38-5c9f-901e-173c7d9102aeout-cb9f7863-af5c-5ace-a1f3-52027f8bf6f4in",
-        "source": "69d11a2b-ff38-5c9f-901e-173c7d9102ae",
-        "target": "cb9f7863-af5c-5ace-a1f3-52027f8bf6f4",
-        "sourceHandle": "out",
-        "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-9439839c-cf4e-5d3f-b3a5-3977577f7e76out-d89f7440-724b-578f-b68f-896974b76adein",
-        "source": "9439839c-cf4e-5d3f-b3a5-3977577f7e76",
-        "target": "d89f7440-724b-578f-b68f-896974b76ade",
-        "sourceHandle": "out",
-        "targetHandle": "in"
+        "targetHandle": "in_2"
       },
       {
         "id": "reactflow__edge-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cout-6cb649f2-b091-5fcc-8214-1e76ee7b94e4in",
@@ -819,8 +1227,8 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-d89f7440-724b-578f-b68f-896974b76adeout-6cb649f2-b091-5fcc-8214-1e76ee7b94e4in_1",
-        "source": "d89f7440-724b-578f-b68f-896974b76ade",
+        "id": "reactflow__edge-6388ba90-1e00-5a67-ba49-4838fb507b12out-6cb649f2-b091-5fcc-8214-1e76ee7b94e4in_1",
+        "source": "6388ba90-1e00-5a67-ba49-4838fb507b12",
         "target": "6cb649f2-b091-5fcc-8214-1e76ee7b94e4",
         "sourceHandle": "out",
         "targetHandle": "in_1"
@@ -855,15 +1263,15 @@
         "type": "Interaction"
       },
       {
-        "id": "reactflow__edge-755fbc3c-68d1-50cf-ae8e-f72f9dac8413out-d0649118-6943-5803-86a0-e9f3e56c8fb6in",
-        "source": "755fbc3c-68d1-50cf-ae8e-f72f9dac8413",
+        "id": "reactflow__edge-40cd8471-74e1-57d4-8fb0-954cfb444c38out-d0649118-6943-5803-86a0-e9f3e56c8fb6in",
+        "source": "40cd8471-74e1-57d4-8fb0-954cfb444c38",
         "target": "d0649118-6943-5803-86a0-e9f3e56c8fb6",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-9439839c-cf4e-5d3f-b3a5-3977577f7e76out-d0649118-6943-5803-86a0-e9f3e56c8fb6in_1",
-        "source": "9439839c-cf4e-5d3f-b3a5-3977577f7e76",
+        "id": "reactflow__edge-6388ba90-1e00-5a67-ba49-4838fb507b12out-d0649118-6943-5803-86a0-e9f3e56c8fb6in_1",
+        "source": "6388ba90-1e00-5a67-ba49-4838fb507b12",
         "target": "d0649118-6943-5803-86a0-e9f3e56c8fb6",
         "sourceHandle": "out",
         "targetHandle": "in_1"
@@ -874,13 +1282,6 @@
         "target": "93f86091-2454-52f6-920a-dd11f6e39cda",
         "sourceHandle": "out",
         "targetHandle": "in"
-      },
-      {
-        "id": "reactflow__edge-cc3e211a-6d1f-5b77-8afa-0918a1378fc0out-93f86091-2454-52f6-920a-dd11f6e39cdain_1",
-        "source": "cc3e211a-6d1f-5b77-8afa-0918a1378fc0",
-        "target": "93f86091-2454-52f6-920a-dd11f6e39cda",
-        "sourceHandle": "out",
-        "targetHandle": "in_1"
       },
       {
         "id": "reactflow__edge-2be9fdd4-c902-5a3e-af89-e0ad66f45a2cout-90e511a7-098e-5cbf-b7c3-759e11ef6439in",
@@ -918,43 +1319,43 @@
         "targetHandle": "in_4"
       },
       {
-        "id": "reactflow__edge-ca233f8e-302e-5e89-977a-c93dd5f2abbaout-2b37c095-3ed8-5653-847f-28f3850733eein",
-        "source": "ca233f8e-302e-5e89-977a-c93dd5f2abba",
+        "id": "reactflow__edge-78ab6b3a-d83b-5a9f-8d7d-d6645ae4674bout-2b37c095-3ed8-5653-847f-28f3850733eein",
+        "source": "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
         "target": "2b37c095-3ed8-5653-847f-28f3850733ee",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-da085a5c-60a6-5023-80b0-1f5a1dfc0e06out-2b37c095-3ed8-5653-847f-28f3850733eein_1",
-        "source": "da085a5c-60a6-5023-80b0-1f5a1dfc0e06",
+        "id": "reactflow__edge-72a6a972-b81c-5bb9-9f38-27745a6ecf71out-2b37c095-3ed8-5653-847f-28f3850733eein_1",
+        "source": "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
         "target": "2b37c095-3ed8-5653-847f-28f3850733ee",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-95b43de1-57a0-507a-8770-4c476dd1f4ecout-756ef4b8-cbed-5c42-abc5-f3bac5ee294bin",
-        "source": "95b43de1-57a0-507a-8770-4c476dd1f4ec",
+        "id": "reactflow__edge-56ea6137-763a-5a7d-8d26-6da8489225ebout-756ef4b8-cbed-5c42-abc5-f3bac5ee294bin",
+        "source": "56ea6137-763a-5a7d-8d26-6da8489225eb",
         "target": "756ef4b8-cbed-5c42-abc5-f3bac5ee294b",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-cb9f7863-af5c-5ace-a1f3-52027f8bf6f4out-756ef4b8-cbed-5c42-abc5-f3bac5ee294bin_1",
-        "source": "cb9f7863-af5c-5ace-a1f3-52027f8bf6f4",
+        "id": "reactflow__edge-e4809fe2-6f9a-58c8-9a53-7f057ef94839out-756ef4b8-cbed-5c42-abc5-f3bac5ee294bin_1",
+        "source": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
         "target": "756ef4b8-cbed-5c42-abc5-f3bac5ee294b",
         "sourceHandle": "out",
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-95b43de1-57a0-507a-8770-4c476dd1f4ecout-6920455d-0912-512e-8c3e-97d0ed207152in",
-        "source": "95b43de1-57a0-507a-8770-4c476dd1f4ec",
+        "id": "reactflow__edge-56ea6137-763a-5a7d-8d26-6da8489225ebout-6920455d-0912-512e-8c3e-97d0ed207152in",
+        "source": "56ea6137-763a-5a7d-8d26-6da8489225eb",
         "target": "6920455d-0912-512e-8c3e-97d0ed207152",
         "sourceHandle": "out",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-cb9f7863-af5c-5ace-a1f3-52027f8bf6f4out-6920455d-0912-512e-8c3e-97d0ed207152in_1",
-        "source": "cb9f7863-af5c-5ace-a1f3-52027f8bf6f4",
+        "id": "reactflow__edge-e4809fe2-6f9a-58c8-9a53-7f057ef94839out-6920455d-0912-512e-8c3e-97d0ed207152in_1",
+        "source": "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
         "target": "6920455d-0912-512e-8c3e-97d0ed207152",
         "sourceHandle": "out",
         "targetHandle": "in_1"
@@ -967,7 +1368,10 @@
         "targetHandle": "in"
       }
     ],
-    "packages": [],
+    "packages": [
+      "curio.rasterization@1",
+      "curio.shade@1"
+    ],
     "datasets": [
       {
         "datasetId": "data.nyc.crown-heights-1550-bedford",
@@ -985,14 +1389,9 @@
         "color": "#2a9d8f",
         "description": "The existing buildings alone cast shadow.",
         "nodes": [
-          "6eaa947f-44ae-52e9-9c1d-ab93da3bf2d1",
-          "7e4abb6d-a6df-538b-ba78-eff580600cbd",
-          "50a5d9e8-a6f1-5386-b26a-4ad8e5076c17",
-          "d01c6cc7-690f-5186-9730-0b3821fe7c85",
-          "755fbc3c-68d1-50cf-ae8e-f72f9dac8413",
-          "ca233f8e-302e-5e89-977a-c93dd5f2abba",
-          "95b43de1-57a0-507a-8770-4c476dd1f4ec",
-          "6336c9a7-c75a-527f-9b35-254eb952b512",
+          "40cd8471-74e1-57d4-8fb0-954cfb444c38",
+          "78ab6b3a-d83b-5a9f-8d7d-d6645ae4674b",
+          "56ea6137-763a-5a7d-8d26-6da8489225eb",
           "58433a36-c808-5c66-98dc-1b82661d8944"
         ],
         "set": "set-without",
@@ -1002,7 +1401,6 @@
           "6f07cb25-d7cc-5fe5-abf4-cfadafdffb59",
           "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
           "8f8b8c77-6778-56b8-a500-39601670fee7",
-          "e891762d-1198-5a8c-b43a-b41b22582249",
           "2be9fdd4-c902-5a3e-af89-e0ad66f45a2c"
         ],
         "outcomes": [
@@ -1022,14 +1420,9 @@
         "description": "The proposed building, added by the Map Editor, and the existing buildings cast shadow.",
         "nodes": [
           "cc3e211a-6d1f-5b77-8afa-0918a1378fc0",
-          "72b34012-476a-50d2-abf3-f6c271a50f54",
-          "905ccc99-694a-519b-93b4-5f22778d5c32",
-          "85ff60ea-93e6-551d-aae1-eeac331a801c",
-          "69d11a2b-ff38-5c9f-901e-173c7d9102ae",
-          "9439839c-cf4e-5d3f-b3a5-3977577f7e76",
-          "da085a5c-60a6-5023-80b0-1f5a1dfc0e06",
-          "cb9f7863-af5c-5ace-a1f3-52027f8bf6f4",
-          "d89f7440-724b-578f-b68f-896974b76ade",
+          "6388ba90-1e00-5a67-ba49-4838fb507b12",
+          "72a6a972-b81c-5bb9-9f38-27745a6ecf71",
+          "e4809fe2-6f9a-58c8-9a53-7f057ef94839",
           "6cb649f2-b091-5fcc-8214-1e76ee7b94e4"
         ],
         "set": "set-without",
@@ -1039,7 +1432,6 @@
           "6f07cb25-d7cc-5fe5-abf4-cfadafdffb59",
           "3c72fe30-65b0-5a65-a3a6-3ee0d55ca00b",
           "8f8b8c77-6778-56b8-a500-39601670fee7",
-          "e891762d-1198-5a8c-b43a-b41b22582249",
           "2be9fdd4-c902-5a3e-af89-e0ad66f45a2c"
         ],
         "outcomes": [

@@ -113,3 +113,31 @@ test("a width that turns its legend off is heard, and the plot compiles to the s
     expect(vega).toEqual(compiled(plot.spec).vega);
   }
 });
+
+/** What *plot* makes of *rows*, a row for each its marks draw, by the vega the app bundles. */
+async function drawn(plot: Plot, rows: Record<string, unknown>[]): Promise<any[]> {
+  const { View, parse } = require("vega");
+  const view = new View(parse(compiled({ ...plot.spec, datasets: { inputs: rows } }).vega), { renderer: "none" });
+  await view.runAsync();
+  const names = Object.keys(view.getState({ data: () => true, signals: () => false }).data);
+  const made = names.map((name) => view.data(name)).filter((held) => held[0] && ("in_shadow" in held[0] || "share" in held[0]));
+  view.finalize();
+  return made[made.length - 1];
+}
+
+test("the year's plot places each day at its noon and says its shade as a clock does", async () => {
+  const year = PLOTS.find((plot) => plot.name.includes("each day of 2027"))!;
+  // Rows as a Measure Shade by day gives them: the day is a text, and Vega-Lite reads no dates out of a text the spec makes.
+  const minutes = [0.4, 26.4, 59.6, 119.7, 232.8, 240];
+  const rows = minutes.map((shade_minutes, at) => ({ day: `2027-0${at + 1}-01`, shade_minutes, scenario_name: "Without the proposed building" }));
+  const days = await drawn(year, rows);
+  expect(days.map((day) => day.time)).toEqual(rows.map((row) => Date.parse(`${row.day}T12:00:00Z`)));
+  expect(days.map((day) => day.in_shadow)).toEqual(["0 min", "26 min", "1 h", "2 h", "3 h 53 min", "4 h"]);
+});
+
+test("the day's plot draws a share as a percentage", async () => {
+  const day = PLOTS.find((plot) => plot.name.includes("through the day"))!;
+  const row = { time: "2027-12-21T08:51:12Z", clock: "8:51 AM EST", counted_from: "8:46 AM EST", counted_to: "3:01 PM EST", shade_share: 0.86, scenario_name: "With the proposed building" };
+  const [step] = await drawn(day, [row]);
+  expect(step.share).toBeCloseTo(86, 9);
+});

@@ -792,11 +792,13 @@
       "Vega-Lite",
       "GeoPandas",
       "Pandas",
-      "GPU compute"
+      "GPU compute",
+      "SCOUT"
     ],
     "data_type": [
       "Tables",
-      "Geometries"
+      "Geometries",
+      "Rasters"
     ]
   }
 }

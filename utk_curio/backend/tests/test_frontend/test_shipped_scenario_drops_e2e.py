@@ -17,8 +17,9 @@ scenario has no saved output in the copy. Then, in an empty dataflow:
    saved.
 2. Run scenario ends with every last node of what the drop brought done: the
    scenario's own, or a shared outcome that landed with it.
-3. Expanded, each of those shows its output: a map drawn, a chart drawn, or
-   the result of a code node. Each map gets a close-up. A Map Editor node
+3. Expanded, each of those shows its output: a map drawn, a chart drawn, the
+   result of a code node, or what a package's Autark node with no view says it
+   computed. Each map gets a close-up. A Map Editor node
    among the scenario's nodes edits on a map it feeds and is linked to, one of
    those last nodes, and lists the layers it is fed there. A frame of the
    whole dataflow is taken.
@@ -40,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect
 
 from .test_scenario_drop_e2e import (
@@ -79,6 +81,7 @@ from .utils import (
     wait_for_run_guard_released,
     watch_node_run,
 )
+from .workflow_spec import normalize_type
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -171,6 +174,13 @@ _OUTPUT_JS = """(id) => {
     const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
     const output = node && node.data && node.data.output;
     return output ? { code: output.code, content: String(output.content || '') } : null;
+}"""
+
+#: Whether an Autark node with no view says what its run computed.
+_COMPUTED_JS = r"""(id) => {
+    const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
+    const output = node && node.data && node.data.output;
+    return !!output && output.code === 'success' && /^Computed \d+ layers?: \S/.test(String(output.content));
 }"""
 
 
@@ -310,6 +320,13 @@ def test_a_shipped_scenario_drops_from_a_project_never_run_and_runs(
         elif node_type.startswith(VEGA):
             frame_nodes(page, [node_id])
             assert_vega_canvas_rendered(page, node_id)
+        elif normalize_type(node_type) == "AUTK_GRAMMAR":
+            try:
+                page.wait_for_function(_COMPUTED_JS, arg=node_id, timeout=15000)
+            except PlaywrightTimeoutError:
+                raise AssertionError(
+                    f"{outcome['label']} ({node_id}) does not say what it computed: {page.evaluate(_OUTPUT_JS, node_id)}"
+                ) from None
         else:
             output = page.evaluate(_OUTPUT_JS, node_id)
             assert output and output["code"] == "success" and "Saved to file:" in output["content"], (
