@@ -274,6 +274,10 @@ class TestTowersOnThePark:
                 visitor.waits_for("the maps of summer", lambda: _drew(visitor.page, PINNED_MAPS))
                 sent = {line.rsplit("/steps/", 1)[1].split("?", 1)[0] for line in _steps_sent(visitor.asked)}
                 assert {"without-shade", "built-shade", "half-shade", "who-casts-it"} <= sent, f"the visitor's page measured {sorted(sent)}{visitor.story()}"
+
+                # What is compared next is of the season picked before it, and not of the owner's, whose shade is the saved one.
+                _set(visitor.page, CHANGE, "To scenario", "2")
+                visitor.waits_for("summer with the towers as built", lambda: _answers(visitor.page, JUNE, STREETS, BUILT, canvas=False))
                 assert not visitor.page_errors, visitor.story()
         finally:
             visitor.close()
