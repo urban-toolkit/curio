@@ -125,8 +125,11 @@ def _gained(page) -> dict[str, tuple]:
         return {}
 
 
-def _answers(page, first_day: str, where: str, scenario: str) -> None:
-    """**Totals** gives the walkthrough's hectares for *scenario* over the city without the towers."""
+def _answers(page, first_day: str, where: str, scenario: str, *, canvas: bool = True) -> None:
+    """**Totals** gives the walkthrough's hectares for *scenario* over the city without the towers. On the canvas it is
+    brought into view first."""
+    if canvas:
+        frame_nodes(page, [TOTALS])
     told = GAINED[(first_day, where, scenario)]
 
     def near() -> bool:
@@ -222,6 +225,7 @@ class TestTowersOnThePark:
         form.get_by_test_id("interaction-field-name").fill("The meadow")
         form.get_by_test_id("interaction-form-submit").click()
         _commit(page, STUDY_AREA, [STUDY_AREA, "study-area-shade", CHANGE], [SHADE_MAP], below=len(_below(FLOW, STUDY_AREA)))
+        frame_nodes(page, [TOTALS])
         _wait_until(page, lambda: list(_gained(page)), [PARK, "The meadow", STREETS], "each area has a row, and the rest of the ground", timeout_ms=RUN_MS)
         _answers(page, NOVEMBER, PARK, BUILT)
 
@@ -229,6 +233,7 @@ class TestTowersOnThePark:
         frame_nodes(page, [STUDY_AREA])
         edit.get_by_test_id("interaction-undo").click()
         edit.get_by_test_id("interaction-update").click()
+        frame_nodes(page, [TOTALS])
         _wait_until(page, lambda: list(_gained(page)), [PARK, STREETS], "the park alone is studied again", timeout_ms=RUN_MS)
 
     def test_a_visitor_with_no_sign_in_compares_and_changes_the_season_on_the_dashboard(
@@ -247,7 +252,7 @@ class TestTowersOnThePark:
             with street_tiles(visitor.page):
                 visitor.opens(_serve_hosted(workflow_frontend, park.backend, monkeypatch), park.dataflow)
                 visitor.waits_for("what the owner's run kept", lambda: _drew(visitor.page, PINNED_MAPS))
-                visitor.waits_for("the owner's answers", lambda: _answers(visitor.page, NOVEMBER, PARK, BUILT))
+                visitor.waits_for("the owner's answers", lambda: _answers(visitor.page, NOVEMBER, PARK, BUILT, canvas=False))
                 assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
                 save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard", sweep_toasts=True)
                 carried = visitor.page.evaluate("() => document.querySelector('script#curio-dashboard-payload').textContent.length")
@@ -255,10 +260,10 @@ class TestTowersOnThePark:
                 assert carried < 25e6 * 0.75
 
                 _set(visitor.page, CHANGE, "To scenario", "3")
-                visitor.waits_for("the shorter towers", lambda: _answers(visitor.page, NOVEMBER, PARK, HALF))
+                visitor.waits_for("the shorter towers", lambda: _answers(visitor.page, NOVEMBER, PARK, HALF, canvas=False))
                 picked = time.monotonic()
                 _set(visitor.page, DAYS, "First day, or any of the year", JUNE)
-                visitor.waits_for("summer", lambda: _answers(visitor.page, JUNE, STREETS, HALF))
+                visitor.waits_for("summer", lambda: _answers(visitor.page, JUNE, STREETS, HALF, canvas=False))
                 record_property("another_season_seconds", round(time.monotonic() - picked, 1))
                 visitor.waits_for("the maps of summer", lambda: _drew(visitor.page, PINNED_MAPS))
                 sent = {line.rsplit("/steps/", 1)[1].split("?", 1)[0] for line in _steps_sent(visitor.asked)}
