@@ -15,6 +15,7 @@ import {
     describeReferenceProblems,
     resolveReferences,
     waitsForData,
+    withMenu,
     type CodeLanguage,
     type InputScope,
 } from "../../utils/references/codeReferences";
@@ -45,6 +46,9 @@ type WidgetsEditorProps = {
     onResolveError: (message: string) => void;
     /** The node's wired inputs, which its input and column references name. */
     inputs?: InputScope[];
+    /** Asks for the value of each of *inputs* while a widget's form is open,
+     * which lists what a menu can take its choices from. */
+    onReadInputs?: (on: boolean) => void;
     /** Wired circles that hold no value yet: a run waits for them. */
     emptyInputs?: number[];
     /** The node's selection tags, `[!! selection name !!]`, saved at metadata.selections. */
@@ -84,6 +88,7 @@ function WidgetsEditor({
     grammar,
     onResolveError,
     inputs = NO_INPUTS,
+    onReadInputs,
     emptyInputs = NO_SLOTS,
     selections = NO_SELECTIONS,
     onSelectionsChange = keepSelections,
@@ -102,6 +107,10 @@ function WidgetsEditor({
         () => ({ widgets, inputs, selections }),
         [widgets, inputs, selections],
     );
+    const shown = useMemo(() => widgets.map((widget) => withMenu(widget, inputs)), [widgets, inputs]);
+    // Only Python code reads a menu.
+    const sources = language === "python" ? inputs : NO_INPUTS;
+    useEffect(() => onReadInputs?.(editing !== null && language === "python"), [editing, language]);
 
     useEffect(() => {
         if (markersDirtyBypass.current) {
@@ -154,12 +163,13 @@ function WidgetsEditor({
                     No widgets yet. Add one, then drag its tag into the code.
                 </p>
             ) : null}
-            {widgets.map((widget) =>
+            {widgets.map((widget, at) =>
                 editing?.mode === "edit" && editing.name === widget.name ? (
                     <WidgetForm
                         key={widget.name}
                         initial={widget}
                         others={widgets.filter((w) => w.name !== widget.name)}
+                        inputs={sources}
                         onSave={(next) => saveEdited(widget, next)}
                         onCancel={() => setEditing(null)}
                     />
@@ -174,7 +184,7 @@ function WidgetsEditor({
                         <WidgetTag name={widget.name} disabled={frozen} />
                         <span className={styles.rowControl}>
                             <WidgetControl
-                                widget={widget}
+                                widget={shown[at]}
                                 value={effectiveValue(widget)}
                                 disabled={disableWidgets || (valuesOnly && !changeableOnDashboard(widget))}
                                 onChange={(value) => setValue(widget.name, value)}
@@ -208,6 +218,7 @@ function WidgetsEditor({
             {valuesOnly ? null : editing?.mode === "add" ? (
                 <WidgetForm
                     others={widgets}
+                    inputs={sources}
                     onSave={(def) => {
                         onWidgetsChange([...widgets, def]);
                         setEditing(null);

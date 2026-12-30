@@ -48,6 +48,7 @@ import {
   indexLevelsOf,
   inputName,
   layerCall,
+  menuChoices,
   parseReference,
   referenceText,
   resolveReferences,
@@ -82,7 +83,9 @@ import {
   CHOICE_KINDS,
   NUMERIC_KINDS,
   WIDGET_KIND_LABELS,
+  choicesFrom,
   effectiveValue,
+  isMenu,
   listedChoices,
   type WidgetDef,
   type WidgetValue,
@@ -1001,6 +1004,26 @@ function rangeText(options: WidgetDef["options"]): string | null {
   return bounds ?? (step ? `Step ${formatNumber(options?.step as number)}` : null);
 }
 
+/** A menu's pick, how many choices it has and which node they come from, and
+ * what its chip writes once one is picked. */
+function menuLines(widget: WidgetDef, { inputs }: ReferenceScope, language: CodeLanguage): React.ReactNode {
+  const pick = effectiveValue(widget);
+  const input = inputs.find(({ slot }) => slot === choicesFrom(widget)?.slot);
+  const source = input && (input.label ?? inputName(input.slot));
+  const choices = input ? menuChoices(widget, input).choices : null;
+  return (
+    <>
+      <Line>Choice: {pick === "" ? "nothing picked yet" : widgetValueText(pick)}</Line>
+      {choices ? (
+        <Line tone="muted">Its {countOf(choices.length, "choice comes", "choices come")} from {source}.</Line>
+      ) : input && !input.reading ? (
+        <Line tone="muted">Its choices come from {source}, which has not run.</Line>
+      ) : null}
+      {pick === "" ? null : <Line tone="mono">writes {widgetLiteral(pick, language)}</Line>}
+    </>
+  );
+}
+
 /** A widget's control and value, its choices or range, and what its chip writes. */
 function widgetLines(widget: WidgetDef, language: CodeLanguage): React.ReactNode {
   const value = effectiveValue(widget);
@@ -1035,7 +1058,7 @@ function widgetParts(name: string, scope: ReferenceScope, language: CodeLanguage
     </Head>
   );
   if (!widget) return { kind: "widget", head, body: <Line>This node has no widget named {name}.</Line> };
-  return { kind: "widget", head, body: widgetLines(widget, language) };
+  return { kind: "widget", head, body: isMenu(widget) ? menuLines(widget, scope, language) : widgetLines(widget, language) };
 }
 
 function selectionParts(inner: string, name: string, scope: ReferenceScope, data?: ChipPreviewData): Parts {
