@@ -1,13 +1,14 @@
 """The Crown Heights example's four days and its table of the months, shared
-by the CPU reference (``test_scripts/test_bedford_shadow_example.py``, a NumPy
-mirror of the example's GPU steps) and the dashboard e2e
-(``test_frontend/test_crown_heights_dashboard_e2e.py``, the GPU itself), so
-the GPU has to give what the CPU does.
+by the CPU reference (``test_scripts/test_bedford_shadow_example.py``, exact
+rays in shapely over the example's own buildings, ground and sun) and the
+dashboard e2e (``test_frontend/test_crown_heights_dashboard_e2e.py``, the
+example's Measure Shade nodes on a graphics card), so the graphics card has to
+give what the exact rays do.
 
 A day's row holds its window as the day's plot shows it, the time the window
-counts, and the CPU's minutes in shadow on Block 1259's open ground that day,
+counts, and the exact minutes in shadow on Block 1259's open ground that day,
 which the year's plot draws. A month's row holds the table's text and the
-CPU's figures before rounding.
+exact figures before rounding.
 """
 
 SPRING = {
@@ -16,8 +17,8 @@ SPRING = {
     "From": "8:30 AM EDT",
     "To": "5:38 PM EDT",
     "Time counted": "9 h 8 min",
-    "Without the proposed building": 275.9,
-    "With the proposed building": 275.9,
+    "Without the proposed building": 277.54,
+    "With the proposed building": 277.54,
     # Nor at the equinoxes: only in winter is the sun low enough.
     "Added": 0.0,
 }
@@ -28,9 +29,9 @@ WINTER = {
     "From": "8:46 AM EST",
     "To": "3:01 PM EST",
     "Time counted": "6 h 15 min",
-    "Without the proposed building": 235.16,
-    "With the proposed building": 260.73,
-    "Added": 25.57,
+    "Without the proposed building": 232.94,
+    "With the proposed building": 258.71,
+    "Added": 25.77,
 }
 
 SUMMER = {
@@ -39,8 +40,8 @@ SUMMER = {
     "From": "6:55 AM EDT",
     "To": "7:00 PM EDT",
     "Time counted": "12 h 5 min",
-    "Without the proposed building": 330.81,
-    "With the proposed building": 330.81,
+    "Without the proposed building": 337.49,
+    "With the proposed building": 337.49,
     # The proposed building's shadow never reaches the block in summer.
     "Added": 0.0,
 }
@@ -51,8 +52,8 @@ FALL = {
     "From": "8:14 AM EDT",
     "To": "5:22 PM EDT",
     "Time counted": "9 h 7 min",
-    "Without the proposed building": 275.76,
-    "With the proposed building": 275.76,
+    "Without the proposed building": 277.5,
+    "With the proposed building": 277.5,
     "Added": 0.0,
 }
 
@@ -75,8 +76,8 @@ def _month(name: str, shown: str, average: float, sd: float) -> dict:
 #: standard deviation, in minutes. Only from November to February does its
 #: shadow reach the block, and in October on a few days.
 MONTHS = (
-    _month("January", "19 ± 4 min", 19.38, 3.86),
-    _month("February", "2 ± 2 min", 2.15, 2.38),
+    _month("January", "20 ± 4 min", 20.37, 3.67),
+    _month("February", "2 ± 3 min", 2.42, 2.61),
     _month("March", "0 ± 0 min", 0.0, 0.0),
     _month("April", "0 ± 0 min", 0.0, 0.0),
     _month("May", "0 ± 0 min", 0.0, 0.0),
@@ -84,23 +85,31 @@ MONTHS = (
     _month("July", "0 ± 0 min", 0.0, 0.0),
     _month("August", "0 ± 0 min", 0.0, 0.0),
     _month("September", "0 ± 0 min", 0.0, 0.0),
-    _month("October", "0 ± 1 min", 0.47, 0.73),
-    _month("November", "13 ± 6 min", 13.46, 6.39),
-    _month("December", "25 ± 1 min", 24.55, 1.05),
+    _month("October", "1 ± 1 min", 0.53, 0.85),
+    _month("November", "14 ± 7 min", 14.45, 6.66),
+    _month("December", "25 ± 1 min", 25.0, 0.86),
 )
 
-#: How far the GPU's minutes may sit from the CPU's. The GPU works in 32-bit
-#: floats but may divide and fuse a multiply and an add its own way, so a ray
-#: that grazes a cell's edge can land on the other side of it: a day's
-#: minutes move by a sliver of a minute.
+#: Block 1259's open ground, in square meters: the 1 m cells in its outline
+#: whose middles no roof covers.
+OPEN_GROUND_M2 = 5201
+
+#: How far the graphics card's open ground may sit from that: a cell whose
+#: middle lies on the edge of a roof can fall on either side of it.
+OPEN_GROUND_TOLERANCE_M2 = 8
+
+#: How far the graphics card's minutes may sit from the exact ones. It looks at
+#: the city from the sun, in pictures of 1,024 texels a side here, and takes a
+#: place for lit when what hides it is less than a meter nearer to the sun, so
+#: the foot of a wall is lit a little too long. On an M1 the four days sit 0.08
+#: to 0.36 min from the exact ones.
 TOLERANCE_MIN = 1.0
 
-#: How far the GPU's figure for a month may sit from the CPU's before the
-#: table rounds it. Of 2027's 11.7 million rays a scenario on the block,
-#: Metal and SwiftShader put 79, at 12 steps, on the other side of a cell's
-#: edge from the CPU. A ray is 0.017 min of a day, and those 79 moved a
-#: month's average or deviation by 0.012 min at most. October's average, 0.47,
-#: sits 0.03 min from the edge between "0" and "1", so the table may show
+#: How far the graphics card's figure for a month may sit from the exact one
+#: before the table rounds it. The day's error is nearly the same with the
+#: proposed building and without it, so what it adds is closer: on an M1 no
+#: month's average or deviation is more than 0.003 min off. October's average,
+#: 0.53, sits 0.03 min from the edge between "0" and "1", so the table may show
 #: either.
 MONTH_TOLERANCE_MIN = 0.25
 
@@ -116,7 +125,7 @@ def minutes(text: str) -> float:
 
 
 def average_and_sd(text: str) -> tuple[int, int]:
-    """A month's cell as the table shows it ("19 ± 4 min"): its average and
+    """A month's cell as the table shows it ("20 ± 4 min"): its average and
     standard deviation, in whole minutes."""
     average, plus_minus, sd, unit = text.split()
     assert plus_minus == "±" and unit == "min", text
