@@ -152,6 +152,24 @@
       "problems": ["[!! data !!]: Data is picked by input_0.camera, and input_0 has no edge. Connect one to that circle."]
     },
     {
+      "name": "a picked dataset widget whose input's edge was deleted is refused, whatever the other inputs hold",
+      "language": "python",
+      "code": "data = curio_load_data([!! data !!])",
+      "widgets": [{"name": "data", "type": "dataset", "label": "Data", "default": "", "options": {"pickedBy": "input_?.camera", "choices": {"W042": "data.test.w042-records"}}}],
+      "inputs": [{"slot": 0, "dataType": "dict", "value": {"camera": "W042"}}],
+      "expected": "data = curio_load_data([!! data !!])",
+      "problems": ["[!! data !!]: Data is picked by input_?.camera, and the edge for this input was deleted. Write input_<k>.camera in its pickedBy, for a circle that has one."]
+    },
+    {
+      "name": "a dataset widget a whole input picked is refused the same way once that input's edge was deleted",
+      "language": "python",
+      "code": "# [!! data !!]\nsrc = curio_load_data([!! data !!])",
+      "widgets": [{"name": "data", "type": "dataset", "label": "Depth", "default": "", "options": {"pickedBy": "input_?", "choices": {"2020 - 2050": "data.test.depth-2020"}}}],
+      "inputs": [{"slot": 0, "dataType": "str", "value": "2020 - 2050"}],
+      "expected": "# \nsrc = curio_load_data([!! data !!])",
+      "problems": ["[!! data !!]: Depth is picked by input_?, and the edge for this input was deleted. Write input_<k> in its pickedBy, for a circle that has one."]
+    },
+    {
       "name": "a picked dataset widget whose input holds no such key is refused",
       "language": "python",
       "code": "data = curio_load_data([!! data !!])",

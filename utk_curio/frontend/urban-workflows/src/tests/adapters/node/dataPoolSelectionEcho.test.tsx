@@ -94,7 +94,8 @@ test("a selection and another pool's propagation are echoes; new data is not", a
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(2));
   const [, echoed, echoOptions] = outputCallback.mock.calls[1];
   expect(echoOptions).toEqual({ selectionEcho: true });
-  expect(Object.values(echoed.data.interacted)).toEqual(["0", "1", "0"]);
+  // Held as the table's columns are, a list: a run that is sent the table with them reads both.
+  expect(echoed.data.interacted).toEqual(["0", "1", "0"]);
 
   // Another pool's propagation flips the toggle and leaves the input alone.
   await act(async () => {
@@ -141,7 +142,7 @@ test("a selection coming back on one of a pool's two inputs goes on as an echo; 
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(2));
   const [, echoed, options] = outputCallback.mock.calls[1];
   expect(options).toEqual({ selectionEcho: true });
-  expect(Object.values(echoed.data[0].data.interacted)).toEqual(["0", "1", "0"]);
+  expect(echoed.data[0].data.interacted).toEqual(["0", "1", "0"]);
 
   await act(async () => {
     rerender({ d: { ...base, input: inputs(lit, frame()) } as unknown as NodeBehaviorData });

@@ -47,7 +47,7 @@ import {
 } from "./buildingHeight";
 import { systemOfLayer } from "./geoCrs";
 import { resolveGeometryField } from "./geometryField";
-import { readGrammarInput, type GrammarFrame, type GrammarInput, type RasterPayload } from "./grammarInput";
+import { readGrammarInput, withNoRows, type GrammarFrame, type GrammarInput, type RasterPayload } from "./grammarInput";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { lazyRows, toRows, type Row } from "./rowSource";
 import type { PointValue } from "./selectionMatch";
@@ -1306,13 +1306,16 @@ export function withInputNames(
  * those a map draws as map tiles (utils/mapTiledInputs `mapTiledFrames`), are
  * no tables: the others keep the names they have beside them. A table the
  * document places, in a system Autark cannot place it by, is refused in words
- * (`systemOfLayer`).
+ * (`systemOfLayer`). With `noRows: true`, the tables with no rows that a Data
+ * Pool names beside its tabs are among them, as a view's are, so a node whose
+ * document reads one says that it has none.
  */
 export function autkSourcesFrom(
-  read: GrammarInput,
+  all: GrammarInput,
   spec: any,
-  opts: { alias?: boolean; asHeld?: boolean; leaveOut?: ReadonlySet<GrammarFrame> } = {},
+  opts: { alias?: boolean; asHeld?: boolean; leaveOut?: ReadonlySet<GrammarFrame>; noRows?: boolean } = {},
 ): PreparedAutkInput {
+  const read = opts.noRows ? withNoRows(all) : all;
   if (read.emptyReason) {
     return {
       sources: [],

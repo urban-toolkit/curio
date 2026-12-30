@@ -4,7 +4,7 @@
  * its node sets it. The node's code reads it as `[!! name !!]`, which a run
  * writes as the id, so `curio_load_data([!! data !!])` loads what was dropped.
  */
-import { effectiveValue, isPicked, normalizeWidgets, pickedChoices, type WidgetDef } from "./widgetModel";
+import { effectiveValue, gonePick, isPicked, normalizeWidgets, pickedChoices, type WidgetDef } from "./widgetModel";
 
 /** Whether *code* places a reference to the widget *name*. */
 function reads(code: string, name: string): boolean {
@@ -24,11 +24,13 @@ export function datasetWidgetReadBy(widgets: unknown, code: unknown): WidgetDef 
 /** Why a node whose *code* reads a dataset widget an input picks
  * (`options.pickedBy`) takes no drop of a file or a dataset, or null when it
  * takes one: what that input holds says which dataset it loads, and a drop
- * would say another. */
+ * would say another. One whose input's edge was deleted says that
+ * (`gonePick`). */
 export function pickedDropRefusal(widgets: unknown, code: unknown): string | null {
   const widget = datasetWidgetReadBy(widgets, code);
   if (!widget || !isPicked(widget)) return null;
-  return `${widget.label || widget.name} is picked by ${widget.options?.pickedBy}: change what that input holds to load another dataset.`;
+  return gonePick(widget)
+    ?? `${widget.label || widget.name} is picked by ${widget.options?.pickedBy}: change what that input holds to load another dataset.`;
 }
 
 /** Whether *code* reads any of *widgets*: a node whose template opens on its

@@ -141,6 +141,14 @@ test('a registered template keeps the loadsDataset flag its manifest declares', 
   expect(loadsDatasetOf('curio.builtin/python-computation@1')).toBeUndefined();
 });
 
+test("the canvas sends a Data Pool's inputs for their tabs to the nodes that go by them, as a run on the server gives them", () => {
+  const { goesByTabs, isDataPoolNodeType } = require('../../registry/declaredNodes');
+  const types = [...new Set(CASES.map(({ type }) => type))];
+
+  expect(Object.fromEntries(types.filter(goesByTabs).map((type) => [type, goesByTabs(type)]))).toEqual(cases.goesByTabs);
+  expect(types.filter(isDataPoolNodeType)).toEqual(cases.dataPools);
+});
+
 describe('the canvas rules that read what a template declares', () => {
   test('a dataset dropped on a node applies to it as to Data Loading when its template loads data', () => {
     const { canApplyDatasetToNode } = require('../../services/datasetCatalog/datasetApplication');

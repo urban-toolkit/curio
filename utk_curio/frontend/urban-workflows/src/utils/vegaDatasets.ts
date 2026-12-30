@@ -73,6 +73,28 @@ export function readsInputs(spec: any): boolean {
   );
 }
 
+/**
+ * The datasets the views of *spec* draw, by name: the one each view that holds
+ * no other names, or the nearest above it does, *first* where none does, and
+ * those its lookups read. One that brings rows of its own names none.
+ */
+export function datasetsDrawn(spec: any, first: string): Set<string> {
+  const drawn = new Set<string>();
+  const paths = viewPaths(spec);
+  const isAbove = (view: unknown) => paths.some((path) => path.length > 1 && path.slice(0, -1).includes(view as any));
+  for (const path of paths) {
+    const view = path[path.length - 1];
+    for (const step of Array.isArray(view.transform) ? view.transform : []) {
+      if (isObject(step?.from) && namesDataset(step.from.data)) drawn.add((step.from.data as { name: string }).name);
+    }
+    if (isAbove(view)) continue;
+    const data = [...path].reverse().map(({ data: own }) => own).find((own) => isObject(own));
+    if (data === undefined) drawn.add(first);
+    else if (namesDataset(data)) drawn.add((data as { name: string }).name);
+  }
+  return drawn;
+}
+
 /** Whether a spec reads a node's *inputCount* inputs as named datasets. */
 export function usesNamedDatasets(spec: any, inputCount: number): boolean {
   return inputCount > 1 || readsNamedDataBelowTop(spec) || readsInputs(spec);

@@ -1,5 +1,5 @@
 {
-  "description": "What a node is, by what its template declares: whether a dashboard or a scenario walks through it (passThrough), whether it makes no dataset of its own (nonProducing), and whether it loads the dataset it names, which its template declares with loadsDataset (loadsData). The canvas (registry/declaredNodes.ts and the rules that read it) and the backend (projects/template_grammars.py and the rules that read it) run every case. The packages below are registered beside curio.builtin@1, read from packages/; a type no template answers for is a built-in node by its id.",
+  "description": "What a node is, by what its template declares: whether a dashboard or a scenario walks through it (passThrough), whether it makes no dataset of its own (nonProducing), and whether it loads the dataset it names, which its template declares with loadsDataset (loadsData). Of the cases' types, goesByTabs lists those whose nodes go by the tables, layers or tabs their input holds, which are given a Data Pool's tabs in the place of its inputs, each with how it reads them (in a list, by their places in it; each as an input of its own; or the one the pool shows alone), and dataPools those that are Data Pools. The canvas (registry/declaredNodes.ts and the rules that read it) and the backend (projects/template_grammars.py and the rules that read it) run every case. The packages below are registered beside curio.builtin@1, read from packages/; a type no template answers for is a built-in node by its id.",
   "packages": [
     {
       "id": "acme.tools",
@@ -30,6 +30,12 @@
       ]
     }
   ],
+  "goesByTabs": {
+    "acme.tools/download@1": "counted", "acme.tools/map@1": "each", "acme.tools/photo-map@1": "each", "acme.tools/retouch@1": "counted",
+    "curio.builtin/autk-grammar@1": "each", "curio.builtin/data-export@1": "counted", "curio.builtin/data-summary@1": "one",
+    "curio.builtin/edit-features@1": "counted"
+  },
+  "dataPools": ["acme.tools/pool@1", "curio.builtin/data-pool@1", "curio.builtin/data-pool@7"],
   "cases": [
     {"name": "a package template named like Data Loading", "type": "acme.tools/data-loading@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "a package template named like Data Export", "type": "acme.tools/data-export@1", "passThrough": false, "nonProducing": false, "loadsData": false},
@@ -63,8 +69,11 @@
     {"name": "the built-in Autark node, with a spec that loads data", "type": "curio.builtin/autk-grammar@1", "content": "{\"data\": [{\"type\": \"osm\"}]}", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "the built-in Data Loading node", "type": "curio.builtin/data-loading@1", "passThrough": false, "nonProducing": false, "loadsData": true},
     {"name": "the built-in Data Export node", "type": "curio.builtin/data-export@1", "passThrough": false, "nonProducing": true, "loadsData": false},
+    {"name": "the built-in Data Summary node", "type": "curio.builtin/data-summary@1", "passThrough": false, "nonProducing": false, "loadsData": false},
+    {"name": "the built-in Map Editor", "type": "curio.builtin/edit-features@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "a built-in Data Export no template answers for", "type": "curio.builtin/data-export@7", "passThrough": false, "nonProducing": true, "loadsData": false},
     {"name": "the built-in Python Computation node", "type": "curio.builtin/python-computation@1", "passThrough": false, "nonProducing": false, "loadsData": false},
+    {"name": "the built-in JS Computation node", "type": "curio.builtin/js-computation@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "a built-in Data Pool no template answers for", "type": "curio.builtin/data-pool@7", "passThrough": true, "nonProducing": false, "loadsData": false},
     {"name": "a built-in Simple View no template answers for", "type": "curio.builtin/vis-simple@7", "passThrough": true, "nonProducing": true, "loadsData": false},
     {"name": "a built-in Autark node no template answers for, with a spec that draws", "type": "curio.builtin/autk-grammar@7", "content": "{\"map\": {\"layerRefs\": []}}", "passThrough": true, "nonProducing": false, "loadsData": false},

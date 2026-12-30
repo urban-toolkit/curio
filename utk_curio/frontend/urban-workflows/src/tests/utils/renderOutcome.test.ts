@@ -42,6 +42,20 @@ describe("renderOutcome", () => {
     expect(outcome.message).toContain("not at fault");
   });
 
+  it("names the table with no rows the document reads, and those of its input that have some", () => {
+    const outcome = renderOutcome({ rowsIn: 0, drawn: 0, emptyRefs: ["input_0", "input_0"], rowRefs: ["input_1", "input_2"] });
+    expect(outcome.cause).toBe("no-input-rows");
+    expect(outcome.message).toBe(
+      "rendered nothing: input_0 has no rows. This node's input has rows in input_1, input_2: a document that means one of those must "
+      + "name it. Else the upstream node that feeds input_0 is what must change.",
+    );
+    // With no other to read, the upstream alone is at fault. So it is when the document reads tables by names of their own.
+    const upstream = renderOutcome({ rowsIn: 0, drawn: 0 }).message;
+    expect(renderOutcome({ rowsIn: 0, drawn: 0, emptyRefs: ["input_0"], rowRefs: [] }).message).toBe(upstream);
+    expect(renderOutcome({ rowsIn: 0, drawn: 0, emptyRefs: ["spots"], rowRefs: ["towers"] }).message).toBe(upstream);
+    expect(renderOutcome({ rowsIn: 0, drawn: 0, emptyRefs: ["input_1_2"], rowRefs: ["towers"] }).message).toContain("input_1_2 has no rows");
+  });
+
   it("blames the UPSTREAM when nothing arrived", () => {
     const outcome = renderOutcome({ rowsIn: 0, drawn: 0 });
     expect(outcome.cause).toBe("no-input-rows");

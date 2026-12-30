@@ -112,4 +112,4 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
   };
 };
 // Its edits call a layer with no name by its place on the map, which draws a Data Pool's tabs.
-useEditFeaturesBehavior.byTabs = true;
+useEditFeaturesBehavior.byTabs = 'counted';

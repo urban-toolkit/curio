@@ -195,5 +195,5 @@ export const useDataSummaryBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   return { contentComponent };
 };
-// Its code summarizes the one table its input holds, a Data Pool's one tab when its other inputs have no rows.
-useDataSummaryBehavior.byTabs = true;
+// Its code summarizes the one table its input holds, a Data Pool's one tab when its other tables have no rows.
+useDataSummaryBehavior.byTabs = 'one';

@@ -18,6 +18,7 @@ import { NodeType } from '../constants';
 import type { CanvasRole } from '../providers/collab/participants';
 import { getBehavior, isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
+import type { ByTabs } from './types';
 
 /** The name a dataflow saved before node packages gives the Data Loading node. */
 const LEGACY_DATA_LOADING = 'DATA_LOADING';
@@ -87,14 +88,14 @@ export function isMapEditorNodeType(nodeType: string | null | undefined): boolea
 }
 
 /**
- * Whether a node of *nodeType* goes by the tables, layers or tabs its input
- * holds, as its behavior's own file says (`NodeBehaviorHook.byTabs`): its run is
- * sent the tabs of a Data Pool of several inputs (utils/flowOutputRef
- * `tabsAlone`), and any other node's the inputs themselves, each whole
- * (`executionInputRef`).
+ * How a node of *nodeType* goes by the tables, layers or tabs its input holds,
+ * as its behavior's own file says (`NodeBehaviorHook.byTabs`), or null for one
+ * that reads its input whole: its run is sent the tabs of a Data Pool
+ * (utils/flowOutputRef `tabsAlone`), and any other node's the inputs
+ * themselves (`executionInputRef`).
  */
-export function goesByTabs(nodeType: string | null | undefined): boolean {
-  return getBehavior(declaredBehavior(nodeType) ?? '')?.byTabs === true;
+export function goesByTabs(nodeType: string | null | undefined): ByTabs | null {
+  return getBehavior(declaredBehavior(nodeType) ?? '')?.byTabs ?? null;
 }
 
 /** Curio's behaviors that draw a node, or hand its input on, in the page. */

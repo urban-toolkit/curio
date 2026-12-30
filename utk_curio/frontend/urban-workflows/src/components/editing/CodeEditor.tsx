@@ -15,7 +15,7 @@ import { getCurrentProjectId } from "../../registry/projectPackagesStore";
 import { agentsDataflowId } from "../../services/agents/agentEditors";
 import { shouldSaveOutputOnRun } from "../../utils/saveOutputDataset";
 import { executionResultOutput } from "../../utils/executionResult";
-import { tabsAlone } from "../../utils/flowOutputRef";
+import { rowsAlone, tabsAlone } from "../../utils/flowOutputRef";
 import { restoredLine } from "../../utils/restoredOutputs";
 import { runKeyOf } from "../../utils/references/runKeys";
 import { registerRunNodeAction } from "./runNodeMonacoAction";
@@ -449,7 +449,7 @@ function CodeEditor({
             // backend sandbox — registry-driven dispatch, never another
             // hardcoded template-id literal. Its handler reads the rows the
             // input carries, a Data Pool's tabs.
-            void backendRun({ content: replacedCode, input: tabsAlone(data.input), dataflowId: runDataflowId }).then((outcome) => {
+            void backendRun({ content: replacedCode, input: rowsAlone(data.input), dataflowId: runDataflowId }).then((outcome) => {
                 if (outcome.ok) {
                     setOutputCallback({ code: "success", content: outcome.content, runKey });
                     markNodeExecuted(data.nodeId);
@@ -459,13 +459,14 @@ function CodeEditor({
             });
             return;
         }
+        const byTabs = goesByTabs(nodeType);
         const interpreter = (codeLanguage === "javascript" && data.jsInterpreter)
             ? data.jsInterpreter
             : data.pythonInterpreter;
         interpreter.interpretCode(
             code,
             replacedCode,
-            goesByTabs(nodeType) ? tabsAlone(data.input) : data.input,
+            byTabs === null ? data.input : tabsAlone(data.input, byTabs),
             data.inputTypes,
             (result: any) => processExecutionResult(result, runKey),
             nodeType,
