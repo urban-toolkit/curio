@@ -7,7 +7,7 @@
  *
  * - Each hands on its one new table, after Python nodes, after Autark nodes of
  *   one layer, and after one Autark node of several, whose layers are named by
- *   their tags.
+ *   their tags, straight from it or through a Data Pool, as example 06's are.
  * - Each word of Measure on measures what comes to the bottom circle in its own
  *   way, and each other widget changes what it says it does.
  * - Pinned to a dashboard, a node says nothing until a change runs it, and
@@ -19,9 +19,10 @@
  * documents is autkShade.test.tsx's.
  */
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 jest.mock('../../../providers/FlowProvider', () => require('../../_support/autkNodeMocks').flowProviderModule);
+jest.mock('../../../providers/ProvenanceProvider', () => ({ useProvenanceContext: () => ({ nodeExecProv: jest.fn() }) }));
 jest.mock('../../../providers/ToastProvider', () => require('../../_support/autkNodeMocks').toastProviderModule);
 jest.mock('../../../services/api', () => require('../../_support/autkNodeMocks').apiModule);
 jest.mock('../../../JavaScriptInterpreter', () => ({ JavaScriptInterpreter: class { } }));
@@ -43,6 +44,8 @@ jest.mock('@urban-toolkit/autk-db', () => ({ DEFAULT_WORKSPACE_CRS: 'EPSG:3395',
 import fs from 'fs';
 import path from 'path';
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import useTableData from '../../../hook/useTableData';
+import { normalizeFlowInput } from '../../../utils/flowOutputRef';
 import { describeReferenceProblems, resolveReferences } from '../../../utils/references/codeReferences';
 import { columnsOfPreview, readInputPreview } from '../../../utils/references/inputScope';
 import { resetComputeStandIns } from '../../_support/autkComputeStandIns';
@@ -73,8 +76,8 @@ function tableOf(name: SceneTable, crs = ZONE) {
   return made;
 }
 type Layer = [named: string, of: SceneTable];
-/** What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on. */
-type Circle = { of: SceneTable; crs?: string } | { layers: Layer[] };
+/** What a circle brings: a table of a Python node, in *crs* when it says one, or the layers an Autark node hands on, through a Data Pool when *pooled*. */
+type Circle = { of: SceneTable; crs?: string } | { layers: Layer[]; pooled?: boolean };
 const layerOf = ([named, of]: Layer) => ({ dataType: 'geodataframe', data: tableOf(of), layerName: named, layerType: typeOf(of) });
 
 /** The input of a node of *circles*: each one's output as the sandbox keeps it, by its path. */
@@ -88,6 +91,15 @@ function bring(circles: Circle[]): any {
   return { dataType: 'outputs', data: outputs.map(({ dataType }, i) => ({ path: `art-${i}`, dataType })) };
 }
 const BLOCK: Circle[] = [{ of: 'city' }, { of: 'sun' }, { of: 'yards' }];
+
+/** What a Data Pool fed *output* hands on, as the canvas holds it: its tabs, which travel in the page. */
+async function throughAPool(output: any): Promise<any> {
+  const outputCallback = jest.fn();
+  const data = { nodeId: 'pool', input: output, outputCallback } as any;
+  const { result } = renderHook(() => useTableData({ data }));
+  await act(async () => { await result.current.processDataAsync(); });
+  return normalizeFlowInput(outputCallback.mock.calls[0][1]);
+}
 
 /** The document of *node* as a run gets it over *input*, its widgets at *values*, and why it does not run, when it does not. */
 async function filled({ document, widgets }: Shipped, input: any, values: Record<string, unknown> = {}) {
@@ -131,6 +143,7 @@ const rowsOf = (table: any): any[] => table.data.features.map((row: any) => row.
 /** Plays *node* over *circles*, its widgets at *values*: what it says, and the tables it hands on. */
 async function play(node: Shipped, circles: Circle[], values: Record<string, unknown> = {}) {
   const input = bring(circles);
+  for (const [at, circle] of circles.entries()) if ('pooled' in circle) input.data[at] = await throughAPool(input.data[at]);
   const { code, problem } = await filled(node, input, values);
   expect(problem).toBeNull();
   const played = mount(input);
@@ -170,6 +183,17 @@ describe('Measure Shade, over the block', () => {
     const { handed } = await play({ ...MEASURE, document }, circles, INSIDE);
     expect(Object.keys(handed)).toEqual(['shade']);
     holds(rowsOf(handed.shade), BY_HAND.inside);
+  });
+
+  test("as example 06 writes it, reads the city's layers through a Data Pool, beside the sun, and drops them all", async () => {
+    const example = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'docs', 'examples', '06-back-bay-road-sunlight.json'), 'utf8'));
+    const { content, metadata } = example.dataflow.nodes.find(({ id }: any) => id === 'whatif-baseline-compute');
+    const layers: Layer[] = [['table_osm_parks', 'yards'], ['table_osm_roads', 'street'], ['table_osm_buildings', 'city']];
+    const circles: Circle[] = [{ layers, pooled: true }, { of: 'sun' }];
+    const { said, handed } = await play({ document: content, widgets: metadata.widgets }, circles, { ...INSIDE, measure_on: 'along' });
+    expect(said).toEqual({ code: 'success', content: 'Computed 1 layer: shade (1 rows)' });
+    expect(Object.keys(handed)).toEqual(['shade']);
+    holds(rowsOf(handed.shade), BY_HAND.along);
   });
 
   test('as it comes gives a raster of the open ground, with a band for each of its two measures', async () => {

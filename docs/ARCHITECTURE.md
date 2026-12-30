@@ -1450,9 +1450,10 @@ the same gate on the input's type and the same refusal sentence, the same fetch
 (Arrow first, JSON as the fallback), and frames that carry the payload, its
 `schema` and its declared geometry column. Several input circles arrive as an
 `outputs` bundle, one frame per circle, each recording its circle; an Autark
-input that is itself a bundle of layers is expanded into them. A chart takes the
-one table an Autark node hands on, which the sandbox stores as a dict
-(`loneTable`), and refuses any other dict.
+input that is itself a bundle of layers is expanded into them, whether it names
+the stored output that holds them or carries them, as a Data Pool's tabs come. A
+chart takes the one table an Autark node hands on, which the sandbox stores as a
+dict (`loneTable`), and refuses any other dict.
 [`vegaInput.ts`](../utk_curio/frontend/urban-workflows/src/utils/vegaInput.ts)
 turns each input into the rows of the dataset `input_<k>`, and
 [`vegaDatasets.ts`](../utk_curio/frontend/urban-workflows/src/utils/vegaDatasets.ts)

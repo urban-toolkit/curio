@@ -306,6 +306,40 @@ describe.each(cases.views.map((c) => [c.name, c] as const))("below a Simple View
   });
 });
 
+describe("on one circle of an Autark node of several", () => {
+  const river = { path: "art-river", dataType: "geodataframe" };
+  const both = (first: unknown, second: unknown) => ({ dataType: "outputs", data: [first, second] });
+  /** Each table the node reads of *input*: its name, its layer type, its circle, and the names of its features. */
+  const tables = async (input: unknown) => namedFrames((await readAutkInput(input)).frames).map(({ frame: { layerType, circle, payload }, name }) => (
+    { name, layerType, circle, features: payload.features.map((f: any) => f.properties.name) }
+  ));
+
+  // Example 06's shadow studies and maps: the city's layers come through a pool, beside another node's table.
+  test.each([
+    ["a tuple of two layers", "art-pair", "outputs"],
+    ["a tuple of a layer with no features and two more", "art-three", "outputs"],
+    ["a list of a number and two layers", "art-counted", "list"],
+    ["a dict of a layer with no features and two more", "art-places", "dict"],
+    ["the layers an Autark node loaded, one of them with no features", "art-osm", "list"],
+  ])("a Data Pool of %s brings the tables that output brings by itself, under the same names", async (_what, path, dataType) => {
+    const output = { path, dataType };
+    const held = normalizeFlowInput(await pooled(output));
+
+    expect(await tables(both(held, river))).toEqual(await tables(both(output, river)));
+    expect(await tables(both(river, held))).toEqual(await tables(both(river, output)));
+  });
+
+  test("a view of two inputs brings both, under its circle's name", async () => {
+    const view = both({ path: "art-loop", dataType: "geodataframe" }, { path: "art-parks", dataType: "geodataframe" });
+
+    expect(await tables(both(view, river))).toEqual([
+      { name: "input_0", circle: 0, features: ["Loop"] },
+      { name: "input_0_1", circle: 0, features: ["Grant Park", "Maggie Daley Park"] },
+      { name: "input_1", circle: 1, features: ["Chicago River"] },
+    ]);
+  });
+});
+
 /** What a node of a `nested` case hands on, as the canvas holds it: a Data Pool or a view of what feeds it, or an output. */
 async function handedOnBy(node: any): Promise<any> {
   const fed = node.pool ?? node.view;
