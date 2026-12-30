@@ -283,7 +283,7 @@ describe('storedInputRef', () => {
     expect(storedInputRef({ dataType: 'outputs', data: [pool, STORED] })).toEqual(named);
     expect(storedInputRef(named)).toEqual(named);
     expect(storedInputRef({ dataType: 'outputs', data: [{ dataType: 'outputs', data: [STORED, INLINE] }, STORED] })).toBeNull();
-    // Those a node goes by the tabs of, too: a run of it is told by them.
-    expect(storedInputRef({ ...inputs, dataType: 'tabs' })).toEqual({ ...inputs, dataType: 'tabs' });
+    // Those a node goes by the tabs of, or by the one tab, too: a run of it is told by them.
+    for (const dataType of ['tabs', 'tab']) expect(storedInputRef({ ...inputs, dataType })).toEqual({ ...inputs, dataType });
   });
 });

@@ -179,6 +179,9 @@ export function rowsAlone<T>(input: T): T {
   return rest as T;
 }
 
+/** The data types under which a request lists inputs, a node's several or what a Data Pool gathered (`LISTS_INPUTS` in sandbox/util/stored_inputs.py). */
+export const LISTS_INPUTS = new Set<unknown>(["outputs", "tabs", "tab"]);
+
 /**
  * What is sent of *input* for a node that goes by its tabs, *how*
  * (registry/declaredNodes `goesByTabs`), as a run on the server sends it
@@ -247,7 +250,7 @@ export function outputOfTabs(input: any, found?: unknown): unknown {
 export function storedInputRef(input: unknown): unknown {
   if (input == null || input === "") return "";
   const ref = executionInputRef(input) as { dataType?: unknown; data?: unknown };
-  if ((ref.dataType === "outputs" || ref.dataType === "tabs") && Array.isArray(ref.data)) {
+  if (LISTS_INPUTS.has(ref.dataType) && Array.isArray(ref.data)) {
     const data = ref.data.map(storedInputRef);
     return data.some((value) => !value) ? null : { ...ref, data };
   }

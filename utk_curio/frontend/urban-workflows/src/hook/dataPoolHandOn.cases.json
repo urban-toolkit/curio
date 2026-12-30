@@ -303,6 +303,11 @@
       "name": "the layers an Autark node loaded, one of them with no features, and a table",
       "handedOn": {"dataType": "outputs", "data": [{"path": "art-osm", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
       "calls": {"parks": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
+    },
+    {
+      "name": "a list of a number and two layers, and a third",
+      "handedOn": {"dataType": "outputs", "data": [{"path": "art-counted", "dataType": "list"}, {"path": "art-river", "dataType": "geodataframe"}]},
+      "calls": {"input_0": ["Loop"], "input_0_1": ["Grant Park", "Maggie Daley Park"], "input_1": ["Chicago River"]}
     }
   ]
 }

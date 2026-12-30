@@ -629,10 +629,10 @@ def test_an_edit_stays_on_its_table_when_a_filter_empties_another(store, was, no
     for names in (was, now, was):
         case = _case_in_the_store(_gathering(*names), store)
         calls = {name: [place for place, _at in PLACES[kind]] for name, kind in stays.items()}
-        marked = {name: [each for each in _lands({name: features}, sent)[name] if each]
-                  for route, sent in _by_each_route(case["handedOn"], case["sent"]).items() for name, features in calls.items()}
+        for route, sent in _by_each_route(case["handedOn"], case["sent"]).items():
+            marked = {name: [each for each in _lands({name: features}, sent)[name] if each] for name, features in calls.items()}
 
-        assert marked == {name: [features[-1:]] for name, features in calls.items()}, names
+            assert marked == {name: [features[-1:]] for name, features in calls.items()}, f"{names}: {route}"
 
 
 def test_an_edit_on_the_table_that_went_empty_changes_nothing_and_the_run_says_so(store):
@@ -687,7 +687,12 @@ SHAPE = textwrap.indent(textwrap.dedent("""\
 """), "    ")
 
 
-def test_below_a_map_editor_a_python_node_reads_the_inputs_in_the_shape_they_came(store):
+@pytest.mark.parametrize("above, name", [
+    pytest.param(above, case["name"], id=f"{kind}-of-{case['name'].replace(',', '').replace(' ', '-')}")
+    for kind, above, of in (("pool", POOL, "byTabs"), ("view", VIEW, "views")) for case in _cases(of)
+    if above == VIEW or "pool" in case["sent"]
+])
+def test_below_a_map_editor_a_python_node_reads_the_inputs_in_the_shape_they_came(store, above, name):
     """The inputs a view or a pool gathered, one of which holds several layers:
     a tuple in their list is a tuple, and a list keeps its number, as with no
     Map Editor between, with the edits made in them and the new layers after
@@ -701,22 +706,21 @@ def test_below_a_map_editor_a_python_node_reads_the_inputs_in_the_shape_they_cam
         assert made["stderr"] == "", made["stderr"]
         return _returned(SHAPE, {"path": made["output"]["path"], "dataType": detect_kind(load_from_duckdb(made["output"]["path"]))}, [0])
 
-    gathered = [(case, _by_each_route(case["handedOn"], case["sent"])) for case in _stored_cases(store)]
-    gathered += [(case, {"Run All": _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, VIEW)["editor"]})
-                 for case in (_case_in_the_store(case, store) for case in _cases("views"))]
-    for case, routes in gathered:
-        came = _returned(SHAPE, case["handedOn"], [0])
-        holds_several = any(isinstance(one, dict) or one[0] in ("list", "tuple") for one in came[1:] if isinstance(one, (dict, list)))
-        for route, sent in routes.items():
-            assert below(sent, []) == came, f"{case['name']}: {route}, with no edit"
-            if not holds_several and came[:2] != ["list", 5]:
-                continue  # several tables, or one tuple: a list of its tables, as before
-            for name, features in case["calls"].items():
-                edit = {"op": "set", "column": "seen", "value": "yes", "ids": features[-1:]}
-                marked = json.loads(json.dumps(came).replace(f'"{features[-1]}"', f'"{features[-1]}*"'))
-                assert below(sent, [edit], layer=name) == marked, f"{case['name']}: {route}, an edit of {name}"
-            mine = {"name": "mine", "geometry": "Point"}
-            assert below(sent, [], new_layers=[mine]) == [*came, ["a record"]], f"{case['name']}: {route}, a new layer"
+    [case] = [_case_in_the_store(case, store) for case in _cases("byTabs" if above == POOL else "views") if case["name"] == name]
+    routes = _by_each_route(case["handedOn"], case["sent"]) if above == POOL else {
+        "Run All": _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, VIEW)["editor"]}
+    came = _returned(SHAPE, case["handedOn"], [0])
+    holds_several = any(isinstance(one, dict) or one[0] in ("list", "tuple") for one in came[1:] if isinstance(one, (dict, list)))
+    for route, sent in routes.items():
+        assert below(sent, []) == came, f"{route}, with no edit"
+        if not holds_several and came[:2] != ["list", 5]:
+            continue  # several tables, or one tuple: a list of its tables, as before
+        for layer, features in case["calls"].items():
+            edit = {"op": "set", "column": "seen", "value": "yes", "ids": features[-1:]}
+            marked = json.loads(json.dumps(came).replace(f'"{features[-1]}"', f'"{features[-1]}*"'))
+            assert below(sent, [edit], layer=layer) == marked, f"{route}, an edit of {layer}"
+        mine = {"name": "mine", "geometry": "Point"}
+        assert below(sent, [], new_layers=[mine]) == [*came, ["a record"]], f"{route}, a new layer"
 
 
 def test_a_result_made_before_nodes_went_by_the_tabs_is_used_only_where_it_was_made_of_the_same():
