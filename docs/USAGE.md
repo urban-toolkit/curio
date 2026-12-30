@@ -2110,6 +2110,101 @@ that table, unless it names a new one:
   [`workspaces`](#workspaces) in the Autark node that loads it. A
   [shade](#shade) pass takes each in its own.
 
+**A shader that reads another table.** A GPGPU pass runs its function once for
+each row of its `dataRef` table. `fromFeature` gives the function the rows of
+another table too: a number of each in `uniforms`, and a shape of each in
+`uniformMatrices`. This pass gives each road the hours of a June day in which no
+building's box shades it. It is the pass of a dataflow under **Tests** on the
+projects page, *Autark grammar: a WGSL pass over every building*:
+
+```json
+{"compute": [{
+  "dataRef": "table_osm_roads",
+  "attributes": {"seg": "geometry"},
+  "uniforms": {
+    "bld_height": {"fromFeature": {"layer": "table_osm_buildings", "iterate": "batched",
+                                   "path": "properties.height", "required": true}},
+    "doy": 172
+  },
+  "uniformMatrices": {
+    "ring": {"fromFeature": {"layer": "table_osm_buildings", "iterate": "batched",
+                             "path": "geometry.coordinates.0"}, "cols": 2}
+  },
+  "outputColumnName": "sunlight",
+  "wgslFunction": ["...the shader below, a line in each text..."]
+}]}
+```
+
+- With `"iterate": "batched"`, the runtime stacks every source feature's values
+  into arrays, `bld_height` and `ring`, and runs the shader once. The shader
+  loops over `num_features` of them, and combines them as the question asks:
+  here, whether *any* building shades the road at an hour.
+- With `"iterate": "all"`, the runtime runs the shader once for each source
+  feature and sums what the runs write. It is shorter to write and slower, and
+  two buildings that shade one road at noon both add their 60 minutes.
+- A shape arrives as its box, four corners of two numbers each, so 8 numbers
+  for each polygon. A part of several polygons gives a box for each, with its
+  height beside each. A box is a rough stand-in for a building that is turned
+  or bent.
+- `"required": true` leaves out a feature whose value is not a number. Curio
+  gives every building part a height: its OSM `height`, else its
+  `building:height`, else its `levels` at 3.4 m each, else its
+  `building:levels` at 3.4 m each, or 6 m above its base, so none is dropped
+  here.
+- An attribute bound to `geometry` brings the row's own shape: `seg.kind`, and
+  its points in `seg_points`, from `seg.pointStart` to `seg.pointEnd`.
+
+```wgsl
+let dec_rad = -0.40928 * cos(2.0 * pi / 365.0 * (doy + 10.0));
+// the road's first two points: those of its line, of its lines one after another, or of its points
+var pa = vec2f(0.0); var pb = vec2f(0.0);
+if seg.kind >= 2u && seg.kind <= 4u {
+    if seg.pointStart < seg.pointEnd { pa = seg_points[seg.pointStart].xy; }
+    if seg.pointStart + 1u < seg.pointEnd { pb = seg_points[seg.pointStart + 1u].xy; }
+}
+// every coordinate is measured from the road's first point: World Mercator's are near
+// 10 million meters, where an f32 holds only about one
+let ox = pa.x; let oy = pa.y;
+let ax = pa.x - ox; let ay = pa.y - oy;
+let bx = pb.x - ox; let by = pb.y - oy;
+
+var sunlight: f32 = 0.0;
+for (var hour = 7i; hour <= 19i; hour++) {
+    // ... the sun's altitude and azimuth at this hour, from dec_rad and the city's place ...
+    if alt_rad <= 0.0 { continue; }  // the sun is below the horizon
+    let sdx = -sin(az_rad); let sdy = -cos(az_rad);  // the way a shadow falls
+    let perp_x = sdy; let perp_y = -sdx;             // and across it
+
+    // the two points, across the shadow and along it
+    let au = ax * perp_x + ay * perp_y; let av = ax * sdx + ay * sdy;
+    let bu = bx * perp_x + by * perp_y; let bv = bx * sdx + by * sdy;
+
+    var any_hit = false;
+    for (var bi = 0u; bi < u32(num_features); bi++) {
+        let shadow_len = bld_height[bi] / tan(alt_rad);
+        // this building's box across the shadow and along it
+        var u_lo = 1e30; var u_hi = -1e30;
+        var v_lo = 1e30; var v_hi = -1e30;
+        for (var ci = 0u; ci < 4u; ci++) {
+            let rx = ring[bi * 8u + ci * 2u] - ox;
+            let ry = ring[bi * 8u + ci * 2u + 1u] - oy;
+            u_lo = min(u_lo, rx * perp_x + ry * perp_y); u_hi = max(u_hi, rx * perp_x + ry * perp_y);
+            v_lo = min(v_lo, rx * sdx + ry * sdy); v_hi = max(v_hi, rx * sdx + ry * sdy);
+        }
+        // ... hit: the line from (au, av) to (bu, bv) meets [u_lo, u_hi] by [v_lo, v_hi + shadow_len] ...
+        if hit { any_hit = true; break; }
+    }
+    if !any_hit { sunlight += 60.0; }
+}
+return sunlight;
+```
+
+The lesson here is the pass. To measure sunlight, use the
+[Shade package](../packages/curio.shade@1/README.md), whose nodes follow each
+building's own shape: over the same roads of the Chicago Loop this shader finds
+243 minutes a road, and they find 375
+([example 7](examples/07-autark-gpu-shader.md)).
+
 ### Render passes
 
 A pass with `"type": "render"` draws the tables its `layers` name on the GPU,

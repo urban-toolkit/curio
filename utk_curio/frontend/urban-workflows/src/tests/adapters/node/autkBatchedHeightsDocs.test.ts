@@ -2,7 +2,8 @@
  * Do the shipped texts about a shadow step say what happens to a building part
  * with no `height` tag?
  *
- * The shadow steps of examples 06, 07 and 38 read every building's
+ * The shadow steps of example 38 and of two test dataflows, which examples 06
+ * and 07 held before the Shade package's nodes, read every building's
  * `properties.height` with `required: true`, so autk-grammar would leave out a
  * building whose height is not a number. Curio hands a pass every building part
  * at the height autk-map draws for it (`withDefaultHeight`), so the shader reads
@@ -10,8 +11,10 @@
  * say the same:
  * - no text of their dataflows says a building is skipped;
  * - each shadow step's goal, which an agent reads when the example is a worked
- *   example, gives the heights the code gives, and so does example 07's
- *   walkthrough;
+ *   example, gives the heights the code gives, and so does USAGE's "Compute
+ *   passes", whose shader is the test dataflow's;
+ * - so do the walkthroughs of examples 06 and 07, whose Measure Shade nodes read
+ *   the same heights;
  * - a text that gives a building its OpenStreetMap height (a scenario's
  *   description, a walkthrough) also gives what a part without one gets;
  * - no line of the worked-examples index says a compute fills a missing
@@ -27,11 +30,18 @@ const REPO_ROOT = path.join(__dirname, "..", "..", "..", "..", "..", "..", "..")
 const EXAMPLES = path.join(REPO_ROOT, "docs", "examples");
 const WORKED_EXAMPLES_INDEX = path.join(REPO_ROOT, "agents", "agent.curio.builtin@1", "examples.md");
 
-/** The examples with shadow steps, and how many each has. */
-const SHADOW_EXAMPLES: [string, string, number][] = [
-    ["example 06", "06-back-bay-road-sunlight", 3],
-    ["example 07", "07-autark-gpu-shader", 1],
+/** The shipped dataflows with shadow steps, and how many each has. */
+const SHADOW_DATAFLOWS: [string, string, number][] = [
+    ["the WGSL pass", "dataflows/autark-grammar-wgsl-pass", 1],
+    ["the WGSL pass set by a widget", "dataflows/autark-grammar-wgsl-widget", 1],
     ["example 38", "38-autark-solstice-sun-two-cities", 1],
+];
+
+/** The dataflows whose texts give a building's height: those, and the examples that measure shade from the same heights. */
+const HEIGHT_DATAFLOWS: [string, string][] = [
+    ...SHADOW_DATAFLOWS.map(([label, stem]): [string, string] => [label, stem]),
+    ["example 06", "06-back-bay-road-sunlight"],
+    ["example 07", "07-autark-gpu-shader"],
 ];
 
 /** Words that say a building is not counted. */
@@ -50,8 +60,16 @@ function dataflow(stem: string): any {
     return JSON.parse(fs.readFileSync(path.join(EXAMPLES, `${stem}.json`), "utf-8")).dataflow;
 }
 
+/** A dataflow's walkthrough, its lines joined; a test dataflow has none. */
 function walkthrough(stem: string): string {
-    return fs.readFileSync(path.join(EXAMPLES, `${stem}.md`), "utf-8").replace(/\s+/g, " ");
+    const file = path.join(EXAMPLES, `${stem}.md`);
+    return fs.existsSync(file) ? fs.readFileSync(file, "utf-8").replace(/\s+/g, " ") : "";
+}
+
+/** USAGE's "Compute passes", its lines joined. */
+function computePasses(): string {
+    const [, section] = fs.readFileSync(path.join(REPO_ROOT, "docs", "USAGE.md"), "utf-8").split("\n### Compute passes\n");
+    return section.split("\n### ")[0].replace(/\s+/g, " ");
 }
 
 /** A node's spec, its `[!! ... !!]` references read as null. */
@@ -83,15 +101,15 @@ function texts(stem: string): string[] {
     ].filter((text: unknown): text is string => typeof text === "string" && text !== "");
 }
 
-test.each(SHADOW_EXAMPLES)("no text of %s's dataflow says a building is skipped", (_label, stem) => {
+test.each(HEIGHT_DATAFLOWS)("no text of %s's dataflow says a building is skipped", (_label, stem) => {
     expect(texts(stem).filter((text) => LEFT_OUT.test(text))).toEqual([]);
 });
 
-test("example 07's shadow step and its walkthrough give every building part the height Curio gives it", () => {
-    const steps = shadowSteps("07-autark-gpu-shader");
+test("the shadow step the guide teaches with and the guide give every building part the height Curio gives it", () => {
+    const steps = shadowSteps("dataflows/autark-grammar-wgsl-pass");
     expect(steps).toHaveLength(1);
     const goal: string = steps[0].goal ?? "";
-    const doc = walkthrough("07-autark-gpu-shader");
+    const doc = computePasses();
     expect(doc).toContain("Curio gives every building part a height");
     expect(doc).toContain("so none is dropped here");
     expect(goal.toLowerCase()).toContain("every building part");
@@ -101,7 +119,15 @@ test("example 07's shadow step and its walkthrough give every building part the 
     }
 });
 
-test.each(SHADOW_EXAMPLES)("every shadow step of %s gives every building part the height Curio gives it", (_label, stem, count) => {
+test.each([["example 06", "06-back-bay-road-sunlight"], ["example 07", "07-autark-gpu-shader"]])("the walkthrough of %s gives every building part the height Curio gives it", (_label, stem) => {
+    // Their shadow steps are Measure Shade nodes: no WGSL pass is left in them.
+    expect(shadowSteps(stem)).toEqual([]);
+    const doc = walkthrough(stem);
+    expect(doc).toContain("Every building part casts shade.");
+    for (const words of HEIGHT_RULE) expect(doc).toContain(words);
+});
+
+test.each(SHADOW_DATAFLOWS)("every shadow step of %s gives every building part the height Curio gives it", (_label, stem, count) => {
     const steps = shadowSteps(stem);
     expect(steps).toHaveLength(count);
     for (const step of steps) {
@@ -111,7 +137,7 @@ test.each(SHADOW_EXAMPLES)("every shadow step of %s gives every building part th
     }
 });
 
-test.each(SHADOW_EXAMPLES)("a text of %s that gives a building its OpenStreetMap height gives what a part without one gets", (_label, stem) => {
+test.each(HEIGHT_DATAFLOWS)("a text of %s that gives a building its OpenStreetMap height gives what a part without one gets", (_label, stem) => {
     const said = [...texts(stem), walkthrough(stem)].filter((text) => OSM_HEIGHT.test(text));
     for (const text of said) {
         for (const words of HEIGHT_RULE) expect(text).toContain(words);

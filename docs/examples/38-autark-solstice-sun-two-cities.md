@@ -65,8 +65,8 @@ counts 60 minutes for the hour when no building's shadow touches the road. Every
 part casts a shadow: its height is its OSM `height`, else its `building:height`, else its `levels`
 at 3.4 m each, else its `building:levels` at 3.4 m each, else 6 m above its base. A road of several
 lines is read from its first point. The Back Bay
-pass writes example 06's latitude and longitude into the shader (`lat_rad = 0.7393`,
-`lon_loc = -71.06`), and the Loop pass example 07's (`lat_rad = 0.73027`, `lon_loc = -87.65`). Each
+pass writes its area's latitude and longitude into the shader (`lat_rad = 0.7393`,
+`lon_loc = -71.06`), and the Loop pass the Loop's (`lat_rad = 0.73027`, `lon_loc = -87.65`). Each
 pass writes its roads with their minutes of sun, from 0 to 780, as a new table of roads,
 `back_bay_road_sun` and `loop_road_sun`, which the area's map and histogram read. The pass writes
 each road's `sunlight` under its feature's `compute`, so the document names it `compute.sunlight`.

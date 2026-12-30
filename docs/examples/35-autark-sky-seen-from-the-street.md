@@ -3,8 +3,10 @@
 How much sky does each street around Wall Street see between its buildings? A render pass answers it on the
 GPU: from each street, Autark draws the buildings in four directions, looking up at 45 degrees, and counts
 how much of each frame is sky. The first `autk-grammar` node loads the surface, roads and buildings from a
-local `.pbf` file; the second runs the render pass, which writes the streets as a new table with their share
-of sky, and maps it between the buildings.
+local `.pbf` file, in meters; the second runs the render pass, which writes the streets as a new table with
+their share of sky; and the third maps it between the buildings.
+
+On average a street sees 0.39 of the sky in its four frames.
 
 > [!NOTE]
 > **WebGPU required**
@@ -15,12 +17,14 @@ of sky, and maps it between the buildings.
 
 ```mermaid
 flowchart LR
-  L[sky-data · autk-grammar<br/>data: Wall Street from PBF] --> M[sky-map · autk-grammar<br/>compute: render pass<br/>map: streets by share of sky]
+  L[sky-data · autk-grammar<br/>data: Wall Street from PBF, in meters] --> C[sky-measure · autk-grammar<br/>compute: render pass]
+  C --> M[sky-map · autk-grammar<br/>map: streets by share of sky]
 ```
 
-The loader is a grammar node with only a `data` block, so it hands its tables on as a layer array. The map
-node reads them by name (`wall_st_surface`, `wall_st_roads`, `wall_st_buildings`), and its render pass
-writes a table of its own, `street_sky`, which its `map` block draws.
+The loader is a grammar node with only a `data` block, so it hands its tables on as a layer array. The
+render pass reads two of them by name (`wall_st_roads`, `wall_st_buildings`) and writes a table of its own,
+`street_sky`. A node with only a `compute` block hands on the tables it was given with the new one after
+them, so the map draws the surface, `street_sky` and the buildings.
 
 ## Data
 
@@ -32,10 +36,15 @@ contributors, ODbL 1.0), built by `scripts/build_example_pbfs.py`.
 The `data` block loads the box around Wall Street, west, south, east and north, from the extract: its
 surface, its roads and its buildings, each with its height. The box runs about 560 m east to west, from
 Broadway to Front Street, and 900 m north to south, from Peter Minuit Plaza to Maiden Lane, south of the
-World Trade Center's towers. The extract holds about 1,370 roads and 260 buildings in it, with about 740
-building parts.
+World Trade Center's towers. The load keeps 176 roads and 109 buildings in it, in 860 parts.
+
+`workspaces` keeps the tables in `EPSG:32618`, the UTM zone of New York, whose unit is the meter on the
+ground. A building's height is in meters, so the ground has to be too: in World Mercator, the system Autark
+uses otherwise, a street in New York is a third wider than it is, and the buildings beside it hide less sky.
+For another city, write its own zone here, beside its extract.
 
 ```json
+"workspaces": [{ "coordinateFormat": "EPSG:32618", "precisionGrid": 0.01 }],
 "data": [{
   "type": "osm",
   "pbfFileUrl": "docs/examples/data/lower_mnt.osm.pbf",
@@ -45,11 +54,11 @@ building parts.
 }]
 ```
 
-## Step 2: The render pass (`sky-map`)
+## Step 2: The render pass (`sky-measure`)
 
 The pass draws the buildings, raised to their heights, from each road of `wall_st_roads`: from the middle of
 the road, on the ground, in four directions around it, each looking up at 45 degrees, into frames 64 pixels
-square: about 5,500 frames for the box's roads. It counts the share of each road's frames the buildings
+square: 704 frames for the box's roads. It counts the share of each road's frames the buildings
 cover and, with `includeBackground`, the share no layer covers, named `sky`.
 
 ```json
@@ -65,6 +74,9 @@ cover and, with `includeBackground`, the share no layer covers, named `sky`.
 
 The pass writes `street_sky`: the roads, each with its shares in `compute.render.classes`, such as
 `{"buildings": 0.3, "sky": 0.7}`, which add up to 1. `wall_st_roads` stays as it was.
+
+The pass has a node of its own because it measures in the coordinate system its tables come in. A node that
+also draws a map would first bring them into the map's.
 
 ## Step 3: Map the share of sky (`sky-map`)
 
@@ -88,7 +100,7 @@ streets stay in view between them.
 ## Final result
 
 A WebGPU map of the streets around Wall Street, each colored by the share of sky it sees between the
-buildings: narrow streets between tall buildings see little of it, and the wider ones more. A
-[render pass](../USAGE.md#render-passes) can also count each building's share of the frames, with
-`"aggregation": {"type": "objects"}`, or look out from each building's windows, with the
-`building-windows` strategy.
+buildings: Hanover Street sees 0.08 of it and Exchange Place 0.06, where Broadway sees 0.53 and Whitehall
+Street 0.72. A [render pass](../USAGE.md#render-passes) can also count each building's share of the frames, with
+`"aggregation": {"type": "objects"}`, or look out from each building's windows, with the `building-windows`
+strategy.

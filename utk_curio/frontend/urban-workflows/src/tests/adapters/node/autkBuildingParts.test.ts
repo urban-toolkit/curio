@@ -9,8 +9,9 @@
  * with none has no footprint, so it gives no row, and the others are split as
  * before.
  *
- * Examples 06 and 07 pack each part's `geometry.coordinates.0` into their
- * batched shadow step, which reads a Polygon's outer ring: a part handed on as
+ * Two test dataflows, which hold the WGSL passes of examples 06 and 07, pack each
+ * part's `geometry.coordinates.0` into a batched pass, which reads a Polygon's
+ * outer ring: a part handed on as
  * a GeometryCollection would pack a box of zero area.
  *
  * A part with no height is handed on with none: the data carries no height
@@ -215,9 +216,9 @@ test("explodeBuildingParts gives no row for a building with no geometry, and spl
     .toEqual(EXPECTED);
 });
 
-test("examples 06 and 07 pack each part's outer ring, the path these rows answer", () => {
-  for (const file of ["06-back-bay-road-sunlight.json", "07-autark-gpu-shader.json"]) {
-    const text = fs.readFileSync(path.join(EXAMPLES_DIR, file), "utf8");
+test("the WGSL passes that ship pack each part's outer ring, the path these rows answer", () => {
+  for (const file of ["autark-grammar-wgsl-widget.json", "autark-grammar-wgsl-pass.json"]) {
+    const text = fs.readFileSync(path.join(EXAMPLES_DIR, "dataflows", file), "utf8");
     expect(text).toContain('\\"path\\": \\"geometry.coordinates.0\\"');
   }
 });
