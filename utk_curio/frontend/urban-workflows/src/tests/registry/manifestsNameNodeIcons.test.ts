@@ -1,100 +1,62 @@
 /**
- * Curio bundles only the icons curio.builtin@1's templates name, and the cube
- * an unknown name falls back to. Every other package's icons load on demand,
- * so `iconRegistry.ts` names no other package: a new package never needs an
- * edit there to show its icon.
+ * No code of the page names a node's icon (owner, 2026-12-30): a package's
+ * manifest does, a built-in node's too, and `loadInstalledPackages` loads each
+ * by that name (iconRefsLoadOnDemand.test.ts, shippedIconRefs.test.ts). Curio
+ * brings the cube alone, which a template that names no icon shows.
  */
 
 import fs from 'fs';
 import path from 'path';
 import { faCube } from '@fortawesome/free-solid-svg-icons';
 import { resolveIconRef } from '../../registry/iconRegistry';
+import { shippedManifests } from '../_support/shippedPackages';
 
-const PACKAGES = path.resolve(__dirname, '../../../../../../packages');
-const ICON_REGISTRY = path.resolve(__dirname, '../../registry/iconRegistry.ts');
+const SRC = path.resolve(__dirname, '../..');
+const ICON_REGISTRY = path.join('registry', 'iconRegistry.ts');
 
-function iconRefs(value: unknown, into: Set<string>): Set<string> {
-  if (Array.isArray(value)) value.forEach((v) => iconRefs(v, into));
-  else if (value && typeof value === 'object') {
-    for (const [key, v] of Object.entries(value)) {
-      if (key === 'iconRef' && typeof v === 'string') into.add(v);
-      else iconRefs(v, into);
-    }
-  }
-  return into;
-}
+/** Every file of the page's code, by its path under `src/`. */
+const files = fs
+  .readdirSync(SRC, { recursive: true, encoding: 'utf8' })
+  .filter((file) => /\.(tsx?|json)$/.test(file) && !file.startsWith(`tests${path.sep}`));
+const read = (file: string) => fs.readFileSync(path.join(SRC, file), 'utf8');
 
-const manifests = fs
-  .readdirSync(PACKAGES)
-  .filter((dir) => fs.existsSync(path.join(PACKAGES, dir, 'manifest.json')))
-  .map((dir): [string, { id: string }] => [
-    dir,
-    JSON.parse(fs.readFileSync(path.join(PACKAGES, dir, 'manifest.json'), 'utf8')),
-  ]);
+const named: string[] = shippedManifests()
+  .flatMap((manifest) => manifest.templates.map((template: { iconRef?: string }) => template.iconRef))
+  .filter((ref): ref is string => typeof ref === 'string');
 
-const BUILTIN_DIR = 'curio.builtin@1';
-const builtinManifest = manifests.find(([dir]) => dir === BUILTIN_DIR)?.[1];
-const bundled = new Set([...iconRefs(builtinManifest, new Set()), 'fa-solid:cube']);
-const others = [
-  ...new Set(
-    manifests
-      .filter(([dir]) => dir !== BUILTIN_DIR)
-      .flatMap(([, manifest]) => [...iconRefs(manifest, new Set())])
-      .filter((ref) => !bundled.has(ref)),
-  ),
-];
-
-/** `fa-solid:map-location-dot` -> `solid:faMapLocationDot`, as the file imports it. */
-function importedAs(ref: string): string {
-  const [pack, name] = ref.split(':');
-  const moduleName = `fa${name
-    .split('-')
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('')}`;
-  return `${pack.replace(/^fa-/, '')}:${moduleName}`;
-}
-
-describe('the icons Curio bundles', () => {
-  const source = fs.readFileSync(ICON_REGISTRY, 'utf8');
-
-  it('reads curio.builtin@1 and the other shipped packages', () => {
-    expect(builtinManifest).toBeDefined();
-    expect(bundled.size).toBeGreaterThan(1);
-    expect(others.length).toBeGreaterThan(0);
-  });
-
-  it('are the icons curio.builtin@1 names, and the cube', () => {
-    const imported = [
-      ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@fortawesome\/free-(solid|brands)-svg-icons'/g),
-    ].flatMap(([, names, pack]) =>
-      names
-        .split(',')
-        .map((name) => name.trim())
-        .filter(Boolean)
-        .map((name) => `${pack}:${name}`),
+describe("a node's icon", () => {
+  it('is named by no file of the page: only the cube is, in the registry', () => {
+    expect(files).toContain(ICON_REGISTRY);
+    const names = files.flatMap((file) =>
+      [...read(file).matchAll(/\bfa-(?:solid|brands):[a-z0-9][a-z0-9-]*/g)].map(([ref]) => `${file} ${ref}`),
     );
-    expect(imported.sort()).toEqual([...bundled].map(importedAs).sort());
+    expect(names).toEqual([`${ICON_REGISTRY} fa-solid:cube`]);
   });
 
-  it('are registered when the registry loads, before any package does', () => {
-    for (const ref of bundled) {
-      const [pack, name] = ref.split(':');
-      expect(`${ref} ${resolveIconRef(ref).prefix}:${resolveIconRef(ref).iconName}`).toBe(
-        `${ref} ${pack === 'fa-brands' ? 'fab' : 'fas'}:${name}`,
-      );
+  it('is imported by no line of the registry but the cube', () => {
+    const source = read(ICON_REGISTRY);
+    const imported = [
+      ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@fortawesome\/free-[a-z]+-svg-icons[^'"]*['"]/g),
+    ].map(([, names]) => names.trim());
+    expect(imported).toEqual(['faCube']);
+  });
+
+  it('is the cube until its package loads, a built-in node too', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(named).toContain('fa-solid:upload');
+      expect(named.filter((ref) => resolveIconRef(ref) !== faCube)).toEqual([]);
+    } finally {
+      warn.mockRestore();
     }
   });
 
-  it("leave out every other package's icons, which load on demand", () => {
-    expect(others.filter((ref) => resolveIconRef(ref) !== faCube)).toEqual([]);
-  });
-
-  it('come from a file that names no package but curio.builtin', () => {
-    const ids = manifests.map(([, manifest]) => manifest.id).filter((id) => id !== 'curio.builtin');
-    expect(ids.length).toBeGreaterThan(0);
+  it('comes from a registry that names no package', () => {
+    const source = read(ICON_REGISTRY);
+    const ids = shippedManifests().map((manifest) => manifest.id);
+    expect(ids).toContain('curio.builtin');
     expect(ids.filter((id) => source.includes(id))).toEqual([]);
     // Nor any package coordinate, `<id>@<major>`, a shipped package or not.
-    const coordinates = [...source.matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+@\d+/g)].map(([found]) => found);
-    expect(coordinates.filter((found) => found !== BUILTIN_DIR)).toEqual([]);
+    expect([...source.matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+@\d+/g)].map(([found]) => found)).toEqual([]);
   });
 });

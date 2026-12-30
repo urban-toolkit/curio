@@ -690,6 +690,27 @@ class TestTheListingAndTheWrittenTemplate:
                                       "readOnly": False}
         assert written["dependency"] == {f"{SOURCE_ID}@1": "*"}
 
+    def test_the_icon_is_the_one_python_computations_manifest_names(self, tmp_curio, tmp_path, monkeypatch):
+        """No code names it: a node that calls a function follows a change of the manifest."""
+        from utk_curio.backend.app.packages.application.function_nodes import write_function_template
+        from utk_curio.backend.app.packages.repositories import shipped_packages
+
+        def icon():
+            return write_function_template("guest", f"{SOURCE_ID}@1", "fn_scale", "version", None, {})["template"]["iconRef"]
+
+        install_package_from_archive("guest", _archive())
+        builtin = shipped_packages.folder_of("curio.builtin")
+        manifest = json.loads((builtin / "manifest.json").read_text(encoding="utf-8"))
+        (python,) = [t for t in manifest["templates"] if t["id"] == "python-computation"]
+        assert icon() == python["iconRef"]
+
+        python["iconRef"] = "fa-solid:tree"
+        changed = tmp_path / "changed" / builtin.name
+        changed.mkdir(parents=True)
+        (changed / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        monkeypatch.setattr(shipped_packages, "folder_of", lambda package_id: changed)
+        assert icon() == "fa-solid:tree"
+
     def test_no_input_no_input_port_and_a_label_from_the_function(self, tmp_curio):
         from utk_curio.backend.app.packages.application.function_nodes import write_function_template
 
