@@ -18,8 +18,9 @@ The first test drives the example as it ships:
 
 1. Its three scenarios are listed in the Scenario Catalog drawer's In project
    tab, each with the shared pool and the sun's steps as the fixed context its
-   details list. Each shadow study's ``height_factor`` tag sits in its Widgets
-   tab, with its value, and as a chip in its spec.
+   details list. Each shadow study shows its ``height_factor`` in its Widgets
+   tab, as a number under its label with the scenario's value, and in its
+   Grammar tab as a tag above the spec and as a chip in it.
 2. All collapsed, Run All: the loader loads and the sun's steps are listed once
    for all, on the server, the scenarios run hidden, and each box shows its
    outcomes done, Two towers removed's map of its buildings among them. The Map
@@ -80,7 +81,7 @@ from .test_scenario_drop_e2e import (
     _toast,
 )
 from .test_scenarios_canvas_e2e import _box, _frame_box
-from .test_widget_tags_e2e import _open_tab, _panel
+from .test_widget_tags_e2e import _open_tab
 from .utils import (
     _COLOR_PIXELS_JS,
     _OUTPUT_ARTIFACT_JS,
@@ -100,6 +101,7 @@ from .utils import (
     node_locator,
     open_in_project_tab,
     open_scenario_details,
+    open_strip_category,
     own_copy_of_a_shipped_dataflow,
     play_node,
     read_node_error_text,
@@ -174,6 +176,8 @@ MEMBERS = {
 #: the chart reads, its map, and Two towers removed's map of its buildings.
 OUTCOMES = {BASELINE: [B_COMPUTE, B_MAP], TWICE: [T_COMPUTE, T_MAP], TOWERS: [E_BUILDINGS, E_COMPUTE, E_MAP]}
 ROADS = "table_osm_roads"
+#: What a shadow study calls its ``height_factor``, above the number.
+FACTOR_LABEL = "Building heights times"
 #: The column each road's minutes come in, and the numbers beside it that are one
 #: for every road, which are no road's to subtract.
 MINUTES = "sun_minutes"
@@ -378,13 +382,15 @@ _CHIP_TEXT_JS = """(nodeId) => {
 
 
 def _assert_tag_and_chip(page, node_id: str, value: str) -> None:
-    """The node's ``height_factor`` tag is in its Widgets tab with *value*, and
-    its spec draws the reference to it as a chip."""
+    """The node's Widgets tab, which holds its controls alone, shows its
+    ``height_factor`` as a number under its label, with *value*. Its spec draws
+    the reference to it as a chip, and the header above the spec lists its tag."""
     frame_nodes(page, [node_id])
     _open_tab(page, node_id, "widgets")
-    row = _panel(page, node_id).locator('[data-widget-row="height_factor"]')
+    row = node_locator(page, node_id).locator('[data-widget-controls] [data-widget-row="height_factor"]')
     row.wait_for(state="visible", timeout=15000)
-    shown = row.locator("input").input_value()
+    row.get_by_text(FACTOR_LABEL, exact=True).wait_for(state="visible", timeout=15000)
+    shown = row.get_by_label(FACTOR_LABEL, exact=True).input_value()
     assert shown == value, f"{node_id}'s height_factor shows {shown!r}, not {value!r}"
     _open_tab(page, node_id, "grammar")
     deadline = time.time() + 20
@@ -396,6 +402,8 @@ def _assert_tag_and_chip(page, node_id: str, value: str) -> None:
             break
         page.wait_for_timeout(250)
     assert "height_factor" in chips, f"{node_id}'s spec draws no height_factor chip (chips: {chips!r})"
+    tags = open_strip_category(page, node_id, "widgets")
+    tags.locator('[data-widget-tag="height_factor"]').wait_for(state="visible", timeout=15000)
 
 
 def _assert_chart_drew(page, node_id: str) -> None:
@@ -553,7 +561,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
         node_locator(page, node["id"]).wait_for(state="visible", timeout=45000)
     require_webgpu(page)
 
-    # 1. Three scenarios over the shared pool, and each shadow study's tag.
+    # 1. Three scenarios over the shared pool, and each shadow study's factor.
     _assert_cards(page)
     for scenario_id in NAMES:
         assert _frame_color(page, scenario_id) == _rgb(COLORS[scenario_id])
