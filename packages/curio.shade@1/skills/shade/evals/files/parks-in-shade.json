@@ -271,7 +271,7 @@
         "title": "Parks by shade",
         "x": 1935,
         "y": 215,
-        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"data\": {\n    \"name\": \"[!! input_0 !!]\"\n  },\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": \"-x\",\n      \"title\": null\n    },\n    \"x\": {\n      \"field\": \"shade_share\",\n      \"type\": \"quantitative\",\n      \"axis\": {\n        \"format\": \"%\"\n      },\n      \"title\": \"Part of the time with the sun up that is in shade\"\n    }\n  }\n}\n",
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"mark\": \"bar\",\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": \"-x\",\n      \"title\": null\n    },\n    \"x\": {\n      \"field\": \"shade_share\",\n      \"type\": \"quantitative\",\n      \"axis\": {\n        \"format\": \"%\"\n      },\n      \"title\": \"Part of the time with the sun up that is in shade\"\n    }\n  }\n}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Rank the parks by the part of the day they are in shade.",
