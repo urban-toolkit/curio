@@ -3502,3 +3502,75 @@ def test_the_execution_user_imports_modules_whose_store_it_cannot_reach(isolated
     )
     assert result["stderr"] == "", result["stderr"]
     assert load_from_duckdb(result["output"]["path"]) == 42
+
+
+# ---------------------------------------------------------------------------
+# A layer saved as vector map tiles (util/vector_tiles.py), which GDAL writes
+# with threads and a database of its own
+# ---------------------------------------------------------------------------
+
+#: A node that saves one street as ``streets.pmtiles``.
+_SAVES_A_STREET = (
+    "    import geopandas as gpd\n"
+    "    from shapely.geometry import LineString\n"
+    "    street = LineString([(-87.6308, 41.88), (-87.6312, 41.89)])\n"
+    "    streets = gpd.GeoDataFrame({'name': ['Clark Street']}, geometry=[street], crs='EPSG:4326')\n"
+    "    return curio_export(streets, 'streets.pmtiles')\n"
+)
+
+#: Before it: GDAL gets the rows, and then waits for more. What lies beside the
+#: file it writes meanwhile goes into the file SEEN names, after that file's path.
+_WHOSE_ROWS_NEVER_END = '''
+import json
+import os
+import time
+
+import pyarrow as pa
+import pyogrio
+
+write_arrow = pyogrio.write_arrow
+
+
+def never_ending(table, path, **options):
+    def rows():
+        yield from table.to_batches()
+        with open(SEEN, "w") as seen:
+            json.dump([path, os.listdir(os.path.dirname(path))], seen)
+        time.sleep(120)
+
+    write_arrow(pa.RecordBatchReader.from_batches(table.schema, rows()), path, **options)
+
+
+pyogrio.write_arrow = never_ending
+'''
+
+
+def test_the_execution_user_saves_a_layer_as_map_tiles(isolated_dropped):
+    from utk_curio.sandbox.util import output_files
+
+    result = run_isolated(isolated_dropped, _SAVES_A_STREET)
+
+    assert result["stderr"] == "", result["stderr"]
+    saved = output_files.named_file(result["output"]["path"])
+    assert saved.read_bytes().startswith(b"PMTiles") and os.listdir(saved.parent) == ["streets.pmtiles"]
+
+
+def test_a_layer_stopped_at_its_time_limit_leaves_no_tiles_and_nothing_of_gdals(isolated, workspace):
+    """GDAL keeps what it has of the tiles in a file of its own, beside the one
+    it writes: both go with the run's scratch directory."""
+    import copy
+    import json
+
+    config = copy.copy(isolated)
+    config.wall_timeout = 10
+    seen = workspace / "seen.json"
+    waits = textwrap.indent(_WHOSE_ROWS_NEVER_END.replace("SEEN", repr(str(seen))), "    ")
+
+    result = run_isolated(config, waits + _SAVES_A_STREET)
+
+    assert "stopped after" in result["stderr"] and result["output"]["path"] == "", result["stderr"][:2000]
+    path, beside = json.loads(seen.read_text())
+    assert beside == ["streets.pmtiles.tmp.mbtiles"]
+    scratch = os.path.dirname(os.path.dirname(path))
+    assert os.path.realpath(scratch).startswith(os.path.join(_scratch_folders(), "exec-")), path
+    assert not os.path.exists(scratch)

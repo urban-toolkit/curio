@@ -62,6 +62,7 @@ describe("exportDownloadName", () => {
 
   test("a file named in File name, or by code of its own, keeps its name", () => {
     expect(exportDownloadName("trees.csv", { dataset: "parks.csv" }, "Trip Summary")).toBe("trees.csv");
+    expect(exportDownloadName("streets.pmtiles", { dataset: "parks.csv" }, "Trip Summary")).toBe("streets.pmtiles");
     expect(exportDownloadName("/srv/outputs/1792000000000_0a1b2c3d/report.parquet", null, "Trip Summary")).toBe(
       "report.parquet",
     );
@@ -83,6 +84,7 @@ describe("exportDownloadName", () => {
     // A dataset dropped from the computer keeps its file's name as its title.
     expect(exportDownloadName("data_export.geojson", null, "boundaries.geojson")).toBe("boundaries.geojson");
     expect(exportDownloadName("data_export.geojson", null, "trees.csv")).toBe("trees.geojson");
+    expect(exportDownloadName("data_export.geojson", null, "streets.pmtiles")).toBe("streets.geojson");
     // A dot that starts no data format's extension is part of the name.
     expect(exportDownloadName("data_export.csv", null, "St. Louis parcels")).toBe("St._Louis_parcels.csv");
   });
