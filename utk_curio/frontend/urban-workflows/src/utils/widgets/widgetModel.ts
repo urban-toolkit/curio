@@ -163,6 +163,23 @@ export function pickedBy(widget: Pick<WidgetDef, "options">): { slot: number; ke
   return { slot: Number(match[1]), key: match[2] ?? null };
 }
 
+/** A `pickedBy` whose input's edge was deleted, `input_?` or `input_?.camera`,
+ * as that input's chip reads in the code. It names no circle, so nothing picks
+ * the widget's dataset. Kept in sync with `GONE_PICK_RE` in
+ * `code_references.py`. */
+const GONE_PICK_RE = /^input_\?(?:\.(.+))?$/;
+
+/** What is said of a dataset widget whose picking input's edge was deleted, or
+ * null for any other widget. Kept in sync with `gone_pick`. */
+export function gonePick(widget: Pick<WidgetDef, "name" | "label" | "options">): string | null {
+  const by = widget.options?.pickedBy;
+  const match = typeof by === "string" ? GONE_PICK_RE.exec(by) : null;
+  if (!match) return null;
+  const input = `input_<k>${match[1] === undefined ? "" : `.${match[1]}`}`;
+  return `${widget.label || widget.name} is picked by ${by}, and the edge for this input was deleted. `
+    + `Write ${input} in its pickedBy, for a circle that has one.`;
+}
+
 /** The circles the dataset widgets an input picks read among *widgets*. Kept in
  * sync with `picked_slots`. */
 export function pickedSlotsOf(widgets: unknown): number[] {

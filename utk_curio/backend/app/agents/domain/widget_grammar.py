@@ -41,6 +41,7 @@ from utk_curio.backend.app.execution.code_references import (
     check_widget_def,
     check_widget_value,
     effective_value,
+    gone_pick,
     is_picked,
     js_number,
     normalize_widgets,
@@ -211,6 +212,10 @@ def picked_problem(widget: dict, where: str, feeds: Callable[[], dict] | None = 
     if feeds is None:
         return agent_text.message("widget.picked", where=where, widget=name, by=by)
     node = feeds()
+    if gone_pick(widget):
+        return agent_text.message(
+            "widget.picked-by-a-deleted-input", where=where, widget=name, node=node["name"], by=by,
+        )
     slot, _key = picked_by(widget) or (None, None)
     source = node["inputs"].get(slot)
     if source is None:
