@@ -917,7 +917,7 @@ def _run_events(
         # input: as the dataflow's own, in a kept session of the step's, for
         # the account the step runs as (execute above).
         if step.node_id in tainted and step.node_id in picked_in:
-            raise node_exec.InputReadError("the visitor's page made them, so only the saved pick is looked up there")
+            raise node_exec.InputReadError("this browser made them, so only the value saved with the dashboard runs here")
         owner = db.session.get(User, owner_id)
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=project_id,
