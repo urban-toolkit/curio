@@ -121,7 +121,7 @@ def test_declared_sources_and_behavior_bundle_exist(package_root: Path):
 # *uninstallable* - and the install dialog's only advice ("uninstall one of the
 # conflicting packages") cannot be followed.
 #
-# ``ai.utk.uhvi@1`` shipped that way: ``geopandas ^0.14`` against builtin's
+# One shipped that way: ``geopandas ^0.14`` against builtin's
 # ``>=1.1.3``. Generalized here so the next package with a stray upper bound
 # fails in CI instead of in a user's install dialog.
 
@@ -166,7 +166,7 @@ def test_the_whole_shipped_catalog_resolves_together():
     """Not just pairwise: installing everything at once must also resolve.
 
     Two packages can each be fine against builtin and still disagree with each
-    other (uhvi's rasterio floor vs curio.weather's, for instance).
+    other (curio.weather's rasterio floor vs curio.rasterization's, for instance).
     """
     _, conflicts = merge_python_deps(
         [(p.name, _raw_python_deps(p)) for p in PACKAGE_DIRS]
@@ -375,40 +375,3 @@ def test_sources_do_not_read_the_examples_data_directory(package_root: Path):
         f"{package_root.name}: {offenders} read from docs/examples/data; "
         f'resolve the file through curio_data_path("<id>") instead'
     )
-
-
-# ---------------------------------------------------------------------------
-# ai.utk.uhvi@1 loader defaults (#585)
-# ---------------------------------------------------------------------------
-
-UHVI_DIR = CATALOG / "ai.utk.uhvi@1"
-
-
-def _dataset_widget(source: Path) -> dict:
-    """The one dataset widget *source* references (#662).
-
-    The widget lives in the manifest's template ``widgets``; *source* names
-    it with one ``[!! name !!]`` reference.
-    """
-    manifest = json.loads((source.parent.parent / "manifest.json").read_text(encoding="utf-8"))
-    rel = f"sources/{source.name}"
-    (template,) = [t for t in manifest["templates"] if t.get("source") == rel]
-    (widget,) = [w for w in template.get("widgets", []) if w.get("type") == "dataset"]
-    refs = re.findall(r"\[!!\s*(\w+)\s*!!\]", source.read_text(encoding="utf-8"))
-    assert refs == [widget["name"]], (source.name, refs)
-    return widget
-
-
-def test_uhvi_loaders_read_the_dataset_their_widget_holds_as_the_readme_says():
-    """The raster and zones loaders each read the Data Catalog dataset their
-    one widget holds, empty until a dataset or a file is dropped on the node,
-    so they name no file of their own. The README gives UHVI Loader's code
-    and names no file path."""
-    raster = _dataset_widget(UHVI_DIR / "sources" / "uhvi-load.py")
-    zones = _dataset_widget(UHVI_DIR / "sources" / "uhvi-zones.py")
-    assert (raster["default"], zones["default"]) == ("", ""), (raster, zones)
-
-    readme = (UHVI_DIR / "README.md").read_text(encoding="utf-8")
-    code = f"return curio_load_data([!! {raster['name']} !!])"
-    assert f"`{code}`" in readme, f"README.md does not give UHVI Loader's code, {code}"
-    assert not re.search(r"\.(tif|tiff|shp|geojson)\b", readme), "README.md names a file for a loader"

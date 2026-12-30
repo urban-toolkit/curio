@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-12-30T12:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "geopandas": ">=0.14",
+      "numpy": ">=1.26",
+      "rasterio": ">=1.3"
+    }
+  },
+  "description": "Test package: one node that loads the raster its widget holds. Its libraries are the built-in package's, each with a lower floor than the built-in package's own.",
+  "id": "test.heat-tools",
+  "license": "MIT",
+  "name": "Heat Tools",
+  "permissions": [
+    "filesystem.read"
+  ],
+  "publisher": "Curio tests",
+  "templates": [
+    {
+      "category": "data",
+      "description": "Load the raster dataset its Raster widget holds.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "icon": null,
+      "id": "heat-load",
+      "inputPorts": [],
+      "label": "Heat Loader",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "RASTER"
+          ]
+        }
+      ],
+      "source": "sources/heat-load.py",
+      "widgets": [
+        {
+          "name": "raster",
+          "type": "dataset",
+          "label": "Raster",
+          "default": ""
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

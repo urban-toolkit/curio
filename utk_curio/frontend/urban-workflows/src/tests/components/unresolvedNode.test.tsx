@@ -205,7 +205,7 @@ describe("packageIdFromNodeType", () => {
 describe("packageNameFromId", () => {
   it("turns a package id into something readable", () => {
     expect(packageNameFromId("model.curio.ddrnet23-slim")).toBe("Ddrnet23 Slim");
-    expect(packageNameFromId("ai.utk.uhvi")).toBe("Uhvi");
+    expect(packageNameFromId("edu.uic.heat")).toBe("Heat");
     expect(packageNameFromId("test.ui-node")).toBe("Ui Node");
   });
 });

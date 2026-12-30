@@ -486,11 +486,11 @@ def test_mosaic_rasters_joins_adjacent_tiles(collection, on_a_map):
     assert most_apart(shown, mosaic) <= 12
 
 
-def test_the_uhvi_zonal_node_reads_a_mosaic(collection, tmp_path):
-    """The mosaic is the RASTER a zonal-statistics node takes: UHVI Zonal
-    Stats averages it under a polygon, as it does any raster. Its code calls
-    UHVI's module ``uhvi_statistics``, staged for the run as the sandbox
-    stages a UHVI node's modules."""
+def test_zonal_mean_reads_a_mosaic(collection, tmp_path):
+    """The mosaic is the RASTER a zonal-statistics node takes:
+    Rasterization's Zonal Mean averages it under a polygon, as it does any
+    raster. Its code calls the package's module ``scout_rasters``, staged for
+    the run as the sandbox stages a node's modules."""
     import geopandas as gpd
     import numpy as np
     from rasterio.features import geometry_mask
@@ -506,20 +506,20 @@ def test_the_uhvi_zonal_node_reads_a_mosaic(collection, tmp_path):
     # The mosaic's left half: one tile's footprint.
     zone = box(west, south, (west + east) / 2, north)
     zones = gpd.GeoDataFrame({"zone": ["left"]}, geometry=[zone], crs=mosaic.crs)
-    uhvi = REPO / "packages" / "ai.utk.uhvi@1"
-    code = (uhvi / "sources" / "uhvi-zonal.py").read_text(encoding="utf-8")
+    rasterization = REPO / "packages" / "curio.rasterization@1"
+    code = (rasterization / "sources" / "zonal-mean.py").read_text(encoding="utf-8")
     body = "\n".join("    " + line for line in code.splitlines())
-    run = tmp_path / "run-uhvi"
+    run = tmp_path / "run-zonal-mean"
     run.mkdir()
-    staged = stage_package_modules({"root": str(uhvi / "sources"), "names": ["uhvi_statistics"]}, str(run))
-    assert staged == {"root": "package_modules", "names": ["uhvi_statistics"]}, staged
+    staged = stage_package_modules({"root": str(rasterization / "sources"), "names": ["scout_rasters"]}, str(run))
+    assert staged == {"root": "package_modules", "names": ["scout_rasters"]}, staged
 
     # The raster on circle 0 and the zones on circle 1.
     with importable(str(run / staged["root"]), staged["names"]):
         out = call_as_node(body, {}, [mosaic, zones], [0, 1])
     band = mosaic.read(1).astype(float)
     inside = geometry_mask([zone], transform=mosaic.transform, invert=True, out_shape=band.shape)
-    assert out["uhvi_mean"].iloc[0] == pytest.approx(float(np.mean(band[inside])))
+    assert out["mean"].iloc[0] == pytest.approx(float(np.mean(band[inside])))
 
 
 def test_mosaic_rasters_names_what_differs(collection, on_a_map):

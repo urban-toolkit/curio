@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 
 
-# A package directory looks like ``ai.utk.uhvi@2``.
+# A package directory looks like ``curio.weather@2``.
 #
 #   - <packageId>: reverse-DNS, lower-case, dot-separated, segments are
 #     ``[a-z][a-z0-9-]{0,62}`` (must start with a letter, allow digits and
@@ -40,7 +40,7 @@ class PackageId:
     """A parsed package canonical identifier.
 
     Canonical form is ``<packageId>/<templateId>@<major>`` (e.g.
-    ``ai.utk.uhvi/uhvi-load@2``). The on-disk package directory uses just
+    ``curio.weather/utci-compute@2``). The on-disk package directory uses just
     ``<packageId>@<major>``.
     """
 

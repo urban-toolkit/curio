@@ -23,11 +23,12 @@
       "pyarrow": ">=24.0.0",
       "pyproj": ">=3.7.2",
       "rasterio": ">=1.4",
+      "rasterstats": "^0.20",
       "shapely": ">=2.0",
       "spatialpandas": ">=0.5.0"
     }
   },
-  "description": "SCOUT's raster nodes in Curio, ported from SCOUT (urban-toolkit/scout). The Raster Calculator runs one operation over rasters on one grid: add, subtract, multiply, divide or choose, cell by cell, or a raster's statistics as a table of one row. Rasterize Buildings, SCOUT's building rasterizer, turns a buildings layer into the zoom-16 height tiles SCOUT's Deep Umbra shadow model reads, side by side in one raster in metres that an Autark map draws.",
+  "description": "Raster nodes: SCOUT's two, ported from SCOUT (urban-toolkit/scout), and Zonal Mean. The Raster Calculator runs one operation over rasters on one grid: add, subtract, multiply, divide or choose, cell by cell, or a raster's statistics as a table of one row. Rasterize Buildings, SCOUT's building rasterizer, turns a buildings layer into the zoom-16 height tiles SCOUT's Deep Umbra shadow model reads, side by side in one raster in metres that an Autark map draws. Zonal Mean gives each polygon of a layer, such as a census tract, the mean of a raster's cells under it.",
   "id": "curio.rasterization",
   "license": "MIT",
   "name": "Rasterization",
@@ -136,6 +137,47 @@
       ],
       "dataflowCategories": {
         "dataTypes": [
+          "Rasters"
+        ]
+      }
+    },
+    {
+      "category": "computation",
+      "description": "The mean of a raster under each polygon of a layer, such as the heat of each census tract. Inputs: a raster and a GeoDataFrame of polygons, on the two input circles in either order, the polygons in any coordinate system. Output: the polygons with their own columns and mean, the mean of the raster's first band over the cells whose center each holds, no-data cells left out; a polygon over no cell with a value has no mean. An Autark map draws it by mean, and a Vega-Lite chart plots it.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:draw-polygon",
+      "id": "zonal-mean",
+      "inputPorts": [
+        {
+          "cardinality": "[1,2]",
+          "types": [
+            "RASTER",
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "label": "Zonal Mean",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "GEODATAFRAME"
+          ]
+        }
+      ],
+      "paletteOrder": 2,
+      "source": "sources/zonal-mean.py",
+      "dataflowCategories": {
+        "tags": [
+          "GeoPandas"
+        ],
+        "dataTypes": [
+          "Geometries",
           "Rasters"
         ]
       }

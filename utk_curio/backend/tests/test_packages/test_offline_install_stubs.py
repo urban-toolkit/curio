@@ -181,9 +181,10 @@ def test_the_e2e_tests_have_a_test_package_each():
         "test.wheelhouse-probe@1",
         "test.wheelhouse-retry@1",
     ]
-    # Beside them, the two test packages with no library: the node that draws
-    # its own interface, and the package that defines tools for agents.
-    assert ALL_TEST_PACKAGE_DIRS == sorted([*TEST_PACKAGE_DIRS, UI_TEST_PACKAGE, LINE_TOOLS])
+    # Beside them, the two test packages with no library, the node that draws
+    # its own interface and the package that defines tools for agents, and one
+    # whose libraries the built-in package brings (#154's install dialog).
+    assert ALL_TEST_PACKAGE_DIRS == sorted([*TEST_PACKAGE_DIRS, UI_TEST_PACKAGE, LINE_TOOLS, "test.heat-tools@1"])
 
 
 def test_the_ui_test_package_plants_with_its_bundle_and_no_library_and_is_removed(client, catalog):
