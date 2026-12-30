@@ -5,12 +5,13 @@ the call returns the file's name, which is the output of a Data Export node:
 its Download button reads the file that name names (``util/output_files.py``).
 
 What the data is decides how it is written: a table as CSV, a GeoDataFrame as
-GeoJSON, a raster as GeoTIFF, a tuple, list or dict that holds a table or a
-raster (a bundle's parts) as one zip of its parts (``util/bundle_zip.py``),
-and anything else as JSON. Nothing is written as its text: JSON refuses a
-table, a raster or any other object it cannot hold. ``part`` writes one part
-of a tuple, list or dict, named by its label, its key or its position, in its
-own format; empty, it writes every part.
+GeoJSON, or as vector map tiles when the name ends in ``.pmtiles``
+(``util/vector_tiles.py``), a raster as GeoTIFF, a tuple, list or dict that
+holds a table or a raster (a bundle's parts) as one zip of its parts
+(``util/bundle_zip.py``), and anything else as JSON. Nothing is written as
+its text: JSON refuses a table, a raster or any other object it cannot hold.
+``part`` writes one part of a tuple, list or dict, named by its label, its
+key or its position, in its own format; empty, it writes every part.
 
 An empty name is ``data_export``, which the node's Download names after what
 feeds the node (``utils/dataExportTarget.ts`` in the canvas). The file's
@@ -36,7 +37,7 @@ DEFAULT_STEM = "data_export"
 
 #: The extensions a file of each kind of data may end in (``codec.detect_kind``),
 #: the one it is given first.
-EXTENSIONS = {"dataframe": ("csv",), "geodataframe": ("geojson", "json"), "raster": ("tif", "tiff")}
+EXTENSIONS = {"dataframe": ("csv",), "geodataframe": ("geojson", "json", "pmtiles"), "raster": ("tif", "tiff")}
 JSON_EXTENSIONS = ("json",)
 ZIP_EXTENSIONS = ("zip",)
 
@@ -48,7 +49,7 @@ _TEXT_VALUES = (datetime.date, datetime.time, datetime.timedelta, decimal.Decima
 #: is part of the name, and the format's extension follows it.
 DATA_EXTENSIONS = frozenset({
     "csv", "tsv", "txt", "json", "geojson", "tif", "tiff", "parquet", "gpkg",
-    "shp", "zip", "xlsx", "xls", "nc", "pbf", "xml", "kml", "gml",
+    "shp", "zip", "xlsx", "xls", "nc", "pbf", "pmtiles", "xml", "kml", "gml",
 })
 
 #: The longest name ``curio_output_file`` takes.
@@ -162,6 +163,11 @@ def write(data, path: str, *, opened=None) -> None:
         return
     kind = detect_kind(data)
     if kind == "geodataframe":
+        if path.lower().endswith(".pmtiles"):
+            from utk_curio.sandbox.util import vector_tiles
+
+            vector_tiles.write(data, path)
+            return
         data.to_file(path, driver="GeoJSON")
         return
     if kind == "dataframe":
