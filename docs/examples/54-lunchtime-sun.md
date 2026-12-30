@@ -123,7 +123,7 @@ shade for 45 minutes.
 ### 2. Streets
 
 **The sunniest streets** ranks them, and **Streets on the map** colors each by the share of the time it is in shade.
-Click a bar, and its street lights up on the map. Click a street on the map, and its bar gets an outline.
+Click a bar, and its street lights up on the map. Double-click a street on the map, and its bar gets an outline.
 
 ### 3. A few spots
 
