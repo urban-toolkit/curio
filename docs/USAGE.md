@@ -1047,11 +1047,14 @@ named after its key, and an Autark node's table after its name. A raster's tab
 says it is a raster, then, as an input chip's hover says them, its size in
 cells, its bands and its CRS, for a raster an Autark node hands on or one a
 Python node's tuple, list or dict holds; the pool passes the raster on as it
-came. A Simple View shows the same tabs, the first one open, and no strip when
-there is only one. A frame's tab is a table, or a card per row when its rows
-carry images: Track Objects' `videos` tab plays its overlays and its `tracks`
-tab lists the objects. A raster's tab says what it is, as the pool's does, and
-any other value shows as its text.
+came. A table with no rows shows no tab and keeps its number: with three tables,
+the second is **Tab 2**, and `input_1` in the nodes below, whether the first has
+rows or not. A map, a chart, an edit or an export that names the empty one says
+that it has no rows. A Simple View shows the same tabs, the first one open, and no
+strip when there is only one. A frame's tab is a table, or a card per row when
+its rows carry images: Track Objects' `videos` tab plays its overlays and its
+`tracks` tab lists the objects. A raster's tab says what it is, as the pool's
+does, and any other value shows as its text.
 
 In code and in a Vega-Lite or Autark spec, each input is a chip:
 
@@ -1316,7 +1319,9 @@ below, on a dashboard too, reads each table by the name the edited map has for
 it, and one its document calls `input_0` keeps that name when you draw a new
 layer. When you delete one of the connections into Map Editor, each edit stays on
 its own input's layer, and an edit of the input that went stops the run, which
-says so.
+says so. The run stops too when one connection is left and its input may hold
+several layers. In the node's code, write `input_0` in place of the list, take
+`by_input=True` out, and name each edit's layer as the map shows it.
 
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a
@@ -1499,7 +1504,9 @@ a lookup draws another input by naming it, written with that input's chip:
 }
 ```
 
-A Python tuple arrives the same way, one dataset per frame. An input the chart
+A Python tuple arrives the same way, one dataset per frame, and so do the tabs of
+a Data Pool, where a table with no rows keeps its number. A chart that draws only
+such a table says so, and names the inputs that have rows. An input the chart
 cannot read, such as a raster, stops it with a message naming its position.
 
 Each input's geometry is handled in the views that draw it. A selection, a Data
@@ -1826,11 +1833,11 @@ interaction dot of its own, which links that view alone (see
   compute step's layer) keeps that name, and `input_<k>` also names it.
 - Several layers keep their own names: a Python tuple, a Python dict of frames
   or rasters (each named after its key), a Data Pool with tabs, or the tables of an
-  upstream Autark node. A layer without a name is named after
-  its position, `input_0`, `input_1`, and so on. When two inputs bring a layer
-  of one name, the name means the first input's layer. The second input's layer
-  is still its `input_<k>` when it is the only layer that input brings, and is
-  left out otherwise; the node's message says which.
+  upstream Autark node. A layer without a name is named after its position,
+  `input_0`, `input_1`, and so on, those with no rows counted. When two inputs
+  bring a layer of one name, the name means the first input's layer. The second
+  input's layer is still its `input_<k>` when it is the only layer that input
+  brings, and is left out otherwise; the node's message says which.
 - Of its input, the node loads only the tables its document names: its map's
   layers, its plot's table and the map the plot links to, and the tables its
   compute blocks read. A layer of an OpenStreetMap load (`table_osm_roads`)
