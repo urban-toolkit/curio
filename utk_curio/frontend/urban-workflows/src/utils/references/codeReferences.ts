@@ -272,6 +272,9 @@ export interface InputScope extends IndexLevels {
   /** That value is on its way, or a read gave none of it. */
   reading?: true;
   unreadable?: true;
+  /** It holds the several inputs of a Data Pool, none of which a menu takes
+   * (`flowOutputRef.gathersInputs`). */
+  several?: true;
   /** A menu's list is on it, and the node that made it, or one above that
    * node, changed since (`inputScope.changedSince`). */
   outOfDate?: true;
@@ -1032,9 +1035,12 @@ export function menuChoices(
   const { key } = choicesFrom(widget)!;
   const none = (what: string) => ({ choices: null, problem: `${sourceOf(input)} hands on ${what}` });
   const kind = (input.dataType ?? "").toLowerCase();
-  if (TABLE_TYPES.has(kind) || kind === "raster" || kind === "outputs") {
-    const what = kind === "raster" ? "a raster" : kind === "outputs" ? "several values" : "a table";
-    return none(`${what}. A menu takes a list of texts.`);
+  if (kind === "outputs" || input.several) {
+    return none("several values. A menu takes one list of texts: connect a node "
+      + "that hands on that list alone, or a dict with the list under a key.");
+  }
+  if (TABLE_TYPES.has(kind) || kind === "raster") {
+    return none(`${kind === "raster" ? "a raster" : "a table"}. A menu takes a list of texts.`);
   }
   if (!hasOwn(input, "value")) {
     return input.unreadable

@@ -829,7 +829,9 @@ def picked_inputs(widgets, refs: dict, read) -> dict:
     widget writes the dataset that value picks (``code_references._picked``),
     and a menu's pick is looked up in its list. A menu's circle always has a
     value, None when nothing reached it or nobody reads it: a run never
-    writes a pick it did not look up.
+    writes a pick it did not look up. Several values, or the ``several``
+    inputs of a Data Pool (``run_engine.picked_values``), are no list of a
+    menu's, and are not read for one.
     Raises ``CodeReferenceError`` when a read fails, saying why, never with
     what the circle holds."""
     menus = {address[0] for address in map(choices_from, widgets) if address is not None}
@@ -840,9 +842,9 @@ def picked_inputs(widgets, refs: dict, read) -> dict:
             if slot in menus:
                 out[slot] = {"value": None}
             continue
-        kind = str(ref.get("dataType") or "")
+        kind = "outputs" if slot in menus and ref.get("several") else str(ref.get("dataType") or "")
         entry: dict = {"dataType": kind, **({"value": None} if slot in menus else {})}
-        if kind.lower() not in _NOT_A_TEXT and read is not None:
+        if kind.lower() not in _NOT_A_TEXT and read is not None and not (slot in menus and kind == "outputs"):
             try:
                 entry["value"] = read(slot, ref)
             except Exception as exc:  # noqa: BLE001 - the node's own failure, said as it is

@@ -235,12 +235,13 @@ export function gonePick(widget: Pick<WidgetDef, "name" | "label" | "options">):
     + `Write ${input} in its pickedBy, for a circle that has one.`;
 }
 
-/** The circles the dataset widgets an input picks and the menus read among
- * *widgets*. Kept in sync with `picked_slots`. */
-export function pickedSlotsOf(widgets: unknown): number[] {
+/** The circles the dataset widgets an input picks read among *widgets*, and,
+ * with *menus*, those the menus list. Kept in sync with `picked_slots`, which
+ * gives both. */
+export function pickedSlotsOf(widgets: unknown, menus = false): number[] {
   const slots = new Set<number>();
   for (const widget of normalizeWidgets(widgets)) {
-    const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : choicesFrom(widget);
+    const address = widget.type === "dataset" && isPicked(widget) ? pickedBy(widget) : menus ? choicesFrom(widget) : null;
     if (address !== null) slots.add(address.slot);
   }
   return Array.from(slots).sort((a, b) => a - b);

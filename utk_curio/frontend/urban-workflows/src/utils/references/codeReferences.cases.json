@@ -1,5 +1,5 @@
 {
-  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
+  "about": "Code reference cases: widget, input, column, selection and scenario references, and the dataset inputs and its fields. Read by src/tests/utils/codeReferences.test.ts and by utk_curio/backend/tests/test_execution/test_code_references.py: the browser and the headless runner must write the same code. A case's inputs are the node's wired circles, with their data type, the name of the node that feeds them when a menu's words give it (label), the layer name their value gives, columns and layers when known, whether a map reads one table of several layers by the input's own name (namesOne), the value they hold once a run has read it for a dataset widget the input picks or a menu that lists it (value), and the scenario label their rows carry: the id, name and color of the box the feeding node is in, with that box's rank in the dataflow's list of boxes, or the node's name in grey for a node in no box. Its selections are the node's selection tags, with the ids each holds. A case whose node has no Widgets tab (widgetsTab false, as a JavaScript Computation node has none) is told so where a widget or a selection tag it names is missing, rather than to add one there. A JSON case may name its document's grammar: in a Vega-Lite spec (vega-lite), a reference where Vega-Lite reads a field name writes each name escaped for Vega-Lite.",
   "cases": [
     {
       "name": "a number on its own",
@@ -315,7 +315,7 @@
       "expected": "return [!! a !!], [!! b !!], [!! c !!]",
       "problems": [
         "Lots hands on a table. A menu takes a list of texts.",
-        "Two lists hands on several values. A menu takes a list of texts.",
+        "Two lists hands on several values. A menu takes one list of texts: connect a node that hands on that list alone, or a dict with the list under a key.",
         "Runs hands on no schemes. A menu takes a list of texts."
       ]
     },

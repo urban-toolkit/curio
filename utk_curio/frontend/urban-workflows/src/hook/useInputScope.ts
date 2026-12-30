@@ -125,7 +125,7 @@ export function useInputScope(data: any, forMap = false, whole = false): {
     // Those a read gave no value of, until the circle is read again.
     const pickedFailed = useRef(new Set<string>());
     const [every, readEvery] = useState(false);
-    const pickedSlots = every ? wiredInputSlots(edges, data.nodeId) : pickedSlotsOf(data.widgets);
+    const pickedSlots = every ? wiredInputSlots(edges, data.nodeId) : pickedSlotsOf(data.widgets, true);
     const pickedKeys = pickedSlots.map((slot) => inputValueKey(valueOf(slot)));
     const pickedSignature = JSON.stringify([pickedSlots, pickedKeys]);
     useEffect(() => {
@@ -148,7 +148,7 @@ export function useInputScope(data: any, forMap = false, whole = false): {
     /** What a widget of the node knows of the value on circle *slot*: the value
      * once it is read, that it is on its way, or that it could not be read;
      * and whether what made it changed since. */
-    const readOf = (slot: number): Pick<InputScope, "value" | "reading" | "unreadable" | "outOfDate"> => {
+    const readOf = (slot: number): Pick<InputScope, "value" | "reading" | "unreadable" | "several" | "outOfDate"> => {
         const held = valueOf(slot);
         if (held == null || held === "") return {};
         const key = inputValueKey(held);
@@ -157,6 +157,7 @@ export function useInputScope(data: any, forMap = false, whole = false): {
             ...(key && pickedValues.current.has(key)
                 ? { value: pickedValues.current.get(key) }
                 : key && !pickedFailed.current.has(key) ? { reading: true } : { unreadable: true }),
+            ...(gathersInputs(held) ? { several: true } : {}),
             ...(changed ? { outOfDate: true } : {}),
         };
     };

@@ -163,7 +163,9 @@ def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     picked by or a menu lists, before it writes the node's code: each one's
     data type, and
     the value ``read(step, input_ref, circle)`` gives (``workflow_spec.picked_inputs``),
-    the caller's read as the step's own run would read that input. Empty
+    the caller's read as the step's own run would read that input. Several
+    inputs on the node's one circle, as a Data Pool gathers them, pick a dataset
+    by the first, and a menu takes none of them. Empty
     for a node with no such widget. Raises ``CodeReferenceError`` when a read
     fails."""
     from utk_curio.backend.app.execution.workflow_spec import picked_inputs
@@ -172,6 +174,9 @@ def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     if step.autk_data or not node.widgets:
         return {}
     refs = plan.spec.input_refs(step.node_id, input_ref)
+    gathered = input_ref.get("data") if refs and input_ref.get("dataType") == "outputs" else None
+    if len(refs) == 1 and isinstance(gathered, list) and len(gathered) > 1:
+        refs = {slot: {**ref, "several": True} for slot, ref in refs.items() if isinstance(ref, dict)}
     reader = None if read is None else (lambda slot, _ref: read(step, input_ref, slot))
     return picked_inputs(node.widgets, refs, reader)
 

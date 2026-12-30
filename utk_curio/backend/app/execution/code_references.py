@@ -442,9 +442,13 @@ def menu_choices(widget: dict, found: dict) -> tuple[list | None, str | None]:
     slot, key = choices_from(widget)
     source = found.get("label") or f"input_{slot}"
     kind = str(found.get("dataType") or "").lower()
-    if kind in TABLE_TYPES or kind in ("raster", "outputs"):
-        what = {"raster": "a raster", "outputs": "several values"}.get(kind, "a table")
-        return None, f"{source} hands on {what}. A menu takes a list of texts."
+    if kind == "outputs":
+        return None, (
+            f"{source} hands on several values. A menu takes one list of texts: connect a node "
+            "that hands on that list alone, or a dict with the list under a key."
+        )
+    if kind in TABLE_TYPES or kind == "raster":
+        return None, f"{source} hands on {'a raster' if kind == 'raster' else 'a table'}. A menu takes a list of texts."
     if "value" not in found:
         return None, None
     value = found["value"]
