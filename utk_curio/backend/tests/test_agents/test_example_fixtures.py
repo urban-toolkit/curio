@@ -67,15 +67,16 @@ class TestCompleteness:
         # map linked by their id, 41 Tile2Net's sidewalks of the South Loop
         # from an aerial photo, 42 a person's review of its sidewalks of the
         # West Loop, 48 the places with the same rhythm in New York and San
-        # Francisco, and 52 the lots of Downtown Brooklyn that split, merged
-        # and changed use)
+        # Francisco, 52 the lots of Downtown Brooklyn that split, merged
+        # and changed use, and 54 where it is sunny at lunchtime in and
+        # around a park, by the Shade package's nodes)
         # and the 31 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
         # chicago-loop-shadow-towers, chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914
         # lower-manhattan-park-shade, and komar41's #914 the scenario
         # comparison charts, chicago-loop-layers for the Map Editor node,
         # komar41's crown-heights-1550-bedford-shadow for the Date widget, and
         # filter-rows-with-widgets for rows a widget rule keeps).
-        assert len(fixtures) == 75
+        assert len(fixtures) == 76
 
     def test_fixture_ids_are_unique(self):
         assert len(FIXTURE_IDS) == len(set(FIXTURE_IDS))
@@ -83,7 +84,7 @@ class TestCompleteness:
     def test_the_curated_and_legacy_corpora_are_both_covered(self):
         curated = [f for f in FIXTURES if f.path.parent.name == "prompts"]
         legacy = [f for f in FIXTURES if f.path.parent.name == "dataflows"]
-        assert len(curated) == 44
+        assert len(curated) == 45
         assert len(legacy) == 31
 
     def test_every_split_is_populated_and_heldout_is_a_minority(self):
@@ -320,7 +321,7 @@ class TestFixturesAreNotMistakenForDataflows:
         corpus by glob; the fixture directory must stay outside both."""
         curated = list((REPO_ROOT / "docs" / "examples").glob("[0-9][0-9]-*.json"))
         legacy = list((REPO_ROOT / "docs" / "examples" / "dataflows").glob("*.json"))
-        assert len(curated) == 44
+        assert len(curated) == 45
         assert len(legacy) == 31
         assert not any(".prompt.json" in p.name for p in curated + legacy)
 

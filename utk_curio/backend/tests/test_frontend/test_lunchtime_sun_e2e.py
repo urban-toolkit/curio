@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .._support.lunchtime_sun import FLOW, NODES, TOLD, benches_by_hand, made, streets_by_hand
+from utk_curio.backend.tests._support.lunchtime_sun import FLOW, NODES, TOLD, benches_by_hand, made, streets_by_hand
 from .test_autark_tile_selection_e2e import _sign_in, _standing
 from .test_dashboard_page_e2e import _runs_started, _serve_hosted, _steps_sent, _Visitor
 from .test_map_tiles_e2e import _new_dataflow
@@ -179,7 +179,7 @@ def _pick_the_street(page, street: str) -> None:
     """Double-click *street* on its map, where no other street is near."""
     import shapely
 
-    streets = made("streets").to_crs(3395).set_index("street").geometry
+    streets = made("nearby-streets").to_crs(3395).set_index("street").geometry
     others = streets.drop(street).union_all()
     line = max(shapely.get_parts(streets[street]), key=lambda part: part.length)
     spot = max((line.interpolate(at / 40, normalized=True) for at in range(4, 37)), key=lambda point: point.distance(others))

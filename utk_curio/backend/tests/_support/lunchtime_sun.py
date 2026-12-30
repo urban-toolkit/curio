@@ -142,7 +142,7 @@ def steps(period: str) -> list[dict]:
 
 def benches_by_hand(period: str) -> dict[str, list[float]]:
     """Each bench's minutes in the sun at each step."""
-    benches = made("benches").to_crs(_city()[0])
+    benches = made("park-benches").to_crs(_city()[0])
     places = np.stack([benches.geometry.x, benches.geometry.y], axis=1)
     return dict(zip(benches["bench"], minutes_in_the_sun(places, steps(period)).tolist()))
 
@@ -152,7 +152,7 @@ def streets_by_hand(period: str, spacing: float = 4) -> dict[str, float]:
     the middle of equal pieces of each, none longer than *spacing* meters."""
     import shapely
 
-    streets = made("streets").to_crs(_city()[0])
+    streets = made("nearby-streets").to_crs(_city()[0])
     out = {}
     for street, shape in zip(streets["street"], streets.geometry):
         places, lengths = [], []

@@ -14,7 +14,7 @@
     },
     "nodes": [
       {
-        "id": "question",
+        "id": "the-question",
         "type": "curio.builtin/note",
         "x": 0,
         "y": 0,
@@ -390,7 +390,7 @@
         "title": "2. Streets"
       },
       {
-        "id": "streets",
+        "id": "nearby-streets",
         "type": "curio.builtin/data-loading",
         "x": 1890,
         "y": 1678,
@@ -565,7 +565,7 @@
         "title": "3. A few spots"
       },
       {
-        "id": "benches",
+        "id": "park-benches",
         "type": "curio.builtin/data-loading",
         "x": 1245,
         "y": 2782,
@@ -1128,17 +1128,17 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-around-the-parkout-streetsin",
+        "id": "reactflow__edge-around-the-parkout-nearby-streetsin",
         "source": "around-the-park",
         "sourceHandle": "out",
-        "target": "streets",
+        "target": "nearby-streets",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-the-parkout-benchesin",
+        "id": "reactflow__edge-the-parkout-park-benchesin",
         "source": "the-park",
         "sourceHandle": "out",
-        "target": "benches",
+        "target": "park-benches",
         "targetHandle": "in"
       },
       {
@@ -1177,8 +1177,8 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-streetsout-street-shadein_2",
-        "source": "streets",
+        "id": "reactflow__edge-nearby-streetsout-street-shadein_2",
+        "source": "nearby-streets",
         "sourceHandle": "out",
         "target": "street-shade",
         "targetHandle": "in_2"
@@ -1198,8 +1198,8 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-benchesout-bench-stepsin_2",
-        "source": "benches",
+        "id": "reactflow__edge-park-benchesout-bench-stepsin_2",
+        "source": "park-benches",
         "sourceHandle": "out",
         "target": "bench-steps",
         "targetHandle": "in_2"
@@ -1219,8 +1219,8 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-benchesout-bench-shadein_2",
-        "source": "benches",
+        "id": "reactflow__edge-park-benchesout-bench-shadein_2",
+        "source": "park-benches",
         "sourceHandle": "out",
         "target": "bench-shade",
         "targetHandle": "in_2"

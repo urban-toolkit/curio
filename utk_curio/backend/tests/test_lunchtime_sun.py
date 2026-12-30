@@ -22,9 +22,9 @@ import re
 
 import pytest
 
-from ._support.lunchtime_sun import EXAMPLE, FLOW, NODES, REPO, TOLD, benches_by_hand, feeds, made, run, streets_by_hand
+from utk_curio.backend.tests._support.lunchtime_sun import EXAMPLE, FLOW, NODES, REPO, TOLD, benches_by_hand, feeds, made, run, streets_by_hand
 
-LOADING = ["city-buildings", "the-park", "streets", "benches"]
+LOADING = ["city-buildings", "the-park", "nearby-streets", "park-benches"]
 SHADE = {node_id: node for node_id, node in NODES.items() if node["type"] in ("curio.shade/measure-shade", "curio.shade/shade-casters")}
 VIEWS = [node_id for node_id, node in NODES.items() if node["type"] in ("curio.builtin/vis-vega", "curio.builtin/autk-grammar")]
 
@@ -63,12 +63,12 @@ def test_each_case_is_the_package_node_as_it_comes_with_three_connections():
         assert [{key: value for key, value in widget.items() if key != "value"} for widget in node["metadata"]["widgets"]] == template["widgets"]
     places = {node_id: feeds(node_id) for node_id in SHADE}
     assert places == {node_id: ["city-buildings", "day-and-hours", place] for node_id, place in {
-        "ground-shade": "the-park", "street-shade": "streets", "bench-steps": "benches", "bench-shade": "benches",
+        "ground-shade": "the-park", "street-shade": "nearby-streets", "bench-steps": "park-benches", "bench-shade": "park-benches",
         "building-shade": "nearby-buildings", "park-casters": "the-park"}.items()}
 
 
 def test_the_dashboard_shows_the_five_cases_and_the_days_control():
-    assert {node_id for node_id, node in NODES.items() if node.get("dashboardPinned")} == {*VIEWS, "day-and-hours", "question"}
+    assert {node_id for node_id, node in NODES.items() if node.get("dashboardPinned")} == {*VIEWS, "day-and-hours", "the-question"}
     assert {NODES[node_id]["title"][:2] for node_id in VIEWS} == {"1.", "2.", "3.", "4.", "5."}
 
 
@@ -158,5 +158,5 @@ def test_what_the_dashboard_carries_fits_its_page():
     size = sum(len(made(node_id).to_json()) for node_id in layers)
     west, south, east, north = made("the-park").to_crs(32618).total_bounds
     squares = (east - west) / 2 * (north - south) / 2
-    rows = len(made("streets")) + 47 * 12 + 47 + 74 + 40
+    rows = len(made("nearby-streets")) + 47 * 12 + 47 + 74 + 40
     assert size + squares * 2 * 4 * 4 / 3 + rows * 3000 < DEFAULT_PAYLOAD_LIMIT_BYTES / 3

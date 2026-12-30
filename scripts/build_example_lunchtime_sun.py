@@ -387,7 +387,7 @@ VIEW = {"width": 560, "height": 440}
 #: id, title, goal, what it is, and its size on the canvas where it is not the default. A note opens each case, and the nodes
 #: up to the next note are the case's.
 NODES = [
-    ("question", "Where is it sunny at lunchtime?", "Say what the dataflow shows.", own(NOTE, QUESTION), {"width": 480, "height": 420}),
+    ("the-question", "Where is it sunny at lunchtime?", "Say what the dataflow shows.", own(NOTE, QUESTION), {"width": 480, "height": 420}),
     ("city-buildings", "Buildings", "Load the buildings within about 900 m of the park, each with its height.",
      packaged(OPENSTREETMAP, "openstreetmap-buildings", extract=EXTRACT, bounds=BOUNDS), {}),
     ("the-park", "The park", "Load the park, with the clock its hours are counted on.", own(LOADING, PARK), {}),
@@ -402,14 +402,14 @@ NODES = [
     ("ground-map", "1. The park, square by square", "Draw the minutes in shade on the park's ground.", own(AUTARK, GROUND_MAP), VIEW),
 
     ("case-streets", None, "Say how case 2 is connected.", None, {}),
-    ("streets", "Streets", "Load the streets in the area around the park.", own(LOADING, STREETS), {}),
+    ("nearby-streets", "Streets", "Load the streets in the area around the park.", own(LOADING, STREETS), {}),
     ("street-shade", "Shade along the streets", "Measure for how long each street is in the sun, on average along it.",
      packaged(SHADE, "measure-shade", measure_on="along", measures=["shade_minutes", "sun_minutes", "shade_share"]), {}),
     ("streets-map", "2. Streets on the map", "Draw each street by its share of the time in shade.", own(AUTARK, STREETS_MAP), VIEW),
     ("streets-chart", "2. The sunniest streets", "Rank the streets by their minutes in the sun.", own(VEGA_LITE, STREETS_CHART), VIEW),
 
     ("case-benches", None, "Say how case 3 is connected.", None, {}),
-    ("benches", "Benches", "Load the benches in the park.", own(LOADING, BENCHES), {}),
+    ("park-benches", "Benches", "Load the benches in the park.", own(LOADING, BENCHES), {}),
     ("bench-steps", "Shade on the benches, step by step", "Find whether each bench is in the sun or in shade at each step.",
      packaged(SHADE, "measure-shade", measure_on="points", by="time", measures=["sun_minutes", "shade_share"]), {}),
     ("bench-shade", "Shade on the benches", "Measure for how long each bench is in shade.",
@@ -429,13 +429,13 @@ NODES = [
     ("around-the-casters", "Around those buildings", "Take the area that holds the park and the ten buildings that shade it most.", own(PYTHON, AROUND_MOST), {}),
     ("casters-map", "5. Those buildings on the map", "Draw the buildings that shade the park.", own(AUTARK, CASTERS_MAP), VIEW),
 ]
-MEASURED = [("ground-shade", "the-park"), ("street-shade", "streets"), ("bench-steps", "benches"), ("bench-shade", "benches"),
+MEASURED = [("ground-shade", "the-park"), ("street-shade", "nearby-streets"), ("bench-steps", "park-benches"), ("bench-shade", "park-benches"),
             ("building-shade", "nearby-buildings"), ("park-casters", "the-park")]
 #: From, to, in the order of each node's circles from the top.
 EDGES = [
     ("the-park", "day-and-hours"), ("the-park", "around-the-park"),
     ("city-buildings", "nearby-buildings"), ("around-the-park", "nearby-buildings"),
-    ("around-the-park", "streets"), ("the-park", "benches"),
+    ("around-the-park", "nearby-streets"), ("the-park", "park-benches"),
     *((source, node) for node, place in MEASURED for source in ("city-buildings", "day-and-hours", place)),
     *((source, "ground-map") for source in ("around-the-park", "ground-shade", "nearby-buildings")),
     *((source, "streets-map") for source in ("around-the-park", "street-shade", "nearby-buildings", "the-park")),
@@ -451,7 +451,7 @@ EDGES = [
 LINKED = [("streets-chart", "streets-map"), ("benches-chart", "benches-map"), ("casters-chart", "casters-map")]
 #: The dashboard: where each pinned node stands, x, y, width and height.
 LAYOUT = {
-    "question": (0, 0, 520, 470), "day-and-hours": (530, 0, 400, 470), "ground-map": (940, 0, 720, 470), "buildings-map": (1670, 0, 720, 470),
+    "the-question": (0, 0, 520, 470), "day-and-hours": (530, 0, 400, 470), "ground-map": (940, 0, 720, 470), "buildings-map": (1670, 0, 720, 470),
     "streets-chart": (0, 480, 520, 470), "streets-map": (530, 480, 660, 470), "benches-chart": (1200, 480, 520, 470), "benches-map": (1730, 480, 660, 470),
     "casters-chart": (0, 960, 930, 440), "casters-map": (940, 960, 1450, 440),
 }
