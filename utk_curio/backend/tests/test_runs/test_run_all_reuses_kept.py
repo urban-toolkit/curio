@@ -814,7 +814,8 @@ def test_a_reused_output_is_the_dataflows_saved_output_again_after_a_newer_one(s
     """Through the real record, on outputs the store holds: a played with
     other code saves the newer output; set back, a Run All reuses the first
     run's, and the dataflow saves that one again, though its artifact is the
-    older (``record_node_outputs``'s ``reused_at``)."""
+    older (``services._last_ran``; ``test_saved_outputs_follow_the_last_run.py``
+    has a node only a browser runs)."""
     user, token = user_and_token
     project_id = _create(client, token, [_node("a", "return 1", saveOutputDataset=True)])
     first = _outputs(_run(client, token, project_id))["a"]
