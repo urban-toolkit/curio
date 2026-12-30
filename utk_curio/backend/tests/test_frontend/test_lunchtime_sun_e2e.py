@@ -8,7 +8,8 @@ is what its walkthrough tells the reader to do:
   its day and its hours. Every bench at each step and every street is held to
   exact rays through the same buildings (``_support/lunchtime_sun.py``);
 - a street, a bench and a building clicked in their charts light up on their
-  maps, and a street picked on its map lights its bar;
+  maps, and, once the click is taken back, a street picked on its map lights its
+  bar alone;
 - another day, set on the Widgets tab of **Day and hours**, reaches all five
   cases with one Run All;
 - the dashboard, for a visitor with no sign-in: it shows what the owner ran, and
@@ -160,13 +161,13 @@ def _ends_of_the_ground(page) -> list[int]:
     return [round(float(end)) for end in ends.groups()] if ends else []
 
 
-def _lights(page, view: str, key: str, expected: str, when: str) -> None:
-    """*view* lights the rows of *expected* alone."""
+def _lights(page, view: str, key: str, expected: str | None, when: str) -> None:
+    """*view* lights the rows of *expected* alone, or none."""
     def lit():
         found = page.evaluate(_VEGA_LIT_KEYS_JS, [view, key]) if view in CHARTS else (page.evaluate(_MAP_LIT_KEYS_JS, [view, key]) or {}).get("lit")
         return None if found is None else sorted(set(found))
 
-    _wait_until(page, lit, [expected], f"{when}, {view} lights")
+    _wait_until(page, lit, [] if expected is None else [expected], f"{when}, {view} lights")
 
 
 def _click(page, chart: str, key: str, value: str) -> None:
@@ -178,6 +179,15 @@ def _click(page, chart: str, key: str, value: str) -> None:
     x, y = assert_in_view(page, *middle, f"{value!r} in {chart}")
     assert page.evaluate(_ON_TOP_JS, [f"#vega{chart} canvas", x, y]), f"something covers {value!r} in {chart}"
     page.mouse.click(x, y)
+
+
+def _take_the_click_back(page, chart: str, linked: str, key: str) -> None:
+    """Double-click the corner of *chart*, beside its marks, which Vega-Lite
+    takes as none picked. A pick on a map adds to what is lit there."""
+    box = page.locator(f"#vega{chart} canvas").first.bounding_box()
+    page.mouse.dblclick(*assert_in_view(page, box["x"] + box["width"] - 2, box["y"] + 2, f"the corner of {chart}"))
+    for view in (chart, linked):
+        _lights(page, view, key, None, "once the click is taken back")
 
 
 def _pick_the_street(page, street: str) -> None:
@@ -216,6 +226,7 @@ class TestLunchtimeSun:
         # 2. What is clicked in a chart lights on its map, and a street picked there lights its bar.
         _click(page, STREETS, "street", "Broadway")
         _lights(page, STREETS_MAP, "street", "Broadway", "after a click on its bar")
+        _take_the_click_back(page, STREETS, STREETS_MAP, "street")
         _pick_the_street(page, "Centre Street")
         _lights(page, STREETS, "street", "Centre Street", "after a pick on the map")
         bench = next(iter(_by_bench(page)))
