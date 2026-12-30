@@ -2936,7 +2936,7 @@ Full field reference, ownership rules, and the CLI for checking your own project
 
 [`projects/storage.py`](../utk_curio/backend/app/projects/storage.py) keeps a dataflow's document in its project folder in two parts, behind `read_spec` and `write_spec`, so every caller hands over and gets back the whole document. The one caller of `write_spec` is the dataflow's doc ([Each open dataflow's doc](#each-open-dataflows-doc)), which every writer of a dataflow goes through; `write_history` puts the two provenance sections alone on record, for a save that carries them while the dataflow has no history of its own yet, which its doc's next open imports.
 
-- **`spec.trill.json`** holds the document without its two provenance sections. Each version in `dataflowProvenance` is a whole copy of the dataflow, so the sections outgrow the dataflow: Crown Heights' load records 90 versions, about 5.7 MiB, beside an 87 KiB dataflow.
+- **`spec.trill.json`** holds the document without its two provenance sections. Each version in `dataflowProvenance` is a whole copy of the dataflow, so the sections outgrow the dataflow: Crown Heights' load records 70 versions, about 3 MiB, beside a 69 KiB dataflow.
 - **`history/entries.jsonl`** holds `nodeProvenance`, and **`history/versions.jsonl`** holds `dataflowProvenance`. Each is a log of JSON lines, one record a line, that a reader replays in order:
   - `["node", id, value]` puts a node's value in place, `[]` for a list its entries then fill, and `["entry", id, entry]` adds one entry at the end of that list;
   - `["version", key, trill]` adds a version, and `["graphNode", node]` and `["graphEdge", edge]` add to the graph that orders the versions;
@@ -2948,7 +2948,7 @@ Full field reference, ownership rules, and the CLI for checking your own project
 - **A read** (`read_spec`, or `read_spec_in` for a project folder, which `scripts/validate_trill.py` uses) puts the document back: the spec file, then each section the file does not hold, replayed from its log. A spec file that still holds a section is read as it is, and its next write moves the section into the log, so a dataflow saved with its history inside needs no migration.
 - **Locks.** Every write takes the project's history lock (`.history.lock`) around the revision bump, the logs and the spec file, and so does every read once the project has logs. So a reader gets a write whole or not at all, and two writers that do not hold the spec lock cannot add one entry twice. The history lock holds nothing else: it is taken inside the spec lock, and by a thread holding an uncommitted database write, which the spec lock refuses (#909). A writer under the spec lock holds the logs with the spec file, and a load reads both under it (`services._saved_outputs`).
 
-So an edit writes the spec file and what the history gained: an edit to Crown Heights, with its 90 versions, writes its spec file and nothing in its logs (`test_projects/test_history_files.py`).
+So an edit writes the spec file and what the history gained: an edit to Crown Heights, with its 70 versions, writes its spec file and nothing in its logs (`test_projects/test_history_files.py`).
 
 ---
 

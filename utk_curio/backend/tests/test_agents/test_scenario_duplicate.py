@@ -21,9 +21,11 @@ scenario kept. A plan's connection to an input circle another connection holds i
 refused, naming that connection and the free circles, and lands once the
 plan removes that connection.
 
-On the shipped examples: Crown Heights' set "1550 Bedford Avenue shade", two
-scenarios over 7 shared nodes and 7 outcomes, and the scenarios example, whose
-"Twice as tall" holds a ``height_factor`` widget.
+On two dataflows: Crown Heights as Curio shipped it when the models wrote the
+plans these tests hold, its set "1550 Bedford Avenue shade" of two scenarios
+over 7 shared nodes and 7 outcomes (``fixtures/crown-heights-before-shade.json``),
+and the shipped scenarios example, whose "Twice as tall" holds a
+``height_factor`` widget.
 
 Each test imports what main lacks inside itself, so a before-run fails test by
 test.
@@ -56,7 +58,9 @@ NB = "agent.curio.node-builder@1"
 CA = "curio.builtin/python-computation"
 
 EXAMPLES = Path(__file__).resolve().parents[4] / "docs" / "examples" / "dataflows"
-CROWN_HEIGHTS = EXAMPLES / "crown-heights-1550-bedford-shadow.json"
+#: The dataflow the models' plans name nodes of, which computed its shade with
+#: code of its own. The one Curio ships now measures it with the Shade package.
+CROWN_HEIGHTS = Path(__file__).with_name("fixtures") / "crown-heights-before-shade.json"
 SCENARIOS = EXAMPLES / "scenarios.json"
 
 # Crown Heights: the set, the scenario the tests copy, and the nodes they follow.
@@ -93,7 +97,7 @@ TWICE_SHADOWS = "d4a8b2c6-1e9f-4a3d-8b72-6c1e0f9a8b93"
 
 
 def _example(client, user, token, path: Path) -> tuple[str, str]:
-    """The shipped example at *path* as the user's dataflow, on Curio's own
+    """The dataflow at *path* as the user's own, on Curio's own
     templates, with the Dataflow Builder in its chat: ``(project, attachment)``."""
     from utk_curio.backend.app.projects.services import _user_dir_key
 

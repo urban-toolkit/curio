@@ -9,23 +9,24 @@ the tower, a map of each scenario's shadow and one of the shade the tower
 adds that day, the plot of the block's shadow through the day under the day's
 window, the plot of the block's time in shadow each day of 2027, a line per
 scenario in its color on both, and the table of the shade the tower adds a
-day, month by month. Each scenario casts its sun rays in three Autark compute
-steps, which only a browser runs: two read the day, the third the year. On a
-dashboard each visitor's own page runs those a run leaves it, after the
-server has run the Python before them, once for everyone (#1117). A day
-reaches the day's two; the year's run again only where the dashboard saved
-nothing for its tiles.
+day, month by month. Each scenario measures its shade in three Measure Shade
+nodes of the Shade package, which only a browser runs, on its graphics card:
+two read the day, the third the year. On a dashboard each visitor's own page
+runs those a run leaves it, after the server has run the Python before them,
+once for everyone (#1117). A day reaches the day's two; the year's run again
+only where the dashboard saved nothing for its tiles.
 
 * The owner runs the example, saves it and shares it. The Share menu copies
   the dashboard's link and the dataflow's, and opens the dashboard for the
   owner to lay out. A visitor with no session opens the link and sees the
   owner's results, with nothing run and no notice over them. Another day
-  makes the day's sun steps again on the server, runs the day's four GPU
-  steps in the visitor's page and the Python after them on the server, and
-  the maps and the day's plot draw it; the year's plot and the table stay as
-  they were. A second visitor who picks the same day gets the steps before
-  the GPU steps as the first visitor's run kept them, runs the GPU steps in
-  its own page, and reads what the first one read. The saved day brings the
+  makes the day's sun steps again on the server, and nothing else before the
+  GPU steps, runs the day's four GPU steps in the visitor's page and the
+  Python after them, the shade the tower adds, on the server, and the maps
+  and the day's plot draw it; the year's plot and the table stay as they
+  were. A second visitor who picks the same day gets the day's sun steps as
+  the first visitor's run kept them, runs the GPU steps in its own page, and
+  reads what the first one read. The saved day brings the
   saved results back with no run. Another account opens the dataflow's link
   and sees the owner's results, read-only.
 * The link dev serves works on this deployment too. A shipped dataflow, which
@@ -50,9 +51,12 @@ nothing for its tiles.
   once the page draws.
 
 The numbers are the CPU reference's (``tests/_support/crown_heights.py``,
-which ``test_scripts/test_bedford_shadow_example.py`` pins): the table's
-months as the page shows them, and each day's minutes in shadow as the runs'
-saved tables hold them. What the GPU draws here is what the CPU computes.
+which ``test_scripts/test_bedford_shadow_example.py`` pins by exact rays): the
+table's months as the page shows them, and each day's minutes in shadow and
+the open ground they were counted on, as the page sent them. What the GPU
+draws here is what the CPU computes. How long each day took to show in the
+visitor's page is recorded on the test (``record_property``), for the CI
+report.
 
 Run::
 
@@ -72,7 +76,6 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -85,12 +88,13 @@ from utk_curio.backend.tests._support.crown_heights import (
     MONTH_HEADER,
     MONTH_TOLERANCE_MIN,
     MONTHS,
+    OPEN_GROUND_M2,
+    OPEN_GROUND_TOLERANCE_M2,
     SUMMER,
     TOLERANCE_MIN,
     WINTER,
     average_and_sd,
 )
-from utk_curio.common import shared_constants
 
 from . import diagnostics
 from .test_dashboard_page_e2e import (
@@ -162,28 +166,17 @@ LABELS = {
     "streets": "Load streets",
     "steps": "List the day's sun steps",
     "year-steps": "List the year's sun steps",
-    "ground": "Make open-ground grid",
     "map-area": "Map extent (keeps layers whole)",
     # Scenario 1, without the proposed building.
-    "base-tower": "Prepare buildings for the GPU",
-    "base-sun-rays": "Cast sun rays on the GPU",
-    "base-block-rays": "Cast sun rays on Block 1259",
-    "base-year-rays": "Cast sun rays on Block 1259 through the year",
-    "base-shadow-cells": "Read shadow per cell",
-    "base-block-steps": "Read shadow on the block per step",
-    "base-block-days": "Read shadow on the block per day",
-    "base-shadow-shown": "Keep shaded cells for the map",
+    "base-ground-shade": "Measure shade on the ground",
+    "base-block-shade": "Measure shade on Block 1259",
+    "base-year-shade": "Measure shade on Block 1259 through the year",
     "base-shadow-map": "Map: without the proposed building",
     # Scenario 2, with it: the Map Editor node, then copies of scenario 1's chain.
     "add-building": "Add proposed tower (1550 Bedford Ave)",
-    "tower": "Prepare buildings for the GPU",
-    "sun-rays": "Cast sun rays on the GPU",
-    "block-rays": "Cast sun rays on Block 1259",
-    "year-rays": "Cast sun rays on Block 1259 through the year",
-    "shadow-cells": "Read shadow per cell",
-    "block-steps": "Read shadow on the block per step",
-    "block-days": "Read shadow on the block per day",
-    "shadow-shown": "Keep shaded cells for the map",
+    "ground-shade": "Measure shade on the ground",
+    "block-shade": "Measure shade on Block 1259",
+    "year-shade": "Measure shade on Block 1259 through the year",
     "shadow-map": "Map: with the proposed building",
     # The comparison.
     "plot": "Plot: shadow on Block 1259 through the day",
@@ -194,32 +187,25 @@ LABELS = {
     "added-shown": "Keep added shade for the map",
     "added-map": "Map: shade the tower adds",
 }
-#: The steps only a browser runs that read the day: each scenario's Autark
-#: compute steps on WebGPU for its map and for the day's plot. They read only
+#: The steps only a browser runs that read the day: each scenario's Measure
+#: Shade nodes, on WebGPU, for its map and for the day's plot. They read only
 #: what the server makes before them, so a run of a day leaves all four to the
 #: page at once, and the start going on from them makes the rest.
-PAGE_STEPS = ("base-sun-rays", "base-block-rays", "sun-rays", "block-rays")
-#: Each scenario's compute step over the year's days, which no day reaches: a
-#: run makes it only where the dashboard saved nothing for the tiles it feeds,
-#: as on the shipped dataflow, on open and on each day.
-YEAR_STEPS = ("base-year-rays", "year-rays")
+PAGE_STEPS = ("base-ground-shade", "base-block-shade", "ground-shade", "block-shade")
+#: Each scenario's Measure Shade node over the year's days, which no day
+#: reaches: a run makes it only where the dashboard saved nothing for the tiles
+#: it feeds, as on the shipped dataflow, on open and on each day.
+YEAR_STEPS = ("base-year-shade", "year-shade")
 #: What the server makes before the page's steps that the day does not reach:
-#: the loads, the Map Editor's edits, the maps' extent, the open-ground grid,
-#: the year's sun steps and each scenario's buildings for the GPU. Of the
-#: steps before the page's, only the day's sun steps (``steps``) read the day.
-DAY_BLIND = ("buildings", "block", "streets", "add-building", "map-area", "ground", "year-steps", "base-tower",
-             "tower")
-#: Of those, what the day's page steps read: the open-ground grid and each
-#: scenario's buildings for the GPU. No tile reads them, so the page holds no
-#: saved copy, and a run of a day hands them on, kept or made again.
-PAGE_INPUTS = ("ground", "base-tower", "tower")
+#: the loads, the Map Editor's edits, the maps' extent and the year's sun
+#: steps. Of the steps before the page's, only the day's sun steps (``steps``)
+#: read the day. The day's page steps read none of these but what the maps read
+#: too, so a page holds a saved copy of each.
+DAY_BLIND = ("buildings", "block", "streets", "add-building", "map-area", "year-steps")
 #: What the server makes after the day's page steps, from what the page made.
-AFTER_PAGE = (
-    "base-shadow-cells", "base-block-steps", "base-shadow-shown",
-    "shadow-cells", "block-steps", "shadow-shown", "added", "added-shown",
-)
-#: What it makes after the year's: each scenario's days and the table's months.
-AFTER_YEAR = ("base-block-days", "block-days", "compare")
+AFTER_PAGE = ("added", "added-shown")
+#: What it makes after the year's: the table's months.
+AFTER_YEAR = ("compare",)
 #: The three maps: each scenario's shadow, and the shade the tower adds.
 MAPS = ("base-shadow-map", "shadow-map", "added-map")
 #: The tiles a run fills: the maps, the plots and the table.
@@ -411,29 +397,38 @@ def _months_read(page, table_id: str, *, timeout_ms: int = RUN_TIMEOUT_MS) -> li
     return rows
 
 
-def _stored_table(path: str) -> dict[str, list]:
-    """A run's saved table, by column, as the sandbox holds it."""
-    stored = load_artifact_as_dict(path)
-    assert stored["dataType"] == "dataframe", f"{path} holds a {stored['dataType']}, not a table"
-    return stored["data"]
+def _measured(outputs: dict[str, str], ids: dict[str, str], key: str) -> list[dict]:
+    """The rows node *key*, a Measure Shade over the block, measured in the
+    page, as the sandbox holds them: each on the block's open ground, as large
+    as the CPU finds it, every step of the sun on its own."""
+    stored = load_artifact_as_dict(outputs[ids[key]])
+    handed = stored["data"] if stored["dataType"] == "dict" else stored
+    rows = [feature["properties"] for feature in handed["data"]["features"]]
+    ground = {(row["open_ground"], row["sun_tolerance"]) for row in rows}
+    assert len(ground) == 1, f"{LABELS[key]} ({key}) measured {ground!r}"
+    [(open_ground, tolerance)] = ground
+    assert abs(open_ground - OPEN_GROUND_M2) <= OPEN_GROUND_TOLERANCE_M2 and tolerance == 0, (
+        f"{LABELS[key]} ({key}) measured {open_ground} m2 with the sun's directions taken as one within {tolerance} "
+        f"degrees, not the CPU's {OPEN_GROUND_M2} m2 with each step's own"
+    )
+    return rows
 
 
 def _day_reads(outputs: dict[str, str], ids: dict[str, str], row: dict) -> dict[str, list]:
-    """What a run made of *row*'s day from what the page's GPU steps sent: each
-    scenario's table of the share of the block in shadow at each step, which
-    the day's plot draws. It names the day and its window as the CPU does, and
-    adds up to each scenario's minutes in shadow within ``TOLERANCE_MIN`` of
-    the CPU's, Added being what With adds to Without. Returns each table's
-    shares, by key."""
+    """What the page's GPU steps made of *row*'s day: each scenario's rows of
+    the share of the block in shadow at each step, which the day's plot draws.
+    They name the day and its window as the CPU does, and add up to each
+    scenario's minutes in shadow within ``TOLERANCE_MIN`` of the CPU's, Added
+    being what With adds to Without. Returns each one's shares, by key."""
     got, shares = {}, {}
-    for header, key in zip(DURATIONS, ("base-block-steps", "block-steps")):
-        table = _stored_table(outputs[ids[key]])
-        window = {(day, start, end) for day, start, end in zip(table["day"], table["window_from"], table["window_to"])}
-        assert window == {(row["Day"], row["From"], row["To"])}, (
-            f"{LABELS[key]} ({key}) names {window!r}, not {row['Day']} counted from {row['From']} to {row['To']}"
+    for header, key in zip(DURATIONS, ("base-block-shade", "block-shade")):
+        rows = _measured(outputs, ids, key)
+        window = {(step["day"], step["counted_from"], step["counted_to"]) for step in rows}
+        assert window == {(row["Date"], row["From"], row["To"])}, (
+            f"{LABELS[key]} ({key}) names {window!r}, not {row['Date']} counted from {row['From']} to {row['To']}"
         )
-        got[header] = sum(share / 100 * minutes for share, minutes in zip(table["share"], table["minutes"]))
-        shares[key] = table["share"]
+        got[header] = sum(step["shade_share"] * step["minutes"] for step in rows)
+        shares[key] = [step["shade_share"] for step in rows]
     got["Added"] = got[DURATIONS[1]] - got[DURATIONS[0]]
     off = {
         header: f"{got[header]:.2f} min, the CPU's {row[header]}"
@@ -457,41 +452,17 @@ def _page_story(page, console: list[str], reported: list[str]) -> str:
     )
 
 
-def _ran(starts: list) -> dict[str, str]:
-    """The output of every step the runs of *starts* finished, by node id, a
-    later run's over an earlier one's. Each start is the backend's answer to a
-    page starting a viewer's run, as a response listener caught it; the run's
-    events are read again from the backend, which replays a run whole, with
-    the token the start answered. A start that needed no run has none. Not the
-    page's own stream: the page may end one early, and Playwright then never
-    says it finished."""
-    header = shared_constants.read("dashboardRuns")["runTokenHeader"]
-    texts = []
-    for start in starts:
-        answer = start.json()
-        if not answer.get("runId"):
-            continue
-        url = f"{start.url.split('?', 1)[0]}/{answer['runId']}/stream"
-        asked = urllib.request.Request(url, headers={header: answer["token"]})
-        with urllib.request.urlopen(asked, timeout=RUN_TIMEOUT_MS / 1000) as stream:
-            texts.append(stream.read().decode("utf-8"))
-    outputs: dict[str, str] = {}
-    for run in _step_outputs(SimpleNamespace(streams=texts)):
-        outputs.update(run)
-    return outputs
-
-
 def _year_reads(outputs: dict[str, str], ids: dict[str, str]) -> None:
-    """What a run made of the year from what the page's GPU steps sent: each
-    scenario's table of its days, which the year's plot draws, a row for each
-    of 2027's 365 days. On each of the four days its minutes in shadow are the
-    CPU's within ``TOLERANCE_MIN``."""
-    for header, key in zip(DURATIONS, ("base-block-days", "block-days")):
-        table = _stored_table(outputs[ids[key]])
-        assert len(table["date"]) == 365 and table["date"][0] == "2027-01-01", (
-            f"{LABELS[key]} ({key}) holds {len(table['date'])} days from {table['date'][:1]!r}"
+    """What the page's GPU steps made of the year: each scenario's rows of its
+    days, which the year's plot draws, one for each of 2027's 365 days. On
+    each of the four days its minutes in shadow are the CPU's within
+    ``TOLERANCE_MIN``."""
+    for header, key in zip(DURATIONS, YEAR_STEPS):
+        rows = _measured(outputs, ids, key)
+        assert len(rows) == 365 and rows[0]["day"] == "2027-01-01", (
+            f"{LABELS[key]} ({key}) holds {len(rows)} days from {rows[0]['day']!r}"
         )
-        by_date = dict(zip(table["date"], table["shadow_min"]))
+        by_date = {row["day"]: row["shade_minutes"] for row in rows}
         off = {
             row["Day"]: f"{by_date[row['Date']]:.2f} min, the CPU's {row[header]}"
             for row in FOUR_DAYS if abs(by_date[row["Date"]] - row[header]) > TOLERANCE_MIN
@@ -596,9 +567,45 @@ def _shows_winter(
         _plot_drew(page, ids[key], colors)
 
 
+def _step_of(address: str) -> str:
+    """The node whose step the page sent what it made of to *address*."""
+    return address.rsplit("/steps/", 1)[1].split("?", 1)[0]
+
+
 def _page_steps(asked: list[str]) -> list[str]:
     """The node of each step the page sent what it made of, sorted."""
-    return sorted(line.rsplit("/steps/", 1)[1].split("?", 1)[0] for line in _steps_sent(asked))
+    return sorted(_step_of(line) for line in _steps_sent(asked))
+
+
+def _page_made(visitor: "_Visitor", earlier: int = 0) -> dict[str, str]:
+    """What the server kept of each step the visitor's page ran itself, after
+    the first *earlier* it sent: its output, by node id."""
+    made = []
+    for line in visitor.answered:
+        asked, _, answer = line.partition(" -> ")
+        status, _, body = answer.partition(" ")
+        if asked in _steps_sent([asked]) and status == "200":
+            made.append((_step_of(asked), json.loads(body)["output"]["path"]))
+    return dict(made[earlier:])
+
+
+def _listen_for_sends(page) -> list:
+    """The backend's answers to what *page* sends of the steps it runs
+    itself, in a list that grows as they come. A listener, not a route, which
+    would turn the page's cache off."""
+    answers: list = []
+    page.on("response", lambda response: (
+        answers.append(response)
+        if response.request.method == "POST" and "/steps/" in urlsplit(response.url).path
+        else None
+    ))
+    return answers
+
+
+def _sent(answers: list) -> dict[str, str]:
+    """What the server kept of each step whose answer is in *answers*
+    (:func:`_listen_for_sends`): its output, by node id, the last one's."""
+    return {_step_of(answer.url): answer.json()["output"]["path"] for answer in answers if answer.ok}
 
 
 def _start_answers(visitor: "_Visitor") -> list[tuple[int, str | None]]:
@@ -671,7 +678,7 @@ def _until_held(backend: str, visitor: "_Visitor") -> None:
 
 @pytest.mark.xdist_group("crown-heights-sharing")
 def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_day(
-    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch, record_property,
 ):
     ids = _ids()
     colors = _colors()
@@ -721,6 +728,8 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
     try:
         # The copied link, on the page server as the hosted stacks serve it.
         first.opens(hosted, project_id)
+        carried = first.page.evaluate("() => document.querySelector('script#curio-dashboard-payload').textContent.length")
+        record_property("megabytes the saved dashboard's page carries", round(carried / 1e6, 1))
         first.waits_for(
             "the owner's results",
             lambda: _shows_winter(first.page, ids, colors, "the link opened", timeout_ms=90000),
@@ -746,11 +755,14 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
         winter_plot = first.page.evaluate(_PLOT_PIXELS_JS, ids["plot"])
         months = _months_read(first.page, ids["summary-view"])
         _pick_day(first.page, ids["steps"], SUMMER["Day"])
+        picked = time.monotonic()
         summer_maps: dict = {}
         first.waits_for(
             "the maps for the summer solstice",
             lambda: summer_maps.update(_maps_redrew(first.page, ids, "the day changed")),
         )
+        record_property("seconds from the pick of a day to its three maps, on a saved dashboard",
+                        round(time.monotonic() - picked, 1))
         for key in MAPS:
             moved = _changed(winter_maps[key], summer_maps[key])
             assert moved > 0.005, (
@@ -788,34 +800,19 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
         assert ids["steps"] in before_gpu, (
             f"the run before the GPU steps did not make the day's sun steps: it ran {before_gpu!r}" + first.story()
         )
-        # What the day does not reach runs only if the owner's save did not
-        # keep it (here, each scenario's buildings for the GPU), or if the
-        # page's steps read it: the page cannot read the owner's saved
-        # open-ground grid, so the run hands it on.
-        saved = [key for key in DAY_BLIND if ids[key] in recorded]
-        reran = [
-            key for key in saved
-            if key not in PAGE_INPUTS and (ids[key] in before_gpu or ids[key] in after_gpu)
-        ]
+        # What the day does not reach never runs: the maps read all of it that
+        # the day's steps do, so the page holds the owner's saved copies, and
+        # nothing a day makes reads the year's sun steps.
+        reran = [key for key in DAY_BLIND if ids[key] in before_gpu or ids[key] in after_gpu]
         assert not reran, f"a day ran {reran!r} again, which it does not reach" + first.story()
-        unsent = [key for key in PAGE_INPUTS if ids[key] not in before_gpu]
-        assert not unsent, (
-            f"the run before the GPU steps did not hand the page {unsent!r}, which they read: "
-            f"it ran {before_gpu!r}" + first.story()
-        )
-        unsaved = [key for key in DAY_BLIND if key not in saved and ids[key] not in before_gpu]
-        assert not unsaved, (
-            f"the run before the GPU steps did not make {unsaved!r}, which the owner's save did not keep: "
-            f"it ran {before_gpu!r}" + first.story()
-        )
         unmade = [key for key in AFTER_PAGE if ids[key] not in after_gpu]
         assert not unmade, (
             f"the run after the GPU steps did not make {unmade!r}: it ran {after_gpu!r}" + first.story()
         )
         # The day is the CPU's, and the year no day reaches stays as it was:
-        # its GPU steps, its days and months are not made again, its plot
-        # still draws both lines and the table shows what it showed.
-        summer_shares = _day_reads(after_gpu, ids, SUMMER)
+        # its GPU steps and its months are not made again, its plot still
+        # draws both lines and the table shows what it showed.
+        summer_shares = _day_reads(_page_made(first), ids, SUMMER)
         yearly = [key for key in (*YEAR_STEPS, *AFTER_YEAR) if ids[key] in before_gpu or ids[key] in after_gpu]
         assert not yearly, f"a day ran {yearly!r} again, which read the year" + first.story()
         first.waits_for("the year's plot", lambda: _plot_drew(first.page, ids["year-plot"], colors))
@@ -848,12 +845,12 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
             "the second page did not run the four GPU steps itself" + second.story()
         )
         before_gpu_2, after_gpu_2 = _step_outputs(second)
-        assert _day_reads(after_gpu_2, ids, SUMMER) == summer_shares, (
+        assert _day_reads(_page_made(second), ids, SUMMER) == summer_shares, (
             "two visitors' pages made the summer solstice otherwise" + second.story()
         )
-        # The steps before the GPU steps run once for everyone: the second
-        # visitor's run hands on what the first one's kept, and runs none of
-        # what the owner saved.
+        # The step before the GPU steps, the day's sun steps, runs once for
+        # everyone: the second visitor's run hands on what the first one's
+        # kept, and runs none of what the owner saved.
         for key in ("steps", *DAY_BLIND):
             assert before_gpu_2.get(ids[key]) == before_gpu.get(ids[key]), (
                 f"{LABELS[key]} ({key}) gave the second visitor's summer solstice {before_gpu_2.get(ids[key])!r}, "
@@ -932,7 +929,7 @@ def test_the_owner_shares_the_crown_heights_dashboard_and_each_visitor_tries_a_d
 
 @pytest.mark.xdist_group("crown-heights-link")
 def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_too(
-    app_frontend: "FrontendPage", current_server, browser, monkeypatch,
+    app_frontend: "FrontendPage", current_server, browser, monkeypatch, record_property,
 ):
     ids = _ids()
     colors = _colors()
@@ -951,7 +948,7 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
     try:
         visitor.ctx.add_init_script(_EMPTY_STATES_JS)
         # No one ran it, so its tiles fill through a run: the server, the
-        # page's four GPU steps, then the server again. Held at its first
+        # page's six GPU steps, then the server again. Held at its first
         # step, the run leaves the maps, the plot and the table saying they
         # are computing, not that a node is left to run.
         hold_server_runs(current_server, True)
@@ -991,18 +988,22 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
         unmade = [key for key in (*AFTER_PAGE, *AFTER_YEAR) if ids[key] not in opened[1]]
         assert not unmade, f"the run on open did not make {unmade!r} after the GPU steps: it ran {opened[1]!r}"
         # What the page's GPU steps made of the day and of the year is the CPU's.
-        _day_reads(opened[1], ids, WINTER)
-        _year_reads(opened[1], ids)
+        made_on_open = _page_made(visitor)
+        _day_reads(made_on_open, ids, WINTER)
+        _year_reads(made_on_open, ids)
 
         opened_maps = _keep_drawing_maps(visitor.page, ids)
         opened_plot = visitor.page.evaluate(_PLOT_PIXELS_JS, ids["plot"])
         months = _months_read(visitor.page, ids["summary-view"])
         _pick_day(visitor.page, ids["steps"], SUMMER["Day"])
+        picked = time.monotonic()
         summer_maps: dict = {}
         visitor.waits_for(
             "the maps for the summer solstice",
             lambda: summer_maps.update(_maps_redrew(visitor.page, ids, "the day changed")),
         )
+        record_property("seconds from the pick of a day to its three maps, the year measured again with it",
+                        round(time.monotonic() - picked, 1))
         for key in MAPS:
             moved = _changed(opened_maps[key], summer_maps[key])
             assert moved > 0.005, (
@@ -1023,7 +1024,7 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
         )
         # Only the sun steps read the day: everything else before the GPU
         # steps is what the run on open kept, handed on again or not asked for.
-        changed, after_day = _ran_since(visitor, 2)
+        changed, _after_day = _ran_since(visitor, 2)
         assert changed.get(ids["steps"]) not in (None, opened[0][ids["steps"]]), (
             "the day's sun steps were not made again for the summer solstice" + visitor.story()
         )
@@ -1032,8 +1033,9 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
                 f"{LABELS[key]} ({key}) ran again for the summer solstice, which it does not read" + visitor.story()
             )
         # The day is the CPU's, and the year, made again, reads as before.
-        _day_reads(after_day, ids, SUMMER)
-        _year_reads(after_day, ids)
+        made_of_the_day = _page_made(visitor, len(open_steps))
+        _day_reads(made_of_the_day, ids, SUMMER)
+        _year_reads(made_of_the_day, ids)
         visitor.waits_for("the year's plot", lambda: _plot_drew(visitor.page, ids["year-plot"], colors))
         assert _months_read(visitor.page, ids["summary-view"]) == months, "the table changed with the day" + visitor.story()
         assert _beyond_viewer_runs(visitor) == [], (
@@ -1154,7 +1156,7 @@ class _CompressingProxy:
 
 @pytest.mark.xdist_group("crown-heights-link")
 def test_a_visitor_in_a_private_window_goes_through_the_four_days(
-    app_frontend: "FrontendPage", current_server, browser, monkeypatch, request,
+    app_frontend: "FrontendPage", current_server, browser, monkeypatch, request, record_property,
 ):
     """The shipped example's dashboard as dev serves it, in a browser context
     with no routes, so its HTTP cache works, in memory, as a private window's
@@ -1168,7 +1170,7 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
     page logs no error. Back on the winter solstice, the page holds no more
     GPU textures than it opened with: each map drawn again destroys the one
     before with all its textures (autark#120, the shared SSAO textures). A
-    response listener, not a route, reads each run's stream, so the cache
+    response listener, not a route, hears what the page sends, so the cache
     stays on."""
     ids = _ids()
     colors = _colors()
@@ -1189,21 +1191,17 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
             if request.method == "POST" and urlsplit(request.url).path.endswith(CLIENT_ERROR_PATH)
             else None
         ))
-        starts: list = []
-        page.on("response", lambda response: (
-            starts.append(response)
-            if response.request.method == "POST" and urlsplit(response.url).path.endswith("/dashboard/runs")
-            else None
-        ))
+        sends = _listen_for_sends(page)
+        took = {}
         try:
             page.goto(f"{proxied}/dashboard/{LINK_ID}", wait_until="domcontentloaded")
             page.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
             require_webgpu(page)
             _shows_winter(page, ids, colors, "the link opened in a private window")
-            on_open = _ran(starts)
+            on_open = _sent(sends)
             _day_reads(on_open, ids, WINTER)
             _year_reads(on_open, ids)
-            read = len(starts)
+            read = len(sends)
             opened = _keep_drawing_maps(page, ids)
             textures_on_open = page.evaluate("() => window.__curioLiveGpuTextures")
             plot = page.evaluate(_PLOT_PIXELS_JS, ids["plot"])
@@ -1211,7 +1209,9 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
             for row in FOUR_DAYS:
                 day = row["Day"]
                 _pick_day(page, ids["steps"], day)
+                picked = time.monotonic()
                 drawn = _maps_redrew(page, ids, f"the {day.lower()} picked")
+                took[day] = round(time.monotonic() - picked, 1)
                 for key in MAPS:
                     apart = _changed(opened[key], drawn[key])
                     if row is WINTER:
@@ -1225,12 +1225,12 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
                             f"{apart:.2%} of its pixels"
                         )
                 _plot_redrew(page, ids["plot"], plot, colors)
-                # What the day's runs made of it, or, for the day the page
-                # opened on, what the run on open made if the day needed no
-                # run. The shipped dataflow saves nothing, so a day's run makes
-                # the year's tiles again too: they must read as before.
-                made = _ran(starts[read:])
-                read = len(starts)
+                # What the page made of it, or, for the day the page opened
+                # on, what it made on open if the day needed no run. The
+                # shipped dataflow saves nothing, so a day's run makes the
+                # year's tiles again too: they must read as before.
+                made = _sent(sends[read:])
+                read = len(sends)
                 if not made:
                     assert row is WINTER, f"the {day.lower()} drew with no run"
                     made = on_open
@@ -1240,6 +1240,8 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
                 assert _months_read(page, ids["summary-view"]) == months, f"the table changed for the {day.lower()}"
                 _keep_drawing_maps(page, ids)
                 plot = page.evaluate(_PLOT_PIXELS_JS, ids["plot"])
+            record_property("seconds from the pick of each day to its three maps, the year measured again with it",
+                            json.dumps(took))
             assert not errors, f"the page logged errors while the days changed: {errors!r}"
             textures_back = page.evaluate("() => window.__curioLiveGpuTextures")
             assert textures_back <= textures_on_open, (
@@ -1326,12 +1328,7 @@ def test_a_visitor_whose_gpu_process_starts_late_still_sees_what_the_run_made(
             if request.method == "POST" and urlsplit(request.url).path.endswith(CLIENT_ERROR_PATH)
             else None
         ))
-        starts: list = []
-        page.on("response", lambda response: (
-            starts.append(response)
-            if response.request.method == "POST" and urlsplit(response.url).path.endswith("/dashboard/runs")
-            else None
-        ))
+        sends = _listen_for_sends(page)
         try:
             page.goto(f"{proxied}/dashboard/{LINK_ID}", wait_until="domcontentloaded")
             page.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
@@ -1341,7 +1338,7 @@ def test_a_visitor_whose_gpu_process_starts_late_still_sees_what_the_run_made(
             _shows_winter(page, ids, colors, "the link opened while the GPU process started")
             _gpu_started_late(page)
             require_webgpu(page)
-            on_open = _ran(starts)
+            on_open = _sent(sends)
             _day_reads(on_open, ids, WINTER)
             _year_reads(on_open, ids)
         except Exception as failure:

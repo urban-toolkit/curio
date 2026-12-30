@@ -9,22 +9,27 @@ sunset (suntime), in New York time, in 10-minute steps with astral's sun at
 the middle of each, and only open ground counts.
 
 Here the example's own Python nodes run on the shipped data as the sandbox
-runs them (``call_as_node``, Curio's reference resolution, the Map Editor's
-``curio_edit_features``), and its two GPU steps run as a NumPy mirror of their
-WGSL march, in 32-bit floats. The mirror's minutes on Block 1259 for each of
-the four days, and its table of the months, are the ones
-``_support/crown_heights.py`` holds, which the dashboard e2e checks the GPU
-against.
+runs them (``call_as_node``, Curio's reference resolution, the modules of
+their packages staged, the Map Editor's ``curio_edit_features``). Its six
+Measure Shade nodes run on a browser's graphics card alone, so what they
+measure is worked out here by exact rays, with shapely: a place on the ground
+is in shade while the way from it to the sun, drawn on the ground, crosses a
+footprint before it has risen over that building's roof. The minutes this
+gives on Block 1259 for each of the four days, and its table of the months,
+are the ones ``_support/crown_heights.py`` holds, which the dashboard e2e
+holds the graphics card to.
 
 The example's node code imports suntime and astral when it runs, so this
 module imports neither.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import importlib.util
 import json
 import re
+import tempfile
 import textwrap
 import uuid
 from functools import lru_cache
@@ -34,13 +39,25 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from utk_curio.backend.tests._support.crown_heights import DURATIONS, FOUR_DAYS, MONTH_HEADER, MONTHS, minutes
+from utk_curio.backend.tests._support.crown_heights import (
+    DURATIONS,
+    FOUR_DAYS,
+    MONTH_HEADER,
+    MONTHS,
+    OPEN_GROUND_M2,
+    minutes,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = REPO_ROOT / "scripts" / "build_example_bedford_shadow.py"
 EXAMPLE = REPO_ROOT / "docs" / "examples" / "dataflows" / "crown-heights-1550-bedford-shadow.json"
 DATA = REPO_ROOT / "datasets"
-CELL = np.float32(3)
+PACKAGES = REPO_ROOT / "packages"
+#: The module each package of the example gives its nodes' code to import.
+MODULES = {"curio.shade": "sun_steps", "curio.rasterization": "scout_rasters"}
+#: Each scenario's prefix of its nodes' keys, and the node its buildings come from.
+PREFIX = {"without": "base-", "with": ""}
+BUILDINGS = {"without": "buildings", "with": "add-building"}
 #: Sunrise and sunset at the site (40.6696 N, 73.9558 W) by NOAA's solar
 #: equations, to the second, independent of suntime and astral.
 NOAA = {
@@ -69,6 +86,13 @@ def _node(key: str) -> dict:
     return matches[0]
 
 
+def _feeds(key: str) -> list[str]:
+    """The nodes whose outputs node *key*'s circles take, from the top one."""
+    circles = {e["targetHandle"]: e["source"] for e in _spec()["edges"]
+               if e["target"] == _id(key) and e.get("type") != "Interaction"}
+    return [circles[handle] for handle in sorted(circles, key=lambda handle: int(handle.partition("_")[2] or 0))]
+
+
 def _load_data(dataset_id, bounds=None, part=None):
     import geopandas as gpd
 
@@ -76,8 +100,27 @@ def _load_data(dataset_id, bounds=None, part=None):
     return gpd.read_parquet(path) if path.suffix == ".parquet" else gpd.read_file(path)
 
 
-def _run(key: str, *inputs, day: str | None = None):
-    """Node *key*'s code, run on *inputs* as the sandbox runs it."""
+@contextlib.contextmanager
+def _modules_of(node_type: str):
+    """While open, the module the package of *node_type* gives its nodes'
+    code imports by name, staged as the sandbox stages it for a run."""
+    from utk_curio.sandbox.util.package_modules import importable
+    from utk_curio.sandbox.util.staging import stage_package_modules
+
+    package = node_type.partition("/")[0]
+    if package not in MODULES:
+        yield
+        return
+    with tempfile.TemporaryDirectory() as run:
+        sources = {"root": str(PACKAGES / f"{package}@1" / "sources"), "names": [MODULES[package]]}
+        staged = stage_package_modules(sources, run)
+        with importable(str(Path(run) / staged["root"]), staged["names"]):
+            yield
+
+
+def _run(key: str, *inputs, day: str | None = None, folder: Path | None = None):
+    """Node *key*'s code, run on *inputs* as the sandbox runs it, writing
+    what it writes in *folder*."""
     from utk_curio.backend.app.execution.workflow_spec import resolve_code_references
     from utk_curio.sandbox.util.feature_edits import edit_features
     from utk_curio.sandbox.util.input_layers import curio_layer
@@ -91,155 +134,132 @@ def _run(key: str, *inputs, day: str | None = None):
     slots = list(range(len(inputs)))
     code = resolve_code_references(node["content"], widgets, "python", slots)
     namespace = {"curio_load_data": _load_data, "curio_edit_features": edit_features, "curio_layer": curio_layer}
+    if folder is not None:
+        namespace["curio_output_file"] = lambda name: str(folder / name)
     value = None if not inputs else inputs[0] if len(inputs) == 1 else list(inputs)
-    return call_as_node(textwrap.indent(code, "    "), namespace, value, slots)
-
-
-def _layers(**frames) -> dict:
-    """What an Autark compute step hands on: its layers, by name, as the
-    browser posts them."""
-    return {"dataType": "outputs", "data": [
-        {"dataType": "geodataframe", "layerName": name, "data": json.loads(frame.to_json())}
-        for name, frame in frames.items()
-    ]}
-
-
-def _march(px, py, sx, sy, cot, heights, tallest):
-    """The WGSL march (``march`` in the builder), in 32-bit floats: whether
-    the ray from each point toward its sun passes under a roof. *sx*, *sy*
-    and *cot* are one sun for every point, or one sun per point."""
-    rows, cols = heights.shape
-    sx, sy, cot = (np.broadcast_to(np.asarray(value, np.float32), px.shape) for value in (sx, sy, cot))
-    limit = tallest * cot
-    shaded = np.zeros(len(px), bool)
-    walking = np.arange(len(px))
-    half = CELL / np.float32(2)
-    t = half
-    while walking.size:
-        walking = walking[t <= limit[walking]]
-        col = np.floor((px[walking] + sx[walking] * t) / CELL).astype(np.int64)
-        row = np.floor((py[walking] + sy[walking] * t) / CELL).astype(np.int64)
-        # The shader stops a ray where it leaves the grid; it never comes back.
-        inside = (col >= 0) & (row >= 0) & (col < cols) & (row < rows)
-        walking, col, row = walking[inside], col[inside], row[inside]
-        hit = heights[row, col] * cot[walking] > t
-        shaded[walking[hit]] = True
-        walking = walking[~hit]
-        t = np.float32(t + half)
-    return shaded
-
-
-def _grid(prepared):
-    first = prepared.iloc[0]
-    return (np.asarray(first["heights"], dtype=np.float32), np.float32(first["tallest"]),
-            np.asarray(first["spots"], dtype=np.float32))
-
-
-def _cells_pass(ground, prepared, steps) -> dict:
-    """The mirror of "Cast sun rays on the GPU": minutes in shadow per cell."""
-    heights, tallest, _ = _grid(prepared)
-    x, y = ground["x"].to_numpy(np.float32), ground["y"].to_numpy(np.float32)
-    own = heights[np.floor(y / CELL).astype(int), np.floor(x / CELL).astype(int)]
-    total = np.zeros(len(ground), np.float32)
-    for east, north, cot, length in steps["steps"].iloc[0]:
-        shaded = _march(x, y, np.float32(east), np.float32(north), np.float32(cot), heights, tallest)
-        total += np.where(shaded, np.float32(length), np.float32(0))
-    cells = ground.copy()
-    cells["shadow_min"] = np.where(own > 0, np.float32(-1), total).astype(float)
-    return _layers(input_0=cells, input_1=prepared, input_2=steps)
-
-
-def _block_pass(steps, prepared) -> dict:
-    """The mirror of "Cast sun rays on Block 1259": the share of its open
-    ground in shadow at each step, many steps at once."""
-    heights, tallest, spots = _grid(prepared)
-    suns = steps[["east", "north", "cot"]].to_numpy(np.float32)
-    shares = []
-    for start in range(0, len(suns), 1500):
-        chunk = suns[start:start + 1500]
-        shaded = _march(np.tile(spots[:, 0], len(chunk)), np.tile(spots[:, 1], len(chunk)),
-                        *(np.repeat(chunk[:, k], len(spots)) for k in range(3)), heights, tallest)
-        dark = shaded.reshape(len(chunk), len(spots)).sum(axis=1).astype(np.float32)
-        shares += (np.float32(100) * dark / np.float32(max(len(spots), 1))).astype(float).tolist()
-    marked = steps.copy()
-    marked["share"] = shares
-    return _layers(input_0=marked, input_1=prepared)
+    with _modules_of(node["type"]):
+        return call_as_node(textwrap.indent(code, "    "), namespace, value, slots)
 
 
 @lru_cache(maxsize=None)
 def _inputs():
-    """The fixed context: the loads, the edited buildings and the ground."""
+    """The fixed context: the buildings, the block and the edited buildings."""
     buildings = _run("buildings")
-    block = _run("block")
-    edited = _run("add-building", buildings)
-    ground = _run("ground", buildings, block)
-    return buildings, block, edited, ground
-
-
-@lru_cache(maxsize=None)
-def _prepared():
-    buildings, _block, edited, ground = _inputs()
-    return {"without": _run("base-tower", buildings, ground), "with": _run("tower", edited, ground)}
-
-
-#: Each scenario's prefix of its nodes' keys.
-PREFIX = {"without": "base-", "with": ""}
+    return buildings, _run("block"), _run("add-building", buildings)
 
 
 @lru_cache(maxsize=None)
 def _year():
-    return _run("year-steps")
+    return _run("year-steps", _inputs()[1])
 
 
 @lru_cache(maxsize=None)
 def _steps(day: str):
-    return _run("steps", day=day)
+    return _run("steps", _inputs()[1], day=day)
 
 
-def _year_pass(year, prepared) -> dict:
-    """The mirror of "Cast sun rays on Block 1259 through the year": each
-    day's minutes in shadow on the block's open ground, on average, added up
-    step by step in 32-bit floats as the shader adds them."""
-    heights, tallest, spots = _grid(prepared)
-    steps = np.asarray(year["steps"].iloc[0], dtype=np.float32)
-    shaded = np.zeros(len(steps), np.float32)
-    for start in range(0, len(steps), 1500):
-        chunk = steps[start:start + 1500]
-        hits = _march(np.tile(spots[:, 0], len(chunk)), np.tile(spots[:, 1], len(chunk)),
-                      *(np.repeat(chunk[:, k], len(spots)) for k in range(3)), heights, tallest)
-        shaded[start:start + len(chunk)] = hits.reshape(len(chunk), len(spots)).sum(axis=1)
-    count = np.float32(max(len(spots), 1))
-    days = []
-    for first, many in zip(year["first_step"], year["step_count"]):
-        dark = np.float32(0)
-        for s in range(first, first + many):
-            dark = np.float32(dark + np.float32(steps[s, 3] * shaded[s]) / count)
-        days.append(float(dark))
-    marked = year.copy()
-    marked["shadow_min"] = days
-    return _layers(input_0=marked, input_1=prepared)
+# ---------------------------------------------------------------------------
+# The shade on the block's open ground, by exact rays
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=None)
+def _zone():
+    """The block's UTM zone, whose unit is the meter, and how many degrees
+    its north is turned from true north there."""
+    from pyproj import Proj
+
+    _buildings, block, _edited = _inputs()
+    utm, middle = block.estimate_utm_crs(), block.union_all().centroid
+    return utm, Proj(utm).get_factors(middle.x, middle.y).meridian_convergence
 
 
 @lru_cache(maxsize=None)
-def _days(scenario: str):
-    """The scenario's time in shadow on the block, a row per day of the year,
-    from its compute step over the year's days."""
-    return _run(PREFIX[scenario] + "block-days", _year_pass(_year(), _prepared()[scenario]))
+def _open_ground(cell: int):
+    """The middles of the square cells of *cell* meters, from the south-west
+    corner of the block's box, that lie in its outline and under no roof."""
+    import shapely
+
+    buildings, block, _edited = _inputs()
+    utm, _turned = _zone()
+    outline = block.to_crs(utm).union_all()
+    west, south, east, north = outline.bounds
+    x, y = (axis.ravel() for axis in np.meshgrid(np.arange(west + cell / 2, east, cell), np.arange(south + cell / 2, north, cell)))
+    inside = shapely.contains_xy(outline, x, y)
+    places = np.stack([x[inside], y[inside]], axis=1)
+    roofs = shapely.STRtree(buildings.to_crs(utm).geometry.values)
+    return np.delete(places, np.unique(roofs.query(shapely.points(places), predicate="within")[0]), axis=0)
 
 
 @lru_cache(maxsize=None)
-def _day(day: str):
-    """Each scenario's per-step table and per-cell shadow on *day*."""
-    *_rest, ground = _inputs()
-    steps = _steps(day)
-    out = {}
-    for scenario, prefix in PREFIX.items():
-        prepared = _prepared()[scenario]
-        out[scenario] = {
-            "steps": _run(prefix + "block-steps", _block_pass(steps, prepared)),
-            "cells": _run(prefix + "shadow-cells", _cells_pass(ground, prepared, steps)),
-        }
+def _standing():
+    """What stands in the way of the sun: the existing buildings and the
+    proposed one, each as :func:`_in_shade` reads them. The lowest roofs come
+    first, in classes, so the way to the sun is followed no farther than the
+    shadows of a class are long."""
+    import shapely
+
+    _buildings, _block, edited = _inputs()
+    roofs, proposed = edited.to_crs(_zone()[0]), (edited["status"] != "Existing").to_numpy()
+    out = []
+    for some, classes in ((roofs[~proposed].sort_values("height"), 6), (roofs[proposed], 1)):
+        parts = [some.iloc[at] for at in np.array_split(np.arange(len(some)), classes)]
+        out.append([(shapely.STRtree(part.geometry.values), part.geometry.values, part["height"].to_numpy(float)) for part in parts])
     return out
+
+
+def _in_shade(places, roofs, sun):
+    """Which *places* on the ground *roofs* keep from *sun*, a row of Sun
+    Steps: the way to it crosses a footprint before it has risen over the
+    roof. A way rises by the tangent of the sun's elevation."""
+    import shapely
+
+    way = np.radians(sun["azimuth"] - _zone()[1])
+    toward, run = np.array([np.sin(way), np.cos(way)]), 1 / np.tan(np.radians(sun["elevation"]))
+    shaded = np.zeros(len(places), bool)
+    for footprints, shapes, heights in roofs:
+        lit = np.flatnonzero(~shaded)
+        here = places[lit]
+        ways = shapely.linestrings(np.stack([here, here + heights.max() * run * toward], axis=1))
+        place, roof = footprints.query(ways, predicate="intersects")
+        ways = shapely.linestrings(np.stack([here[place], here[place] + (heights[roof] * run)[:, None] * toward], axis=1))
+        shaded[lit[place[shapely.intersects(ways, shapes[roof])]]] = True
+    return shaded
+
+
+def _shade_of_a_day(day: str, places):
+    """Each scenario's minutes in shade at each of *places* on *day*."""
+    existing, proposed = _standing()
+    without, with_building = np.zeros(len(places)), np.zeros(len(places))
+    for sun in _steps(day).to_dict("records"):
+        shaded = _in_shade(places, existing, sun)
+        without += sun["minutes"] * shaded
+        with_building += sun["minutes"] * (shaded | _in_shade(places, proposed, sun))
+    return {"without": without, "with": with_building}
+
+
+@lru_cache(maxsize=None)
+def _added():
+    """The shade the proposed building adds to the block's open ground on
+    each day of the year, a row per day. At a step at which the box of its
+    longest shadow does not meet the block's, it adds none."""
+    _buildings, _block, edited = _inputs()
+    (existing, proposed), places, year = _standing(), _open_ground(1), _year()
+    utm, turned = _zone()
+    tower = edited[edited["status"] != "Existing"].to_crs(utm)
+    long, away = tower["height"].max() / np.tan(np.radians(year["elevation"])), np.radians(year["azimuth"] - turned + 180)
+    meets = np.ones(len(year), bool)
+    for axis, shift in enumerate((long * np.sin(away), long * np.cos(away))):
+        low, high = tower.total_bounds[[axis, axis + 2]]
+        meets &= (low + np.minimum(shift, 0) <= places[:, axis].max()) & (high + np.maximum(shift, 0) >= places[:, axis].min())
+    added = np.zeros(len(year))
+    for at in np.flatnonzero(meets):
+        sun = year.iloc[at]
+        reached = places[_in_shade(places, proposed, sun)]
+        if len(reached):
+            added[at] = sun["minutes"] * np.count_nonzero(~_in_shade(reached, existing, sun)) / len(places)
+    assert np.count_nonzero(added) > 1000, "the proposed building shades the block at none of the year's steps"
+    rows = pd.DataFrame({"day": year["day"], "month": year["month"], "shade_minutes": added})
+    return rows.groupby(["day", "month"], as_index=False).sum()
 
 
 def _same(built, shipped, where="dataflow"):
@@ -324,7 +344,7 @@ def test_the_builder_draws_the_proposed_building_the_example_ships():
 def test_a_day_counts_from_an_hour_and_a_half_after_sunrise_to_an_hour_and_a_half_before_sunset(day):
     steps = _steps(day)
     sunrise, sunset = (datetime.datetime.fromisoformat(moment) for moment in NOAA[day])
-    start, end = _clock(steps["window_from"].iloc[0], day), _clock(steps["window_to"].iloc[0], day)
+    start, end = _clock(steps["counted_from"].iloc[0], day), _clock(steps["counted_to"].iloc[0], day)
     margin = datetime.timedelta(hours=1.5)
     assert abs(start - (sunrise + margin)) <= datetime.timedelta(minutes=2), (day, start)
     assert abs(end - (sunset - margin)) <= datetime.timedelta(minutes=2), (day, end)
@@ -332,77 +352,108 @@ def test_a_day_counts_from_an_hour_and_a_half_after_sunrise_to_an_hour_and_a_hal
     lengths = steps["minutes"].to_numpy()
     assert (lengths > 0).all() and (lengths <= 10).all() and (lengths[:-1] == 10).all()
     assert lengths.sum() == pytest.approx((end - start).total_seconds() / 60, abs=1)
-    assert (steps["cot"] > 0).all(), "the sun is up at every step"
-    assert set(steps["day"]) == {day}
-    # The first point carries every step for the GPU step that walks the day.
-    whole = steps["steps"].iloc[0]
-    assert np.allclose(whole, steps[["east", "north", "cot", "minutes"]].to_numpy())
-    assert steps["steps"].iloc[1:].isna().all()
+    assert (steps["elevation"] > 0).all(), "the sun is up at every step"
+    assert set(steps["day"]) == {NOAA[day][0][:10]}
     # The year's node cuts the day as the day's node does, so the day's plot
     # and the year's plot and table read the same day.
     year = _year()
-    of_year = year[year["date"] == NOAA[day][0][:10]].iloc[0]
-    first, many = of_year["first_step"], of_year["step_count"]
-    assert np.array_equal(np.asarray(year["steps"].iloc[0][first:first + many]), whole)
-    assert (of_year["window_from"], of_year["window_to"]) == (steps["window_from"].iloc[0], steps["window_to"].iloc[0])
+    of_year = year[year["day"] == NOAA[day][0][:10]].reset_index(drop=True)
+    columns = [column for column in steps.columns if column not in ("period", "geometry")]
+    assert {"time", "clock", "minutes", "azimuth", "elevation", "counted_from", "counted_to"} <= set(columns)
+    pd.testing.assert_frame_equal(pd.DataFrame(of_year[columns]), pd.DataFrame(steps[columns]))
 
 
 def test_the_year_counts_every_day_of_2027_alike():
     year = _year()
-    assert list(year["date"]) == [(datetime.date(2027, 1, 1) + datetime.timedelta(days=n)).isoformat()
-                                  for n in range(365)]
-    # Every step of the year on the first day's point, each day's after the
-    # one before's.
-    steps = np.asarray(year["steps"].iloc[0])
-    assert year["steps"].iloc[1:].isna().all()
-    assert list(year["first_step"]) == [0, *np.cumsum(year["step_count"])[:-1]]
-    assert year["step_count"].sum() == len(steps) == 20332
+    assert len(year) == 20332
+    # Every step of the year in the order of time, each day's after the one
+    # before's.
+    assert year["time"].is_monotonic_increasing and (year["elevation"] > 0).all(), "the sun is up at every step"
+    days = year.groupby("day", sort=False)
+    assert list(days.groups) == [(datetime.date(2027, 1, 1) + datetime.timedelta(days=n)).isoformat() for n in range(365)]
     # About 6 hours of 10-minute steps on the shortest days, 12 on the longest.
-    assert year["step_count"].min() == 38 and year["step_count"].max() == 73
-    assert (steps[:, 2] > 0).all(), "the sun is up at every step"
-    for date, first, many, window in zip(year["date"], year["first_step"], year["step_count"], year["window_min"]):
-        lengths = steps[first:first + many, 3]
+    assert days.size().min() == 38 and days.size().max() == 73
+    for date, steps in days:
+        lengths = steps["minutes"].to_numpy()
         assert (lengths > 0).all() and (lengths <= 10).all() and (lengths[:-1] == 10).all(), date
-        assert lengths.sum() == pytest.approx(window), date
+        assert steps[["counted_from", "counted_to"]].nunique().tolist() == [1, 1], date
+        assert steps["month"].unique().tolist() == [int(date[5:7])], date
 
 
-def test_the_ground_is_open_and_the_block_spots_lie_on_it():
+def test_the_ground_measured_reaches_under_every_building_and_the_blocks_is_open():
     import shapely
 
-    buildings, _block, _edited, ground = _inputs()
-    first = ground.iloc[0]
-    roofs = buildings.to_crs(f"EPSG:{int(first['epsg'])}")
-    centres = shapely.points(first["grid_west"] + ground["x"], first["grid_south"] + ground["y"])
-    inside = shapely.STRtree(roofs.geometry.values).query(centres, predicate="within")[0]
-    assert len(inside) == 0, "a ground cell lies under an existing building"
-    assert ground["on_block"].sum() > 500
-    _heights, _tallest, spots = _grid(_prepared()["without"])
-    on_block = ground[ground["on_block"] == 1][["x", "y"]].to_numpy(dtype=np.float32)
-    assert {tuple(s) for s in spots} == {tuple(c) for c in on_block}
+    buildings, block, edited = _inputs()
+    # The day's ground and the maps, over one box around everything drawn.
+    area = _run("map-area", buildings)
+    assert len(area) == 1
+    assert shapely.covers(area.geometry.iloc[0], shapely.box(*edited.total_bounds))
+    assert shapely.covers(area.geometry.iloc[0], block.union_all())
+    # The block's open ground, as the shade on it is counted.
+    assert len(_open_ground(1)) == OPEN_GROUND_M2
+    # Degrees, which a page places on the map by itself: a visitor with no
+    # account changes the day too.
+    assert {frame.crs.to_epsg() for frame in (buildings, block, edited, area, _steps("Winter solstice"))} == {4326}
 
 
 def test_without_the_proposed_building_no_part_of_it_stands_and_with_it_both_parts_do():
-    _buildings, _block, edited, ground = _inputs()
-    without, with_building = (_grid(_prepared()[scenario])[0] for scenario in ("without", "with"))
-    first = ground.iloc[0]
-    tower = edited[edited["status"] != "Existing"].to_crs(f"EPSG:{int(first['epsg'])}")
-    assert len(tower) == 2
-    changed = without != with_building
-    assert changed.any()
-    assert (without[changed] < with_building[changed]).all(), "the proposed building only adds height"
-    assert set(np.unique(with_building[changed])) <= {np.float32(round(h, 2)) for h in tower["height"]}
-    assert with_building.max() >= np.float32(56.4)
+    import geopandas as gpd
+
+    buildings, _block, edited = _inputs()
+    assert set(buildings["status"]) == {"Existing"}
+    # With it, everything that stood stands as it did.
+    existing = edited[edited["status"] == "Existing"]
+    assert existing[["building_id", "height"]].to_numpy().tolist() == buildings[["building_id", "height"]].to_numpy().tolist()
+    assert existing.geometry.geom_equals(buildings.geometry, align=False).all()
+    # And the two parts, on ground no building covered.
+    tower = edited[edited["status"] != "Existing"]
+    assert sorted(tower["height"]) == [41.1, 56.4]
+    utm = _zone()[0]
+    covered = gpd.overlay(tower[["geometry"]].to_crs(utm), buildings[["geometry"]].to_crs(utm)).area.sum()
+    assert covered < 1 and tower.to_crs(utm).area.sum() > 1000
 
 
-def test_each_gpu_step_needs_at_most_eight_storage_buffers():
-    computes = [n for n in _spec()["nodes"] if n["type"] == "curio.builtin/autk-grammar" and '"compute"' in n["content"]]
-    assert len(computes) == 6, "three GPU steps in each scenario"
-    for node in computes:
-        for step in json.loads(node["content"])["compute"]:
-            batched = [u for u in step.get("uniforms", {}).values()
-                       if isinstance(u, dict) and u.get("fromFeature", {}).get("iterate") == "batched"]
-            buffers = len(step["attributes"]) + len(step.get("uniformMatrices", {})) + len(batched) + 1
-            assert buffers <= 8, f"{node['title']} needs {buffers} storage buffers; WebGPU's default is 8"
+def test_each_scenario_measures_its_own_buildings_and_both_ask_alike():
+    """Two scenarios compare only over the same places and with the sun's
+    directions taken as finely, so each of the three Measure Shade nodes is
+    the other scenario's but for its buildings, and takes every step's own
+    sun. Each holds the package's document as it comes."""
+    template = next(
+        t for t in json.loads((PACKAGES / "curio.shade@1" / "manifest.json").read_text(encoding="utf-8"))["templates"]
+        if t["id"] == "measure-shade"
+    )
+    document = (PACKAGES / "curio.shade@1" / template["source"]).read_text(encoding="utf-8")
+    asked = {}
+    for key in ("ground-shade", "block-shade", "year-shade"):
+        pair = []
+        for scenario, prefix in PREFIX.items():
+            node = _node(prefix + key)
+            assert (node["type"], node["content"]) == ("curio.shade/measure-shade", document)
+            buildings, sun, where = _feeds(prefix + key)
+            assert buildings == _id(BUILDINGS[scenario]), (key, scenario)
+            pair.append(({w["name"]: w.get("value", w["default"]) for w in node["metadata"]["widgets"]}, sun, where))
+        assert pair[0] == pair[1], key
+        asked[key] = pair[0]
+    alike = {"measures": ["shade_minutes", "shade_share"], "as_one": 0, "height_factor": 1, "id_column": "building_id"}
+    assert asked == {
+        "ground-shade": ({"measure_on": "cells", "spacing": 3, "by": "period", **alike}, _id("steps"), _id("map-area")),
+        "block-shade": ({"measure_on": "inside", "spacing": 1, "by": "time", **alike}, _id("steps"), _id("block")),
+        "year-shade": ({"measure_on": "inside", "spacing": 1, "by": "day", **alike}, _id("year-steps"), _id("block")),
+    }
+
+
+def test_the_place_and_its_clock_stand_in_the_loading_nodes_alone():
+    """Another city changes the loaders, and the Map Editor's own building."""
+    names = ("New_York", "1259", "Bedford", "data.nyc.", "40.6", "73.9", "4326", "32618", "2263")
+    computing = ("sun-steps", "measure-shade", "python-computation", "raster-calculator")
+    said = {
+        node["title"]: [name for name in names if name in node["content"]]
+        for node in _spec()["nodes"] if node["type"].partition("/")[2] in computing
+    }
+    assert len(said) == 9
+    # The months' own comment says which block they are of, and no line of code does.
+    assert {title: found for title, found in said.items() if found} == {"Compare the scenarios by month": ["1259"]}
+    assert not [line for line in _node("compare")["content"].splitlines() if "1259" in line and not line.startswith("#")]
 
 
 def test_two_scenarios_share_no_node_and_the_map_editor_edits_a_map_of_its_own():
@@ -416,72 +467,133 @@ def test_two_scenarios_share_no_node_and_the_map_editor_edits_a_map_of_its_own()
     assert linked == [_id("shadow-map")] and linked[0] in scenarios["with"]
 
 
+def _of_measure_shade(steps, block, column: str):
+    """Rows as Measure Shade gives for one area by *column* of the sun's
+    steps: the area's own columns, the steps' that have one value there, and
+    what it measured."""
+    rows = []
+    for _value, of_it in pd.DataFrame(steps.drop(columns="geometry")).groupby(column, sort=False):
+        same = {name: of_it[name].iloc[0] for name in of_it if of_it[name].nunique() == 1}
+        measured = {"shade_minutes": 1 / 3, "shade_share": 1 / 3, "open_ground": OPEN_GROUND_M2, "sun_tolerance": 0}
+        rows.append({**same, **block.drop(columns="geometry").iloc[0].to_dict(), "compute": measured, **measured})
+    return rows
+
+
 def test_what_the_pinned_tiles_read_fits_the_page_a_shared_dashboard_carries():
     """A shared dashboard carries the saved outputs its tiles read in its
     page, up to ``DEFAULT_PAYLOAD_LIMIT_BYTES``; past it the page is refused
-    and a visitor sees no tile. On the winter solstice, when the most open
-    ground is in shadow, what the pinned tiles read stays under half of it,
-    the scenario maps' cells gathered into classes."""
+    and a visitor sees no tile. On the summer solstice, the day of the most
+    steps, what the pinned tiles read stays under half of it: the maps' three
+    rasters among it, each a number for every cell and measure whatever the
+    day, and the page's copy of a Python node's no larger than its cells."""
     from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES
 
-    buildings, block, edited, _ground = _inputs()
-    day = _day("Winter solstice")
-    added = _run("added", day["without"]["cells"], day["with"]["cells"])
-    read = {
-        "base-shadow-shown": _run("base-shadow-shown", day["without"]["cells"]),
-        "shadow-shown": _run("shadow-shown", day["with"]["cells"]),
-        "added-shown": _run("added-shown", added, edited),
-        "buildings": buildings, "add-building": edited, "block": block, "streets": _run("streets"),
-        "map-area": _run("map-area", buildings), "steps": _steps("Winter solstice"),
-        "base-block-steps": day["without"]["steps"], "block-steps": day["with"]["steps"],
-        "base-block-days": _days("without"), "block-days": _days("with"),
-        "compare": _run("compare", _days("without"), _days("with")),
+    buildings, block, edited = _inputs()
+    steps, area = _steps("Summer solstice"), _run("map-area", buildings)
+    days = _of_measure_shade(_year(), block, "day")
+    assert len(days) == 365
+    west, south, east, north = area.to_crs(_zone()[0]).total_bounds
+    # 32-bit numbers in base64, as an envelope and the page hold them.
+    band = np.ceil((east - west) / 3) * np.ceil((north - south) / 3) * 4 * 4 / 3
+    sizes = {
+        key: len(frame.to_json().encode("utf-8")) for key, frame in {
+            "buildings": buildings, "add-building": edited, "block": block, "streets": _run("streets"),
+            "map-area": area, "steps": steps, "compare": _run("compare", pd.DataFrame(days), pd.DataFrame(days)),
+        }.items()
     }
-    sizes = {key: len(frame.to_json().encode("utf-8")) for key, frame in read.items()}
+    for prefix in PREFIX.values():
+        sizes[prefix + "ground-shade"] = 2 * band
+        sizes[prefix + "block-shade"] = len(json.dumps(_of_measure_shade(steps, block, "time"), default=float))
+        sizes[prefix + "year-shade"] = len(json.dumps(days, default=float))
+    sizes["added-shown"] = band
+    pinned = {node["id"] for node in _spec()["nodes"] if node.get("dashboardPinned")}
+    read = {e["source"] for e in _spec()["edges"] if e["target"] in pinned and e.get("type") != "Interaction"}
+    assert read <= {_id(key) for key in sizes}, "a pinned tile reads an output this test does not weigh"
     assert sum(sizes.values()) < DEFAULT_PAYLOAD_LIMIT_BYTES / 2, sizes
 
 
+# ---------------------------------------------------------------------------
+# The numbers
+# ---------------------------------------------------------------------------
+
 @pytest.mark.parametrize("row", FOUR_DAYS, ids=["spring", "summer", "fall", "winter"])
-def test_the_cpu_march_gives_the_four_days_their_rows(row):
+def test_exact_rays_give_the_four_days_their_rows(row):
     day = row["Day"]
-    scenarios = _day(day)
     assert row["Date"] == NOAA[day][0][:10]
-    of_year = {scenario: _days(scenario).set_index("date").loc[row["Date"]] for scenario in PREFIX}
     # The day's window, as its plot shows it, and the time it counts.
-    first = scenarios["with"]["steps"].iloc[0]
-    assert (first["day"], first["window_from"], first["window_to"]) == (row["Day"], row["From"], row["To"])
-    assert round(of_year["with"]["window_min"]) == minutes(row["Time counted"])
-    got = {"Without the proposed building": of_year["without"]["shadow_min"],
-           "With the proposed building": of_year["with"]["shadow_min"],
-           "Added": of_year["with"]["shadow_min"] - of_year["without"]["shadow_min"]}
+    steps = _steps(day)
+    assert (steps["counted_from"].iloc[0], steps["counted_to"].iloc[0]) == (row["From"], row["To"])
+    assert round(steps["minutes"].sum()) == minutes(row["Time counted"])
+    shade = _shade_of_a_day(day, _open_ground(1))
+    assert (shade["with"] >= shade["without"]).all(), "the proposed building only adds shade"
+    got = {"Without the proposed building": shade["without"].mean(),
+           "With the proposed building": shade["with"].mean(),
+           "Added": (shade["with"] - shade["without"]).mean()}
     for header in DURATIONS:
         assert got[header] == pytest.approx(row[header], abs=0.05), header
-    for scenario in PREFIX:
-        # The year's plot says the day's time in shadow as it rounds.
-        assert minutes(of_year[scenario]["in_shadow"]) == round(of_year[scenario]["shadow_min"]), scenario
-        # The day's plot draws the steps the year's row adds up, but for the
-        # last digits: the year's step adds them in 32-bit floats.
-        steps = scenarios[scenario]["steps"]
-        dark = float((steps["share"] / 100 * steps["minutes"]).sum())
-        assert dark == pytest.approx(of_year[scenario]["shadow_min"], abs=0.01), scenario
-    # The map's step and the block's step march alike: the cells of the block
-    # gain on average what the block's steps add.
-    cells = {scenario: scenarios[scenario]["cells"] for scenario in PREFIX}
-    added = _run("added", cells["without"], cells["with"])
-    assert (added["added_min"] >= 0).all(), "the proposed building only adds shade"
-    assert added.loc[added["on_block"] == 1, "added_min"].mean() == pytest.approx(got["Added"], abs=0.05)
 
 
-def test_the_cpu_march_gives_the_months_the_dashboard_pins():
-    table = _run("compare", _days("without"), _days("with"))
+def test_exact_rays_give_the_months_the_dashboard_pins():
+    added = _added()
+    assert len(added) == 365 and (added["shade_minutes"] >= 0).all(), "the proposed building only adds shade"
+    # The table reads the difference of its two inputs alone.
+    table = _run("compare", added.assign(shade_minutes=0.0), added)
     assert list(table.columns) == ["Month", MONTH_HEADER]
     assert table.to_dict("records") == [{k: row[k] for k in ("Month", MONTH_HEADER)} for row in MONTHS]
     # The figures before the table rounds them, which the e2e holds the
-    # GPU's to.
-    both = _days("without")[["date", "shadow_min"]].merge(
-        _days("with")[["date", "shadow_min"]], on="date", suffixes=("_without", "_with"))
-    added = both["shadow_min_with"] - both["shadow_min_without"]
-    assert (added >= 0).all(), "the proposed building only adds shade"
-    for row, (_month, month) in zip(MONTHS, added.groupby(pd.to_datetime(both["date"]).dt.month), strict=True):
+    # graphics card's to.
+    for row, (_month, month) in zip(MONTHS, added.groupby("month")["shade_minutes"], strict=True):
         assert month.mean() == pytest.approx(row["average"], abs=0.01), row["Month"]
         assert float(np.std(month)) == pytest.approx(row["sd"], abs=0.01), row["Month"]
+    # And they are the days': the winter solstice's is the four days' row.
+    [winter] = [row for row in FOUR_DAYS if row["Added"]]
+    assert added.set_index("day")["shade_minutes"][winter["Date"]] == pytest.approx(winter["Added"], abs=0.05)
+
+
+def _raster(path: Path, minutes_in_shade, of: float):
+    """A raster as Measure Shade gives one: the minutes in shade of each
+    cell and the share they are *of* the day, NaN where the ground is not
+    open."""
+    import rasterio
+    from rasterio.transform import from_origin
+
+    cells = np.asarray(minutes_in_shade, dtype="float32")
+    with rasterio.open(path, "w", driver="GTiff", count=2, dtype="float32", height=cells.shape[0], width=cells.shape[1],
+                       crs=_zone()[0], transform=from_origin(586000, 4503000, 3, 3), nodata=float("nan")) as raster:
+        raster.write(np.stack([cells, cells / of]))
+        for band, name in enumerate(("shade_minutes", "shade_share"), 1):
+            raster.set_band_description(band, name)
+    return rasterio.open(path)
+
+
+def test_the_map_of_the_shade_added_takes_one_scenario_from_the_other_and_tops_its_scale(tmp_path):
+    # Ten cells the building shades for 10 to 100 minutes more, one it does
+    # not, and one it stands on, which is no ground with it.
+    without = [[0, 30, 50, 0, 20, 40], [60, 80, 10, 0, 0, 25]]
+    more = [[10, 20, 30, 40, 50, 60], [70, 80, 90, 100, 0, np.nan]]
+    rasters = _raster(tmp_path / "without.tif", without, 375), _raster(tmp_path / "with.tif", np.add(without, more), 375)
+    added = _run("added", *rasters, folder=tmp_path)
+    assert added.descriptions == ("shade_minutes", "shade_share")
+    np.testing.assert_allclose(added.read(1), more)
+    np.testing.assert_allclose(added.read(2), np.divide(more, 375), atol=1e-6)
+    shown = _run("added-shown", added, folder=tmp_path)
+    # Nine cells in ten of those it shades are at 91 minutes or less. A cell
+    # it does not shade stays at 0, which holds the low end of the legend.
+    assert shown.count == 1 and (shown.crs, shown.transform) == (added.crs, added.transform)
+    np.testing.assert_array_equal(shown.read(1), np.minimum(more, 91).astype("float32"))
+    # Two days leave two files, so a kept day's map is never another's.
+    other = _run("added-shown", _run("added", rasters[1], rasters[0], folder=tmp_path), folder=tmp_path)
+    assert other.name != shown.name and np.nanmax(other.read(1)) == 0
+
+
+def test_the_maps_cells_on_the_block_gain_what_the_block_does(tmp_path):
+    """The day's map and the day's plot tell one story: by exact rays, the
+    3 m cells of the winter solstice's rasters gain on the block, through the
+    node that subtracts them, what the block's 1 m cells do, but for how
+    coarse they are."""
+    [winter] = [row for row in FOUR_DAYS if row["Added"]]
+    shade = _shade_of_a_day(winter["Day"], _open_ground(3))
+    rasters = [_raster(tmp_path / f"{scenario}.tif", [shade[scenario]], 375) for scenario in PREFIX]
+    added = _run("added", *rasters, folder=tmp_path).read(1)
+    assert added.size > 500 and (added >= 0).all(), "the proposed building only adds shade"
+    assert added.mean() == pytest.approx(winter["Added"], abs=0.5)
