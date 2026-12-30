@@ -41,14 +41,16 @@ flowchart LR
   end
   P --> S[Day and hours · Sun Steps]
   P --> A[Around the park · Python<br/>the ground within 100 m]
-  A --> T
-  P --> K
   B --> N[Buildings around the park · Python]
   A --> N
+  T --> R[Streets around the park · Python]
+  A --> R
+  K --> C[Benches in the park · Python]
+  P --> C
   P --> M1[Shade on the ground · Measure Shade] --> V1[The park, square by square · autk-grammar]
-  T --> M2[Shade along the streets · Measure Shade] --> V2[The sunniest streets, and their map · Vega-Lite, autk-grammar]
-  K --> M3[Shade on the benches, step by step · Measure Shade] --> V3[Benches through the hours · Vega-Lite]
-  K --> M4[Shade on the benches · Measure Shade] --> V4[Benches on the map · autk-grammar]
+  R --> M2[Shade along the streets · Measure Shade] --> V2[The sunniest streets, and their map · Vega-Lite, autk-grammar]
+  C --> M3[Shade on the benches, step by step · Measure Shade] --> V3[Benches through the hours · Vega-Lite]
+  C --> M4[Shade on the benches · Measure Shade] --> V4[Benches on the map · autk-grammar]
   N --> M5[Shade on walls and roofs · Measure Shade] --> V5[Walls and roofs in 3D · autk-grammar]
   P --> M6[Who shades the park · Shade Casters] --> V6[The buildings that shade it most, and their map · Vega-Lite, autk-grammar]
 ```
@@ -58,14 +60,15 @@ hours** to the middle one. It also leaves out what the maps draw around what the
 
 ## Step 1: Load the buildings and the places
 
-Four nodes know the city, and no other does. Each loads one layer, so a Shade node needs nothing but the connection.
+Four nodes know the city, and no other does. Each loads one layer, so whatever reads it needs nothing but the
+connection.
 
 | Node | What it loads from `docs/examples/data/lower_mnt.osm.pbf` (© OpenStreetMap contributors) |
 |---|---|
 | **Buildings** | The 3,038 buildings within about 900 m of the park, in 5,033 pieces, each with its height. Two widgets name the file and the box |
 | **The park** | City Hall Park, by its name |
-| **Streets** | The 14 streets around the park, a row for each |
-| **Benches** | The 47 benches in the park |
+| **Streets** | The named streets that lie on the ground |
+| **Benches** | The benches |
 
 **The buildings reach far past the park,** since a tower's shadow does. All the buildings of the file give the same
 minutes here.
@@ -76,8 +79,9 @@ minutes here.
 park["time_zone"] = "America/New_York"
 ```
 
-**Around the park** is the ground within 100 m of it, a distance its widget sets. **Streets** loads those in it,
-**Buildings around the park** keeps the 74 that reach into it, and the maps show it.
+**Around the park** is the ground within 100 m of it, a distance its widget sets, and the maps show it. Three short
+Python nodes keep what lies there: the 14 streets in it, a row for each, the 74 buildings that reach into it, and the 47
+benches in the park itself.
 
 ## Step 2: Set the day and the hours once
 
@@ -105,8 +109,8 @@ Every case is the same three connections. Only the bottom circle and a widget ch
 | Case | The bottom circle gets | The node, and **Measure on** | It gives |
 |---|---|---|---|
 | 1. A park | **The park** | Measure Shade, `cells` | The minutes in shade of each 2 m square of open ground |
-| 2. Streets | **Streets** | Measure Shade, `along` | The streets, each with its minutes, on average along it |
-| 3. A few spots | **Benches** | Measure Shade, `points` | The benches, each with its minutes |
+| 2. Streets | **Streets around the park** | Measure Shade, `along` | The streets, each with its minutes, on average along it |
+| 3. A few spots | **Benches in the park** | Measure Shade, `points` | The benches, each with its minutes |
 | 4. Buildings | **Buildings around the park** | Measure Shade, `surfaces` | The buildings, each with the share of the time its walls and roof are in shade |
 | 5. Who causes it | **The park** | Shade Casters | The buildings that shade the park, the one that does most first |
 
@@ -123,7 +127,8 @@ shade for 45 minutes.
 ### 2. Streets
 
 **The sunniest streets** ranks them, and **Streets on the map** colors each by the share of the time it is in shade.
-Click a bar, and its street lights up on the map. Double-click a street on the map, and its bar gets an outline.
+Click a bar, and its street lights up on the map. A double-click beside the bars takes that back. Double-click a street
+on the map, and its bar gets an outline. Another street picked there is added to it.
 
 ### 3. A few spots
 
@@ -165,8 +170,8 @@ Try another hour too, such as `15:00` in **Start by the clock** on the June sols
 
 **Days** also takes **From the first day**, for up to a week. The minutes are then those of a mean day, and **Benches
 through the hours** shows on how many of the days a bench is in shade. A new Sun Steps offers a season and the whole year
-too. This one leaves them out, since that chart's node gives a row for each bench, day and step: 205,860 for a year,
-which no dashboard could carry.
+too. This one stops at more than a week, since that chart's node gives a row for each bench, day and step: 205,860 for a
+year, which no dashboard could carry.
 
 ## Dashboard
 
@@ -183,7 +188,7 @@ Only the four loading nodes change:
 
 1. **Buildings:** the path of your extract, and a box that reaches about 900 m past your place.
 2. **The park:** the file, the name of your place, and its time zone.
-3. **Streets** and **Benches:** the file. They load what is around your place and in it.
+3. **Streets** and **Benches:** the file.
 
 Every other node keeps its code and its settings.
 

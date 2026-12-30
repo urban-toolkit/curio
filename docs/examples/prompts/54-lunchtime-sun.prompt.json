@@ -4,10 +4,10 @@
   "version": 1,
   "source": {
     "path": "docs/examples/54-lunchtime-sun.json",
-    "sha256": "d6ad7232d113c4608fa3d2da852e58c850890a470e6b3619a872730a00d24be4",
+    "sha256": "5aedb5ed0b41d74d0c08759435e01ec73254020e1c8f848358d0a1891656e53b",
     "walkthrough": "docs/examples/54-lunchtime-sun.md"
   },
-  "prompt": "Where is it sunny at lunchtime in and around City Hall Park in Lower Manhattan? Measure the sun and the shade that buildings cast there from 11 AM to 2 PM on the March equinox of 2027, every 15 minutes, at several kinds of place, and let me set the day and the hours once for all of them. Everything comes from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf. Load each layer in a step of its own, in longitude and latitude: the buildings within about 900 m of the park, one by one and with their heights, the outline of the park with New York's time zone, the named streets that lie on the ground within 100 m of the park, a row for each street, and the benches in the park. The steps that load those buildings, list where the sun stands and measure the shade are not part of the standard node set, so whatever provides them needs installing first. Then show me: the open ground of the park in squares of 2 m, colored by their minutes in shade on an Autark map; how long each street is in the sun, on average along it, in a Vega-Lite chart that ranks the sunniest and on a map; whether each bench is in the sun or in shade at each moment, in a chart with a row for each bench, and its share of the time in shade on a map; the walls and roofs of the buildings within 100 m of the park in 3D, by the share of the time they are in shade; and the buildings that shade the park most, ranked in a chart with their part of all the shade there and on a map that reaches the first ten of them. What I click in a chart should light up on its map. Write the day and the hours above each chart from the data, so that they follow a change. Explain each kind of place in a note, and put the day's setting, every view and a note with the question on the dashboard.",
+  "prompt": "Where is it sunny at lunchtime in and around City Hall Park in Lower Manhattan? Measure the sun and the shade that buildings cast there from 11 AM to 2 PM on the March equinox of 2027, every 15 minutes, at several kinds of place, and let me set the day and the hours once for all of them. Everything comes from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf. Load each layer in a step of its own, in longitude and latitude: the buildings within about 900 m of the park, one by one and with their heights, the outline of the park with New York's time zone, the named streets that lie on the ground, and the benches. Then keep the streets within 100 m of the park, a row for each street, the buildings that reach that far, and the benches in the park. The steps that load those buildings, list where the sun stands and measure the shade are not part of the standard node set, so whatever provides them needs installing first. Then show me: the open ground of the park in squares of 2 m, colored by their minutes in shade on an Autark map; how long each street is in the sun, on average along it, in a Vega-Lite chart that ranks the sunniest and on a map; whether each bench is in the sun or in shade at each moment, in a chart with a row for each bench, and its share of the time in shade on a map; the walls and roofs of the buildings within 100 m of the park in 3D, by the share of the time they are in shade; and the buildings that shade the park most, ranked in a chart with their part of all the shade there and on a map that reaches the first ten of them. What I click in a chart should light up on its map. Write the day and the hours above each chart from the data, so that they follow a change. Explain each kind of place in a note, and put the day's setting, every view and a note with the question on the dashboard.",
   "context": null,
   "required": {
     "datasets": [],
@@ -141,6 +141,20 @@
         "hasContent": true
       },
       {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
         "ref": "visualization6",
         "type": "curio.builtin/vis-vega",
         "role": "visualization",
@@ -211,7 +225,7 @@
         "hasContent": true
       },
       {
-        "ref": "analysis4",
+        "ref": "analysis6",
         "type": "curio.shade/sun-steps",
         "role": "analysis",
         "executable": true,
@@ -245,17 +259,18 @@
       },
       {
         "from": "loader1",
-        "to": "loader2",
-        "kind": "data"
-      },
-      {
-        "from": "loader1",
         "to": "analysis1",
         "kind": "data"
       },
       {
         "from": "loader1",
         "to": "analysis2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader1",
+        "to": "analysis4",
         "kind": "data",
         "slot": 1
       },
@@ -273,26 +288,18 @@
       },
       {
         "from": "loader1",
-        "to": "analysis4",
+        "to": "analysis6",
         "kind": "data"
       },
       {
         "from": "loader2",
-        "to": "grammar2",
-        "kind": "data",
-        "slot": 2
-      },
-      {
-        "from": "loader2",
-        "to": "grammar4",
-        "kind": "data",
-        "slot": 2
+        "to": "analysis2",
+        "kind": "data"
       },
       {
         "from": "loader3",
-        "to": "grammar3",
-        "kind": "data",
-        "slot": 2
+        "to": "analysis3",
+        "kind": "data"
       },
       {
         "from": "analysis1",
@@ -316,47 +323,66 @@
       },
       {
         "from": "analysis1",
-        "to": "loader3",
-        "kind": "data"
-      },
-      {
-        "from": "analysis1",
         "to": "analysis3",
         "kind": "data",
         "slot": 1
       },
       {
+        "from": "analysis1",
+        "to": "analysis5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
         "from": "analysis2",
+        "to": "grammar2",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar5",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis3",
+        "to": "grammar4",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis4",
         "to": "visualization4",
         "kind": "data"
       },
       {
-        "from": "analysis3",
+        "from": "analysis5",
         "to": "visualization2",
         "kind": "data",
         "slot": 2
       },
       {
-        "from": "analysis3",
+        "from": "analysis5",
         "to": "visualization3",
         "kind": "data",
         "slot": 2
       },
       {
-        "from": "analysis3",
+        "from": "analysis5",
         "to": "visualization4",
         "kind": "data",
         "slot": 2
       },
       {
-        "from": "analysis3",
+        "from": "analysis5",
         "to": "visualization5",
         "kind": "data",
         "slot": 2
       },
       {
-        "from": "analysis3",
-        "to": "grammar5",
+        "from": "analysis5",
+        "to": "grammar3",
         "kind": "data",
         "slot": 2
       },
@@ -377,7 +403,7 @@
       },
       {
         "from": "loader4",
-        "to": "analysis3",
+        "to": "analysis5",
         "kind": "data"
       },
       {
@@ -424,25 +450,25 @@
       },
       {
         "from": "grammar3",
+        "to": "visualization1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar4",
         "to": "visualization3",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "grammar3",
+        "from": "grammar4",
         "to": "visualization6",
         "kind": "data"
       },
       {
-        "from": "grammar4",
+        "from": "grammar5",
         "to": "visualization7",
         "kind": "data"
-      },
-      {
-        "from": "grammar5",
-        "to": "visualization1",
-        "kind": "data",
-        "slot": 1
       },
       {
         "from": "grammar6",
@@ -452,7 +478,7 @@
       },
       {
         "from": "grammar6",
-        "to": "analysis2",
+        "to": "analysis4",
         "kind": "data"
       },
       {
@@ -461,43 +487,43 @@
         "kind": "data"
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "visualization8",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar1",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar2",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar3",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar4",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar5",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis4",
+        "from": "analysis6",
         "to": "grammar6",
         "kind": "data",
         "slot": 1
@@ -541,7 +567,21 @@
       "outputKind": "geodataframe"
     },
     {
-      "ref": "analysis4",
+      "ref": "analysis3",
+      "mustMention": [
+        "street"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "bench"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis6",
       "mustMention": [
         "sun"
       ],
@@ -555,14 +595,14 @@
       "outputKind": "geodataframe"
     },
     {
-      "ref": "analysis3",
+      "ref": "analysis5",
       "mustMention": [
         "building"
       ],
       "outputKind": "geodataframe"
     },
     {
-      "ref": "analysis2",
+      "ref": "analysis4",
       "mustMention": [
         "park"
       ],
@@ -576,21 +616,21 @@
       "outputKind": "raster"
     },
     {
-      "ref": "grammar3",
+      "ref": "grammar4",
       "mustMention": [
         "street"
       ],
       "outputKind": "geodataframe"
     },
     {
-      "ref": "grammar4",
+      "ref": "grammar5",
       "mustMention": [
         "bench"
       ],
       "outputKind": "geodataframe"
     },
     {
-      "ref": "grammar5",
+      "ref": "grammar3",
       "mustMention": [
         "roof"
       ],
@@ -647,5 +687,5 @@
     "licence": "MIT (this repository)",
     "notes": "The prompt, the expected graph and the plan target are authored in this repository; the OpenStreetMap extract appears only as its path."
   },
-  "notes": "Sun and shade at five kinds of place with the nodes of the Shade package. Four loading nodes, one layer each, are the only ones that know the city. Every Measure Shade and the Shade Casters take the same buildings and the same Sun Steps, and a place: a park's ground as a raster, streets as lines, benches as points twice, by step for a chart and whole for a map, buildings as walls and roofs, and the park again for who shades it. Three charts are linked to their maps by a street, a bench and a building, and a note heads each case."
+  "notes": "Sun and shade at five kinds of place with the nodes of the Shade package. Four loading nodes, one layer each, are the only ones that know the city, and Python nodes keep what lies in or around the park. Every Measure Shade and the Shade Casters take the same buildings and the same Sun Steps, and a place: a park's ground as a raster, streets as lines, benches as points twice, by step for a chart and whole for a map, buildings as walls and roofs, and the park again for who shades it. Three charts are linked to their maps by a street, a bench and a building, and a note heads each case."
 }

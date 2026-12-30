@@ -87,7 +87,7 @@
         "x": 1245,
         "y": 430,
         "height": 520,
-        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nreturn sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n",
+        "content": "\"\"\"Sun Steps.\n\nInput: a layer of the place, such as the area to study, or the layers an Autark\nnode hands on. The sun is taken over the middle of its box, on the clock its\ncolumn time_zone names. Returns a row for each step of the hours that count,\nday by day: its time, its minutes, and where the sun stands at its middle.\n\nThe Widgets tab picks the days, the hours of each day, by the clock or from\nsunrise to sunset, and the length of a step.\n\"\"\"\n\nfrom sun_steps import sun_steps\n\nsteps = sun_steps(\n    input_0,\n    period=[!! period !!],\n    first_day=[!! first_day !!],\n    days=int([!! days !!]),\n    hours=[!! hours !!],\n    start=[!! start !!],\n    length=float([!! length !!]),\n    margin=float([!! margin !!]),\n    step=float([!! step !!]),\n)\n\n# The chart of the benches takes a row for each bench, day and step, and more than a week of them is more\n# than a dashboard's page can carry.\nif steps[\"day\"].nunique() > 7:\n    raise ValueError(\"Pick one day, or up to 7 with From the first day. The benches' chart draws each day and step.\")\nreturn steps\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List where the sun stands over the park, step by step, from 11 AM to 2 PM.",
@@ -105,6 +105,11 @@
                   "June solstice",
                   "September equinox",
                   "December solstice",
+                  "90 days from the March equinox",
+                  "90 days from the June solstice",
+                  "90 days from the September equinox",
+                  "90 days from the December solstice",
+                  "Whole year",
                   "From the first day"
                 ]
               },
@@ -123,7 +128,7 @@
               "default": 1,
               "options": {
                 "min": 1,
-                "max": 7,
+                "max": 366,
                 "step": 1
               }
             },
@@ -385,18 +390,32 @@
         "title": "2. Streets"
       },
       {
-        "id": "nearby-streets",
+        "id": "city-streets",
         "type": "curio.builtin/data-loading",
-        "x": 1890,
+        "x": 600,
         "y": 1678,
-        "content": "import geopandas as gpd\n\n# The streets of the extract in the area that comes in, cut at its edge.\narea = input_0.to_crs(4326)\nlines = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"lines\", mask=area.union_all())\n\n# The named streets that lie on the ground, in OpenStreetMap's words: no bridge and no tunnel.\nkinds = [\"primary\", \"secondary\", \"tertiary\", \"residential\", \"unclassified\", \"living_street\", \"pedestrian\"]\noff_the_ground = lines[\"other_tags\"].fillna(\"\").str.contains('\"(?:bridge|tunnel)\"=>')\nlines = lines[lines[\"highway\"].isin(kinds) & lines[\"name\"].notna() & ~off_the_ground]\n\n# A row for each street, with all its lines. One that has under 40 m there only ends in the area.\nstreets = lines.rename(columns={\"name\": \"street\"})[[\"street\", \"geometry\"]].clip(area).dissolve(\"street\", as_index=False)\nreturn streets[streets.to_crs(streets.estimate_utm_crs()).length >= 40]\n",
+        "content": "import geopandas as gpd\n\n# The named streets of an OpenStreetMap extract that lie on the ground, in its own words: no bridge and no tunnel.\nlines = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"lines\")\nkinds = [\"primary\", \"secondary\", \"tertiary\", \"residential\", \"unclassified\", \"living_street\", \"pedestrian\"]\noff_the_ground = lines[\"other_tags\"].fillna(\"\").str.contains('\"(?:bridge|tunnel)\"=>')\nstreets = lines[lines[\"highway\"].isin(kinds) & lines[\"name\"].notna() & ~off_the_ground]\nreturn streets.rename(columns={\"name\": \"street\"})[[\"street\", \"geometry\"]]\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Load the streets in the area around the park.",
+        "goal": "Load the named streets that lie on the ground.",
         "metadata": {
           "keywords": []
         },
         "title": "Streets"
+      },
+      {
+        "id": "nearby-streets",
+        "type": "curio.builtin/python-computation",
+        "x": 1890,
+        "y": 1678,
+        "content": "# The streets in the area, cut at its edge: a row for each, with all its lines. One that has under 40 m\n# there only ends in it.\nstreets, area = input_0, input_1.to_crs(input_0.crs)\nnearby = streets.clip(area).dissolve(\"street\", as_index=False)\nreturn nearby[nearby.to_crs(nearby.estimate_utm_crs()).length >= 40]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the streets in that area, a row for each.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Streets around the park"
       },
       {
         "id": "street-shade",
@@ -507,7 +526,7 @@
         "id": "streets-map",
         "type": "curio.builtin/autk-grammar",
         "x": 3215,
-        "y": 2198,
+        "y": 1678,
         "width": 560,
         "height": 440,
         "content": "{\n  \"map\": {\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"color\": \"#a3adb8\",\n        \"stroke\": false,\n        \"title\": \"Ground\"\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"color\": \"#86a07c\",\n        \"stroke\": false,\n        \"title\": \"Park\"\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"layerType\": \"polygons\",\n        \"color\": \"#dfe3e8\",\n        \"stroke\": false,\n        \"title\": \"Buildings\"\n      },\n      {\n        \"dataRef\": \"shade\",\n        \"getFnv\": \"shade_share\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"legend\": true,\n        \"width\": 9,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"street\"\n        ],\n        \"title\": \"Share of the time in shade. When: see Day and hours\"\n      }\n    ]\n  }\n}",
@@ -528,7 +547,7 @@
         "id": "streets-chart",
         "type": "curio.builtin/vis-vega",
         "x": 3215,
-        "y": 1678,
+        "y": 2198,
         "width": 560,
         "height": 440,
         "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"transform\": [\n    {\n      \"window\": [\n        {\n          \"op\": \"row_number\",\n          \"as\": \"place\"\n        }\n      ],\n      \"sort\": [\n        {\n          \"field\": \"sun_minutes\",\n          \"order\": \"descending\"\n        }\n      ]\n    },\n    {\n      \"filter\": \"datum.place <= 12\"\n    }\n  ],\n  \"layer\": [\n    {\n      \"params\": [\n        {\n          \"name\": \"pick\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"street\"\n            ]\n          }\n        }\n      ],\n      \"transform\": [\n        {\n          \"fold\": [\n            \"sun_minutes\",\n            \"shade_minutes\"\n          ],\n          \"as\": [\n            \"part\",\n            \"part_minutes\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"bar\",\n        \"cursor\": \"pointer\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"part_minutes\",\n          \"type\": \"quantitative\",\n          \"title\": \"Minutes, on average along the street\"\n        },\n        \"y\": {\n          \"field\": \"street\",\n          \"type\": \"nominal\",\n          \"sort\": {\n            \"field\": \"place\",\n            \"op\": \"min\"\n          },\n          \"title\": null,\n          \"axis\": {\n            \"labelLimit\": 150,\n            \"ticks\": false,\n            \"domain\": false\n          }\n        },\n        \"color\": {\n          \"field\": \"part\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"scale\": {\n            \"domain\": [\n              \"sun_minutes\",\n              \"shade_minutes\"\n            ],\n            \"range\": [\n              \"#f5c518\",\n              \"#2b5c8a\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"bottom\",\n            \"labelExpr\": \"datum.value == 'sun_minutes' ? 'in the sun' : 'in shade'\"\n          }\n        },\n        \"order\": {\n          \"field\": \"part\",\n          \"sort\": \"descending\"\n        },\n        \"stroke\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": \"#111827\"\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": \"#111827\"\n            }\n          ],\n          \"value\": null\n        },\n        \"strokeWidth\": {\n          \"condition\": [\n            {\n              \"param\": \"pick\",\n              \"empty\": false,\n              \"value\": 2\n            },\n            {\n              \"test\": \"datum.interacted === '1'\",\n              \"value\": 2\n            }\n          ],\n          \"value\": 0\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"street\",\n            \"title\": \"Street\"\n          },\n          {\n            \"field\": \"sun_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes in the sun\",\n            \"format\": \".0f\"\n          },\n          {\n            \"field\": \"shade_minutes\",\n            \"type\": \"quantitative\",\n            \"title\": \"Minutes in shade\",\n            \"format\": \".0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"'The sunniest streets'\",\n          \"as\": \"title\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"title\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"limit\": {\n          \"expr\": \"width\"\n        },\n        \"fontSize\": 13,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"title\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -40\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"distinct\",\n              \"field\": \"day\",\n              \"as\": \"dates\"\n            },\n            {\n              \"op\": \"distinct\",\n              \"field\": \"counted_from\",\n              \"as\": \"starts\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.period + (datum.day && datum.dates == 1 ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '')\",\n          \"as\": \"on\"\n        },\n        {\n          \"calculate\": \"datum.counted_from && datum.starts == 1 ? datum.counted_from + ' to ' + datum.counted_to : ''\",\n          \"as\": \"from\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"on\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"limit\": {\n          \"expr\": \"width\"\n        },\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"on\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -24\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"distinct\",\n              \"field\": \"day\",\n              \"as\": \"dates\"\n            },\n            {\n              \"op\": \"distinct\",\n              \"field\": \"counted_from\",\n              \"as\": \"starts\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.period + (datum.day && datum.dates == 1 ? ' (' + timeFormat(toDate(datum.day + 'T12:00'), '%B %-d, %Y') + ')' : '')\",\n          \"as\": \"on\"\n        },\n        {\n          \"calculate\": \"datum.counted_from && datum.starts == 1 ? datum.counted_from + ' to ' + datum.counted_to : ''\",\n          \"as\": \"from\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"rows\"\n            }\n          ],\n          \"groupby\": [\n            \"from\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"bottom\",\n        \"clip\": false,\n        \"limit\": {\n          \"expr\": \"width\"\n        },\n        \"fontSize\": 11,\n        \"color\": \"#4b5563\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"from\",\n          \"type\": \"nominal\"\n        },\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -8\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
@@ -560,18 +579,32 @@
         "title": "3. A few spots"
       },
       {
-        "id": "park-benches",
+        "id": "city-benches",
         "type": "curio.builtin/data-loading",
-        "x": 1245,
+        "x": 600,
         "y": 2782,
-        "content": "import geopandas as gpd\n\n# The benches of the extract in the place that comes in, each by its number in OpenStreetMap.\nplace = input_0.to_crs(4326)\npoints = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"points\", mask=place.union_all())\nbenches = points[points[\"other_tags\"].fillna(\"\").str.contains('\"amenity\"=>\"bench\"')]\nreturn benches.rename(columns={\"osm_id\": \"bench\"})[[\"bench\", \"geometry\"]]\n",
+        "content": "import geopandas as gpd\n\n# The benches of an OpenStreetMap extract, each by its number there.\npoints = gpd.read_file(\"docs/examples/data/lower_mnt.osm.pbf\", layer=\"points\")\nbenches = points[points[\"other_tags\"].fillna(\"\").str.contains('\"amenity\"=>\"bench\"')]\nreturn benches.rename(columns={\"osm_id\": \"bench\"})[[\"bench\", \"geometry\"]]\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Load the benches in the park.",
+        "goal": "Load the benches.",
         "metadata": {
           "keywords": []
         },
         "title": "Benches"
+      },
+      {
+        "id": "park-benches",
+        "type": "curio.builtin/python-computation",
+        "x": 1245,
+        "y": 2782,
+        "content": "# The benches that stand in the place.\nbenches, place = input_0, input_1.to_crs(input_0.crs)\nreturn benches[benches.within(place.union_all())]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the benches that stand in the park.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Benches in the park"
       },
       {
         "id": "bench-steps",
@@ -1123,18 +1156,32 @@
         "targetHandle": "in_1"
       },
       {
-        "id": "reactflow__edge-around-the-parkout-nearby-streetsin",
-        "source": "around-the-park",
+        "id": "reactflow__edge-city-streetsout-nearby-streetsin",
+        "source": "city-streets",
         "sourceHandle": "out",
         "target": "nearby-streets",
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-the-parkout-park-benchesin",
-        "source": "the-park",
+        "id": "reactflow__edge-around-the-parkout-nearby-streetsin_1",
+        "source": "around-the-park",
+        "sourceHandle": "out",
+        "target": "nearby-streets",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-benchesout-park-benchesin",
+        "source": "city-benches",
         "sourceHandle": "out",
         "target": "park-benches",
         "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-the-parkout-park-benchesin_1",
+        "source": "the-park",
+        "sourceHandle": "out",
+        "target": "park-benches",
+        "targetHandle": "in_1"
       },
       {
         "id": "reactflow__edge-city-buildingsout-ground-shadein",

@@ -69,14 +69,20 @@ def own(kind: str, content: str | dict, widgets: list | None = None) -> dict:
     return {"type": kind, "content": content, "metadata": {"keywords": [], **({"widgets": widgets} if widgets else {})}}
 
 
+LIMIT = """
+# The chart of the benches takes a row for each bench, day and step, and more than a week of them is more
+# than a dashboard's page can carry.
+if steps["day"].nunique() > 7:
+    raise ValueError("Pick one day, or up to 7 with From the first day. The benches' chart draws each day and step.")
+return steps
+"""
+
+
 def lunchtime() -> dict:
-    """Sun Steps at lunchtime, for a day or up to a week. The chart of case 3
-    reads a row for each bench, day and step, and a season of them is as much as
-    a dashboard's page can carry."""
+    """Sun Steps at lunchtime, its widgets as the package has them, for a day or up to a week."""
     node = packaged(SHADE, "sun-steps", period="March equinox", start="11:00", length=3)
-    widgets = {widget["name"]: widget for widget in node["metadata"]["widgets"]}
-    widgets["period"]["options"] = {"choices": ["March equinox", "June solstice", "September equinox", "December solstice", "From the first day"]}
-    widgets["days"]["options"] = {**widgets["days"]["options"], "max": 7}
+    assert node["content"].count("return sun_steps(") == 1
+    node["content"] = node["content"].replace("return sun_steps(", "steps = sun_steps(") + LIMIT
     return node
 
 
@@ -99,26 +105,19 @@ return park
 STREETS = f"""\
 import geopandas as gpd
 
-# The streets of the extract in the area that comes in, cut at its edge.
-area = input_0.to_crs(4326)
-lines = gpd.read_file("{EXTRACT}", layer="lines", mask=area.union_all())
-
-# The named streets that lie on the ground, in OpenStreetMap's words: no bridge and no tunnel.
+# The named streets of an OpenStreetMap extract that lie on the ground, in its own words: no bridge and no tunnel.
+lines = gpd.read_file("{EXTRACT}", layer="lines")
 kinds = ["primary", "secondary", "tertiary", "residential", "unclassified", "living_street", "pedestrian"]
 off_the_ground = lines["other_tags"].fillna("").str.contains('"(?:bridge|tunnel)"=>')
-lines = lines[lines["highway"].isin(kinds) & lines["name"].notna() & ~off_the_ground]
-
-# A row for each street, with all its lines. One that has under 40 m there only ends in the area.
-streets = lines.rename(columns={{"name": "street"}})[["street", "geometry"]].clip(area).dissolve("street", as_index=False)
-return streets[streets.to_crs(streets.estimate_utm_crs()).length >= 40]
+streets = lines[lines["highway"].isin(kinds) & lines["name"].notna() & ~off_the_ground]
+return streets.rename(columns={{"name": "street"}})[["street", "geometry"]]
 """
 
 BENCHES = f"""\
 import geopandas as gpd
 
-# The benches of the extract in the place that comes in, each by its number in OpenStreetMap.
-place = input_0.to_crs(4326)
-points = gpd.read_file("{EXTRACT}", layer="points", mask=place.union_all())
+# The benches of an OpenStreetMap extract, each by its number there.
+points = gpd.read_file("{EXTRACT}", layer="points")
 benches = points[points["other_tags"].fillna("").str.contains('"amenity"=>"bench"')]
 return benches.rename(columns={{"osm_id": "bench"}})[["bench", "geometry"]]
 """
@@ -145,6 +144,20 @@ nearby = buildings[buildings["building_id"].isin(buildings.loc[reaches, "buildin
 # So that a map raises them to their heights.
 nearby.metadata = {"layerType": "buildings"}
 return nearby
+"""
+
+NEARBY_STREETS = """\
+# The streets in the area, cut at its edge: a row for each, with all its lines. One that has under 40 m
+# there only ends in it.
+streets, area = input_0, input_1.to_crs(input_0.crs)
+nearby = streets.clip(area).dissolve("street", as_index=False)
+return nearby[nearby.to_crs(nearby.estimate_utm_crs()).length >= 40]
+"""
+
+PARK_BENCHES = """\
+# The benches that stand in the place.
+benches, place = input_0, input_1.to_crs(input_0.crs)
+return benches[benches.within(place.union_all())]
 """
 
 AROUND_MOST = """\
@@ -415,14 +428,16 @@ NODES = [
     ("ground-map", "1. The park, square by square", "Draw the minutes in shade on the park's ground.", own(AUTARK, GROUND_MAP), VIEW),
 
     ("case-streets", None, "Say how case 2 is connected.", None, {}),
-    ("nearby-streets", "Streets", "Load the streets in the area around the park.", own(LOADING, STREETS), {}),
+    ("city-streets", "Streets", "Load the named streets that lie on the ground.", own(LOADING, STREETS), {}),
+    ("nearby-streets", "Streets around the park", "Keep the streets in that area, a row for each.", own(PYTHON, NEARBY_STREETS), {}),
     ("street-shade", "Shade along the streets", "Measure for how long each street is in the sun, on average along it.",
      packaged(SHADE, "measure-shade", measure_on="along", measures=["shade_minutes", "sun_minutes", "shade_share"]), {}),
     ("streets-map", "2. Streets on the map", "Draw each street by its share of the time in shade.", own(AUTARK, STREETS_MAP), VIEW),
     ("streets-chart", "2. The sunniest streets", "Rank the streets by their minutes in the sun.", own(VEGA_LITE, STREETS_CHART), VIEW),
 
     ("case-benches", None, "Say how case 3 is connected.", None, {}),
-    ("park-benches", "Benches", "Load the benches in the park.", own(LOADING, BENCHES), {}),
+    ("city-benches", "Benches", "Load the benches.", own(LOADING, BENCHES), {}),
+    ("park-benches", "Benches in the park", "Keep the benches that stand in the park.", own(PYTHON, PARK_BENCHES), {}),
     ("bench-steps", "Shade on the benches, step by step", "Find whether each bench is in the sun or in shade at each step.",
      packaged(SHADE, "measure-shade", measure_on="points", by="time", measures=["sun_minutes", "shade_share"]), {}),
     ("bench-shade", "Shade on the benches", "Measure for how long each bench is in shade.",
@@ -448,7 +463,8 @@ MEASURED = [("ground-shade", "the-park"), ("street-shade", "nearby-streets"), ("
 EDGES = [
     ("the-park", "day-and-hours"), ("the-park", "around-the-park"),
     ("city-buildings", "nearby-buildings"), ("around-the-park", "nearby-buildings"),
-    ("around-the-park", "nearby-streets"), ("the-park", "park-benches"),
+    ("city-streets", "nearby-streets"), ("around-the-park", "nearby-streets"),
+    ("city-benches", "park-benches"), ("the-park", "park-benches"),
     *((source, node) for node, place in MEASURED for source in ("city-buildings", "day-and-hours", place)),
     *((source, "ground-map") for source in ("around-the-park", "ground-shade", "nearby-buildings")),
     *((source, "streets-map") for source in ("around-the-park", "street-shade", "nearby-buildings", "the-park")),

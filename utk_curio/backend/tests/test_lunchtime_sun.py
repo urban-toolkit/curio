@@ -24,7 +24,7 @@ import pytest
 
 from utk_curio.backend.tests._support.lunchtime_sun import EXAMPLE, FLOW, NODES, REPO, TOLD, benches_by_hand, feeds, made, run, streets_by_hand
 
-LOADING = ["city-buildings", "the-park", "nearby-streets", "park-benches"]
+LOADING = ["city-buildings", "the-park", "city-streets", "city-benches"]
 SHADE = {node_id: node for node_id, node in NODES.items() if node["type"] in ("curio.shade/measure-shade", "curio.shade/shade-casters")}
 VIEWS = [node_id for node_id, node in NODES.items() if node["type"] in ("curio.builtin/vis-vega", "curio.builtin/autk-grammar")]
 
@@ -41,6 +41,7 @@ def test_the_four_loading_nodes_alone_know_the_city():
     names = re.compile(r"Manhattan|New.York|City Hall|osm\.pbf|America/|EPSG:(?!4326)|32618|-7[34]\.|40\.7")
     knows = {node_id for node_id, node in NODES.items() if names.search(json.dumps([node["title"], node["content"], node["metadata"]]))}
     assert knows == set(LOADING)
+    assert not [node_id for node_id in LOADING if feeds(node_id)], "a loading node reads its source alone"
 
 
 def test_the_day_and_the_hours_are_set_once():
@@ -73,7 +74,7 @@ def test_the_dashboard_shows_the_five_cases_and_the_days_control():
 
 
 def test_the_loading_nodes_load_what_the_walkthrough_says():
-    buildings, park, streets, benches, near = (made(node_id) for node_id in (*LOADING, "nearby-buildings"))
+    buildings, park, streets, benches, near = (made(node_id) for node_id in ("city-buildings", "the-park", "nearby-streets", "park-benches", "nearby-buildings"))
     assert all(layer.crs == 4326 for layer in (buildings, park, streets, benches, near)), "a visitor with no account can change the day over degrees"
     assert (len(buildings), buildings["building_id"].nunique(), int(buildings["height"].isna().sum())) == (5033, 3038, 132)
     assert (park["name"].tolist(), park["time_zone"].tolist()) == (["City Hall Park"], ["America/New_York"])
@@ -120,7 +121,7 @@ def test_another_town_goes_through_every_other_node():
     """A made-up square in the south of Brazil, its buildings in meters, one in
     two pieces, one with no height and one just past the ground around it."""
     import geopandas as gpd
-    from shapely.geometry import box
+    from shapely.geometry import LineString, Point, box
 
     zone, (x, y) = 32722, (482000, 6675000)
 
@@ -138,6 +139,15 @@ def test_another_town_goes_through_every_other_node():
     assert near["building_id"].tolist() == ["tower", "tower", "shop"], "a building in reach keeps each of its pieces"
     assert near.metadata == {"layerType": "buildings"}
 
+    streets = gpd.GeoDataFrame({"street": ["Rua A", "Rua A", "Rua B", "Rua C"]}, crs=zone, geometry=[
+        LineString([(x - 300, y - 20), (x, y - 20)]), LineString([(x, y - 20), (x + 60, y - 20)]), LineString([(x + 30, y + 130), (x + 30, y + 400)]),
+        LineString([(x + 500, y), (x + 900, y)])])
+    kept = run("nearby-streets", streets, around)
+    assert kept["street"].tolist() == ["Rua A"], "cut at the edge, its two lines in one row, and one that only ends there left out"
+    assert 140 < kept.length.iloc[0] < 260
+    benches = gpd.GeoDataFrame({"bench": ["1", "2"]}, geometry=[Point(x + 10, y + 10), Point(x + 10, y - 10)], crs=zone)
+    assert run("park-benches", benches.to_crs(4326), place)["bench"].tolist() == ["1"]
+
     steps = run("day-and-hours", place)
     assert (steps["counted_from"].iloc[0], len(steps)) == ("11:00 AM UTC-03", 12)
     assert ((steps["azimuth"] > 270) | (steps["azimuth"] < 90)).all(), "the sun stands in the north there"
@@ -154,18 +164,20 @@ def test_what_the_dashboard_carries_fits_its_page():
     bench at a step is under 600 bytes, and one with a shape under 3 kB."""
     from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES
 
-    layers = [*LOADING, "around-the-park", "nearby-buildings", "day-and-hours"]
+    layers = ["city-buildings", "the-park", "nearby-streets", "park-benches", "around-the-park", "nearby-buildings", "day-and-hours"]
     size = sum(len(made(node_id).to_json()) for node_id in layers)
     west, south, east, north = made("the-park").to_crs(32618).total_bounds
     squares = (east - west) / 2 * (north - south) / 2
-    days = next(widget for widget in NODES["day-and-hours"]["metadata"]["widgets"] if widget["name"] == "days")["options"]["max"]
-    drawn = 47 * 12 * days * 600 + (len(made("nearby-streets")) + 47 + 74 + 40) * 3000
+    drawn = 47 * 12 * 7 * 600 + (len(made("nearby-streets")) + 47 + 74 + 40) * 3000
     assert size + squares * 2 * 4 * 4 / 3 + drawn < DEFAULT_PAYLOAD_LIMIT_BYTES / 3
 
 
-def test_the_days_offered_are_those_the_benches_chart_can_draw():
-    """A row for each bench, day and step: a season or a year of them is more than a dashboard carries."""
-    offered = next(widget for widget in NODES["day-and-hours"]["metadata"]["widgets"] if widget["name"] == "period")["options"]["choices"]
-    assert set(TOLD) < set(offered) and offered[-1] == "From the first day" and not [day for day in offered if "90 days" in day or "year" in day.lower()]
+def test_day_and_hours_takes_a_week_and_no_longer():
+    """The chart of the benches gets a row for each bench, day and step. The
+    widgets are the package's own, so a longer time can be picked, and the node
+    then says what to pick."""
     week = made("day-and-hours", period="From the first day", days=7)
     assert (week["day"].nunique(), len(week)) == (7, 84)
+    for longer in ({"period": "Whole year"}, {"period": "From the first day", "days": 8}):
+        with pytest.raises(ValueError, match="up to 7 with From the first day"):
+            made("day-and-hours", **longer)
