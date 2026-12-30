@@ -69,13 +69,15 @@ class TestCompleteness:
         # West Loop, 48 the places with the same rhythm in New York and San
         # Francisco, and 52 the lots of Downtown Brooklyn that split, merged
         # and changed use)
-        # and the 31 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
+        # and the 33 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
         # chicago-loop-shadow-towers, chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914
         # lower-manhattan-park-shade, and komar41's #914 the scenario
         # comparison charts, chicago-loop-layers for the Map Editor node,
-        # komar41's crown-heights-1550-bedford-shadow for the Date widget, and
-        # filter-rows-with-widgets for rows a widget rule keeps).
-        assert len(fixtures) == 75
+        # komar41's crown-heights-1550-bedford-shadow for the Date widget,
+        # filter-rows-with-widgets for rows a widget rule keeps, and
+        # autark-grammar-wgsl-pass and autark-grammar-wgsl-widget for the WGSL
+        # passes examples 07 and 06 had before the Shade package's nodes).
+        assert len(fixtures) == 77
 
     def test_fixture_ids_are_unique(self):
         assert len(FIXTURE_IDS) == len(set(FIXTURE_IDS))
@@ -84,7 +86,7 @@ class TestCompleteness:
         curated = [f for f in FIXTURES if f.path.parent.name == "prompts"]
         legacy = [f for f in FIXTURES if f.path.parent.name == "dataflows"]
         assert len(curated) == 44
-        assert len(legacy) == 31
+        assert len(legacy) == 33
 
     def test_every_split_is_populated_and_heldout_is_a_minority(self):
         """Splits exist so an export has somewhere to draw from; a held-out set
@@ -321,7 +323,7 @@ class TestFixturesAreNotMistakenForDataflows:
         curated = list((REPO_ROOT / "docs" / "examples").glob("[0-9][0-9]-*.json"))
         legacy = list((REPO_ROOT / "docs" / "examples" / "dataflows").glob("*.json"))
         assert len(curated) == 44
-        assert len(legacy) == 31
+        assert len(legacy) == 33
         assert not any(".prompt.json" in p.name for p in curated + legacy)
 
 

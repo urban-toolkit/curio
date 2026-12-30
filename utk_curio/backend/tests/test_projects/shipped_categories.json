@@ -788,5 +788,25 @@
       "Geometries",
       "Rasters"
     ]
+  },
+  "dataflows/autark-grammar-wgsl-pass": {
+    "tags": [
+      "Autark",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "dataflows/autark-grammar-wgsl-widget": {
+    "tags": [
+      "Autark",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
   }
 }

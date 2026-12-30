@@ -216,6 +216,8 @@ class TestReachability:
         ]
         assert {f.fixture_id for f in with_widgets} == {
             "widget", "scenarios", "quad-cities-flood-vulnerability", "06-back-bay-road-sunlight",
+            # The settings of its Shade nodes, and the WGSL pass that reads a slider.
+            "07-autark-gpu-shader", "autark-grammar-wgsl-widget",
             "chicago-loop-shadow-towers", "24-scout-shadow-model-chicago-loop", "chicago-rain-wind-routing", "lower-manhattan-park-shade",
             "scenario-comparison-charts", "crown-heights-1550-bedford-shadow", "filter-rows-with-widgets",
             # Each Spatial Join's Operation and Output, and 10's Image

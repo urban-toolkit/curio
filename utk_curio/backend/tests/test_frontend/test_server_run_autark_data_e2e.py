@@ -5,7 +5,7 @@ executes. Its data section is compiled with the browser's own compiler and
 loaded in the sandbox, as the node's own run in the browser loads it, so the
 page sends no ``/processJavaScriptCode`` for it. The run records the loader's
 layer list, the node shows Done with the tables it loaded, and the Data Pool
-below it, which reads the run's output, shows the five layers.
+below it, which reads the run's output, shows the six layers.
 
 Saved into a package of its owner's, the loader runs the same way: a Run All
 loads its layers on the server, and one after the dataflow is opened again
@@ -50,7 +50,8 @@ pytestmark = pytest.mark.accounts
 EXAMPLE = Path(REPO_ROOT) / "docs" / "examples" / "06-back-bay-road-sunlight.json"
 DATA = "whatif-data"
 POOL = "whatif-pool"
-LAYERS = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings"]
+#: Back Bay's layers, then the point that brings its clock.
+LAYERS = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings", "place"]
 
 
 def _latest_run(backend: str, token: str, project_id: str) -> dict:
@@ -126,7 +127,7 @@ def test_a_server_run_loads_example_06s_layers_and_its_pool_shows_them(
     node = node_locator(page, DATA)
     node.locator('.nav-link[data-rr-ui-event-key="output"]').first.click()
     expect(node.locator('[data-curio-autk-summary="data"]')).to_have_text(
-        "Loaded 5 tables: " + ", ".join(LAYERS), timeout=15000,
+        "Loaded 6 tables: " + ", ".join(LAYERS), timeout=15000,
     )
     expect(node.locator("[data-curio-node-empty]")).to_have_count(0)
 

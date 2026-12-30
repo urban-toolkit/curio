@@ -1,0 +1,117 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "autark-grammar-wgsl-widget",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/dataflows/autark-grammar-wgsl-widget.json",
+    "sha256": "093ffe58baf94efebe13c6d791e2a08eaae3fea59ecc81db16b8f25c47b9f038",
+    "walkthrough": null
+  },
+  "prompt": "Load the surface, the parks, the water, the roads and the buildings of Boston's Back Bay with Autark in the browser, from the OpenStreetMap extract in this checkout at docs/examples/data/back_bay.osm.pbf, and pass them through a shared pool. Then run a batched GPU shader, written in WGSL, that loops over every building's box for each road and adds up the road's hours of sunlight on the June solstice, with every building's height scaled by a height factor I set in a slider from 0.5 to 4. Show the roads on a 3D map coloured by sunlight.",
+  "context": null,
+  "required": {
+    "datasets": [],
+    "packages": [],
+    "paths": [
+      "docs/examples/data/back_bay.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "pool1",
+        "type": "curio.builtin/data-pool",
+        "role": "pool",
+        "executable": false,
+        "hasContent": false
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "pool1",
+        "kind": "data"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "pool1",
+        "to": "visualization3",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [],
+      "paths": [
+        "docs/examples/data/back_bay.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [],
+  "execution": {
+    "mode": "browser",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/data-pool"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "browser-only-execution",
+      "gpu"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "reason": "The Autark GPU compute stages need hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "validation",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the dataflow JSON, with example 06's WGSL pass, 2026-12-30",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids."
+  },
+  "notes": "Example 06's WGSL pass until 2026-12-30, kept to test the Autark grammar: a uniform set by a widget, and 2,102 building parts packed for one dispatch."
+}

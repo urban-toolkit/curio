@@ -29,8 +29,9 @@ EXAMPLE_06 = REPO / "docs" / "examples" / "06-back-bay-road-sunlight.json"
 CODE = "curio.builtin/python-computation"
 AUTARK = "curio.builtin/autk-grammar"
 LAYERS = "art-layers"
+#: The tables example 06's loader makes: Back Bay's layers, then the point that brings its clock.
 BACK_BAY_LAYERS = [
-    "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings",
+    "table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_roads", "table_osm_buildings", "place",
 ]
 #: The two buildings the Edit Features node of example 06 removes.
 TWO_BUILDINGS = (29623484, 29628154)

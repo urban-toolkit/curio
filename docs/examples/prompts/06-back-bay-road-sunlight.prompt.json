@@ -4,14 +4,15 @@
   "version": 1,
   "source": {
     "path": "docs/examples/06-back-bay-road-sunlight.json",
-    "sha256": "e2c034b33f8c06a27653441dfd5fab93036da6137e0f5ace2bbd24f842c89bbf",
+    "sha256": "959aeb3e91249613f38c43b7d138e7b39380fade509e58bcb9ef021a072e0441",
     "walkthrough": "docs/examples/06-back-bay-road-sunlight.md"
   },
-  "prompt": "I want a what-if shadow study for the Back Bay area of Boston, set up as three scenarios I can compare. The OSM extract is a file in this checkout at docs/examples/data/back_bay.osm.pbf. Load its layers in the browser with Autark once, and hand them to every scenario through a shared fan-out. In each scenario a GPU shader adds up every road segment's minutes of sunlight over the June solstice, with the building heights scaled by a height factor I set in a widget: 1 in a scenario called Baseline, 2 in a copy of it called Twice as tall, and 1 in a third copy called Two towers removed, where the buildings first lose two towers, 200 Clarendon and Raffles (building_id 29623484 and 29628154), every part of each. I make those edits on a map of that scenario's buildings coloured by height, linked both ways to the step that edits them, so a building I pick on the map is picked there. Show each scenario's roads on its own 3D map coloured by sunlight. Then compare the scenarios' roads: a bar chart of the three scenarios' mean road sunlight, and a map of how much sunlight each road loses in Twice as tall, on a red, yellow and blue scale from -360 to 360 minutes with no change in its middle.",
+  "prompt": "I want a what-if shadow study for the Back Bay area of Boston, set up as three scenarios I can compare. The OSM extract is a file in this checkout at docs/examples/data/back_bay.osm.pbf. Load its layers in the browser with Autark once, with a point that brings the city's time zone, and hand them to every scenario through a shared fan-out. List once, for all of them, where the sun stands every 15 minutes of the June solstice from 7 AM to 8 PM by the city's clock. In each scenario measure every road's minutes of sunlight along it on the graphics card, with the building heights scaled by a height factor I set in a widget: 1 in a scenario called Baseline, 2 in a copy of it called Twice as tall, and 1 in a third copy called Two towers removed, where the buildings first lose two towers, 200 Clarendon and Raffles (building_id 29623484 and 29628154), every part of each. The steps that list the sun and measure the shade are not part of the standard node set, so whatever provides them needs installing first. I make those edits on a map of that scenario's buildings coloured by height, linked both ways to the step that edits them, so a building I pick on the map is picked there. Show each scenario's roads on its own 3D map coloured by sunlight. Then compare the scenarios' roads: a bar chart of the three scenarios' mean road sunlight, and a map of how much sunlight each road loses in Twice as tall, on a red, yellow and blue scale from -360 to 360 minutes with no change in its middle.",
   "context": null,
   "required": {
     "datasets": [],
     "packages": [
+      "curio.shade@1",
       "curio.vega-lite@1"
     ],
     "paths": [
@@ -49,35 +50,14 @@
         "hasContent": true
       },
       {
-        "ref": "visualization6",
-        "type": "curio.builtin/autk-grammar",
-        "role": "visualization",
-        "executable": false,
-        "hasContent": true
-      },
-      {
-        "ref": "visualization7",
-        "type": "curio.builtin/autk-grammar",
-        "role": "visualization",
-        "executable": false,
-        "hasContent": true
-      },
-      {
-        "ref": "visualization8",
-        "type": "curio.builtin/autk-grammar",
-        "role": "visualization",
-        "executable": false,
-        "hasContent": true
-      },
-      {
-        "ref": "visualization9",
-        "type": "curio.builtin/autk-grammar",
-        "role": "visualization",
-        "executable": false,
-        "hasContent": true
-      },
-      {
         "ref": "visualization5",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
         "type": "curio.builtin/autk-grammar",
         "role": "visualization",
         "executable": false,
@@ -105,28 +85,35 @@
         "hasContent": true
       },
       {
+        "ref": "grammar1",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar2",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar3",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
         "ref": "analysis2",
-        "type": "curio.builtin/python-computation",
+        "type": "curio.shade/sun-steps",
         "role": "analysis",
         "executable": true,
         "hasContent": true
       },
       {
-        "ref": "analysis3",
-        "type": "curio.builtin/python-computation",
-        "role": "analysis",
-        "executable": true,
-        "hasContent": true
-      },
-      {
-        "ref": "analysis4",
-        "type": "curio.builtin/python-computation",
-        "role": "analysis",
-        "executable": true,
-        "hasContent": true
-      },
-      {
-        "ref": "visualization10",
+        "ref": "visualization7",
         "type": "curio.vega-lite/bars",
         "role": "visualization",
         "executable": false,
@@ -140,54 +127,18 @@
         "kind": "data"
       },
       {
-        "from": "visualization3",
-        "to": "analysis4",
-        "kind": "data"
-      },
-      {
-        "from": "visualization4",
-        "to": "analysis4",
-        "kind": "data",
-        "slot": 1
-      },
-      {
-        "from": "visualization6",
-        "to": "visualization3",
-        "kind": "data"
-      },
-      {
-        "from": "visualization6",
-        "to": "analysis1",
-        "kind": "data"
-      },
-      {
-        "from": "visualization7",
-        "to": "visualization4",
-        "kind": "data"
-      },
-      {
-        "from": "visualization7",
+        "from": "visualization1",
         "to": "analysis2",
         "kind": "data"
       },
       {
-        "from": "visualization8",
+        "from": "pool1",
         "to": "visualization2",
         "kind": "data"
       },
       {
-        "from": "visualization8",
-        "to": "analysis3",
-        "kind": "data"
-      },
-      {
         "from": "pool1",
-        "to": "visualization6",
-        "kind": "data"
-      },
-      {
-        "from": "pool1",
-        "to": "visualization7",
+        "to": "visualization3",
         "kind": "data"
       },
       {
@@ -196,41 +147,103 @@
         "kind": "data"
       },
       {
-        "from": "transform1",
-        "to": "visualization8",
+        "from": "pool1",
+        "to": "grammar1",
+        "kind": "data"
+      },
+      {
+        "from": "pool1",
+        "to": "grammar2",
         "kind": "data"
       },
       {
         "from": "transform1",
-        "to": "visualization9",
+        "to": "visualization4",
         "kind": "data"
       },
       {
         "from": "transform1",
-        "to": "visualization9",
+        "to": "visualization4",
         "kind": "interaction"
       },
       {
-        "from": "analysis1",
-        "to": "visualization10",
+        "from": "transform1",
+        "to": "visualization5",
         "kind": "data"
       },
       {
-        "from": "analysis2",
-        "to": "visualization10",
+        "from": "transform1",
+        "to": "grammar3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "grammar1",
+        "to": "visualization2",
         "kind": "data",
         "slot": 1
       },
       {
-        "from": "analysis3",
-        "to": "visualization10",
+        "from": "grammar1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "grammar1",
+        "to": "visualization7",
+        "kind": "data"
+      },
+      {
+        "from": "grammar2",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar2",
+        "to": "analysis1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar2",
+        "to": "visualization7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar3",
+        "to": "visualization5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "grammar3",
+        "to": "visualization7",
         "kind": "data",
         "slot": 2
       },
       {
-        "from": "analysis4",
-        "to": "visualization5",
-        "kind": "data"
+        "from": "analysis2",
+        "to": "grammar1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar3",
+        "kind": "data",
+        "slot": 1
       }
     ],
     "sources": {
@@ -241,12 +254,49 @@
       "urls": []
     }
   },
-  "intents": [],
+  "intents": [
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "sun"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar1",
+      "mustMention": [
+        "sunlight"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar2",
+      "mustMention": [
+        "sunlight"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar3",
+      "mustMention": [
+        "sunlight"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "sunlight"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
   "execution": {
     "mode": "browser",
     "browserOnlyKinds": [
       "curio.builtin/autk-grammar",
       "curio.builtin/data-pool",
+      "curio.shade/measure-shade",
       "curio.vega-lite/bars"
     ],
     "notes": null
@@ -255,13 +305,14 @@
     "tier": "T3",
     "needs": [
       "browser-only-execution",
-      "gpu"
+      "gpu",
+      "package-enlist:templates"
     ],
     "skip": [
       {
         "when": "gpu",
-        "reason": "The Autark GPU compute stages need hardware WebGPU; the plan and apply half of this fixture still runs offline.",
-        "scope": "execution"
+        "scope": "execution",
+        "reason": "The Shade package's nodes and the Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline."
       }
     ]
   },
@@ -274,7 +325,7 @@
   "split": "validation",
   "review": {
     "status": "pending-owner-review",
-    "draftedBy": "the example 06 scenario study (#662), from the example JSON and its walkthrough, 2026-10-05; its third scenario from the Edit Features step, 2026-10-06; its difference map on an Autark node after the Compare Scenarios node, 2026-10-17; that map on a scale centered on no change, 2026-10-17; its comparisons without Compare Scenarios, a Roads step per scenario charted by Scout's Bars and a Python step taking the sunlight change, in the plan answering komar41's review (step 6.3), 2026-10-20; its Edit Features step feeding a map of the buildings, linked to it by an interaction edge, in the plan revising PR #1055 (step 7), 2026-10-22; its charts the Vega-Lite package's nodes (#1270), 2026-11-04",
+    "draftedBy": "the example 06 scenario study (#662), from the example JSON and its walkthrough, 2026-10-05; its third scenario from the Edit Features step, 2026-10-06; its difference map on an Autark node after the Compare Scenarios node, 2026-10-17; that map on a scale centered on no change, 2026-10-17; its comparisons without Compare Scenarios, a Roads step per scenario charted by Scout's Bars and a Python step taking the sunlight change, in the plan answering komar41's review (step 6.3), 2026-10-20; its Edit Features step feeding a map of the buildings, linked to it by an interaction edge, in the plan revising PR #1055 (step 7), 2026-10-22; its charts the Vega-Lite package's nodes (#1270), 2026-11-04; its shaders replaced by the Shade package's nodes, 2026-12-30",
     "reviewedBy": null,
     "reviewedAt": null
   },
@@ -283,5 +334,5 @@
     "licence": "MIT (this repository)",
     "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids."
   },
-  "notes": "The Autark steps run in the browser, and the Python steps in the sandbox: the Edit Features step between the pool and a shadow step, which also feeds a map of the buildings it is linked to, a Roads step after each shadow step, which the Vega-Lite package's Bars charts, and the Sunlight change step after Baseline's and Twice as tall's maps. An Autark map after the Sunlight change step draws each road's sunlight change on a diverging scale centered on no change. GPU shader work, so execution is opt-in."
+  "notes": "The Autark steps and the Shade package's Measure Shade run in the browser, and the Python steps in the sandbox: Sun Steps, once for every scenario, the Edit Features step between the pool and a Measure Shade, which also feeds a map of the buildings it is linked to, and the Sunlight change step after Baseline's and Twice as tall's Measure Shade. Each Measure Shade hands on its roads alone, so the Vega-Lite package's Bars charts the three, and each scenario's map takes the city's layers beside them. An Autark map after the Sunlight change step draws each road's sunlight change on a diverging scale centered on no change. It runs on a graphics card, so execution is opt-in."
 }
