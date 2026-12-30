@@ -15,27 +15,29 @@ and linked by its `links`.
    alone, and a pick on the first is sent under the first map's key
    (`autk_selection@<id>`) to a node linked to the views' node.
 3. The views' node pinned to a dashboard: its one tile draws both views.
-4. Example 38, Back Bay and the Chicago Loop in one node: each map draws in its
-   own pane, framed on its layers (#773), each histogram draws in its own, and
-   the mean minutes of sun per road of each area are recorded on the test
-   (``record_property``), the numbers the example's walkthrough states, with
-   how many roads get each number of minutes and a digest of every road's
-   minutes in the order its map draws them, which runs on other GPUs match
-   road for road. Its Loop gets the sun the test dataflow
-   ``autark-grammar-wgsl-pass`` finds with the same shader on the same roads:
-   the share of roads a building shades and the mean minutes of sun, each near
-   that dataflow's, which the test runs after it and whose roads' minutes it
+4. The test dataflow ``autark-grammar-two-workspaces`` (example 38 until it took
+   the Shade package's nodes), Back Bay and the Chicago Loop in one node: each
+   map draws in its own pane, framed on its layers (#773), each histogram draws
+   in its own, and the mean minutes of sun per road of each area are recorded on
+   the test (``record_property``), with how many roads get each number of
+   minutes and a digest of every road's minutes in the order its map draws them,
+   which runs on other GPUs match road for road. Its Loop gets the sun the test
+   dataflow ``autark-grammar-wgsl-pass`` finds with the same shader on the same
+   roads: the share of roads a building shades and the mean minutes of sun, each
+   near that dataflow's, which the test runs after it and whose roads' minutes it
    records the same way.
 5. What an Autark node that draws and also loads data or runs passes hands on:
    what it loads and computes, as a compute step does. A Python node added
-   after example 38's node, to the example as the test loads it, reads the
-   node's 12 tables by name, the Loop's roads with the minutes of sun its map
-   drew, near those the test dataflow's compute step hands on for the same
+   after that node of two workspaces, to the dataflow as the test loads it, reads
+   the node's 12 tables by name, the Loop's roads with the minutes of sun its map
+   drew, near those the other test dataflow's compute step hands on for the same
    roads; and one added after example 35's sky map reads the share of sky each
    street sees, both as the example ships, a map after the step that measures,
-   and with the two in one node, which computes and draws. The size of what example 38's node keeps in the sandbox and the time
-   it takes are recorded on the test, on its first draw and on a redraw for a
-   color edit.
+   and with the two in one node, which computes and draws. The size of what the
+   node of two workspaces keeps in the sandbox and the time it takes are recorded
+   on the test, on its first draw and on a redraw for a color edit.
+
+Example 38 itself, whose node only draws, is ``test_road_sun_e2e.py``'s.
 
 Map k of a node draws on `autk-grammar-map-<node>` for k = 0, else
 `autk-grammar-map-<node>-<k>`, and plots likewise, so the drawing checks read
@@ -391,14 +393,17 @@ def test_a_node_of_two_views_pinned_to_a_dashboard_draws_both_in_its_one_tile(
     )
 
 
-EXAMPLE_38 = "38-autark-solstice-sun-two-cities.json"
-EXAMPLE_38_NODE = "two-cities-sun"
+#: The test dataflow whose one node loads Back Bay and the Loop into a workspace
+#: each, runs the shadow shader in both and draws four linked views (example 38
+#: until it took the Shade package's nodes).
+TWO_WORKSPACES = "dataflows/autark-grammar-two-workspaces.json"
+TWO_WORKSPACES_NODE = "two-cities-sun"
 #: The test dataflow that runs the same shadow shader on the same Loop extract
 #: in a step of its own (example 07 until it took the Shade package's nodes), and
 #: its map of the roads with their minutes of sun.
 WGSL_PASS = "dataflows/autark-grammar-wgsl-pass.json"
 WGSL_PASS_MAP = "sh-map"
-#: How near example 38's Loop must come to that dataflow's: the same roads, the
+#: How near the two areas' Loop must come to that dataflow's: the same roads, the
 #: same buildings and the same shader give the same minutes of sun.
 SUN_MEAN_TOLERANCE = 0.03
 SHADED_SHARE_TOLERANCE = 0.03
@@ -462,25 +467,25 @@ def _open_example(page, app_frontend, current_server, example: str, name: str) -
     dismiss_toasts(page)
 
 
-def test_example_38_draws_each_view_in_its_pane_and_records_each_area_s_sun(
+def test_two_areas_in_one_node_draw_each_view_in_its_pane_and_record_their_sun(
     app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
-    """Each view of example 38 draws in its own pane, and its Loop gets the sun
+    """Each view of the node draws in its own pane, and its Loop gets the sun
     the test dataflow of the shader finds on the same roads: the share of roads
     a building shades and the mean minutes of sun, each near that one's."""
-    _open_example(page, app_frontend, current_server, EXAMPLE_38, "Back Bay or the Loop")
-    frame_nodes(page, [EXAMPLE_38_NODE])
+    _open_example(page, app_frontend, current_server, TWO_WORKSPACES, "Back Bay or the Loop")
+    frame_nodes(page, [TWO_WORKSPACES_NODE])
     problems = []
     for view in (0, 1):
-        assert_autark_map_drawn(page, EXAMPLE_38_NODE, view=view, timeout=120000)
-        assert_autark_plot_drawn(page, EXAMPLE_38_NODE, view=view, timeout=120000)
-        problem = autark_map_framing(page, EXAMPLE_38_NODE, view=view)
+        assert_autark_map_drawn(page, TWO_WORKSPACES_NODE, view=view, timeout=120000)
+        assert_autark_plot_drawn(page, TWO_WORKSPACES_NODE, view=view, timeout=120000)
+        problem = autark_map_framing(page, TWO_WORKSPACES_NODE, view=view)
         if problem:
             problems.append(problem)
     assert not problems, "; ".join(problems)
     areas = {}
     for view, table in (("back_bay", "back_bay_road_sun"), ("loop", "loop_road_sun")):
-        values = _drawn_sun(page, EXAMPLE_38_NODE, table, view, f"example 38's map {view}")
+        values = _drawn_sun(page, TWO_WORKSPACES_NODE, table, view, f"the two areas' map {view}")
         areas[view] = _sun_numbers(values)
         record_property(f"{view}_roads", areas[view]["roads"])
         record_property(f"{view}_mean_sun_minutes", round(areas[view]["mean"], 1))
@@ -499,32 +504,32 @@ def test_example_38_draws_each_view_in_its_pane_and_records_each_area_s_sun(
     record_property("wgsl_pass_sun_minutes_sha256", _minutes_digest(values_apart))
     loop = areas["loop"]
     assert abs(loop["shaded_share"] - apart["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
-        f"example 38's Loop has {loop['shaded_share']:.1%} of its {loop['roads']} roads shaded, the test dataflow "
+        f"the two areas' Loop has {loop['shaded_share']:.1%} of its {loop['roads']} roads shaded, the test dataflow "
         f"{apart['shaded_share']:.1%} of its {apart['roads']}, on the same roads with the same shader"
     )
     assert abs(loop["mean"] - apart["mean"]) <= SUN_MEAN_TOLERANCE * apart["mean"], (
-        f"example 38's Loop roads get {loop['mean']:.0f} minutes of sun on average, the test dataflow's "
+        f"the two areas' Loop roads get {loop['mean']:.0f} minutes of sun on average, the test dataflow's "
         f"{apart['mean']:.0f}, on the same roads with the same shader"
     )
 
 
 PYTHON = "curio.builtin/python-computation"
-#: The tables example 38's node hands on: each area's five OpenStreetMap
+#: The tables the two areas' node hands on: each area's five OpenStreetMap
 #: layers, which its data section loads, then each area's roads with their
 #: minutes of sun, which its passes write, in the passes' order.
-EXAMPLE_38_LOADED = [
+TWO_WORKSPACES_LOADED = [
     f"{area}_{layer}" for area in ("back_bay", "loop") for layer in ("surface", "parks", "water", "roads", "buildings")
 ]
-EXAMPLE_38_WRITTEN = ["back_bay_road_sun", "loop_road_sun"]
-#: The Python node the test adds after example 38's node: it reads each of the
+TWO_WORKSPACES_WRITTEN = ["back_bay_road_sun", "loop_road_sun"]
+#: The Python node the test adds after the two areas' node: it reads each of the
 #: node's tables by name, and returns, one row each, every table's rows, the
 #: order the node handed the tables on in, and the minutes of sun of each of
 #: the Loop's roads.
-AFTER_38 = "after-two-cities"
-AFTER_38_CODE = (
+AFTER_BOTH = "after-two-cities"
+AFTER_BOTH_CODE = (
     "import pandas as pd\n\n"
     "tables = {\n"
-    + "".join(f'    "{name}": [!! input_0:{name} !!],\n' for name in EXAMPLE_38_LOADED + EXAMPLE_38_WRITTEN)
+    + "".join(f'    "{name}": [!! input_0:{name} !!],\n' for name in TWO_WORKSPACES_LOADED + TWO_WORKSPACES_WRITTEN)
     + "}\n"
     "order = [str((getattr(frame, 'metadata', None) or {}).get('name')) for frame in input_0]\n"
     "loop = [!! input_0:loop_road_sun !!]\n"
@@ -549,7 +554,7 @@ AFTER_35_CODE = (
     "        return float('nan')\n\n"
     "return pd.DataFrame({'sky': [sky_share(computed) for computed in streets['compute']]})\n"
 )
-#: A color edit of example 38's node: its first map's surface drawn in another
+#: A color edit of the two areas' node: its first map's surface drawn in another
 #: color. The node draws again, and loads and computes nothing new.
 EDITED_SURFACE_COLOR = "#e4dfd2"
 
@@ -630,7 +635,7 @@ def _python_read(page, python_id: str, upstream: str) -> dict:
 
 
 def _rows_of(read: dict, what: str) -> list[tuple[str, float]]:
-    """The rows of *read* (AFTER_38_CODE's) of the kind *what*: each its name and value."""
+    """The rows of *read* (AFTER_BOTH_CODE's) of the kind *what*: each its name and value."""
     return [(name, value) for kind, name, value in zip(read["what"], read["name"], read["value"]) if kind == what]
 
 
@@ -638,10 +643,10 @@ def _megabytes(posts: list) -> float:
     return round(sum(post["bytes"] for post in posts) / 1e6, 2)
 
 
-def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_sun(
+def test_a_python_node_after_a_node_of_two_workspaces_reads_its_12_tables_and_the_loops_sun(
     app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
-    """A Python node after example 38's node reads its 12 tables by name, and
+    """A Python node after the two areas' node reads its 12 tables by name, and
     the Loop's roads with the minutes of sun its map drew, near those the test
     dataflow of the shader hands on from a step of its own for the same roads. What the node keeps in the
     sandbox, and how long that takes, is recorded on its first draw and on a
@@ -649,56 +654,56 @@ def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_
 
     first_s = _open_spec(
         page, app_frontend, current_server,
-        _with_python_after(EXAMPLE_38, EXAMPLE_38_NODE, AFTER_38, AFTER_38_CODE), "Back Bay or the Loop, read on",
+        _with_python_after(TWO_WORKSPACES, TWO_WORKSPACES_NODE, AFTER_BOTH, AFTER_BOTH_CODE), "Back Bay or the Loop, read on",
     )
-    read = _python_read(page, AFTER_38, f"example 38's node {EXAMPLE_38_NODE}")
+    read = _python_read(page, AFTER_BOTH, f"the two areas' node {TWO_WORKSPACES_NODE}")
     tables = dict(_rows_of(read, "table"))
-    assert sorted(tables) == sorted(EXAMPLE_38_LOADED + EXAMPLE_38_WRITTEN), (
-        f"the Python node after example 38's node read the tables {sorted(tables)}"
+    assert sorted(tables) == sorted(TWO_WORKSPACES_LOADED + TWO_WORKSPACES_WRITTEN), (
+        f"the Python node after the two areas' node read the tables {sorted(tables)}"
     )
     order = [name for name, _ in sorted(_rows_of(read, "order"), key=lambda row: row[1])]
-    assert sorted(order) == sorted(EXAMPLE_38_LOADED + EXAMPLE_38_WRITTEN) and order[-2:] == EXAMPLE_38_WRITTEN, (
-        f"example 38's node handed its tables on in the order {order}: its own tables, then each its passes write"
+    assert sorted(order) == sorted(TWO_WORKSPACES_LOADED + TWO_WORKSPACES_WRITTEN) and order[-2:] == TWO_WORKSPACES_WRITTEN, (
+        f"the two areas' node handed its tables on in the order {order}: its own tables, then each its passes write"
     )
     assert all(tables[name] > 0 for name in ("back_bay_roads", "loop_roads", "back_bay_road_sun", "loop_road_sun")), tables
     assert tables["loop_road_sun"] == tables["loop_roads"], (
-        f"example 38's node handed on {tables['loop_road_sun']:.0f} Loop roads with their sun, of {tables['loop_roads']:.0f}"
+        f"the two areas' node handed on {tables['loop_road_sun']:.0f} Loop roads with their sun, of {tables['loop_roads']:.0f}"
     )
     handed_sun = [value for _, value in _rows_of(read, "sun")]
-    frame_nodes(page, [EXAMPLE_38_NODE])
-    assert_autark_map_drawn(page, EXAMPLE_38_NODE, view=1, timeout=120000)
-    drawn_sun = _drawn_sun(page, EXAMPLE_38_NODE, "loop_road_sun", "loop", "example 38's map loop")
+    frame_nodes(page, [TWO_WORKSPACES_NODE])
+    assert_autark_map_drawn(page, TWO_WORKSPACES_NODE, view=1, timeout=120000)
+    drawn_sun = _drawn_sun(page, TWO_WORKSPACES_NODE, "loop_road_sun", "loop", "the two areas' map loop")
     assert _minutes_counts(handed_sun) == _minutes_counts(drawn_sun), (
-        "the Python node after example 38's node read other minutes of sun for the Loop's roads than its map drew: "
+        "the Python node after the two areas' node read other minutes of sun for the Loop's roads than its map drew: "
         f"{_minutes_counts(handed_sun)[:300]} against {_minutes_counts(drawn_sun)[:300]}"
     )
-    first_posts = page.evaluate(_HAND_ONS_JS, EXAMPLE_38_NODE)
-    record_property("example_38_run_all_s", round(first_s, 1))
-    record_property("example_38_hand_on_posts_first_draw", len(first_posts))
-    record_property("example_38_hand_on_mb_first_draw", _megabytes(first_posts))
-    record_property("example_38_hand_on_ms_first_draw", round(sum(post["ms"] for post in first_posts)))
+    first_posts = page.evaluate(_HAND_ONS_JS, TWO_WORKSPACES_NODE)
+    record_property("two_workspaces_run_all_s", round(first_s, 1))
+    record_property("two_workspaces_hand_on_posts_first_draw", len(first_posts))
+    record_property("two_workspaces_hand_on_mb_first_draw", _megabytes(first_posts))
+    record_property("two_workspaces_hand_on_ms_first_draw", round(sum(post["ms"] for post in first_posts)))
 
     # A color edit: the node draws again, its data and its passes as they were.
-    node = next(n for n in _with_python_after(EXAMPLE_38, EXAMPLE_38_NODE, AFTER_38, AFTER_38_CODE)["dataflow"]["nodes"]
-                if n["id"] == EXAMPLE_38_NODE)
+    node = next(n for n in _with_python_after(TWO_WORKSPACES, TWO_WORKSPACES_NODE, AFTER_BOTH, AFTER_BOTH_CODE)["dataflow"]["nodes"]
+                if n["id"] == TWO_WORKSPACES_NODE)
     edited = json.loads(node["content"])
     edited["map"][0]["layerRefs"][0]["color"] = EDITED_SURFACE_COLOR
     from .test_widget_tags_e2e import _open_tab
 
-    _open_tab(page, EXAMPLE_38_NODE, "grammar")
-    set_node_code(page, EXAMPLE_38_NODE, json.dumps(edited, indent=2))
-    watch_node_run(page, EXAMPLE_38_NODE)
+    _open_tab(page, TWO_WORKSPACES_NODE, "grammar")
+    set_node_code(page, TWO_WORKSPACES_NODE, json.dumps(edited, indent=2))
+    watch_node_run(page, TWO_WORKSPACES_NODE)
     started = time.monotonic()
-    play_node(page, EXAMPLE_38_NODE)
-    status = wait_for_node_run_to_end(page, EXAMPLE_38_NODE, node_type="AUTK_GRAMMAR", timeout_ms=600000)
+    play_node(page, TWO_WORKSPACES_NODE)
+    status = wait_for_node_run_to_end(page, TWO_WORKSPACES_NODE, node_type="AUTK_GRAMMAR", timeout_ms=600000)
     wait_for_run_guard_released(page, timeout_ms=600000)
     redraw_s = time.monotonic() - started
-    assert status == "done", f"example 38's node did not draw again after a color edit: {status}"
-    redraw_posts = page.evaluate(_HAND_ONS_JS, EXAMPLE_38_NODE)[len(first_posts):]
-    record_property("example_38_redraw_s", round(redraw_s, 1))
-    record_property("example_38_hand_on_posts_redraw", len(redraw_posts))
-    record_property("example_38_hand_on_mb_redraw", _megabytes(redraw_posts))
-    record_property("example_38_hand_on_ms_redraw", round(sum(post["ms"] for post in redraw_posts)))
+    assert status == "done", f"the two areas' node did not draw again after a color edit: {status}"
+    redraw_posts = page.evaluate(_HAND_ONS_JS, TWO_WORKSPACES_NODE)[len(first_posts):]
+    record_property("two_workspaces_redraw_s", round(redraw_s, 1))
+    record_property("two_workspaces_hand_on_posts_redraw", len(redraw_posts))
+    record_property("two_workspaces_hand_on_mb_redraw", _megabytes(redraw_posts))
+    record_property("two_workspaces_hand_on_ms_redraw", round(sum(post["ms"] for post in redraw_posts)))
 
     # The Loop's sun is the sun the test dataflow's compute step hands on for
     # the same roads with the same shader, which its map draws.
@@ -707,11 +712,11 @@ def test_a_python_node_after_example_38s_node_reads_its_12_tables_and_the_loops_
     apart = _sun_numbers(_drawn_sun(page, WGSL_PASS_MAP, "table_osm_roads", 0, "the test dataflow's map"))
     handed = _sun_numbers(handed_sun)
     assert abs(handed["shaded_share"] - apart["shaded_share"]) <= SHADED_SHARE_TOLERANCE, (
-        f"the Loop example 38's node hands on has {handed['shaded_share']:.1%} of its {handed['roads']} roads "
+        f"the Loop the two areas' node hands on has {handed['shaded_share']:.1%} of its {handed['roads']} roads "
         f"shaded, the test dataflow {apart['shaded_share']:.1%} of its {apart['roads']}"
     )
     assert abs(handed["mean"] - apart["mean"]) <= SUN_MEAN_TOLERANCE * apart["mean"], (
-        f"the Loop roads example 38's node hands on get {handed['mean']:.0f} minutes of sun on average, "
+        f"the Loop roads the two areas' node hands on get {handed['mean']:.0f} minutes of sun on average, "
         f"the test dataflow's {apart['mean']:.0f}"
     )
 

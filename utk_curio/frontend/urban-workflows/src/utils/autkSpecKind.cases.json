@@ -212,7 +212,7 @@
       "role": "browser"
     },
     {
-      "name": "a node that loads, runs a pass and draws two maps and two plots, as example 38's does",
+      "name": "a node that loads, runs a pass and draws two maps and two plots, as the test dataflow autark-grammar-two-workspaces' does",
       "spec": "{\"layout\": {\"type\": \"grid\", \"columns\": 2}, \"data\": [{\"type\": \"osm\", \"outputTableName\": \"loop\", \"workspace\": \"chicago\"}], \"compute\": [{\"dataRef\": \"loop_roads\", \"outputTableName\": \"loop_road_sun\", \"workspace\": \"chicago\", \"outputColumnName\": \"sunlight\"}], \"map\": [{\"id\": \"loop\", \"workspace\": \"chicago\", \"layerRefs\": [{\"dataRef\": \"loop_road_sun\"}]}], \"plot\": [{\"id\": \"loop_sun\", \"workspace\": \"chicago\", \"dataRef\": \"loop_road_sun\"}]}",
       "kind": "render",
       "role": "browser"

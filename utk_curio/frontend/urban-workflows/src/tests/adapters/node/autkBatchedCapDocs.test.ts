@@ -23,8 +23,8 @@ const GRAMMAR_TYPES = path.resolve(
 const BOX_BYTES = 8 * 4;
 /**
  * The largest batched building-part count the guide's claim covers. No shipped
- * shader batches more: Back Bay's, in the test dataflow
- * autark-grammar-wgsl-widget and in example 38, is the largest, 2102.
+ * shader batches more: Back Bay's, in the test dataflows
+ * autark-grammar-wgsl-widget and autark-grammar-two-workspaces, is the largest, 2102.
  */
 const MOST_BATCHED_PARTS = 2120;
 

@@ -427,7 +427,7 @@ class TestTheShippedCorpus:
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
         assert len(curated) == 45, [p.name for p in curated]
-        assert len(legacy) == 33, [p.name for p in legacy]
+        assert len(legacy) == 34, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
     def test_every_example_canonicalizes_with_known_templates(self, path):
@@ -492,7 +492,7 @@ class TestTheShippedCorpus:
         }
 
     def test_these_are_the_examples_whose_templates_need_a_package(self):
-        """Examples 06, 07, 09, 10, 18, 21, 22, 24, 31, 33, 41, 42 and 52 and the
+        """Examples 06, 07, 09, 10, 18, 21, 22, 24, 31, 33, 38, 41, 42 and 52 and the
         chicago-loop-shadow-towers, chicago-rain-wind-routing,
         crown-heights-1550-bedford-shadow, lower-manhattan-park-shade,
         quad-cities-flood-vulnerability and scenario-comparison-charts test
@@ -522,7 +522,7 @@ class TestTheShippedCorpus:
         Raster Calculators, and quad-cities-flood-vulnerability charts with
         the Vega-Lite package's Bars, Points and Grouped bars and takes its
         change in depth with a Raster Calculator.
-        Examples 06 and 07 and crown-heights-1550-bedford-shadow list the
+        Examples 06, 07 and 38 and crown-heights-1550-bedford-shadow list the
         sun's steps and measure shade with the Shade package's nodes, and the
         last takes the shade a tower adds with a Raster Calculator."""
         needs_package_templates = {}
@@ -545,6 +545,7 @@ class TestTheShippedCorpus:
             "24-scout-shadow-model-chicago-loop",
             "31-sideseeing-objects-along-a-walk",
             "33-sideseeing-frames-segments-blocks",
+            "38-autark-solstice-sun-two-cities",
             "41-tile2net-south-loop-sidewalks",
             "42-west-loop-sidewalk-review",
             "48-urban-pulse-city-rhythms",
@@ -604,10 +605,11 @@ class TestTheShippedCorpus:
             "curio.shade/sun-steps",
             "curio.vega-lite/bars",
         ]
-        assert needs_package_templates["07-autark-gpu-shader"] == [
-            "curio.shade/measure-shade",
-            "curio.shade/sun-steps",
-        ]
+        for stem in ("07-autark-gpu-shader", "38-autark-solstice-sun-two-cities"):
+            assert needs_package_templates[stem] == [
+                "curio.shade/measure-shade",
+                "curio.shade/sun-steps",
+            ], stem
         # SCOUT's raster nodes are Rasterization's: the shadow dataflows
         # rasterize their buildings with it, and the two that take the
         # shadow's statistics and the flood dataflow use its Raster Calculator.

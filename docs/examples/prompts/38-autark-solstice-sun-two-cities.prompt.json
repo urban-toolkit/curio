@@ -4,14 +4,16 @@
   "version": 1,
   "source": {
     "path": "docs/examples/38-autark-solstice-sun-two-cities.json",
-    "sha256": "c1cb82c948541121f7c51d0be00f11327c7cabdfae54ee38a70373e5f8db3739",
+    "sha256": "9396eed6abbebb7a3d17919012900b48134300c2d99332941bd6b3a217c4f2b6",
     "walkthrough": "docs/examples/38-autark-solstice-sun-two-cities.md"
   },
-  "prompt": "Whose streets get more sun on the June solstice, Back Bay's in Boston or the Chicago Loop's? In one Autark node, load the surface, parks, water, roads and buildings of each area from the OpenStreetMap extracts in this checkout, docs/examples/data/back_bay.osm.pbf and docs/examples/data/chicago_loop.osm.pbf, each area into a workspace of its own. On the GPU, add up each road's minutes of sun on June 21, from 7:00 to 19:00, an hour counting when no building's shadow falls on the road, each area at its own latitude and longitude. Draw a map of each area's roads colored by their minutes of sun over its buildings, and under each map a histogram of its roads' minutes of sun that I can brush, linked to that map's roads, the maps side by side on top.",
+  "prompt": "Whose streets get more sun on the June solstice, Back Bay's in Boston or the Chicago Loop's? The OpenStreetMap extracts are in this checkout, docs/examples/data/back_bay.osm.pbf and docs/examples/data/chicago_loop.osm.pbf. For each area, load its surface, parks, water, roads and buildings with Autark in the browser, into a workspace of its own, with a point that brings the city's time zone, so that no later step but the maps names the city. List where the sun stands over the area every 15 minutes from 7 AM to 8 PM by its clock, and measure each road's minutes of sun along it on the graphics card. The steps that list the sun and measure the shade are not part of the standard node set, so whatever provides them needs installing first. Then, in one Autark node, draw a map of each area's roads colored by their minutes of sun over its buildings, and under each map a histogram of its roads' minutes of sun that I can brush, linked to that map's roads, the maps side by side on top.",
   "context": null,
   "required": {
     "datasets": [],
-    "packages": [],
+    "packages": [
+      "curio.shade@1"
+    ],
     "paths": [
       "docs/examples/data/back_bay.osm.pbf",
       "docs/examples/data/chicago_loop.osm.pbf"
@@ -25,9 +27,95 @@
         "role": "visualization",
         "executable": false,
         "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar1",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "grammar2",
+        "type": "curio.shade/measure-shade",
+        "role": "grammar",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.shade/sun-steps",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.shade/sun-steps",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
       }
     ],
-    "edges": [],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "grammar1",
+        "kind": "data"
+      },
+      {
+        "from": "visualization1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "grammar2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "grammar1",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "grammar2",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "grammar1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "grammar2",
+        "kind": "data",
+        "slot": 1
+      }
+    ],
     "sources": {
       "datasetIds": [],
       "paths": [
@@ -37,20 +125,58 @@
       "urls": []
     }
   },
-  "intents": [],
+  "intents": [
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "sun"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar1",
+      "mustMention": [
+        "minutes of sun"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "sun"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "grammar2",
+      "mustMention": [
+        "minutes of sun"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
   "execution": {
     "mode": "browser",
     "browserOnlyKinds": [
-      "curio.builtin/autk-grammar"
+      "curio.builtin/autk-grammar",
+      "curio.shade/measure-shade"
     ],
     "notes": null
   },
   "capability": {
-    "tier": "T1",
+    "tier": "T3",
     "needs": [
-      "browser-only-execution"
+      "browser-only-execution",
+      "gpu",
+      "package-enlist:templates"
     ],
-    "skip": []
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "The Shade package's nodes and the Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
   },
   "thresholds": {
     "pass": 0.9,
@@ -61,7 +187,7 @@
   "split": "train",
   "review": {
     "status": "pending-owner-review",
-    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-11-18",
+    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-11-18; its shader replaced by the Shade package's nodes, 2026-12-30",
     "reviewedBy": null,
     "reviewedAt": null
   },
@@ -70,5 +196,5 @@
     "licence": "MIT (this repository)",
     "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids."
   },
-  "notes": "One grammar node: two workspaces, a pass in each, and four views arranged by its layout, each histogram linked to its map."
+  "notes": "Each area's Autark loader brings its layers and its clock, a point with a time zone, in a workspace of its own. Sun Steps and Measure Shade are the Shade package's, the same for both areas: each works in the workspace its layers came in. The last grammar node draws four views arranged by its layout, each histogram linked to its map."
 }

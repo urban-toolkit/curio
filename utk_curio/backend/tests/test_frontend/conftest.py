@@ -112,11 +112,14 @@ WORKFLOW_FILES = [
     # a Map Editor node to the map it is linked to.
     "docs/examples/dataflows/chicago-loop-layers.json",
 
-    # The WGSL passes examples 07 and 06 had before the Shade package's nodes:
-    # one dispatch that loops over every building part, and the same with a
-    # uniform that a widget sets. They test the Autark grammar, not shade.
+    # The WGSL passes examples 07, 06 and 38 had before the Shade package's
+    # nodes: one dispatch that loops over every building part, the same with a
+    # uniform that a widget sets, and one in each of two workspaces of one node,
+    # which draws two maps and two linked histograms. They test the Autark
+    # grammar, not shade.
     "docs/examples/dataflows/autark-grammar-wgsl-pass.json",
     "docs/examples/dataflows/autark-grammar-wgsl-widget.json",
+    "docs/examples/dataflows/autark-grammar-two-workspaces.json",
 
     # Curated examples shown in docs/README.md. These are the showcase
     # workflows — including the modular autk-grammar GPU/compute chains — so
@@ -188,8 +191,9 @@ WORKFLOW_FILES = [
     # GeoJSON's parks, on a map, and each cell's park area against its heat
     # in Vega-Lite.
     "docs/examples/37-autark-park-area-summer-heat.json",
-    # Back Bay's and the Loop's solstice sun: one node draws two maps and
-    # two linked histograms, arranged by its layout.
+    # Back Bay's and the Loop's solstice sun, each measured by the Shade
+    # package's nodes in a workspace of its own: one node draws two maps and two
+    # linked histograms, arranged by its layout.
     "docs/examples/38-autark-solstice-sun-two-cities.json",
     # Project Sidewalk's problem labels in the Loop, binned as an Autark data
     # node's input into a heatmap, drawn on a map under the roads and listed

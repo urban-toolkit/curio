@@ -179,10 +179,12 @@ EXAMPLE_INVARIANTS = [
     ("37-autark-park-area-summer-heat.json", 4, 3,
      {"curio.builtin/autk-grammar": 2, "curio.builtin/python-computation": 1,
       "curio.builtin/vis-vega": 1}, False),
-    # Back Bay or the Loop at the solstice: one Autark node loads both areas,
-    # each in its workspace, computes each road's sun and draws four views.
-    ("38-autark-solstice-sun-two-cities.json", 1, 0,
-     {"curio.builtin/autk-grammar": 1}, False),
+    # Back Bay or the Loop at the solstice: each area's loader, in a workspace of
+    # its own, its Sun Steps and its Measure Shade, and one Autark node that
+    # draws both areas in four views.
+    ("38-autark-solstice-sun-two-cities.json", 7, 8,
+     {"curio.builtin/autk-grammar": 3, "curio.shade/sun-steps": 2,
+      "curio.shade/measure-shade": 2}, False),
     # Sidewalk problems in the Loop: a Python step cuts Project Sidewalk's
     # labels to the Loop, and an Autark data node bins them, as its input, into
     # a heatmap it hands to a map and to a Python step, with no interaction.
@@ -276,6 +278,9 @@ FAN_IN_NODES = {
     # The GPS fixes, the placed frames, the map, the cuts, Split Video's blocks
     # and the blocks' shares.
     "33-sideseeing-frames-segments-blocks.json": 6,
+    # Each area's Measure Shade (the city, the sun's steps), and the node that
+    # draws both areas.
+    "38-autark-solstice-sun-two-cities.json": 3,
     # What the model sees over the photo, the comparison with OpenStreetMap's
     # lines and its map, and the network with its walk and its labels.
     "41-tile2net-south-loop-sidewalks.json": 4,
@@ -550,8 +555,8 @@ WHATIF_STUDIES = ["whatif-baseline-compute", "whatif-modified-compute", "whatif-
 WHATIF_SUN = "whatif-sun"
 VEGA_LITE_PACKAGE = os.path.join(REPO_ROOT, "packages", "curio.vega-lite@1")
 SHADE_PACKAGE = os.path.join(REPO_ROOT, "packages", "curio.shade@1")
-#: The hours examples 06 and 07 count: 13 of the June solstice, from 7 AM by the
-#: clock of the city, every 15 minutes.
+#: The hours examples 06, 07 and 38 count: 13 of the June solstice, from 7 AM by
+#: the clock of the city, every 15 minutes.
 SUN_HOURS = {"period": "June solstice", "hours": "By the clock", "start": "07:00", "length": 13, "step": 15}
 
 
@@ -573,7 +578,7 @@ def _set_values(node: dict) -> dict:
 
 def _assert_lists_the_suns_steps(node: dict):
     """*node* is the package's Sun Steps, its code and its widgets the package's
-    own, set to the hours the two examples count."""
+    own, set to the hours the examples count."""
     template, source = _shade_template("sun-steps")
     assert (node["type"], node["content"]) == ("curio.shade/sun-steps", source)
     assert [{k: v for k, v in w.items() if k != "value"} for w in node["metadata"]["widgets"]] == template["widgets"]
@@ -827,16 +832,60 @@ def test_example_07_measures_the_sun_along_the_loops_roads():
     assert (plot["dataRef"], plot["axis"], plot["events"]) == ("shade", ["sun_minutes", "@transform"], ["brushX"])
 
 
+def test_example_38_measures_two_areas_with_the_same_nodes():
+    """Example 38 asks which of two areas gets more sun, so it measures both the
+    same way. An area, its clock and its workspace stand in its loading node
+    alone: the two Sun Steps and the two Measure Shade differ in nothing but what
+    feeds them. One node draws both, each area's map and histogram in its
+    workspace, on one color range, with each histogram linked to its own map."""
+    path = os.path.join(EXAMPLES_DIR, "38-autark-solstice-sun-two-cities.json")
+    with open(path, "r", encoding="utf-8") as f:
+        flow = json.load(f)["dataflow"]
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    assert flow["packages"] == ["curio.shade@1"]
+    for area, zone, workspace in (("back-bay", "America/New_York", "boston"), ("loop", "America/Chicago", "chicago")):
+        loader = nodes[f"{area}-data"]
+        _assert_the_clock_comes_with_the_city(loader, zone)
+        assert [source["workspace"] for source in json.loads(loader["content"])["data"]] == [workspace, workspace]
+        _assert_lists_the_suns_steps(nodes[f"{area}-sun"])
+        values = _measures_each_road(nodes[f"{area}-shade"], ["[!! input_0:table_osm_roads !!]", "[!! input_0:place !!]", "input_1"])
+        assert values["height_factor"] == 1
+    for step in ("sun", "shade"):
+        one, other = ({k: v for k, v in nodes[f"{area}-{step}"].items() if k not in ("id", "x", "y")} for area in ("back-bay", "loop"))
+        assert one == other, step
+    assert [(e["source"], e["target"], e.get("targetHandle") or "in") for e in flow["edges"]] == [
+        ("back-bay-data", "back-bay-sun", "in"), ("back-bay-data", "back-bay-shade", "in"),
+        ("back-bay-sun", "back-bay-shade", "in_1"), ("back-bay-shade", "two-cities-sun", "in"),
+        ("loop-data", "loop-sun", "in"), ("loop-data", "loop-shade", "in"),
+        ("loop-sun", "loop-shade", "in_1"), ("loop-shade", "two-cities-sun", "in_1"),
+    ]
+    drawn = json.loads(nodes["two-cities-sun"]["content"])
+    assert list(drawn) == ["layout", "map", "plot", "links"]
+    assert drawn["layout"] == {"type": "grid", "columns": 2, "gap": 8}
+    city = ["table_osm_surface", "table_osm_parks", "table_osm_water", "table_osm_buildings", "shade"]
+    for view in drawn["map"]:
+        assert [layer["dataRef"] for layer in view["layerRefs"]] == city
+        roads = view["layerRefs"][-1]
+        assert (roads["getFnv"], roads["colorMapRange"], roads["isPick"]) == ("sun_minutes", [0, 780], True)
+    for plot in drawn["plot"]:
+        assert (plot["dataRef"], plot["axis"], plot["events"]) == ("shade", ["sun_minutes", "@transform"], ["brushX"])
+    assert [(view["id"], view["workspace"]) for view in drawn["map"] + drawn["plot"]] == [
+        ("back_bay", "boston"), ("loop", "chicago"), ("back_bay_sun", "boston"), ("loop_sun", "chicago"),
+    ]
+    assert drawn["links"] == [{"source": "back_bay_sun", "target": "back_bay"}, {"source": "loop_sun", "target": "loop"}]
+
+
 @pytest.mark.parametrize("basename, wanted", [
     ("autark-grammar-wgsl-pass.json", '"doy": 172'),
     ("autark-grammar-wgsl-widget.json", '"height_factor": [!! height_factor !!]'),
+    ("autark-grammar-two-workspaces.json", '"outputTableName": "loop_road_sun"'),
 ])
 def test_the_wgsl_test_dataflows_drive_compute_gpgpu(basename, wanted):
-    """Two test dataflows run a WGSL shader via the autk-grammar's ``compute``
-    block, which examples 07 and 06 held before they took the Shade package's
-    nodes. Assert each holds one step with a ``wgslFunction`` and its uniform, so
-    an accidental removal of a GPU step is caught, and that each says that it
-    tests the grammar."""
+    """Three test dataflows run a WGSL shader via the autk-grammar's ``compute``
+    block, which examples 07, 06 and 38 held before they took the Shade package's
+    nodes. Assert each holds one step with a ``wgslFunction`` and its uniform, or
+    the table its second pass writes, so an accidental removal of a GPU step is
+    caught, and that each says that it tests the grammar."""
     with open(os.path.join(EXAMPLES_DIR, "dataflows", basename), "r", encoding="utf-8") as f:
         flow = json.load(f)["dataflow"]
     (step,) = [

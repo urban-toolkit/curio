@@ -3,9 +3,9 @@
 OpenStreetMap maps some buildings as one element of several polygons, such as
 an elevated station's two platforms, one on each side of the tracks. Curio's
 loaders hand on such a part as one row, a MultiPolygon, as autk-db keeps it.
-The shadow pass of example 38 and of the test dataflows ``autark-grammar-wgsl-pass``
-and ``autark-grammar-wgsl-widget`` (examples 07 and 06 until they took the Shade
-package's nodes) reads every building part of a table as the box of its outline (`geometry.coordinates.0`, packed by autk-grammar's
+The shadow pass of the test dataflows ``autark-grammar-wgsl-pass``,
+``autark-grammar-wgsl-widget`` and ``autark-grammar-two-workspaces`` (examples
+07, 06 and 38 until they took the Shade package's nodes) reads every building part of a table as the box of its outline (`geometry.coordinates.0`, packed by autk-grammar's
 batched `fromFeature`), so each polygon of a part must cast the shadow a part of
 that one polygon casts.
 
@@ -15,9 +15,9 @@ same square, a part of one polygon, 400 m further east; a road 10 m north of
 each square; and a road in the open. The test dataflow's pass, as it ships,
 runs over the roads and the building parts, in the two places a pass runs:
 
-- a compute step of its own, between the data node and a map node, as the two
-  test dataflows run it;
-- the node that draws its map, as example 38 runs it.
+- a compute step of its own, between the data node and a map node, as the first
+  two run it;
+- the node that draws its map, as the third runs it.
 
 Each road's minutes of sun are read from the features the map drew
 (``window.__curio_mapFeatureAt``): the roads by the part's two squares get the
@@ -167,7 +167,7 @@ def _dataflow(where: str) -> tuple[dict, str, str]:
         edges = [_edge("bp-data", "bp-sun"), _edge("bp-sun", "bp-map")]
         flow = {"name": "AutarkPartShadowsStep", "task": "", "nodes": nodes, "edges": edges}
         return {"dataflow": flow}, "bp-map", "roads"
-    # As example 38's passes: into a table of the roads of its own, under the features' `compute`.
+    # As autark-grammar-two-workspaces' passes: into a table of the roads of its own, under the features' `compute`.
     shadow = {**_example_pass(), "outputTableName": "road_sun", "layerType": "roads"}
     document = {"data": DATA, "compute": [shadow], **_map("road_sun", "compute.sunlight")}
     flow = {"name": "AutarkPartShadowsOne", "task": "", "nodes": [_node("bp-one", 0, document, **size)], "edges": []}

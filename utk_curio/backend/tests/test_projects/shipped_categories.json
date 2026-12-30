@@ -820,5 +820,15 @@
       "Geometries",
       "OpenStreetMap"
     ]
+  },
+  "dataflows/autark-grammar-two-workspaces": {
+    "tags": [
+      "Autark",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
   }
 }
