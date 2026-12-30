@@ -711,6 +711,18 @@ describe('deleting an edge, with inputs a document types', () => {
     }`);
   });
 
+  test.each([
+    [['a'], 'SELECT [!! input_1.height !!], input_1.id FROM [!! input_1 !!] JOIN input_0 ON [!! input_0:roads !!].id = [!! input_? !!].id'],
+    [['a', 'b'], 'SELECT [!! input_0.height !!], input_0.id FROM [!! input_0 !!] JOIN [!! input_? !!] ON [!! input_?:roads !!].id = [!! input_? !!].id'],
+  ])("a chip in a map's query follows its circle once, beside the names the query types (%s gone)", async (gone, left) => {
+    const asking = (query: string) => `{"data": [{"type": "sql", "outputTableName": "busy", "query": "${query}"}]}`;
+    await fedByThree(MAP, asking(
+      'SELECT [!! input_2.height !!], input_2.id FROM [!! input_2 !!] JOIN input_1 ON [!! input_1:roads !!].id = [!! input_0 !!].id',
+    ));
+    await disconnect(...gone);
+    expect(dataOf('t').code).toBe(asking(left));
+  });
+
   test('beside a circle an agent left empty, a typed name follows its place among the inputs, as the document reads it', async () => {
     bindToDoc();
     await fedByThree(MAP, '{"map": {"layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_1"}, {"dataRef": "[!! input_2 !!]"}]}}');

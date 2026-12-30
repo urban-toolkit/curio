@@ -96,8 +96,8 @@ function namingATable(texts: HeldText[]): HeldText[] {
 
 /** A typed input, `input_1`, or `input_1_1`, the next table with no name that input brings. */
 const TYPED_RE = /^input_(0|[1-9]\d*)(_[1-9]\d*)?$/;
-/** The same anywhere in a SQL query, as a name of its own. */
-const QUERIED_RE = /(?<![\w.$])input_(0|[1-9]\d*)(_[1-9]\d*)?(?![\w$])/g;
+/** The same anywhere in a SQL query, as a name of its own; or a chip there, whose name is not a typed one. */
+const QUERIED_RE = /\[!!.*?!!\]|(?<![\w.$])input_(0|[1-9]\d*)(_[1-9]\d*)?(?![\w$])/g;
 
 /** The grammar of an Autark document, as its template names it (`grammarId`). */
 export const AUTK_GRAMMAR = "autk-grammar";
@@ -107,7 +107,7 @@ export const AUTK_GRAMMAR = "autk-grammar";
  * the input at *removedPlace* among the node's wired ones lost its edge and
  * the ones after it each moved up a place: the inputs it types count one less,
  * and the removed one becomes its chip, `[!! input_? !!]`, which reports
- * itself.
+ * itself. A chip, in a SQL query too, is left as it is: it was renamed before.
  */
 export function renumberTypedInputs(
   document: string,
@@ -118,7 +118,8 @@ export function renumberTypedInputs(
   let out = "";
   let last = 0;
   for (const { text, start, key } of grammar === VEGA_LITE ? texts.filter(namesADataset) : namingATable(texts)) {
-    const renamed = text.replace(key === "query" ? QUERIED_RE : TYPED_RE, (name: string, digits: string, more = "") => {
+    const renamed = text.replace(key === "query" ? QUERIED_RE : TYPED_RE, (name: string, digits?: string, more = "") => {
+      if (digits === undefined) return name;
       const place = Number(digits);
       if (place < removedPlace) return name;
       return place === removedPlace ? referenceText(inputName(null)) : inputTableName(place - 1) + more;
