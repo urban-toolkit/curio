@@ -17,12 +17,21 @@ import json
 import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
-from utk_curio.backend.tests.test_agents.test_agent_changes import _ask, _by_id, _cards, _saved, _tail, _user_edits
+from utk_curio.backend.tests.test_agents.test_agent_changes import (
+    _ask,
+    _by_id,
+    _cards,
+    _person_writes,
+    _saved,
+    _tail,
+    _user_edits,
+)
 from utk_curio.backend.tests.test_agents.test_map_edits_grounding import _seed_builtin
 from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play, _Reply, sandbox  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_agents.test_picked_widget_values import _node, _refused
 from utk_curio.backend.tests.test_agents.test_source_grounding_routes import _attach, _install, _tool_results
 
+DFB = "agent.curio.dataflow-builder@1"
 NB = "agent.curio.node-builder@1"
 VIEW_ANALYST = "agent.curio.view-analyst@1"
 CODE = "curio.builtin/python-computation"
@@ -93,6 +102,24 @@ def test_an_agent_that_reads_outputs_sees_the_first_texts_and_how_many_there_are
     [said] = _tool_results(calls[-1], "node.output.read")
     shown = json.dumps({"kind": "list", "texts": BLOCKS[:50], "count": 60})
     assert f'"output": {shown}' in said, said
+
+
+def test_a_scenarios_copy_takes_another_pick_of_the_same_list(client, user_and_token, blocks, monkeypatch):
+    """The copy's menu lists what the original's does: Blocks feeds both."""
+    token, project = blocks
+    now = {"id": "now", "name": "Now", "color": "#2563eb", "nodes": ["block"]}
+    _person_writes(user_and_token[0], project, lambda flow: flow.update(scenarios=[now]))
+    _install(client, token, project, DFB, NB)
+    att = _attach(client, token, project, DFB)
+
+    body, calls = _ask(client, token, project, att, monkeypatch, [
+        _tail("scenario.duplicate", scenario="Now", name="Later", values={"block": {"block": "block 7"}}), "Copied it."])
+
+    assert len(_cards(body)) == 1, _tool_results(calls[-1], "scenario.duplicate")
+    flow = _saved(client, token, project)
+    [copy] = [node for node in flow["nodes"] if node["id"] not in ("blocks", "block")]
+    assert [(w["value"], w["options"]) for w in copy["metadata"]["widgets"]] == [("block 7", MENU["options"])]
+    assert [(e["source"], e["targetHandle"]) for e in flow["edges"] if e["target"] == copy["id"]] == [("blocks", "in")]
 
 
 def _declared(**options) -> tuple[list, list]:

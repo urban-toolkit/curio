@@ -215,6 +215,30 @@ describe("trillToNotebook", () => {
     expect(topLevelReturns(cell.source)).toEqual([]);
   });
 
+  it("writes the pick of a menu whose choices another node hands on, as it is saved", () => {
+    const menu = { name: "block", type: "choice", label: "Block", default: "", value: "174", options: { choicesFrom: "input_0" } };
+    const nb = trillToNotebook({
+      dataflow: {
+        ...spec([], []).dataflow,
+        nodes: [
+          { id: "blocks", type: NodeType.PYTHON_COMPUTATION, content: "return ['12', '174']\n", x: 0, y: 0 },
+          {
+            id: "block",
+            type: NodeType.PYTHON_COMPUTATION,
+            content: "return [!! block !!]\n",
+            metadata: { widgets: [menu] },
+            x: 700,
+            y: 0,
+          },
+        ],
+        edges: [{ id: "e0", source: "blocks", target: "block" }],
+      },
+    } as TrillSpec);
+    const cell = codeCells(nb).find((c) => c.source.includes("def node_block(input_0=None):"))!;
+    expect(cell).toBeDefined();
+    expect(cell.source).toContain('    return "174"');
+  });
+
   it("records a node a Python kernel cannot run instead of dropping it", () => {
     const nb = trillToNotebook(
       spec([{ id: "js", type: NodeType.JS_COMPUTATION, content: "return input_0 * 2;" }])

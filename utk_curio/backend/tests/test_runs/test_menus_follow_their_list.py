@@ -5,10 +5,11 @@ list.
 
 boroughs hands on two names. blocks has a menu of them and hands on the blocks
 of the one picked, block has a menu of those and writes its pick in a comment, a
-text and a value, and report reads what block makes. The two menus are on the
-dashboard. The sandbox is its own routes in this process
-(``_support/sandbox_reads.py``), so each list is what its node returned. What the
-resolvers make of a list is in ``codeReferences.cases.json``.
+text and a value, and report reads what block makes. On a dashboard the two menus
+are on their tiles, and a chart below block draws what it makes: a visitor's run
+goes up to the nodes that feed a tile. The sandbox is its own routes in this
+process (``_support/sandbox_reads.py``), so each list is what its node returned.
+What the resolvers make of a list is in ``codeReferences.cases.json``.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import json
 
 import pytest
 
+from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_execution.test_runner import in_process_sandbox  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_runs.test_copies_bring_results import _copy
 from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import AUTARK, COMPUTE, TOKEN_HEADER, _events, _keep_step
@@ -57,6 +59,15 @@ def _dataflow(borough="Bronx", block="174") -> tuple[list, list]:
         _node("report", "return input_0[0]", title="Report"),
     ]
     return nodes, [_edge("boroughs", "blocks"), _edge("blocks", "block"), _edge("block", "report")]
+
+
+#: The tile that draws what block makes.
+CHART = {"id": "chart", "type": "curio.builtin/vis-vega", "content": "{}", "dashboardPinned": True}
+
+
+def _dashboard() -> tuple[list, list]:
+    nodes, edges = _dataflow()
+    return [*nodes, CHART], [*edges, _edge("block", "chart")]
 
 
 @pytest.fixture()
@@ -107,14 +118,19 @@ def _ended(steps: dict) -> dict:
     return {node: step["status"] for node, step in steps.items()}
 
 
-def _drawn(client, project_id, step: dict, token=None):
-    """The value of the output *step* made, as the dashboard's page reads it."""
+def _plain(answered):
+    """The value a page reads in what a read of an output answered."""
     from utk_curio.backend.app.execution.node_exec import plain_value
 
-    read = client.get(f"/api/projects/{project_id}/dashboard/outputs/get", query_string={
+    return plain_value(answered.get_json())
+
+
+def _drawn(client, project_id, step: dict, token=None):
+    """The value of the output *step* made, as the dashboard's page reads it."""
+    read = client.get(f"/api/projects/{project_id}/dashboard/outputs/get-preview", query_string={
         "fileName": step["output"]["path"]}, headers={TOKEN_HEADER: token} if token else {})
     assert read.status_code == 200, read.get_data(as_text=True)
-    return plain_value(read.get_json())
+    return _plain(read)
 
 
 def test_a_pick_that_is_gone_stops_its_node_and_the_old_list_brings_its_result_back(client, people, sandbox):
@@ -160,23 +176,42 @@ def test_a_copy_opens_with_the_results_and_its_run_computes_none(client, people,
     assert _nodes_run(sandbox) == ran, "the copy's Run All computed a node"
 
 
-def test_what_another_pick_made_in_bobs_tab_comes_with_his_copy(client, people, sandbox):
-    """bob, who has only the link, picked block 12 in his tab and ran it."""
+def test_what_other_picks_made_in_bobs_tab_comes_with_his_copy(client, people, sandbox):
+    """bob, who has only the link, picked Queens in his tab, then block 7, which
+    alice's list lacks, as his lacks the block she saved."""
     bob = people.tokens["bob"]
     project_id, made = _ran(client, people, _dataflow())
-    his = _play(client, bob, project_id, "block", inputs=[made["blocks"]], kind="list",
-                content="# node block\n# of 12\ntitle = 'Block 12'\nreturn [title, \"12\"]")
+    his = {"blocks": _play(client, bob, project_id, "blocks", inputs=[made["boroughs"]], kind="list",
+                           content=f'# node blocks\nreturn {BLOCKS!r}["Queens"]')}
+    his["block"] = _play(client, bob, project_id, "block", inputs=[his["blocks"]], kind="list",
+                         content="# node block\n# of 7\ntitle = 'Block 7'\nreturn [title, \"7\"]")
+    ran = _nodes_run(sandbox)
 
-    copy_id = _copies_his_tab(client, people, project_id, _dataflow(block="12"), ("block", his))
+    copy_id = _copies_his_tab(client, people, project_id, _dataflow("Queens", "7"), *his.items())
 
-    assert _opens(client, bob, copy_id) == ({**made, "block": his}, ["report"])
+    assert _opens(client, bob, copy_id) == ({**made, **his}, ["report"])
+    now = _outputs(_run(client, bob, copy_id))
+    assert _nodes_run(sandbox)[len(ran):] == ["report"]
+    assert _value(client, bob, copy_id, now["report"]) == "Block 7"
+
+
+def test_a_page_is_sent_every_text_of_a_long_list(client, people, sandbox):
+    """A preview holds the first 100 rows of a table: a menu's list is no table."""
+    lots, alice = [f"lot {n}" for n in range(150)], people.tokens["alice"]
+    project_id, made = _ran(client, people, ([_node("lots", f"return {lots!r}")], []))
+
+    read = client.get(f"/api/projects/{project_id}/outputs/get-preview", query_string={"fileName": made["lots"]},
+                      headers=auth_headers(alice))
+
+    assert read.status_code == 200, read.get_data(as_text=True)
+    assert _plain(read) == lots
 
 
 def test_a_visitor_changes_the_first_menu_and_then_the_second(client, people, sandbox):
     """The first change is not refused for the second menu's old pick: its own
     node runs, and the one below says what to pick."""
-    project_id, _made = _ran(client, people, _dataflow())
-    queens = {"blocks": {"borough": "Queens"}}
+    project_id, _made = _ran(client, people, _dashboard())
+    ran, queens = _nodes_run(sandbox), {"blocks": {"borough": "Queens"}}
 
     _started, first = _visited(client, project_id, queens)
 
@@ -188,7 +223,7 @@ def test_a_visitor_changes_the_first_menu_and_then_the_second(client, people, sa
 
     assert _ended(then) == {"blocks": "ok", "block": "ok"}
     assert _drawn(client, project_id, then["block"]) == ["Block 7", "7"]
-    assert _nodes_run(sandbox)[4:] == ["blocks", "block"], "a list made before was made again"
+    assert _nodes_run(sandbox)[len(ran):] == ["blocks", "block"], "a list made before was made again"
 
 
 #: What someone sends in place of a pick, by hand: code, a reference and a way
@@ -198,19 +233,19 @@ BY_HAND = ["7')\nimport os\n('", "[!! block !!]", "' + open('/etc/passwd').read(
 
 @pytest.mark.parametrize("sent", BY_HAND)
 def test_a_text_a_visitor_sends_by_hand_is_in_no_code_unless_the_list_has_it(client, people, sandbox, sent):
-    project_id, _made = _ran(client, people, _dataflow())
+    project_id, _made = _ran(client, people, _dashboard())
     del sandbox[:]
 
     _started, ended = _visited(client, project_id, {"block": {"block": sent}})
 
-    assert ended["block"]["status"] == "error"
+    assert _ended(ended) == {"block": "error"}
     assert ended["block"]["stderrTail"] == f"Block: {json.dumps(sent)} is not in the list of Blocks now. Pick another."
     assert _codes(sandbox) == [], "a text that is not in the list reached the sandbox"
 
 
 @pytest.mark.parametrize("sent", ["7" * 1001, 7, ["7"], None], ids=["too-long", "a-number", "a-list", "nothing"])
 def test_a_visitors_pick_is_a_short_text(client, people, sandbox, sent):
-    project_id, _made = _ran(client, people, _dataflow())
+    project_id, _made = _ran(client, people, _dashboard())
 
     refused = _start(client, project_id, {"block": {"block": sent}})
 
@@ -221,7 +256,7 @@ def test_a_dashboards_page_holds_the_list_of_each_menu_on_it(client, people, san
     """A page served with its data asks the backend for none of them."""
     from utk_curio.backend.app.execution.node_exec import plain_value
 
-    project_id, made = _ran(client, people, _dataflow())
+    project_id, made = _ran(client, people, _dashboard())
 
     page = client.get(f"/api/projects/{project_id}/dashboard").get_json()
 
@@ -245,8 +280,10 @@ def test_below_what_the_visitors_browser_made_only_the_saved_pick_runs(client, p
         {"id": "gpu", "type": AUTARK, "content": COMPUTE},
         _node("names", "return ['174', '7'] if len(input_0) else []", title="Names"),
         _block("174"),
+        CHART,
     ]
-    project_id = _create(client, people.tokens["alice"], nodes, [_edge("grid", "gpu"), _edge("gpu", "names"), _edge("names", "block")])
+    edges = [_edge("grid", "gpu"), _edge("gpu", "names"), _edge("names", "block"), _edge("block", "chart")]
+    project_id = _create(client, people.tokens["alice"], nodes, edges)
     values = {"grid": {"n": 2}, "block": {"block": pick}}
     first, waiting = _visited(client, project_id, values)
     assert _ended(waiting) == {"grid": "ok", "gpu": "browser", "names": "waiting", "block": "waiting"}
