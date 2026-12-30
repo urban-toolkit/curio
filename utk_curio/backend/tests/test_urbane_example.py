@@ -91,6 +91,22 @@ def test_each_menu_lists_what_the_node_above_it_hands_on():
         assert all(f'"{key}": [' in NODES[node_id]["content"] for key in keys), node_id
 
 
+def test_what_the_dashboard_carries_fits_its_page():
+    """A dashboard's page holds what its tiles draw, up to 25 MB, by the server's own rule. A run in the Financial District gives
+    each of these the size it has here, and the visitor's test in ``test_urbane_e2e.py`` weighs the page itself."""
+    from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES, dashboard_source_node_ids
+
+    weighs = {
+        **dict.fromkeys(("city-ground", "measure-weights", "design-changes"), 50_000), "point-density": 500_000,
+        **dict.fromkeys(("neighborhood-measures", "neighborhood-score"), 350_000),
+        # Its two menus read their lists on Building measures, and the map its streets.
+        "building-measures": 3_500_000, "building-score": 3_000_000, **dict.fromkeys(("wide-impact", "slender-impact"), 4_100_000),
+    }
+    # What reaches a control alone, all of Manhattan's buildings and points among it, is saved and stays off the page.
+    assert dashboard_source_node_ids({"dataflow": FLOW}) == set(weighs)
+    assert sum(weighs.values()) < DEFAULT_PAYLOAD_LIMIT_BYTES * 0.75
+
+
 def test_each_map_loads_first_the_ground_under_all_it_draws():
     """A map cuts its layers to the first one, and a building on a pier can stand past the streets."""
     first = {node_id: document["map"]["layerRefs"][0]["dataRef"] for node_id, node in NODES.items()
