@@ -1,0 +1,1139 @@
+{
+ "description": "Edits of the Map Editor whose shapes are stored in one coordinate system and whose layer is in another: a dataflow written by a script or an agent, or a layer that changed its system since the shape was drawn. The shape goes to the same place in the layer's own system, on the map (placedEdits in layerCoordinates.ts, tests/utils/placedEdits.test.ts) and in a run (_placed in feature_edits.py, sandbox/tests/test_feature_edits_cases.py). Each case has the layer, whose one feature has the id 1, the edits, matched on id, the crs that the call names, and the shape of the last feature of the last layer after them, by PROJ, with how far a number may be from it.",
+ "cases": [
+  {
+   "name": "a site in a zone of UTM, added to lots in degrees",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     },
+     "crs": "EPSG:32618"
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ],
+      [
+       -74.01337841785825,
+       40.70970133881342
+      ],
+      [
+       -74.01337442917234,
+       40.709971559469174
+      ],
+      [
+       -74.0138479047904,
+       40.70997560547984
+      ],
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "by the system the call names, where the edit names none",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     }
+    }
+   ],
+   "crs": "EPSG:32618",
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ],
+      [
+       -74.01337841785825,
+       40.70970133881342
+      ],
+      [
+       -74.01337442917234,
+       40.709971559469174
+      ],
+      [
+       -74.0138479047904,
+       40.70997560547984
+      ],
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "by the edit's own system before the call's",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     },
+     "crs": "EPSG:32618"
+    }
+   ],
+   "crs": "EPSG:3857",
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ],
+      [
+       -74.01337841785825,
+       40.70970133881342
+      ],
+      [
+       -74.01337442917234,
+       40.709971559469174
+      ],
+      [
+       -74.0138479047904,
+       40.70997560547984
+      ],
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "a place in degrees, into a layer of São Paulo in its zone of UTM",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::32723"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          332189.2047562887,
+          7395129.525810244
+         ],
+         [
+          332240.2517015238,
+          7395130.110998729
+         ],
+         [
+          332239.61706550827,
+          7395185.480312771
+         ],
+         [
+          332189.2047562887,
+          7395129.525810244
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Point",
+      "coordinates": [
+       -46.6437,
+       -23.5452
+      ]
+     },
+     "crs": "EPSG:4326"
+    }
+   ],
+   "expected": {
+    "type": "Point",
+    "coordinates": [
+     332219.4520949519,
+     7395163.098535817
+    ]
+   },
+   "within": 0.01
+  },
+  {
+   "name": "a lot redrawn in the map's own metres, its heights kept",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "geometry",
+     "ids": [
+      1
+     ],
+     "crs": "EPSG:3395",
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         -8239200,
+         4941700,
+         3.5
+        ],
+        [
+         -8239150,
+         4941700,
+         3.5
+        ],
+        [
+         -8239150,
+         4941740,
+         4
+        ],
+        [
+         -8239200,
+         4941700,
+         3.5
+        ]
+       ]
+      ]
+     }
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01399288917561,
+       40.70941786079738,
+       3.5
+      ],
+      [
+       -74.01354373153355,
+       40.70941786079738,
+       3.5
+      ],
+      [
+       -74.01354373153355,
+       40.70969129397842,
+       4
+      ],
+      [
+       -74.01399288917561,
+       40.70941786079738,
+       3.5
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "a layer that names no system is read by its numbers",
+   "layer": {
+    "type": "FeatureCollection",
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     },
+     "crs": "EPSG:32618"
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ],
+      [
+       -74.01337841785825,
+       40.70970133881342
+      ],
+      [
+       -74.01337442917234,
+       40.709971559469174
+      ],
+      [
+       -74.0138479047904,
+       40.70997560547984
+      ],
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "a new layer takes its shapes in the system it is made in",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     },
+     "layer": "sites",
+     "crs": "EPSG:32618"
+    }
+   ],
+   "newLayers": [
+    {
+     "name": "sites",
+     "geometry": "Polygon"
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ],
+      [
+       -74.01337841785825,
+       40.70970133881342
+      ],
+      [
+       -74.01337442917234,
+       40.709971559469174
+      ],
+      [
+       -74.0138479047904,
+       40.70997560547984
+      ],
+      [
+       -74.01385189156294,
+       40.70970538478574
+      ]
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "a crosswalk of Chicago in feet, a system the page asks the server for",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::4326"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          -74.0142,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.709
+         ],
+         [
+          -74.0138,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.7093
+         ],
+         [
+          -74.0142,
+          40.709
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "crs": "EPSG:3435",
+     "geometry": {
+      "type": "LineString",
+      "coordinates": [
+       [
+        1175844.3966,
+        1898954.8763
+       ],
+       [
+        1176171.1964,
+        1898957.5574
+       ]
+      ]
+     }
+    }
+   ],
+   "expected": {
+    "type": "LineString",
+    "coordinates": [
+     [
+      -87.62979999987763,
+      41.87810000009305
+     ],
+     [
+      -87.62859999991356,
+      41.87809999999906
+     ]
+    ]
+   },
+   "within": 1e-07
+  },
+  {
+   "name": "a shape in its layer's own system keeps its numbers",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::32618"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          583300,
+          4507000
+         ],
+         [
+          583340,
+          4507000
+         ],
+         [
+          583340,
+          4507030
+         ],
+         [
+          583300,
+          4507030
+         ],
+         [
+          583300,
+          4507000
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     },
+     "crs": "epsg:32618"
+    }
+   ],
+   "crs": "EPSG:4326",
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       583300,
+       4507000
+      ],
+      [
+       583340,
+       4507000
+      ],
+      [
+       583340,
+       4507030
+      ],
+      [
+       583300,
+       4507030
+      ],
+      [
+       583300,
+       4507000
+      ]
+     ]
+    ]
+   },
+   "within": 0
+  },
+  {
+   "name": "a shape neither names a system of keeps its numbers",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "urn:ogc:def:crs:EPSG::32618"
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          583300,
+          4507000
+         ],
+         [
+          583340,
+          4507000
+         ],
+         [
+          583340,
+          4507030
+         ],
+         [
+          583300,
+          4507030
+         ],
+         [
+          583300,
+          4507000
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         583300,
+         4507000
+        ],
+        [
+         583340,
+         4507000
+        ],
+        [
+         583340,
+         4507030
+        ],
+        [
+         583300,
+         4507030
+        ],
+        [
+         583300,
+         4507000
+        ]
+       ]
+      ]
+     }
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       583300,
+       4507000
+      ],
+      [
+       583340,
+       4507000
+      ],
+      [
+       583340,
+       4507030
+      ],
+      [
+       583300,
+       4507030
+      ],
+      [
+       583300,
+       4507000
+      ]
+     ]
+    ]
+   },
+   "within": 0
+  },
+  {
+   "name": "a layer in a system with no code, which no map draws, keeps the shape as it is",
+   "layer": {
+    "type": "FeatureCollection",
+    "crs": {
+     "type": "name",
+     "properties": {
+      "name": "City grid",
+      "projected": true
+     }
+    },
+    "features": [
+     {
+      "type": "Feature",
+      "properties": {
+       "id": 1
+      },
+      "geometry": {
+       "type": "Polygon",
+       "coordinates": [
+        [
+         [
+          583300,
+          4507000
+         ],
+         [
+          583340,
+          4507000
+         ],
+         [
+          583340,
+          4507030
+         ],
+         [
+          583300,
+          4507030
+         ],
+         [
+          583300,
+          4507000
+         ]
+        ]
+       ]
+      }
+     }
+    ]
+   },
+   "edits": [
+    {
+     "op": "add",
+     "id": 2,
+     "values": {},
+     "geometry": {
+      "type": "Polygon",
+      "coordinates": [
+       [
+        [
+         10,
+         10
+        ],
+        [
+         30,
+         10
+        ],
+        [
+         30,
+         25
+        ],
+        [
+         10,
+         10
+        ]
+       ]
+      ]
+     },
+     "crs": "EPSG:4326"
+    }
+   ],
+   "expected": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       10,
+       10
+      ],
+      [
+       30,
+       10
+      ],
+      [
+       30,
+       25
+      ],
+      [
+       10,
+       10
+      ]
+     ]
+    ]
+   },
+   "within": 0
+  }
+ ]
+}

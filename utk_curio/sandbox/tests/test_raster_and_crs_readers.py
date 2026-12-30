@@ -163,6 +163,7 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "layers"): (1, "lists a vector file's layers with GDAL"),
     ("sandbox/reads/geo_open.py", "with_crs"): (1, "declares the coordinate system of a frame whose file named none"),
     ("sandbox/reads/geo_open.py", "in_crs"): (1, "turns a frame's coordinates into another coordinate system"),
+    ("sandbox/reads/geo_open.py", "geometry_in_crs"): (1, "turns a drawn shape's corners into its layer's coordinate system"),
     ("sandbox/reads/geo_open.py", "crs_to_wgs84_box"): (
         4, "builds the coordinate system a file names and turns a box in it into longitude and latitude",
     ),

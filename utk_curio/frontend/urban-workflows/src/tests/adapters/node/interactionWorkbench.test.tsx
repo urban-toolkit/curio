@@ -517,6 +517,30 @@ test("Split, a shape mode of a line picked in Edit, writes the line redrawn up t
   expect(screen.queryByTestId("interaction-split")).toBeNull();
 });
 
+test("a building that a script stored in a zone of UTM is picked and reshaped where the layer, in degrees, has it", async () => {
+  // Beside Wall Street: the call names the zone, as example 47's does, and the edit does not.
+  const lot = [[-74.0142, 40.709], [-74.0138, 40.709], [-74.0138, 40.7093], [-74.0142, 40.709]];
+  const geojsonObject = {
+    type: "FeatureCollection",
+    crs: { type: "name", properties: { name: "urn:ogc:def:crs:EPSG::4326" } },
+    features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [lot] }, properties: { building_id: 119, height: 240 } }],
+  };
+  mockSources = [{ ...BUILDINGS, geojsonObject }];
+  const site = [[583300, 4507000], [583340, 4507000], [583340, 4507030], [583300, 4507000]];
+  mountLive(LINKED, {
+    layer: "table_osm_buildings", key: "building_id", crs: "EPSG:32618",
+    edits: [{ op: "add", id: 2000, geometry: { type: "Polygon", coordinates: [site] }, values: { height: 60 } }],
+  });
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  await waitFor(() => expect(mapSession("map")?.active?.features.map((feature) => feature.id)).toEqual([119, 2000]));
+  const [before, added] = mapSession("map")!.active!.features;
+  expect(before.geometry!.coordinates).toEqual([lot]);
+  const [corners] = added.geometry!.coordinates;
+  expect(corners[0]).toEqual([expect.closeTo(-74.01385189, 7), expect.closeTo(40.70970538, 7)]);
+  expect(corners).toHaveLength(site.length);
+});
+
 /** Line *id* of the roads picked in Edit, with Split on, split at *t* along its one segment, as the map's click splits it. */
 async function splitRoad(pickOnMap: (details: Record<string, any>) => void, id: number, t: number) {
   pickOnMap(editSelection([id], "osm_id", "table_osm_roads"));

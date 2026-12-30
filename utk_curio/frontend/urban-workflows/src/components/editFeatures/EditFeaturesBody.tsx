@@ -623,6 +623,7 @@ export function EditFeaturesBody({
               layers={workbenchLayers}
               edits={edits}
               nodeLayer={ownLayer ?? null}
+              nodeCrs={settings?.crs}
               writable={editable}
               picked={picked}
               setPicked={setPicked}

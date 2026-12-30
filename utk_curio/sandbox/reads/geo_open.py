@@ -605,6 +605,27 @@ def in_crs(frame, crs):
     return frame.to_crs(crs)
 
 
+def geometry_in_crs(geometry, crs, into):
+    """The GeoJSON *geometry*, whose coordinates are in the coordinate system
+    *crs* names, in the one *into* names: corner by corner, what each holds
+    after its x and y kept. None when a corner has no place there."""
+    require("crs")
+    from pyproj import Transformer
+
+    move = Transformer.from_crs(crs, into, always_xy=True).transform
+
+    def moved(value):
+        if value and isinstance(value[0], (int, float)):
+            return [*move(value[0], value[1]), *value[2:]]
+        return [moved(part) for part in value]
+
+    def finite(value):
+        return all(map(finite, value)) if isinstance(value, list) else value is None or math.isfinite(value)
+
+    coordinates = moved(geometry["coordinates"])
+    return {**geometry, "coordinates": coordinates} if finite(coordinates) else None
+
+
 def crs_to_wgs84_box(crs, box):
     """*box*, ``[west, south, east, north]`` in the coordinate system *crs*
     names (a file's own words for it), in longitude and latitude
