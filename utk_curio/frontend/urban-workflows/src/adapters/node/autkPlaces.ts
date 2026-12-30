@@ -243,7 +243,8 @@ function lineAround(boxes: readonly Box[], unit: 'degrees' | 'metres' | null): F
  * a map stands at one or draws windows, a line around all its tables, so that
  * autk-db cuts none of them to another. None for a workspace of one table,
  * which nothing cuts. Throws, in words, for tables in systems that cannot be
- * laid over one another here.
+ * laid over one another here: neither the page nor the server knows one of them
+ * (utils/editFeatures/layerCoordinates `proj4Has`).
  */
 export async function areaLines(spec: any, sources: readonly Source[]): Promise<Source[]> {
     const lines: Source[] = [];
@@ -257,8 +258,10 @@ export async function areaLines(spec: any, sources: readonly Source[]): Promise<
         const [{ source: first, format }] = placed;
         let boxes = placed.map(({ box }) => box);
         if (placed.some((table) => table.format !== format)) {
-            const { isSupportedCrs, reprojectBounds } = await import('@urban-toolkit/autk-core');
-            const unknown = placed.find((table) => !isSupportedCrs(table.format));
+            const { reprojectBounds } = await import('@urban-toolkit/autk-core');
+            const { proj4Has } = await import('../../utils/editFeatures/layerCoordinates');
+            const known = await Promise.all(placed.map((table) => proj4Has(table.format)));
+            const unknown = placed[known.indexOf(false)];
             if (unknown) {
                 throw new Error(
                     `${tableKeyOf(unknown.source)} is in ${unknown.format}, which the page cannot lay over the other tables this node `

@@ -67,8 +67,8 @@ const HELD_TABLES_CRS = 'EPSG:3395';
 // reads tables in more than one coordinate system, or looks out over tables
 // not known to be in metres, does not run and is a failure, which names each
 // table with its system (`systemsProblem`). A shade pass moves what it measures
-// to metres itself, so each of its tables may be in any system autk-core knows,
-// degrees among them: the step hands it copies in the system of the table whose
+// to metres itself, so each of its tables may be in a system of its own, in
+// degrees or in feet: the step hands it copies in the one of the table whose
 // rows it gives (`inOneSystem`), and its rows go on with the shapes they came
 // with.
 //
@@ -346,8 +346,9 @@ async function inOneSystem(
  * one a pass that measures what is seen from places (`seesFromPlaces`) cannot
  * measure in. The height it looks from and those of the buildings are in
  * metres, so it is one not known to be, but for a shade pass, whose tables are
- * moved to one system (`inOneSystem`) and to metres, from any that autk-core
- * knows. Null when it can.
+ * moved to one system (`inOneSystem`) and to metres, from any that the page or
+ * the server knows (utils/editFeatures/layerCoordinates `proj4Has`). Null when
+ * it can.
  */
 async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSystem | null>): Promise<string | null> {
     const read = shapesRead(pass, systems);
@@ -355,9 +356,10 @@ async function systemsProblem(pass: any, systems: ReadonlyMap<string, TableSyste
     let why = 'different coordinate systems';
     if (passKind(pass) === 'shade') {
         if (alike && read[0]?.unit === 'metres') return null;
-        const { isSupportedCrs } = await import('@urban-toolkit/autk-core');
-        if (read.every(({ id }) => isSupportedCrs(id))) return null;
-        why = 'a system Autark cannot move to metres here, and shade is measured in metres';
+        const { proj4Has } = await import('../../utils/editFeatures/layerCoordinates');
+        const known = await Promise.all(read.map(({ id }) => proj4Has(id)));
+        if (known.every(Boolean)) return null;
+        why = 'a system Curio cannot move to metres here, and shade is measured in metres';
     } else if (alike) {
         // In one system all of them, so the first says what they are in.
         const [system] = read;

@@ -2313,9 +2313,9 @@ by one, `"getFnv": "shade_minutes"`, and a Python node finds the names in the
 
 The pass measures in meters whatever its tables come in:
 
-- Each can be in degrees, in a zone of UTM or in World Mercator, as
-  OpenStreetMap layers come, whatever the others are in. One in feet fails a
-  compute step, and the node says what to do.
+- Each can be in any coordinate system that has a code, in degrees, in meters or
+  in feet, whatever the others are in. The node says what to do about one Curio
+  does not know.
 - A raster's cells are square in the zone of UTM of the areas. A map of it opens
   in that zone, in the node that measured it and in the next one. When the
   document's own [`workspaces`](#workspaces) puts the map in another system, the

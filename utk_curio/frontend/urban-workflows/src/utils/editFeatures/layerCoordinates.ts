@@ -126,7 +126,11 @@ const OFF_AT_MOST = 0.1;
 /** How far *at* is from *place* on the ground, in metres: the map's own grow with the latitude. */
 const offGround = (at: XY, place: XY): number => Math.hypot(at[0] - place[0], at[1] - place[1]) / Math.cosh(place[1] / 6378137);
 
-/** The way for the system *code* names, by what the server says of it, checked at the server's places, there and back. */
+/**
+ * The way for the system *code* names, by what the server says of it, checked
+ * at the server's places, there and back. One that is right goes into proj4's
+ * own list, which autk-core reads: a shade pass then takes it (`proj4Has`).
+ */
 function placedBy(code: string, { definition, places }: CoordinateSystem): System {
   let coordinates: LayerCoordinates | null = null;
   try {
@@ -139,7 +143,10 @@ function placedBy(code: string, { definition, places }: CoordinateSystem): Syste
   } catch {
     // proj4 has no projection of that kind.
   }
-  if (coordinates) return { placing: { coordinates, problem: null } };
+  if (coordinates) {
+    proj4.defs(code, definition);
+    return { placing: { coordinates, problem: null } };
+  }
   const beside = `coordinate system, ${definition.name} (${code}), they could draw beside its features.`;
   return unplaced(`in its ${beside} Change it to EPSG:4326 upstream.`, `in the map's ${beside} Set coordinateFormat to EPSG:3395 in the map's document.`);
 }
@@ -190,6 +197,21 @@ function learn(code: string): void {
       keep(code, unplaced(`the server gave no answer about its ${again}`, `the server gave no answer about the map's ${again}`));
     },
   );
+}
+
+/** Whether proj4 has the system *code* names in its list, once the server, asked for one it lacks, has answered. */
+export function proj4Has(code: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const look = (): void => {
+      const { coordinates, problem } = systemOf(code).placing;
+      if (!coordinates && problem === null) return;
+      end();
+      resolve(coordinates !== null);
+    };
+    const end = subscribe(look);
+    learn(code);
+    look();
+  });
 }
 
 /**

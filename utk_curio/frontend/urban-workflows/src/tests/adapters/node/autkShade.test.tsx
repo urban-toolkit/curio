@@ -4,10 +4,10 @@
  * autkPlaces), over a block whose shade is worked out by hand
  * (fixtures/shade-by-hand.json).
  *
- * - It gives the same minutes for tables in a zone of UTM, in degrees and in
- *   either Mercator, and for each in one of its own, since it measures in
- *   metres itself. A table in a system Autark cannot move there is refused, in
- *   words.
+ * - It gives the same minutes for tables in a zone of UTM, in degrees, in
+ *   either Mercator and in feet, and for each in one of its own, since it
+ *   measures in metres itself. A table in a system neither the page nor the
+ *   server knows is refused, in words.
  * - Each row holds what was measured at its top, and a second measure takes
  *   the place of the first. Rows measured by a column have no shape, and go on.
  * - Cells go on as a raster of the zone they were measured in, its bands named
@@ -57,8 +57,10 @@ import fs from 'fs';
 import path from 'path';
 import { applyComputeBlocks } from '../../../adapters/node/autkComputeBlocks';
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import { coordinateSystemsApi, type CoordinateSystem } from '../../../api/coordinateSystemsApi';
+import recorded from '../../../utils/editFeatures/layerCoordinates.cases.json';
 import { decodeRasterEnvelope } from '../../../utils/raster/rasterWire';
-import { grammarBuild, computeRuns, gpuErrors, resetComputeStandIns } from '../../_support/autkComputeStandIns';
+import { autkCoreBuild, grammarBuild, computeRuns, gpuErrors, resetComputeStandIns } from '../../_support/autkComputeStandIns';
 import {
   drawnExports, grammarComputes, grammarRuns as mockRuns, inputsByPath, resetAutkNodeMocks,
 } from '../../_support/autkNodeMocks';
@@ -238,15 +240,51 @@ describe('a shade pass in a compute step', () => {
     expect(twice.tables.city.geojson).toBe(mixed[0].geojson);
   });
 
-  test('says what to do about a table in feet, alone or beside others, and runs nothing', async () => {
-    const inFeet = (collection: any) => ({ ...collection, crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:EPSG::2263' } } });
-    const why = 'shade: this pass reads tables in a system Autark cannot move to metres here, and shade is measured in metres: ';
-    const bring = 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the Autark node that loads it.';
-    expect((await stepOver(sceneLayers().map((layer) => ({ ...layer, geojson: inFeet(layer.geojson) })), shadePass())).failures)
-      .toEqual([`${why}yards in EPSG:2263, city in EPSG:2263. ${bring}`]);
-    expect((await stepOver(withTable('yards', inFeet(sceneTable('yards'))), shadePass())).failures)
-      .toEqual([`${why}yards in EPSG:2263, city in ${ZONE}. ${bring}`]);
-    expect(computeRuns.sun).not.toHaveBeenCalled();
+  describe('over tables in a system only the server knows, such as one in feet', () => {
+    /** Illinois East in feet, in PROJ's words. */
+    const FEET = '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-88.3333333333333 +k=0.999975 +x_0=300000 +y_0=0 +ellps=GRS80 +units=us-ft +no_defs';
+    /**
+     * What the server answers for it, as it is recorded. The page and autk-core
+     * have one list of systems, where the answer goes; jest's build of
+     * autk-core has one of its own, and is told here.
+     */
+    const answer = async (code: string): Promise<CoordinateSystem> => {
+      autkCoreBuild().registerCrs(code, FEET);
+      return recorded['EPSG:3435'] as unknown as CoordinateSystem;
+    };
+    /** The table *name* of the block in those feet, its system named by *code*. */
+    const inFeet = (name: SceneTable, code = 'EPSG:3435') =>
+      ({ ...sceneTable(name, FEET), crs: { type: 'name', properties: { name: `urn:ogc:def:crs:${code.replace(':', '::')}` } } });
+    const allInFeet = (code?: string) => sceneLayers().map((layer) => ({ ...layer, geojson: inFeet(layer.name as SceneTable, code) }));
+    let read: jest.SpyInstance;
+    beforeEach(() => { read = jest.spyOn(coordinateSystemsApi, 'read').mockImplementation(answer); });
+    afterEach(() => read.mockRestore());
+
+    test('gives the same minutes, alone or beside others, and its rows where their own table lies, and asks once', async () => {
+      for (const over of [allInFeet(), withTable('yards', inFeet('yards')), withTable('city', inFeet('city'))]) {
+        const { shade } = await measure(shadePass(), ZONE, over);
+        holds(rowsOf(shade), BY_HAND.inside);
+        const yards = over.find(({ name }) => name === 'yards')!.geojson as any;
+        expect(shade.geojson.crs).toEqual(yards.crs);
+        expect(shade.geojson.features.map((row: any) => row.geometry)).toEqual(yards.features.map((row: any) => row.geometry));
+      }
+      cellsHold((await measure(shadePass('cells'), ZONE, allInFeet())).shade.geojson);
+      expect(read.mock.calls).toEqual([['EPSG:3435']]);
+    });
+
+    test('says what to do where the server does not know it, or gives no answer, and runs nothing', async () => {
+      const why = 'shade: this pass reads tables in a system Curio cannot move to metres here, and shade is measured in metres: ';
+      const bring = 'Bring them into one, in metres, with to_crs in the Python node that makes a table, or with workspaces in the Autark node that loads it.';
+      read.mockResolvedValue(null);
+      expect((await stepOver(allInFeet('EPSG:2263'), shadePass())).failures).toEqual([`${why}yards in EPSG:2263, city in EPSG:2263. ${bring}`]);
+      expect((await stepOver(withTable('yards', inFeet('yards', 'EPSG:2263')), shadePass())).failures).toEqual([`${why}yards in EPSG:2263, city in ${ZONE}. ${bring}`]);
+      read.mockRejectedValue(new Error('the server gave no answer'));
+      expect((await stepOver(allInFeet('EPSG:2236'), shadePass())).failures).toEqual([`${why}yards in EPSG:2236, city in EPSG:2236. ${bring}`]);
+      expect(computeRuns.sun).not.toHaveBeenCalled();
+      // The next run asks again.
+      read.mockImplementation(answer);
+      holds(rowsOf((await measure(shadePass(), ZONE, allInFeet('EPSG:2236'))).shade), BY_HAND.inside);
+    });
   });
 
   test('fails with what the graphics card said when it refuses the pictures', async () => {

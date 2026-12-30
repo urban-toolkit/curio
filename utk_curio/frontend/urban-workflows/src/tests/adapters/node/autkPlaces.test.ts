@@ -14,6 +14,9 @@
 jest.mock('@urban-toolkit/autk-core', () => require('../../_support/autkComputeStandIns').autkCoreBuild(), { virtual: true });
 
 import { AREA_TABLE, areaLines, countedLoads, loadedAlone, workspacesForPlaces } from '../../../adapters/node/autkPlaces';
+import { coordinateSystemsApi, type CoordinateSystem } from '../../../api/coordinateSystemsApi';
+import recorded from '../../../utils/editFeatures/layerCoordinates.cases.json';
+import { autkCoreBuild } from '../../_support/autkComputeStandIns';
 
 type Table = { type: string; outputTableName: string; geojsonObject: any; coordinateFormat: string; workspace?: string };
 
@@ -249,6 +252,21 @@ describe('the line around the tables of a workspace', () => {
     expect(line.coordinateFormat).toBe(UTM);
     // The eye stands 4 m west and 7 m south of the city's corner, and the line goes 10 m further.
     expect(boxOf(line).map(Math.round)).toEqual([X - 14, Y - 17, X + 30, Y + 30]);
+  });
+
+  test('holds a table in a system only the server knows, such as one in feet, beside others', async () => {
+    const FEET = '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-88.3333333333333 +k=0.999975 +x_0=300000 +y_0=0 +ellps=GRS80 +units=us-ft +no_defs';
+    // The page and autk-core have one list of systems, where the answer goes. jest's build of autk-core has its own, and is told here.
+    const read = jest.spyOn(coordinateSystemsApi, 'read').mockImplementation(async (code) => {
+      autkCoreBuild().registerCrs(code, FEET);
+      return recorded['EPSG:3435'] as unknown as CoordinateSystem;
+    });
+    const inFeet = table('eyes', 'EPSG:3435', [point(autkCoreBuild().createCoordinateTransform(UTM, FEET)([X + 40, Y - 50]))]);
+    const [line] = await areaLines({ map: standing }, [city, inFeet]);
+    expect(read.mock.calls).toEqual([['EPSG:3435']]);
+    read.mockRestore();
+    expect(line.coordinateFormat).toBe(UTM);
+    expect(boxOf(line).map(Math.round)).toEqual([X - 10, Y - 60, X + 50, Y + 30]);
   });
 
   test('is refused, in words, for tables the page cannot lay over one another', async () => {
