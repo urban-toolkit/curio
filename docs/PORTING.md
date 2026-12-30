@@ -216,7 +216,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 - **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
 - **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row. Then count what the picture shows, not what the chart holds: a brush over nine places once drew six.
-- **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. A tile under 200 by 150 opens at 525 by 350, over its neighbors.
+- **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. The frame goes around all of a scenario's tiles, so keep them together, with no other tile between. A tile under 200 by 150 opens at 525 by 350, over its neighbors. The page fits every tile into the window, so lay them out wider than high.
 - **Say again what a layer is** when a Python node makes a new table of it: `table.metadata = {"layerType": "buildings"}`. An `assign` or a `merge` drops it, and a map then draws the buildings flat.
 - **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 
@@ -267,7 +267,7 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 - **Take data anyone can load,** in this order: a dataset the Data Catalog has, a source the Discovery Catalog has, an OpenStreetMap extract built with [`build_example_pbfs.py`](../scripts/build_example_pbfs.py), a new source.
 - **Open with the data in place.** Big files are read where they are. The part that your dataflow's own run reads comes with Curio, and `downloadOnFirstUse` in the manifest keeps it out of the pip package.
 - **Size has two ends:** the smallest area on which the method still says something, and the largest that fits a run. Try the area next to yours too. If the answer changes, the walkthrough says so.
-- **Time a run before you settle.** A hosted Curio stops a node after 5 minutes unless its operator sets another limit (`--exec-timeout`), and a dashboard carries at most 25 MB of data. Stay under three quarters of that time, since a busy server is slower.
+- **Time a run before you settle.** A hosted Curio stops a node after 5 minutes unless its operator sets another limit (`--exec-timeout`), and a dashboard carries at most 25 MB of data, the inputs of a code node pinned for its controls not among them. Stay under three quarters of that time, since a busy server is slower.
 
 *Tile2Net:* maps stream Cook County's photo, and the 1,216 tiles that 41 and 42 read come with Curio. Screen Tiles flags nothing in 400 tiles, and 140 of them in 960. Those 960 take about a minute on a GPU and ten minutes on a CPU, so the walkthrough says that it needs a GPU.
 
@@ -276,7 +276,7 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 - **Against the original.** Run the original once on a small input. Commit the input, its output, and the script that made them, which names the original's commit and environment. A test runs your code on that input and states how close it must come, as [`test_scout_routing.py`](../utk_curio/backend/tests/test_packages/test_scout_routing.py) and [`test_scout_shadow.py`](../utk_curio/backend/tests/test_packages/test_scout_shadow.py) do. If its data is too large to commit, record the run on made-up input of the same form. If the original does not run, compare with a number the paper prints or a case worked out by hand, and say so on the page.
 - **Against an exact answer, with nothing approximated.** When a setting trades exactness for time, turn it off for this comparison, then say what it costs. In [47](examples/47-central-park-tower-shadows.md), the default moves a spot by 3 minutes a day. Without it, the graphics card and exact rays give the same minutes.
 - **For a way to draw,** compare what lies behind the marks, not the picture: the value of each piece, and the place and length of each mark.
-- **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged.
+- **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged. Add a few real blocks of a dense city, which are rougher than what one makes up.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
 - **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are.
 - **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.

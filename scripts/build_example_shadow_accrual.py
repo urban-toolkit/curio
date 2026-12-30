@@ -597,7 +597,7 @@ LAYOUT = {
     "what-to-show": (18, 500, 864, 190), "shade-map": (18, 700, 864, 560),
     "change-in-shade": (940, 450, 445, 190), "what-changed": (1395, 450, 445, 190), "change-map": (940, 650, 900, 610),
     "casters-map": (1850, 450, 900, 810), "top-buildings": (1850, 1270, 900, 520),
-    "month-weights": (0, 1290, 900, 130), "weighted-shade": (0, 1430, 445, 360), "shade-by-month": (455, 1430, 445, 360), "score-map": (940, 1270, 900, 520),
+    "month-weights": (0, 1290, 900, 150), "weighted-shade": (0, 1450, 445, 340), "shade-by-month": (455, 1450, 445, 340), "score-map": (940, 1270, 900, 520),
 }
 
 

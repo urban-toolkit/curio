@@ -157,7 +157,7 @@
         "dashboardX": 0,
         "dashboardY": 1290,
         "dashboardWidth": 900,
-        "dashboardHeight": 130
+        "dashboardHeight": 150
       },
       {
         "id": "days-and-hours",
@@ -1476,9 +1476,9 @@
         "title": "Shade by month",
         "dashboardPinned": true,
         "dashboardX": 455,
-        "dashboardY": 1430,
+        "dashboardY": 1450,
         "dashboardWidth": 445,
-        "dashboardHeight": 360
+        "dashboardHeight": 340
       },
       {
         "id": "weighted-shade",
@@ -1497,9 +1497,9 @@
         "title": "Weighted shade",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 1430,
+        "dashboardY": 1450,
         "dashboardWidth": 445,
-        "dashboardHeight": 360
+        "dashboardHeight": 340
       },
       {
         "id": "score-by-weight",
