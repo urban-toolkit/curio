@@ -76,8 +76,8 @@ minutes here.
 park["time_zone"] = "America/New_York"
 ```
 
-**Around the park** is the ground within 100 m of it. **Streets** loads those in it, **Buildings around the park** keeps
-the 74 that reach into it, and the maps show it.
+**Around the park** is the ground within 100 m of it, a distance its widget sets. **Streets** loads those in it,
+**Buildings around the park** keeps the 74 that reach into it, and the maps show it.
 
 ## Step 2: Set the day and the hours once
 
@@ -158,7 +158,8 @@ shade one place. Click a bar, and its building lights up on **Those buildings on
 2. Click **Run All**. The five cases follow.
 
 No bench is in the sun all three hours now, and 6 of the 47 never are. Centre Street, on the park's east side, is the
-sunniest, with 58 minutes. Buildings farther south reach the park, so 25 Park Row leads, with 24% of the shade.
+sunniest, with 58 minutes. The sun is low, so buildings farther south reach the park too, such as 28 Liberty, 420 m
+away. 25 Park Row leads, with 24% of the shade.
 
 Try another hour too, such as `15:00` in **Start by the clock** on the June solstice.
 
@@ -169,8 +170,8 @@ which makes 205,860 for a whole year, so pick a season instead.
 ## Dashboard
 
 **Day and hours** and the eight views are pinned to the dataflow's dashboard. A visitor needs no account to change the
-day, the length of lunch or the step. **Day and hours** then runs on Curio's server, and the Shade nodes in the visitor's
-own browser. Without WebGPU they cannot, and say so: the charts keep what was saved, and the maps do not draw.
+day, the length of lunch or the step. **Day and hours** then runs on Curio's server, and the Shade nodes in the
+visitor's own browser. Without WebGPU they cannot, and say so: the charts keep what was saved, and the maps do not draw.
 
 A chart writes the day and the hours above it. A map's legend is a fixed text, so it says **at lunchtime**, which
 **Day and hours** beside it sets.
@@ -187,8 +188,8 @@ Every other node keeps its code and its settings.
 
 - **A place of another source,** such as a layer of your Data Catalog, works too, in any coordinate system that has a
   code. For a dashboard that people open without an account, keep degrees, a UTM zone of WGS 84 or World Mercator.
-- **One node that loads several layers,** such as an Autark node that loads a city, can feed all three circles. Each Shade
-  node then has to name the layer it takes, by its tag: see
+- **One node that loads several layers,** such as an Autark node that loads a city, can feed all three circles. Each
+  Shade node then has to name the layer it takes, by its tag: see
   [What to connect](../../packages/curio.shade@1/README.md#what-to-connect).
 - **In a map,** list the ground around your place first, as here. Autark cuts every later layer to the first one's
   outline. Then name what was measured as its node does, `shade` or `casters`.
@@ -196,14 +197,14 @@ Every other node keeps its code and its settings.
 ## What it leaves out
 
 - **Only buildings cast shade.** Trees, awnings, bridges and clouds do not. In March the park's trees are bare. In June
-  they shade many of the benches that this counts as sunny.
+  they shade benches that this counts as sunny.
 - **A building with no height stands 6 m tall,** which is too low for most, so its neighbors look sunnier than they are.
   132 of the 5,033 pieces have none, 5 of them within 100 m of the park.
 - **The ground is flat,** and a bench is a point on it.
 - **A street is the middle of its roadway,** not its sidewalks. One with less than 40 m in the area is left out, and so
   are bridges and tunnels.
-- **A low sun reaches farther.** The box of **Buildings** is wide enough for lunch on any day. For the first and the last
-  hours of a day, widen it: a tower's shadow is then longer than 900 m.
+- **A low sun reaches farther.** The box of **Buildings** is wide enough for lunch on any day. For the first and the
+  last hours of a day, widen it: a tower's shadow is then longer than 900 m.
 - One building is not whole in the file, so **Buildings** leaves it out and says so. It is 37 m tall and 590 m away.
 
 At the edge of a shadow, a place can go either way. Exact rays through the same buildings give each of these streets the

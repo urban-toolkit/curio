@@ -147,12 +147,13 @@ def _answers(page, day: str) -> None:
         _wait_until(page, lambda chart=chart: set(WRITTEN[day]) <= set(page.evaluate(_WORDS_JS, chart) or []), True, f"{chart} writes {WRITTEN[day]}")
     assert f"In the sun all the time: {told['always']} of 47. At least half of it: {told['half']}." in page.evaluate(_WORDS_JS, BENCHES)
     # The one case with a map alone: the ends of its scale come from the ground as it was measured.
-    _wait_until(page, lambda: _scale(page, GROUND_MAP), ENDS[day], "the ends of the scale of the park's ground", timeout_ms=RUN_MS)
+    _wait_until(page, lambda: _ends_of_the_ground(page), ENDS[day], "the ends of the scale of the park's ground", timeout_ms=RUN_MS)
 
 
-def _scale(page, node: str) -> list[int]:
-    """The two ends of the scale in the legend of a map, to a minute."""
-    return [round(float(end)) for end in re.findall(r"\d+\.\d\d", node_locator(page, node).text_content() or "")][:2]
+def _ends_of_the_ground(page) -> list[int]:
+    """The two ends of the scale in the legend of the park's map, to a minute."""
+    ends = re.search(r"Minutes in shade at lunchtime\s*(\d+\.\d\d)\s*(\d+\.\d\d)", node_locator(page, GROUND_MAP).text_content() or "")
+    return [round(float(end)) for end in ends.groups()] if ends else []
 
 
 def _lights(page, view: str, key: str, expected: str, when: str) -> None:
