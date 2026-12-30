@@ -2199,11 +2199,10 @@ for (var hour = 7i; hour <= 19i; hour++) {
 return sunlight;
 ```
 
-The lesson here is the pass. To measure sunlight, use the
-[Shade package](../packages/curio.shade@1/README.md), whose nodes follow each
-building's own shape: over the same roads of the Chicago Loop this shader finds
-243 minutes a road, and they find 375
-([example 7](examples/07-autark-gpu-shader.md)).
+To measure sunlight, use the [Shade package](../packages/curio.shade@1/README.md)
+in place of this shader. Its nodes follow each building's own shape: they give a
+road of the Chicago Loop 375 minutes of sun on average
+([example 7](examples/07-autark-gpu-shader.md)), where these boxes leave it 243.
 
 ### Render passes
 

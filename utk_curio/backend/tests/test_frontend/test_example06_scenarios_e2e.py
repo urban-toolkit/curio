@@ -252,10 +252,14 @@ def _settled_done(page, node_id: str, node_type: str) -> None:
 
 
 def _stored(page, node_id: str) -> dict:
-    """*node_id*'s saved output, a layer, as the sandbox stores it."""
+    """*node_id*'s saved output, a layer, as the sandbox stores it: a Python
+    node's frame, or the envelope of an Autark node's one table, which the page
+    sent it as a dict."""
     artifact = page.evaluate(_OUTPUT_ARTIFACT_JS, node_id)
     assert artifact, f"{node_id} shows no saved output"
     stored = load_artifact_as_dict(artifact)
+    if stored["dataType"] == "dict":
+        stored = stored["data"]
     assert stored["dataType"] == "geodataframe", f"{node_id} gave {stored['dataType']}"
     return stored
 
@@ -263,25 +267,6 @@ def _stored(page, node_id: str) -> dict:
 def _rows(page, node_id: str) -> list[dict]:
     """The rows of *node_id*'s saved output, a layer, as the sandbox stores them."""
     return [feature["properties"] for feature in _stored(page, node_id)["data"]["features"]]
-
-
-def _layer_of(stored: dict):
-    """A stored layer, as the sandbox hands it to the page, rebuilt as the
-    frame it was: its columns in the order and of the types its schema names,
-    its outlines, and its coordinate system."""
-    import geopandas as gpd
-
-    data = stored["data"]
-    geometry = data.get("geometry_name") or "geometry"
-    name = ((data.get("crs") or {}).get("properties") or {}).get("name", "")
-    frame = gpd.GeoDataFrame.from_features(data["features"], crs=f"EPSG:{name.rsplit(':', 1)[-1]}" if name else None)
-    if geometry != "geometry":
-        frame = frame.rename_geometry(geometry)
-    frame = frame[list(stored["schema"])]
-    for column, dtype in stored["schema"].items():
-        if column != geometry and str(frame[column].dtype) != dtype:
-            frame[column] = frame[column].astype(dtype)
-    return frame
 
 
 # Before the page's own scripts: keep every Vega view by the element it draws
@@ -668,8 +653,10 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     # of its layer to the rule's.
     from utk_curio.backend.tests._support.scenario_changes import first_difference, numeric_tags, roads_change
     from utk_curio.sandbox.util.parsers import parseOutput
+    from utk_curio.sandbox.util.stored_inputs import read_stored
 
-    before, after = _layer_of(_stored(page, B_COMPUTE)), _layer_of(_stored(page, T_COMPUTE))
+    # Each as the node reads it: the sandbox's own reading of the envelope.
+    before, after = read_stored(_stored(page, B_COMPUTE)), read_stored(_stored(page, T_COMPUTE))
     tags = numeric_tags(before)
     assert tags, f"Back Bay's roads carry no numeric tag: {list(before.columns)}"
     expected = parseOutput(roads_change(before, after, kept=[*tags, *TOLD_NUMBERS]))

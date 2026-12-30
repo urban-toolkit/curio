@@ -7,9 +7,10 @@
  * already had, whose outputs may have changed since: a copy one of them feeds
  * reads Stale.
  *
- * Example 06's "Twice as tall", dropped into an empty dataflow, brings its
- * shadow step holding the layers it handed on and its Roads node, a Python
- * node, holding the roads its project saved. Both cards in the scenario's box
+ * Example 06's "Twice as tall", as it was before the Shade package's nodes and
+ * as it is written out here, dropped into an empty dataflow, brings its shadow
+ * step holding the layers it handed on and its Roads node, a Python node,
+ * holding the roads its project saved. Both cards in the scenario's box
  * read Stale, and the Roads card stayed so: a node holding its saved output
  * runs nothing.
  *
@@ -217,8 +218,9 @@ function specEdge(source: string, target: string) {
   return { id: `reactflow__edge-${source}out-${target}in`, source, target };
 }
 
-// Example 06's "Twice as tall", as the server plans its drop into a dataflow
-// that holds nothing of its set: the shadow step (its spec trimmed here), the
+// Example 06's "Twice as tall", as it was before the Shade package's nodes, a
+// step only a browser runs above a Python node, as the server plans its drop into
+// a dataflow that holds nothing of its set: the shadow step (its spec trimmed), the
 // map of the roads it hands on, and the Roads node, which takes the roads for
 // the chart. The map and the Roads node are its last nodes, which the set's
 // shared outcomes read; none of those lands with it alone. The Data Pool its
