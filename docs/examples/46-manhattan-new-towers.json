@@ -13,7 +13,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Where to build in Manhattan"
+        "title": "Where to build in Manhattan",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 560,
+        "dashboardHeight": 340
       },
       {
         "id": "city-ground",
@@ -215,7 +220,12 @@
             }
           ]
         },
-        "title": "Weights"
+        "title": "Weights",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 350,
+        "dashboardWidth": 560,
+        "dashboardHeight": 190
       },
       {
         "id": "measures",
@@ -231,7 +241,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Measures"
+        "title": "Measures",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 550,
+        "dashboardWidth": 560,
+        "dashboardHeight": 430
       },
       {
         "id": "neighborhood-score",
@@ -256,7 +271,12 @@
             }
           ]
         },
-        "title": "Neighborhood score"
+        "title": "Neighborhood score",
+        "dashboardPinned": true,
+        "dashboardX": 570,
+        "dashboardY": 0,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 130
       },
       {
         "id": "neighborhood-map",
@@ -272,7 +292,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Neighborhood map"
+        "title": "Neighborhood map",
+        "dashboardPinned": true,
+        "dashboardX": 570,
+        "dashboardY": 140,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 560
       },
       {
         "id": "neighborhood-table",
@@ -288,7 +313,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Neighborhood table"
+        "title": "Neighborhood table",
+        "dashboardPinned": true,
+        "dashboardX": 570,
+        "dashboardY": 710,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 270
       },
       {
         "id": "ranking",
@@ -304,7 +334,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Ranking"
+        "title": "Ranking",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 990,
+        "dashboardWidth": 560,
+        "dashboardHeight": 510
       },
       {
         "id": "density",
@@ -358,7 +393,12 @@
             }
           ]
         },
-        "title": "Density"
+        "title": "Density",
+        "dashboardPinned": true,
+        "dashboardX": 570,
+        "dashboardY": 990,
+        "dashboardWidth": 380,
+        "dashboardHeight": 510
       },
       {
         "id": "density-map",
@@ -374,7 +414,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Density map"
+        "title": "Density map",
+        "dashboardPinned": true,
+        "dashboardX": 960,
+        "dashboardY": 990,
+        "dashboardWidth": 780,
+        "dashboardHeight": 510
       },
       {
         "id": "picked-buildings",
@@ -451,7 +496,12 @@
             }
           ]
         },
-        "title": "Building score"
+        "title": "Building score",
+        "dashboardPinned": true,
+        "dashboardX": 1750,
+        "dashboardY": 0,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 130
       },
       {
         "id": "building-map",
@@ -480,7 +530,12 @@
             }
           ]
         },
-        "title": "Building map"
+        "title": "Building map",
+        "dashboardPinned": true,
+        "dashboardX": 1750,
+        "dashboardY": 140,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 560
       },
       {
         "id": "building-table",
@@ -496,7 +551,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Building table"
+        "title": "Building table",
+        "dashboardPinned": true,
+        "dashboardX": 1750,
+        "dashboardY": 710,
+        "dashboardWidth": 1170,
+        "dashboardHeight": 270
       },
       {
         "id": "landmarks",
@@ -512,7 +572,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Landmarks"
+        "title": "Landmarks",
+        "dashboardPinned": true,
+        "dashboardX": 1750,
+        "dashboardY": 990,
+        "dashboardWidth": 580,
+        "dashboardHeight": 510
       },
       {
         "id": "around-the-landmark",
@@ -547,7 +612,12 @@
             }
           ]
         },
-        "title": "Around the landmark"
+        "title": "Around the landmark",
+        "dashboardPinned": true,
+        "dashboardX": 2340,
+        "dashboardY": 990,
+        "dashboardWidth": 580,
+        "dashboardHeight": 190
       },
       {
         "id": "site",
@@ -728,14 +798,19 @@
             }
           ]
         },
-        "title": "Tower"
+        "title": "Tower",
+        "dashboardPinned": true,
+        "dashboardX": 18,
+        "dashboardY": 1564,
+        "dashboardWidth": 330,
+        "dashboardHeight": 520
       },
       {
         "id": "wide-impact",
         "type": "curio.builtin/autk-grammar",
         "x": 8220,
         "y": 2075,
-        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"view_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"building_id\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"eyes\",\n        \"sampling\": {\n          \"directions\": 36\n        }\n      },\n      \"camera\": {\n        \"fov\": 45,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 1500\n        }\n      },\n      \"tileSize\": 96,\n      \"aggregation\": {\n        \"type\": \"objects\"\n      }\n    },\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"sky_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\"\n        },\n        {\n          \"id\": \"landmark\",\n          \"dataRef\": \"landmark\",\n          \"type\": \"buildings\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"places\",\n        \"sampling\": {\n          \"directions\": 1,\n          \"pitchDeg\": 90\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"buildings\",\n      \"layerType\": \"buildings\",\n      \"query\": \"SELECT * EXCLUDE (properties), json_merge_patch(properties, properties->'compute', json_object('place_id', properties->>'building_id', 'shown', CASE WHEN (properties->>'design_block') IS NOT NULL THEN 'The new building' WHEN (properties->'compute'->>'result_pixels') = 'loss' THEN 'Loses view' WHEN (properties->'compute'->>'result_pixels') = 'gain' THEN 'Gains view' ELSE 'Other buildings' END)) AS properties FROM view_change WHERE (properties->'compute'->>'stands') <> 'before'\"\n    },\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"streets\",\n      \"layerType\": \"roads\",\n      \"query\": \"SELECT pieces.* EXCLUDE (properties), json_merge_patch(pieces.properties, sky_change.properties->'compute', json_object('place_id', 'street/' || (pieces.properties->>'piece_id'), 'shown', CASE (sky_change.properties->'compute'->>'result_sky') WHEN 'loss' THEN 'Loses sky' WHEN 'gain' THEN 'Gains sky' ELSE 'Under 1 point' END)) AS properties FROM pieces JOIN sky_change ON (pieces.properties->>'piece_id') = (sky_change.properties->>'piece_id')\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"around\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"input_1\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"eyes\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"places\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"pieces\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"view_change\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"sky_change\"\n    }\n  ]\n}",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"view_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"building_id\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"eyes\",\n        \"sampling\": {\n          \"directions\": 36\n        }\n      },\n      \"camera\": {\n        \"fov\": 45,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 1500\n        }\n      },\n      \"tileSize\": 96,\n      \"aggregation\": {\n        \"type\": \"objects\"\n      }\n    },\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"sky_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\"\n        },\n        {\n          \"id\": \"landmark\",\n          \"dataRef\": \"landmark\",\n          \"type\": \"buildings\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"places\",\n        \"sampling\": {\n          \"directions\": 1,\n          \"pitchDeg\": 90\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"buildings\",\n      \"layerType\": \"buildings\",\n      \"query\": \"SELECT * EXCLUDE (properties), json_merge_patch(properties, properties->'compute', json_object('compute', NULL, 'place_id', properties->>'building_id', 'shown', CASE WHEN (properties->>'design_block') IS NOT NULL THEN 'The new building' WHEN (properties->'compute'->>'result_pixels') = 'loss' THEN 'Loses view' WHEN (properties->'compute'->>'result_pixels') = 'gain' THEN 'Gains view' ELSE 'Other buildings' END)) AS properties FROM view_change WHERE (properties->'compute'->>'stands') <> 'before'\"\n    },\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"streets\",\n      \"layerType\": \"roads\",\n      \"query\": \"SELECT pieces.* EXCLUDE (properties), json_merge_patch(pieces.properties, sky_change.properties->'compute', json_object('compute', NULL, 'place_id', 'street/' || (pieces.properties->>'piece_id'), 'shown', CASE (sky_change.properties->'compute'->>'result_sky') WHEN 'loss' THEN 'Loses sky' WHEN 'gain' THEN 'Gains sky' ELSE 'Under 1 point' END)) AS properties FROM pieces JOIN sky_change ON (pieces.properties->>'piece_id') = (sky_change.properties->>'piece_id')\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"around\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"input_1\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"eyes\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"places\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"pieces\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"view_change\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"sky_change\"\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Measure what the tower takes from the views and from the sky.",
@@ -758,7 +833,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "What changes"
+        "title": "What changes",
+        "dashboardPinned": true,
+        "dashboardX": 358,
+        "dashboardY": 1564,
+        "dashboardWidth": 596,
+        "dashboardHeight": 520
       },
       {
         "id": "slender-tower",
@@ -870,14 +950,19 @@
             }
           ]
         },
-        "title": "Tower"
+        "title": "Tower",
+        "dashboardPinned": true,
+        "dashboardX": 1008,
+        "dashboardY": 1564,
+        "dashboardWidth": 330,
+        "dashboardHeight": 520
       },
       {
         "id": "slender-impact",
         "type": "curio.builtin/autk-grammar",
         "x": 8220,
         "y": 2859,
-        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"view_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"building_id\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"eyes\",\n        \"sampling\": {\n          \"directions\": 36\n        }\n      },\n      \"camera\": {\n        \"fov\": 45,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 1500\n        }\n      },\n      \"tileSize\": 96,\n      \"aggregation\": {\n        \"type\": \"objects\"\n      }\n    },\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"sky_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\"\n        },\n        {\n          \"id\": \"landmark\",\n          \"dataRef\": \"landmark\",\n          \"type\": \"buildings\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"places\",\n        \"sampling\": {\n          \"directions\": 1,\n          \"pitchDeg\": 90\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"buildings\",\n      \"layerType\": \"buildings\",\n      \"query\": \"SELECT * EXCLUDE (properties), json_merge_patch(properties, properties->'compute', json_object('place_id', properties->>'building_id', 'shown', CASE WHEN (properties->>'design_block') IS NOT NULL THEN 'The new building' WHEN (properties->'compute'->>'result_pixels') = 'loss' THEN 'Loses view' WHEN (properties->'compute'->>'result_pixels') = 'gain' THEN 'Gains view' ELSE 'Other buildings' END)) AS properties FROM view_change WHERE (properties->'compute'->>'stands') <> 'before'\"\n    },\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"streets\",\n      \"layerType\": \"roads\",\n      \"query\": \"SELECT pieces.* EXCLUDE (properties), json_merge_patch(pieces.properties, sky_change.properties->'compute', json_object('place_id', 'street/' || (pieces.properties->>'piece_id'), 'shown', CASE (sky_change.properties->'compute'->>'result_sky') WHEN 'loss' THEN 'Loses sky' WHEN 'gain' THEN 'Gains sky' ELSE 'Under 1 point' END)) AS properties FROM pieces JOIN sky_change ON (pieces.properties->>'piece_id') = (sky_change.properties->>'piece_id')\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"around\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"input_1\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"eyes\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"places\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"pieces\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"view_change\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"sky_change\"\n    }\n  ]\n}",
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"view_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\",\n          \"objectIdProperty\": \"building_id\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"eyes\",\n        \"sampling\": {\n          \"directions\": 36\n        }\n      },\n      \"camera\": {\n        \"fov\": 45,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 1500\n        }\n      },\n      \"tileSize\": 96,\n      \"aggregation\": {\n        \"type\": \"objects\"\n      }\n    },\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"sky_change\",\n      \"writeBack\": true,\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"around\",\n          \"afterRef\": \"input_1\",\n          \"type\": \"buildings\"\n        },\n        {\n          \"id\": \"landmark\",\n          \"dataRef\": \"landmark\",\n          \"type\": \"buildings\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"places\",\n        \"sampling\": {\n          \"directions\": 1,\n          \"pitchDeg\": 90\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"buildings\",\n      \"layerType\": \"buildings\",\n      \"query\": \"SELECT * EXCLUDE (properties), json_merge_patch(properties, properties->'compute', json_object('compute', NULL, 'place_id', properties->>'building_id', 'shown', CASE WHEN (properties->>'design_block') IS NOT NULL THEN 'The new building' WHEN (properties->'compute'->>'result_pixels') = 'loss' THEN 'Loses view' WHEN (properties->'compute'->>'result_pixels') = 'gain' THEN 'Gains view' ELSE 'Other buildings' END)) AS properties FROM view_change WHERE (properties->'compute'->>'stands') <> 'before'\"\n    },\n    {\n      \"type\": \"sql\",\n      \"after\": \"compute\",\n      \"outputTableName\": \"streets\",\n      \"layerType\": \"roads\",\n      \"query\": \"SELECT pieces.* EXCLUDE (properties), json_merge_patch(pieces.properties, sky_change.properties->'compute', json_object('compute', NULL, 'place_id', 'street/' || (pieces.properties->>'piece_id'), 'shown', CASE (sky_change.properties->'compute'->>'result_sky') WHEN 'loss' THEN 'Loses sky' WHEN 'gain' THEN 'Gains sky' ELSE 'Under 1 point' END)) AS properties FROM pieces JOIN sky_change ON (pieces.properties->>'piece_id') = (sky_change.properties->>'piece_id')\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"around\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"input_1\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"eyes\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"places\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"pieces\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"view_change\"\n    },\n    {\n      \"type\": \"drop\",\n      \"after\": \"compute\",\n      \"dataRef\": \"sky_change\"\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Measure what the tower takes from the views and from the sky.",
@@ -900,14 +985,19 @@
         "metadata": {
           "keywords": []
         },
-        "title": "What changes"
+        "title": "What changes",
+        "dashboardPinned": true,
+        "dashboardX": 1348,
+        "dashboardY": 1564,
+        "dashboardWidth": 596,
+        "dashboardHeight": 520
       },
       {
         "id": "changes",
         "type": "curio.builtin/python-computation",
         "x": 8982,
         "y": 1599,
-        "content": "import geopandas as gpd\nimport pandas as pd\n\n# What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the\n# landmark sees, and of the sky over a street.\nnames, rows, totals = [!! names !!], [], []\nif len(names) != 2:\n    raise ValueError(f\"Name the two designs, in the order of the circles. There are {len(names)} names.\")\nfor design, given in zip(names, (input_0, input_1)):\n    buildings, streets = curio_layer(given, \"buildings\"), curio_layer(given, \"streets\")\n    new = buildings[buildings[\"shown\"] == \"The new building\"]\n    # A building has a row for each of its pieces, and counts once.\n    once = buildings[buildings[\"shown\"] != \"The new building\"].drop_duplicates(\"building_id\")\n    changed = once[once[\"shown\"] != \"Other buildings\"]\n    seen = changed[changed[\"before_pixels\"] > 0]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Building\", \"name\": changed[\"name\"].fillna(changed[\"building_id\"]), \"before\": changed[\"before_pixels\"] * 100,\n                                  \"after\": changed[\"after_pixels\"] * 100, \"change\": changed[\"change_pixels\"], \"place_id\": changed[\"place_id\"]}, geometry=changed.geometry, crs=changed.crs))\n    moved = streets[streets[\"shown\"] != \"Under 1 point\"]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Street\", \"name\": moved[\"name\"].fillna(\"A street with no name\"), \"before\": moved[\"before_sky\"] * 100,\n                                  \"after\": moved[\"after_sky\"] * 100, \"change\": moved[\"change_sky\"], \"place_id\": moved[\"place_id\"]}, geometry=moved.geometry, crs=moved.crs))\n    under = streets[streets[\"before_sky\"] > 0]\n    totals += [\n        (design, \"Height (m)\", new[\"design_height\"].max()), (design, \"Floor area (m2)\", new[\"design_floor_area\"].max()),\n        (design, \"Buildings that lose view of the landmark\", (changed[\"shown\"] == \"Loses view\").sum()),\n        (design, \"Buildings that gain view\", (changed[\"shown\"] == \"Gains view\").sum()),\n        (design, \"Mean change of their view (%)\", (seen[\"after_pixels\"] / seen[\"before_pixels\"] - 1).mean() * 100),\n        (design, \"Pieces of street that lose sky\", (streets[\"shown\"] == \"Loses sky\").sum()),\n        (design, \"Mean change of the sky over the streets (%)\", (under[\"after_sky\"] / under[\"before_sky\"] - 1).mean() * 100),\n    ]\nlisted = pd.concat(rows)\nlisted = listed.iloc[listed[\"change\"].abs().argsort()[::-1]]\nfacts = gpd.GeoDataFrame(pd.DataFrame(totals, columns=[\"design\", \"name\", \"after\"]).assign(what=\"Design\"), geometry=[None] * len(totals), crs=listed.crs)\nreturn pd.concat([facts, listed], ignore_index=True)\n",
+        "content": "import geopandas as gpd\nimport pandas as pd\n\n# What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the\n# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in.\nnames, rows, totals = [!! names !!], [], []\nif len(names) != 2:\n    raise ValueError(f\"Name the two designs, in the order of the circles. There are {len(names)} names.\")\nfor design, given in zip(names, (input_0, input_1)):\n    buildings, streets = curio_layer(given, \"buildings\"), curio_layer(given, \"streets\")\n    new = buildings[buildings[\"shown\"] == \"The new building\"]\n    # A building has a row for each of its pieces, and counts once.\n    once = buildings[buildings[\"shown\"] != \"The new building\"].drop_duplicates(\"building_id\")\n    changed = once[once[\"shown\"] != \"Other buildings\"]\n    seen = changed[changed[\"before_pixels\"] > 0]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Building\", \"name\": changed[\"name\"].fillna(changed[\"building_id\"]), \"before\": changed[\"before_pixels\"] * 100,\n                                  \"after\": changed[\"after_pixels\"] * 100, \"change\": changed[\"change_pixels\"], \"looks_before\": changed[\"before_looks\"] * 100,\n                                  \"looks_after\": changed[\"after_looks\"] * 100, \"place_id\": changed[\"place_id\"]}, geometry=changed.geometry, crs=changed.crs))\n    moved = streets[streets[\"shown\"] != \"Under 1 point\"]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Street\", \"name\": moved[\"name\"].fillna(\"A street with no name\"), \"before\": moved[\"before_sky\"] * 100,\n                                  \"after\": moved[\"after_sky\"] * 100, \"change\": moved[\"change_sky\"], \"place_id\": moved[\"place_id\"]}, geometry=moved.geometry, crs=moved.crs))\n    under = streets[streets[\"before_sky\"] > 0]\n    totals += [\n        (design, \"Height (m)\", new[\"design_height\"].max()), (design, \"Floor area (m2)\", new[\"design_floor_area\"].max()),\n        (design, \"Buildings that lose view of the landmark\", (changed[\"shown\"] == \"Loses view\").sum()),\n        (design, \"Of these, seen in fewer looks\", ((changed[\"shown\"] == \"Loses view\") & (changed[\"result_looks\"] == \"loss\")).sum()),\n        (design, \"Buildings that gain view\", (changed[\"shown\"] == \"Gains view\").sum()),\n        (design, \"Mean change of their view (%)\", (seen[\"after_pixels\"] / seen[\"before_pixels\"] - 1).mean() * 100),\n        (design, \"Pieces of street that lose sky\", (streets[\"shown\"] == \"Loses sky\").sum()),\n        (design, \"Mean change of the sky over the streets (%)\", (under[\"after_sky\"] / under[\"before_sky\"] - 1).mean() * 100),\n    ]\nlisted = pd.concat(rows)\nlisted = listed.iloc[listed[\"change\"].abs().argsort()[::-1]]\nfacts = gpd.GeoDataFrame(pd.DataFrame(totals, columns=[\"design\", \"name\", \"after\"]).assign(what=\"Design\"), geometry=[None] * len(totals), crs=listed.crs)\nreturn pd.concat([facts, listed], ignore_index=True)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List what each design changes, and put each design in a few numbers.",
@@ -941,7 +1031,12 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Designs side by side"
+        "title": "Designs side by side",
+        "dashboardPinned": true,
+        "dashboardX": 2340,
+        "dashboardY": 1190,
+        "dashboardWidth": 580,
+        "dashboardHeight": 310
       },
       {
         "id": "changes-by-row",
@@ -950,14 +1045,19 @@
         "y": 1064,
         "width": 620,
         "height": 420,
-        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"axis\": [\n      \"design\",\n      \"what\",\n      \"name\",\n      \"before\",\n      \"after\",\n      \"change\"\n    ],\n    \"filter\": [\n      {\n        \"attribute\": \"what\",\n        \"op\": \"!=\",\n        \"value\": \"Design\"\n      }\n    ],\n    \"columnFormats\": {\n      \"before\": \".3f\",\n      \"after\": \".3f\",\n      \"change\": \"+.3f\"\n    },\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"place_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
+        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"axis\": [\n      \"design\",\n      \"what\",\n      \"name\",\n      \"before\",\n      \"after\",\n      \"change\",\n      \"looks_before\",\n      \"looks_after\"\n    ],\n    \"filter\": [\n      {\n        \"attribute\": \"what\",\n        \"op\": \"!=\",\n        \"value\": \"Design\"\n      }\n    ],\n    \"columnFormats\": {\n      \"before\": \".3f\",\n      \"after\": \".3f\",\n      \"change\": \"+.3f\",\n      \"looks_before\": \".1f\",\n      \"looks_after\": \".1f\"\n    },\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"place_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List the buildings and the streets that change.",
         "metadata": {
           "keywords": []
         },
-        "title": "Changes by row"
+        "title": "Changes by row",
+        "dashboardPinned": true,
+        "dashboardX": 1980,
+        "dashboardY": 1510,
+        "dashboardWidth": 940,
+        "dashboardHeight": 574
       }
     ],
     "edges": [

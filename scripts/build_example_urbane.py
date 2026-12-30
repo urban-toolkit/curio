@@ -495,8 +495,10 @@ CAMERA_WIDGETS = [
 # Example 46: two designs
 # ---------------------------------------------------------------------------
 
-#: One column names a building or a piece of street alike, by which the list of changes and the maps light each other.
-PLACE_OF_A_BUILDING, PLACE_OF_A_STREET = "'place_id', properties->>'building_id'", "'place_id', 'street/' || (pieces.properties->>'piece_id')"
+#: What a pass measured moves from *compute* to columns of its own. One more names a building or a piece of street alike, by which
+#: the list of changes and the maps light each other.
+PLACE_OF_A_BUILDING = "'compute', NULL, 'place_id', properties->>'building_id'"
+PLACE_OF_A_STREET = "'compute', NULL, 'place_id', 'street/' || (pieces.properties->>'piece_id')"
 
 
 #: What the design does to a building's view, or to the sky over a street, in the words and the colors of the maps.
@@ -552,7 +554,7 @@ import geopandas as gpd
 import pandas as pd
 
 # What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the
-# landmark sees, and of the sky over a street.
+# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in.
 names, rows, totals = [!! names !!], [], []
 if len(names) != 2:
     raise ValueError(f"Name the two designs, in the order of the circles. There are {len(names)} names.")
@@ -564,7 +566,8 @@ for design, given in zip(names, (input_0, input_1)):
     changed = once[once["shown"] != "Other buildings"]
     seen = changed[changed["before_pixels"] > 0]
     rows.append(gpd.GeoDataFrame({"design": design, "what": "Building", "name": changed["name"].fillna(changed["building_id"]), "before": changed["before_pixels"] * 100,
-                                  "after": changed["after_pixels"] * 100, "change": changed["change_pixels"], "place_id": changed["place_id"]}, geometry=changed.geometry, crs=changed.crs))
+                                  "after": changed["after_pixels"] * 100, "change": changed["change_pixels"], "looks_before": changed["before_looks"] * 100,
+                                  "looks_after": changed["after_looks"] * 100, "place_id": changed["place_id"]}, geometry=changed.geometry, crs=changed.crs))
     moved = streets[streets["shown"] != "Under 1 point"]
     rows.append(gpd.GeoDataFrame({"design": design, "what": "Street", "name": moved["name"].fillna("A street with no name"), "before": moved["before_sky"] * 100,
                                   "after": moved["after_sky"] * 100, "change": moved["change_sky"], "place_id": moved["place_id"]}, geometry=moved.geometry, crs=moved.crs))
@@ -572,6 +575,7 @@ for design, given in zip(names, (input_0, input_1)):
     totals += [
         (design, "Height (m)", new["design_height"].max()), (design, "Floor area (m2)", new["design_floor_area"].max()),
         (design, "Buildings that lose view of the landmark", (changed["shown"] == "Loses view").sum()),
+        (design, "Of these, seen in fewer looks", ((changed["shown"] == "Loses view") & (changed["result_looks"] == "loss")).sum()),
         (design, "Buildings that gain view", (changed["shown"] == "Gains view").sum()),
         (design, "Mean change of their view (%)", (seen["after_pixels"] / seen["before_pixels"] - 1).mean() * 100),
         (design, "Pieces of street that lose sky", (streets["shown"] == "Loses sky").sum()),
@@ -660,8 +664,9 @@ WHAT_CHANGES = {"map": {**STREET_MAP, "camera": CLOSE, "layerRefs": [
 ]}}
 
 CHANGES_BY_ROW = {"plot": {
-    "dataRef": "input_0", "mark": "table", "axis": ["design", "what", "name", "before", "after", "change"], "filter": [{"attribute": "what", "op": "!=", "value": "Design"}],
-    "columnFormats": {"before": ".3f", "after": ".3f", "change": "+.3f"}, "events": ["click"], "selectFields": ["place_id"], **PLOT,
+    "dataRef": "input_0", "mark": "table", "axis": ["design", "what", "name", "before", "after", "change", "looks_before", "looks_after"],
+    "filter": [{"attribute": "what", "op": "!=", "value": "Design"}],
+    "columnFormats": {"before": ".3f", "after": ".3f", "change": "+.3f", "looks_before": ".1f", "looks_after": ".1f"}, "events": ["click"], "selectFields": ["place_id"], **PLOT,
 }}
 
 
@@ -879,7 +884,19 @@ SCENARIOS = [
     ("wide", "Wide tower", "80 by 120 feet, with 220,000 square feet of floors.", "#3567c7"),
     ("slender", "Slender tower", "65 by 65 feet, with the same floors.", "#e86a3c"),
 ]
-LAYOUT: dict = {}
+#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie wider
+#: than high: neighborhoods, then their buildings, each map under its own controls, and the two designs below, each in a frame of its
+#: own, 18 wide and 46 above it. *Picked buildings* is not there: the towers stand in one neighborhood, and nobody can mark a lot of
+#: another on a dashboard.
+LAYOUT = {
+    "the-question": (0, 0, 560, 340), "weights": (0, 350, 560, 190), "measures": (0, 550, 560, 430),
+    "neighborhood-score": (570, 0, 1170, 130), "neighborhood-map": (570, 140, 1170, 560), "neighborhood-table": (570, 710, 1170, 270),
+    "building-score": (1750, 0, 1170, 130), "building-map": (1750, 140, 1170, 560), "building-table": (1750, 710, 1170, 270),
+    "ranking": (0, 990, 560, 510), "density": (570, 990, 380, 510), "density-map": (960, 990, 780, 510),
+    "landmarks": (1750, 990, 580, 510), "around-the-landmark": (2340, 990, 580, 190), "designs": (2340, 1190, 580, 310),
+    "wide-tower": (18, 1564, 330, 520), "wide-changes": (358, 1564, 596, 520), "slender-tower": (1008, 1564, 330, 520), "slender-changes": (1348, 1564, 596, 520),
+    "changes-by-row": (1980, 1510, 940, 574),
+}
 
 
 def urbane() -> dict:
