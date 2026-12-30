@@ -39,10 +39,11 @@ jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps")
 
 import { act, waitFor } from "@testing-library/react";
 import { AutkMap, MapEvent } from "@urban-toolkit/autk-map";
+import { LayersInMemory } from "../../../adapters/node/autkLayersInMemory";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { viewRowsOf } from "../../../utils/references/viewSelections";
 import { pictureOfTheMountedView } from "../../../utils/viewPictures";
-import { inWorkspace, tablesLoaded } from "../../_support/autkDbOfMaps";
+import { inWorkspace } from "../../_support/autkDbOfMaps";
 import { layersOf, layOutCanvases, mapsMade } from "../../_support/autkMapWithoutGpu";
 import {
     apiModule, flowDashboard, flowEdges, flowNodes, inputsByPath, mapTilesLink, resetAutkNodeMocks, showToast, tileServiceLink,
@@ -86,6 +87,11 @@ const NOT_READABLE = {
 const PRIVATE = "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
     + "Once the owner adds that dataset to the dataflow, everyone who opens the dataflow or its dashboard sees it.";
 const HOURS_8 = 8 * 3_600_000;
+
+/** Each load of a layer: in memory, since the documents that ask only draw their input (adapters/node/autkDrawnDirectly). */
+let loads: jest.SpyInstance;
+/** The name of each table the node's runs loaded, in order. */
+const tablesLoaded = () => loads.mock.calls.map(([{ outputTableName }]) => outputTableName);
 
 const handedOn = jest.fn();
 const mint = apiModule.mintMapTiles;
@@ -162,7 +168,7 @@ beforeEach(() => {
     mockListRun.mockClear();
     inputsByPath.current = { walks: WALKS, files: FILES };
     mapsMade.length = 0;
-    tablesLoaded.length = 0;
+    loads = jest.spyOn(LayersInMemory.prototype, "loadGeojson");
     mockPlotted.length = 0;
     sessions += 1;
     mockSignIn = `ana-${sessions}`;
@@ -243,7 +249,7 @@ describe("a map that draws an input as map tiles", () => {
         await node.play();
         expect(node.lastOutput()).toEqual(DREW);
         expect(mapsMade.map(layersOf)).toEqual([["Photo", "input_0"]]);
-        expect(tablesLoaded).toEqual(["input_0"]);
+        expect(tablesLoaded()).toEqual(["input_0"]);
     });
 
     test("loads what the node's last document only drew so, once a layer of the next one draws it", async () => {
@@ -259,7 +265,7 @@ describe("a map that draws an input as map tiles", () => {
         inputsByPath.current.pair = several(FILES, WALKS);
         const node = mount({ path: "pair", dataType: "outputs" }, UNDER_WALKS);
         await node.play();
-        expect(tablesLoaded).toEqual(["input_1"]);
+        expect(tablesLoaded()).toEqual(["input_1"]);
         await node.receive([{ nodeId: "chart", details: { pick: { type: "POINT", data: [1], priority: 1 } }, priority: 1 }]);
         expect(await read("mapState")).toMatchObject({ input_1: { lit: [{ id: 1 }] } });
         expect((await viewRowsOf("map"))?.columns).toEqual(["id"]);

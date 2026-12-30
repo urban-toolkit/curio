@@ -120,6 +120,7 @@ describe("a document that only draws its input", () => {
     test.each([
         ["polylines", line], ["roads", line],
         ["points", point],
+        ["polygons", area], ["parks", area],
     ])("draws its %s, and makes no database", async (type, shape) => {
         const features = [0, 1].map((id) => ({ ...row(id, shape(id)), properties: { id, height: 12 } }));
         inputsByPath.current.tables = { dataType: "list", data: [{ name: "layer", type, geojson: collection(...features) }] };
@@ -178,6 +179,16 @@ describe("a document that only draws its input", () => {
         const { layerManager, camera } = mapsMade[0];
         const looksAt = camera.getLookAt().slice(0, 2).map((value: number, axis: number) => value + layerManager.origin[axis]);
         expect(looksAt).toEqual(inWorkspace(-87.65, 41.842).map((value) => expect.closeTo(value, 0)));
+        expect(mockMade).toEqual([]);
+    });
+
+    test("plots its rows in their order", async () => {
+        const node = mount(FROM_LOTS, {
+            plot: { dataRef: "input_0", mark: "bar", axis: ["id", "@transform"], transform: { preset: "binning-1d", options: { bins: 2 } } },
+        });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(mockPlotted).toEqual([[0, 1]]);
         expect(mockMade).toEqual([]);
     });
 

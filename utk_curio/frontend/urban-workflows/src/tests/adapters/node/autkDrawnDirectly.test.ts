@@ -32,6 +32,8 @@ const drawing = (...tables: any[]) => ({ map: refs(...tables.map((each) => each.
 
 const STREETS = table("streets", [line([0, 0], [1, 1]), line([1, 0], [2, 2])]);
 const CITY = table("city", [box(0, 0, 2, 2)]);
+/** Two areas side by side with a gap between them: the box around both holds what lies in the gap. */
+const BANKS = table("banks", [box(0, 0, 1, 2), box(3, 0, 4, 2)]);
 
 const why = (spec: any, onlyDraws = true) => whyDatabase(spec, onlyDraws, core);
 
@@ -39,6 +41,7 @@ describe("a document goes without autk-db", () => {
     test.each([
         ["polylines", line([0, 0], [1, 1])], ["roads", line([0, 0], [1, 1])],
         ["points", point(0, 0)],
+        ["polygons", box(0, 0, 1, 1)], ["surface", box(0, 0, 1, 1)], ["parks", box(0, 0, 1, 1)], ["water", box(0, 0, 1, 1)],
     ])("that draws a layer of %s", (layerType, shape) => {
         expect(why(drawing(table("layer", [shape], { layerType })))).toBeNull();
         expect(why({ plot: { dataRef: "layer" }, data: [table("layer", [shape], { layerType })] })).toBeNull();
@@ -53,6 +56,7 @@ describe("a document goes without autk-db", () => {
         ["of a second layer whose rows reach out of the box around the first", drawing(STREETS, table("roads", [line([1, 1], [9, 9])]))],
         ["of a second layer in another system", drawing(STREETS, table("stops", [point(111319, 111325)], { coordinateFormat: "EPSG:3857" }))],
         ["of a second layer with a row of no shape", drawing(STREETS, table("stops", [EMPTY, point(1, 1)]))],
+        ["of points on the areas under them", drawing(BANKS, table("stops", [point(0.5, 0.5), point(3.5, 1)]))],
     ])("%s", (_name, spec) => {
         expect(why(spec)).toBeNull();
     });
@@ -73,10 +77,26 @@ describe("a document goes through autk-db", () => {
         ["of trips", { ...drawing(STREETS), map: { ...refs("streets"), flowData: TRIPS } }, "a map draws trips"],
         ["of a raster over a layer", drawing(STREETS, RASTER), "heat is a raster"],
         ["of a table typed as windows", drawing(table("panes", [point(0, 0)], { layerType: "windows" })), "panes is a layer of windows"],
+        ["in a system only autk-db knows", drawing(STREETS, table("lots", [box(0, 0, 1, 1)], { coordinateFormat: "EPSG:26971" })),
+            "only it knows EPSG:26971, the system of lots, where a map knows EPSG:4326"],
+        ["of a layer no row of which has a shape", drawing(STREETS, table("rows", [EMPTY, EMPTY])), "no row of rows has a shape"],
         ["of a second layer with a row out of the box around the first", drawing(STREETS, table("stops", [point(1, 1), point(5, 5)])),
             "it cuts stops to streets, the first layer it loads"],
+        ["of a point in the gap between the areas under it", drawing(BANKS, table("stops", [point(0.5, 0.5), point(2, 1)])),
+            "it cuts stops to banks, the first layer it loads"],
+        ["of lines on areas, which it stores in another order", drawing(CITY, STREETS), "it cuts streets to city, the first layer it loads"],
+        ["of areas on areas", drawing(CITY, table("stops", [point(1, 1)]), table("parks", [box(0, 0, 1, 1)], { layerType: "parks" })),
+            "it cuts parks to city, the first layer it loads"],
+        ["of a second layer with a corner at a pole", drawing(STREETS, table("ice", [box(-180, -90, 180, -60)])), "a corner of its layers has no place on a map"],
     ])("%s", (_name, spec, said) => {
         expect(why(spec)).toBe(said);
+    });
+
+    test("of so many points on so many areas that looking at each would hold the page up", () => {
+        const blocks = Array.from({ length: 1000 }, (_, i) => box(i / 1000, 0, (i + 1) / 1000, 1));
+        const stops = (count: number) => table("stops", Array.from({ length: count }, (_, i) => point(((i % 1000) + 0.5) / 1000, 0.5)));
+        expect(why(drawing(table("blocks", blocks), stops(100)))).toBeNull();
+        expect(why(drawing(table("blocks", blocks), stops(20_000)))).toBe("it cuts stops to blocks, the first layer it loads");
     });
 });
 

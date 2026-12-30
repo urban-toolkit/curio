@@ -35,6 +35,7 @@ A_CENTIMETER = 0.01
 SHIPPED = {
     "lines": "datasets/data.cityofchicago.neighborhoods@1/data/neighborhoods.geojson",
     "points": "datasets/data.sideseeing.west-loop-corners@1/data/corners.geojson",
+    "areas": "datasets/data.usgs.quad-cities-waterways@1/data/waterways.geojson",
 }
 
 #: Run as ``node both_ways.mjs <what to do> <its settings, as JSON>``: loads
@@ -74,6 +75,13 @@ const CASES = {
     "rows with no shape": rows(point(...at(0, 0)), EMPTY, point(...at(5, 5))),
     "heights of their own": rows(point(...at(0, 0, 12.5)), point(...at(9, 9, 3))),
     "several points in one row, and two in one place": rows({ type: "MultiPoint", coordinates: [at(0, 0), at(4, 4)] }, point(...at(9, 9)), point(...at(9, 9))),
+  },
+  areas: {
+    plain: rows(area(box(0, 0, 8, 8)), area(box(10, 0, 8, 8)), area(box(20, 0, 8, 8))),
+    "rows with no shape": rows(area(box(0, 0, 8, 8)), EMPTY, area(box(10, 0, 8, 8))),
+    "heights of their own": rows(area(box(0, 0, 8, 8).map((corner) => [...corner, 7]))),
+    "several areas in one row, one with a hole": rows({ type: "MultiPolygon", coordinates: [[box(0, 0, 8, 8), box(2, 2, 3, 3).reverse()], [box(20, 0, 8, 8)]] }, parts(area(box(0, 20, 8, 8)), area(box(20, 20, 8, 8)))),
+    "one over the other, and one the other way round": rows(area(box(0, 0, 8, 8).reverse()), area(box(4, 4, 8, 8))),
   },
 };
 /** What autk-db refuses a whole layer for, though each has a shape a map can draw, or does without. */
