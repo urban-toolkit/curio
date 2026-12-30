@@ -16,6 +16,8 @@ a tower that stands outside everything measured and shades the yard.
   measured in and draws each where it lies, beside the city, and again once the
   dataflow is reopened. They reach a Python node as a rasterio dataset whose
   bands are named by their measures.
+- An area drawn in a Map Editor on such a map lands where it was drawn, in the
+  system its layer is in.
 - After an Autark node of one table, a pass and a drop name that table by its
   circle, and the step hands on its new table alone.
 
@@ -39,6 +41,8 @@ import struct
 from collections import Counter
 from pathlib import Path
 
+from playwright.sync_api import expect
+
 import pytest
 
 from .test_autark_view_impact_e2e import (
@@ -57,14 +61,40 @@ from .test_autark_view_impact_e2e import (
     _play,
     _stored,
 )
+from .test_map_edits_e2e import (
+    EDIT_TYPE,
+    RUN_MS,
+    _assert_linked,
+    _done,
+    _edited_map,
+    _edits_of,
+    _enter,
+    _fill_every_field,
+    _map,
+    _map_pixels,
+    _wait_for_count_of_edits,
+    _wait_for_redraw,
+)
+from .test_map_edits_e2e import _open as _open_action
+from .test_map_network_tools_e2e import EDIT, LOAD, MAP_TITLE, NAME
+from .test_map_network_tools_e2e import MAP as EDITED_MAP
+from .test_map_network_tools_e2e import _spec as _edited_flow
+from .test_widget_tags_e2e import _open_tab
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
     REPO_ROOT,
+    assert_in_view,
+    dismiss_toasts,
+    frame_nodes,
+    keep_drawing,
     load_artifact_as_dict,
     node_locator,
     play_node,
     require_owner_view,
+    run_all_and_wait,
     wait_for_node_done,
+    wait_for_node_still,
+    wait_for_run_guard_released,
 )
 
 pytestmark = pytest.mark.accounts
@@ -257,7 +287,7 @@ def test_the_shade_worked_out_by_hand_comes_out_of_a_step_a_map_and_a_database(a
         problems += _apart(_rows(step[name]), by_hand[name], f"the step's {name}")
     # Rows by the hour have no shape, and go on all the same.
     assert {feature["geometry"] is None for feature in step["by_hour"]["data"]["features"]} == {True}
-    # A wall that faces the sun's back is dark while it is due south, and one that faces it while it is in the north-west.
+    # A window to the north is in shade while the sun is due south, and one to the south while it is in the north-west.
     facing = {}
     for row in _rows(step["windows"]):
         normal = json.loads(row["normal"]) if isinstance(row["normal"], str) else row["normal"]
@@ -278,19 +308,29 @@ def test_the_shade_worked_out_by_hand_comes_out_of_a_step_a_map_and_a_database(a
     assert alike >= 0.99 * len(theirs), f"{len(theirs) - alike} of {len(theirs)} cells differ between the step and the map's node"
 
 
+def _place_on(view: dict, size: tuple[int, int], x: float, y: float) -> tuple[float, float]:
+    """Where a map that looks straight down shows the place *x* and *y* meters from the block's corner, in pixels of its canvas,
+    of *size*, by its own *view*: autk-map's lens is 45 degrees from top to bottom, and a map draws from an origin of its own."""
+    (width, height), corner = size, _block()["corner"]
+    reach = view["eye"][2] * math.tan(math.radians(22.5))
+    east, north = (corner[axis] + at - view["origin"][axis] - view["eye"][axis] for axis, at in enumerate((x, y)))
+    return width / 2 + east / reach * height / 2, height / 2 - north / reach * height / 2
+
+
+def _view_in_the_zone(page, node_id: str) -> dict:
+    """The view of the one map of *node_id*, which must have opened in the block's zone of UTM."""
+    view = page.evaluate(_VIEW_JS, node_id)
+    assert view and view.get("crs") == _block()["crs"], f"the map of a raster in {_block()['crs']} opened in {view and view.get('crs')}"
+    return view
+
+
 def _colors_of_cells(page, cells: dict) -> tuple[dict, Counter]:
     """The color the map draws each value in, and how many of *cells* it draws in another value's or in none: read at the middle
-    of each cell, on a map that looks straight down."""
-    picture, view = _picture(page, MAP), page.evaluate(_VIEW_JS, MAP)
-    assert view and view.get("crs") == _block()["crs"], f"the map of a raster in {_block()['crs']} opened in {view and view.get('crs')}"
-    width, height = picture.size
-    # autk-map's lens is 45 degrees from top to bottom, and a map draws from an origin of its own.
-    reach = view["eye"][2] * math.tan(math.radians(22.5))
-    corner = _block()["corner"]
+    of each cell."""
+    picture, view = _picture(page, MAP), _view_in_the_zone(page, MAP)
 
     def color_at(x: float, y: float) -> tuple[int, int, int]:
-        east, north = (corner[axis] + at - view["origin"][axis] - view["eye"][axis] for axis, at in enumerate((x, y)))
-        return picture.getpixel((int(width / 2 + east / reach * height / 2), int(height / 2 - north / reach * height / 2)))
+        return picture.getpixel(tuple(int(at) for at in _place_on(view, picture.size, x, y)))
 
     seen: dict = {}
     for place, values in cells.items():
@@ -357,6 +397,81 @@ return json.dumps({{
     node_locator(page, MAP).wait_for(state="visible", timeout=60000)
     colors, wrong = _colors_of_cells(page, cells)
     assert set(colors) == {0, 60, 90} and wrong.total() <= 0.01 * len(cells), (colors, wrong)
+
+
+#: A raster of 40 by 40 cells of 2 m over the block's corner, in its zone of UTM, and one area 20 m wide on it, in degrees.
+AREAS = """import geopandas as gpd
+import numpy as np
+import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
+X, Y = 583330, 4507340
+path = curio_output_file("ground.tif")
+with rasterio.open(path, "w", driver="GTiff", width=40, height=40, count=1, dtype="float32", crs="EPSG:32618",
+                   transform=from_origin(X, Y + 80, 2, 2)) as ground:
+    ground.write(np.arange(1600, dtype="float32").reshape(1, 40, 40))
+areas = gpd.GeoDataFrame({"area_id": [1], "name": ["yard"]}, geometry=[box(X + 5, Y + 5, X + 25, Y + 25)], crs=32618)
+return {"areas": areas.to_crs(4326), "ground": rasterio.open(path)}
+"""
+
+
+def test_an_area_drawn_in_a_map_editor_on_a_map_of_a_raster_in_a_zone_of_utm_lands_where_it_was_drawn(app_frontend, current_server, page):
+    from pyproj import Transformer
+
+    shown = {"map": {"layerRefs": [{"dataRef": "ground", "getFnv": "band_1"}, {"dataRef": "areas", "isPick": True, "selectFields": ["area_id"]}]}}
+    _enter(page, app_frontend, current_server, _edited_flow(AREAS, json.dumps(shown, indent=2)), "autark_area_in_a_zone", name=NAME)
+    run_all_and_wait(page, timeout_ms=RUN_MS)
+    for node_id, node_type in ((LOAD, ""), (EDIT, EDIT_TYPE), (EDITED_MAP, "curio.builtin/autk-grammar")):
+        _done(page, node_id, node_type)
+    wait_for_run_guard_released(page, timeout_ms=RUN_MS)
+    frame_nodes(page, [EDIT, EDITED_MAP])
+    _open_tab(page, EDIT, "output")
+    _assert_linked(page, EDIT, EDITED_MAP, MAP_TITLE)
+    _open_action(page, EDIT, "add", "areas")
+    expect(_edited_map(page, EDITED_MAP)).to_have_attribute("data-edit-mode", "draw")
+    frame_nodes(page, [EDIT, EDITED_MAP])
+    dismiss_toasts(page)
+    wait_for_node_still(page, EDITED_MAP)
+
+    # Four corners are clicked where the map's own view shows them, worked out apart from the Map Editor's tools.
+    corners = [(45, 40), (70, 40), (70, 60), (45, 60)]
+    before, view = _map_pixels(page, EDITED_MAP), _view_in_the_zone(page, EDITED_MAP)
+    box = page.locator(_map(EDITED_MAP)).bounding_box()
+    assert box, "the map has no layout box"
+    for corner in corners:
+        across, down = _place_on(view, before.size, *corner)
+        page.mouse.click(*assert_in_view(
+            page, box["x"] + across / before.width * box["width"], box["y"] + down / before.height * box["height"], f"{corner} on the map"))
+    page.keyboard.press("Enter")
+    form = node_locator(page, EDIT).get_by_test_id("interaction-property-form")
+    form.wait_for(state="visible", timeout=10000)
+    _fill_every_field(form)
+    keep_drawing(page, _map(EDITED_MAP))
+    form.get_by_test_id("interaction-form-submit").click()
+    code, _keywords = _wait_for_count_of_edits(page, EDIT, 1, "the area's add")
+    (added,) = _edits_of(code)[0]
+    assert (added["op"], added["geometry"]["type"]) == ("add", "Polygon"), added
+
+    # The layer is in degrees, and holds the area where it was clicked: a pixel of this map is about a quarter of a meter.
+    [ring] = added["geometry"]["coordinates"]
+    to_zone = Transformer.from_crs(4326, 32618, always_xy=True).transform
+    x0, y0 = _block()["corner"]
+    landed = [(east - x0, north - y0) for east, north in (to_zone(*corner) for corner in ring)]
+    assert landed[0] == landed[-1] and len(landed) == 5, landed
+    apart = [math.dist(at, corner) for at, corner in zip(landed, corners)]
+    assert max(apart) < 1, f"an area clicked at {corners} was stored at {landed}"
+
+    # The map, in the same view, draws it there, and changes nothing beside it.
+    _wait_for_redraw(page, EDITED_MAP, "the area's add")
+    after = _map_pixels(page, EDITED_MAP)
+
+    def changed_at(x: float, y: float) -> bool:
+        at = tuple(int(value) for value in _place_on(view, after.size, x, y))
+        return max(abs(a - b) for a, b in zip(before.getpixel(at), after.getpixel(at))) > 20
+
+    drawn = {place: changed_at(*place) for place in ((48, 43), (57, 50), (67, 57), (40, 50), (57, 65), (75, 50), (57, 35))}
+    assert drawn == {(48, 43): True, (57, 50): True, (67, 57): True, (40, 50): False, (57, 65): False, (75, 50): False, (57, 35): False}, drawn
 
 
 def test_a_pass_and_its_drops_name_the_one_table_of_an_autark_node_by_its_circle(app_frontend, current_server, page):

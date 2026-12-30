@@ -25,7 +25,7 @@ interaction edge links the two.
    draws a corner and a place between the lines is handed on there, and At a
    point picks the lines that meet where the map draws their corner.
 6. The same network as one item of a dict, beside a raster the map draws under
-   it: a line clicked is removed, and the raster stays. Commit edits hands the
+   it, in the raster's zone of UTM: a line clicked is removed, and the raster stays. Commit edits hands the
    dict on, and a Python node below reads both items by their names.
 
 In the node, Click ends each way of picking and Pan ends Split; nothing lies
@@ -770,9 +770,9 @@ def test_a_line_removed_from_a_dict_that_holds_a_raster_leaves_the_raster_on_the
 
     edit = node_locator(page, EDIT)
     _open(page, EDIT, "remove", ROADS)
-    # The map opens in the raster's own zone of UTM, and the tools wait until the server has said how that goes onto it.
+    # The map opens in the raster's own zone of UTM, where the lines, in degrees, are picked.
     assert page.evaluate("(id) => window.__curio_mapViews(id)[0].crs", MAP) == "EPSG:32616"
-    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select", timeout=30000)
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select")
     frame_nodes(page, [EDIT, MAP])
     dismiss_toasts(page)
     wait_for_node_still(page, MAP)
