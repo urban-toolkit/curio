@@ -385,11 +385,38 @@ export async function readInputPreview(value: unknown, forMap = false, whole = f
 }
 
 /**
- * The value *value*, an input's, holds, as a dataset widget it picks reads it
- * (`options.pickedBy`): from one read of the artifact it names, through the
- * same `/get-preview` a chip's hover reads, or the value itself when it is
- * inline. A table, a raster or a bundle of outputs is not read: undefined, as
- * nothing a widget is picked by. A failed read throws.
+ * Whether the node that feeds circle *slot* of *nodeId*, or one above it, was
+ * edited or failed after what it made (*execStatus*, the flow's
+ * `nodeExecStatus`, which marks an edited node alone): what the circle holds
+ * is then its last run's.
+ */
+export function changedSince(
+    nodeId: string,
+    slot: number,
+    edges: ScopeEdge[],
+    nodes: ScopeNode[],
+    execStatus: Record<string, string>,
+): boolean {
+    const wired = edges.filter(isDataEdge);
+    const above = new Set(
+        wired.filter((e) => e.target === nodeId && inputSlotOf(e.targetHandle) === slot).map((e) => e.source),
+    );
+    // The set grows as it is walked, up to the sources.
+    for (const id of above) {
+        const { tone } = outputStatus(nodes.find((n) => n.id === id), execStatus as Record<string, "stale" | "executed" | "errored">);
+        if (tone === "stale" || tone === "error") return true;
+        for (const edge of wired) if (edge.target === id) above.add(edge.source);
+    }
+    return false;
+}
+
+/**
+ * The value *value*, an input's, holds, as a dataset widget it picks or a menu
+ * it lists reads it (`options.pickedBy`, `options.choicesFrom`): from one read
+ * of the artifact it names, through the same `/get-preview` a chip's hover
+ * reads, or the value itself when it is inline. A table, a raster or a bundle
+ * of outputs is not read: undefined, as nothing a widget is picked by. A
+ * failed read throws.
  */
 export async function readInputValue(value: unknown): Promise<unknown> {
     if (value == null || value === "") return undefined;

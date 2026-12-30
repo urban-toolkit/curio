@@ -41,6 +41,9 @@ TRIED_ROWS = 20
 TRIED_ROWS_CHARS = 4_000
 #: The parts of a list described: as many inputs as an input contract lists.
 MAX_PARTS = MAX_SLOTS
+#: The texts shown of a list of texts, whole, as a menu's choices are picked by
+#: them: the first so many, as far as they fit in :data:`TRIED_ROWS_CHARS`.
+MAX_TEXTS = 50
 
 
 def _kept(value: object, keys: Mapping[str, str] | None = None, *, cut: bool = True) -> object:
@@ -162,9 +165,22 @@ def _fitted(summary: dict) -> dict:
     return summary
 
 
+def first_texts(texts: list, keys: Mapping[str, str] | None = None) -> list[str]:
+    """The first :data:`MAX_TEXTS` of *texts*, each whole, as far as they fit
+    in :data:`TRIED_ROWS_CHARS`, holding none of *keys* (:func:`_kept`)."""
+    shown, used = [], 0
+    for text in texts[:MAX_TEXTS]:
+        used += len(text)
+        if used > TRIED_ROWS_CHARS:
+            break
+        shown.append(_kept(text, keys, cut=False))
+    return shown
+
+
 def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: int = MAX_SAMPLE_ROWS) -> dict | None:
     """The smallest honest description of a ``/get`` preview payload, or None,
-    with the first *most* rows of each table in it that fit (:func:`_fitted`).
+    with the first *most* rows of each table in it that fit (:func:`_fitted`),
+    or the first texts of a list of texts (:func:`first_texts`) and how many it holds.
 
     Handles the three shapes the sandbox's ``parseOutput`` produces for node
     output: a dataframe (columns → lists), a geodataframe (GeoJSON), and
@@ -184,6 +200,10 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: i
             return _fitted(_from_column_dict(data, row_count=total_rows, keys=keys, most=most))
         if data_type == "geodataframe" and isinstance(data, dict):
             return _fitted(_from_geojson(data, row_count=total_rows, keys=keys, most=most))
+        if data_type == "list" and isinstance(data, list) and data and all(
+            isinstance(part, dict) and part.get("dataType") == "str" and isinstance(part.get("data"), str) for part in data
+        ):
+            return {"kind": "list", "texts": first_texts([part["data"] for part in data], keys), "count": len(data)}
         if data_type in ("outputs", "list", "tuple") and isinstance(data, list):
             parts = [summarize(part, keys, most=most) for part in data[:MAX_PARTS]]
             parts = [p for p in parts if p]
@@ -200,13 +220,15 @@ def summarize(preview: object, keys: Mapping[str, str] | None = None, *, most: i
 
 def with_fewer_rows(answer: object) -> object:
     """*answer*, which holds summaries (:func:`summarize`), with the first
-    :data:`MAX_SAMPLE_ROWS` rows of each table alone."""
+    :data:`MAX_SAMPLE_ROWS` rows of each table, and texts of each list, alone."""
     if isinstance(answer, list):
         return [with_fewer_rows(one) for one in answer]
     if not isinstance(answer, dict):
         return answer
     if "columns" in answer and isinstance(answer.get("sampleRows"), list):
         return {**answer, "sampleRows": answer["sampleRows"][:MAX_SAMPLE_ROWS]}
+    if answer.get("kind") == "list" and isinstance(answer.get("texts"), list):
+        return {**answer, "texts": answer["texts"][:MAX_SAMPLE_ROWS]}
     return {name: with_fewer_rows(one) for name, one in answer.items()}
 
 

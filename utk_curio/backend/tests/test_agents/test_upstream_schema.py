@@ -86,6 +86,39 @@ class TestSummarize:
         assert len(s["parts"]) == MAX_SLOTS
         assert len(us.summarize({"dataType": "outputs", "data": [POPULATION] * 6})["parts"]) == 6
 
+    def test_a_list_of_texts_is_told_by_its_first_texts_and_how_many_it_holds(self):
+        """An agent picks a menu's choice by the text itself, so each is whole,
+        and one that holds a saved key of the asker's is not shown."""
+        key = "not-a-real-key-0042"
+
+        def listed(*texts):
+            return {"dataType": "list", "data": [{"dataType": "str", "data": text} for text in texts]}
+
+        blocks = [f"block {n}" for n in range(us.MAX_TEXTS + 10)]
+        assert us.summarize(listed(*blocks)) == {
+            "kind": "list", "texts": blocks[:us.MAX_TEXTS], "count": us.MAX_TEXTS + 10,
+        }
+        long = "x" * (2 * us.MAX_VALUE_CHARS)
+        shown = us.summarize(listed(*[long] * us.MAX_TEXTS))["texts"]
+        assert set(shown) == {long} and len(long) * len(shown) <= us.TRIED_ROWS_CHARS
+        assert key not in str(us.summarize(listed("all of them", key), {"weather": key}))
+        # A list that holds another value is told by what each is, as before.
+        mixed = {"dataType": "list", "data": [*listed("a")["data"], {"dataType": "int", "data": 2}]}
+        assert us.summarize(mixed) == {"kind": "parts", "parts": [{"kind": "str"}, {"kind": "int"}]}
+
+    def test_a_lists_texts_are_left_out_where_a_tables_rows_are(self):
+        """An answer that is too long keeps the first few. An input's slot and
+        a check that everyone in the dataflow reads keep how many there are."""
+        from utk_curio.backend.app.agents.application.dataflow_tries import _without_rows
+        from utk_curio.backend.app.agents.domain.input_contract import _trim_schema
+
+        texts = {"kind": "list", "texts": ["a", "b", "c", "d"], "count": 4}
+        assert us.with_fewer_rows([{"output": texts}]) == [{"output": {**texts, "texts": ["a", "b", "c"]}}]
+        assert _trim_schema(texts) == {"kind": "list", "count": 4}
+        read = {"kind": "parts", "parts": [dict(texts)]}
+        _without_rows(read)
+        assert read == {"kind": "parts", "parts": [{"kind": "list", "count": 4}]}
+
     def test_an_unknown_shape_says_only_what_it_is(self):
         assert us.summarize({"dataType": "raster", "data": "x.tif"}) == {"kind": "raster"}
         assert us.summarize({"dataType": "", "data": None}) is None

@@ -12,6 +12,7 @@ import contextlib
 import uuid
 
 from utk_curio.backend.app.agents.application import askers as agents_askers
+from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import verify
 from utk_curio.backend.app.agents.domain import content
@@ -860,7 +861,9 @@ def _mint_node_settings_write(
         problems += node_settings.template_problems(change, behavior, label, lambda key: f"params.{key}")
     # Each value by its widget's rule, as the Widgets tab takes it.
     values, widget_problems = widget_grammar.parse_values(
-        params.get("widgets"), widgets, "params.widgets", label, lambda: _feeds(user_key, project_id, spec, node))
+        params.get("widgets"), widgets, "params.widgets", label, lambda: _feeds(user_key, project_id, spec, node),
+        lambda source_id, widget: node_outputs.menu_choices(
+            spec, source_id, widget, user_key=user_key, project_id=project_id, reader=loop_ctx.get("asker")))
     problems += widget_problems
     if problems:
         return agents_tool_rounds._refuse_params("; ".join(problems))

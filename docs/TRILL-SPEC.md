@@ -80,7 +80,7 @@ radio buttons. A number or slider widget takes `options.min`, `max`, `step` and
 list of its choices, a datetime `YYYY-MM-DDTHH:mm:ss` in local time, a date
 `YYYY-MM-DD`, and a location `{"lat": ..., "lon": ...}` in WGS84. A widget without a `default` takes
 its type's: `min` or 0 for a number or slider, `false` for a checkbox, the first
-choice for a choice, `[]` for the list types, `[0, 1]` for a range,
+of a choice's `options.choices`, `[]` for the list types, `[0, 1]` for a range,
 `1970-01-01T00:00:00` for a datetime, `1970-01-01` for a date,
 `{"lat": 0, "lon": 0}` for a location, and
 `""` otherwise. The node's
@@ -100,6 +100,14 @@ one fails the run. `metadata.datasetWidgets` records, by widget name, what a dro
 set each one to: `{id, title, format, refs}`, where `refs` are the ids the drop
 added to `metadata.datasetRefs` (a layer group's member layers), which the next
 drop on that widget replaces.
+
+A `choice` widget of a Python node can name an input in `options.choicesFrom`, in
+place of `options.choices`: `input_0`, whose value is the list of its choices, or
+`input_0.<key>`, the list under a key of the dict on that input. The choices are
+texts, at most 5,000. The file holds the text picked and not the list: a run
+reads the list before the node's code runs, and stops the node when the text is
+not in it. The number follows its input when a connection above it is deleted;
+`input_?` names an input whose own connection was deleted, which a run refuses.
 
 `metadata.selections` lists the node's selection tags, written only when it has
 any. Each entry is `{name, node, column, ids}`: `node` is the id of a Vega-Lite

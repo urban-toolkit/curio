@@ -405,6 +405,11 @@
               "pattern": "^input_\\d{1,3}(\\..+)?$",
               "description": "A dataset widget's input that picks its dataset among its choices: input_0, or input_0.camera for a key of the dict on circle 0."
             },
+            "choicesFrom": {
+              "type": "string",
+              "pattern": "^input_\\d{1,3}(\\..+)?$",
+              "description": "The input whose list of texts is a choice widget's choices, in place of choices: input_0, or input_0.schemes for a key of the dict on circle 0."
+            },
             "display": { "type": "string", "enum": ["dropdown", "radio"] },
             "min": { "type": "number" },
             "max": { "type": "number" },

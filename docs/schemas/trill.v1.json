@@ -372,6 +372,11 @@
               "pattern": "^input_(\\d+|\\?)(\\..+)?$",
               "description": "A dataset widget's input that picks its dataset among its choices: input_0, the value on circle 0, or input_0.camera, the value under the key camera of the dict on it. A run reads that value before it writes the node's code, and writes the dataset it picks. The number follows the input when the circles above it close up; input_? is one whose edge was deleted, which a run refuses."
             },
+            "choicesFrom": {
+              "type": "string",
+              "pattern": "^input_(\\d+|\\?)(\\..+)?$",
+              "description": "The input whose list of texts is a choice widget's choices, in place of `choices`: input_0, the list on circle 0, or input_0.schemes, the list under the key schemes of the dict on it. A run of the node, a Python one, reads that list before it writes the node's code and stops when the value picked is not in it. The number follows its input as that of pickedBy does."
+            },
             "display": { "type": "string", "enum": ["dropdown", "radio"], "description": "How a choice widget is drawn; a dropdown when absent." },
             "min": { "type": "number", "description": "A number or slider widget's smallest value. A slider needs it." },
             "max": { "type": "number", "description": "A number or slider widget's largest value. A slider needs it." },

@@ -110,6 +110,16 @@ class TestTheSharedCases:
             "holds no camera",
             "not a text",
             "only a Python node's code reads it",
+            # A menu whose choices another node hands on.
+            "is not in the list of",
+            "nothing is picked yet",
+            "hands on a table",
+            "hands on several values",
+            "hands on numbers",
+            "hands on a list that holds",
+            "hands on an empty list",
+            "hands on no schemes",
+            "takes its choices from input_?",
         ):
             assert kind in messages, kind
 
@@ -389,9 +399,42 @@ class TestThePatternsAreShared:
     def test_the_options_the_controls_read(self):
         options = re.search(r"export interface WidgetOptions \{(.*?)\n\}", self._ts("widgetModel.ts"), re.S)
         keys = re.findall(r"^\s*([a-z][A-Za-z]*)\?:", options.group(1), re.M)
-        assert keys == ["choices", "pickedBy", "display", "min", "max", "step", "units"]
+        assert keys == ["choices", "pickedBy", "choicesFrom", "display", "min", "max", "step", "units"]
         for schema in self._schemas():
             assert list(schema["properties"]["options"]["properties"]) == keys
+
+    @pytest.mark.parametrize("name", ["MAX_MENU_CHOICES", "MAX_PICK_CHARS"])
+    def test_the_limits_of_a_menu_are_one_number(self, name):
+        from utk_curio.backend.app.execution import code_references
+
+        written = re.search(rf"export const {name} = (\d+);", self._ts("widgetModel.ts"))
+        assert written and int(written.group(1)) == getattr(code_references, name)
+
+    def test_the_schemas_name_a_menus_input_as_a_picks(self):
+        """A saved dataflow's also takes ``input_?``, once the canvas deleted
+        that input's connection, which no template declares."""
+        names = ("input_0", "input_12.schemes", "input_?", "input_?.schemes", "input_0.", "input_", "input 0", "schemes")
+        saved, declared = (
+            [
+                [name for name in names if re.search(schema["properties"]["options"]["properties"][key]["pattern"], name)]
+                for key in ("choicesFrom", "pickedBy")
+            ]
+            for schema in self._schemas()
+        )
+        assert saved[0] == saved[1] == list(names[:4])
+        assert declared[0] == declared[1] == list(names[:2])
+
+    def test_a_menu_takes_so_many_texts_and_no_more(self):
+        from utk_curio.backend.app.execution.code_references import MAX_MENU_CHOICES, menu_choices
+
+        menu = {"name": "lot", "type": "choice", "options": {"choicesFrom": "input_0"}}
+        lots = [f"lot {n}" for n in range(MAX_MENU_CHOICES)]
+        assert menu_choices(menu, {"label": "Lots", "value": lots * 2}) == (lots, None)
+        assert menu_choices(menu, {"label": "Lots", "value": [*lots, "one more"]}) == (
+            None, "Lots hands on 5,001 texts. A menu takes at most 5,000: hand on fewer.",
+        )
+        # A table's missing text comes as NaN: no choice, as an empty text is none.
+        assert menu_choices(menu, {"value": [float("nan"), "lot 1", None]}) == (["lot 1"], None)
 
 
 class TestResolveCodeReferences:

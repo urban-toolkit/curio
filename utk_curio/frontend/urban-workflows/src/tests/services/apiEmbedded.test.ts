@@ -132,6 +132,16 @@ describe("fetchPreviewData on a standalone page", () => {
     expect(result.data).toEqual({ a: 1, b: 2 });
     expect(result.preview).toBeUndefined();
   });
+
+  test("a list is sent whole, so a menu offers every text it holds", async () => {
+    const blocks = rows(150).map((i) => `block ${i}`);
+    serve({ meta: {}, spec: {}, outputs: { "l.json": { dataType: "list", data: blocks, schema: {} } } });
+
+    const result = await fetchPreviewData("l.json");
+
+    expect(result.data).toEqual(blocks);
+    expect(result.preview).toBeUndefined();
+  });
 });
 
 describe("fetchRaster on a standalone page", () => {

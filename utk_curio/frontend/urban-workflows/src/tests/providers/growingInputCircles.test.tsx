@@ -569,6 +569,29 @@ describe('deleting an edge, with a dataset an input picks', () => {
     ]);
   });
 
+  test('a menu follows the input that lists its choices, here and on every other tab, and says when that one went', async () => {
+    bindToDoc();
+    const widgets = ['input_1.schemes', 'input_0'].map((choicesFrom, k) => ({
+      name: `menu_${k}`, type: 'choice', label: `Menu ${k}`, default: '', value: 'WSM6', options: { choicesFrom },
+    }));
+    await fedByThree(PYTHON, 'return [!! menu_0 !!]', { widgets });
+    const before = docDataflow();
+    const menus = () => [dataOf('t'), docDataflow().nodes.find((n: any) => n.id === 't').metadata]
+      .map((held) => held.widgets.map((w: any) => [w.value, w.options.choicesFrom]));
+    await disconnect('a');
+    expect(menus()).toEqual(Array(2).fill([['WSM6', 'input_0.schemes'], ['WSM6', 'input_?']]));
+    const listed = [0, 1].map((slot) => ({ slot, dataType: 'dict', value: { schemes: ['WSM6'] } }));
+    const written = (code: string) => resolveReferences(code, { widgets: dataOf('t').widgets, inputs: listed }, 'python');
+    expect(written('return [!! menu_0 !!]')).toEqual({ code: 'return "WSM6"', problems: [] });
+    expect(written('return [!! menu_1 !!]').problems.map((p) => p.message)).toEqual([
+      'Menu 1 takes its choices from input_?, and the edge for this input was deleted. '
+        + 'Edit the widget to take them from another input.',
+    ]);
+    // The version before put back.
+    await theServerMakesIt(before);
+    expect(menus()).toEqual(Array(2).fill([['WSM6', 'input_1.schemes'], ['WSM6', 'input_0']]));
+  });
+
   test('several edges deleted at once move each pick to its own input', async () => {
     await fedByThree(PYTHON, LOADS, { widgets: boxesPickedBy('input_2.camera', 'input_1', 'input_0') });
     await disconnect('a', 'b');

@@ -20,6 +20,8 @@ The node's code or spec places each widget where its value is used, as its refer
 
 A dataset widget's value is the id of a Data Catalog dataset, layer group or collection, empty until a file or a dataset is dropped on its node; its reference becomes that id as a quoted text, so `curio_load_data({{widgets.reference:data}})` loads it. A run refuses code that reads an empty one. An input can pick the id, never code: "pickedBy" is input_0, or input_0.key for a key of its dict, and "choices" maps each text to an id. Change what the node on that input returns, never this widget's value.
 
+A choice on a Python node can follow the data: "choicesFrom" names an input as "pickedBy" does, in place of "choices", and the node on that input returns the list of texts to pick from, a number as str() of it. A run stops at a value the list lacks, and a change to one is refused with the first texts it has: pick among those. Have the list start with a text that is right for any data, such as "all of them", and make that the default.
+
 A value several nodes read is a widget on one {{template.label:curio.builtin/python-computation}} node that returns it, wired into each reader.
 
 Only a node whose type has a Widgets tab holds widgets. A plan or a node.create that gives one to any other, such as a {{template.label:curio.builtin/edit-features}}, is refused: the widget goes on a step of its own, a {{template.label:curio.builtin/python-computation}} node whose code places it and changes the rows on their way into or out of that node.

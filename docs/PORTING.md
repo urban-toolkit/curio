@@ -175,7 +175,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 - **Loading hands on general tables.** It renames the source's columns, turns codes into names and units into metric ones, puts times on the local clock, and fills or drops what the source lacks. Your page lists what it hands on, and computing reads nothing else.
 - **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
-- **A menu can name a city too.** The options of a Choice or a Checkbox group and the ends of a Slider are fixed, so a menu of one city's districts belongs to a loading node. A computing node takes a click through a selection tag, or a rank, or years counted back from the last one in the data.
+- **A menu can name a city too.** The options you type for a Choice or a Checkbox group and the ends of a Slider are fixed, so a typed menu of one city's districts belongs to a loading node. A computing node takes a Choice that [lists what another node hands on](USAGE.md#choices-that-follow-the-data), a click through a selection tag, a rank, or years counted back from the last one in the data.
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
 - **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
 

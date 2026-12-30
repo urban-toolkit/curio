@@ -840,6 +840,24 @@ describe("a widget", () => {
       'writes "summer"',
     ]);
   });
+
+  test("a menu: its pick, and how many choices come from which node, or that it has not run", () => {
+    const scheme: WidgetDef = {
+      name: "scheme", type: "choice", label: "Scheme", default: "", value: "Kessler", options: { choicesFrom: "input_0" },
+    };
+    const lines = (widget: WidgetDef, held: Partial<InputScope>) =>
+      linesOf(show({
+        inner: "scheme", language: "python", scope: scopeOf([{ slot: 0, label: "Schemes", ...held }], { widgets: [widget] }),
+      }));
+    expect(lines(scheme, { dataType: "list", value: ["WSM6", "Kessler"] })).toEqual([
+      "Choice: Kessler", "Its 2 choices come from Schemes.", 'writes "Kessler"',
+    ]);
+    expect(lines({ ...scheme, value: "" }, {})).toEqual([
+      "Choice: nothing picked yet", "Its choices come from Schemes, which has not run.",
+    ]);
+    // While the list is on its way, nothing is said of it.
+    expect(lines(scheme, { dataType: "list", reading: true })).toEqual(["Choice: Kessler", 'writes "Kessler"']);
+  });
 });
 
 describe("a selection", () => {
