@@ -93,14 +93,15 @@ def test_example_06_saves_what_stands_for_its_boundary_last_nodes_and_shared_out
     by_id = {n["id"]: n for n in spec["dataflow"]["nodes"]}
     saved = scenario_source_node_ids(spec)
     # Back Bay layers stands for the Data Pool each scenario's output crosses
-    # in from. Each scenario's last nodes: its Roads, which Mean sunlight, a
-    # chart, reads, and its map of roads by sunlight, which draws what its
-    # Shadow study makes; Two towers removed's map of its buildings draws what
-    # its Map Editor node hands on. Sunlight change saves its own, and stands
-    # for Roads by sunlight change, a chart.
-    assert sorted(by_id[i].get("title") for i in saved) == [
-        "Back Bay layers", "Roads", "Roads", "Roads", "Shadow study", "Shadow study", "Shadow study",
-        "Sunlight change", "Two towers removed",
+    # in from, and the sun's steps, which have no title, cross in too. Each
+    # scenario's last nodes: its Shadow study, which Mean sunlight, a chart,
+    # reads, and its map of roads by sunlight, which draws what the study
+    # makes; Two towers removed's map of its buildings draws what its Map Editor
+    # node hands on. Sunlight change saves its own, and stands for Roads by
+    # sunlight change, a chart.
+    assert sorted(by_id[i].get("title") or i for i in saved) == [
+        "Back Bay layers", "Shadow study", "Shadow study", "Shadow study",
+        "Sunlight change", "Two towers removed", "whatif-sun",
     ]
     # No other node of a scenario saves because of it.
     others = {"Buildings by height", "Roads by sunlight"}

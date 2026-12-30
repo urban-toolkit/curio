@@ -1,42 +1,41 @@
 """Playwright E2E: example 06 as a scenario study (#662).
 
-Example 06 runs example 07's per-road sunlight shader in three scenarios over
-one fixed context, the Back Bay loader and its data pool: "Baseline", every
-building at its own height, "Twice as tall", a copy of it with every building
-doubled, and "Two towers removed", where a Map Editor node removes two
-towers, 200 Clarendon and Raffles, by their ``building_id`` before copies of
-Baseline's nodes, and feeds a map of the buildings it is linked to. The
-factor is a ``height_factor`` widget on each shadow step, read as an Autark
-uniform. Each scenario ends in a Roads node that takes the roads layer out of
-the five its shadow step hands on. Outside them, the Vega-Lite package's Bars (``curio.vega-lite@1``)
-charts the three Roads nodes' mean road sunlight, and a Python node, Sunlight
-change, takes each road's sunlight change in Twice as tall from Baseline's map
-and Twice as tall's, the roads matched by their shapes, which an Autark map
-after it draws.
+Example 06 measures the minutes of sunlight each road of Back Bay gets, with the
+Shade package's nodes, in three scenarios over one fixed context, the Back Bay
+loader, its data pool and the sun's steps: "Baseline", every building at its own
+height, "Twice as tall", a copy of it with every building doubled, and "Two
+towers removed", where a Map Editor node removes two towers, 200 Clarendon and
+Raffles, by their ``building_id`` before copies of Baseline's nodes, and feeds a
+map of the buildings it is linked to. The factor is a ``height_factor`` widget on
+each scenario's Measure Shade node, its shadow study, which hands on the roads
+alone, each with its minutes. Outside the scenarios, the Vega-Lite package's Bars
+(``curio.vega-lite@1``) charts the three shadow studies' mean road sunlight, and a
+Python node, Sunlight change, takes each road's sunlight change in Twice as tall
+from Baseline's shadow study and Twice as tall's, the roads matched by their
+shapes, which an Autark map after it draws.
 
 The first test drives the example as it ships:
 
 1. Its three scenarios are listed in the Scenario Catalog drawer's In project
-   tab, each with the shared pool as the fixed context its details list. Each
-   shadow step's ``height_factor`` tag sits in its Widgets tab, with its value,
-   and as a chip in its spec.
-2. All collapsed, Run All: the loader loads once for all, on the server, the
-   scenarios run hidden, and each box shows its outcomes done, Two towers
-   removed's map of its buildings among them. The Map Editor node reads the
-   loader's layers through the pool and hands them on without every part of
-   both towers. Each shadow step's batched shader reads every building part it
-   is handed: autk-grammar says it left none out (#757). A double-click expands
-   one scenario in place, and its map is drawn.
+   tab, each with the shared pool and the sun's steps as the fixed context its
+   details list. Each shadow study's ``height_factor`` tag sits in its Widgets
+   tab, with its value, and as a chip in its spec.
+2. All collapsed, Run All: the loader loads and the sun's steps are listed once
+   for all, on the server, the scenarios run hidden, and each box shows its
+   outcomes done, Two towers removed's map of its buildings among them. The Map
+   Editor node reads the loader's layers through the pool and hands them on
+   without every part of both towers. A double-click expands one scenario in
+   place, and its map is drawn.
 3. The chart: Twice as tall has the lowest mean sunlight and Two towers removed
    the highest, in the rows the Bars chart reads, and the chart draws every
-   scenario's colour. Each scenario's mean, how many of its roads get each
-   number of minutes and a digest of every road's minutes are recorded on the
-   test (``record_property``), which runs on other GPUs match road for road.
+   scenario's colour. Each scenario's mean is that of exact geometry
+   (``_support/road_sun.py``) within a minute, and is recorded on the test
+   (``record_property``).
 4. The difference: each road's sunlight change, one row per road Baseline's
-   Roads node hands on, below zero where the taller shadows reach it and zero
-   elsewhere, in its ``sunlight`` and in its nested ``compute`` values, within
+   shadow study hands on, below zero where the taller shadows reach it and zero
+   elsewhere, in its ``sun_minutes`` and in its nested ``compute`` values, within
    -360 to 360 minutes, in a layer with no layer name or type: exactly what
-   the rule writes from the two Roads nodes' layers, Twice as tall's minus
+   the rule writes from the two shadow studies' layers, Twice as tall's minus
    Baseline's, the same roads in the same order with the same columns, types,
    values, shapes and coordinate system. The Autark map after the Sunlight
    change node draws it on a color scale titled "Sunlight change (minutes)",
@@ -49,8 +48,8 @@ The first test drives the example as it ships:
 The second test drags both scenarios from the Scenario Catalog into an empty
 project, once the account's copy of the shipped example has run: they arrive
 with their results, read one context, and each expands in place; a Vega-Lite
-chart reading ``inputs``, wired to the two dropped Roads nodes, names each one's
-rows by its dropped box.
+chart reading ``inputs``, wired to the two dropped shadow studies, names each
+one's rows by its dropped box.
 
 They run Autark nodes, which need WebGPU: without an adapter they fail.
 
@@ -67,6 +66,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from utk_curio.backend.tests._support import road_sun as by
 
 from .test_map_edits_e2e import _edits_of
 from .test_multi_input_e2e import _wait_for_circles
@@ -125,8 +126,10 @@ AUTARK = "curio.builtin/autk-grammar"
 COMPARE = "curio.builtin/compare-scenarios"
 BARS = "curio.vega-lite/bars"
 PYTHON = "curio.builtin/python-computation"
+SUN_STEPS = "curio.shade/sun-steps"
+MEASURE_SHADE = "curio.shade/measure-shade"
 VEGA = "curio.builtin/vis-vega"
-#: The chart the second test wires to the two dropped Roads nodes: mean
+#: The chart the second test wires to the two dropped shadow studies: mean
 #: sunlight per scenario, its rows its inputs stacked under their boxes, in
 #: the dataset its chip names.
 DROPPED_CHART_SPEC = json.dumps({
@@ -135,16 +138,15 @@ DROPPED_CHART_SPEC = json.dumps({
     "mark": "bar",
     "encoding": {
         "x": {"field": "scenario_name", "type": "nominal"},
-        "y": {"field": "sunlight", "type": "quantitative", "aggregate": "mean"},
+        "y": {"field": "sun_minutes", "type": "quantitative", "aggregate": "mean"},
     },
 }, indent=2)
 
-DATA = "whatif-data"
-B_COMPUTE, B_MAP, B_ROADS = "whatif-baseline-compute", "whatif-baseline-map", "whatif-baseline-roads"
-T_COMPUTE, T_MAP, T_ROADS = "whatif-modified-compute", "whatif-modified-map", "whatif-modified-roads"
-E_EDIT, E_COMPUTE, E_MAP, E_ROADS = (
-    "whatif-towers-edit", "whatif-towers-compute", "whatif-towers-map", "whatif-towers-roads",
-)
+#: The loader, and the node that lists the sun's steps once for every scenario.
+DATA, SUN = "whatif-data", "whatif-sun"
+B_COMPUTE, B_MAP = "whatif-baseline-compute", "whatif-baseline-map"
+T_COMPUTE, T_MAP = "whatif-modified-compute", "whatif-modified-map"
+E_EDIT, E_COMPUTE, E_MAP = "whatif-towers-edit", "whatif-towers-compute", "whatif-towers-map"
 #: The map of the buildings Two towers removed's Map Editor node hands on,
 #: which it is linked to: an outcome of the scenario.
 E_BUILDINGS = "whatif-towers-buildings"
@@ -164,14 +166,18 @@ BASELINE, TWICE, TOWERS = "s-baseline", "s-twice", "s-towers"
 NAMES = {BASELINE: "Baseline", TWICE: "Twice as tall", TOWERS: "Two towers removed"}
 COLORS = {BASELINE: "#3567c7", TWICE: "#e86a3c", TOWERS: "#2f8f4a"}
 MEMBERS = {
-    BASELINE: [B_COMPUTE, B_MAP, B_ROADS],
-    TWICE: [T_COMPUTE, T_MAP, T_ROADS],
-    TOWERS: [E_EDIT, E_BUILDINGS, E_COMPUTE, E_MAP, E_ROADS],
+    BASELINE: [B_COMPUTE, B_MAP],
+    TWICE: [T_COMPUTE, T_MAP],
+    TOWERS: [E_EDIT, E_BUILDINGS, E_COMPUTE, E_MAP],
 }
-#: The outcomes each box lists that the test checks done: its Roads node, which
-#: the chart reads, and Two towers removed's map of its buildings.
-OUTCOMES = {BASELINE: [B_ROADS], TWICE: [T_ROADS], TOWERS: [E_BUILDINGS, E_ROADS]}
+#: The outcomes each box lists that the test checks done: its shadow study, which
+#: the chart reads, its map, and Two towers removed's map of its buildings.
+OUTCOMES = {BASELINE: [B_COMPUTE, B_MAP], TWICE: [T_COMPUTE, T_MAP], TOWERS: [E_BUILDINGS, E_COMPUTE, E_MAP]}
 ROADS = "table_osm_roads"
+#: The column each road's minutes come in, and the numbers beside it that are one
+#: for every road, which are no road's to subtract.
+MINUTES = "sun_minutes"
+TOLD_NUMBERS = ["month", "minutes", "sun_tolerance"]
 BUILDINGS = "table_osm_buildings"
 EDIT_TYPE = "curio.builtin/edit-features"
 #: The two towers Two towers removed takes out, by building_id, and how many
@@ -238,25 +244,6 @@ def _ran_on_the_server(backend: str, token: str, project_id: str) -> list[str]:
     assert runs, "Run All started no run on the server"
     run = api_json(f"{backend}/api/runs/{runs[0]['id']}", token, dataflow=project_id)
     return [step["nodeId"] for step in run["steps"] if step["role"] == "run" and step["outputPath"]]
-
-
-#: How autk-grammar's console messages about a batched compute begin. It logs
-#: one only when it leaves features out: those past its cap, or those missing a
-#: ``required`` path.
-_BATCHED_COMPUTE = "[autk-grammar] batched compute"
-
-
-def _record_batched_left_out(page):
-    """Every console message from now on in which autk-grammar says a batched
-    compute left features out, and a function that stops the recording."""
-    seen: list[str] = []
-
-    def _console(message) -> None:
-        if _BATCHED_COMPUTE in message.text:
-            seen.append(message.text)
-
-    page.on("console", _console)
-    return seen, lambda: page.remove_listener("console", _console)
 
 
 def _settled_done(page, node_id: str, node_type: str) -> None:
@@ -463,8 +450,7 @@ def _loaded_buildings(read: dict) -> dict:
 def _assert_parts_pack_a_box(fc: dict) -> None:
     """Every building part the data node hands on is a Polygon, and its outer
     ring spans a box: Curio's loaders hand on each part of a building as a row
-    of its own, and Back Bay holds no part of several polygons. The shadow step
-    packs each part's ``geometry.coordinates.0`` (``iterate: "batched"``)."""
+    of its own, and Back Bay holds no part of several polygons."""
     flat = []
     for feature in fc["features"]:
         geometry = feature.get("geometry") or {}
@@ -501,7 +487,7 @@ def _assert_towers_removed(page) -> None:
     handed = stored["data"]
     assert handed["dataType"] == "outputs", handed.get("dataType")
     names = [item["layerName"] for item in handed["data"]]
-    assert sorted(names) == sorted(["table_osm_surface", "table_osm_parks", "table_osm_water", ROADS, BUILDINGS]), names
+    assert sorted(names) == sorted(["table_osm_surface", "table_osm_parks", "table_osm_water", ROADS, BUILDINGS, "place"]), names
     after = _handed_building_ids(handed)
     assert not set(TOWER_PARTS) & set(after), f"a tower is still in the buildings: {sorted(set(TOWER_PARTS) & set(after))}"
     assert len(after) == len(before) - sum(TOWER_PARTS.values()), (len(before), len(after))
@@ -544,8 +530,8 @@ def _frame_color(page, scenario_id: str) -> str:
 
 def _assert_cards(page) -> None:
     """The In project tab lists the three scenarios, and each one's details
-    hold its name and colour and list the data pool as the fixed context it
-    reads. The drawer is closed again after."""
+    hold its name and colour and list the data pool and the sun's steps as the
+    fixed context it reads. The drawer is closed again after."""
     open_in_project_tab(page)
     for scenario_id, name in NAMES.items():
         card = in_project_card(page, scenario_id)
@@ -555,7 +541,7 @@ def _assert_cards(page) -> None:
         assert details.get_by_label("Scenario name").input_value() == name
         assert details.get_by_label(f"Color of {name}").input_value().lower() == COLORS[scenario_id]
         context = scenario_part(details, "Shared context")
-        assert "Data Pool" in context, f"{name} lists {context!r} as its fixed context"
+        assert "Data Pool" in context and "Sun Steps" in context, f"{name} lists {context!r} as its fixed context"
         close_scenario_details(page)
     close_scenario_drawer(page)
 
@@ -582,7 +568,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
         node_locator(page, node["id"]).wait_for(state="visible", timeout=45000)
     require_webgpu(page)
 
-    # 1. Three scenarios over the shared pool, and each shadow step's tag.
+    # 1. Three scenarios over the shared pool, and each shadow study's tag.
     _assert_cards(page)
     for scenario_id in NAMES:
         assert _frame_color(page, scenario_id) == _rgb(COLORS[scenario_id])
@@ -596,16 +582,14 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
         for node_id in MEMBERS[scenario_id]:
             assert not node_locator(page, node_id).is_visible(), f"{node_id} shows inside a collapsed scenario"
     python, loads, stop = _record_runs(page, DATA)
-    left_out, stop_left_out = _record_batched_left_out(page)
     run_all_and_wait(page, timeout_ms=RUN_MS)
     for node_id, node_type in (
+        (SUN, SUN_STEPS), (B_COMPUTE, MEASURE_SHADE), (T_COMPUTE, MEASURE_SHADE), (E_COMPUTE, MEASURE_SHADE),
         (B_MAP, AUTARK), (T_MAP, AUTARK), (E_EDIT, EDIT_TYPE), (E_BUILDINGS, AUTARK), (E_MAP, AUTARK),
-        (B_ROADS, PYTHON), (T_ROADS, PYTHON), (E_ROADS, PYTHON), (CHART, BARS), (DIFFERENCE, PYTHON),
-        (DIFFERENCE_MAP, AUTARK),
+        (CHART, BARS), (DIFFERENCE, PYTHON), (DIFFERENCE_MAP, AUTARK),
     ):
         _settled_done(page, node_id, node_type)
     stop()
-    stop_left_out()
     # The run on the server loads what the three scenarios share, once, and
     # runs each Python node it reaches; the page runs the rest.
     on_server = _ran_on_the_server(current_server, token, project_id)
@@ -614,20 +598,15 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
         f"and {len(loads)} in the page, not once on the server"
     )
     ran = sorted(python + [node_id for node_id in on_server if node_id != DATA])
-    assert ran == sorted([E_EDIT, B_ROADS, T_ROADS, E_ROADS, DIFFERENCE]), (
+    assert ran == sorted([SUN, E_EDIT, DIFFERENCE]), (
         f"Run All ran {python} in the page and {on_server} on the server: each Python node once, "
         "in and below the hidden scenarios"
     )
     _assert_towers_removed(page)
-    # Every building part reaches each shadow step's shader: Back Bay's 2102,
-    # and the 2095 Two towers removed hands on (#757).
-    assert not left_out, (
-        "a shadow step's shader did not read every building part it was handed: " + "; ".join(left_out)
-    )
     for scenario_id in NAMES:
         _frame_box(page, scenario_id, MEMBERS[scenario_id])
         assert _box_color(page, scenario_id) == _rgb(COLORS[scenario_id])
-        # Its outcomes: the Roads node, which the chart reads, and Two
+        # Its outcomes: the shadow study, which the chart reads, its map, and Two
         # towers removed's map of the buildings its Map Editor node hands on.
         for outcome in OUTCOMES[scenario_id]:
             page.wait_for_function(
@@ -651,26 +630,25 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     # the most, in the rows the Bars chart reads.
     frame_nodes(page, [CHART])
     _assert_chart_drew(page, CHART)
-    means = _chart_means(page, CHART, "sunlight")
+    means = _chart_means(page, CHART, MINUTES)
     assert means["Twice as tall"] < means["Baseline"] < means["Two towers removed"], (
         f"mean road sunlight per scenario: {means}"
     )
-    # Each scenario's mean, how many roads get each number of minutes and a
-    # digest of every road's minutes, as its Roads node hands them on, so
-    # runs on other GPUs compare road for road.
-    from .test_autark_views_e2e import _minutes_counts, _minutes_digest
-
-    for scenario_id, roads_node in ((BASELINE, B_ROADS), (TWICE, T_ROADS), (TOWERS, E_ROADS)):
-        minutes = [row["sunlight"] for row in _rows(page, roads_node)]
-        key = scenario_id.removeprefix("s-")
-        record_property(f"{key}_mean_sun_minutes", round(means[NAMES[scenario_id]], 1))
-        record_property(f"{key}_roads_by_sun_minutes", _minutes_counts(minutes))
-        record_property(f"{key}_sun_minutes_sha256", _minutes_digest(minutes))
+    # Each scenario's mean, over the roads its shadow study hands on, is what
+    # exact geometry gives on the same roads, buildings and sun. One road is a
+    # single point, with no length to measure and so no minutes.
+    for scenario_id, study in ((BASELINE, B_COMPUTE), (TWICE, T_COMPUTE), (TOWERS, E_COMPUTE)):
+        name, minutes = NAMES[scenario_id], [row[MINUTES] for row in _rows(page, study)]
+        assert minutes.count(None) == 1 and all(0 <= value <= 780 for value in minutes if value is not None), name
+        record_property(f"{scenario_id.removeprefix('s-')}_mean_sun_minutes", round(means[name], 2))
+        assert abs(means[name] - by.BACK_BAY_SUN[name]) <= by.NEAR_MINUTES, (
+            f"{name}'s roads get {means[name]:.2f} minutes of sun on average, where exact geometry gives {by.BACK_BAY_SUN[name]}"
+        )
 
     # 4. The difference: each road's change, below zero where shadows grew, on
-    # a scale centered on no change, one row per road Baseline's Roads node
+    # a scale centered on no change, one row per road Baseline's shadow study
     # hands on.
-    baseline_roads = _rows(page, B_ROADS)
+    baseline_roads = _rows(page, B_COMPUTE)
     frame_nodes(page, [DIFFERENCE, DIFFERENCE_MAP])
     assert_autark_map_drawn(page, DIFFERENCE_MAP, timeout=60000, attach_as="the sunlight change per road")
     low, high = CHANGE_RANGE
@@ -678,25 +656,23 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     # The Sunlight change node writes a layer with no layer name or type.
     written = _stored(page, DIFFERENCE)
     assert "metadata" not in written["data"], written["data"].get("metadata")
-    # It writes exactly what the rule writes from the two Roads nodes' layers,
+    # It writes exactly what the rule writes from the two shadow studies' layers,
     # Twice as tall's minutes minus Baseline's, road by road: the same roads,
     # in the same order, with the same columns, types, values and shapes
     # (roads_change, which the fixture of Compare's own output holds to it,
     # the order of its columns too: the sandbox's /get writes its JSON with the
     # keys sorted, so a page cannot see that order), each road's numeric tags
-    # kept as they came, where Compare took their differences (the unit test
-    # holds both). The node reads its roads from the two maps, which name the
-    # coordinate system Autark draws in; the Roads nodes read the same roads
-    # from the shadow steps, whose layers name none. So the node's coordinate
-    # system is held to Autark's, as the unit test holds it, and the rest of
-    # its layer to the rule's.
+    # and what the sun's steps say kept as they came, where Compare took their
+    # differences (the unit test holds both). The node's coordinate system is
+    # held to the one Autark works in, as the unit test holds it, and the rest
+    # of its layer to the rule's.
     from utk_curio.backend.tests._support.scenario_changes import first_difference, numeric_tags, roads_change
     from utk_curio.sandbox.util.parsers import parseOutput
 
-    before, after = _layer_of(_stored(page, B_ROADS)), _layer_of(_stored(page, T_ROADS))
+    before, after = _layer_of(_stored(page, B_COMPUTE)), _layer_of(_stored(page, T_COMPUTE))
     tags = numeric_tags(before)
     assert tags, f"Back Bay's roads carry no numeric tag: {list(before.columns)}"
-    expected = parseOutput(roads_change(before, after, kept=tags))
+    expected = parseOutput(roads_change(before, after, kept=[*tags, *TOLD_NUMBERS]))
     assert written["data"].get("crs") == AUTARK_CRS, written["data"].get("crs")
     assert expected["data"].get("crs") in (None, AUTARK_CRS), expected["data"].get("crs")
 
@@ -711,24 +687,28 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     assert {row["change"] for row in rows} <= {"changed", "unchanged"}, (
         "both scenarios have the same roads, matched by their shapes, so none is added or removed"
     )
+    unmeasured = [row for row in rows if row[MINUTES] is None]
+    assert [(row["change"], row["compute"][MINUTES]) for row in unmeasured] == [("unchanged", None)], unmeasured
     for row in rows:
-        assert row["sunlight"] <= 0, f"a road gained sunlight from taller buildings: {row}"
-        assert (row["change"] == "changed") == (row["sunlight"] < 0), row
-        assert row["compute"]["sunlight"] == row["sunlight"], (
+        if row[MINUTES] is None:
+            continue
+        assert row[MINUTES] <= 0, f"a road gained sunlight from taller buildings: {row}"
+        assert (row["change"] == "changed") == (row[MINUTES] < 0), row
+        assert row["compute"][MINUTES] == row[MINUTES], (
             f"the nested compute value is not the difference too: {row}"
         )
-        assert low <= row["sunlight"] <= high, f"a road's change is outside the map's color range {CHANGE_RANGE}: {row}"
-    assert any(row["sunlight"] < 0 for row in rows), "no road lost sunlight to the taller buildings"
+        assert low <= row[MINUTES] <= high, f"a road's change is outside the map's color range {CHANGE_RANGE}: {row}"
+    assert any((row[MINUTES] or 0) < 0 for row in rows), "no road lost sunlight to the taller buildings"
 
     # 5. Saved and reopened: everything comes back.
     save_dataflow(page)
     saved = _saved_spec(current_server, token, project_id)["dataflow"]
     by_id = {node["id"]: node for node in saved["nodes"]}
     shipped = {node["id"]: node for node in spec["dataflow"]["nodes"]}
-    for node_id in (CHART, DIFFERENCE, B_ROADS, T_ROADS, E_ROADS):
+    for node_id in (CHART, DIFFERENCE, SUN, B_COMPUTE, T_COMPUTE, E_COMPUTE):
         assert by_id[node_id]["content"] == shipped[node_id]["content"], f"{node_id} rewrote its code"
     saved_values = {w["name"]: w.get("value", w["default"]) for w in by_id[CHART]["metadata"]["widgets"]}
-    assert saved_values == {"y": "sunlight", "combine": "mean", "y_title": "mean of sunlight"}, saved_values
+    assert saved_values == {"y": MINUTES, "combine": "mean", "y_title": "mean of sunlight"}, saved_values
     assert by_id[E_EDIT]["content"] == shipped[E_EDIT]["content"], f"{E_EDIT} rewrote its code"
     # Its edits are in its code, the node's only state: the two towers removed
     # by building_id, on the buildings layer.
@@ -743,11 +723,12 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
     assert scenarios[TWICE].get("collapsed") is True and not scenarios[BASELINE].get("collapsed")
     assert scenarios[TOWERS].get("collapsed") is True
     widgets = {node_id: by_id[node_id]["metadata"]["widgets"][0] for node_id in (B_COMPUTE, T_COMPUTE, E_COMPUTE)}
+    assert {widget["name"] for widget in widgets.values()} == {"height_factor"}, widgets
     assert widgets[B_COMPUTE].get("value", widgets[B_COMPUTE]["default"]) == 1, widgets
     assert widgets[T_COMPUTE]["value"] == 2, widgets
     assert widgets[E_COMPUTE].get("value", widgets[E_COMPUTE]["default"]) == 1, widgets
     recorded = {output["node_id"] for output in api_json(f"{current_server}/api/projects/{project_id}", token)["outputs"]}
-    assert {DATA, B_COMPUTE, T_COMPUTE, E_COMPUTE} <= recorded, (
+    assert {DATA, SUN, B_COMPUTE, T_COMPUTE, E_COMPUTE} <= recorded, (
         f"the save recorded the outputs of {sorted(recorded)}, not every scenario context and outcome"
     )
 
@@ -762,7 +743,7 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
             assert not node_locator(page, node_id).is_visible(), f"{node_id} shows, though its scenario was saved collapsed"
         assert _box_color(page, scenario_id) == _rgb(COLORS[scenario_id])
     assert _frame_color(page, BASELINE) == _rgb(COLORS[BASELINE])
-    for node_id in (DATA, B_COMPUTE, T_COMPUTE, E_COMPUTE):
+    for node_id in (DATA, SUN, B_COMPUTE, T_COMPUTE, E_COMPUTE):
         assert _status(page, node_id) == "done", f"{node_id} reads {_status(page, node_id)!r}: its saved output was not restored"
     _assert_cards(page)
     _assert_tag_and_chip(page, B_COMPUTE, "1")
@@ -780,7 +761,7 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     empty project, two of its scenarios are dragged in, one card after the
     other: the first makes its set's copy, and the second joins it. They show
     their saved results with no run, read one context, and expand in place. A
-    Vega-Lite chart reading ``inputs``, wired to the two dropped Roads nodes,
+    Vega-Lite chart reading ``inputs``, wired to the two dropped shadow studies,
     names each input's rows by the dropped box its node is in."""
     page.emulate_media(reduced_motion="reduce")
     page.add_init_script(_KEEP_VEGA_VIEWS_INIT)
@@ -828,9 +809,10 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     page.keyboard.press("Escape")
     wait_for_drawer_closed(page, '[data-curio-scenario-catalog-drawer="true"]')
     # The pool passes on the loader's layers, so the Data Loading node that
-    # stands for it is a copy of the loader's saved output.
+    # stands for it is a copy of the loader's saved output. Another stands for
+    # the sun's steps.
     copies = _copies(page)
-    for original in (DATA, *MEMBERS[BASELINE], *MEMBERS[TWICE]):
+    for original in (DATA, SUN, *MEMBERS[BASELINE], *MEMBERS[TWICE]):
         assert original in copies, f"no copy of {original} arrived: {copies}"
     for original in (B_COMPUTE, T_COMPUTE):
         assert _status(page, copies[original]) == "done", (
@@ -846,14 +828,17 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     for name, scenario in dropped.items():
         assert scenario["collapsed"] is True, scenario
         assert scenario["source"]["project"] == source, scenario
-    # One Data Loading node stands for the pool, fixed data both scenarios read.
-    loader = copies[DATA]
+    # One Data Loading node stands for the pool and one for the sun's steps,
+    # fixed data both scenarios read: the city by their shadow studies and
+    # their maps, and the sun by their shadow studies.
     by_id = {node["id"]: node for node in saved["nodes"]}
-    assert by_id[loader]["type"].startswith("curio.builtin/data-loading"), by_id[loader]["type"]
-    readers = sorted(edge["target"] for edge in saved["edges"] if edge["source"] == loader)
-    assert readers == sorted([copies[B_COMPUTE], copies[T_COMPUTE]]), (
-        f"the shared context feeds {readers}, not both shadow steps"
-    )
+    for original, wanted in ((DATA, [B_COMPUTE, B_MAP, T_COMPUTE, T_MAP]), (SUN, [B_COMPUTE, T_COMPUTE])):
+        stand_in = copies[original]
+        assert by_id[stand_in]["type"].startswith("curio.builtin/data-loading"), by_id[stand_in]["type"]
+        readers = sorted(edge["target"] for edge in saved["edges"] if edge["source"] == stand_in)
+        assert readers == sorted(copies[node_id] for node_id in wanted), (
+            f"the shared context {original} feeds {readers}, not every node of both scenarios that reads it"
+        )
 
     # Each dropped scenario expands in place on a double-click.
     for name in ("Baseline", "Twice as tall"):
@@ -862,7 +847,7 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
         box.dblclick()
         node_locator(page, scenario["nodes"][-1]).wait_for(state="visible", timeout=10000)
 
-    # A Vega-Lite chart reading inputs, over the two dropped Roads nodes:
+    # A Vega-Lite chart reading inputs, over the two dropped shadow studies:
     # each input's rows carry the dropped box their node is in, its id and its
     # name, in circle order.
     from utk_curio.backend.tests.test_example06_sunlight_change import ROAD_COUNT
@@ -871,13 +856,13 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     set_node_code(page, chart, DROPPED_CHART_SPEC)
     _wait_for_circles(page, chart, ["in"])
     # The drops' toasts sit bottom right, where a dropped node's handle can be.
-    frame_nodes(page, [copies[B_ROADS], chart])
+    frame_nodes(page, [copies[B_COMPUTE], chart])
     dismiss_toasts(page)
-    connect_nodes(page, copies[B_ROADS], chart)
+    connect_nodes(page, copies[B_COMPUTE], chart)
     _wait_for_circles(page, chart, ["in", "in_1"])
-    frame_nodes(page, [copies[T_ROADS], chart])
+    frame_nodes(page, [copies[T_COMPUTE], chart])
     dismiss_toasts(page)
-    connect_nodes(page, copies[T_ROADS], chart, target_handle="in_1")
+    connect_nodes(page, copies[T_COMPUTE], chart, target_handle="in_1")
     play_node(page, chart)
     _settled_done(page, chart, VEGA)
     labels = _inputs_labels(page, chart, 2)

@@ -123,7 +123,6 @@ _DIAGRAM_EXEMPT = {
     # A single autk-grammar node owns data + compute + map + plot sections; the
     # diagram draws those sections, which is the useful picture even though it
     # outnumbers the nodes.
-    "07-autark-gpu-shader",
     "08-autark-spatial-join-regression",
 }
 
