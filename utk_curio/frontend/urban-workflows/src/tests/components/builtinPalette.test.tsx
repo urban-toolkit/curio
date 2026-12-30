@@ -171,6 +171,7 @@ describe("the Built-in palette in the tool rail", () => {
                 <ToolsMenu />
                 <div data-testid="canvas">canvas</div>
             </>,
+            { wrapper: PackagePaletteProvider },
         );
         fireEvent.click(builtinTrigger());
         expect(builtinPanel()).not.toBeNull();
