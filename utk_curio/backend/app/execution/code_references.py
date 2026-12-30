@@ -464,7 +464,7 @@ def menu_choices(widget: dict, found: dict) -> tuple[list | None, str | None]:
         if isinstance(item, str):
             if item.strip(" \t\r\n"):
                 choices[item] = True
-        elif item is None or item != item:  # nothing, or pandas' missing text
+        elif item is None or (isinstance(item, float) and math.isnan(item)):  # nothing, or pandas' missing text
             continue
         elif isinstance(item, (int, float)) and not isinstance(item, bool):
             return None, f"{source} hands on numbers. A menu takes texts: hand on str({widget['name']}) for each."
