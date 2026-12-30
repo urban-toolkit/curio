@@ -183,11 +183,12 @@ function NodeEditor({
     // shows only its controls on its Widgets tab, as a dashboard tile shows
     // them: each widget's label and control, then the behavior's own (Data
     // Export's Download), with no tags, edits, new widgets or selections. The
-    // node opens there while its code reads one of its widgets; its code stays
-    // on the Code tab. A node whose code reads none, such as an example's
-    // literal loader, opens on its code.
+    // node opens there while its code or its spec reads one of its widgets,
+    // which stays on a tab of its own. A node whose code reads none, such as
+    // an example's literal loader, opens on its code. One with neither code nor
+    // a spec opens on what it shows.
     const controlsOnly = widgetsTab && tryGetNodeDescriptor(nodeType)?.opensOnControls === true;
-    const opensOnControls = !dashboardOn && controlsOnly && code;
+    const opensOnControls = !dashboardOn && controlsOnly && (code || grammar);
     const widgetsFirst = (written: unknown, held: unknown) => opensOnControls && readsAWidget(held, written);
     // Not the literal "code": grammar-only kinds (autk-grammar, vis-vega declare
     // hasCode:false) have no code pane, so hardcoding it left NO pane active on
