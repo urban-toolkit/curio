@@ -7,8 +7,9 @@ Bedford Avenue. Each scene opens on the example cut back to where its step
 begins (``Walkthrough.start``) and checks that the step lands where the example
 is:
 
-1. the Dataflow Builder plans a first version from a short prompt, and Solve
-   writes its code;
+1. the Dataflow Builder plans a first version from a short prompt, the Shade
+   package's nodes in it set by their widgets, and Solve writes the code of
+   the others;
 2. the two scenarios and their scenario set are defined by hand, a Map Editor
    goes into the second, and the agent's check table comes out;
 3. the Node Builder adds the tower's two parts in the Map Editor;
@@ -17,9 +18,12 @@ is:
 5. the dashboard opens on the winter solstice and moves to the summer one.
 
 The agents' replies are scripted (``utils/scripted_llm.py``) and carry the
-example's own code, specs and edges, so what an agent writes is what the
-example holds. What a clip leaves out, the waits on Solve and on the runs, is
-marked as a cut (``ctx.mark``) in the recording.
+example's own code, specs, widget values and edges, so what an agent writes is
+what the example holds, but for the day's sun steps: a first version has the
+package's node as it comes, set to the winter solstice, where the example's
+holds one control, the Day radio (:func:`_with_the_day_as_it_comes`). What a
+clip leaves out, the waits on Solve and on the runs, is marked as a cut
+(``ctx.mark``) in the recording.
 """
 from __future__ import annotations
 
@@ -92,28 +96,32 @@ def nid(key: str) -> str:
 
 
 #: The first version, by builder key: what both scenarios will read (the
-#: three loads, the sun's steps on the day picked and through 2027, the open
-#: ground and the maps' extent), then one scenario's buildings for the GPU and
-#: its three GPU steps. It stops there: Solve proves the code it writes by
-#: running it on the server, where an Autark step is only checked, so the
-#: nodes that read a GPU step's result could not be proven.
-FIXED = ("buildings", "block", "streets", "year-steps", "steps", "ground", "map-area")
-TO_THE_GPU = ("base-tower", "base-sun-rays", "base-block-rays", "base-year-rays")
-FIRST_VERSION = FIXED + TO_THE_GPU
+#: three loads, the sun's steps on one day and through 2027, and the maps'
+#: extent), then one scenario's three Measure Shade nodes. It stops there:
+#: Solve proves the code it writes by running it on the server, and a Measure
+#: Shade runs in a browser alone, so the nodes that read what one measured
+#: could not be proven.
+FIXED = ("buildings", "block", "streets", "year-steps", "steps", "map-area")
+MEASURES = ("base-ground-shade", "base-block-shade", "base-year-shade")
+FIRST_VERSION = FIXED + MEASURES
+#: Those of it the plan makes whole, nodes of the Shade package that their
+#: widgets set. Solve writes the code of the others.
+OF_THE_PACKAGE = ("year-steps", "steps", *MEASURES)
 
-#: The table of the open-ground cells the first version adds to check the
-#: grid, which the second scene takes out.
+#: The table of the day's sun steps the first version adds to check the hours,
+#: which the second scene takes out.
 TABLE = str(uuid.uuid5(NAMESPACE, "check-table"))
 TABLE_TYPE = "curio.builtin/vis-simple"
-TABLE_TITLE = "Table: open-ground cells"
-TABLE_GOAL = "Show the open-ground cells as a table, to check the grid."
-#: Where the table sits in the second scene's first version: beside the grid,
-#: left of the chain, so outside the box a Shift-drag selects the chain with.
+TABLE_TITLE = "Table: the day's sun steps"
+TABLE_GOAL = "Show the day's sun steps as a table, to check the hours."
+#: Where the table sits in the second scene's first version: beside the sun
+#: steps, left of the chain, so outside the box a Shift-drag selects the chain
+#: with.
 TABLE_AT = (1290, -450)
 #: How far right of the example's place the second scene's first version puts
 #: the chain: one column, so the copies Duplicate scenario makes below it
-#: leave the grid's column free for the Map Editor, left of the copies, and
-#: the second scenario's frame takes in no node of the context.
+#: leave the column beside the context free for the Map Editor, left of the
+#: copies, and the second scenario's frame takes in no node of the context.
 CHAIN_SHIFT = 645
 
 #: What the fourth scene's agent adds: the plot of the block's share in shadow
@@ -189,20 +197,35 @@ def _cut(spec: dict, keep: set[str], *, scenarios: bool) -> dict:
 
 
 def _empty(spec: dict) -> dict:
-    """The dataflow the first scene opens on: no node yet and the example's
-    name. The scene adds the dataset as the Data Catalog does."""
+    """The dataflow the first scene opens on: no node yet, the example's name
+    and the packages it takes nodes from. The scene adds the dataset as the
+    Data Catalog does."""
     cut = _cut(spec, set(), scenarios=False)
     cut["dataflow"].pop("datasets", None)
     return cut
 
 
+def _with_the_day_as_it_comes(spec: dict) -> dict:
+    """The example with the day's sun steps as a first version has them: the
+    year's node, a Sun Steps as the package has it, set to one day."""
+    made = copy.deepcopy(spec)
+    nodes = _nodes(made)
+    year, day = nodes[nid("year-steps")], nodes[nid("steps")]
+    day["content"] = year["content"]
+    day["metadata"]["widgets"] = [
+        {**widget, "value": "December solstice"} if widget["name"] == "period" else copy.deepcopy(widget)
+        for widget in year["metadata"]["widgets"]
+    ]
+    return made
+
+
 def _first_version(spec: dict) -> dict:
     """Where the first scene ends and the second begins: the first version,
-    pinned to no dashboard yet, with the agent's check table beside the grid
-    and the chain a column right of the example's place."""
-    cut = _cut(spec, {nid(key) for key in FIRST_VERSION}, scenarios=False)
+    pinned to no dashboard yet, with the agent's check table beside the sun
+    steps and the chain a column right of the example's place."""
+    cut = _cut(_with_the_day_as_it_comes(spec), {nid(key) for key in FIRST_VERSION}, scenarios=False)
     flow = cut["dataflow"]
-    chain = {nid(key) for key in TO_THE_GPU}
+    chain = {nid(key) for key in MEASURES}
     for node in flow["nodes"]:
         for key in ("dashboardPinned", "dashboardX", "dashboardY", "dashboardWidth", "dashboardHeight"):
             node.pop(key, None)
@@ -221,8 +244,8 @@ def _first_version(spec: dict) -> dict:
         "title": TABLE_TITLE,
     })
     flow["edges"].append({
-        "id": f"reactflow__edge-{nid('ground')}out-{TABLE}in",
-        "source": nid("ground"),
+        "id": f"reactflow__edge-{nid('steps')}out-{TABLE}in",
+        "source": nid("steps"),
         "target": TABLE,
         "sourceHandle": "out",
         "targetHandle": "in",
@@ -522,6 +545,12 @@ def _wait_for_code(page, node_id: str, code: str, *, timeout: float = 60000) -> 
         arg=[node_id, code],
         timeout=timeout,
     )
+
+
+def _settings(node: dict) -> dict:
+    """What *node*'s widgets stand at, by name."""
+    widgets = (node.get("metadata") or {}).get("widgets") or []
+    return {widget["name"]: widget.get("value", widget.get("default")) for widget in widgets}
 
 
 def _same_code(written: str, expected: str) -> bool:
@@ -857,9 +886,10 @@ def _play(ctx: Ctx, node_id: str) -> None:
     title="Crown Heights: an agent builds a first version",
     premise="From a short prompt, the Dataflow Builder plans the first version of "
             "the Crown Heights shade study: the buildings, the block and the streets, "
-            "the sun's steps, the open ground, and one scenario's buildings for the "
-            "GPU with its three GPU steps. The plan lands with its reply, the agent "
-            "dragging each node onto the canvas, and Solve writes their code.",
+            "the maps' extent, and the Shade package's nodes, two that list the sun's "
+            "steps and one scenario's three that measure its shade. The plan lands "
+            "with its reply, the agent dragging each node onto the canvas, those of "
+            "the package set by their widgets, and Solve writes the others' code.",
     tests=["test_frontend/test_example_reconstruction_e2e.py",
            "test_frontend/test_agent_scenarios_e2e.py"],
     example=EXAMPLE,
@@ -880,30 +910,31 @@ def crown_heights_first_version(ctx: Ctx) -> None:
     )
     _install(ctx, token, project_id, builder)
 
-    spec = _example()
+    spec = _with_the_day_as_it_comes(_example())
     refs = {key: nid(key) for key in FIRST_VERSION}
+    to_write = {key: node_id for key, node_id in refs.items() if key not in OF_THE_PACKAGE}
     table = (
         {"ref": "check-table", "nodeType": TABLE_TYPE, "title": TABLE_TITLE, "intent": TABLE_GOAL},
-        [{"from": "ground", "to": "check-table", "toHandle": "in"}],
+        [{"from": "steps", "to": "check-table", "toHandle": "in"}],
     )
     plan = _plan(
         spec, refs,
         "Compare the shade on Block 1259 without and with the tower proposed at 1550 Bedford "
-        "Avenue: first the data, the sun's steps, the open ground and one scenario's GPU steps.",
+        "Avenue: first the data, the sun's steps and one scenario's shade.",
         extra=(table,),
     )
     reply = _plan_reply(
         "Here is a first version. Three loaders read the buildings, Block 1259 and the "
-        "streets from the Crown Heights dataset. Two nodes list the sun's steps, on the "
-        "day you pick and on every day of 2027. The open ground is cut into 3 m cells, "
-        "and the buildings are drawn into a heights grid that three GPU steps march the "
-        "sun's rays across. A table shows the grid's cells, to check them.",
+        "streets from the Crown Heights dataset. Two Sun Steps list where the sun stands, "
+        "on the winter solstice and on every day of 2027. Three Measure Shade nodes look at "
+        "the buildings from there: one measures the ground in 3 m cells, and two the block, "
+        "step by step and day by day. A table shows the day's steps, to check the hours.",
         plan,
     )
     # The plan, the Builder's answer once the plan's result came back, then
     # the conversation's title.
     script_agent_replies(ctx.backend, reply, "The first version is on the canvas.", FIRST_TITLE,
-                         by_intent=_solve_replies(spec, refs), dataflow=project_id)
+                         by_intent=_solve_replies(spec, to_write), dataflow=project_id)
     _reload(page)
 
     ctx.mark("clip", "start")
@@ -915,34 +946,33 @@ def crown_heights_first_version(ctx: Ctx) -> None:
     ctx.capture("plan-landed", fit_reactflow=False)
     ctx.beat(1200)
 
-    titles = [spec_node["title"] for spec_node in (_nodes(spec)[node_id] for node_id in refs.values())]
-    solved = _solve(ctx, builder, panel, token, project_id, titles)
+    # The Shade package's nodes landed whole. Solve writes the others.
+    nodes = _nodes(spec)
+    solved = _solve(ctx, builder, panel, token, project_id, [nodes[node_id]["title"] for node_id in to_write.values()])
     # Solve's writes reach the saved dataflow before the canvas: the clip
     # ends on code, so it waits for one of the last.
-    tower = solved[_nodes(spec)[nid("base-tower")]["title"]]
-    _wait_for_code(page, tower["id"], tower["content"])
+    extent = solved[nodes[nid("map-area")]["title"]]
+    _wait_for_code(page, extent["id"], extent["content"])
     _said_only_what_was_scripted(panel)
     _close_chat(ctx, panel)
     _frame_all(ctx)
     ctx.beat(2500)
     ctx.mark("clip", "end")
 
-    # Every planned node holds the example's code or spec, the Day widget
-    # included, and the connections are the example's.
-    nodes = _nodes(spec)
-    wrong = [
-        title for (title, node), node_id in zip(solved.items(), refs.values())
-        if not _same_code(node.get("content") or "", nodes[node_id]["content"])
-    ]
-    assert not wrong, f"Solve wrote other code than the example's for {wrong}"
+    # Every planned node, found by the title it holds (_by_title), is named as
+    # the example names it, which its header shows on the canvas too, and
+    # holds the example's code or document, its widgets set alike.
     saved = _saved(ctx, token, project_id)
-    # Each planned node, found by the title it holds (_by_title), is named as
-    # the example names it, which its header shows on the canvas too.
-    by_ref = {ref: _by_title(saved, nodes[node_id]["title"])["id"] for ref, node_id in refs.items()}
+    built = {ref: _by_title(saved, nodes[node_id]["title"]) for ref, node_id in refs.items()}
+    wrong = {
+        ref: [node.get("content"), _settings(node)] for ref, node in built.items()
+        if not _same_code(node.get("content") or "", nodes[refs[ref]]["content"])
+        or _settings(node) != _settings(nodes[refs[ref]])
+    }
+    assert not wrong, f"the first version holds other code or settings than the example's: {wrong}"
+    by_ref = {ref: node["id"] for ref, node in built.items()}
     by_ref["check-table"] = _by_title(saved, TABLE_TITLE)["id"]
-    _shows_headers(page, [*titles, TABLE_TITLE])
-    days = (_by_title(saved, nodes[nid("steps")]["title"]).get("metadata") or {}).get("widgets") or []
-    assert [w.get("name") for w in days] == ["day"], f"the day's sun steps hold the widgets {days}"
+    _shows_headers(page, [*(node["title"] for node in built.values()), TABLE_TITLE])
     made = sorted((e["source"], e["target"], e.get("targetHandle") or "in") for e in saved["edges"])
     planned = sorted(
         (by_ref.get(edge["from"], edge["from"]), by_ref[edge["to"]], edge["toHandle"]) for edge in plan["edges"]
@@ -953,11 +983,11 @@ def crown_heights_first_version(ctx: Ctx) -> None:
 @walkthrough(
     slug="crown-heights-build-scenarios",
     title="Crown Heights: two scenarios by hand",
-    premise="The first version's GPU chain is defined as a scenario, in a scenario set of its "
-            "own, with the shared context Curio finds, and duplicated as a second; the two "
-            "are named without and with the proposed building. A Map Editor node goes into "
-            "the second between the buildings and its chain, and the agent's check table "
-            "comes out.",
+    premise="The first version's three nodes that measure the shade are defined as a scenario, "
+            "in a scenario set of its own, with the shared context Curio finds, and duplicated "
+            "as a second; the two are named without and with the proposed building. A Map "
+            "Editor node goes into the second between the buildings and its three nodes, and "
+            "the agent's check table comes out.",
     tests=["test_frontend/test_scenario_sets_define_e2e.py",
            "test_frontend/test_scenarios_canvas_e2e.py",
            "test_frontend/test_scenarios_in_project_e2e.py"],
@@ -969,16 +999,16 @@ def crown_heights_first_version(ctx: Ctx) -> None:
 def crown_heights_scenarios(ctx: Ctx) -> None:
     page = ctx.page
     token, project_id = _session(page)
-    chain = [nid(key) for key in TO_THE_GPU]
+    chain = [nid(key) for key in MEASURES]
     example = _example()["dataflow"]
     without, with_ = example["scenarios"]
     [scenario_set] = example["scenarioSets"]
     # The shared context Curio finds for the chain: the nodes of the
-    # example's that the chain reads. The streets and the map extent are read
-    # only by the scenarios' maps, which this scene does not build.
+    # example's that the chain reads. The streets are read only by the
+    # scenarios' maps, which this scene does not build.
     reads = _reads(_first_version(_example())["dataflow"], chain, set(chain))
     found = [node_id for node_id in without["context"] if node_id in reads]
-    frame_nodes(page, [nid("ground"), *chain, TABLE])
+    frame_nodes(page, [nid("steps"), *chain, TABLE])
 
     ctx.mark("clip", "start")
     # The chain, defined as the first scenario: its own nodes; the shared
@@ -1026,37 +1056,36 @@ def crown_heights_scenarios(ctx: Ctx) -> None:
     assert sorted(copies) == sorted(chain), f"the copies name {sorted(copies)} as their originals"
 
     # A Map Editor node in the second scenario, between the buildings and the
-    # copy of the chain, where the proposed building will be added. The copy's
-    # two connections come out first, while no node covers them, the lower one
-    # first: then the other never moves up a circle, and the copy's code still
-    # reads input_0 and input_1 as written.
-    tower = copies[nid("base-tower")]
-    # Define scenario's toast sits where the copy's connections arrive.
+    # copies of the chain, where the proposed building will be added. The
+    # buildings' connection to each copy comes out first, while no node covers
+    # it. A Measure Shade has a circle of its own for each of its three inputs,
+    # so the two others stay where they are.
+    measures = [copies[node_id] for node_id in chain]
+    top = measures[0]
+    # Define scenario's toast sits where the copies' connections arrive.
     dismiss_toasts(page)
-    frame_nodes(page, [nid("buildings"), nid("ground"), tower])
-    _delete_edge(ctx, nid("ground"), tower)
-    _delete_edge(ctx, nid("buildings"), tower)
-    frame_nodes(page, [nid("buildings"), tower, copies[nid("base-year-rays")]])
+    frame_nodes(page, [nid("buildings"), *measures])
+    for measure in measures:
+        _delete_edge(ctx, nid("buildings"), measure)
     ctx.focus(page.locator('#builtin-palette button[data-tooltip="Open built-in palette"]'), hold=400)
     open_tools_palette(page, "builtin")
     tile = page.locator("#tile-edit-features")
     ctx.focus(tile, hold=600)
     pane = page.locator(CANVAS_DROP_TARGET).bounding_box()
     # A dropped node's corner lands where it is dropped: here, a column left
-    # of the copy of the buildings for the GPU, which the chain's shift left
-    # free.
-    beside = node_locator(page, tower).bounding_box()
+    # of the topmost copy, which the chain's shift left free.
+    beside = node_locator(page, top).bounding_box()
     zoom = page.evaluate("() => window.__curio_reactFlow.getViewport().zoom")
     drop = (beside["x"] - CHAIN_SHIFT * zoom, beside["y"])
     ctx.point_at(*drop, hold=400)
     editor = drag_to_canvas(page, tile, at=(drop[0] - pane["x"], drop[1] - pane["y"]))
     close_tools_palette(page, "builtin")
-    # The copy reads the Map Editor where it read the buildings, on its first
-    # circle, with the ground on its second.
-    frame_nodes(page, [nid("buildings"), nid("ground"), editor, tower])
+    # Each copy reads the Map Editor where it read the buildings, on its top
+    # circle.
+    frame_nodes(page, [nid("buildings"), editor, *measures])
     _connect(ctx, nid("buildings"), editor)
-    _connect(ctx, editor, tower, target_handle="in")
-    _connect(ctx, nid("ground"), tower, target_handle="in_1")
+    for measure in measures:
+        _connect(ctx, editor, measure, target_handle="in")
 
     # The Map Editor joins the second scenario: Edit scenario on its card, the
     # node selected on the canvas and added. Its shared context is found anew
@@ -1070,7 +1099,7 @@ def crown_heights_scenarios(ctx: Ctx) -> None:
     panel = _define_panel(page)
     _at_step(panel, "Scenario-specific nodes")
     _lists(panel, "nodes", list(copies.values()))
-    _frame_beside_the_panel(page, [editor, tower])
+    _frame_beside_the_panel(page, [editor, top])
     _select(ctx, editor)
     ctx.click(panel.get_by_test_id("scenario-define-nodes").get_by_role("button", name="+ Add selected node"))
     _lists(panel, "nodes", [editor, *copies.values()])
@@ -1081,8 +1110,8 @@ def crown_heights_scenarios(ctx: Ctx) -> None:
     ctx.beat(1200)
     _save_define(ctx, panel)
 
-    # The check table goes: the grid is right.
-    frame_nodes(page, [nid("ground"), TABLE])
+    # The check table goes: the hours are right.
+    frame_nodes(page, [nid("steps"), TABLE])
     _select(ctx, TABLE)
     page.keyboard.press("Delete")
     page.wait_for_function(
@@ -1107,7 +1136,7 @@ def crown_heights_scenarios(ctx: Ctx) -> None:
     # name, color and description; its nodes, the second's by the ids its
     # copies and its Map Editor have here; of its shared context, the nodes
     # its nodes read; and its outcomes, which no node of the first version is.
-    ours = {nid("add-building"): editor, **{nid(key.removeprefix("base-")): copies[nid(key)] for key in TO_THE_GPU}}
+    ours = {nid("add-building"): editor, **{nid(key.removeprefix("base-")): copies[nid(key)] for key in MEASURES}}
     scenarios = saved.get("scenarios") or []
     boxed = {node_id for s in scenarios for node_id in s["nodes"]}
     kept = [_scenario_as_kept(s) for s in scenarios]
@@ -1124,17 +1153,20 @@ def crown_heights_scenarios(ctx: Ctx) -> None:
         assert (by_id[copied].get("metadata") or {}).get("copiedFrom") == [original], by_id[copied]
     wiring = {(e["source"], e["target"], e.get("targetHandle") or "in") for e in saved["edges"]}
     assert (nid("buildings"), editor, "in") in wiring, "the buildings do not feed the Map Editor"
-    # The copy reads what the example's second scenario reads, on the same
-    # circles, with its code as the original's.
-    expected = sorted(
-        (ours.get(e["source"], e["source"]), e.get("targetHandle") or "in")
-        for e in _example()["dataflow"]["edges"] if e["target"] == nid("tower")
-    )
-    made = sorted((source, handle) for source, target, handle in wiring if target == tower)
-    assert made == expected, f"the copy's buildings for the GPU read {made}, not the example's {expected}"
-    assert _same_code(by_id[tower].get("content") or "", _nodes(_example())[nid("tower")]["content"]), (
-        f"the copy's code changed as its connections did: {by_id[tower].get('content')!r}"
-    )
+    # Each copy reads what the example's node of the second scenario reads, on
+    # the same circles, with its document and its widgets as the example's.
+    for key in MEASURES:
+        theirs, mine = nid(key.removeprefix("base-")), by_id[copies[nid(key)]]
+        expected = sorted(
+            (ours.get(e["source"], e["source"]), e.get("targetHandle") or "in")
+            for e in example["edges"] if e["target"] == theirs
+        )
+        made = sorted((source, handle) for source, target, handle in wiring if target == mine["id"])
+        assert made == expected, f"the copy of {key} reads {made}, not the example's {expected}"
+        of_example = next(node for node in example["nodes"] if node["id"] == theirs)
+        assert _same_code(mine.get("content") or "", of_example["content"]) and _settings(mine) == _settings(of_example), (
+            f"the copy of {key} changed as its connections did: {mine.get('content')!r}, {_settings(mine)}"
+        )
 
 
 @walkthrough(

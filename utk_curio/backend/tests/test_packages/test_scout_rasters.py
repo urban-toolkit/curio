@@ -302,6 +302,7 @@ def test_every_shipped_dataflow_with_a_raster_node_declares_the_package():
     assert with_a_raster_node == {
         "docs/examples/24-scout-shadow-model-chicago-loop.json",
         "docs/examples/dataflows/chicago-loop-shadow-towers.json",
+        "docs/examples/dataflows/crown-heights-1550-bedford-shadow.json",
         "docs/examples/dataflows/lower-manhattan-park-shade.json",
         "docs/examples/dataflows/quad-cities-flood-vulnerability.json",
     }, with_a_raster_node
