@@ -572,14 +572,18 @@ def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, peo
     ("alice", lambda shown: {"dataType": "outputs", "data": [
         {"dataType": "raster", "data": "/srv/curio/dem.tif", "artifact": shown["path"]},
     ]}),
-], ids=["owner", "editor", "a-raster-the-pool-holds"])
+    ("alice", lambda shown: {
+        "dataType": "dataframe", "data": {"station": ["Howard"]},
+        "noRows": [{"at": 0, "tab": {"dataType": "dataframe", "data": {"station": []}, "filename": shown["path"]}}],
+    }),
+], ids=["owner", "editor", "a-raster-the-pool-holds", "a-table-with-no-rows-beside-the-pools-tab"])
 def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(
     client, people, sandbox, monkeypatch, who, pooled,
 ):
     """The page opened on a result past its 7 days. dave ran its node again
     since, so a sweep dropped it. A play of a node below, which reads it
-    through a pool, by its name or as a raster the pool holds, runs that
-    node alone, on the last result."""
+    through a pool, by its name, as a raster the pool holds or as a table with
+    no rows it names beside its tab, runs that node alone, on the last result."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.runs import kept

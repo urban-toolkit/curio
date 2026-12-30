@@ -192,9 +192,9 @@ const useTableData = ({ data }: { data: INodeData }) => {
         callbackOutput = { data: tabd, dataType: "outputs", ...names };
         contentOutput  = { data: tabd, dataType: "outputs", ...names };
       } else {
-        // None has a row. Several go on all the same, as they were read.
-        const held = reads.flatMap(({ read }) => (read == null ? [] : [read]));
-        callbackOutput = gathered ? { data: held, dataType: "outputs", ...names } : null;
+        // None has a row. Several go on all the same, every tab of theirs: a
+        // pool below counts them as it does once one has rows.
+        callbackOutput = gathered ? { data: noRows.map(({ tab }) => tab), dataType: "outputs", ...names } : null;
         contentOutput  = '';
       }
 

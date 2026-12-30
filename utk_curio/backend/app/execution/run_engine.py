@@ -75,8 +75,9 @@ CYCLE_REASON = "It is part of a cycle, so a run cannot put it in order."
 #: ``autkLayerMaterialize.ts::runDataInBackend`` tries it.
 AUTK_DATA_ATTEMPTS = 2
 #: What a node passes downstream: an artifact reference, or an ``outputs``
-#: bundle's ``data``.
-_INPUT_KEYS = ("path", "filename", "dataset", "dataType", "data")
+#: bundle's ``data``, with the tables with no rows a page names beside a Data
+#: Pool's tabs (``workflow_spec.with_every_tab``).
+_INPUT_KEYS = ("path", "filename", "dataset", "dataType", "data", "noRows")
 
 
 class PlanError(ValueError):

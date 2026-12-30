@@ -418,12 +418,13 @@ def _still_there(reuse: Optional[dict], user, token: Optional[str], project) -> 
     The sandbox is asked only of an output the dataflow neither keeps nor
     saved, on a node it keeps another result of."""
     from utk_curio.backend.app.execution.node_exec import inline_raster_names, input_names, parse_input_ref
+    from utk_curio.backend.app.execution.workflow_spec import with_every_tab
     from utk_curio.backend.app.projects.services import saved_output_of
     from utk_curio.backend.app.runs import kept
 
     def read_with(ref: dict) -> list:
         # As ``node_exec._input_access``: a raster a pool holds is read from its output.
-        held = parse_input_ref(ref)
+        held = parse_input_ref(with_every_tab(ref))
         return [*input_names(held), *inline_raster_names(held)]
 
     names = {node_id: read_with(ref) for node_id, ref in (reuse or {}).items() if isinstance(ref, dict)}

@@ -198,6 +198,8 @@ def _stored(kind: str, folder: Path) -> str:
         value = (layer("bare"), layer("loop"), layer("parks"))
     elif kind == "half":
         value = (layer("bare"), layer("parks"))
+    elif kind == "hollow":
+        value = (layer("bare"), layer("bare"))
     elif kind == "counted":
         value = [5, layer("loop"), layer("parks")]
     elif kind == "none":
@@ -423,17 +425,50 @@ def _handed_by_the_server(handed_on: dict, readers: dict, *between, reuse=None, 
     wires += [("also", chain[-1], "in_1")] if also else []
     wires += [(chain[-1], node_id, "in") for node_id in readers]
     edges = [{"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": circle} for source, target, circle in wires]
+    asked = {} if reuse is None else {"target_node_ids": list(readers), "reuse": {**made, chain[0]: reuse}}
+    return _given_to(run_engine.plan_run({"dataflow": {"nodes": nodes, "edges": edges}}, templates=ROSTER, **asked), made, readers)
+
+
+def _given_to(plan, made: dict, readers) -> dict:
+    """What the run of *plan* hands each of *readers*, *made* the outputs of the
+    nodes that make one of a case's, by their ids."""
+    from utk_curio.backend.app.execution import run_engine
+
     handed: dict = {}
 
     def execute(step, _code, input_ref):
         handed[step.node_id] = input_ref
         return {"output": made.get(step.node_id) or {"path": "made", "dataType": "dict"}}
 
-    asked = {} if reuse is None else {"target_node_ids": list(readers), "reuse": {**made, chain[0]: reuse}}
-    plan = run_engine.plan_run({"dataflow": {"nodes": nodes, "edges": edges}}, templates=ROSTER, **asked)
     for _event in run_engine.run_events(plan, execute):
         pass
     return {node_id: handed[node_id] for node_id in readers}
+
+
+def _handed_to_an_editor(below: dict, reuse=None) -> dict:
+    """What a run on the server hands a Map Editor below *below*, a Data Pool or
+    a view of what feeds each of its circles, one of the two again or an output
+    (the cases' ``below``). With *reuse*, what the canvas says it holds, the run
+    is the owner's Run this node of the editor, which reuses it."""
+    from utk_curio.backend.app.execution import run_engine
+
+    nodes, edges, made = [], [], {}
+
+    def add(one: dict) -> str:
+        node_id = f"node-{len(nodes)}"
+        node_type = POOL if "pool" in one else VIEW if "view" in one else PYTHON
+        nodes.append({"id": node_id, "type": node_type, "content": "return 1" if node_type == PYTHON else ""})
+        if node_type == PYTHON:
+            made[node_id] = one
+        for at, each in enumerate(one.get("pool") or one.get("view") or []):
+            edges.append({"id": f"{node_id}-{at}", "source": add(each), "target": node_id, "targetHandle": f"in_{at}" if at else "in"})
+        return node_id
+
+    edges.append({"id": "to-editor", "source": add(below), "target": "editor", "targetHandle": "in"})
+    nodes.append({"id": "editor", "type": MAP_EDITOR, "content": "return 1"})
+    asked = {} if reuse is None else {"target_node_ids": ["editor"], "reuse": {**made, "node-0": reuse}}
+    plan = run_engine.plan_run({"dataflow": {"nodes": nodes, "edges": edges}}, templates=ROSTER, **asked)
+    return _given_to(plan, made, ["editor"])["editor"]
 
 
 def _held(case: dict) -> dict:
@@ -587,6 +622,37 @@ def test_an_edit_lands_on_the_layer_its_map_calls_by_that_name_whoever_runs_the_
         for route, reuse in (("Run All", None), ("Run this node", _held(case))):
             handed = _handed_by_the_server(case["handedOn"], {"editor": MAP_EDITOR}, POOL, POOL, reuse=reuse, also=river)["editor"]
             assert _lands(calls, handed) == _on_its_own_layer(calls), f"{case['name']}, before another input: {route}"
+
+
+def test_an_edit_lands_on_its_layer_below_a_pool_of_views_of_pools_and_of_a_pool_with_no_features(store):
+    """By the name the page's map gives it there, whoever runs the Map Editor."""
+    for case in _cases("nested"):
+        case = _case_in_the_store(case, store)
+        pool = case["sent"]["pool"]
+        routes = {
+            "Run All": _handed_to_an_editor(case["below"]), "Run this node": _handed_to_an_editor(case["below"], reuse=pool),
+            "a play in the page": {**pool, "dataType": "tabs"},
+        }
+
+        lands = {route: _lands(case["calls"], sent) for route, sent in routes.items()}
+        assert lands == dict.fromkeys(routes, _on_its_own_layer(case["calls"])), case["name"]
+
+
+def test_a_run_told_the_tabs_of_a_pool_gives_those_with_no_rows_to_the_nodes_that_go_by_them(store):
+    """The owner's Run this node, where the canvas tells the tabs in the place
+    of the pool's inputs. Any other node gets those with rows, as it does by a
+    play in the page."""
+    readers = {**{node_type: node_type for node_type in BY_TABS}, "loads": "curio.builtin/autk-grammar", "python": PYTHON}
+    for case in _cases("told"):
+        case = _case_in_the_store(case, store)
+        handed = _handed_by_the_server(case["handedOn"], readers, POOL, reuse=case["held"])
+
+        assert _lands(case["calls"], handed[MAP_EDITOR]) == _on_its_own_layer(case["calls"]), case["name"]
+        for node_type in BY_TABS:
+            tabs = _shown(case) if node_type.endswith("data-summary") else _tabs(case)
+            assert _received_whole(handed[node_type]) == [tabs], f"{case['name']}: {node_type}"
+        assert _received_whole(handed["loads"], range(len(case["receives"])), named=False) == case["receives"], case["name"]
+        assert _received_whole(handed["python"]) == [_shown(case)], case["name"]
 
 
 def test_below_a_simple_view_an_edit_lands_on_the_layer_its_map_counts_by_input(store):

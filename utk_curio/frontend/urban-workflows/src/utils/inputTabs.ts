@@ -8,7 +8,7 @@
 import { fetchData } from "../services/api";
 import { refusalIn } from "../services/refusedReads";
 import { carriesItsRows, gathersInputs, sandboxArtifactId } from "./flowOutputRef";
-import { everyTab, type EmptyTab } from "./poolNumbers";
+import { everyTab, withEveryTab, type EmptyTab } from "./poolNumbers";
 import { keyedFramesAsOutputs } from "./sandboxEnvelope";
 import { RASTER_DATA_TYPE } from "./raster/rasterWire";
 
@@ -113,21 +113,27 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
 };
 
 /** Whether *w*, one of a node's inputs, is several that a view hands on as they
- *  came to it, some by their references. A Data Pool's are its tabs, read already. */
-const holdsReferences = (w: any): boolean =>
+ *  came to it: some by their references, some a Data Pool's, with several tabs
+ *  or with tables with no rows beside them. A pool's own are its tabs, read already. */
+const holdsInputs = (w: any): boolean =>
   gathersInputs(w) && !Array.isArray(w.gathered)
-  && w.data.some((each: any) => !carriesItsRows(each) || holdsReferences(each));
+  && w.data.some((each: any) => !carriesItsRows(each) || each.dataType === "outputs" || each.noRows);
 
 /** *w*, one of several gathered on a circle, whose rows are read as they came,
- *  with their flags, and not again from the artifact they name. */
-const asItCame = (w: any): any => (carriesItsRows(w) && sandboxArtifactId(w) ? { dataType: "outputs", data: [w] } : w);
+ *  with their flags, and not again from the artifact they name: its tabs, or
+ *  the one it is, with its tables with no rows. */
+function asItCame(w: any): any {
+  if (!carriesItsRows(w) || !sandboxArtifactId(w)) return w;
+  const tabs = w.dataType === "outputs" && Array.isArray(w.data) ? w.data : [w];
+  return { dataType: "outputs", data: tabs, ...(w.noRows ? { noRows: w.noRows } : {}) };
+}
 
 /** The inputs a node's input holds: each of a bundle's, those a view gathered
- *  on one circle in their place, else the one. */
+ *  on one circle in their place, at any depth, else the one. */
 export function inputsOf(input: any): any[] {
   if (input && typeof input === "object") {
     if (input.dataType === "outputs" && Array.isArray(input.data)) {
-      return input.data.flatMap((each: any) => (holdsReferences(each) ? inputsOf(each).map(asItCame) : [each]));
+      return input.data.flatMap((each: any) => (holdsInputs(each) ? inputsOf(withEveryTab(each)).map(asItCame) : [each]));
     }
     return [input];
   }

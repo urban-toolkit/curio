@@ -232,7 +232,9 @@ function picksADataset(nodeId: string, willRun: ReadonlySet<string>, nodes: Node
  * hold several tables hands on that one: the server gives the tabs to each node
  * of the run that goes by them (`step_input` in execution/run_engine.py). Once
  * the pool picks a dataset widget (`picksADataset`), every node gets the tabs
- * it shows.
+ * it shows, as when no stored output holds one of its inputs. Its tables with
+ * no rows go beside those tabs (`noRows`), and the server puts them back for a
+ * node that goes by the tabs, as a play in the browser does (`tabsAlone`).
  */
 export function reuseFor(
   target: string | readonly string[],
@@ -246,8 +248,10 @@ export function reuseFor(
   for (const nodeId of ancestorIds) {
     if (willRun.has(nodeId)) continue;
     const held = outputs.find((o) => o.nodeId === nodeId)?.output as any;
-    const output = picksADataset(nodeId, willRun, nodes, edges) ? rowsAlone(held)
-      : held?.tabsOf ?? (gathersInputs(held) ? executionInputRef(held) : rowsAlone(held));
+    const picks = picksADataset(nodeId, willRun, nodes, edges);
+    const given = picks ? rowsAlone(held) : held?.tabsOf ?? (gathersInputs(held) ? executionInputRef(held) : rowsAlone(held));
+    // The inputs, or the one output that holds every tab, bring the tables with no rows themselves.
+    const output = held?.noRows && !held.tabsOf && (picks || !held.gathered) ? { ...given, noRows: held.noRows } : given;
     if (output && typeof output === "object" && (output.path || output.data)) reuse[nodeId] = output;
   }
   return reuse;

@@ -14,7 +14,7 @@
  *
  * The pool and the nodes are the canvas's own (registry/builtinBehaviors, the
  * shipped templates); the server is a fake behind `fetch`. The cases are the
- * `byTabs` and the `views` of `hook/dataPoolHandOn.cases.json`, whose other
+ * `byTabs`, `views`, `nested` and `told` of `hook/dataPoolHandOn.cases.json`, whose other
  * half, `test_execution/test_data_pool_hand_on.py`, reads what was sent and
  * makes the edits. What an Autark node's data section posts is in
  * autkWatchedLoad.test.tsx.
@@ -102,6 +102,7 @@ const READ: Record<string, any> = {
   "art-pair": { dataType: "outputs", data: [LOOP, PARKS] },
   "art-three": { dataType: "outputs", data: [layer(), LOOP, PARKS] },
   "art-half": { dataType: "outputs", data: [layer(), PARKS] },
+  "art-hollow": { dataType: "outputs", data: [layer(), layer()] },
   "art-counted": { dataType: "list", data: [NUMBER, LOOP, PARKS] },
   "art-none": { dataType: "list", data: [] },
   "art-places": { dataType: "dict", data: { bare: layer(), center: LOOP, lakefront: PARKS } },
@@ -305,7 +306,35 @@ describe.each(cases.views.map((c) => [c.name, c] as const))("below a Simple View
   });
 });
 
+/** What a node of a `nested` case hands on, as the canvas holds it: a Data Pool or a view of what feeds it, or an output. */
+async function handedOnBy(node: any): Promise<any> {
+  const fed = node.pool ?? node.view;
+  if (!fed) return normalizeFlowInput(node);
+  const inputs: any[] = [];
+  for (const each of fed) inputs.push(await handedOnBy(each));
+  const input = inputs.length === 1 ? inputs[0] : { dataType: "outputs", data: inputs };
+  return normalizeFlowInput(node.pool ? await pooled(input) : input);
+}
+
+describe.each(cases.nested.map((c) => [c.name, c] as const))("below a second Data Pool, of %s", (_name, c) => {
+  test("the map counts every table the pools and views above hold, as each run does of what it is sent", async () => {
+    const held = await handedOnBy(c.below);
+
+    expect(calls(await readAutkInput(held))).toEqual(c.calls);
+    expect(executionInputRef(held)).toEqual(c.sent.pool);
+    expect(given(held, MAP_EDITOR)).toEqual(c.sent.pool);
+    expect(await played(MAP_EDITOR.type, held)).toEqual({ ...c.sent.pool, dataType: "tabs" });
+  });
+});
+
 describe("what the owner's Run this node gives of the pool, by which nodes the run runs", () => {
+  test.each(cases.told.map((c) => [c.name, c] as const))("a pool of %s gives its tables with no rows beside its tabs", async (_name, c) => {
+    const held = normalizeFlowInput(await pooled(c.handedOn));
+
+    expect(given(held, MAP_EDITOR, c.picks ? PICKED : undefined)).toEqual(c.held);
+    expect(calls(await readAutkInput(held))).toEqual(c.calls);
+  });
+
   const [bare] = cases.byTabs;
 
   test.each<[string, Reader, Reader]>([
@@ -321,7 +350,16 @@ describe("what the owner's Run this node gives of the pool, by which nodes the r
   const [text] = cases.several.filter((c) => c.name === "a table with no rows and a text");
 
   test("a node whose dataset the pool picks is given the tabs, the first of which picks it", async () => {
-    expect(given(await pooled(text.handedOn), PICKED)).toEqual({ path: "art-text", dataType: "str" });
+    expect(given(await pooled(text.handedOn), PICKED)).toEqual({
+      path: "art-text", dataType: "str", noRows: [{ at: 0, tab: { ...READ["art-empty"], filename: "art-empty" } }],
+    });
+  });
+
+  test("a pool of one tuple that picks a dataset is given by its output, which holds its table with no rows", async () => {
+    const [half] = cases.byTabs.filter((c) => c.name === "one tuple of a layer with no features and one more");
+
+    expect(given(await pooled(half.handedOn), MAP_EDITOR, PICKED)).toMatchObject({ filename: "art-half", dataType: "geodataframe" });
+    expect(given(await pooled(half.handedOn), MAP_EDITOR, PICKED)).not.toHaveProperty("noRows");
   });
 
   test("a node whose dataset another circle picks is given the inputs", async () => {

@@ -688,6 +688,21 @@ def several_inputs(refs: list) -> dict:
     return {"path": [bundled(ref) for ref in refs], "dataType": "outputs"}
 
 
+def with_every_tab(handed: dict) -> dict:
+    """*handed*, what a page says a Data Pool holds, with the tables with no
+    rows it names beside the pool's tabs (``noRows``) among them, each in the
+    place its number says; *handed* itself when it names none.
+    ``withEveryTab`` in ``utils/poolNumbers.ts``."""
+    if not isinstance(handed.get("noRows"), list):
+        return handed
+    several = handed.get("dataType") == "outputs" and isinstance(handed.get("data"), list)
+    tabs = list(handed["data"]) if several else [{key: held for key, held in handed.items() if key != "noRows"}]
+    named = [one for one in handed["noRows"] if isinstance(one, dict) and isinstance(one.get("at"), int)]
+    for one in sorted(named, key=lambda one: one["at"]):
+        tabs.insert(one["at"], one.get("tab"))
+    return {"dataType": "outputs", "data": tabs}
+
+
 def as_tabs(handed, how: str):
     """*handed*, what a Data Pool hands on in a run on the server, for a node
     that goes by the pool's tabs, *how* (``run_plan.goes_by_tabs``): under the
@@ -698,11 +713,15 @@ def as_tabs(handed, how: str):
     One that may hold several (``WRAPPER_KINDS``) is opened, but a pool's only
     one by a node that counts places: each thing in a tuple or a dict has its
     own there, and in a list, which may hold values, the pool makes no tab of
-    those. ``tabsAlone`` in ``utils/flowOutputRef.ts``."""
+    those. The tabs a page gives in the place of the inputs count with those of
+    tables with no rows (:func:`with_every_tab`), but for the one tab.
+    ``tabsAlone`` in ``utils/flowOutputRef.ts``."""
     from utk_curio.backend.app.execution.node_exec import WRAPPER_KINDS, _named_output
 
     if not isinstance(handed, dict):
         return handed
+    if how != ONE:
+        handed = with_every_tab(handed)
     gathered = handed.get("dataType") == "outputs" and isinstance(handed.get("data"), list) and _named_output(handed) is None
     inputs = handed["data"] if gathered else [handed]
     kinds = {str(one.get("dataType") or "") for one in inputs if isinstance(one, dict)} & WRAPPER_KINDS

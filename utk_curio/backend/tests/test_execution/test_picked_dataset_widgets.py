@@ -175,7 +175,8 @@ def test_the_first_of_the_inputs_gathered_on_the_circle_that_picks_picks_the_dat
     loader's one circle: a run on the server reads the first text. A play
     hands the server the tabs of a pool that is up to date (``reuseFor`` in
     ``serverRunSteps.ts``): the second text alone, when the first input has no
-    row by then."""
+    row by then, with that input's table beside it (``noRows``), which picks
+    nothing."""
     from utk_curio.backend.app.execution import node_exec, run_engine
 
     def edge(source: str, target: str, circle: str = "in") -> dict:
@@ -213,3 +214,5 @@ def test_the_first_of_the_inputs_gathered_on_the_circle_that_picks_picks_the_dat
     code = '    data = curio_load_data("{}")\n    return data\n'
     assert loaded(outputs) == [code.format(CHOICES["W042"])]
     assert loaded({**outputs, "pool": outputs["south"]}) == [code.format(CHOICES["W065"])]
+    bare = {"at": 0, "tab": {"dataType": "dataframe", "data": {"station": []}, "filename": "art-north"}}
+    assert loaded({**outputs, "pool": {**outputs["south"], "noRows": [bare]}}) == [code.format(CHOICES["W065"])]
