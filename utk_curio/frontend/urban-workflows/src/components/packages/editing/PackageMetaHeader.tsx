@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCube, faHourglassHalf } from "@fortawesome/free-solid-svg-icons";
-import type { NodeCategory, NodePackageMeta } from "../../../registry/types";
+import type { NodeCategory, NodePackageMeta, NodeTemplateId } from "../../../registry/types";
 import { BUILTIN_PACKAGE_ID } from "../../../registry/packageKeys";
 import { NODE_CATEGORY_SHORT_LABEL } from "../../../constants/nodeCategoryShortLabels";
 import { NODE_CATEGORY_KEY } from "../../../constants/nodeCategoryPalette";
@@ -18,6 +18,8 @@ export interface PackageMetaHeaderProps {
    * optional `pkg` that everybody did, so the call site was an error and every
    * use inside was possibly-undefined. */
   pkg: NodePackageMeta;
+  /** The node's type, as its descriptor names it: the name of its palette row. */
+  nodeType: NodeTemplateId;
   category: NodeCategory;
   suggestionActive: boolean;
   /** The node the pills are on, which a request may name (a model dropped on it). */
@@ -30,7 +32,9 @@ export interface PackageMetaHeaderProps {
 
 /**
  * Category + PACKAGE pills for the canvas node title bar (right of the kind label).
- * PACKAGE shows `packageId@major` in a tooltip and focuses that package in the left palette.
+ * PACKAGE shows `packageId@major` in a tooltip, and a click shows the node's
+ * row in the Packages palette, or, for a model's node, its model's row in the
+ * Models palette, which lists models and not their nodes.
  *
  * The PACKAGE pill is withheld for ``curio.builtin`` (#218). The report says it
  * appears on "nodes that do not come from a package", which is not quite what
@@ -38,20 +42,21 @@ export interface PackageMetaHeaderProps {
  * included, so ``source === 'package'`` is true for all of them and the pill
  * rendered everywhere.
  *
- * The rule is about what the button DOES, not what built-ins are: its whole
- * effect is ``setActivePackageKey`` + ``setPaletteDockRevealCoord``, and the
- * Packages palette lists only third-party packages (``ToolsMenu`` filters the
- * builtin into the separate Built-in palette). So on a built-in node the pill is
- * an affordance for an action that cannot happen.
+ * The rule is about what the button DOES, not what built-ins are: it shows
+ * where a node's package is listed, and the Packages palette lists only
+ * third-party packages (``ToolsMenu`` filters the builtin into the separate
+ * Built-in palette). So on a built-in node the pill is an affordance for an
+ * action that cannot happen.
  *
  * A PACKAGE pill whose package, or a model dropped on whose node, an invited
  * editor asked the dataflow's owner to add, and she has not reviewed yet
  * (`editorRequests.ts`), reads WAITING: on the editor's canvas it waits for
  * her, and on hers she is asked.
  */
-export function PackageMetaHeader({ pkg, category, suggestionActive, nodeId, compact = false }: PackageMetaHeaderProps) {
-  const { setActivePackageKey, setPaletteDockRevealCoord } = usePackagePalette();
+export function PackageMetaHeader({ pkg, nodeType, category, suggestionActive, nodeId, compact = false }: PackageMetaHeaderProps) {
+  const { setActivePackageKey, revealInPalette } = usePackagePalette();
   const coord = `${pkg.packageId}@${pkg.major}`;
+  const isModel = pkg.kind === "model";
   const { requests, viewer } = useHeldEditorRequests();
   const waiting = requestFor(requests, { dirName: coord, nodeId });
 
@@ -63,17 +68,18 @@ export function PackageMetaHeader({ pkg, category, suggestionActive, nodeId, com
       if (fork.title) lines.push(fork.title);
     }
     if (waiting) lines.push(requestWaitText(waiting, viewer));
-    lines.push("Click to open this package in the Packages palette");
+    lines.push(isModel ? "Click to show this model in the Models palette" : "Click to show this node in the Packages palette");
     return lines.join("\n");
-  }, [coord, pkg.lineage, waiting, viewer]);
+  }, [coord, pkg.lineage, waiting, viewer, isModel]);
 
-  const focusPackageInPalette = useCallback(() => {
+  const showInPalette = useCallback(() => {
     if (suggestionActive) return;
+    // A family of forked packages shows the rows of the active one alone.
     setActivePackageKey(coord);
-    setPaletteDockRevealCoord(coord);
-  }, [coord, setActivePackageKey, setPaletteDockRevealCoord, suggestionActive]);
+    revealInPalette(isModel ? { palette: "models", item: pkg.packageId } : { palette: "packages", item: nodeType });
+  }, [coord, isModel, nodeType, pkg.packageId, setActivePackageKey, revealInPalette, suggestionActive]);
 
-  const packageBadgeClick = useHeaderIconDragClick(focusPackageInPalette);
+  const packageBadgeClick = useHeaderIconDragClick(showInPalette);
 
   // Not `pkg.readOnly`: that marks a package the user may not edit, which is a
   // different question and is also true of packages the pill works fine for.
@@ -108,7 +114,7 @@ export function PackageMetaHeader({ pkg, category, suggestionActive, nodeId, com
           className={packageClassName}
           data-tooltip={packageTooltip}
           data-curio-waits-for-owner={waiting ? "true" : undefined}
-          aria-label={`Open package ${coord} in Packages palette`}
+          aria-label={`Open package ${coord} in ${isModel ? "Models" : "Packages"} palette`}
           {...packageBadgeClick}
         >
           {waiting ? <FontAwesomeIcon icon={faHourglassHalf} aria-hidden /> : null}

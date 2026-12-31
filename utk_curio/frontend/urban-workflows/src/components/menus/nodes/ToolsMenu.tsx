@@ -3,6 +3,7 @@ import { refreshPackageRegistry } from "../../../registry/packageRegistryBootstr
 import { getPaletteNodeTypes, subscribeToRegistry } from "../../../registry";
 import { BUILTIN_PACKAGE_ID } from "../../../registry/packagesClient";
 import { NodeDescriptor } from "../../../registry/types";
+import { usePackagePalette } from "../../../providers/packages/PackagePaletteContext";
 import { useUserContext } from "../../../providers/UserProvider";
 import {
     PackagesPaletteDropdown,
@@ -14,6 +15,7 @@ import { DatasetsPaletteDropdown } from "./datasetPalette";
 import { AgentsPaletteDropdown } from "./agentsPalette";
 import { ModelsPaletteDropdown } from "./modelsPalette";
 import { RunAllButton } from "./RunAllButton";
+import { scrollToPaletteItem } from "./scrollToPaletteItem";
 import type { RailPalette } from "./toolsPaletteDismiss";
 import styles from "./ToolsMenu.module.css";
 
@@ -70,6 +72,21 @@ const ToolsMenu = memo(function ToolsMenu() {
     const setModelsOpen = useCallback((value: boolean) => {
         setActivePalette((prev) => (value ? "models" : prev === "models" ? null : prev));
     }, []);
+
+    // A node's PACKAGE button asks the rail to show where the node comes from.
+    const { answerReveals } = usePackagePalette();
+    useEffect(() => {
+        let stop = () => {};
+        answerReveals((item) => {
+            stop();
+            setActivePalette(item.palette);
+            stop = scrollToPaletteItem(item);
+        });
+        return () => {
+            stop();
+            answerReveals(null);
+        };
+    }, [answerReveals]);
 
     return (
         <div id="tools-palette-dock" className={styles.paletteDock}>

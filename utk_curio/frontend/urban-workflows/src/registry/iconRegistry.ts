@@ -4,27 +4,15 @@
  *
  * Manifests can't import JS icon constants, so they name an icon by a string
  * key: `"fa-solid:<name>"` or `"fa-brands:<name>"`, any icon of Font Awesome's
- * free solid or brands set. The icons curio.builtin@1's templates name are
- * bundled and registered below, with the cube every unknown name falls back
- * to. Any other icon is loaded on demand, one small file per icon, by
- * {@link loadIconRefs}, which the package loader awaits before it builds
- * descriptors, so {@link resolveIconRef} stays synchronous.
+ * free solid or brands set. The icon is then loaded on demand, one small file
+ * per icon, by {@link loadIconRefs}, which the package loader awaits before it
+ * builds descriptors, so {@link resolveIconRef} stays synchronous.
+ *
+ * No icon of a node is named here, a built-in node's included. The cube is the
+ * fallback of a template that names none, or one Font Awesome does not have.
  */
 
-import {
-  faChartLine,
-  faCity,
-  faCube,
-  faDownload,
-  faHandPointer,
-  faNoteSticky,
-  faObjectGroup,
-  faRectangleList,
-  faServer,
-  faTable,
-  faUpload,
-} from '@fortawesome/free-solid-svg-icons';
-import { faJs, faPython } from '@fortawesome/free-brands-svg-icons';
+import { faCube } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/fontawesome-svg-core';
 
 const iconRegistry = new Map<string, IconDefinition>();
@@ -48,20 +36,7 @@ export function resolveIconRef(ref: string | null | undefined): IconDefinition {
   return faCube;
 }
 
-// The icons curio.builtin@1's templates name, and the cube.
-registerIcon('fa-solid:upload', faUpload);
-registerIcon('fa-solid:download', faDownload);
-registerIcon('fa-solid:server', faServer);
-registerIcon('fa-solid:rectangle-list', faRectangleList);
-registerIcon('fa-solid:chart-line', faChartLine);
-registerIcon('fa-solid:table', faTable);
-registerIcon('fa-solid:city', faCity);
-registerIcon('fa-solid:object-group', faObjectGroup);
-registerIcon('fa-solid:hand-pointer', faHandPointer);
-registerIcon('fa-solid:note-sticky', faNoteSticky);
 registerIcon('fa-solid:cube', faCube);
-registerIcon('fa-brands:js', faJs);
-registerIcon('fa-brands:python', faPython);
 
 type IconModule = Record<string, unknown>;
 

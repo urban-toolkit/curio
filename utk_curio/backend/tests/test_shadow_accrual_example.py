@@ -219,7 +219,7 @@ def sao_paulo(tmp_path):
 
 
 def test_the_shade_of_each_area_and_of_the_rest_counts_open_ground_alone(sao_paulo):
-    table = run("study-area-shade", _parks(), *sao_paulo.values())
+    table = run("study-area-shade", _parks(), *sao_paulo.values())["scenarios"]
     told = table.drop(columns="geometry").to_dict("records")
     keys = ("area", "scenario", "open_ground_ha", "shade_ha", "mean_minutes", "most_minutes")
     assert [tuple(row[key] for key in keys) for row in told] == [
@@ -236,7 +236,7 @@ def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(
     second row is open in one scenario alone, so it has no change."""
     areas = run("study-area-shade", _parks(), *sao_paulo.values())
     change = run("change-in-shade", areas, *sao_paulo.values())
-    assert [tuple(row) for row in change["totals"].itertuples(index=False)] == [
+    assert [tuple(row) for row in change["changes"].itertuples(index=False)] == [
         ("North Lawn", "Without the towers", "As built", 0.3, 0, 0.3, 2, 1, 72, 96),
         (7, "Without the towers", "As built", 0, 0, 0, 0, 0, 0, 0),
         (STREETS, "Without the towers", "As built", 0, 0, 0, 0, 0, 0, 0),
@@ -247,7 +247,7 @@ def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(
     assert round(float(raster.read(2)[0, 1])) == 48
 
     # Two others by their numbers, where shade goes as well as comes.
-    back = run("change-in-shade", areas, *sao_paulo.values(), before=2, after=3)["totals"]
+    back = run("change-in-shade", areas, *sao_paulo.values(), before=2, after=3)["changes"]
     assert back["from"].unique().tolist() == ["As built"] and back["to"].unique().tolist() == ["Half as tall"]
     lawn, seven, _rest = back.itertuples(index=False)
     assert (lawn.added_ha, lawn.removed_ha, lawn.in_all_ha, lawn.past_30_minutes_ha) == (0, 0.2, -0.2, 0)
@@ -275,8 +275,8 @@ def test_areas_drawn_by_hand_are_told_apart_by_their_names(sao_paulo):
         x, y = HERE
         shapes = [box(x + left, y + low, x + right, y + high) for _name, left, low, right, high in areas]
         drawn = gpd.GeoDataFrame({"name": [name for name, *_ in areas]}, geometry=shapes, crs=ZONE)
-        table = run("study-area-shade", drawn, *sao_paulo.values())
-        change = run("change-in-shade", table, *sao_paulo.values())["totals"]
+        given = run("study-area-shade", drawn, *sao_paulo.values())
+        table, change = given["scenarios"], run("change-in-shade", given, *sao_paulo.values())["changes"]
         assert change["area"].tolist() == table.loc[table["number"] == 1, "area"].tolist()
         return [(row.area, row.open_ground_ha) for row in table[table["number"] == 2].itertuples()]
 

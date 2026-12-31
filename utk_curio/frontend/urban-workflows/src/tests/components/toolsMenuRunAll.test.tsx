@@ -52,6 +52,7 @@ jest.mock("../../providers/UserProvider", () => ({
 }));
 
 import ToolsMenu from "../../components/menus/nodes/ToolsMenu";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -60,7 +61,7 @@ beforeEach(() => {
 
 describe("ToolsMenu Run All button (#271)", () => {
     test("idle: the button runs all nodes", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         const button = screen.getByRole("button", { name: /run all nodes/i });
         expect(button).not.toHaveAttribute("data-run-active");
 
@@ -72,7 +73,7 @@ describe("ToolsMenu Run All button (#271)", () => {
 
     test("running: the same button cancels the run, and says so", () => {
         mockFlow.isRunActive = true;
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
 
         expect(screen.queryByRole("button", { name: /run all nodes/i })).toBeNull();
         const button = screen.getByRole("button", { name: /cancel run/i });

@@ -71,10 +71,11 @@ jest.mock("../../providers/UserProvider", () => ({
 }));
 
 import ToolsMenu from "../../components/menus/nodes/ToolsMenu";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 
 /** The tiles are drawn in the rail's Built-in palette, so each test opens it first. */
 function renderWithBuiltinOpen() {
-    const view = render(<ToolsMenu />);
+    const view = render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
     fireEvent.click(screen.getByRole("button", { name: /built-in/i }));
     return view;
 }

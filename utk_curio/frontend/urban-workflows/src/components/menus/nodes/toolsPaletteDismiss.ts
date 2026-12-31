@@ -40,3 +40,9 @@ export function paletteItemAttrs(palette: RailPalette, items: string | readonly 
         [PALETTE_ITEM_ATTR]: typeof items === "string" ? items : items.join(" "),
     };
 }
+
+/** An item of a rail palette, by the name its tile or row has (`data-palette-item`). */
+export interface RailPaletteItem {
+    palette: RailPalette;
+    item: string;
+}

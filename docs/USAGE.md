@@ -434,7 +434,9 @@ A node's header shows its run button, **Run this node**, at its left, then the
 node's name and kind, and its run status. The name starts as the node's kind,
 such as "Python Computation"; click it to rename the node. The new name is what
 the node is called everywhere: in scenario boxes, input chips, its computed
-dataset and the saved dataflow. Its other buttons show while the pointer is over
+dataset and the saved dataflow. On a node from a package, **PACKAGE** shows where
+the node comes from: its row in the **Node Catalog** palette, or its model's in
+the **Model Catalog** palette. Its other buttons show while the pointer is over
 the node or the node is selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.

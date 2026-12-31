@@ -2,8 +2,8 @@
  * Every `iconRef` a shipped package names draws exactly the Font Awesome icon
  * it names, so no shipped node falls back to the generic cube or draws another
  * icon. The suite builds the palette the way the app does, through
- * `loadInstalledPackages`, with every shipped package installed, so an icon
- * Curio does not bundle is checked as the palette gets it.
+ * `loadInstalledPackages`, with every shipped package installed, so each icon
+ * is checked as the palette gets it.
  */
 
 // vega and vega-lite ship ESM that Jest's default transform skips; this suite
@@ -24,8 +24,7 @@ import fs from 'fs';
 import path from 'path';
 import * as solid from '@fortawesome/free-solid-svg-icons';
 import * as brands from '@fortawesome/free-brands-svg-icons';
-// The module the registry loads the calculator from: curio.builtin@1 does not
-// name it, so Curio does not bundle it.
+// The module the registry loads the calculator from.
 import { faCalculator } from '@fortawesome/free-solid-svg-icons/faCalculator';
 import '../../registry/builtinBehaviors';
 import { resolveIconRef } from '../../registry/iconRegistry';
@@ -81,11 +80,8 @@ const tiles = manifests.flatMap(([dir, manifest]) =>
     .map((t): [string, string, string] => [dir, `${manifest.id}/${t.id}@${majorOf(dir)}`, t.iconRef as string]),
 );
 
-/** The icons Curio bundles: those curio.builtin@1 names, and the cube. */
-const bundled = new Set([
-  ...iconRefs(manifests.find(([dir]) => dir === 'curio.builtin@1')?.[1], new Set()),
-  'fa-solid:cube',
-]);
+/** The one icon Curio brings itself. */
+const CUBE = 'fa-solid:cube';
 
 const PACKS: Record<string, { index: object; folder: string }> = {
   'fa-solid': { index: solid, folder: '@fortawesome/free-solid-svg-icons' },
@@ -101,14 +97,13 @@ function exportName(name: string): string {
 }
 
 /**
- * The Font Awesome object `ref` names: the pack's own export for an icon Curio
- * bundles, and the export of the icon's module, which the registry loads, for
- * any other.
+ * The Font Awesome object `ref` names: the pack's own export for the cube, and
+ * the export of the icon's module, which the registry loads, for any other.
  */
 async function namedIcon(ref: string): Promise<unknown> {
   const [pack, name] = ref.split(':');
   const exported = exportName(name);
-  if (bundled.has(ref)) return (PACKS[pack].index as Record<string, unknown>)[exported];
+  if (ref === CUBE) return (PACKS[pack].index as Record<string, unknown>)[exported];
   const loaded = await import(`${PACKS[pack].folder}/${exported}`);
   return loaded[exported];
 }
@@ -163,9 +158,9 @@ describe('shipped package icons', () => {
 
   it('finds the shipped packages', () => {
     expect(refs.some(([dir]) => dir === 'curio.media@1')).toBe(true);
+    expect(tiles.some(([dir]) => dir === 'curio.builtin@1')).toBe(true);
     expect(tiles.some(([dir]) => dir === 'curio.rasterization@1')).toBe(true);
     expect(tiles.some(([dir]) => dir === 'curio.vega-lite@1')).toBe(true);
-    expect(bundled.size).toBeGreaterThan(1);
   });
 
   it.each(refs)('%s names an icon Curio draws: %s', async (_dir, ref) => {
