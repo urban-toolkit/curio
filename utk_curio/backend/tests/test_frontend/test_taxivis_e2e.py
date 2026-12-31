@@ -8,13 +8,13 @@ its walkthrough says:
 - drags over the histogram of What trips are like from 20 to 32 minutes: the scatter plot keeps those trips, and both maps
   light them though their dots are off, until a double click lets go of them;
 - shows the dots with the eye in a map's own menu, and hides them again;
-- clicks a bar of Places compared, which lights its place on both maps of Place map, and double-clicks a place on one of
-  them, which lights its row and gives its numbers;
+- clicks a bar of Places compared, which lights its place on both maps of Place map, and double-clicks places on one of
+  them, each of which joins those lit or leaves them, on the map and in the chart, which gives their numbers;
 - moves a neighborhood into one of the four groups, draws a region that asks for nothing and an arrow into it, and commits
   them: the group has that neighborhood's trips too, and the arrow's are a fifth query in every view; undone and committed,
   the four are as they were;
 - opens the dashboard as a visitor, with no sign-in: asks about another place, then for the nights on top of it, then shows
-  another amount and drags over it, which starts no run;
+  another amount and drags over it, for which no node is computed again;
 - runs it as a hosted guest, in a copy of their own.
 
 The scenes share one dataflow of one account, run once. The numbers are held by ``test_packages/test_taxivis_example.py``.
@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import expect
 
-from .test_dashboard_page_e2e import _enter, _runs_started, _serve_hosted, _Visitor
+from .test_dashboard_page_e2e import _enter, _runs_started, _serve_hosted, _step_outputs, _Visitor
 from .test_hosted_guest_spatial_joins_e2e import _Sent
 from .test_map_edits_e2e import _back_to_layers, _changed, _commit, _lit, _map_pixels
 from .test_map_edits_e2e import _open as _open_layer
@@ -128,6 +128,9 @@ _TEXTS_JS = """(id) => {
     if (view) visit(view.scenegraph().root);
     return texts;
 }"""
+#: The tiles of a dashboard that hold more than they can show, and scroll. A map's own frame does by a few pixels.
+_SCROLLING_JS = """() => [...document.querySelectorAll(".react-flow__node[data-id]")].filter((tile) => [...tile.querySelectorAll("*")].some(
+    (part) => /auto|scroll/.test(getComputedStyle(part).overflowY) && part.scrollHeight - part.clientHeight > 8)).map((tile) => tile.dataset.id)"""
 #: The places that a map of Place map lights, by the map's id.
 _LIT_PLACES_JS = """async ([id, view]) => ((await window.__curio_mapState(id, view) || {}).input_1 || {lit: []}).lit.map((row) => row.place)"""
 _PICKED_PLACES_JS = """(id) => {
@@ -303,13 +306,19 @@ class TestTaxiVis:
         _until(page, lit, [["Harlem"], ["Harlem"]], "both maps light the place of the bar")
         _until(page, lambda: _says(page, RANKED, "Harlem: 54,600 start, 128,500 end, 42 for every 100"), True, "the chart gives its numbers")
 
-        # An airport, which is no row of this ranking: the line under it gives its numbers all the same.
-        frame_nodes(page, [PLACES])
-        page.mouse.dblclick(*assert_in_view(page, *_over(page, PLACES, 0, -73.785, 40.643), "JFK Airport on the first map"))
-        park_pointer(page, bare=True)
-        _until(page, lambda: page.evaluate(_PICKED_PLACES_JS, RANKED), ["JFK Airport"], "the chart finds the place picked on the map")
-        _until(page, lambda: _says(page, RANKED, "JFK Airport: 220,400 start, 89,600 end, 246 for every 100"), True, "the chart gives its numbers")
-        _until(page, lambda: page.evaluate(_LIT_PLACES_JS, [PLACES, "balance"]), ["JFK Airport"], "the map lights the place picked on it")
+        # A double click on a map adds a place to those it has lit, here an airport, which is no row of this ranking. A second
+        # one takes a place back, and one beside them all lets go of the rest. The line under the rows follows.
+        for what, at, places, says in (
+            ("JFK Airport", (-73.785, 40.643), ["Harlem", "JFK Airport"], "Harlem 42, JFK Airport 246 for every 100"),
+            ("Harlem", (-73.945, 40.811), ["JFK Airport"], "JFK Airport: 220,400 start, 89,600 end, 246 for every 100"),
+            ("no place", (-74.035, 40.77), [], "Click a bar, or double-click a map, to find a place."),
+        ):
+            frame_nodes(page, [PLACES])
+            page.mouse.dblclick(*assert_in_view(page, *_over(page, PLACES, 0, *at), f"{what} on the first map"))
+            park_pointer(page, bare=True)
+            _until(page, lambda: sorted(page.evaluate(_LIT_PLACES_JS, [PLACES, "balance"])), places, f"the map lights these after a double click on {what}")
+            _until(page, lambda: page.evaluate(_PICKED_PLACES_JS, RANKED), places, f"the chart marks these after a double click on {what}")
+            _until(page, lambda says=says: _says(page, RANKED, says), True, f"the chart gives the numbers after a double click on {what}")
 
     def test_a_moved_neighborhood_and_an_arrow_into_a_region_change_what_is_asked(self, opened, workflow_page):
         page, edit = workflow_page, node_locator(workflow_page, EDITOR)
@@ -392,6 +401,7 @@ class TestTaxiVis:
                 assert _runs_started(visitor.asked) == [], "the dashboard started a run" + visitor.story()
                 assert asked, "the visitor's maps asked for no street" + visitor.story()
                 save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard", sweep_toasts=True)
+                assert visitor.page.evaluate(_SCROLLING_JS) == [], "a tile is too small for what it holds" + visitor.story()
                 carried = visitor.page.evaluate("() => document.querySelector('script#curio-dashboard-payload').textContent.length")
                 record_property("dashboard_page_mb", round(carried / 1e6, 2))
                 assert carried < 25e6 / 2
@@ -421,11 +431,15 @@ class TestTaxiVis:
                 visitor.waits_for("the place asked about before", shows("JFK Airport"))
                 visitor.waits_for("the maps of the nights", lambda: _drew(visitor.page, (PLACES, ENDS)))
 
-                # Another amount is the chart's own, and so are the trips under a drag: no run.
+                # Another amount is the chart's own. The page asks the server, as for each change, which answers with what it
+                # kept of the run before. A drag asks for nothing.
                 pick(PANES, "amount", "fare")
                 visitor.waits_for("the fares", lambda: _until(visitor.page, lambda: _says(visitor.page, PANES, "Money: US dollars."), True, "the histogram shows fares"))
+                visitor.waits_for_runs(3, timeout_ms=RUN_MS)
+                *_, nights, fares = _step_outputs(visitor)
+                assert nights and fares.items() <= nights.items(), f"a menu of a chart had a node computed again: {fares}, after {nights}" + visitor.story()
                 visitor.waits_for("the fares lit on both maps", lambda: _drag_over(visitor.page, BARS, (10, None), (20, None)))
-                assert len(_runs_started(visitor.asked)) == 2, "a menu of a chart or a drag started a run" + visitor.story()
+                assert len(_runs_started(visitor.asked)) == 3, "a drag started a run" + visitor.story()
                 assert not visitor.page_errors, visitor.story()
         finally:
             visitor.close()

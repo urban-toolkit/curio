@@ -686,6 +686,16 @@ RANKED = [
     {"window": [{"op": "row_number", "as": "row"}], "sort": [{"field": "by"}]},
     {"filter": f"datum.row <= {SHOWN_PLACES}"},
 ]
+#: The places that are lit, in one row, or any one of them while none is: a double click on a map adds a place to those it has lit.
+PICKED_PLACES = [
+    {"calculate": "datum.interacted === '1' ? 1 : 0", "as": "lit"},
+    {"joinaggregate": [{"op": "sum", "field": "lit", "as": "picked"}]},
+    {"window": [{"op": "row_number", "as": "turn"}]},
+    {"filter": "datum.lit || (datum.picked === 0 && datum.turn === 1)"},
+    {"calculate": f"datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end, ' + (isValid(datum['{BALANCE}']) ? format(datum['{BALANCE}'], '.0f') + ' for every 100' : 'too few to say')", "as": "alone"},
+    {"calculate": f"datum.place + ' ' + (isValid(datum['{BALANCE}']) ? format(datum['{BALANCE}'], '.0f') : '(too few)')", "as": "beside"},
+    {"aggregate": [{"op": "values", "as": "places"}]},
+]
 PLACE_TIPS = [
     {"field": "place", "type": "nominal", "title": "Place"},
     {"field": "trips that start", "type": "quantitative", "title": "Trips that start there", "format": ",.0f"},
@@ -759,9 +769,8 @@ PLACES_COMPARED = {
                 },
             ],
         },
-        says(
-            f"datum.interacted === '1' ? datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end' + (isValid(datum['{BALANCE}']) ? ', ' + format(datum['{BALANCE}'], '.0f') + ' for every 100' : ', too few to say') : 'Click a bar, or double-click a map, to find a place.'",
-            "input_0", PLACES_WIDTH, {"window": [{"op": "row_number", "as": "lit_first"}], "sort": [{"field": "interacted", "order": "descending"}]}, {"filter": "datum.lit_first === 1"}, left=NAMES_WIDTH, color=INK),
+        says("datum.places[0].picked === 0 ? 'Click a bar, or double-click a map, to find a place.' : length(datum.places) === 1 ? datum.places[0].alone : join(pluck(datum.places, 'beside'), ', ') + ' for every 100'",
+             "input_0", PLACES_WIDTH, *PICKED_PLACES, left=NAMES_WIDTH, color=INK),
     ],
     "spacing": 4,
     "config": CONFIG,
@@ -980,7 +989,6 @@ GUIDE = """\
 - **Ask about** another place.
 - **Which trips**: pick days, hours or amounts.
 - Drag in **What trips are like** to light those trips on the maps.
-- Click a bar, or double-click a map, to find a place.
 """
 
 #: The widgets that stand for a whole value of a document, written without quotes.
