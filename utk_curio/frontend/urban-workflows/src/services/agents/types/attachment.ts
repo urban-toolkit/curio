@@ -42,6 +42,8 @@ export interface AgentAttachment {
   /** True when the title is a manual rename: it survives conversation clears
    * and is never overwritten by auto-generation. */
   titleEdited: boolean;
+  /** Whether its chat held messages when the server listed it. */
+  hasMessages?: boolean;
   /** The manifest's declared inputs (dev/38) — drives the client-side
    * grounded-context composer (memo dev/44). */
   reads?: string[];

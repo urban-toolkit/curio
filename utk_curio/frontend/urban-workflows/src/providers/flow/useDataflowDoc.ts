@@ -83,6 +83,7 @@ import { isBound } from "../collab/boundTexts";
 import { editorsOf, noteRemoval, remoteDrags, removerOf, setDrag, type DragState } from "../collab/presence";
 import { widgetsChangeOutput } from "../../utils/nodeSettingsWriters";
 import type { IOutput, IPropagation, OutputOptions } from "./flowTypes";
+import { textOf } from "./followedOnCanvas";
 
 type Fields = Record<string, any>;
 
@@ -247,6 +248,28 @@ function withoutDangling(base: Fields, doc: Y.Doc): Fields {
     const edges = (base.edges as Fields[]).filter((e) => !docEdges.has(e[EDGE_ID] as string)
         || (nodes.has(e.source as string) && nodes.has(e.target as string)));
     return edges.length === base.edges.length ? base : { ...base, edges };
+}
+
+/** The writer's *base* holding, for each code the canvas rewrote in
+ *  *target*, the code it rewrote (`writtenCode`'s *over*). What a person typed
+ *  reaches the doc from the editor, so the base holds a node's code as
+ *  something last wrote it, and the doc would keep the typed code. So the
+ *  rewrite goes in with the change that made it, as the names below a deleted
+ *  input do, and not from the editor after it. */
+function overRewritten(base: Fields, target: Fields, nodes: Node[]): Fields {
+    const over = new Map<string, string>();
+    for (const { id, data } of nodes) {
+        if (data?.codeOver && data.codeOver.code === data.defaultCode) over.set(id, data.codeOver.over);
+    }
+    if (over.size === 0 || !Array.isArray(base.nodes)) return base;
+    const now = new Map((target.nodes as Fields[]).map((node) => [node[NODE_ID], node[CONTENT]]));
+    return {
+        ...base,
+        nodes: (base.nodes as Fields[]).map((node) => {
+            const id = node[NODE_ID] as string;
+            return over.has(id) && node[CONTENT] !== now.get(id) ? { ...node, [CONTENT]: over.get(id) } : node;
+        }),
+    };
 }
 
 /** What the canvas took of one node from the doc, as it built it, that the
@@ -464,6 +487,15 @@ export interface DataflowDocBridge {
     /** The canvas as the doc would hold it now: what a dataflow made from the
      *  canvas starts as, so its bind writes only what changed after. */
     canvasNow(): Fields;
+    /** The dataflow as it stands: the doc's, or, on a canvas bound to none,
+     *  the canvas's, each node's code as its editor shows it. */
+    dataflowNow(): Fields;
+    /** How many changes the doc has taken since the canvas bound to it. */
+    changes(): number;
+    /** Take back the change that made *left* of *before*, two dataflows as
+     *  `dataflowNow` gave them, for every tab: only what it changed, and a
+     *  node's code only while it reads as *left*'s. */
+    takeBack(left: Fields, before: Fields): void;
     /** This tab's drag: the others see it live. */
     noteDrag(changes: NodeChange[]): void;
     /** Who else is editing *nodeId*'s code. */
@@ -522,6 +554,10 @@ export interface DataflowDocDeps {
     /** Run *apply* with nothing it does marking the dataflow Unsaved. */
     quietly: <T>(apply: () => T) => T;
     markNodeStale: (nodeId: string) => void;
+    /** A node the canvas adds, with the result this canvas had for it. */
+    asItWas?: (node: Node) => Node;
+    /** A change brought nodes back: whether the results of *nodeIds* hold. */
+    recheckResults?: (nodeIds: Iterable<string>) => void;
     addNode: (node: Node, customWorkflowName?: string, provenance?: boolean) => void;
     /** Whether it took the edge: false for one it refused. */
     onConnect: (connection: any, custom_nodes?: any, custom_edges?: any, custom_workflow?: string, provenance?: boolean, skipValidation?: boolean) => boolean | void;
@@ -568,6 +604,8 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
     const whenKeptRef = useRef<() => Promise<boolean>>(async () => false);
     /** Who waits for the canvas to bind. */
     const boundWaitersRef = useRef(new Set<() => void>());
+    /** The bridge's `changes`. */
+    const changesRef = useRef(0);
     /** Nodes another tab drags now, and those it dropped whose place is due. */
     const remoteDragRef = useRef(new Set<string>());
     const droppedRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -647,7 +685,7 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         const last = writerBaseRef.current;
         writerBaseRef.current = target;
         if (!last) return;
-        const base = foldTaken(last, target, takenRef.current);
+        const base = overRewritten(foldTaken(last, target, takenRef.current), target, latest.current.nodes);
         const kept = new Set((target.nodes as Fields[]).map((n) => n.id as string));
         // Only this tab's own removals are noted: a node the doc no longer
         // holds went with someone else's change, which this canvas only took.
@@ -731,7 +769,10 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
      *  entry, or those *touched* names. What changes comes from the doc's
      *  change alone, never from the canvas as React last drew it, and each
      *  change is a keyed update: it finds a node or a connection an earlier
-     *  change gave the canvas whether or not the canvas has drawn it yet. */
+     *  change gave the canvas whether or not the canvas has drawn it yet. A
+     *  node that comes back shows the result this canvas had for it
+     *  (`useLeftNodes`). No version is recorded here: whoever made the change
+     *  has it. */
     const applyToCanvas = useCallback((
         prev: DocState,
         next: DocState,
@@ -906,7 +947,9 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
                 return { ...n, ...(position ? { position } : {}), data: { ...n.data, ...patch.data } };
             }));
         }
-        for (const node of addedNodes) current.quietly(() => current.addNode(node, current.workflowNameRef.current, true));
+        for (const node of addedNodes) {
+            current.quietly(() => current.addNode(current.asItWas?.(node) ?? node, current.workflowNameRef.current, false));
+        }
         // Connected outside a setNodes updater. onConnect hands the source's
         // output over with a setNodes of its own, and React runs an updater at
         // once when the canvas has nothing left to render: the hand-over then
@@ -923,7 +966,7 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
                     const canvasEdge: Edge = canvasEdgeFromTrill(edge);
                     // React Flow holds one connection between two handles.
                     const twin = connected.some((e) => sameHandles(e, canvasEdge));
-                    const taken = current.onConnect(canvasEdge, all, connected, current.workflowNameRef.current, true, true) !== false;
+                    const taken = current.onConnect(canvasEdge, all, connected, current.workflowNameRef.current, false, true) !== false;
                     if (taken && !twin) {
                         connected.push(canvasEdge);
                         notHeld.delete(canvasEdge.id);
@@ -933,6 +976,12 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
                     }
                 }
             });
+        }
+        if (addedNodes.length > 0) {
+            current.recheckResults?.([
+                ...addedNodes.map((node) => node.id), ...patches.keys(),
+                ...[...goneEdges, ...newEdges].map((edge) => edge.target as string),
+            ]);
         }
         // The dataflow's own fields as the canvas holds them now, its
         // scenarios set against the nodes and connections it holds once this
@@ -986,6 +1035,7 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
 
         const onTransaction = (transaction: Y.Transaction) => {
             if (!touched.nodes.size && !touched.edges.size && !touched.fields.size && !whole) return;
+            changesRef.current += 1;
             const state = docStateRef.current;
             const changed = {
                 nodes: new Set(touched.nodes),
@@ -1213,6 +1263,34 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         whenKept,
         refused: () => boundRef.current?.provider.refused === true,
         canvasNow: () => canvasTrill(),
+        dataflowNow: () => {
+            const held = boundRef.current?.provider;
+            if (held) return docToDataflow(held.doc);
+            const trill = canvasTrill();
+            const shown = new Map(latest.current.nodes.map((node) => [node.id, textOf(node)]));
+            return {
+                ...trill,
+                nodes: (trill.nodes as Fields[]).map((node) => {
+                    const code = shown.get(node[NODE_ID] as string);
+                    return code ? { ...node, [CONTENT]: code } : node;
+                }),
+            };
+        },
+        changes: () => changesRef.current,
+        takeBack: (left: Fields, before: Fields) => {
+            const held = boundRef.current?.provider;
+            if (!held) {
+                applyToCanvas(docStateOf(left), docStateOf(before));
+                takenRef.current = nothingTaken();
+                return;
+            }
+            const was = docStateRef.current;
+            if (!was || !latest.current.canWrite) return;
+            // This canvas's own change, which an editor's Ctrl+Z knows, and
+            // which the canvas takes from the doc as it takes another tab's.
+            held.doc.transact(() => applyDataflow(held.doc, left, before), CANVAS_ORIGIN);
+            applyToCanvas(was, docStateRef.current ?? was);
+        },
         noteDrag: (changes: NodeChange[]) => {
             const held = boundRef.current?.provider;
             if (!held || !latest.current.canWrite) return;

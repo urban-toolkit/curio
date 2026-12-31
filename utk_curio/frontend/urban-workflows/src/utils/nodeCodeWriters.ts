@@ -35,8 +35,15 @@ let codeWrites = 0;
  * at each write. The editor takes a `defaultCode` that changes. Code written
  * again just as it was, an edit made again after its Undo or a dataset
  * dropped again after Ctrl+Z, changes the mark alone (`NodeEditor`).
+ *
+ * *over*, given, is the code *code* was rewritten from, as the node's editor
+ * held it. Typing reaches the dataflow's doc from the editor, so the doc's
+ * writer knows a node's code only as something last wrote it: with *over* it
+ * lands the rewrite in the change that made it (`useDataflowDoc`).
  */
-export function writtenCode(code: string): { defaultCode: string; codeWrite: number } {
+export function writtenCode(
+  code: string, over?: string,
+): { defaultCode: string; codeWrite: number; codeOver?: { code: string; over: string } } {
   codeWrites += 1;
-  return { defaultCode: code, codeWrite: codeWrites };
+  return { defaultCode: code, codeWrite: codeWrites, codeOver: over === undefined ? undefined : { code, over } };
 }
