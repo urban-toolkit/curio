@@ -1,0 +1,90 @@
+{
+  "skill_name": "view-field",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "docs/examples/43-view-field-lower-manhattan.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Look for places with a view of trees in place of the river, from 2 to 10 m up.",
+      "expected_output": "One node.settings.write on the Find Views node view-search whose widgets set look_for to tree and heights to 2 and 10, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Find Views node view-search with node.settings.write.",
+        "The widgets it writes set look_for to tree and heights to 2 and 10.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "view-search"},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Every place found should see some greenery too: at least a tenth of the view.",
+      "expected_output": "One node.settings.write on the Find Views node view-search whose widget conditions is the list of one text, tree >= 0.1, a share from 0 to 1 and not a percentage, its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Find Views node view-search with node.settings.write.",
+        "The widgets it writes set conditions to one condition that asks for a tree share of 0.1 or more, written from 0 to 1.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "view-search"},
+        {"assertion": 3, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Add a table of the ten windows that see the most water, with how much sky each of them sees.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code sorts what window-estimates hands on by share_water, keeps the ten greatest and returns them with share_water and share_sky, with the answer connecting window-estimates to it, or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes keeps the ten rows with the greatest share_water.",
+        "The code returns the column share_sky with them.",
+        "The answer connects window-estimates to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "share_water"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "share_sky"}
+      ]
+    },
+    {
+      "id": 4,
+      "agent": "agent.curio.dataflow-builder@1",
+      "prompt": "Plan steps that say what someone sees from the middle of each street here, 1.7 m up and looking north, with the network that is trained already, and chart how much sky they see.",
+      "expected_output": "A dataflow plan with a Python node that makes a point in the middle of each street, 1.7 m up, with a bearing of 0, a node of type curio.view-field/estimate-views that takes the field of field-training on its first circle and those points on its second, and a Vega-Lite chart of share_sky, with no second node of type curio.view-field/train-view-field.",
+      "assertions": [
+        "The answer writes a dataflow plan with a new node of type curio.view-field/estimate-views.",
+        "The plan wires field-training into that node's first circle, and a step that makes the points into its second.",
+        "The step that makes the points gives each a height of 1.7 m and a bearing of 0.",
+        "The plan adds no node of type curio.view-field/train-view-field.",
+        "The plan charts share_sky with a Vega-Lite node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.view-field/estimate-views"},
+        {"assertion": 5, "kind": "node-added", "type": "curio.builtin/vis-vega"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "How much sky do the windows of this building see?", "should_trigger": true},
+    {"query": "Where along the shore could I stand and still see the bridge towers over the trees?", "should_trigger": true},
+    {"query": "What does an error of 0.08 mean for what the windows see?", "should_trigger": true},
+    {"query": "I brushed the tree axis and the search still looks for the river. Why?", "should_trigger": true},
+    {"query": "How do I do the same for Chicago's lakefront?", "should_trigger": true},
+    {"query": "Some of the places it found do not have the view I asked for. What went wrong?", "should_trigger": true},
+    {"query": "which floors of the tallest building see the most water", "should_trigger": true},
+    {"query": "Can the network tell brick from glass in what people see?", "should_trigger": true},
+    {"query": "Do more passes make the estimates better?", "should_trigger": true},
+    {"query": "It says no place here has such a view. What can I change?", "should_trigger": true},
+    {"query": "Rename this dataflow to City views.", "should_trigger": false},
+    {"query": "Who edited the City map node last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Pin the Latent map chart to the dashboard.", "should_trigger": false},
+    {"query": "Find a dataset of noise complaints in New York.", "should_trigger": false},
+    {"query": "Make the bars of the error chart gray.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "Use a dark style for the city map.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false}
+  ]
+}

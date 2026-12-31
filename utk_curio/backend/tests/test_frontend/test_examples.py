@@ -213,6 +213,23 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # The neural view field: the city loaded and shaped, the views loaded and
+    # learned, and three questions, each a part under a note: what a building's
+    # windows see, what one place sees, and where such a view can be had, which a
+    # render pass then checks. Seven interaction edges link the plots of the
+    # views, the places found, and the Map Editor of the area to its map.
+    ("43-view-field-lower-manhattan.json", 34, 43,
+     {"curio.builtin/note": 5, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/data-loading": 1, "curio.view-field/train-view-field": 1,
+      "curio.view-field/estimate-views": 2, "curio.view-field/find-views": 1,
+      "curio.builtin/python-computation": 8, "curio.builtin/autk-grammar": 11,
+      "curio.builtin/edit-features": 1, "curio.builtin/vis-vega": 3}, True),
+    # A tower drawn in a Map Editor, the windows around it, and an impact pass
+    # that looks out of each with it and without it, to a map and a linked chart.
+    ("44-views-a-tower-takes.json", 13, 16,
+     {"curio.builtin/note": 1, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/python-computation": 4, "curio.builtin/autk-grammar": 5,
+      "curio.builtin/edit-features": 1, "curio.builtin/vis-vega": 1}, True),
     # Where to build in Manhattan: a dataset of what is where, the streets' sky, a CSV
     # of one's own and OpenStreetMap's buildings go through eleven Python steps, which
     # score the neighborhoods, then the buildings of one, and set up what two towers
@@ -246,6 +263,16 @@ EXAMPLE_INVARIANTS = [
       "curio.activity-pulses/find-pulses": 2, "curio.activity-pulses/similar-pulses": 1,
       "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
       "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
+    # 160 runs of a weather model: what to load, the runs, and the region with its
+    # Map Editor, its map, and its edge with the lens's sheet; what there is to
+    # choose from, the settings and the time; for each of two maps its scheme and
+    # two Ensemble Maps; their differences and the three maps; Ensemble Over Time,
+    # a step for each of its three tables, and five charts. The Map Editor is
+    # linked to its map.
+    ("49-x-weather-heavy-rain.json", 28, 63,
+     {"curio.builtin/note": 1, "curio.builtin/data-loading": 2, "curio.builtin/python-computation": 10,
+      "curio.builtin/edit-features": 1, "curio.ensembles/ensemble-map": 4, "curio.ensembles/ensemble-over-time": 1,
+      "curio.rasterization/raster-calculator": 2, "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 5}, True),
     # The lots of Downtown Brooklyn, year by year: a package's node links those
     # that cover the same ground, and nine Python steps work out what eight
     # charts and three maps draw. Seven interaction edges link the views: each
@@ -309,6 +336,14 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # The city's shapes, of its layers and its buildings; the field with the
+    # windows, with one place, and with the ground and the buildings to search;
+    # the places found and the city, for the pass and two maps; the facades; and
+    # the views held out with those found.
+    "43-view-field-lower-manhattan.json": 9,
+    # The city's shapes; the city as loaded and as drawn; the pass, of the
+    # windows and of the two cities; and the map of the windows.
+    "44-views-a-tower-takes.json": 4,
     # The buildings with the ground; what is measured in each neighborhood and each
     # building, their scores with the weights, and their maps; the density and its map;
     # the buildings of the neighborhood picked, and those around the landmark; the
@@ -324,6 +359,10 @@ FAN_IN_NODES = {
     # the time chosen, and the map of both; Similar Pulses, and the rows of the
     # beats at the time chosen.
     "48-urban-pulse-city-rhythms.json": 8,
+    # Each map's two Ensemble Maps, which take the runs, the settings, the scheme
+    # and the time; the two differences and the maps; Ensemble Over Time, the three
+    # steps that take its tables out, and the five charts.
+    "49-x-weather-heavy-rain.json": 16,
     # The three nodes in view, of what the settings choose and of the lots of
     # one block, the filter and the lots to plot.
     "52-downtown-brooklyn-lots.json": 5,
@@ -336,7 +375,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 54)) - {46, 47, 48, 52}
+KEPT_FOR_PORTS = set(range(45, 54)) - {46, 47, 48, 49, 52}
 
 
 def test_examples_present():

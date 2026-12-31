@@ -236,6 +236,14 @@ class TestReachability:
             # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
             # out, and the export's file name and part.
             "42-west-loop-sidewalk-review",
+            # The extract and its box, the passes and the seed of the training,
+            # what each view shows, and the settings of the search.
+            "43-view-field-lower-manhattan",
+            # The same extract, how far around the tower to look, and what its
+            # map shows.
+            "44-views-a-tower-takes",
+            # Where Sample Views looks from, and the export's file name and part.
+            "views-of-a-city",
             # A CSV of one's own, the weights, what the maps show, how far is near,
             # the neighborhood, the landmark, the cameras and the blocks of each tower;
             # and, where its streets are made, how they are cut.
@@ -247,6 +255,10 @@ class TestReachability:
             # The time, the place asked about in each city, and the settings of
             # Activity Pulses' nodes and of the chart of beats.
             "48-urban-pulse-city-rhythms",
+            # The two variables, what is measured and from which limit on, the time
+            # and each map's scheme, most of them menus that another node fills,
+            # and the scales and the colors of its maps and charts.
+            "49-x-weather-heavy-rain",
             # What the maps and the charts show, the rule that links lots, the
             # filters, what two charts plot, a block's rank and a lot's age.
             "52-downtown-brooklyn-lots",

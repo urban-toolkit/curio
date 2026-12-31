@@ -56,12 +56,12 @@ from utk_curio.sandbox.util.parsers import (
     describe_session_artifacts,
     forget_session_artifacts,
     load_artifact,
-    load_tabular_preview_from_duckdb,
     open_tabular_arrow_from_duckdb,
     parseOutput,
     saved_output_kind,
     shape_saved_paths,
     stored_table_levels,
+    without_rows,
 )
 from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
@@ -309,12 +309,17 @@ def get_artifact():
     A value that holds a raster, a bundle or a geo table, and the JSON of a
     node's list or dict, is read in a process of its own when this
     sandbox's isolation is on (``reads/geo_open.py``), and its envelope is
-    the one that read writes (:func:`_envelope_read_in_a_child`); a geo
-    table asked for by its first ``maxRows`` rows is read no further, and a
-    dict asked for with ``noRows`` comes with its tables empty
-    (``envelopes.without_rows``). A hosted instance whose isolated
-    runner cannot start answers 503 ``runner-unavailable`` instead, as does
-    any sandbox whose zygote exited and cannot start again.
+    the one that read writes (:func:`_envelope_read_in_a_child`). A hosted
+    instance whose isolated runner cannot start answers 503
+    ``runner-unavailable`` instead, as does any sandbox whose zygote exited
+    and cannot start again.
+
+    With ``maxRows``, a preview: each table in the value, on its own or in a
+    dict, a list or a tuple, at any depth, is its first ``maxRows`` rows, read
+    no further, and its own envelope says so (``preview``, ``previewRows`` and
+    ``totalRows``). What is no table goes whole. With ``withoutRows``, each
+    table inside a dict or a list is its columns alone
+    (:func:`~utk_curio.sandbox.util.parsers.without_rows`).
     """
     import traceback as _tb
 
@@ -335,17 +340,16 @@ def get_artifact():
         )
 
     max_rows = int(max_rows_param) if max_rows_param is not None else None
-    no_rows = request.args.get('noRows') is not None
     try:
         try:
-            data, total_rows = _envelope_here(art_id, session_id, max_rows, no_rows)
+            data = _envelope_here(art_id, session_id, max_rows)
         except ReadInAChild:
             isolation = _read_isolation()
             if isolation is not None:
-                return _envelope_read_in_a_child(art_id, session_id, isolation, max_rows, no_rows)
+                return _envelope_read_in_a_child(art_id, session_id, isolation, max_rows)
             # A local launch whose zygote could not be started reads in its
             # own process, as it runs nodes there.
-            data, total_rows = _envelope_here(art_id, session_id, max_rows, no_rows)
+            data = _envelope_here(art_id, session_id, max_rows)
     except reads.ReadRefused as refused:
         # A hosted instance whose isolated runner cannot start refuses the
         # read, as does any sandbox whose zygote exited and cannot start
@@ -374,20 +378,14 @@ def get_artifact():
             'traceback': _tb.format_exc(),
         }), 500
     data['filename'] = art_id
-    if total_rows is not None:
-        data['preview'] = True
-        data['previewRows'] = min(max_rows, total_rows)
-        data['totalRows'] = total_rows
     return app.response_class(
         envelopes.envelope_json(data), status=200, mimetype=app.json.mimetype,
     )
 
 
-def _envelope_here(art_id, session_id, max_rows, no_rows=False):
-    """``(data, total_rows)``: the envelope of the stored value *art_id*,
-    read in this process, its first *max_rows* rows for a table, and the
-    rows the table has, None when it was read whole; with *no_rows*, a
-    dict's tables empty. Raises
+def _envelope_here(art_id, session_id, max_rows):
+    """The envelope of the stored value *art_id*, read in this process, each
+    table in it as its first *max_rows* rows when that is given. Raises
     ``geo_open.ReadInAChild`` for a value this sandbox reads in a process of
     its own.
 
@@ -397,59 +395,35 @@ def _envelope_here(art_id, session_id, max_rows, no_rows=False):
     import pandas as _pd
 
     with chdir_locked(os.environ.get('CURIO_LAUNCH_CWD')):
-        total_rows = None
-        raw = None
-        if max_rows is not None:
-            try:
-                preview = load_tabular_preview_from_duckdb(
-                    art_id,
-                    max_rows,
-                    session_id=session_id,
-                )
-            except Exception:
-                # The full load below reports why, and knows where else
-                # to look: a dataflow's saved output, in the file its
-                # owner's store holds, which the store cannot see.
-                preview = None
-            if preview is not None:
-                raw, total_rows = preview
-        if raw is None:
-            # The store, or a project's saved output, read in place from
-            # the file its owner's store holds: for a row this session may
-            # not read (rows are session-tagged), no row at all, or no
-            # readable database - the file is created on first write and
-            # can be locked by a concurrent /exec. That file carries no
-            # session tag, which is what lets a dashboard - or any second
-            # viewer - read an output the producing session no longer owns.
-            raw = load_artifact(
-                art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
-            )
-            if max_rows is not None and isinstance(raw, _pd.DataFrame):
-                total_rows = len(raw)
-                raw = raw.head(max_rows)
-            if no_rows:
-                raw = envelopes.without_rows(raw)
+        # The store, or a project's saved output, read in place from the
+        # file its owner's store holds: for a row this session may not
+        # read (rows are session-tagged), no row at all, or no readable
+        # database - the file is created on first write and can be locked
+        # by a concurrent /exec. That file carries no session tag, which
+        # is what lets a dashboard - or any second viewer - read an
+        # output the producing session no longer owns.
+        saved_paths = _saved_paths_of_read(art_id)
+        raw = load_artifact(art_id, session_id=session_id, saved_paths=saved_paths, rows=max_rows)
+        if request.args.get('withoutRows'):
+            raw = without_rows(raw)
         stored_levels = None
         if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
-            # Its index levels as its file stores them, as the Arrow
-            # route names them: its first rows cannot tell a level of
-            # [1, 2, 'a'] from row numbers.
-            stored_levels = stored_table_levels(
-                art_id, session_id=session_id, saved_paths=_saved_paths_of_read(art_id),
-            )
-        return parseOutput(raw, stored_levels), total_rows
+            # Its index levels as its file stores them, as the Arrow route
+            # names them. A table's first rows come with theirs.
+            stored_levels = stored_table_levels(art_id, session_id=session_id, saved_paths=saved_paths)
+        return parseOutput(raw, stored_levels)
 
 
-def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None, no_rows=False):
+def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
     """``/get``'s answer for a stored value that holds a raster, a bundle, a
     geo table or a node's JSON, read in a process of its own (``reads.read``,
     ``artifact.envelope``), as the account the request names
     (:func:`_read_for`): the envelope that read wrote, streamed from its
-    folder, a geo table's first *max_rows* rows when it is given, read no
-    further, and with *no_rows* a dict's tables empty. A read that answered
-    with a refusal is answered with it, and one whose process was stopped,
-    over its memory budget among others, 500 ``read-stopped`` in the words
-    that say why (``reads.ReadStopped``)."""
+    folder, each table in it as its first *max_rows* rows when that is given,
+    read no further. A read that answered with a refusal is answered with
+    it, and one whose process was stopped, over its memory budget among
+    others, 500 ``read-stopped`` in the words that say why
+    (``reads.ReadStopped``)."""
     from utk_curio.sandbox import reads
 
     try:
@@ -458,7 +432,7 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None, no_r
             [reads.artifact(
                 art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
             )],
-            {"filename": art_id, "noRows": no_rows}, isolation=isolation, **_read_for(),
+            {"filename": art_id, "withoutRows": bool(request.args.get('withoutRows'))}, isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({

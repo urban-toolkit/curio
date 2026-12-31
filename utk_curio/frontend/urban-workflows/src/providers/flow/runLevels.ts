@@ -60,6 +60,8 @@ export function computeTopologicalLevels(nodes: Node[], edges: Edge[]): string[]
 export interface Emitted {
     /** The input the node held when it handed its output on; not set for a restored result. */
     input?: unknown;
+    /** That input brought nothing new here (utils/restoredInput). */
+    onlyShown?: boolean;
     /** What made the results it read, when known. */
     madeFrom?: Map<string, string>;
 }

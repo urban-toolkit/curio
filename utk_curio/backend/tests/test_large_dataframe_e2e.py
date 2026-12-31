@@ -289,6 +289,46 @@ class TestLargeDataFrameE2E(unittest.TestCase):
         self.assertEqual(len(first_col_data), 100)
         self.assertLess(preview_elapsed, 60, f"preview took {preview_elapsed:.1f}s")
 
+    def test_a_dict_of_tables_is_previewed_by_the_first_rows_of_each(self):
+        """/get-preview of a dict of two long tables, one with shapes, and a
+        list relays the first 100 rows of each table with how many it has, and
+        the list whole, while /get answers every row and says nothing of a
+        preview."""
+        code = """\
+            import geopandas as gpd
+            import numpy as np
+            import pandas as pd
+            trip, place = np.arange(200_000), np.arange(20_000)
+            return {
+                'trips': pd.DataFrame({'trip': trip, 'fare': trip / 4}),
+                'places': gpd.GeoDataFrame(
+                    {'place': place}, geometry=gpd.points_from_xy(place % 360 - 180, place % 170 - 85), crs='EPSG:4326'),
+                'names': [f'name {index}' for index in range(5000)],
+            }
+        """
+        load_body = self._run_load(code).get_json()
+        self.assertEqual(load_body["stderr"], "", load_body["stderr"])
+        self.assertEqual(load_body["output"]["dataType"], "dict")
+        artifact_id = load_body["output"]["path"]
+
+        preview = self.client.get(f"/get-preview?fileName={artifact_id}", headers=self._auth_headers())
+        whole = self.client.get(f"/get?fileName={artifact_id}", headers=self._auth_headers())
+
+        self.assertEqual((preview.status_code, whole.status_code), (200, 200), preview.data[:500])
+        self.assertLess(len(preview.data), 1_000_000)
+        cut, full = preview.get_json()["data"], whole.get_json()["data"]
+        self.assertEqual(
+            {name: (part.get("preview"), part.get("previewRows"), part.get("totalRows")) for name, part in cut.items()},
+            {"trips": (True, 100, 200_000), "places": (True, 100, 20_000), "names": (None, None, None)},
+        )
+        self.assertEqual(cut["trips"]["data"]["trip"], full["trips"]["data"]["trip"][:100])
+        self.assertEqual(cut["places"]["data"]["features"], full["places"]["data"]["features"][:100])
+        self.assertEqual(len(cut["names"]["data"]), 5000)
+        self.assertEqual(cut["names"], full["names"])
+        self.assertEqual(len(full["trips"]["data"]["trip"]), 200_000)
+        self.assertEqual(len(full["places"]["data"]["features"]), 20_000)
+        self.assertNotIn("totalRows", {key for part in full.values() for key in part})
+
     def test_worker_self_destructs_when_supervisor_killed(self):
         """Regression test for the parent-watchdog in sandbox/server.py.
 

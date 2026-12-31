@@ -237,13 +237,17 @@ def test_no_two_scenario_boxes_of_a_numbered_example_overlap():
                 f"{os.path.basename(path)}: the {a} and {b} boxes overlap by "
                 f"{max(width, 0):.0f} by {max(height, 0):.0f} px"
             )
-    assert with_boxes == ["06-back-bay-road-sunlight.json", "46-manhattan-new-towers.json", "47-central-park-tower-shadows.json", "48-urban-pulse-city-rhythms.json"], with_boxes
+    assert with_boxes == [
+        "06-back-bay-road-sunlight.json", "46-manhattan-new-towers.json", "47-central-park-tower-shadows.json",
+        "48-urban-pulse-city-rhythms.json", "49-x-weather-heavy-rain.json",
+    ], with_boxes
 
 
 def test_the_frame_of_what_scenarios_share_covers_no_other_node_of_a_numbered_example():
     """The app draws a frame with a label around the nodes of a set's context as
     well, and a node under it reads as shared. In example 46 a chart and a table
-    stand in the column where that frame begins."""
+    stand in the column where that frame begins, and in 49 the note and a map with
+    a step of its own stand in three of the columns it spans."""
     import glob
 
     tidy = _tidy_module()
@@ -272,7 +276,7 @@ def test_the_frame_of_what_scenarios_share_covers_no_other_node_of_a_numbered_ex
             ]
             assert covered == [], f"{os.path.basename(path)}: the frame around {sorted(shared)} covers {covered}"
             shared_by[os.path.basename(path)[:2]] = len(shared)
-    assert shared_by == {"06": 3, "46": 2, "47": 6, "48": 1}
+    assert shared_by == {"06": 3, "46": 2, "47": 6, "48": 1, "49": 7}
 
 
 # ---------------------------------------------------------------------------

@@ -17,7 +17,6 @@ import json
 
 import pytest
 
-from utk_curio.backend.app.execution.node_exec import INPUT_VALUE_MAX_BYTES
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_execution.test_runner import in_process_sandbox  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_runs.test_copies_bring_results import _copy
@@ -40,10 +39,11 @@ BLOCKS = {"Bronx": ["12", "174"], "Queens": ["7"]}
 GONE = 'Block: "174" is not in the list of Blocks now. Pick another.'
 
 
-def _menu(name: str, pick: str) -> dict:
-    """The widgets of a node with one menu, of the list on its first circle."""
+def _menu(name: str, pick: str, source="input_0") -> dict:
+    """The widgets of a node with one menu, of the list on its first circle, or
+    of the one under a key there."""
     return {"widgets": [{"name": name, "type": "choice", "label": name.title(), "default": "", "value": pick,
-                         "options": {"choicesFrom": "input_0"}}]}
+                         "options": {"choicesFrom": source}}]}
 
 
 def _block(pick: str) -> dict:
@@ -153,6 +153,22 @@ def test_a_pick_that_is_gone_stops_its_node_and_the_old_list_brings_its_result_b
     assert _nodes_run(sandbox)[5:] == [], "the picks used before were computed again"
 
 
+def test_a_list_is_read_beside_a_table_of_any_size(client, people, sandbox):
+    """A node that hands on a table hands on a list for a menu beside it. The
+    read of that list takes the table's columns and none of its rows, here 2 MB
+    of text, four times what a menu reads at most."""
+    code = f"import pandas as pd\nrows = pd.DataFrame({{'text': ['x' * 100] * 20_000}})\nreturn {{'rows': rows, 'names': {list(BLOCKS)!r}}}"
+    nodes = [
+        _node("boroughs", code, title="Boroughs"),
+        _node("blocks", f"return {BLOCKS!r}[[!! borough !!]], len(input_0['rows'])", title="Blocks",
+              metadata=_menu("borough", "Bronx", "input_0.names")),
+    ]
+
+    project_id, made = _ran(client, people, (nodes, [_edge("boroughs", "blocks")]))
+
+    assert _value(client, people.tokens["alice"], project_id, made["blocks"]) == [["12", "174"], 20_000]
+
+
 def test_a_dataflow_opens_with_its_results_and_no_list_is_read_for_it(client, people, sandbox):
     alice = people.tokens["alice"]
     project_id, made = _ran(client, people, _dataflow())
@@ -206,21 +222,6 @@ def test_a_page_is_sent_every_text_of_a_long_list(client, people, sandbox):
 
     assert read.status_code == 200, read.get_data(as_text=True)
     assert _plain(read) == lots
-
-
-def test_a_list_beside_a_large_table_of_one_dict_is_read_without_the_tables_rows(client, people, sandbox):
-    """The table under another key is twice as large as what a run may read for a menu, at 25 bytes a row. The node's own
-    code gets all of it."""
-    rows = 2 * INPUT_VALUE_MAX_BYTES // 25
-    city = (f'import pandas as pd\nlots = pd.DataFrame({{"lot": [f"lot {{n:06d}} of the city" for n in range({rows})]}})\n'
-            'return {"names": ["Bronx", "Queens"], "lots": lots}')
-    menu = _menu("borough", "Queens")
-    menu["widgets"][0]["options"]["choicesFrom"] = "input_0.names"
-    picked = _node("picked", 'return ", ".join([[!! borough !!], f"{len(input_0[\'lots\']):,} lots"])', title="Picked", metadata=menu)
-
-    project_id, made = _ran(client, people, ([_node("city", city), picked], [_edge("city", "picked")]))
-
-    assert _value(client, people.tokens["alice"], project_id, made["picked"]) == f"Queens, {rows:,} lots"
 
 
 def test_a_visitor_changes_the_first_menu_and_then_the_second(client, people, sandbox):

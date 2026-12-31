@@ -479,6 +479,35 @@
       "Rasters"
     ]
   },
+  "43-view-field-lower-manhattan": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "PyTorch",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "44-views-a-tower-takes": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
   "46-manhattan-new-towers": {
     "tags": [
       "Autark",
@@ -517,6 +546,20 @@
       "Topology"
     ],
     "data_type": [
+      "Geometries",
+      "Rasters"
+    ]
+  },
+  "49-x-weather-heavy-rain": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "SCOUT"
+    ],
+    "data_type": [
+      "Tables",
       "Geometries",
       "Rasters"
     ]
@@ -866,6 +909,20 @@
       "Autark",
       "GeoPandas",
       "Pandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "dataflows/views-of-a-city": {
+    "tags": [
+      "Autark",
+      "GeoPandas",
+      "Pandas",
+      "PyTorch",
       "GPU compute"
     ],
     "data_type": [

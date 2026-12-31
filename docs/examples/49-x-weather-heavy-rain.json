@@ -1,0 +1,1328 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "Nova Friburgo"
+      ],
+      "topic": [
+        "Heat and climate"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "runs-guide",
+        "type": "curio.builtin/note",
+        "x": 0,
+        "y": 551,
+        "width": 570,
+        "height": 400,
+        "content": "**How likely was the heavy rain of the night of 11 January 2011 in the mountains of Rio de Janeiro, by each scheme of the weather model?**\n\nThese are 160 runs of one model, each with another mix of its schemes.\n\n- **Scheme** picks the runs of map 1 and of map 2. The third map is their difference.\n- **Time** sets the hour of the maps and the charts.\n- **Settings** compares the runs by another process, or with another measure or limit.\n- Untick **Hide the lens** in **Maps** to see a second variable inside a frame. Drag it to look elsewhere.\n\nA share counts runs, or cells. It is not the chance of rain.\n",
+        "goal": "Say what the dataflow shows and how to use it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Guide",
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 690,
+        "dashboardHeight": 260,
+        "dashboardPinned": true
+      },
+      {
+        "id": "two-variables",
+        "type": "curio.builtin/python-computation",
+        "x": 0,
+        "y": 1198,
+        "width": 570,
+        "height": 330,
+        "content": "# The two variables whose runs to load: one for the maps and the charts, and one to look at inside the lens.\nreturn {\"first\": [!! first !!], \"second\": [!! second !!]}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the variable of the maps and the charts, and the one inside the lens.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "first",
+              "type": "choice",
+              "label": "Maps and charts",
+              "default": "Rain",
+              "options": {
+                "choices": [
+                  "Rain",
+                  "K-index"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "second",
+              "type": "choice",
+              "label": "Inside the lens",
+              "default": "K-index",
+              "options": {
+                "choices": [
+                  "Rain",
+                  "K-index"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Variables",
+        "dashboardX": 490,
+        "dashboardY": 270,
+        "dashboardWidth": 200,
+        "dashboardHeight": 280,
+        "dashboardPinned": true
+      },
+      {
+        "id": "runs-2011",
+        "type": "curio.builtin/data-loading",
+        "x": 725,
+        "y": 1198,
+        "width": 570,
+        "height": 330,
+        "content": "import pandas as pd\n\n# 160 runs of the WRF model over the mountains north of Rio de Janeiro, at 25 times three hours apart.\nheld = {\"Rain\": curio_load_data(\"data.x-weather.rain-2011\"), \"K-index\": curio_load_data(\"data.x-weather.k-index-2011\")}\nruns = curio_load_data(\"data.x-weather.runs-2011\")\n\n# What is known of each variable, with the limit the paper asks about.\nvariables = curio_load_data(\"data.x-weather.variables-2011\").set_index(\"variable\")\nvariables[\"usual\"] = pd.Series({\"Rain\": 10.0, \"K-index\": 35.0})\n\nfirst, second = input_0[\"first\"], input_0[\"second\"]\nreturn {\n    \"first\": held[first],\n    \"second\": held[second],\n    \"runs\": runs,\n    \"variables\": variables.loc[[first, second]].reset_index(),\n    \"event\": pd.DataFrame({\"time\": [pd.Timestamp(\"2011-01-12 01:00\")], \"title\": [\"The storm in the mountains of Rio de Janeiro\"]}),\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the 160 runs of the two variables, with the table of the runs, that of the variables and the hour of the storm.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Runs of 2011"
+      },
+      {
+        "id": "region-and-borders",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 95,
+        "width": 570,
+        "height": 330,
+        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The region to study, that of the paper's Figure 5.\narea = gpd.GeoDataFrame({\"name\": [\"around Nova Friburgo\"]}, geometry=[box(-42.7425, -22.4544, -42.3541, -22.2029)], crs=4326)\n\n# The borders of the municipalities where the runs are, as thin areas, 300 m wide.\nframe = box(-43.0726, -22.58, -42.1405, -22.068)\nplaces = curio_load_data(\"data.ibge.rio-de-janeiro-municipalities\")\nlines = gpd.GeoDataFrame({\"name\": places[\"name\"]}, geometry=places.boundary, crs=places.crs).clip(frame)\nborders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))\n\n# A line around the place comes first: a map cuts what follows to its box.\nextent = gpd.GeoDataFrame({\"name\": [\"extent\"]}, geometry=[frame.buffer(0.01, join_style=\"mitre\").boundary], crs=4326)\nreturn {\"extent\": extent, \"borders\": borders, \"area\": area}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the region to study and the borders of the municipalities.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Places"
+      },
+      {
+        "id": "drawn-region",
+        "type": "curio.builtin/edit-features",
+        "x": 690,
+        "y": 0,
+        "width": 640,
+        "height": 520,
+        "content": "return curio_edit_features(input_0, [\n], key=\"name\", layer=\"area\", crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the region to study, which people redraw on the map.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Drawn region"
+      },
+      {
+        "id": "region-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 1450,
+        "y": 0,
+        "width": 700,
+        "height": 520,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"extent\",\n        \"title\": \"Extent\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"borders\",\n        \"title\": \"Borders\",\n        \"color\": \"#7a7a7a\",\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"area\",\n        \"title\": \"Region\",\n        \"color\": \"#f47230\",\n        \"opacity\": 0.45,\n        \"stroke\": \"#191919\",\n        \"isPick\": true\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the region and the borders, to edit the region on.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Region map"
+      },
+      {
+        "id": "region-edge",
+        "type": "curio.builtin/python-computation",
+        "x": 1515,
+        "y": 646,
+        "width": 570,
+        "height": 330,
+        "content": "# The edge of the drawn region as a thin area, for the maps, since an outline fades with its area. Its width is a share of the place's.\narea, extent = input_0[\"area\"], input_0[\"extent\"]\nmetres = extent.estimate_utm_crs()\nwest, _, east, _ = extent.to_crs(metres).total_bounds\nedge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)\n\n# The whole place as one plain sheet, which lies under the second variable in the lens: a cell with no value is gray there.\nsheet = extent.set_geometry(extent.envelope)\n\n# The line around the place stays first: a map cuts what follows to its box.\nreturn {\"extent\": extent, \"borders\": input_0[\"borders\"], \"area\": area, \"edge\": area.set_geometry(edge), \"sheet\": sheet}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the edge of the region as a thin area, and a plain sheet for the lens.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Edge and sheet"
+      },
+      {
+        "id": "menu-choices",
+        "type": "curio.builtin/python-computation",
+        "x": 1515,
+        "y": 1198,
+        "width": 570,
+        "height": 330,
+        "content": "import pandas as pd\n\n# What there is to choose from in these runs, as texts for the menus below. The first texts of each list are right for any runs.\nraster, table, event = input_0[\"first\"], input_0[\"runs\"], input_0[\"event\"].iloc[0]\n\n# How many runs have each scheme of each thing they differ in, in the order in which the table names them.\nschemes = {}\nfor process in table.columns.drop(\"run\"):\n    names = table[process].dropna().convert_dtypes().astype(str)\n    schemes[process] = {name: int(names.eq(name).sum()) for name in names.unique()}\n\n# The times on the runs' own clock, and how many hours after the first each is.\nstamps = sorted((pd.Timestamp(text) for text in {raster.tags(band)[\"time\"] for band in raster.indexes}))\nhours = {f\"{stamp:%Y-%m-%d %H:%M}\": (stamp - stamps[0]) / pd.Timedelta(hours=1) for stamp in stamps}\n\n# What is known of the two variables, and the limits to pick from.\nfirst, second = (\n    {\"variable\": row[\"variable\"], \"unit\": row[\"unit\"], \"means\": row[\"means\"], \"usual\": float(row[\"usual\"]), \"range\": [float(end) for end in row[\"range\"]],\n     \"limits\": [\"the usual one\", \"my own\", *(f\"{limit:g} {row['unit']}\" for limit in row[\"limits\"])]}\n    for row in input_0[\"variables\"].to_dict(\"records\")\n)\nreturn {\n    \"processes\": [\"the first\", *schemes], \"schemes\": schemes,\n    \"times\": [\"the storm\", *hours], \"hours\": hours, \"storm\": {\"time\": str(event[\"time\"]), \"title\": event[\"title\"]},\n    \"limits\": first[\"limits\"], \"lens_limits\": second[\"limits\"], \"first\": first, \"second\": second,\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List what there is to choose from in the runs, for the menus.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Choices"
+      },
+      {
+        "id": "measure-settings",
+        "type": "curio.builtin/python-computation",
+        "x": 2270,
+        "y": 1104,
+        "width": 570,
+        "height": 400,
+        "content": "# What the maps and the charts show, and from which limit on. The lens shows the second variable by settings of its own.\nschemes, process = input_0[\"schemes\"], [!! process !!]\nprocess = next(iter(schemes)) if process == \"the first\" else process\n\n\ndef settings(variable, shows, limit, own):\n    \"\"\"One variable's settings for the nodes of Ensembles, and their words: of the runs in a cell, for a map, and of the cells of the region, for a chart.\"\"\"\n    limit = variable[\"usual\"] if limit == \"the usual one\" else own if limit == \"my own\" else float(limit.split()[0])\n    measure = {\"Mean\": \"mean\", \"Share that reaches the limit\": \"share\"}.get(shows, \"quantile\")\n    quantile = int(shows.split(\"%\")[0]) if measure == \"quantile\" else 50\n    spread = [!! spread !!] and measure != \"share\"\n    limit_says = f\"{limit:g} {variable['unit']}\"\n    says, cells_say = (\n        f\"share of the {of} that reach {limit_says}\" if measure == \"share\"\n        else f\"spread of the {of} around their {shows.lower()}\" if spread and of == \"runs\" else f\"{shows.lower()} of the {of}\"\n        for of in (\"runs\", \"cells\")\n    )\n    return {\"variable\": variable[\"variable\"], \"means\": variable[\"means\"], \"measure\": measure, \"quantile\": quantile, \"limit\": limit, \"spread\": spread,\n            \"says\": says, \"cells_say\": cells_say, \"limit_says\": limit_says, \"unit\": \"%\" if measure == \"share\" else variable[\"unit\"],\n            \"value_unit\": variable[\"unit\"], \"range\": [0.0, 100.0] if measure == \"share\" else variable[\"range\"]}\n\n\nfirst = settings(input_0[\"first\"], [!! shows !!], [!! limit !!], [!! own_limit !!])\nsecond = settings(input_0[\"second\"], [!! lens_shows !!], [!! lens_limit !!], [!! own_lens_limit !!])\n\n# Inside the lens, all the runs count, or only those that reach the first variable's limit there.\nsecond[\"given\"] = first[\"limit\"] if [!! given !!] else None\nreturn {\"process\": process, \"counts\": schemes[process], \"schemes\": [\"the first\", \"the second\", *schemes[process]], \"first\": first, \"second\": second}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the process to compare the runs by, the measure and the limits.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "process",
+              "type": "choice",
+              "label": "Compare the runs by",
+              "default": "the first",
+              "options": {
+                "choicesFrom": "input_0.processes",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "shows",
+              "type": "choice",
+              "label": "Show",
+              "default": "Share that reaches the limit",
+              "options": {
+                "choices": [
+                  "Share that reaches the limit",
+                  "Mean",
+                  "10% quantile",
+                  "50% quantile",
+                  "90% quantile"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "limit",
+              "type": "choice",
+              "label": "Limit",
+              "default": "the usual one",
+              "options": {
+                "choicesFrom": "input_0.limits",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "own_limit",
+              "type": "number",
+              "label": "My own limit",
+              "default": 15
+            },
+            {
+              "name": "spread",
+              "type": "checkbox",
+              "label": "Show how far the runs lie from the mean or the quantile, in its place",
+              "default": false
+            },
+            {
+              "name": "lens_shows",
+              "type": "choice",
+              "label": "Show inside the lens",
+              "default": "Share that reaches the limit",
+              "options": {
+                "choices": [
+                  "Share that reaches the limit",
+                  "Mean",
+                  "10% quantile",
+                  "50% quantile",
+                  "90% quantile"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "lens_limit",
+              "type": "choice",
+              "label": "Limit inside the lens",
+              "default": "the usual one",
+              "options": {
+                "choicesFrom": "input_0.lens_limits",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "own_lens_limit",
+              "type": "number",
+              "label": "My own limit inside the lens",
+              "default": 30
+            },
+            {
+              "name": "given",
+              "type": "checkbox",
+              "label": "Count inside the lens only the runs that reach the first limit",
+              "default": false
+            }
+          ]
+        },
+        "title": "Settings",
+        "dashboardX": 0,
+        "dashboardY": 784,
+        "dashboardWidth": 690,
+        "dashboardHeight": 606,
+        "dashboardPinned": true
+      },
+      {
+        "id": "chosen-time",
+        "type": "curio.builtin/python-computation",
+        "x": 2270,
+        "y": 1584,
+        "width": 570,
+        "height": 330,
+        "content": "import pandas as pd\n\n# The time that the maps and the charts show: the storm's, or the nearest to it that the runs have, or one of the list.\nhours, storm, time = input_0[\"hours\"], input_0[\"storm\"], [!! time !!]\nif time == \"the storm\":\n    time = min(hours, key=lambda text: abs(pd.Timestamp(text) - pd.Timestamp(storm[\"time\"])))\nreturn pd.DataFrame({\"time\": [pd.Timestamp(time)], \"hour\": [hours[time]], \"title\": [storm[\"title\"]]})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the time that the maps and the charts show.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "time",
+              "type": "choice",
+              "label": "Time",
+              "default": "the storm",
+              "options": {
+                "choicesFrom": "input_0.times",
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Time",
+        "dashboardX": 488,
+        "dashboardY": 606,
+        "dashboardWidth": 202,
+        "dashboardHeight": 150,
+        "dashboardPinned": true
+      },
+      {
+        "id": "map-difference",
+        "type": "curio.rasterization/raster-calculator",
+        "x": 5975,
+        "y": 1028,
+        "width": 570,
+        "height": 260,
+        "content": "from scout_rasters.raster_algebra import raster_calculate\n\n# Map 1 less map 2, cell by cell. A cell with no value in one of them has none here.\nreturn raster_calculate(\"subtract\", [input_0, input_1], output_file=curio_output_file)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Subtract map 2 from map 1.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Difference"
+      },
+      {
+        "id": "lens-difference",
+        "type": "curio.rasterization/raster-calculator",
+        "x": 5975,
+        "y": 1438,
+        "width": 570,
+        "height": 260,
+        "content": "from scout_rasters.raster_algebra import raster_calculate\n\n# Map 1 less map 2, cell by cell. A cell with no value in one of them has none here.\nreturn raster_calculate(\"subtract\", [input_0, input_1], output_file=curio_output_file)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Subtract map 2 from map 1, for the lens.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Lens difference"
+      },
+      {
+        "id": "three-maps",
+        "type": "curio.builtin/autk-grammar",
+        "x": 7080,
+        "y": 1113,
+        "width": 1500,
+        "height": 500,
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 10\n  },\n  \"map\": [\n    {\n      \"id\": \"map-1\",\n      \"lens\": {\n        \"dataRef\": \"area\",\n        \"isSkip\": [!! hidden !!]\n      },\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"title\": \"Map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          }\n        },\n        {\n          \"dataRef\": \"sheet\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"[!! input_3 !!]\",\n          \"title\": \"Lens on map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"id\": \"map-2\",\n      \"lens\": \"map-1\",\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"Map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          }\n        },\n        {\n          \"dataRef\": \"sheet\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"[!! input_4 !!]\",\n          \"title\": \"Lens on map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"id\": \"map-1-less-map-2\",\n      \"lens\": \"map-1\",\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_2 !!]\",\n          \"title\": \"Map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolatePRGn\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          }\n        },\n        {\n          \"dataRef\": \"sheet\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"[!! input_5 !!]\",\n          \"title\": \"Lens on map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateBrBG\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isLens\": true\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw map 1, map 2 and their difference, with the second variable in one lens.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "scale",
+              "type": "range",
+              "label": "Scale of maps 1 and 2: a cell past its end has the darkest color",
+              "default": [
+                0,
+                30
+              ]
+            },
+            {
+              "name": "colors",
+              "type": "choice",
+              "label": "Their colors",
+              "default": "Blues",
+              "options": {
+                "choices": [
+                  "Blues",
+                  "Purples",
+                  "Greens",
+                  "Greys",
+                  "Viridis"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "hidden",
+              "type": "checkbox",
+              "label": "Hide the lens",
+              "default": true
+            },
+            {
+              "name": "lens_scale",
+              "type": "range",
+              "label": "Scale of maps 1 and 2 inside the lens",
+              "default": [
+                0,
+                100
+              ]
+            },
+            {
+              "name": "lens_colors",
+              "type": "choice",
+              "label": "Their colors inside the lens",
+              "default": "Reds",
+              "options": {
+                "choices": [
+                  "Reds",
+                  "Oranges",
+                  "YlOrBr",
+                  "Greys",
+                  "Viridis"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Maps",
+        "dashboardX": 710,
+        "dashboardY": 170,
+        "dashboardWidth": 1500,
+        "dashboardHeight": 775,
+        "dashboardPinned": true
+      },
+      {
+        "id": "runs-and-schemes",
+        "type": "curio.ensembles/ensemble-over-time",
+        "x": 2960,
+        "y": 95,
+        "width": 570,
+        "height": 330,
+        "content": "from ensembles import ensemble_over_time\n\n# The runs are input_0, the settings input_1 and the drawn region input_2.\nreturn ensemble_over_time(\n    runs=input_0[\"first\"], table=input_0[\"runs\"], variables=input_0[\"variables\"], area=input_2[\"area\"],\n    group_by=input_1[\"process\"], measure=input_1[\"first\"][\"measure\"], quantile=input_1[\"first\"][\"quantile\"],\n    limit=input_1[\"first\"][\"limit\"], variable=input_1[\"first\"][\"variable\"],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the first variable over the region at every time, by run, by scheme and by interval.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Runs and schemes"
+      },
+      {
+        "id": "by-run",
+        "type": "curio.builtin/python-computation",
+        "x": 4605,
+        "y": 617,
+        "width": 570,
+        "height": 330,
+        "content": "# The table by run, for its chart: the measure, or how far the cells lie from it. Each scheme has a number, for its color.\nruns, first = input_0[\"runs\"], input_1[\"first\"]\nsays = \"spread of the cells around their \" + runs[\"measure\"] if first[\"spread\"] else first[\"cells_say\"]\nreturn runs.assign(number=runs[\"group\"].factorize()[0] + 1, shown=runs[\"spread\"] if first[\"spread\"] else runs[\"value\"], says=says)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the table by run for its chart.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By run"
+      },
+      {
+        "id": "by-scheme",
+        "type": "curio.builtin/python-computation",
+        "x": 4605,
+        "y": 207,
+        "width": 570,
+        "height": 330,
+        "content": "# The table by scheme, for its charts, with the usual range of its values. Each scheme has a number, for its color, and all the runs together have 0.\ngroups, first = input_0[\"groups\"], input_1[\"first\"]\nnumber = (groups[\"group\"].factorize()[0] + 1) * groups[\"group\"].ne(\"All\")\nreturn groups.assign(number=number, says=first[\"cells_say\"], limit_says=first[\"limit_says\"], usual_low=first[\"range\"][0], usual_high=first[\"range\"][1])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the table by scheme for its charts.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By scheme"
+      },
+      {
+        "id": "by-interval",
+        "type": "curio.builtin/python-computation",
+        "x": 4605,
+        "y": 1530,
+        "width": 570,
+        "height": 330,
+        "content": "# The table by interval, for its chart. Each scheme has a number, for its color.\nintervals = input_0[\"intervals\"]\nreturn intervals.assign(number=intervals[\"group\"].factorize()[0] + 1, value_unit=input_1[\"first\"][\"value_unit\"])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Take the table by interval for its chart.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By interval"
+      },
+      {
+        "id": "shown-now",
+        "type": "curio.builtin/vis-vega",
+        "x": 4340,
+        "y": 1260,
+        "width": 1100,
+        "height": 190,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"What the three maps show: the time, the measure of each variable, and the scheme of each map.\",\n  \"view\": {\n    \"stroke\": null\n  },\n  \"layer\": [\n    {\n      \"data\": {\n        \"name\": \"[!! input_0 !!]\"\n      },\n      \"mark\": {\n        \"type\": \"square\",\n        \"size\": 130,\n        \"opacity\": 1\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0 + 7\"\n          }\n        },\n        \"y\": {\n          \"value\": 7.0\n        },\n        \"color\": {\n          \"field\": \"number\",\n          \"type\": \"nominal\",\n          \"legend\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              1,\n              2,\n              3,\n              4,\n              5,\n              6,\n              7,\n              8\n            ],\n            \"range\": [\n              \"#191919\",\n              \"#00b894\",\n              \"#f47230\",\n              \"#6a4ce2\",\n              \"#f2a600\",\n              \"#ee7fac\",\n              \"#008a17\",\n              \"#257de0\",\n              \"#ec4647\"\n            ]\n          }\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_0 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Map 1: ' + datum.scheme + ', ' + datum.runs + ' runs'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 14,\n        \"color\": \"#191919\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0 + 20\"\n          }\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_1 !!]\"\n      },\n      \"mark\": {\n        \"type\": \"square\",\n        \"size\": 130,\n        \"opacity\": 1\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width / 3 + 7\"\n          }\n        },\n        \"y\": {\n          \"value\": 7.0\n        },\n        \"color\": {\n          \"field\": \"number\",\n          \"type\": \"nominal\",\n          \"legend\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              1,\n              2,\n              3,\n              4,\n              5,\n              6,\n              7,\n              8\n            ],\n            \"range\": [\n              \"#191919\",\n              \"#00b894\",\n              \"#f47230\",\n              \"#6a4ce2\",\n              \"#f2a600\",\n              \"#ee7fac\",\n              \"#008a17\",\n              \"#257de0\",\n              \"#ec4647\"\n            ]\n          }\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_1 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Map 2: ' + datum.scheme + ', ' + datum.runs + ' runs'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 14,\n        \"color\": \"#191919\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width / 3 + 20\"\n          }\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_0 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Map 1 less map 2, in ' + (datum.unit === '%' ? 'points' : datum.unit)\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 14,\n        \"color\": \"#191919\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"2 * width / 3\"\n          }\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_2 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"datum.title + ', ' + timeFormat(toDate(datum.time), '%a %d %b %Y, %H:%M')\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 14,\n        \"color\": \"#191919\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": 34\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_0 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"datum.variable + ', ' + datum.means + ': ' + datum.says + ' in each cell.'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#191919\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": 58\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_0 !!]\"\n      },\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Inside the lens: ' + datum.lens_variable + ', ' + datum.lens_says + (datum.lens_given ? ', of those that reach ' + datum.lens_given + ' of ' + datum.variable + ' there.' : '.')\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": 77\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Say what the maps show: the scheme, the measure and the time.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Shown now",
+        "dashboardX": 710,
+        "dashboardY": 0,
+        "dashboardWidth": 1500,
+        "dashboardHeight": 160,
+        "dashboardPinned": true
+      },
+      {
+        "id": "run-matrices",
+        "type": "curio.builtin/vis-vega",
+        "x": 5560,
+        "y": 1778,
+        "width": 1400,
+        "height": 400,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"A matrix for each scheme, with a column for each of its runs and a row for each time.\",\n  \"transform\": [\n    {\n      \"lookup\": \"hour\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_1 !!]\"\n        },\n        \"key\": \"hour\",\n        \"fields\": [\n          \"title\"\n        ]\n      },\n      \"as\": [\n        \"now\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_2 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_1\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_3 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_2\"\n      ]\n    },\n    {\n      \"calculate\": \"datum.group + (datum.on_1 && datum.on_2 ? '  (maps 1 and 2)' : datum.on_1 ? '  (map 1)' : datum.on_2 ? '  (map 2)' : '')\",\n      \"as\": \"called\"\n    }\n  ],\n  \"vconcat\": [\n    {\n      \"width\": 900,\n      \"height\": 30,\n      \"view\": {\n        \"stroke\": null\n      },\n      \"layer\": [\n        {\n          \"transform\": [\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"line\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.line === 1\"\n            },\n            {\n              \"calculate\": \"datum.variable + ' over the region, in each run and at each time: ' + datum.says + (datum.unit === '%' ? ', in %' : ', in ' + datum.unit)\",\n              \"as\": \"text\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"baseline\": \"top\",\n            \"fontSize\": 12,\n            \"color\": \"#191919\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 0\n            },\n            \"y\": {\n              \"value\": 0\n            },\n            \"text\": {\n              \"field\": \"text\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"facet\": {\n        \"column\": {\n          \"field\": \"called\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"sort\": {\n            \"field\": \"number\",\n            \"op\": \"min\"\n          },\n          \"header\": {\n            \"labelAnchor\": \"start\",\n            \"labelFontSize\": 13,\n            \"labelFontWeight\": 600,\n            \"labelColor\": \"#191919\",\n            \"labelPadding\": 6\n          }\n        }\n      },\n      \"spacing\": 14,\n      \"resolve\": {\n        \"scale\": {\n          \"x\": \"independent\"\n        }\n      },\n      \"spec\": {\n        \"width\": {\n          \"step\": 7\n        },\n        \"height\": {\n          \"step\": 8\n        },\n        \"view\": {\n          \"stroke\": \"#c2c2c2\"\n        },\n        \"encoding\": {\n          \"x\": {\n            \"field\": \"run\",\n            \"type\": \"ordinal\",\n            \"axis\": null\n          },\n          \"y\": {\n            \"field\": \"time\",\n            \"type\": \"ordinal\",\n            \"title\": null,\n            \"axis\": {\n              \"labelExpr\": \"timeFormat(toDate(datum.value), '%d %b, %H:%M')\",\n              \"labelOverlap\": \"parity\",\n              \"labelColor\": \"#666666\",\n              \"ticks\": false,\n              \"domain\": false,\n              \"labelPadding\": 6\n            }\n          }\n        },\n        \"layer\": [\n          {\n            \"mark\": {\n              \"type\": \"rect\"\n            },\n            \"encoding\": {\n              \"color\": {\n                \"condition\": {\n                  \"test\": \"!datum.shown\",\n                  \"value\": \"#f7f7f7\"\n                },\n                \"field\": \"shown\",\n                \"type\": \"quantitative\",\n                \"title\": null,\n                \"scale\": {\n                  \"type\": \"sqrt\",\n                  \"scheme\": \"[!! colors !!]\"\n                },\n                \"legend\": {\n                  \"gradientLength\": 200,\n                  \"gradientThickness\": 12,\n                  \"labelColor\": \"#666666\",\n                  \"format\": \".4~r\"\n                }\n              },\n              \"tooltip\": [\n                {\n                  \"field\": \"about\",\n                  \"title\": \"Run\"\n                },\n                {\n                  \"field\": \"time\",\n                  \"type\": \"temporal\",\n                  \"title\": \"Local time\",\n                  \"format\": \"%a %d %b %Y, %H:%M\"\n                },\n                {\n                  \"field\": \"shown\",\n                  \"title\": \"Value\",\n                  \"format\": \".1f\"\n                },\n                {\n                  \"field\": \"says\",\n                  \"title\": \"Measure\"\n                },\n                {\n                  \"field\": \"unit\",\n                  \"title\": \"Unit\"\n                }\n              ]\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.now\"\n              },\n              {\n                \"aggregate\": [\n                  {\n                    \"op\": \"count\",\n                    \"as\": \"cells\"\n                  }\n                ],\n                \"groupby\": [\n                  \"time\"\n                ]\n              }\n            ],\n            \"mark\": {\n              \"type\": \"rect\",\n              \"fill\": null,\n              \"stroke\": \"#191919\",\n              \"strokeWidth\": 1.5\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 0\n              },\n              \"x2\": {\n                \"value\": \"width\"\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.on_1 || datum.on_2\"\n              },\n              {\n                \"aggregate\": [\n                  {\n                    \"op\": \"count\",\n                    \"as\": \"cells\"\n                  }\n                ]\n              }\n            ],\n            \"mark\": {\n              \"type\": \"rect\",\n              \"fill\": null,\n              \"stroke\": \"#191919\",\n              \"strokeWidth\": 2.5\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 0\n              },\n              \"x2\": {\n                \"value\": \"width\"\n              },\n              \"y\": {\n                \"value\": 0\n              },\n              \"y2\": {\n                \"value\": \"height\"\n              }\n            }\n          }\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show every run at every time, scheme by scheme.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "colors",
+              "type": "choice",
+              "label": "Colors",
+              "default": "blues",
+              "options": {
+                "choices": [
+                  "blues",
+                  "purples",
+                  "greens",
+                  "greys",
+                  "viridis"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Runs by time",
+        "dashboardX": 710,
+        "dashboardY": 955,
+        "dashboardWidth": 1500,
+        "dashboardHeight": 435,
+        "dashboardPinned": true
+      },
+      {
+        "id": "scheme-lines",
+        "type": "curio.builtin/vis-vega",
+        "x": 5880,
+        "y": 448,
+        "width": 760,
+        "height": 500,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The value of each scheme at every time, over all the cells of its runs in the region, with that of all the runs in black.\",\n  \"params\": [\n    {\n      \"name\": \"bands\",\n      \"value\": [!! bands !!]\n    },\n    {\n      \"name\": \"usual\",\n      \"value\": [!! usual !!]\n    }\n  ],\n  \"transform\": [\n    {\n      \"calculate\": \"datum.number ? datum.group : 'All the runs'\",\n      \"as\": \"called\"\n    }\n  ],\n  \"resolve\": {\n    \"legend\": {\n      \"color\": \"independent\"\n    }\n  },\n  \"encoding\": {\n    \"x\": {\n      \"field\": \"time\",\n      \"type\": \"temporal\",\n      \"title\": null,\n      \"axis\": {\n        \"format\": \"%d %b, %H:%M\",\n        \"grid\": false,\n        \"tickCount\": 6,\n        \"labelColor\": \"#666666\",\n        \"domainColor\": \"#c2c2c2\",\n        \"tickColor\": \"#c2c2c2\"\n      }\n    },\n    \"color\": {\n      \"field\": \"called\",\n      \"type\": \"nominal\",\n      \"title\": null,\n      \"sort\": {\n        \"field\": \"number\",\n        \"op\": \"min\"\n      },\n      \"scale\": {\n        \"range\": [\n          \"#191919\",\n          \"#00b894\",\n          \"#f47230\",\n          \"#6a4ce2\",\n          \"#f2a600\",\n          \"#ee7fac\",\n          \"#008a17\",\n          \"#257de0\",\n          \"#ec4647\"\n        ]\n      },\n      \"legend\": null\n    },\n    \"opacity\": {\n      \"condition\": {\n        \"param\": \"on\",\n        \"value\": 1\n      },\n      \"value\": 0.08\n    }\n  },\n  \"layer\": [\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"usual ? datum.usual_low : datum.value\",\n          \"as\": \"from\"\n        },\n        {\n          \"calculate\": \"usual ? datum.usual_high : datum.value\",\n          \"as\": \"to\"\n        },\n        {\n          \"fold\": [\n            \"from\",\n            \"to\"\n          ],\n          \"as\": [\n            \"end\",\n            \"at\"\n          ]\n        }\n      ],\n      \"mark\": {\n        \"type\": \"point\",\n        \"tooltip\": null\n      },\n      \"encoding\": {\n        \"y\": {\n          \"field\": \"at\",\n          \"type\": \"quantitative\"\n        },\n        \"opacity\": {\n          \"value\": 0\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"bands && isValid(datum.low) ? datum.low : datum.value\",\n          \"as\": \"from\"\n        },\n        {\n          \"calculate\": \"bands && isValid(datum.high) ? datum.high : datum.value\",\n          \"as\": \"to\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"area\",\n        \"tooltip\": null\n      },\n      \"encoding\": {\n        \"y\": {\n          \"field\": \"from\",\n          \"type\": \"quantitative\"\n        },\n        \"y2\": {\n          \"field\": \"to\"\n        },\n        \"opacity\": {\n          \"condition\": {\n            \"param\": \"on\",\n            \"value\": 0.15\n          },\n          \"value\": 0\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_1 !!]\"\n      },\n      \"mark\": {\n        \"type\": \"rule\",\n        \"strokeWidth\": 1.2\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"time\",\n          \"type\": \"temporal\"\n        },\n        \"color\": {\n          \"value\": \"#191919\"\n        },\n        \"opacity\": {\n          \"value\": 1\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"[!! input_1 !!]\"\n      },\n      \"transform\": [\n        {\n          \"calculate\": \"timeFormat(toDate(datum.time), '%d %b, %H:%M')\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"baseline\": \"bottom\",\n        \"dy\": -4,\n        \"fontSize\": 12,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"time\",\n          \"type\": \"temporal\"\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"color\": {\n          \"value\": \"#191919\"\n        },\n        \"opacity\": {\n          \"value\": 1\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"datum.variable + ' over the region: ' + datum.says + (datum.unit === '%' ? ', in %' : ', in ' + datum.unit)\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#191919\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": -38\n        },\n        \"text\": {\n          \"field\": \"text\"\n        },\n        \"color\": {\n          \"value\": \"#191919\"\n        },\n        \"opacity\": {\n          \"value\": 1\n        }\n      }\n    },\n    {\n      \"params\": [\n        {\n          \"name\": \"on\",\n          \"select\": {\n            \"type\": \"point\",\n            \"fields\": [\n              \"called\"\n            ],\n            \"toggle\": \"true\"\n          },\n          \"bind\": \"legend\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"line\",\n        \"strokeWidth\": 2.2,\n        \"strokeJoin\": \"round\",\n        \"point\": {\n          \"size\": 26,\n          \"filled\": true\n        }\n      },\n      \"encoding\": {\n        \"color\": {\n          \"field\": \"called\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"sort\": {\n            \"field\": \"number\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#191919\",\n              \"#00b894\",\n              \"#f47230\",\n              \"#6a4ce2\",\n              \"#f2a600\",\n              \"#ee7fac\",\n              \"#008a17\",\n              \"#257de0\",\n              \"#ec4647\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"bottom\",\n            \"symbolType\": \"stroke\",\n            \"symbolStrokeWidth\": 3,\n            \"labelFontSize\": 12,\n            \"labelLimit\": 220\n          }\n        },\n        \"y\": {\n          \"field\": \"value\",\n          \"type\": \"quantitative\",\n          \"title\": null,\n          \"scale\": {\n            \"zero\": false\n          },\n          \"axis\": {\n            \"gridColor\": \"#e7e7e7\",\n            \"labelColor\": \"#666666\",\n            \"domain\": false,\n            \"ticks\": false,\n            \"tickCount\": 5,\n            \"format\": \".4~r\"\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"called\",\n            \"title\": \"Scheme\"\n          },\n          {\n            \"field\": \"time\",\n            \"type\": \"temporal\",\n            \"title\": \"Local time\",\n            \"format\": \"%a %d %b %Y, %H:%M\"\n          },\n          {\n            \"field\": \"value\",\n            \"title\": \"Value\",\n            \"format\": \".1f\"\n          },\n          {\n            \"field\": \"measure\",\n            \"title\": \"Measure\"\n          },\n          {\n            \"field\": \"unit\",\n            \"title\": \"Unit\"\n          },\n          {\n            \"field\": \"runs_reached\",\n            \"title\": \"Runs that reach the limit\"\n          }\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw a line for each scheme over time, and one for all the runs.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "bands",
+              "type": "checkbox",
+              "label": "Bands of twice the spread, for a mean or a quantile",
+              "default": true
+            },
+            {
+              "name": "usual",
+              "type": "checkbox",
+              "label": "Keep the usual range of the values in view",
+              "default": false
+            }
+          ]
+        },
+        "title": "Schemes over time",
+        "dashboardX": 2230,
+        "dashboardY": 0,
+        "dashboardWidth": 600,
+        "dashboardHeight": 605,
+        "dashboardPinned": true
+      },
+      {
+        "id": "time-values",
+        "type": "curio.builtin/vis-vega",
+        "x": 5940,
+        "y": 78,
+        "width": 640,
+        "height": 290,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The value of each scheme at the chosen time, both ends of its band, the map it is on and how many of its runs reach the limit.\",\n  \"view\": {\n    \"stroke\": null\n  },\n  \"transform\": [\n    {\n      \"lookup\": \"hour\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_1 !!]\"\n        },\n        \"key\": \"hour\",\n        \"fields\": [\n          \"title\"\n        ]\n      },\n      \"as\": [\n        \"now\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_2 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_1\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_3 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_2\"\n      ]\n    },\n    {\n      \"filter\": \"datum.now\"\n    },\n    {\n      \"calculate\": \"datum.number ? datum.group : 'All the runs'\",\n      \"as\": \"called\"\n    },\n    {\n      \"calculate\": \"datum.number || 1e6\",\n      \"as\": \"place\"\n    },\n    {\n      \"window\": [\n        {\n          \"op\": \"row_number\",\n          \"as\": \"row\"\n        }\n      ],\n      \"sort\": [\n        {\n          \"field\": \"place\"\n        }\n      ]\n    }\n  ],\n  \"layer\": [\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"datum.variable + ' over the region, ' + timeFormat(toDate(datum.time), '%d %b, %H:%M') + ': ' + datum.says\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#191919\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 0\n        },\n        \"y\": {\n          \"value\": 0\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Scheme'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0\"\n          }\n        },\n        \"y\": {\n          \"value\": 28\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'On'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.26 * width\"\n          }\n        },\n        \"y\": {\n          \"value\": 28\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Value'\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.49 * width\"\n          }\n        },\n        \"y\": {\n          \"value\": 28\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"isValid(datum.low) ? 'Band' : ''\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.67 * width\"\n          }\n        },\n        \"y\": {\n          \"value\": 28\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"line\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.line === 1\"\n        },\n        {\n          \"calculate\": \"'Runs that reach ' + datum.limit_says\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"top\",\n        \"fontSize\": 12,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width\"\n          }\n        },\n        \"y\": {\n          \"value\": 28\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"square\",\n        \"size\": 130,\n        \"opacity\": 1\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": 7\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"color\": {\n          \"field\": \"number\",\n          \"type\": \"nominal\",\n          \"legend\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              1,\n              2,\n              3,\n              4,\n              5,\n              6,\n              7,\n              8\n            ],\n            \"range\": [\n              \"#191919\",\n              \"#00b894\",\n              \"#f47230\",\n              \"#6a4ce2\",\n              \"#f2a600\",\n              \"#ee7fac\",\n              \"#008a17\",\n              \"#257de0\",\n              \"#ec4647\"\n            ]\n          }\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.called\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"middle\",\n        \"fontSize\": 13,\n        \"color\": \"#191919\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"20\"\n          }\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.on_1 && datum.on_2 ? 'both' : datum.on_1 ? 'map 1' : datum.on_2 ? 'map 2' : ''\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"baseline\": \"middle\",\n        \"fontSize\": 13,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.26 * width\"\n          }\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"format(datum.value, '.1f') + (datum.unit === '%' ? '%' : ' ' + datum.unit)\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"middle\",\n        \"fontSize\": 13,\n        \"color\": \"#191919\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.49 * width\"\n          }\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"isValid(datum.low) ? format(datum.low, '.1f') + ' to ' + format(datum.high, '.1f') : ''\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"middle\",\n        \"fontSize\": 13,\n        \"color\": \"#666666\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"0.67 * width\"\n          }\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"calculate\": \"datum.runs_reached + ' of ' + datum.runs\",\n          \"as\": \"text\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"right\",\n        \"baseline\": \"middle\",\n        \"fontSize\": 13,\n        \"color\": \"#191919\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": {\n            \"expr\": \"width\"\n          }\n        },\n        \"y\": {\n          \"field\": \"row\",\n          \"type\": \"quantitative\",\n          \"axis\": null,\n          \"scale\": {\n            \"domain\": [\n              0,\n              6\n            ],\n            \"range\": [\n              40,\n              184\n            ]\n          }\n        },\n        \"text\": {\n          \"field\": \"text\"\n        }\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List each scheme's value at the chosen time.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Values at this time",
+        "dashboardX": 0,
+        "dashboardY": 270,
+        "dashboardWidth": 480,
+        "dashboardHeight": 280,
+        "dashboardPinned": true
+      },
+      {
+        "id": "interval-bars",
+        "type": "curio.builtin/vis-vega",
+        "x": 5960,
+        "y": 2258,
+        "width": 600,
+        "height": 760,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The share of each interval of values, over all the cells of a scheme's runs in the region: map 1's scheme to the left and map 2's to the right, before, at and after the chosen time, from the top down.\",\n  \"transform\": [\n    {\n      \"lookup\": \"hour\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_1 !!]\"\n        },\n        \"key\": \"hour\",\n        \"fields\": [\n          \"title\"\n        ]\n      },\n      \"as\": [\n        \"now\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_2 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_1\"\n      ]\n    },\n    {\n      \"lookup\": \"group\",\n      \"from\": {\n        \"data\": {\n          \"name\": \"[!! input_3 !!]\"\n        },\n        \"key\": \"scheme\",\n        \"fields\": [\n          \"runs\"\n        ]\n      },\n      \"as\": [\n        \"on_2\"\n      ]\n    },\n    {\n      \"window\": [\n        {\n          \"op\": \"dense_rank\",\n          \"as\": \"step\"\n        }\n      ],\n      \"sort\": [\n        {\n          \"field\": \"hour\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"datum.now ? datum.step : 0\",\n      \"as\": \"chosen_step\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"chosen_step\",\n          \"as\": \"at\"\n        }\n      ]\n    },\n    {\n      \"filter\": \"abs(datum.step - datum.at) <= 1\"\n    },\n    {\n      \"fold\": [\n        \"on_1\",\n        \"on_2\"\n      ],\n      \"as\": [\n        \"side\",\n        \"held\"\n      ]\n    },\n    {\n      \"filter\": \"datum.held\"\n    },\n    {\n      \"calculate\": \"datum.side === 'on_1' ? -datum.share : datum.share\",\n      \"as\": \"length\"\n    },\n    {\n      \"calculate\": \"isValid(datum.from) ? datum.from : -1e9\",\n      \"as\": \"from_order\"\n    },\n    {\n      \"calculate\": \"timeFormat(toDate(datum.time), '%d %b, %H:%M') + (datum.now ? ', the chosen time' : '')\",\n      \"as\": \"called\"\n    }\n  ],\n  \"vconcat\": [\n    {\n      \"width\": 440,\n      \"height\": 48,\n      \"view\": {\n        \"stroke\": null\n      },\n      \"layer\": [\n        {\n          \"transform\": [\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"line\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.line === 1\"\n            },\n            {\n              \"calculate\": \"datum.variable + ' over the region, in ' + datum.value_unit + ': share of the cells of a scheme\\\\'s runs in each interval, in %'\",\n              \"as\": \"text\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"baseline\": \"top\",\n            \"fontSize\": 12,\n            \"color\": \"#191919\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": -60\n            },\n            \"y\": {\n              \"value\": 0\n            },\n            \"text\": {\n              \"field\": \"text\"\n            }\n          }\n        },\n        {\n          \"data\": {\n            \"name\": \"[!! input_2 !!]\"\n          },\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 130,\n            \"opacity\": 1\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": {\n                \"expr\": \"-60 + 7\"\n              }\n            },\n            \"y\": {\n              \"value\": 36.0\n            },\n            \"color\": {\n              \"field\": \"number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  0,\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#191919\",\n                  \"#00b894\",\n                  \"#f47230\",\n                  \"#6a4ce2\",\n                  \"#f2a600\",\n                  \"#ee7fac\",\n                  \"#008a17\",\n                  \"#257de0\",\n                  \"#ec4647\"\n                ]\n              }\n            }\n          }\n        },\n        {\n          \"data\": {\n            \"name\": \"[!! input_2 !!]\"\n          },\n          \"transform\": [\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"line\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.line === 1\"\n            },\n            {\n              \"calculate\": \"'Left, map 1: ' + datum.scheme + ', ' + datum.runs + ' runs'\",\n              \"as\": \"text\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"baseline\": \"top\",\n            \"fontSize\": 12,\n            \"color\": \"#191919\",\n            \"fontWeight\": 600\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": {\n                \"expr\": \"-60 + 20\"\n              }\n            },\n            \"y\": {\n              \"value\": 30\n            },\n            \"text\": {\n              \"field\": \"text\"\n            }\n          }\n        },\n        {\n          \"data\": {\n            \"name\": \"[!! input_3 !!]\"\n          },\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 130,\n            \"opacity\": 1\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": {\n                \"expr\": \"200 + 7\"\n              }\n            },\n            \"y\": {\n              \"value\": 36.0\n            },\n            \"color\": {\n              \"field\": \"number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  0,\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#191919\",\n                  \"#00b894\",\n                  \"#f47230\",\n                  \"#6a4ce2\",\n                  \"#f2a600\",\n                  \"#ee7fac\",\n                  \"#008a17\",\n                  \"#257de0\",\n                  \"#ec4647\"\n                ]\n              }\n            }\n          }\n        },\n        {\n          \"data\": {\n            \"name\": \"[!! input_3 !!]\"\n          },\n          \"transform\": [\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"line\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.line === 1\"\n            },\n            {\n              \"calculate\": \"'Right, map 2: ' + datum.scheme + ', ' + datum.runs + ' runs'\",\n              \"as\": \"text\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"baseline\": \"top\",\n            \"fontSize\": 12,\n            \"color\": \"#191919\",\n            \"fontWeight\": 600\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": {\n                \"expr\": \"200 + 20\"\n              }\n            },\n            \"y\": {\n              \"value\": 30\n            },\n            \"text\": {\n              \"field\": \"text\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"facet\": {\n        \"field\": \"called\",\n        \"type\": \"nominal\",\n        \"title\": null,\n        \"sort\": {\n          \"field\": \"hour\",\n          \"op\": \"min\"\n        },\n        \"header\": {\n          \"labelAnchor\": \"middle\",\n          \"labelFontSize\": 13,\n          \"labelFontWeight\": 600,\n          \"labelColor\": \"#191919\"\n        }\n      },\n      \"columns\": 1,\n      \"spacing\": 14,\n      \"spec\": {\n        \"width\": 440,\n        \"height\": {\n          \"step\": 24\n        },\n        \"view\": {\n          \"stroke\": null\n        },\n        \"encoding\": {\n          \"x\": {\n            \"field\": \"length\",\n            \"type\": \"quantitative\",\n            \"scale\": {\n              \"domain\": [\n                -122,\n                122\n              ]\n            },\n            \"axis\": null\n          }\n        },\n        \"layer\": [\n          {\n            \"mark\": {\n              \"type\": \"bar\",\n              \"height\": {\n                \"band\": 0.72\n              },\n              \"cornerRadiusEnd\": 3\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"interval\",\n                \"type\": \"nominal\",\n                \"title\": null,\n                \"sort\": {\n                  \"field\": \"from_order\",\n                  \"op\": \"min\",\n                  \"order\": \"descending\"\n                },\n                \"axis\": {\n                  \"domain\": false,\n                  \"ticks\": false,\n                  \"labelPadding\": 4,\n                  \"labelFontSize\": 12\n                }\n              },\n              \"color\": {\n                \"field\": \"number\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    0,\n                    1,\n                    2,\n                    3,\n                    4,\n                    5,\n                    6,\n                    7,\n                    8\n                  ],\n                  \"range\": [\n                    \"#191919\",\n                    \"#00b894\",\n                    \"#f47230\",\n                    \"#6a4ce2\",\n                    \"#f2a600\",\n                    \"#ee7fac\",\n                    \"#008a17\",\n                    \"#257de0\",\n                    \"#ec4647\"\n                  ]\n                }\n              },\n              \"tooltip\": [\n                {\n                  \"field\": \"group\",\n                  \"title\": \"Scheme\"\n                },\n                {\n                  \"field\": \"interval\",\n                  \"title\": \"Interval\"\n                },\n                {\n                  \"field\": \"unit\",\n                  \"title\": \"\"\n                },\n                {\n                  \"field\": \"share\",\n                  \"title\": \"Share of the cells, %\",\n                  \"format\": \".1f\"\n                }\n              ]\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"calculate\": \"format(datum.share, '.1f') + '%'\",\n                \"as\": \"text\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"text\",\n              \"align\": {\n                \"expr\": \"datum.side === 'on_1' ? 'right' : 'left'\"\n              },\n              \"dx\": {\n                \"expr\": \"datum.side === 'on_1' ? -5 : 5\"\n              },\n              \"fontSize\": 11,\n              \"color\": \"#191919\"\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"interval\",\n                \"type\": \"nominal\",\n                \"title\": null,\n                \"sort\": {\n                  \"field\": \"from_order\",\n                  \"op\": \"min\",\n                  \"order\": \"descending\"\n                },\n                \"axis\": {\n                  \"domain\": false,\n                  \"ticks\": false,\n                  \"labelPadding\": 4,\n                  \"labelFontSize\": 12\n                }\n              },\n              \"text\": {\n                \"field\": \"text\"\n              }\n            }\n          },\n          {\n            \"mark\": {\n              \"type\": \"rule\",\n              \"color\": \"#c2c2c2\"\n            },\n            \"encoding\": {\n              \"x\": {\n                \"datum\": 0\n              }\n            }\n          }\n        ]\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show how the values of both schemes are spread before, at and after the chosen time.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Distribution",
+        "dashboardX": 2230,
+        "dashboardY": 615,
+        "dashboardWidth": 600,
+        "dashboardHeight": 775,
+        "dashboardPinned": true
+      },
+      {
+        "id": "map-1-scheme",
+        "type": "curio.builtin/python-computation",
+        "x": 2960,
+        "y": 551,
+        "width": 570,
+        "height": 330,
+        "content": "import pandas as pd\n\n# The scheme of this map, by its place among those of the process or by its name, and what the map says of it.\ncounts, first, second, scheme = input_0[\"counts\"], input_0[\"first\"], input_0[\"second\"], [!! scheme !!]\nnames = list(counts)\nscheme = {\"the first\": names[0], \"the second\": names[min(1, len(names) - 1)]}.get(scheme, scheme)\nreturn pd.DataFrame([{\n    \"scheme\": scheme, \"number\": names.index(scheme) + 1, \"runs\": counts[scheme], \"process\": input_0[\"process\"],\n    \"variable\": first[\"variable\"], \"says\": first[\"says\"], \"unit\": first[\"unit\"], \"means\": first[\"means\"],\n    \"lens_variable\": second[\"variable\"], \"lens_says\": second[\"says\"], \"lens_given\": None if second[\"given\"] is None else first[\"limit_says\"],\n}])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the scheme that this map shows.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "scheme",
+              "type": "choice",
+              "label": "Scheme",
+              "default": "the first",
+              "options": {
+                "choicesFrom": "input_0.schemes",
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Scheme",
+        "dashboardX": 18,
+        "dashboardY": 606,
+        "dashboardWidth": 200,
+        "dashboardHeight": 150,
+        "dashboardPinned": true
+      },
+      {
+        "id": "map-1-runs",
+        "type": "curio.ensembles/ensemble-map",
+        "x": 3650,
+        "y": 551,
+        "width": 570,
+        "height": 330,
+        "content": "from ensembles import ensemble_map\n\n# The runs are input_0, the settings input_1, this map's scheme input_2 and the time input_3.\nreturn ensemble_map(\n    runs=input_0[\"first\"], table=input_0[\"runs\"], variables=input_0[\"variables\"],\n    output_file=curio_output_file,\n    group_by=input_1[\"process\"], group=input_2[\"scheme\"], time=input_3[\"time\"],\n    measure=input_1[\"first\"][\"measure\"], quantile=input_1[\"first\"][\"quantile\"], limit=input_1[\"first\"][\"limit\"],\n    spread=input_1[\"first\"][\"spread\"], variable=input_1[\"first\"][\"variable\"],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the first variable over the runs with this scheme, in each cell.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Map of the scheme"
+      },
+      {
+        "id": "map-1-lens",
+        "type": "curio.ensembles/ensemble-map",
+        "x": 3650,
+        "y": 961,
+        "width": 570,
+        "height": 330,
+        "content": "from ensembles import ensemble_map\n\n# As in Map of the scheme, for the second variable, which the lens shows. With a limit in \"given\", only the runs in which the\n# first variable reaches it count, cell by cell.\ngiven = input_1[\"second\"][\"given\"]\nreturn ensemble_map(\n    runs=input_0[\"second\"], table=input_0[\"runs\"], variables=input_0[\"variables\"],\n    condition=None if given is None else input_0[\"first\"], condition_limit=given,\n    output_file=curio_output_file,\n    group_by=input_1[\"process\"], group=input_2[\"scheme\"], time=input_3[\"time\"],\n    measure=input_1[\"second\"][\"measure\"], quantile=input_1[\"second\"][\"quantile\"], limit=input_1[\"second\"][\"limit\"],\n    spread=input_1[\"second\"][\"spread\"], variable=input_1[\"second\"][\"variable\"],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the second variable over the same runs, for the lens.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Inside the lens"
+      },
+      {
+        "id": "map-2-scheme",
+        "type": "curio.builtin/python-computation",
+        "x": 2960,
+        "y": 1435,
+        "width": 570,
+        "height": 330,
+        "content": "import pandas as pd\n\n# The scheme of this map, by its place among those of the process or by its name, and what the map says of it.\ncounts, first, second, scheme = input_0[\"counts\"], input_0[\"first\"], input_0[\"second\"], [!! scheme !!]\nnames = list(counts)\nscheme = {\"the first\": names[0], \"the second\": names[min(1, len(names) - 1)]}.get(scheme, scheme)\nreturn pd.DataFrame([{\n    \"scheme\": scheme, \"number\": names.index(scheme) + 1, \"runs\": counts[scheme], \"process\": input_0[\"process\"],\n    \"variable\": first[\"variable\"], \"says\": first[\"says\"], \"unit\": first[\"unit\"], \"means\": first[\"means\"],\n    \"lens_variable\": second[\"variable\"], \"lens_says\": second[\"says\"], \"lens_given\": None if second[\"given\"] is None else first[\"limit_says\"],\n}])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose the scheme that this map shows.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "scheme",
+              "type": "choice",
+              "label": "Scheme",
+              "default": "the second",
+              "options": {
+                "choicesFrom": "input_0.schemes",
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Scheme",
+        "dashboardX": 262,
+        "dashboardY": 606,
+        "dashboardWidth": 200,
+        "dashboardHeight": 150,
+        "dashboardPinned": true
+      },
+      {
+        "id": "map-2-runs",
+        "type": "curio.ensembles/ensemble-map",
+        "x": 3650,
+        "y": 1435,
+        "width": 570,
+        "height": 330,
+        "content": "from ensembles import ensemble_map\n\n# The runs are input_0, the settings input_1, this map's scheme input_2 and the time input_3.\nreturn ensemble_map(\n    runs=input_0[\"first\"], table=input_0[\"runs\"], variables=input_0[\"variables\"],\n    output_file=curio_output_file,\n    group_by=input_1[\"process\"], group=input_2[\"scheme\"], time=input_3[\"time\"],\n    measure=input_1[\"first\"][\"measure\"], quantile=input_1[\"first\"][\"quantile\"], limit=input_1[\"first\"][\"limit\"],\n    spread=input_1[\"first\"][\"spread\"], variable=input_1[\"first\"][\"variable\"],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the first variable over the runs with this scheme, in each cell.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Map of the scheme"
+      },
+      {
+        "id": "map-2-lens",
+        "type": "curio.ensembles/ensemble-map",
+        "x": 3650,
+        "y": 1845,
+        "width": 570,
+        "height": 330,
+        "content": "from ensembles import ensemble_map\n\n# As in Map of the scheme, for the second variable, which the lens shows. With a limit in \"given\", only the runs in which the\n# first variable reaches it count, cell by cell.\ngiven = input_1[\"second\"][\"given\"]\nreturn ensemble_map(\n    runs=input_0[\"second\"], table=input_0[\"runs\"], variables=input_0[\"variables\"],\n    condition=None if given is None else input_0[\"first\"], condition_limit=given,\n    output_file=curio_output_file,\n    group_by=input_1[\"process\"], group=input_2[\"scheme\"], time=input_3[\"time\"],\n    measure=input_1[\"second\"][\"measure\"], quantile=input_1[\"second\"][\"quantile\"], limit=input_1[\"second\"][\"limit\"],\n    spread=input_1[\"second\"][\"spread\"], variable=input_1[\"second\"][\"variable\"],\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Measure the second variable over the same runs, for the lens.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Inside the lens"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-two-variablesout-runs-2011in",
+        "source": "two-variables",
+        "sourceHandle": "out",
+        "target": "runs-2011",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-region-and-bordersout-drawn-regionin",
+        "source": "region-and-borders",
+        "sourceHandle": "out",
+        "target": "drawn-region",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-drawn-regionout-region-mapin",
+        "source": "drawn-region",
+        "sourceHandle": "out",
+        "target": "region-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-drawn-regionout-region-edgein",
+        "source": "drawn-region",
+        "sourceHandle": "out",
+        "target": "region-edge",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-menu-choicesin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "menu-choices",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-menu-choicesout-measure-settingsin",
+        "source": "menu-choices",
+        "sourceHandle": "out",
+        "target": "measure-settings",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-menu-choicesout-chosen-timein",
+        "source": "menu-choices",
+        "sourceHandle": "out",
+        "target": "chosen-time",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-1-schemein",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-1-scheme",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-map-1-runsin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "map-1-runs",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-1-runsin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-1-runs",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-map-1-runsin_2",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "map-1-runs",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-map-1-runsin_3",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "map-1-runs",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-map-1-lensin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "map-1-lens",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-1-lensin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-1-lens",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-map-1-lensin_2",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "map-1-lens",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-map-1-lensin_3",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "map-1-lens",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-2-schemein",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-2-scheme",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-map-2-runsin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "map-2-runs",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-2-runsin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-2-runs",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-map-2-runsin_2",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "map-2-runs",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-map-2-runsin_3",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "map-2-runs",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-map-2-lensin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "map-2-lens",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-map-2-lensin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "map-2-lens",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-map-2-lensin_2",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "map-2-lens",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-map-2-lensin_3",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "map-2-lens",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-map-1-runsout-map-differencein",
+        "source": "map-1-runs",
+        "sourceHandle": "out",
+        "target": "map-difference",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-map-2-runsout-map-differencein_1",
+        "source": "map-2-runs",
+        "sourceHandle": "out",
+        "target": "map-difference",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-lensout-lens-differencein",
+        "source": "map-1-lens",
+        "sourceHandle": "out",
+        "target": "lens-difference",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-map-2-lensout-lens-differencein_1",
+        "source": "map-2-lens",
+        "sourceHandle": "out",
+        "target": "lens-difference",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-runsout-three-mapsin",
+        "source": "map-1-runs",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-map-2-runsout-three-mapsin_1",
+        "source": "map-2-runs",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-differenceout-three-mapsin_2",
+        "source": "map-difference",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-map-1-lensout-three-mapsin_3",
+        "source": "map-1-lens",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-map-2-lensout-three-mapsin_4",
+        "source": "map-2-lens",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_4"
+      },
+      {
+        "id": "reactflow__edge-lens-differenceout-three-mapsin_5",
+        "source": "lens-difference",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_5"
+      },
+      {
+        "id": "reactflow__edge-region-edgeout-three-mapsin_6",
+        "source": "region-edge",
+        "sourceHandle": "out",
+        "target": "three-maps",
+        "targetHandle": "in_6"
+      },
+      {
+        "id": "reactflow__edge-runs-2011out-runs-and-schemesin",
+        "source": "runs-2011",
+        "sourceHandle": "out",
+        "target": "runs-and-schemes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-runs-and-schemesin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "runs-and-schemes",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-drawn-regionout-runs-and-schemesin_2",
+        "source": "drawn-region",
+        "sourceHandle": "out",
+        "target": "runs-and-schemes",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-runs-and-schemesout-by-runin",
+        "source": "runs-and-schemes",
+        "sourceHandle": "out",
+        "target": "by-run",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-by-runin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "by-run",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-runs-and-schemesout-by-schemein",
+        "source": "runs-and-schemes",
+        "sourceHandle": "out",
+        "target": "by-scheme",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-by-schemein_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "by-scheme",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-runs-and-schemesout-by-intervalin",
+        "source": "runs-and-schemes",
+        "sourceHandle": "out",
+        "target": "by-interval",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-measure-settingsout-by-intervalin_1",
+        "source": "measure-settings",
+        "sourceHandle": "out",
+        "target": "by-interval",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-shown-nowin",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "shown-now",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-shown-nowin_1",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "shown-now",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-shown-nowin_2",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "shown-now",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-by-runout-run-matricesin",
+        "source": "by-run",
+        "sourceHandle": "out",
+        "target": "run-matrices",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-run-matricesin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "run-matrices",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-run-matricesin_2",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "run-matrices",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-run-matricesin_3",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "run-matrices",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-by-schemeout-scheme-linesin",
+        "source": "by-scheme",
+        "sourceHandle": "out",
+        "target": "scheme-lines",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-scheme-linesin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "scheme-lines",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-by-schemeout-time-valuesin",
+        "source": "by-scheme",
+        "sourceHandle": "out",
+        "target": "time-values",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-time-valuesin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "time-values",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-time-valuesin_2",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "time-values",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-time-valuesin_3",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "time-values",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-by-intervalout-interval-barsin",
+        "source": "by-interval",
+        "sourceHandle": "out",
+        "target": "interval-bars",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-chosen-timeout-interval-barsin_1",
+        "source": "chosen-time",
+        "sourceHandle": "out",
+        "target": "interval-bars",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-map-1-schemeout-interval-barsin_2",
+        "source": "map-1-scheme",
+        "sourceHandle": "out",
+        "target": "interval-bars",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-map-2-schemeout-interval-barsin_3",
+        "source": "map-2-scheme",
+        "sourceHandle": "out",
+        "target": "interval-bars",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-drawn-regionin/out-region-mapin/out",
+        "type": "Interaction",
+        "source": "drawn-region",
+        "sourceHandle": "in/out",
+        "target": "region-map",
+        "targetHandle": "in/out"
+      }
+    ],
+    "name": "x-weather: heavy rain in 160 weather runs",
+    "description": "How likely was the heavy rain of the night of 11 January 2011 in the mountains of Rio de Janeiro, by each scheme of the weather model? x-weather compares 160 runs of one model, each with another mix of its schemes. Two maps show the share of the runs of two schemes that reach a limit of rain in each cell, and a third their difference. A lens that people drag over the maps shows a second variable, the K-index. Over a region drawn on the map, a matrix shows every run at every time, a line each scheme over time, and bars how the rain is spread. Menus change the process, the schemes, the measure, the limits, the time and the variables. The maps, the charts and their menus are pinned to the dashboard.",
+    "task": "Compare how many runs of a weather model reach a limit, by each scheme of the model.",
+    "timestamp": 0,
+    "provenance_id": "x-weather-heavy-rain",
+    "packages": [
+      "curio.ensembles@1",
+      "curio.rasterization@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.x-weather.rain-2011",
+        "dirName": "data.x-weather.rain-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      },
+      {
+        "datasetId": "data.x-weather.k-index-2011",
+        "dirName": "data.x-weather.k-index-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      },
+      {
+        "datasetId": "data.x-weather.runs-2011",
+        "dirName": "data.x-weather.runs-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      },
+      {
+        "datasetId": "data.x-weather.variables-2011",
+        "dirName": "data.x-weather.variables-2011@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      },
+      {
+        "datasetId": "data.ibge.rio-de-janeiro-municipalities",
+        "dirName": "data.ibge.rio-de-janeiro-municipalities@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-30T00:00:00Z"
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "s-map-1",
+        "name": "Map 1",
+        "color": "#2e6874",
+        "description": "The runs of the scheme that map 1 shows.",
+        "nodes": [
+          "map-1-scheme",
+          "map-1-runs",
+          "map-1-lens"
+        ],
+        "set": "set-schemes",
+        "context": [
+          "two-variables",
+          "runs-2011",
+          "region-and-borders",
+          "drawn-region",
+          "menu-choices",
+          "measure-settings",
+          "chosen-time"
+        ],
+        "outcomes": [
+          "map-difference",
+          "lens-difference",
+          "three-maps",
+          "shown-now",
+          "run-matrices",
+          "time-values",
+          "interval-bars"
+        ]
+      },
+      {
+        "id": "s-map-2",
+        "name": "Map 2",
+        "color": "#996300",
+        "description": "The runs of the scheme that map 2 shows.",
+        "nodes": [
+          "map-2-scheme",
+          "map-2-runs",
+          "map-2-lens"
+        ],
+        "set": "set-schemes",
+        "context": [
+          "two-variables",
+          "runs-2011",
+          "region-and-borders",
+          "drawn-region",
+          "menu-choices",
+          "measure-settings",
+          "chosen-time"
+        ],
+        "outcomes": [
+          "map-difference",
+          "lens-difference",
+          "three-maps",
+          "shown-now",
+          "run-matrices",
+          "time-values",
+          "interval-bars"
+        ]
+      }
+    ],
+    "scenarioSets": [
+      {
+        "id": "set-schemes",
+        "name": "Two schemes"
+      }
+    ]
+  }
+}

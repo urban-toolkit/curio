@@ -103,6 +103,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
+import { lensesAtHand, lensesLeft, lensKeys, putLensesBack, type LensesLeft } from './autkMapLens';
 import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
@@ -110,7 +111,7 @@ import { NO_TILES, tilesForRun } from './autkMapTileLinks';
 import { areaLines, countedLoads, loadedAlone, rowsNoMapDraws, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { sayingWhatIsTooLarge, whyDatabase } from './autkDrawnDirectly';
-import { LayersInMemory } from './autkLayersInMemory';
+import { hasCorner, LayersInMemory } from './autkLayersInMemory';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, runShown, trackMaps } from './autkMapDrawing';
 import {
     holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
@@ -529,6 +530,9 @@ export const useAutkGrammarBehavior = (
     // With keepsView: the view of the maps the last draw made, taken before
     // they are destroyed, which the next draw puts back.
     const keptViewsRef = useRef<Array<MapView | null> | null>(null);
+    // Where a person left each map's lens, taken before the maps are
+    // destroyed, which every draw puts back (autkMapLens).
+    const lensesLeftRef = useRef<LensesLeft>(new Map());
     // The drawing a redraw for a Map Editor node's edit is to replace, which
     // stays on the page, alive and out of reach, until the redraw has drawn
     // its own in its place (`holdLastDrawing`, `showRedrawn`). While the
@@ -560,16 +564,18 @@ export const useAutkGrammarBehavior = (
     // (drawGrammar): the interactions its grammar sends and the window's
     // pointer listeners of its canvases, its maps, their view taken first
     // where the next draw keeps it (*keepView*), each by its map's key in the
-    // document it was drawn from, and its grammar, so its plots stop following
-    // their elements; then what the node's body shows, its canvases and any
-    // notice. The drawing a redraw held goes the same way. Maps already let go
-    // have no view to take: the views taken as they went are the ones kept.
+    // document it was drawn from, with where a person left its lens, and its
+    // grammar, so its plots stop following their elements; then what the
+    // node's body shows, its canvases and any notice. The drawing a redraw
+    // held goes the same way. Maps already let go have no view to take: the
+    // views taken as they went are the ones kept.
     const letLastDrawingGo = (keepView: boolean) => {
         stopHearingDrawing();
-        const held = heldDrawingRef.current;
-        if (keepView && held) keptViewsRef.current = mapViews(held.grammar, held.panes);
-        else if (keepView && grammarRef.current && destroyMapsRef.current) {
-            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        const last = heldDrawingRef.current
+            ?? (grammarRef.current && destroyMapsRef.current ? { grammar: grammarRef.current, panes: panesRef.current } : null);
+        if (last) {
+            if (keepView) keptViewsRef.current = mapViews(last.grammar, last.panes);
+            lensesLeftRef.current = lensesLeft(last.grammar, lensesLeftRef.current);
         }
         destroyLastMaps();
         letHeldDrawingGo();
@@ -592,6 +598,7 @@ export const useAutkGrammarBehavior = (
             destroyMapsRef.current = null;
             // A redraw can end with nothing drawn: the draw after it keeps this view.
             keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+            lensesLeftRef.current = lensesLeft(grammarRef.current, lensesLeftRef.current);
             grammarMaps(grammarRef.current).forEach(leaveEditMap);
             heldDrawingRef.current = {
                 grammar: grammarRef.current, spec: specRef.current, panes: panesRef.current,
@@ -1377,7 +1384,7 @@ export const useAutkGrammarBehavior = (
     // one could not read from its input: the pre-run notice reads these.
     const hasRunRef = useRef(false);
     const runningRef = useRef(false);
-    const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
+    const pendingSpecRef = useRef<{ spec: string; preview: boolean; onlyShown?: boolean } | null>(null);
     // The drawing under way: the node's run trigger (`data.triggerExec`) as it
     // started, and whether a run reached the node while it drew, which takes
     // its outcome away (drawGrammar). Whether it is a redraw for a preview,
@@ -1391,7 +1398,9 @@ export const useAutkGrammarBehavior = (
     // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
     // The file of the stored result it draws as its dataflow opens
     // (`opensWith`, NodeOutput): no run of the node, so it loads nothing on
-    // the server, hands nothing on, and leaves the node as it opened. On a
+    // the server, hands nothing on, and leaves the node as it opened. Whether
+    // its input brings nothing new here (`onlyShown`, NodeOutput), which what
+    // it hands on then says too. On a
     // dashboard, the outputs that name a raster it was told the dataflow no
     // longer has (`gone`, NodeOutput). The sheet a redraw draws in unseen, over
     // the drawing it is to replace (`sheet`), and whether the page shows it now
@@ -1399,6 +1408,7 @@ export const useAutkGrammarBehavior = (
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
         letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string; gone: string[];
+        onlyShown: boolean;
         sheet: HTMLElement | null; shown: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
@@ -1587,7 +1597,10 @@ export const useAutkGrammarBehavior = (
             // document of that run replaced, hands on what it drew as rows
             // that end no run: the run ends on its own drawing's hand-on, or
             // on why the node shows that it did not run (drawGrammar).
-            if (drawing?.overtaken) handOn(output, { endsNoRun: true });
+            const said = {
+                ...(drawing?.overtaken ? { endsNoRun: true } : {}), ...(drawing?.onlyShown ? { onlyShown: true } : {}),
+            };
+            if (Object.keys(said).length > 0) handOn(output, said);
             else handOn(output);
         };
         // The step this run is, which the dataflow keeps what it makes under:
@@ -1782,14 +1795,18 @@ export const useAutkGrammarBehavior = (
                 // step, which draws nothing, reads what it was fed.
                 let prepared = drawnSourcesFrom(await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input)), spec);
                 // The new layers a Map Editor node feeding the map makes are
-                // drawn on top of its first map, once they have features.
+                // drawn on top of its first map, once they have features, but
+                // under the layers in its lens: over them, a region drawn to
+                // start the lens at would hide what the lens shows.
                 const made = newLayerTables(feedsRef.current).filter((table) =>
                     prepared.sources.some((source) => source.outputTableName === table && hasFeatures(source.geojsonObject)));
                 const firstMap = mapEntries(spec)[0];
                 if (made.length > 0 && firstMap) {
                     const refs: any[] = Array.isArray(firstMap.layerRefs) ? firstMap.layerRefs : [];
                     const missing = made.filter((table) => !refs.some((r: any) => r?.dataRef === table));
-                    const drawn = { ...firstMap, layerRefs: [...refs, ...missing.map((table) => ({ dataRef: table }))] };
+                    const inLens = refs.findIndex((r: any) => r?.isLens === true);
+                    const top = inLens < 0 ? refs.length : inLens;
+                    const drawn = { ...firstMap, layerRefs: [...refs.slice(0, top), ...missing.map((table) => ({ dataRef: table })), ...refs.slice(top)] };
                     spec = { ...spec, map: Array.isArray(spec.map) ? [drawn, ...spec.map.slice(1)] : drawn };
                 }
                 if ((hasMaps || hasPlot) && prepared.rasters.length > 0) {
@@ -2316,6 +2333,21 @@ export const useAutkGrammarBehavior = (
                         const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
                         throw new Error(`The map's camera stands at a row of ${key}, which ${why}`.trim());
                     }
+                    // A lens that starts at such a table, or at one with no
+                    // shape, has no place, and is left out with the layers in
+                    // it, which the node says.
+                    maps = maps.map((view) => {
+                        const { lens } = view.entry ?? {};
+                        if (typeof lens?.dataRef !== 'string' || lens.isSkip) return view;
+                        const key = mapRefKey(view.entry, lens);
+                        const held = dataSectionSources.find((source: any) => tableKeyOf(source) === key);
+                        const isBare = held?.type === 'geojson' && !held.geojsonObject.features.some(hasCorner);
+                        if (!knownNames.has(key) || (availableNames.has(key) && !isBare)) return view;
+                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}`
+                            : isBare ? 'has no row with a shape.' : 'has no rows.';
+                        leftOut.push(`The map has no lens: ${key}, where it starts, ${why}`.trim());
+                        return { ...view, entry: { ...view.entry, lens: { ...lens, isSkip: true } } };
+                    });
                     // A plot bound to an unavailable layer has nothing to draw:
                     // drop it rather than fail resolving the missing table.
                     plots = plots.filter(({ entry }) => {
@@ -2334,8 +2366,10 @@ export const useAutkGrammarBehavior = (
                 // A map left with no layer to draw, and no basemap that draws
                 // without one (autkMapTiles `basemapsDrawn`), draws nothing: it
                 // is left out, as a plot of no table is, and its pane stays
-                // empty.
-                maps = maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]);
+                // empty. A map that shared its lens has it still (autkMapLens).
+                const drawable = maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]);
+                const lenses = lensKeys(drawable);
+                maps = lensesAtHand(drawable, maps.map(({ entry }) => entry));
                 // The document the grammar runs holds the views it draws, one
                 // object for one view of a kind, and the links between them:
                 // a link to a view or a layer left out is left out too, which
@@ -2647,6 +2681,9 @@ export const useAutkGrammarBehavior = (
                     destroyLastMaps();
                     throw new Error(`The map could not be framed and turned by its camera: ${describeError(err)}`);
                 }
+                // Each lens is where a person left it, unless the document now
+                // starts it elsewhere (autkMapLens).
+                putLensesBack(grammar, lenses, lensesLeftRef.current);
                 if (editFedRef.current) {
                     // What was set on each layer through the map's menu, the
                     // layer a Map Editor node shows alone and the layer its
@@ -3188,9 +3225,13 @@ export const useAutkGrammarBehavior = (
      *
      * With *opensWith*, the map draws the stored result its dataflow opens
      * with (`Drawing.opensWith`): drawn or not, the node shows what it opened
-     * with, its tags stay as they are, and no run is listed.
+     * with, its tags stay as they are, and no run is listed. Nor is one with
+     * *onlyShown*: the map draws, by itself, an input that brings nothing new
+     * here (NodeOutput).
      */
-    const drawGrammar = async (specString: string, preview = false, opensWith?: string): Promise<void> => {
+    const drawGrammar = async (
+        specString: string, preview = false, opensWith?: string, onlyShown = false,
+    ): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
         // it left, or a run queued behind the one under way (see mountedRef).
         if (leftPage()) return;
@@ -3205,7 +3246,7 @@ export const useAutkGrammarBehavior = (
             const queued = pendingSpecRef.current;
             const pending = preview && queued && !queued.preview
                 ? queued
-                : { spec: text, preview: preview && (queued?.preview ?? true) };
+                : { spec: text, preview: preview && (queued?.preview ?? true), onlyShown };
             pendingSpecRef.current = pending;
             // What the node's tags keep is that run's own drawing's to tell.
             if (!preview) onTagsKeptRef.current?.(null);
@@ -3233,7 +3274,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, gone: [],
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, onlyShown, gone: [],
             sheet: null, shown: false,
         };
         drawingRef.current = drawing;
@@ -3246,11 +3287,13 @@ export const useAutkGrammarBehavior = (
         if (!preview) runReachedRef.current = null;
         const run = { startedAt: reached ?? new Date(), code: writtenRef.current, listed: false };
         const listRun = (outcome: string) => {
-            if (run.listed || leftPage() || preview || opensWith || drawing.overtaken) return;
+            if (run.listed || leftPage() || preview || opensWith || onlyShown || drawing.overtaken) return;
             run.listed = true;
             recordRun(run, outcome);
         };
-        const emit = (o: { code: string; content: string; waits?: boolean }) => {
+        const emit = (o: { code: string; content: string; waits?: boolean; onlyShown?: boolean }) => {
+            // A document that reaches the node while this drawing waits is one of the same.
+            if (onlyShown && o.code === 'exec') o = { ...o, onlyShown };
             // A dropped run says nothing (see mountedRef), nor does a drawing
             // no longer wanted (supersede), whatever it had done by then.
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
@@ -3322,11 +3365,12 @@ export const useAutkGrammarBehavior = (
         }
         const next = pendingSpecRef.current;
         pendingSpecRef.current = null;
-        if (next != null) await drawGrammarRef.current(next.spec, next.preview);
+        if (next != null) await drawGrammarRef.current(next.spec, next.preview, undefined, next.onlyShown);
         // No redraw is left to take the place of a drawing still held.
         if (!runningRef.current) letHeldDrawingGo();
     };
-    const applyGrammar = (specString: string): Promise<void> => drawGrammar(specString, false, nodeState.output?.opensWith);
+    const applyGrammar = (specString: string): Promise<void> =>
+        drawGrammar(specString, false, nodeState.output?.opensWith, nodeState.output?.onlyShown);
     // The run queued behind the one under way goes through the latest render's
     // drawGrammar, so it reads the node's input as it is when it starts, not
     // as it was when the run under way began.

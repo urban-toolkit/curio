@@ -14,6 +14,9 @@
  * - a node a later run does not reach, and every node when nothing needs to
  *   run, shows its saved output again: one the server or the page ran, and one
  *   a run left with no result;
+ * - a result the nodes below hold already goes no further than its own node, so
+ *   no chart and no map draws again for it, unless that node showed no result
+ *   since;
  * - a step only a browser runs is the page's: it runs the node, sends what it
  *   made, and starts the run again on that with the same values and token,
  *   also when only a tile reads it and the run ends succeeded; a node it
@@ -73,14 +76,22 @@ function setUp(
     } = {},
 ) {
     const nodes = [...makeNodes(), ...extra];
-    const outcomes = { showOnNode: jest.fn(), showResult: jest.fn(), showSkipped: jest.fn() };
+    const outputsRef: { current: any[] } = { current: [...saved] };
+    // As useStepOutcomes does, the page then holds what a result handed on.
+    const showResult = jest.fn((nodeId: string, change: any, { handsOn = true }: { live: boolean; handsOn?: boolean }) => {
+        const output = change.reply?.output;
+        if (!handsOn || !output?.path) return;
+        const at = outputsRef.current.findIndex((held) => held.nodeId === nodeId);
+        if (at < 0) outputsRef.current.push({ nodeId, output });
+        else outputsRef.current[at] = { nodeId, output };
+    });
+    const outcomes = { showOnNode: jest.fn(), showResult, showSkipped: jest.fn() };
     const showToast = jest.fn();
     const reactFlow: any = {
         getNodes: () => nodes,
         getEdges: () => edges,
         getNode: (id: string) => nodes.find((node) => node.id === id),
     };
-    const outputsRef: { current: any[] } = { current: [...saved] };
     const hook = renderHook(() => useDashboardRun({
         enabled: true, reactFlow, outcomes, outputsRef, showToast, playNodes,
     }));
@@ -348,6 +359,61 @@ describe("a change", () => {
         followed().emit({ kind: "run_finished", status: "succeeded", ok: 1, failed: 0, skipped: 0, waiting: 0 });
 
         expect(hook.result.current.stopped).toBeNull();
+    });
+
+    // Once a visitor changed a control, each later run brings what every step that differs from the saved dataflow made,
+    // a run started by a chart's own menu too.
+    describe("a result the nodes below hold already", () => {
+        const HANDED_ON = { live: false };
+        const SHOWN_ALONE = { live: false, handsOn: false };
+        const gridStarts = { kind: "step_started", nodeId: "grid", startedAt: 1 };
+        const gridMakes = (path: string) => ({ kind: "step_finished", nodeId: "grid", status: "ok", output: { path, dataType: "str" } });
+
+        /** A dashboard on which a visitor changes controls, each change's run saying *events*, and how each result of Grid went. */
+        async function visited() {
+            const { outcomes, hook } = setUp();
+            await act(async () => { hook.result.current.opened("dash-1"); });
+            return {
+                change: async (...events: any[]) => {
+                    mockStart.mockResolvedValueOnce({ runId: "r", token: "t", joined: false, nodeIds: ["grid", "chart"] });
+                    await act(async () => { await hook.result.current.start(); });
+                    const run = followed();
+                    events.forEach(run.emit);
+                    run.emit({ kind: "run_finished", status: "succeeded", ok: 1, failed: 0, skipped: 0, waiting: 0 });
+                },
+                results: () => outcomes.showResult.mock.calls.map(([, change, how]) => [change.reply.output.path, how]),
+            };
+        }
+
+        test("is shown on its node and handed on no more, until the node makes another", async () => {
+            const page = await visited();
+            await page.change(gridStarts, gridMakes("art-1"));
+            await page.change(gridStarts, gridMakes("art-1"));
+            await page.change(gridStarts, gridMakes("art-2"));
+            await page.change(gridStarts, gridMakes("art-1"));
+            expect(page.results()).toEqual([
+                ["art-1", HANDED_ON], ["art-1", SHOWN_ALONE], ["art-2", HANDED_ON], ["art-1", HANDED_ON],
+            ]);
+        });
+
+        test("nor is the saved output, which a run brings of a step the change did not reach", async () => {
+            const page = await visited();
+            await page.change(gridStarts, gridMakes("saved-grid"));
+            expect(page.results()).toEqual([["saved-grid", SHOWN_ALONE]]);
+        });
+
+        test.each<[string, any[]]>([
+            ["failed", [gridStarts, { kind: "step_finished", nodeId: "grid", status: "error", output: { path: "", dataType: "str" } }]],
+            ["was left out", [{ kind: "step_finished", nodeId: "grid", status: "skipped", skipReason: '"param" failed.' }]],
+            ["was stopped", [gridStarts, { kind: "step_finished", nodeId: "grid", status: "interrupted" }]],
+            ["never ended", [gridStarts]],
+        ])("is handed on again after a run in which its node %s", async (_what, events) => {
+            const page = await visited();
+            await page.change(gridStarts, gridMakes("art-1"));
+            await page.change(...events);
+            await page.change(gridStarts, gridMakes("art-1"));
+            expect(page.results().filter(([path]) => path === "art-1")).toEqual([["art-1", HANDED_ON], ["art-1", HANDED_ON]]);
+        });
     });
 
     const tableStarts = { kind: "step_started", nodeId: "table", startedAt: 1 };

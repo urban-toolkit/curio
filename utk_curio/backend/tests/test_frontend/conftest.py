@@ -216,6 +216,14 @@ WORKFLOW_FILES = [
     # Tile2Net's mask and its lines disagree in a plot linked to a map, and a
     # Map Editor that holds what the person found. test-gpu runs it as 41.
     "docs/examples/42-west-loop-sidewalk-review.json",
+    # The neural view field on Lower Manhattan: the package's network learns
+    # what is seen there, colors the windows of a building, and finds places
+    # with a view, which Autark then looks from. test-gpu runs it, on a recorded
+    # training (utils/stand_ins.py).
+    "docs/examples/43-view-field-lower-manhattan.json",
+    # What a new tower takes from the windows around it: an Autark pass looks
+    # out of each in two cities, and a map and a chart, linked, show the loss.
+    "docs/examples/44-views-a-tower-takes.json",
     # Where to build in Manhattan, and what two towers would take from the views of a
     # landmark and from the sky, each a scenario measured in the page: test-gpu runs
     # it, over a street map drawn for the tests.
@@ -228,6 +236,10 @@ WORKFLOW_FILES = [
     # three nodes, a Map Editor and an Autark map in each, and three linked
     # Vega-Lite charts that both share.
     "docs/examples/48-urban-pulse-city-rhythms.json",
+    # Heavy rain in 160 runs of a weather model: the Ensembles package's nodes in
+    # two scenarios, one for each of two maps, three maps in one node, and five
+    # charts. test-gpu runs it, over a street map drawn for the tests.
+    "docs/examples/49-x-weather-heavy-rain.json",
     # The lots of Downtown Brooklyn that split, merged and changed use: a
     # package's node links them year by year, and eight charts and three maps
     # show one block's, all of them, and what was built. test-gpu runs it, over
@@ -236,6 +248,9 @@ WORKFLOW_FILES = [
     # Lunchtime sun at five kinds of place around a park, measured by the Shade
     # package's nodes in the page: test-gpu runs it, for those and its maps.
     "docs/examples/54-lunchtime-sun.json",
+    # The views that 43 learns from: the package's Sample Views, a render pass
+    # that says what is seen from each, and a Data Export. test-gpu runs it.
+    "docs/examples/dataflows/views-of-a-city.json",
 ]
 
 

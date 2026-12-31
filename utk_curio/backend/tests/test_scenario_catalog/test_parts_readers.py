@@ -26,6 +26,7 @@ SHIPPED = [
     "docs/examples/46-manhattan-new-towers.json",
     "docs/examples/47-central-park-tower-shadows.json",
     "docs/examples/48-urban-pulse-city-rhythms.json",
+    "docs/examples/49-x-weather-heavy-rain.json",
     "docs/examples/dataflows/chicago-loop-shadow-towers.json",
     "docs/examples/dataflows/chicago-rain-wind-routing.json",
     "docs/examples/dataflows/crown-heights-1550-bedford-shadow.json",

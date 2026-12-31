@@ -37,7 +37,10 @@ views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with
 Media's Mosaic Map, the Autark map that draws its photos (2026-12-23).
 Example 41, the South Loop's sidewalks from an aerial photo, is placed by the
 same rules (2026-12-23), and so are example 42, a review of the West Loop's
-sidewalks (2026-12-23), example 48, Urban Pulse on the photos of two cities,
+sidewalks (2026-12-23), examples 43 and 44, the neural view field on Lower
+Manhattan and what a new tower takes from the windows around it, with the test
+dataflow that makes 43's views, whose package, View Field, declares ``PyTorch``
+(2026-12-31), example 48, Urban Pulse on the photos of two cities,
 whose package, Activity Pulses, declares ``Topology`` (2026-12-27), and example
 52, the lots of Downtown Brooklyn, the first under the topic Land use
 (2026-12-27). The autark-grammar-wgsl-pass, autark-grammar-wgsl-widget and
@@ -45,8 +48,9 @@ autark-grammar-two-workspaces test dataflows, which keep the WGSL passes of
 examples 07, 06 and 38, are placed as those three were (2026-12-30), and the
 three examples, measured by the Shade package's nodes since, did not move.
 Example 47, the shade of seven towers on Central Park, is placed by the same
-rules (2026-12-30), and so are example 46, two towers for a lot in Manhattan, and
-the dataflow that makes its streets.
+rules (2026-12-30), and so are example 46, two towers for a lot in Manhattan, the
+dataflow that makes its streets, and example 49, 160 runs of a weather model over the
+mountains around Nova Friburgo, the first in that city (2026-12-30).
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -77,7 +81,7 @@ GOLDEN = json.loads(
 )
 SHIPPED = {s.key: s for s in shipped_dataflows()}
 
-CITIES = {"Chicago", "Seattle", "Niterói", "Boston", "Milan", "New York", "San Francisco"}
+CITIES = {"Chicago", "Seattle", "Niterói", "Boston", "Milan", "New York", "San Francisco", "Nova Friburgo"}
 TOPICS = {
     "Mobility and streets", "Greenery", "Heat and climate", "Building and energy", "Sensors", "Land use",
 }
@@ -94,7 +98,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 82
+    assert len(SHIPPED) == 86
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -127,13 +131,16 @@ def test_sources():
         "33-sideseeing-frames-segments-blocks",
         "41-tile2net-south-loop-sidewalks",
         "42-west-loop-sidewalk-review",
+        "43-view-field-lower-manhattan",
+        "44-views-a-tower-takes",
         "46-manhattan-new-towers",
         "47-central-park-tower-shadows",
         "48-urban-pulse-city-rhythms",
+        "49-x-weather-heavy-rain",
         "52-downtown-brooklyn-lots",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 36
-    assert len(by_source[SOURCE_TEST]) == 35
+    assert len(by_source[SOURCE_TEST]) == 36
 
 
 def test_no_spec_stores_a_source():

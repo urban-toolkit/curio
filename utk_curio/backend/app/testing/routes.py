@@ -2211,10 +2211,11 @@ def catalog_package():
 
 #: The most a stand-in's files may weigh in all: a tiny model, never real weights.
 _STAND_IN_MAX_BYTES = 128 * 1024 * 1024
-#: The record a plant keeps in the entry folder of what it wrote in the
-#: package, and of the package's own text of each source it wrote another of, so
-#: a removal takes that alone. A dotfile, which the package's integrity and
-#: archives leave out, as they leave out the stamps.
+#: The record a plant keeps in the entry folder, or in the package's own for a
+#: plant of sources alone, of what it wrote in the package, and of the package's
+#: own text of each source it wrote another of, so a removal takes that alone. A
+#: dotfile, which the package's integrity and archives leave out, as they leave
+#: out the stamps.
 _PLANTED_RECORD = ".curio-test-planted.json"
 
 
@@ -2231,9 +2232,45 @@ def _is_as_planted(folder, rel: str, digest: str) -> bool:
             and hashlib.sha256(target.read_bytes()).hexdigest() == digest)
 
 
+def _sources_refusal(root, dir_name: str, sources) -> str | None:
+    """Why *sources* cannot be planted in the package *dir_name*, in *root*, or
+    None: each is a text for a file the package has under ``sources/``."""
+    if not isinstance(sources, dict):
+        return "sources must map paths under sources/ to text"
+    for rel, source in sources.items():
+        if not (_is_relative(rel) and rel.startswith("sources/") and (root / rel).is_file() and isinstance(source, str)):
+            return f"{rel!r} is no text for a file {dir_name} has under sources/"
+    return None
+
+
+def _record_of_sources(root, sources: dict[str, str]) -> dict:
+    """What a plant's record keeps of the *sources* it writes: the digest of
+    each, with the package's own text and its own integrity."""
+    import hashlib
+
+    return {
+        "sources": {
+            rel: {"planted": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+                  "own": (root / rel).read_bytes().decode("utf-8")}
+            for rel, source in sources.items()
+        },
+        "integrity": (root / "integrity.json").read_bytes().decode("utf-8"),
+    }
+
+
+def _write_sources(root, sources: dict[str, str]) -> None:
+    """Each of *sources* in the package in *root*, and its integrity after them."""
+    from utk_curio.backend.app.packages.repositories.archive import refresh_package_integrity
+
+    for rel, source in sources.items():
+        (root / rel).write_bytes(source.encode("utf-8"))
+    if sources:
+        refresh_package_integrity(root)
+
+
 def _remove_planted(root, entry) -> list[str]:
     """Take out what a plant put in the catalog package in *root*, by the record
-    in its entry folder *entry*: each file still as planted, with its stamp,
+    in its entry folder *entry*, or in *root* for a plant of sources alone: each file still as planted, with its stamp,
     and each source still as planted, for which the package's own text comes
     back, with its own ``integrity.json``; then the record, then each folder
     the plant made, once it is empty. A file or a source that is no longer as
@@ -2326,7 +2363,6 @@ def fetched_weights():
     from utk_curio.backend.app.packages.domain import model_fetch
     from utk_curio.backend.app.packages.domain.manifest import ManifestError
     from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
-    from utk_curio.backend.app.packages.repositories.archive import refresh_package_integrity
     from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root as _catalog_root
     from utk_curio.backend.app.packages.repositories.catalog_dir import model_weights_dir
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
@@ -2370,11 +2406,8 @@ def fetched_weights():
     if sum(len(data) for data in planted.values()) > _STAND_IN_MAX_BYTES:
         return jsonify({"error": "a stand-in is a tiny model, a few files of a few megabytes"}), 400
     sources = body.get("sources") or {}
-    if not isinstance(sources, dict):
-        return jsonify({"error": "sources must map paths under sources/ to text"}), 400
-    for rel, source in sources.items():
-        if not (_is_relative(rel) and rel.startswith("sources/") and (root / rel).is_file() and isinstance(source, str)):
-            return jsonify({"error": f"{rel!r} is no text for a file {dir_name} has under sources/"}), 400
+    if (refusal := _sources_refusal(root, dir_name, sources)) is not None:
+        return jsonify({"error": refusal}), 400
 
     _remove_planted(root, entry)
     in_place = sorted(
@@ -2399,12 +2432,7 @@ def fetched_weights():
         "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in planted.items()},
         # The deepest first, so each is empty when its turn to go comes.
         "folders": sorted(made, key=lambda rel: rel.count("/"), reverse=True),
-        "sources": {
-            rel: {"planted": hashlib.sha256(source.encode("utf-8")).hexdigest(),
-                  "own": (root / rel).read_bytes().decode("utf-8")}
-            for rel, source in sources.items()
-        },
-        "integrity": (root / "integrity.json").read_bytes().decode("utf-8"),
+        **_record_of_sources(root, sources),
     }
     (entry / _PLANTED_RECORD).write_text(_json.dumps(record, indent=2), encoding="utf-8")
     for rel, data in planted.items():
@@ -2412,11 +2440,66 @@ def fetched_weights():
         target.write_bytes(data)
         os.chmod(target, model_fetch.FILE_MODE)
         model_fetch.write_stamp(target, listed[rel])
-    for rel, source in sources.items():
-        (root / rel).write_bytes(source.encode("utf-8"))
-    if sources:
-        refresh_package_integrity(root)
+    _write_sources(root, sources)
     return jsonify({"planted": dir_name, "files": sorted(listed)}), 200
+
+
+@testing_bp.route("/package-sources", methods=["POST"])
+def package_sources():
+    """Plant other texts of a catalog node package's sources, or take them out.
+
+    What a node computes can differ from machine to machine and be as good on
+    each, as what View Field's training learns, so no saved picture can hold
+    what a dataflow shows after it. A test then plants the package's module that
+    computes it with one recorded result in its place
+    (``tests/_support/view_field_training/``), in the catalog's copy of the
+    package: an account's copy follows the catalog's. The plant writes the
+    package's ``integrity.json`` after the texts, keeps a record with the
+    package's own, and a ``remove`` puts those back, as those of
+    ``/fetched-weights`` do. A package whose weights a ``fetch`` names is that
+    route's.
+
+    Body (JSON):
+      * ``action``  - ``"plant"`` or ``"remove"``.
+      * ``dirName`` - a package of the catalog.
+      * ``sources`` - plant: ``{path in the package: text}``, files the package
+        has under ``sources/``.
+
+    A ``remove`` answers ``package``, a digest of the package with no plant in
+    it (:func:`_package_digest`).
+    """
+    import json as _json
+
+    from utk_curio.backend.app.packages.domain.manifest import ManifestError
+    from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
+    from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root as _catalog_root
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+    body = request.get_json(silent=True) or {}
+    action = (body.get("action") or "").strip()
+    dir_name = (body.get("dirName") or "").strip()
+    if action not in ("plant", "remove"):
+        return jsonify({"error": "action must be 'plant' or 'remove'"}), 400
+    if not PACKAGE_DIR_RE.match(dir_name):
+        return jsonify({"error": f"not a package: {dir_name!r}"}), 400
+    root = _catalog_root() / dir_name
+    try:
+        manifest = load_package_manifest(root)
+    except (ManifestError, OSError, ValueError):
+        return jsonify({"error": f"the catalog has no package {dir_name}"}), 404
+    if manifest.model is not None and manifest.model.fetch is not None:
+        return jsonify({"error": f"the weights of {dir_name} are fetched: plant them, and its sources, by fetched-weights"}), 400
+    if action == "remove":
+        _remove_planted(root, root)
+        return jsonify({"dirName": dir_name, "package": _package_digest(root)}), 200
+
+    sources = body.get("sources")
+    if (refusal := _sources_refusal(root, dir_name, sources)) is not None or not sources:
+        return jsonify({"error": refusal or "sources must hold a text or more"}), 400
+    _remove_planted(root, root)
+    (root / _PLANTED_RECORD).write_text(_json.dumps(_record_of_sources(root, sources), indent=2), encoding="utf-8")
+    _write_sources(root, sources)
+    return jsonify({"planted": dir_name, "sources": sorted(sources)}), 200
 
 
 @testing_bp.route("/source-tiles", methods=["POST"])

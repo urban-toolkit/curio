@@ -59,6 +59,8 @@ describe("a document goes without autk-db", () => {
         ["of a second layer with a row of no shape", drawing(STREETS, table("stops", [EMPTY, point(1, 1)]))],
         ["of points on the areas under them", drawing(BANKS, table("stops", [point(0.5, 0.5), point(3.5, 1)]))],
         ["of buildings that touch the areas under them", drawing(BANKS, table("houses", [box(0.9, 0, 1.5, 1)], { layerType: "buildings" }))],
+        ["of areas, with a region off them where its lens starts, which is read as it was given",
+            { map: { ...refs("city"), lens: { dataRef: "region" } }, data: [CITY, table("region", [box(5, 5, 6, 6)])] }],
     ])("%s", (_name, spec) => {
         expect(why(spec)).toBeNull();
     });
@@ -91,6 +93,8 @@ describe("a document goes through autk-db", () => {
         ["of lines on areas, which it stores in another order", drawing(CITY, STREETS), "it cuts streets to city, the first layer it loads"],
         ["of areas on areas", drawing(CITY, table("stops", [point(1, 1)]), table("parks", [box(0, 0, 1, 1)], { layerType: "parks" })),
             "it cuts parks to city, the first layer it loads"],
+        ["of areas on areas, one of which its lens starts at", { ...drawing(CITY, table("region", [box(0, 0, 1, 1)])), map: { ...refs("city", "region"), lens: { dataRef: "region" } } },
+            "it cuts region to city, the first layer it loads"],
         ["of a second layer with a corner at a pole", drawing(STREETS, table("ice", [box(-180, -90, 180, -60)])), "a corner of its layers has no place on a map"],
     ])("%s", (_name, spec, said) => {
         expect(why(spec)).toBe(said);

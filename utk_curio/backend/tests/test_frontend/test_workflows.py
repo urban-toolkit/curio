@@ -160,12 +160,16 @@ EXPECTED_EMPTY = {
 #: SCOUT's four zoom-16 tiles, like the shadow map on the same grid, but its
 #: ground cells are 0 m, which its layer's transfer function draws clear, so
 #: only the buildings show: about 54% of the map's height, 9% before the map
-#: opened framed (CI run 37559438022). Example 46's two maps of what a tower
-#: changes look at its lot, so they are framed on a line around all they draw
-#: with the lot in the middle, and most of that city lies north of it: 69% of
-#: the map's height (CI run 52875929798).
+#: opened framed (CI run 37559438022). Example 43's view from a place found
+#: stands there through a lens of 35 degrees. The view it is framed at is fit
+#: for that lens and drawn through a map's own, of 45, so what it draws spans
+#: 68% (CI run 52912758956). Example 46's two maps of what a tower changes look
+#: at its lot, so they are framed on a line around all they draw with the lot in
+#: the middle, and most of that city lies north of it: 69% of the map's height
+#: (CI run 52875929798).
 FRAMED_DRAWING_SPAN = {
     "ebac4811-abcc-50fe-a61a-cc9c9ac8c011": 0.5,
+    "standing-view": 0.65,
     "wide-changes": 0.65,
     "slender-changes": 0.65,
 }
