@@ -6,6 +6,7 @@ import { useProvenanceContext } from "../providers/ProvenanceProvider";
 import { gatheredRefs, outputOfTabs, rowsAlone, sandboxArtifactId } from "../utils/flowOutputRef";
 import { lazyRows } from "../utils/rowSource";
 import { copyForFlags, noFlags } from "../utils/poolFlagCopy";
+import { bringsNothingNew } from "../utils/restoredInput";
 import { inputsOf, readInputTabs, tabsInAll } from "../utils/inputTabs";
 import { tabNumbers } from "../utils/poolNumbers";
 
@@ -34,11 +35,14 @@ const useTableData = ({ data }: { data: INodeData }) => {
   const [activeTab, setActiveTab] = useState<string>("0");
 
   const dataInputBypass = useRef(false);
+  const lastInputRef = useRef<unknown>(undefined);
   const { workflowNameRef } = useFlowContext();
   const { nodeExecProv } = useProvenanceContext();
 
   useEffect(() => {
-    if (dataInputBypass.current) {
+    const isRun = dataInputBypass.current && !bringsNothingNew(data.input, lastInputRef.current);
+    lastInputRef.current = data.input;
+    if (isRun) {
       let startTime = formatDate(new Date());
 
       //data array error - James

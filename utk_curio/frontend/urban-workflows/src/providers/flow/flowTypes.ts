@@ -17,6 +17,11 @@ export interface OutputOptions extends SelectionEchoOptions {
      */
     endsNoRun?: boolean;
     /**
+     * The node made the output by itself, of an input that brings nothing new
+     * here (utils/restoredInput): nor does the output, to the nodes it feeds.
+     */
+    onlyShown?: boolean;
+    /**
      * The node ran nothing for the output: it is its input, going on as it
      * came with a selection back on it. It ends no run either, and a node
      * that was stale stays so.

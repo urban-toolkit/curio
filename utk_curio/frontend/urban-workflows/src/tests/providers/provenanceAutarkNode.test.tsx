@@ -100,15 +100,15 @@ type MountedNode = {
 function mountAutkNode(
   nodeId: string,
   written: string,
-  more: { input?: unknown; jsInterpreter?: unknown } = {},
+  more: { input?: unknown; jsInterpreter?: unknown; output?: unknown; outputCallback?: unknown } = {},
 ): MountedNode {
   const seen: { provenance?: ReturnType<typeof useProvenanceContext>; apply?: (spec: string) => Promise<void> } = {};
   const setOutput = jest.fn();
   const Probe: React.FC = () => {
     seen.provenance = useProvenanceContext();
     const behavior = useAutkGrammarBehavior(
-      { nodeId, input: more.input ?? '', code: written, defaultCode: written, jsInterpreter: more.jsInterpreter } as any,
-      { output: { code: '', content: '' }, setOutput, code: written, setCode: jest.fn(), templateData: {} } as any,
+      { nodeId, input: more.input ?? '', code: written, defaultCode: written, jsInterpreter: more.jsInterpreter, outputCallback: more.outputCallback } as any,
+      { output: more.output ?? { code: '', content: '' }, setOutput, code: written, setCode: jest.fn(), templateData: {} } as any,
     );
     seen.apply = behavior.applyGrammar;
     return <>{behavior.contentComponent}</>;
@@ -159,6 +159,20 @@ test("a run of an Autark map is filed under the node's own id, with its document
   await node.run(MAP_RAN);
   expect(node.runs()).toHaveLength(2);
   expect(node.runs()[1].parentId).toBe(node.runs()[0].id);
+});
+
+test('a map that draws by itself what is only shown here is filed as no run, and says so of what it hands on', async () => {
+  const outputCallback = jest.fn();
+  const node = mountAutkNode(MAP_ID, MAP_WRITTEN, {
+    input: INPUT, output: { code: 'exec', content: '', onlyShown: true }, outputCallback,
+  });
+
+  await node.run(MAP_RAN);
+
+  expect(node.lastOutput()).toMatchObject({ code: 'success' });
+  expect(grammarRuns).toHaveLength(1);
+  expect(node.filed()).toEqual({});
+  expect(outputCallback.mock.calls).toEqual([[MAP_ID, INPUT, { onlyShown: true }]]);
 });
 
 test("a run that fails is listed too, as a code node's failed run is", async () => {
