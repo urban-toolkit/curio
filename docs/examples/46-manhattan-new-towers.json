@@ -18,7 +18,7 @@
         "dashboardX": 0,
         "dashboardY": 0,
         "dashboardWidth": 470,
-        "dashboardHeight": 290
+        "dashboardHeight": 280
       },
       {
         "id": "city-ground",
@@ -223,7 +223,7 @@
         "title": "Weights",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 300,
+        "dashboardY": 290,
         "dashboardWidth": 470,
         "dashboardHeight": 190
       },
@@ -244,9 +244,9 @@
         "title": "Measures",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 500,
+        "dashboardY": 490,
         "dashboardWidth": 470,
-        "dashboardHeight": 460
+        "dashboardHeight": 440
       },
       {
         "id": "neighborhood-score",
@@ -274,9 +274,9 @@
         "title": "Neighborhood score",
         "dashboardPinned": true,
         "dashboardX": 480,
-        "dashboardY": 750,
+        "dashboardY": 710,
         "dashboardWidth": 240,
-        "dashboardHeight": 210
+        "dashboardHeight": 220
       },
       {
         "id": "neighborhood-map",
@@ -297,7 +297,7 @@
         "dashboardX": 480,
         "dashboardY": 0,
         "dashboardWidth": 1000,
-        "dashboardHeight": 740
+        "dashboardHeight": 700
       },
       {
         "id": "neighborhood-table",
@@ -316,9 +316,9 @@
         "title": "Neighborhood table",
         "dashboardPinned": true,
         "dashboardX": 730,
-        "dashboardY": 750,
+        "dashboardY": 710,
         "dashboardWidth": 750,
-        "dashboardHeight": 210
+        "dashboardHeight": 220
       },
       {
         "id": "neighborhood-ranking",
@@ -339,7 +339,7 @@
         "dashboardX": 2500,
         "dashboardY": 0,
         "dashboardWidth": 560,
-        "dashboardHeight": 480
+        "dashboardHeight": 470
       },
       {
         "id": "point-density",
@@ -489,9 +489,9 @@
         "title": "Building score",
         "dashboardPinned": true,
         "dashboardX": 1490,
-        "dashboardY": 750,
+        "dashboardY": 710,
         "dashboardWidth": 240,
-        "dashboardHeight": 210
+        "dashboardHeight": 220
       },
       {
         "id": "building-map",
@@ -500,7 +500,7 @@
         "y": 94,
         "width": 1000,
         "height": 1000,
-        "content": "{\n  \"layout\": {\n    \"type\": \"vertical\",\n    \"gap\": 10\n  },\n  \"map\": {\n    \"id\": \"map\",\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 45\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"edge\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Share of sky seen from the streets\",\n        \"getFnv\": \"sky\",\n        \"colorMapInterpolator\": \"interpolateGreys\",\n        \"colorMapReverse\": true,\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"width\": 6\n      },\n      {\n        \"dataRef\": \"input_1\",\n        \"title\": \"What the map is colored by: see Building score\",\n        \"layerType\": \"buildings\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"opacity\": [!! opacity !!],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      }\n    ]\n  },\n  \"plot\": {\n    \"id\": \"measures\",\n    \"dataRef\": \"input_1\",\n    \"title\": \"Each line is a building, blue the average\",\n    \"mark\": \"parallel-coordinates\",\n    \"tickFormats\": [\n      \".1f\",\n      \".1f\"\n    ],\n    \"margins\": {\n      \"left\": 40,\n      \"right\": 30,\n      \"top\": 64,\n      \"bottom\": 20\n    },\n    \"axis\": [\n      {\n        \"startsWith\": \"measure_\",\n        \"domain\": [\n          0,\n          1\n        ]\n      }\n    ],\n    \"selection\": [\n      0\n    ],\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"building_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  },\n  \"links\": [\n    {\n      \"source\": \"measures\",\n      \"target\": \"map\"\n    }\n  ]\n}",
+        "content": "{\n  \"layout\": {\n    \"type\": \"vertical\",\n    \"gap\": 10\n  },\n  \"map\": {\n    \"id\": \"map\",\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 35\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"edge\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Share of sky seen from the streets\",\n        \"getFnv\": \"sky\",\n        \"colorMapInterpolator\": \"interpolateGreys\",\n        \"colorMapReverse\": true,\n        \"colorMapRange\": [\n          0,\n          1\n        ],\n        \"width\": 6\n      },\n      {\n        \"dataRef\": \"input_1\",\n        \"title\": \"What the map is colored by: see Building score\",\n        \"layerType\": \"buildings\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateYlGnBu\",\n        \"opacity\": [!! opacity !!],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      }\n    ]\n  },\n  \"plot\": {\n    \"id\": \"measures\",\n    \"dataRef\": \"input_1\",\n    \"title\": \"Each line is a building, blue the average\",\n    \"mark\": \"parallel-coordinates\",\n    \"tickFormats\": [\n      \".1f\",\n      \".1f\"\n    ],\n    \"margins\": {\n      \"left\": 40,\n      \"right\": 30,\n      \"top\": 64,\n      \"bottom\": 20\n    },\n    \"axis\": [\n      {\n        \"startsWith\": \"measure_\",\n        \"domain\": [\n          0,\n          1\n        ]\n      }\n    ],\n    \"selection\": [\n      0\n    ],\n    \"events\": [\n      \"brushY\"\n    ],\n    \"selectFields\": [\n      \"building_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  },\n  \"links\": [\n    {\n      \"source\": \"measures\",\n      \"target\": \"map\"\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw the buildings by a measure, beside every measure of each.",
@@ -525,7 +525,7 @@
         "dashboardX": 1490,
         "dashboardY": 0,
         "dashboardWidth": 1000,
-        "dashboardHeight": 740
+        "dashboardHeight": 700
       },
       {
         "id": "building-table",
@@ -544,9 +544,9 @@
         "title": "Building table",
         "dashboardPinned": true,
         "dashboardX": 1740,
-        "dashboardY": 750,
+        "dashboardY": 710,
         "dashboardWidth": 750,
-        "dashboardHeight": 210
+        "dashboardHeight": 220
       },
       {
         "id": "landmarks",
@@ -565,9 +565,9 @@
         "title": "Landmarks",
         "dashboardPinned": true,
         "dashboardX": 2500,
-        "dashboardY": 490,
+        "dashboardY": 480,
         "dashboardWidth": 560,
-        "dashboardHeight": 470
+        "dashboardHeight": 450
       },
       {
         "id": "around-the-landmark",
@@ -604,9 +604,9 @@
         },
         "title": "Around the landmark",
         "dashboardPinned": true,
-        "dashboardX": 1822,
-        "dashboardY": 970,
-        "dashboardWidth": 300,
+        "dashboardX": 2102,
+        "dashboardY": 940,
+        "dashboardWidth": 260,
         "dashboardHeight": 290
       },
       {
@@ -791,9 +791,9 @@
         "title": "Tower",
         "dashboardPinned": true,
         "dashboardX": 18,
-        "dashboardY": 1034,
+        "dashboardY": 1004,
         "dashboardWidth": 290,
-        "dashboardHeight": 428
+        "dashboardHeight": 480
       },
       {
         "id": "wide-impact",
@@ -816,7 +816,7 @@
         "y": 2696,
         "width": 760,
         "height": 640,
-        "content": "{\n  \"map\": {\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 40,\n      \"zoom\": 15.5,\n      \"bearing\": 60\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"around_the_site\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"ground\"\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Sky over the streets\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses sky\",\n          \"Gains sky\",\n          \"Under 1 point\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#94a3b8\"\n        ],\n        \"width\": 10\n      },\n      {\n        \"dataRef\": \"landmark\",\n        \"title\": \"The landmark\",\n        \"color\": \"#0f766e\"\n      },\n      {\n        \"dataRef\": \"buildings\",\n        \"title\": \"The view from the landmark\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses view\",\n          \"Gains view\",\n          \"The new building\",\n          \"Other buildings\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#eab308\",\n          \"#cbd5e1\"\n        ],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"place_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 40,\n      \"zoom\": 15.3,\n      \"bearing\": 68\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"around_the_site\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"ground\"\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Sky over the streets\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses sky\",\n          \"Gains sky\",\n          \"Under 1 point\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#94a3b8\"\n        ],\n        \"width\": 10\n      },\n      {\n        \"dataRef\": \"landmark\",\n        \"title\": \"The landmark\",\n        \"color\": \"#0f766e\"\n      },\n      {\n        \"dataRef\": \"buildings\",\n        \"title\": \"The view from the landmark\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses view\",\n          \"Gains view\",\n          \"The new building\",\n          \"Other buildings\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#eab308\",\n          \"#cbd5e1\"\n        ],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"place_id\"\n        ]\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw what loses and what gains.",
@@ -826,9 +826,9 @@
         "title": "What changes",
         "dashboardPinned": true,
         "dashboardX": 318,
-        "dashboardY": 1034,
-        "dashboardWidth": 560,
-        "dashboardHeight": 428
+        "dashboardY": 1004,
+        "dashboardWidth": 700,
+        "dashboardHeight": 480
       },
       {
         "id": "slender-tower",
@@ -942,10 +942,10 @@
         },
         "title": "Tower",
         "dashboardPinned": true,
-        "dashboardX": 934,
-        "dashboardY": 1034,
+        "dashboardX": 1074,
+        "dashboardY": 1004,
         "dashboardWidth": 290,
-        "dashboardHeight": 428
+        "dashboardHeight": 480
       },
       {
         "id": "slender-impact",
@@ -968,7 +968,7 @@
         "y": 3480,
         "width": 760,
         "height": 640,
-        "content": "{\n  \"map\": {\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 40,\n      \"zoom\": 15.5,\n      \"bearing\": 60\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"around_the_site\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"ground\"\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Sky over the streets\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses sky\",\n          \"Gains sky\",\n          \"Under 1 point\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#94a3b8\"\n        ],\n        \"width\": 10\n      },\n      {\n        \"dataRef\": \"landmark\",\n        \"title\": \"The landmark\",\n        \"color\": \"#0f766e\"\n      },\n      {\n        \"dataRef\": \"buildings\",\n        \"title\": \"The view from the landmark\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses view\",\n          \"Gains view\",\n          \"The new building\",\n          \"Other buildings\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#eab308\",\n          \"#cbd5e1\"\n        ],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"place_id\"\n        ]\n      }\n    ]\n  }\n}",
+        "content": "{\n  \"map\": {\n    \"style\": \"light\",\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#1d4ed8\",\n    \"camera\": {\n      \"pitch\": 40,\n      \"zoom\": 15.3,\n      \"bearing\": 68\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"around_the_site\",\n        \"title\": \"The edge of the map\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"ground\"\n      },\n      {\n        \"dataRef\": \"streets\",\n        \"title\": \"Sky over the streets\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses sky\",\n          \"Gains sky\",\n          \"Under 1 point\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#94a3b8\"\n        ],\n        \"width\": 10\n      },\n      {\n        \"dataRef\": \"landmark\",\n        \"title\": \"The landmark\",\n        \"color\": \"#0f766e\"\n      },\n      {\n        \"dataRef\": \"buildings\",\n        \"title\": \"The view from the landmark\",\n        \"getFnv\": \"shown\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"Loses view\",\n          \"Gains view\",\n          \"The new building\",\n          \"Other buildings\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dc2626\",\n          \"#2563eb\",\n          \"#eab308\",\n          \"#cbd5e1\"\n        ],\n        \"legend\": true,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"place_id\"\n        ]\n      }\n    ]\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw what loses and what gains.",
@@ -977,10 +977,10 @@
         },
         "title": "What changes",
         "dashboardPinned": true,
-        "dashboardX": 1234,
-        "dashboardY": 1034,
-        "dashboardWidth": 560,
-        "dashboardHeight": 428
+        "dashboardX": 1374,
+        "dashboardY": 1004,
+        "dashboardWidth": 700,
+        "dashboardHeight": 480
       },
       {
         "id": "design-changes",
@@ -1023,9 +1023,9 @@
         },
         "title": "Designs side by side",
         "dashboardPinned": true,
-        "dashboardX": 2132,
-        "dashboardY": 970,
-        "dashboardWidth": 928,
+        "dashboardX": 2372,
+        "dashboardY": 940,
+        "dashboardWidth": 688,
         "dashboardHeight": 290
       },
       {
@@ -1044,10 +1044,10 @@
         },
         "title": "Changes by row",
         "dashboardPinned": true,
-        "dashboardX": 1822,
-        "dashboardY": 1270,
-        "dashboardWidth": 1238,
-        "dashboardHeight": 210
+        "dashboardX": 2102,
+        "dashboardY": 1240,
+        "dashboardWidth": 958,
+        "dashboardHeight": 262
       }
     ],
     "edges": [

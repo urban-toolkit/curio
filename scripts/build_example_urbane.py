@@ -624,9 +624,10 @@ LIT, PLAIN, BLUE, RED, GRAY = "#1d4ed8", "#c5ced6", "#2563eb", "#dc2626", "#9ca3
 STREET_MAP = {"style": "light", "basemap": {"source": "osmLight"}, "highlightColor": LIT}
 #: A page has one color for the marks of all its Autark plots, and one for those that are lit.
 PLOT = {"markColor": PLAIN, "highlightColor": LIT}
-TILTED, CLOSE = {"pitch": 45}, {"pitch": 45, "zoom": 15}
-#: The maps of what changes are seen from the southwest, where the new building does not hide behind what loses view.
-ACROSS = {"pitch": 40, "zoom": 15.5, "bearing": 60}
+TILTED, CLOSE = {"pitch": 35}, {"pitch": 45, "zoom": 15}
+#: The maps of what changes are seen from the southwest: there the new building does not hide behind what loses view, and the legend
+#: does not cover it.
+ACROSS = {"pitch": 40, "zoom": 15.3, "bearing": 68}
 #: What a map loads first and does not show: the line around all that it draws.
 EDGE = {"dataRef": "edge", "title": "The edge of the map", "isSkip": True}
 
@@ -924,12 +925,12 @@ SCENARIOS = [
 #: apart. *Density* and its map stay on the canvas. So does *Picked buildings*: the towers stand in one neighborhood, and nobody can
 #: mark a lot of another on a dashboard.
 LAYOUT = {
-    "the-question": (0, 0, 470, 290), "measure-weights": (0, 300, 470, 190), "measures-chart": (0, 500, 470, 460),
-    "neighborhood-map": (480, 0, 1000, 740), "neighborhood-score": (480, 750, 240, 210), "neighborhood-table": (730, 750, 750, 210),
-    "building-map": (1490, 0, 1000, 740), "building-score": (1490, 750, 240, 210), "building-table": (1740, 750, 750, 210),
-    "neighborhood-ranking": (2500, 0, 560, 480), "landmarks": (2500, 490, 560, 470),
-    "wide-tower": (18, 1034, 290, 428), "wide-changes": (318, 1034, 560, 428), "slender-tower": (934, 1034, 290, 428), "slender-changes": (1234, 1034, 560, 428),
-    "around-the-landmark": (1822, 970, 300, 290), "designs-chart": (2132, 970, 928, 290), "changes-by-row": (1822, 1270, 1238, 210),
+    "the-question": (0, 0, 470, 280), "measure-weights": (0, 290, 470, 190), "measures-chart": (0, 490, 470, 440),
+    "neighborhood-map": (480, 0, 1000, 700), "neighborhood-score": (480, 710, 240, 220), "neighborhood-table": (730, 710, 750, 220),
+    "building-map": (1490, 0, 1000, 700), "building-score": (1490, 710, 240, 220), "building-table": (1740, 710, 750, 220),
+    "neighborhood-ranking": (2500, 0, 560, 470), "landmarks": (2500, 480, 560, 450),
+    "wide-tower": (18, 1004, 290, 480), "wide-changes": (318, 1004, 700, 480), "slender-tower": (1074, 1004, 290, 480), "slender-changes": (1374, 1004, 700, 480),
+    "around-the-landmark": (2102, 940, 260, 290), "designs-chart": (2372, 940, 688, 290), "changes-by-row": (2102, 1240, 958, 262),
 }
 
 
