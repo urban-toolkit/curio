@@ -8,7 +8,7 @@
         "y": 2459,
         "width": 560,
         "height": 420,
-        "content": "## Where would a new tower go in Manhattan, and what would it take from the city?\n\n- **Weights** says how much each measure counts. Its order is that of **Measures**, and below 0 less is better.\n- **Picked buildings** opens a neighborhood, by its name or its place in the ranking.\n- **Around the landmark** picks what the views are of. **Site** marks where the new building stands.\n- **Tower** shapes each design. Both have the same floor area, so that the two can be compared.\n",
+        "content": "## Where would a new tower go in Manhattan, and what would it take from the city?\n\n- **Weights** says how much each measure counts. Its order is that of **Measures**, and below 0 less is better.\n- **Picked buildings** opens the neighborhood you name, or the first in the ranking.\n- **Around the landmark** picks what the views are of. **Site** marks where the new building stands.\n- **Tower** shapes each design. Both have the same floor area, so that the two can be compared.\n",
         "goal": "Say what the dataflow asks and how to use it.",
         "metadata": {
           "keywords": []

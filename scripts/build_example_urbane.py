@@ -762,7 +762,7 @@ QUESTION = """\
 ## Where would a new tower go in Manhattan, and what would it take from the city?
 
 - **Weights** says how much each measure counts. Its order is that of **Measures**, and below 0 less is better.
-- **Picked buildings** opens a neighborhood, by its name or its place in the ranking.
+- **Picked buildings** opens the neighborhood you name, or the first in the ranking.
 - **Around the landmark** picks what the views are of. **Site** marks where the new building stands.
 - **Tower** shapes each design. Both have the same floor area, so that the two can be compared.
 """
