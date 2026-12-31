@@ -9,6 +9,8 @@ one model side by side. Here a person does what its walkthrough says:
   takes it back;
 - draws another region on the map and commits it: the charts count its cells
   too. Undone and committed, they are as they were;
+- moves the region on the map and commits it: the lens and the outline of each
+  map follow;
 - opens the dashboard as a visitor, with no sign-in, and shows the lens: the
   region alone changes color on the maps, with no run. Then picks another time,
   another process, and a scheme by its name, from a menu that lists what the
@@ -38,6 +40,7 @@ from .test_hosted_guest_spatial_joins_e2e import _Sent
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
 from .test_map_edits_e2e import _commit
 from .test_map_edits_e2e import _open as _open_layer
+from .test_map_edits_e2e import _wait_for_count_of_edits
 from .test_photo_tiles_map_e2e import _open as _open_canvas
 from .utils import (
     INTERACTION_VIEWPORT,
@@ -237,6 +240,43 @@ class TestHeavyRain:
         edit.get_by_test_id("interaction-update").click()
         _until(page, lambda: (_cells(page), _table(page)), (1120, TABLE), "the charts are as they were")
         _until(page, edit.get_by_test_id("interaction-commit").count, 0, "the Map Editor has nothing to commit")
+
+    def test_the_region_moved_on_the_map_takes_the_lens_with_it(self, opened, workflow_page):
+        """The walkthrough's way to move the lens: Edit, a click on the region, Move whole area, a drag with Shift held, Commit edits."""
+        page, editor = workflow_page, "drawn-region"
+        edges = lambda: [_region_edge(_picture(page, view)) for view in range(3)]  # noqa: E731
+        before = edges()
+        frame_nodes(page, [editor, REGION_MAP])
+        dismiss_toasts(page)
+        _open_layer(page, editor, "edit", "area")
+        canvas = page.locator(f'canvas[id^="autk-grammar-map-{REGION_MAP}"]').first.bounding_box()
+        assert canvas, "the map is not on the page"
+        edit = node_locator(page, editor)
+        start = at_fraction(canvas, (0.55, 0.5))
+        page.mouse.click(*start)
+        edit.get_by_test_id("interaction-selection").wait_for(state="visible", timeout=10000)
+        edit.get_by_test_id("interaction-move").click()
+        page.mouse.move(*start)
+        page.keyboard.down("Shift")
+        page.mouse.down()
+        page.mouse.move(start[0] - 0.12 * canvas["width"], start[1], steps=8)
+        page.mouse.up()
+        page.keyboard.up("Shift")
+        code, _ = _wait_for_count_of_edits(page, editor, 1, "the region's move")
+        assert '"geometry"' in code or "'geometry'" in code, code
+        # The second variable of each map is measured again, in the region at its new place, and the outline follows.
+        _commit(page, editor, [editor, "map-1-lens", "map-2-lens", "by-scheme"], [MAPS], below=14)
+        for view, (was, now) in enumerate(zip(before, edges(), strict=True)):
+            assert was and now, f"map {view} draws no edge around the region: {was}, {now}"
+            assert was[0] - now[0] > 15 and abs((was[0] - now[0]) - (was[2] - now[2])) <= 3, f"map {view} drew the region at {was} and draws it at {now}"
+            assert abs(was[1] - now[1]) <= 3 and abs(was[3] - now[3]) <= 3, f"map {view} drew the region at {was} and draws it at {now}"
+        assert _table(page) != TABLE, "the charts count the region where it was"
+
+        frame_nodes(page, [editor])
+        edit.get_by_test_id("interaction-undo").click()
+        edit.get_by_test_id("interaction-update").click()
+        _until(page, lambda: (_cells(page), _table(page)), (1120, TABLE), "the charts are as they were")
+        _until(page, edges, before, "the maps are as they were")
 
     def test_a_visitor_shows_the_lens_and_picks_a_time_a_process_and_a_scheme(self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch):
         page, project = workflow_page, opened["project"]["id"]

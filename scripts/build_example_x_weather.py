@@ -76,7 +76,7 @@ lines = gpd.GeoDataFrame({"name": places["name"]}, geometry=places.boundary, crs
 borders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))
 
 # A line around the place comes first: a map cuts what follows to its box.
-extent =gpd.GeoDataFrame({"name": ["extent"]}, geometry=[frame.buffer(0.01, join_style="mitre").boundary], crs=4326)
+extent = gpd.GeoDataFrame({"name": ["extent"]}, geometry=[frame.buffer(0.01, join_style="mitre").boundary], crs=4326)
 return {"extent": extent, "borders": borders, "area": area}
 """
 

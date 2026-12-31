@@ -99,9 +99,10 @@ The dotted edge is an interaction edge: it carries what a person picks on the ma
    **Count inside the lens only the runs that reach the first limit**. In **Maps**, set the first scale to 0 to 100
    and the lens's to 0 to 30. In the region it is 8% on average for Kessler, and 0.1% for WSM6.
 
-To ask about another place, change the region on the canvas. In **Drawn region**, pick the layer `area`, choose
-**Remove** and click the region on the map, or choose **Add** and draw another. Then click **Commit edits**. With
-no region at all, the charts cover the whole grid.
+To ask about another place, move the region on the canvas. In **Drawn region**, pick the layer `area`, choose
+**Edit** and click the region on **Region map**. Choose **Move whole area** and drag it with Shift held, or
+**Move points** to drag its corners. You can also **Remove** it, or **Add** another. Then click **Commit edits**:
+the lens, the outline and the charts all follow. With no region at all, the charts cover the whole grid.
 
 ## Step 1: Load the runs and the place (`two-variables`, `runs-2011`, `region-and-borders`)
 
@@ -215,6 +216,8 @@ These are findings of this port, not the paper's.
 - **Missing values are left out.** The paper's code stores a missing K-index as 0 and counts it.
 - **The band around a line** is twice the spread around the value shown, as in the paper's code and its figures.
   Its text says twice the standard deviation. For a mean, they are the same.
+- **The lens lies where the region is,** and follows it after **Commit edits**. In the paper's tool you drag the
+  lens on a map, which shows it at once, and it is apart from the region of the charts.
 - **The lens on both variables** has no value where no run reaches the first limit. The paper's code says 0%.
 - **Two of its seven variables are here,** and one of its two storms. The runs of January 2020 are not published.
 - **Each cell has its own color.** The paper draws contours.
