@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 from .test_brush_stays_on_a_resize_e2e import _MARKS_JS
-from .test_dashboard_page_e2e import _enter, _runs_started, _serve_hosted, _Visitor
+from .test_dashboard_page_e2e import _enter, _serve_hosted, _Visitor
 from .test_hosted_guest_spatial_joins_e2e import _Sent
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
 from .test_map_edits_e2e import _commit
@@ -154,7 +154,7 @@ def _region_edge(picture) -> tuple[int, int, int, int] | None:
     """The box of the region's edge on a picture of a map: the outermost straight dark lines across it and down it. No border runs straight for so long."""
     dark = picture.convert("L").point(lambda value: 1 if value < 90 else 0)
     width, height = dark.size
-    cells = bytes(dark.getdata())
+    cells = dark.tobytes()
     longest = lambda line: max(map(len, line.split(b"\0")))  # noqa: E731
     across = [y for y in range(height) if longest(cells[y * width:(y + 1) * width]) > 0.3 * width]
     down = [x for x in range(width) if longest(cells[x::width]) > 0.15 * width]
@@ -245,7 +245,7 @@ class TestHeavyRain:
         page.goto("about:blank")
         visitor = _Visitor(browser, current_server)
         seen = visitor.page
-        seen.set_viewport_size({"width": 2560, "height": 1600})
+        seen.set_viewport_size({"width": 2560, "height": 1440})
         seen.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
             with street_tiles(seen) as asked:
@@ -269,31 +269,35 @@ class TestHeavyRain:
                 assert red > blue + 40, f"the middle of the lens on map 2 is {(red, green, blue)}"
                 gray = _grays(lens) - _grays(before[1])
                 assert gray > 0.02 * (right - left) * (bottom - top), f"{gray} more dots of map 2 are gray, of the {(right - left) * (bottom - top)} of the region"
-                assert _runs_started(visitor.asked) == [], "showing the lens started a run" + visitor.story()
+                # The page asks the server what the tick changes, and nothing has to run.
+                visitor.waits_for_runs(1)
+                started = [json.loads(line.partition(" -> ")[2].partition(" ")[2])["runId"] for line in visitor.answered if "/dashboard/runs -> " in line]
+                assert started == [None], "showing the lens started a run" + visitor.story()
                 save_workflow_test_screenshot(seen, STEM, test_name="dashboard-lens", sweep_toasts=True)
 
                 menu = lambda node, name: node_locator(seen, node).get_by_role("combobox", name=name, exact=True)  # noqa: E731
+
+                def picks(node: str, name: str, choice: str) -> None:
+                    """Picks *choice* in a menu, and waits until the run it starts is over."""
+                    over = visitor.runs_ended()
+                    menu(node, name).select_option(choice)
+                    visitor.waits_for_runs(over + 1, timeout_ms=RUN_MS)
+
                 assert menu("chosen-time", "Time").locator("option").count() == 26
-                menu("chosen-time", "Time").select_option("2011-01-11 22:00")
-                visitor.waits_for_runs(1, timeout_ms=RUN_MS)
+                picks("chosen-time", "Time", "2011-01-11 22:00")
                 visitor.waits_for("the time picked", lambda: _until(
                     seen, lambda: _says(seen)[3], "The storm in the mountains of Rio de Janeiro, Tue 11 Jan 2011, 22:00", "Shown now says the time"))
-                menu("measure-settings", "Compare the runs by").select_option("Planetary Boundary Layer")
-                visitor.waits_for_runs(2, timeout_ms=RUN_MS)
+                picks("measure-settings", "Compare the runs by", "Planetary Boundary Layer")
                 visitor.waits_for("the other process", lambda: _until(
                     seen, lambda: _says(seen)[:2], ["Map 1: MRF, 80 runs", "Map 2: MYNN3, 80 runs"], "each map opens on a scheme of the process"))
-                scheme = menu("map-1-scheme", "Scheme")
-                assert scheme.locator("option").all_text_contents() == ["the first", "the second", "MRF", "MYNN3"]
-                scheme.select_option("MYNN3")
-                visitor.waits_for_runs(3, timeout_ms=RUN_MS)
+                assert menu("map-1-scheme", "Scheme").locator("option").all_text_contents() == ["the first", "the second", "MRF", "MYNN3"]
+                picks("map-1-scheme", "Scheme", "MYNN3")
                 visitor.waits_for("the scheme picked by its name", lambda: _until(seen, lambda: _says(seen)[0], "Map 1: MYNN3, 80 runs", "map 1 shows it"))
                 # Back at the first process, which has no such scheme, the menu asks for another.
-                menu("measure-settings", "Compare the runs by").select_option("the first")
-                visitor.waits_for_runs(4, timeout_ms=RUN_MS)
+                picks("measure-settings", "Compare the runs by", "the first")
                 asks = node_locator(seen, "map-1-scheme").get_by_text('Scheme: "MYNN3" is not in the list of Settings now. Pick another.').first
                 visitor.waits_for("the menu to ask", lambda: asks.wait_for(state="visible", timeout=SHOWN_MS))
-                scheme.select_option("the first")
-                visitor.waits_for_runs(5, timeout_ms=RUN_MS)
+                picks("map-1-scheme", "Scheme", "the first")
                 visitor.waits_for("both maps again", lambda: _until(seen, lambda: _says(seen)[:2], ["Map 1: WSM6, 40 runs", "Map 2: Kessler, 40 runs"], "the maps are as they were"))
         finally:
             visitor.close()

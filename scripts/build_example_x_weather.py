@@ -328,6 +328,8 @@ def when(field: str, form: str) -> str:
 
 
 DAY = "%a %d %b %Y, %H:%M"
+#: A number on a scale with no needless zeros: 100, 7.5. With no digits named, Vega picks too few and writes 1e+2.
+PLAIN = ".4~r"
 #: The unit of a value after its number: 7.7% or 6.2 mm.
 UNIT = "(datum.unit === '%' ? '%' : ' ' + datum.unit)"
 
@@ -371,7 +373,7 @@ RUN_CELLS = {
         "color": {
             "condition": {"test": "!datum.shown", "value": "#f7f7f7"},
             "field": "shown", "type": "quantitative", "title": None, "scale": {"type": "sqrt", "scheme": "[!! colors !!]"},
-            "legend": {"gradientLength": 225, "gradientThickness": 12, "labelColor": MUTED},
+            "legend": {"gradientLength": 200, "gradientThickness": 12, "labelColor": MUTED, "format": PLAIN},
         },
         "tooltip": [{"field": "about", "title": "Run"}, {"field": "time", "type": "temporal", "title": "Local time", "format": DAY},
                     {"field": "shown", "title": "Value", "format": ".1f"}, {"field": "says", "title": "Measure"}, {"field": "unit", "title": "Unit"}],
@@ -402,7 +404,7 @@ RUNS_SPEC = {
             "spacing": 14,
             "resolve": {"scale": {"x": "independent"}},
             "spec": {
-                "width": {"step": 7}, "height": {"step": 9}, "view": {"stroke": RULE},
+                "width": {"step": 7}, "height": {"step": 8}, "view": {"stroke": RULE},
                 "encoding": {
                     "x": {"field": "run", "type": "ordinal", "axis": None},
                     "y": {"field": "time", "type": "ordinal", "title": None,
@@ -443,7 +445,7 @@ LINES_SPEC = {
          "mark": {"type": "line", "strokeWidth": 2.2, "strokeJoin": "round", "point": {"size": 26, "filled": True}},
          "encoding": {
              "color": {**LINE_COLOR, "legend": {"orient": "bottom", "symbolType": "stroke", "symbolStrokeWidth": 3, "labelFontSize": 12, "labelLimit": 220}},
-             "y": {"field": "value", "type": "quantitative", "title": None, "scale": {"zero": False}, "axis": {"gridColor": "#e7e7e7", "labelColor": MUTED, "domain": False, "ticks": False, "tickCount": 5, "format": "~g"}},
+             "y": {"field": "value", "type": "quantitative", "title": None, "scale": {"zero": False}, "axis": {"gridColor": "#e7e7e7", "labelColor": MUTED, "domain": False, "ticks": False, "tickCount": 5, "format": PLAIN}},
              "tooltip": [{"field": "called", "title": "Scheme"}, {"field": "time", "type": "temporal", "title": "Local time", "format": DAY}, {"field": "value", "title": "Value", "format": ".1f"},
                          {"field": "measure", "title": "Measure"}, {"field": "unit", "title": "Unit"}, {"field": "runs_reached", "title": "Runs that reach the limit"}]}},
     ],
@@ -499,9 +501,10 @@ BARS_SPEC = {
         {"calculate": f"{when('datum.time', '%d %b, %H:%M')} + (datum.now ? ', the chosen time' : '')", "as": "called"},
     ],
     "vconcat": [
-        {"width": 520, "height": 48, "view": {"stroke": None}, "layer": [
-            words("datum.variable + ' over the region, in ' + datum.value_unit + ': share of the cells of a scheme\\'s runs in each interval, in %'"),
-            *map_title(2, "0", "Left, map 1", 30), *map_title(3, "260", "Right, map 2", 30),
+        # The words start above the names of the intervals.
+        {"width": 440, "height": 48, "view": {"stroke": None}, "layer": [
+            words("datum.variable + ' over the region, in ' + datum.value_unit + ': share of the cells of a scheme\\'s runs in each interval, in %'", -60),
+            *map_title(2, "-60", "Left, map 1", 30), *map_title(3, "200", "Right, map 2", 30),
         ]},
         {
             "facet": {"field": "called", "type": "nominal", "title": None, "sort": {"field": "hour", "op": "min"},
@@ -509,7 +512,7 @@ BARS_SPEC = {
             "columns": 1,
             "spacing": 14,
             "spec": {
-                "width": 440, "height": {"step": 26}, "view": {"stroke": None},
+                "width": 440, "height": {"step": 24}, "view": {"stroke": None},
                 "encoding": {"x": {"field": "length", "type": "quantitative", "scale": {"domain": [-122, 122]}, "axis": None}},
                 "layer": [
                     {"mark": {"type": "bar", "height": {"band": 0.72}, "cornerRadiusEnd": 3},
@@ -649,14 +652,14 @@ EDGES = [
 LINKED = [("drawn-region", "region-map")]
 #: The dashboard: x, y, width and height of each tile. Its page fits them all into the window, so they lie wider than high.
 TILES = {
-    # To the left, the question, its answer and what is asked.
-    "runs-guide": (0, 0, 480, 360), "time-values": (0, 370, 480, 330), "two-variables": (0, 710, 480, 190), "measure-settings": (0, 910, 480, 685),
-    # In the middle, the maps, high enough that their legends cover no cell. Above each stands what sets it: the scheme, in the frame
-    # of its scenario with its name above, or the time.
-    "map-1-scheme": (518, 46, 436, 125), "map-2-scheme": (1000, 46, 436, 125), "chosen-time": (1464, 46, 436, 125),
-    "shown-now": (500, 199, 1400, 165), "three-maps": (500, 374, 1400, 780), "run-matrices": (500, 1164, 1400, 431),
+    # To the left, the question, its answer, and what is asked. Each map's scheme has the frame of its scenario around it, with its name above.
+    "runs-guide": (0, 0, 690, 260), "time-values": (0, 270, 480, 280), "two-variables": (490, 270, 200, 280),
+    "map-1-scheme": (18, 606, 200, 150), "map-2-scheme": (262, 606, 200, 150), "chosen-time": (488, 606, 202, 150),
+    "measure-settings": (0, 784, 690, 596),
+    # In the middle, the maps, high enough that their legends cover no cell, under what they show, and every run.
+    "shown-now": (710, 0, 1400, 160), "three-maps": (710, 170, 1400, 765), "run-matrices": (710, 945, 1400, 435),
     # To the right, the schemes over time, and how the values are spread before, at and after the time.
-    "scheme-lines": (1920, 0, 600, 760), "interval-bars": (1920, 770, 600, 825),
+    "scheme-lines": (2130, 0, 600, 600), "interval-bars": (2130, 610, 600, 770),
 }
 #: Width and height of a node on the canvas, by type, but for those of SIZES.
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),
