@@ -16,7 +16,8 @@
  *   plot linked to a map by a link that highlights it, plots of every mark
  *   with every plot key 5.7.4 adds, the marks it adds among them, a map
  *   whose basemap's tiles people select, by every basemap key 5.7.5 adds, maps
- *   whose camera stands at a row of a table, one of them of windows, and plots
+ *   whose camera stands at a row of a table, one of them of windows, maps with
+ *   a lens, which two of them share, and plots
  *   whose axis opens a group of columns: the
  *   node hands the grammar each key as the document writes it, whatever it
  *   adds (a plot's size, the tables it reads), but for the table a map's trips

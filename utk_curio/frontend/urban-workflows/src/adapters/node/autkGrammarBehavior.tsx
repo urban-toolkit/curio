@@ -103,6 +103,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
+import { lensesAtHand, lensesLeft, putLensesBack, type LensesLeft } from './autkMapLens';
 import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
@@ -529,6 +530,9 @@ export const useAutkGrammarBehavior = (
     // With keepsView: the view of the maps the last draw made, taken before
     // they are destroyed, which the next draw puts back.
     const keptViewsRef = useRef<Array<MapView | null> | null>(null);
+    // Where a person left each map's lens, taken before the maps are
+    // destroyed, which every draw puts back (autkMapLens).
+    const lensesLeftRef = useRef<LensesLeft>(new Map());
     // The drawing a redraw for a Map Editor node's edit is to replace, which
     // stays on the page, alive and out of reach, until the redraw has drawn
     // its own in its place (`holdLastDrawing`, `showRedrawn`). While the
@@ -560,16 +564,18 @@ export const useAutkGrammarBehavior = (
     // (drawGrammar): the interactions its grammar sends and the window's
     // pointer listeners of its canvases, its maps, their view taken first
     // where the next draw keeps it (*keepView*), each by its map's key in the
-    // document it was drawn from, and its grammar, so its plots stop following
-    // their elements; then what the node's body shows, its canvases and any
-    // notice. The drawing a redraw held goes the same way. Maps already let go
-    // have no view to take: the views taken as they went are the ones kept.
+    // document it was drawn from, with where a person left its lens, and its
+    // grammar, so its plots stop following their elements; then what the
+    // node's body shows, its canvases and any notice. The drawing a redraw
+    // held goes the same way. Maps already let go have no view to take: the
+    // views taken as they went are the ones kept.
     const letLastDrawingGo = (keepView: boolean) => {
         stopHearingDrawing();
-        const held = heldDrawingRef.current;
-        if (keepView && held) keptViewsRef.current = mapViews(held.grammar, held.panes);
-        else if (keepView && grammarRef.current && destroyMapsRef.current) {
-            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+        const last = heldDrawingRef.current
+            ?? (grammarRef.current && destroyMapsRef.current ? { grammar: grammarRef.current, panes: panesRef.current } : null);
+        if (last) {
+            if (keepView) keptViewsRef.current = mapViews(last.grammar, last.panes);
+            lensesLeftRef.current = lensesLeft(last.grammar, last.panes, lensesLeftRef.current);
         }
         destroyLastMaps();
         letHeldDrawingGo();
@@ -592,6 +598,7 @@ export const useAutkGrammarBehavior = (
             destroyMapsRef.current = null;
             // A redraw can end with nothing drawn: the draw after it keeps this view.
             keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
+            lensesLeftRef.current = lensesLeft(grammarRef.current, panesRef.current, lensesLeftRef.current);
             grammarMaps(grammarRef.current).forEach(leaveEditMap);
             heldDrawingRef.current = {
                 grammar: grammarRef.current, spec: specRef.current, panes: panesRef.current,
@@ -2316,6 +2323,17 @@ export const useAutkGrammarBehavior = (
                         const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
                         throw new Error(`The map's camera stands at a row of ${key}, which ${why}`.trim());
                     }
+                    // A lens that starts at such a table has no place, and is
+                    // left out with the layers in it, which the node says.
+                    maps = maps.map((view) => {
+                        const { lens } = view.entry ?? {};
+                        if (typeof lens?.dataRef !== 'string' || lens.isSkip) return view;
+                        const key = mapRefKey(view.entry, lens);
+                        if (!knownNames.has(key) || availableNames.has(key)) return view;
+                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
+                        leftOut.push(`The map has no lens: ${key}, where it starts, ${why}`.trim());
+                        return { ...view, entry: { ...view.entry, lens: { ...lens, isSkip: true } } };
+                    });
                     // A plot bound to an unavailable layer has nothing to draw:
                     // drop it rather than fail resolving the missing table.
                     plots = plots.filter(({ entry }) => {
@@ -2334,8 +2352,11 @@ export const useAutkGrammarBehavior = (
                 // A map left with no layer to draw, and no basemap that draws
                 // without one (autkMapTiles `basemapsDrawn`), draws nothing: it
                 // is left out, as a plot of no table is, and its pane stays
-                // empty.
-                maps = maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]);
+                // empty. A map that shared its lens has it still (autkMapLens).
+                maps = lensesAtHand(
+                    maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]),
+                    maps.map(({ entry }) => entry),
+                );
                 // The document the grammar runs holds the views it draws, one
                 // object for one view of a kind, and the links between them:
                 // a link to a view or a layer left out is left out too, which
@@ -2647,6 +2668,9 @@ export const useAutkGrammarBehavior = (
                     destroyLastMaps();
                     throw new Error(`The map could not be framed and turned by its camera: ${describeError(err)}`);
                 }
+                // Each lens is where a person left it, unless the document now
+                // starts it elsewhere (autkMapLens).
+                putLensesBack(grammar, panes, lensesLeftRef.current);
                 if (editFedRef.current) {
                     // What was set on each layer through the map's menu, the
                     // layer a Map Editor node shows alone and the layer its

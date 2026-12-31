@@ -164,7 +164,8 @@ def input_table_name(position: int) -> str:
 
 #: What a document whose views autk-grammar refuses is told, in the grammar's
 #: own words, by rule: an empty id, an id two views share, two plots known by
-#: one name, and a link that names no plot, no map or no layer of its map. The
+#: one name, a link that names no plot, no map or no layer of its map, and a map
+#: that shares the lens of no map that has one of its own to share. The
 #: node's error (``autkViewProblem`` in ``contracts/autkGrammar.ts``) and the
 #: agents' document check (``document_validation``) say these words.
 AUTK_VIEW_RULES: dict[str, str] = dict(_AUTK_GRAMMAR["viewRules"])
@@ -208,7 +209,9 @@ def autk_view_problem(document: object) -> str | None:
     and a layer of that map: its ``layer``, a layer's ``title``, else its
     ``dataRef``, or without it a layer that draws the plot's table. A link
     whose target names a plot and no map links two plots, which the grammar
-    draws and a node does not run yet (``autk_plot_link_problem``). Links
+    draws and a node does not run yet (``autk_plot_link_problem``). A map
+    whose ``lens`` is a name shares the lens of the map with that ``id``,
+    another map of its workspace that has a lens of its own. Links
     join views: a document that draws none is told it runs nothing, not of
     its links. ``autkViewProblem`` is the node's twin, held to this function by the
     cases in ``autkGrammar.cases.json``."""
@@ -236,6 +239,20 @@ def autk_view_problem(document: object) -> str | None:
                 return _fill(AUTK_VIEW_RULES["plotsWithoutIds"], table=name)
             return _fill(AUTK_VIEW_RULES["plotIdIsDataRef"], id=name)
         named[name] = has_id
+    for index, view in enumerate(maps):
+        name = _field_of(view, "lens")
+        if name is None:
+            continue
+        values = {"map": str(index), "id": name}
+        owner = next((other for other in maps if other is not view and _field_of(other, "id") == name), None)
+        if owner is None:
+            return _fill(AUTK_VIEW_RULES["lensMap"], **values)
+        if "lens" not in owner:
+            return _fill(AUTK_VIEW_RULES["lensMissing"], **values)
+        if isinstance(owner["lens"], str):
+            return _fill(AUTK_VIEW_RULES["lensShared"], **values, owner=owner["lens"])
+        if _workspace_of(owner) != _workspace_of(view):
+            return _fill(AUTK_VIEW_RULES["lensWorkspace"], **values)
     links = document.get("links") if maps or plots else None
     for link in links if isinstance(links, list) else []:
         source, target = _shown(_field_of(link, "source")), _shown(_field_of(link, "target"))
@@ -809,6 +826,22 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
+def _lens_refusal(view: object) -> str | None:
+    """What autk-grammar's map adapter refuses of the layers of *view* that
+    set ``isLens``, in its words, else None: one on a map without a ``lens``,
+    and one drawn as ``buildings`` or ``windows``, which stand up where a lens
+    cuts what lies flat. Of a layer that names no ``layerType`` its table
+    says what it is, and the run alone knows it."""
+    for layer in _listed(view.get("layerRefs")) if isinstance(view, dict) else []:
+        if not isinstance(layer, dict) or layer.get("isLens") is not True:
+            continue
+        if "lens" not in view:
+            return _fill(AUTK_GRAMMAR_REFUSES["layerInNoLens"], layer=_map_layer_id(layer))
+        if layer.get("layerType") in ("buildings", "windows"):
+            return _fill(AUTK_GRAMMAR_REFUSES["layerAboveLens"], layer=_map_layer_id(layer), type=layer["layerType"])
+    return None
+
+
 def _shade_refusal(held: dict, table: str) -> str | None:
     """What autk-grammar's compute adapter refuses of the keys of the
     ``shade`` pass *held*, which writes *table*, in its words, else None, of
@@ -942,8 +975,9 @@ def autk_grammar_refusal(document: object) -> str | None:
     words. The sources in the order of ``data``. Then what its compute adapter
     refuses of a pass (``_pass_refusal``), the passes in the order of
     ``compute``. Then what its map adapter refuses of a map: a camera that
-    stands at a place (``standAt``) on a map with ``terrain``, and its
-    ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``), which its schema only
+    stands at a place (``standAt``) on a map with ``terrain``, its
+    ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``) and the layers in its
+    lens (``_lens_refusal``), which its schema only
     describes, the maps in the order of ``map``. Last what its plot adapter
     refuses of a plot's groups of columns (``_axis_refusal``). What
     it refuses of a map that nothing places is ``autk_origin_refusal``."""
@@ -983,7 +1017,7 @@ def autk_grammar_refusal(document: object) -> str | None:
         camera = view.get("camera") if isinstance(view, dict) else None
         if isinstance(camera, dict) and camera.get("standAt") and view.get("terrain"):
             return _fill(AUTK_GRAMMAR_REFUSES["standOnTerrain"], map=str(index))
-        refusal = _legend_refusal(view, index)
+        refusal = _legend_refusal(view, index) or _lens_refusal(view)
         if refusal:
             return refusal
     for view in _listed(document.get("plot")):
@@ -1121,7 +1155,7 @@ AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
     ("UrbanSpec", "links"): "links", ("LinkSpec", ""): "links",
     ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
     ("MapSpec", "regions"): "regions", ("NamedFlowSpec", "color"): "flow-color",
-    ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
+    ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui", ("MapSpec", "lens"): "lens",
     ("MapSpec", "basemap"): "basemap", ("BasemapSpec", ""): "basemap",
     ("BasemapSpec", "source"): "basemap-source", ("BasemapPreset", ""): "basemap-preset",
     ("BasemapSource", "urlTemplate"): "basemap-url",
@@ -1564,9 +1598,9 @@ def _view_lines(schema: dict) -> list[str]:
 
 #: The keys of a map, and of each of its layers, whose schema's words the
 #: ``autark`` skill gives below the map's line, one line each.
-AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain", "basemap")
+AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain", "basemap", "lens")
 AUTK_LAYER_KEYS = (
-    "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
+    "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands", "isLens",
 )
 
 

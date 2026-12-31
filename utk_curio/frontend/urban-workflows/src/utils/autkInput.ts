@@ -122,8 +122,9 @@ export type PreparedAutkInput = {
 /**
  * Every table the document reads in the browser, by key (`autkTableKey`): map
  * layers, the raster a map's `terrain` raises its ground to, the table of
- * trips its `flowData` draws and the one whose row its camera stands at
- * (`standAt`), plots (and the map a plot links to), and compute
+ * trips its `flowData` draws, the one its `lens` starts at and the one whose
+ * row its camera stands at (`standAt`), plots (and the map a plot links to),
+ * and compute
  * passes: a GPGPU, windows or clusters pass's table and a GPGPU pass's
  * `fromFeature` uniforms, a render or impact pass's viewpoints and the tables
  * of its layers, those that take their place in an impact pass's second city
@@ -145,6 +146,7 @@ export function documentTableRefs(spec: any, { trips = true, suns = true }: { tr
     for (const ref of asList((map as any)?.layerRefs)) add(map, (ref as any)?.dataRef);
     add(map, (map as any)?.terrain?.dataRef);
     if (trips) add(map, (map as any)?.flowData?.dataRef);
+    add(map, (map as any)?.lens?.dataRef);
     add(map, (map as any)?.camera?.standAt?.dataRef);
   }
   for (const plot of asList(spec?.plot)) {

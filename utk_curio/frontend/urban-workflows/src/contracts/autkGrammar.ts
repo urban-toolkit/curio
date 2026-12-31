@@ -43,8 +43,10 @@ const layerIdOf = (layer: unknown): string | undefined => fieldOf(layer, "title"
  * map by its `id`, and a layer of that map: its `layer`, a layer's `title`,
  * else its `dataRef`, or without it a layer that draws the plot's table. A
  * link whose target names a plot and no map links two plots, which the grammar
- * draws and a node does not run yet (autkPlotLinkProblem). The grammar checks
- * its ids as its run starts and its links once it drew, so a node checks both
+ * draws and a node does not run yet (autkPlotLinkProblem). A map whose `lens`
+ * is a name shares the lens of the map with that `id`, another map of its
+ * workspace that has a lens of its own. The grammar checks its ids and lenses
+ * as its run starts and its links once it drew, so a node checks them all
  * before it loads anything. Links join views: a document that draws none is
  * told it runs nothing, not of its links.
  */
@@ -73,6 +75,16 @@ export function autkViewProblem(spec: unknown): string | null {
         : fill(rules.plotIdIsDataRef, { id: name });
     }
     named.set(name, hasId);
+  }
+  for (const [index, map] of maps.entries()) {
+    const id = fieldOf(map, "lens");
+    if (id === undefined) continue;
+    const owner = maps.find((other) => other !== map && fieldOf(other, "id") === id) as Record<string, unknown> | undefined;
+    const values = { map: String(index), id };
+    if (owner === undefined) return fill(rules.lensMap, values);
+    if (owner.lens === undefined) return fill(rules.lensMissing, values);
+    if (typeof owner.lens === "string") return fill(rules.lensShared, { ...values, owner: owner.lens });
+    if (workspaceOf(owner) !== workspaceOf(map)) return fill(rules.lensWorkspace, values);
   }
   const links = maps.length + plots.length > 0 && Array.isArray(document.links) ? document.links : [];
   for (const link of links) {
