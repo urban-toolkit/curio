@@ -146,6 +146,8 @@ every 100 that end there, and 162 at LaGuardia. On the right, the darkest places
 about go: 15.9% of those from Harlem and East Harlem stay in Harlem, 14.8% go to the Upper East Side and 11.3% to the
 Upper West Side. Its menu has six other measures.
 
+The menus of a node are on its **Widgets** tab, the toolbox in its header. On the dashboard they are on its tile.
+
 **Places compared** ranks the 40 places where most trips end, those with the fewest starts for their ends first. Click a
 bar, and its place lights up on both maps. Double-click a place on a map to add it: its row lights up here too, and the
 line below the rows gives the number of each. A second double click takes a place back, and one beside them all lets go
@@ -164,9 +166,9 @@ the amounts. A drag over either pane keeps those trips in the other one, and lig
 2. Compare the two maps: about 140 of the lit trips end in Harlem or East Harlem, and about 50 start there.
 3. Double-click the pane to let go of them.
 
-The maps light a sample, 1,500 trips of each query. To see its trips as dots, open the menu at the top left of a map and
-click the eye beside **Dots: 1,500 trips of each query**. The eye beside **Trips that start in a cell**, or **Trips that
-end in a cell**, hides the heat map.
+The maps light a sample, up to 1,500 trips of each query. To see its trips as dots, open the menu at the top left of a map
+and click the eye beside **Dots: up to 1,500 trips of each query**. The eye beside **Trips that start in a cell**, or
+**Trips that end in a cell**, hides the heat map.
 
 ## Step 5: Ask about another place and other trips (`menu-lists`, `asked-about`, `trips-that-pass`)
 
@@ -189,7 +191,7 @@ ends draw back to show the airport too.
 - rush hours, nights, or the hours you tick;
 - trips with one or two amounts in a range, such as 0 to 10 minutes.
 
-At **nights**, 822 trips start at JFK Airport for every 100 that end there.
+When no trip passes, the views are empty and say so. At **nights**, 822 trips start at JFK Airport for every 100 that end there.
 
 The days and the names in these menus come from the data, by way of **Menus**.
 
@@ -271,7 +273,7 @@ tables of **What trips are like** already: add its column's name to the choices 
 | A brush lights trips on the maps, and the ranges of **Which trips** count again | Ranges in the histograms | A brush counts again |
 | The fare for a kilometre is all fares over all kilometres | The same over time, and each trip's own on the map | Each trip's own |
 | The heat map counts trips, and its busiest 3% of the cells share the darkest color | Rides in an hour | The square root of the count, up to the busiest cell |
-| 1,500 trips of each query as dots, the same ones each time | Up to a million dots | 20,000 of each query, drawn at random |
+| Up to 1,500 trips of each query as dots, the same ones each time | Up to a million dots | 20,000 of each query, drawn at random |
 
 Given the neighborhood that Autark's file has for each end, **Match Trips** takes the same trips as Autark's version in
 all 84 queries that a test compares. With the neighborhoods found from the coordinates, as here, 48 are the same and no

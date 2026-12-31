@@ -34,6 +34,10 @@ CHOICES = {(name, widget["name"]): widget["options"]["choices"] for name, node i
            for widget in node["metadata"].get("widgets", []) if widget["type"] == "choice" and "choices" in widget["options"]}
 #: The amounts of a trip that *What trips are like* can show.
 AMOUNTS = CHOICES["amount-panes", "amount"]
+#: Of the trips from the place asked about, the share that goes to each place, and of those to it, the share that comes from there.
+GOING, COMING = CHOICES["place-maps", "measure"][:2]
+#: The nodes that work out what the views draw.
+VIEWED = ("counts-by-place", "counts-by-time", "amounts-of-trips", "trip-ends", "small-map-cells")
 
 
 def ask(**values) -> dict:
@@ -227,9 +231,27 @@ def test_which_trips_keeps_what_it_says(run, settings, passes, said):
     assert kept["shown"].unique().tolist() == [said]
 
 
-def test_when_nothing_passes_it_says_what_to_change(run):
-    with pytest.raises(ValueError, match="No trip passes: 1 to 31 January 2013, minutes from -5 to -1. Choose more days or hours, or a wider range."):
-        run.of("trips-that-pass", which(amount="minutes", range=[-5, -1]))
+def _tables(made) -> list:
+    """The tables among what a node hands on, in their order."""
+    return [held for held in (made.values() if isinstance(made, dict) else made) if hasattr(held, "columns")]
+
+
+@pytest.mark.parametrize("settings", [{}, ask(place="all trips", others=False), ask(place="Harlem", going_to="Midtown")], ids=["the four", "all trips alone", "from one to another"])
+def test_when_nothing_passes_no_node_stops_and_the_titles_say_so(run, settings):
+    """A visitor can ask for a range that no trip has. Each view then gets the columns it reads, and no trip."""
+    nothing = {**settings, **which(amount="minutes", range=[-5, -1])}
+    assert run.of("trips-that-pass", nothing).empty
+    for view in VIEWED:
+        usual, empty = _tables(run.of(view, settings)), _tables(run.of(view, nothing))
+        assert [list(table.columns) for table in empty] == [list(table.columns) for table in usual], view
+    (places, few, _), (hours, series, queries), maps = (run.of(view, nothing) for view in ("counts-by-place", "counts-by-time")), run.of("small-map-cells", nothing)[0]
+    assert places["trips that start"].sum() == places["trips that end"].sum() == maps["trips"].sum() == 0 and len(few) == len(places) == 132 and series.empty
+    assert queries["shown"].unique().tolist() == maps["shown"].unique().tolist() == ["no trip passes: choose more days or hours, or a wider range"]
+
+
+def test_when_nothing_passes_the_node_prints_what_was_asked(run, capsys):
+    run.of("trips-that-pass", which(days="weekends", amount="fare", range=[-5, -1]))
+    assert "No trip passes: 1 to 31 January 2013, weekends, fare from -5 to -1. Choose more days or hours, or a wider range." in capsys.readouterr().out
 
 
 #: Some settings of *Ask about*: the query that they ask about, how many trips it takes, and how many queries there are.
@@ -443,7 +465,7 @@ def _told(run) -> list[str]:
         f"In Harlem they bring more people than they take in every hour of the day. It comes closest at {closest.idxmax()}:00, with {closest.max():.0f}.",
         f"{balance['JFK Airport']:.0f} trips start at JFK Airport for every 100 that end there, and {balance['LaGuardia Airport']:.0f} at LaGuardia.",
         "{:.1f}% of those from Harlem and East Harlem stay in Harlem, {:.1f}% go to the Upper East Side and {:.1f}% to the Upper West Side.".format(
-            *places["where its trips go (%)"].nlargest(3)[["Harlem", "Upper East Side", "Upper West Side"]]),
+            *places[GOING].nlargest(3)[["Harlem", "Upper East Side", "Upper West Side"]]),
         f"cells of {run.of('trip-ends')['density'].res[0]:.0f} metres",
         f"{long['Harlem, East Harlem']:.0%} of Harlem's trips take that long, and {long[others].max():.0%} of the others'.",
         f"about {round(ends, -1)} of the lit trips end in Harlem or East Harlem, and about {round(starts, -1)} start there.",
@@ -512,7 +534,7 @@ def _rough_city() -> dict:
 def test_a_rough_city_comes_out_as_worked_out_by_hand(run):
     given = _rough_city()
     places, few, outlines = run.of("counts-by-place", given=given)
-    measures = ["trips that start", "trips that end", "starts for every 100 ends", "color", "where its trips go (%)", "where its trips come from (%)", "fare a km", "minutes a trip"]
+    measures = ["trips that start", "trips that end", "starts for every 100 ends", "color", GOING, COMING, "fare a km", "minutes a trip"]
     by_place = places.set_index("place")[measures].astype(object).where(places.set_index("place")[measures].notna(), None)
     # 32 trips of the file start in 11 and 62 end there. 30 end in 12, which is too few to say. The fare of the trip whose
     # distance nobody knows is in no kilometre's: 605 reais over 121 km.
@@ -562,7 +584,7 @@ def test_a_rough_citys_menus_and_questions(run):
     ):
         table = run.of("matched-trips", settings, given)["queries"]
         assert dict(zip(table["query"], table["trips"])) == taken, settings
-        for view in ("counts-by-place", "counts-by-time", "amounts-of-trips", "trip-ends", "small-map-cells"):
+        for view in VIEWED:
             run.of(view, settings, given)
 
 

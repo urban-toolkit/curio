@@ -171,10 +171,12 @@ for amount, (low, high) in (([!! amount !!], [!! range !!]), ([!! and_amount !!]
         said.append(f"{amount} from {low:g} to {high:g}")
 
 if not keep.any():
-    raise ValueError(f"No trip passes: {', '.join(said)}. Choose more days or hours, or a wider range.")
+    print(f"No trip passes: {', '.join(said)}. Choose more days or hours, or a wider range.")
 # What passes, in words, for the titles of the charts.
 return trips[keep].assign(shown=", ".join(said))
 """
+#: What the titles say in place of the days and hours when no trip passes.
+NONE_PASSES = "no trip passes: choose more days or hours, or a wider range"
 WHICH_TRIPS_WIDGETS = [
     menu("first", "From", FIRST_DAY, "input_1.days"),
     menu("span", "For", "to the last day", ["to the last day", "a day", "two days", "a week", "two weeks"]),
@@ -266,19 +268,21 @@ MATCH, MATCH_CODE, MATCH_WIDGETS = match_trips()
 # ---------------------------------------------------------------------------
 
 #: The measures of the second map of *Place map*, each a column of this name.
-MEASURES = ["where its trips go (%)", "where its trips come from (%)", "trips that start", "trips that end", "fare a km", "tip a trip", "minutes a trip"]
+GOING, COMING = "where trips from the place asked about go (%)", "where trips to the place asked about come from (%)"
+MEASURES = [GOING, COMING, "trips that start", "trips that end", "fare a km", "tip a trip", "minutes a trip"]
 BALANCE = "starts for every 100 ends"
 BY_PLACE = f"""\
 trips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]
 places, about = [!! input_1:places !!], [!! input_1:about !!]["name"].iloc[0]
 
 # Every trip that passes, by the place it starts in and by the one it ends in. One in the file stands for several.
+share = trips["share"].iloc[0] if len(trips) else 1
 places = places[["place", "geometry"]].drop_duplicates("place").set_index("place")
 trips = trips.assign(minutes=(trips["ended"] - trips["started"]).dt.total_seconds() / 60)
 starting, ending = trips.groupby("start_place"), trips.groupby("end_place")
 starts, ends = (count.size().reindex(places.index).fillna(0) for count in (starting, ending))
-places["trips that start"] = (starts / trips["share"].iloc[0]).round()
-places["trips that end"] = (ends / trips["share"].iloc[0]).round()
+places["trips that start"] = (starts / share).round()
+places["trips that end"] = (ends / share).round()
 # With fewer than 50 ends in the file, there are too few trips to say. The map colors those as if in balance, under a gray.
 places["{BALANCE}"] = (100 * starts / ends.where(ends >= 50)).round(2)
 places["color"] = places["{BALANCE}"].fillna(100)
@@ -290,7 +294,7 @@ places["minutes a trip"] = starting["minutes"].mean().round(1)
 
 # Of the trips of the place asked about, how many of a hundred go to each place, and come from it.
 asked = matches[matches["query"] == about]
-for measure, here, there in (("where its trips go (%)", "starts_here", "end_place"), ("where its trips come from (%)", "ends_here", "start_place")):
+for measure, here, there in (("{GOING}", "starts_here", "end_place"), ("{COMING}", "ends_here", "start_place")):
     its = asked[asked[here]].groupby(there).size()
     places[measure] = (100 * its / max(asked[here].sum(), 1)).reindex(places.index).fillna(0).round(1)
 
@@ -298,16 +302,18 @@ for measure, here, there in (("where its trips go (%)", "starts_here", "end_plac
 return places.reset_index(), places[ends < 50][["geometry"]].reset_index(), queries.loc[queries.geometry.notna(), ["query", "number", "geometry"]]
 """
 
-BY_TIME = """\
+BY_TIME = f"""\
 import numpy as np
 import pandas as pd
 
 trips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]
+# What each trip says of all of them: the days and hours that pass, the money, and the share that the file holds.
+told = trips[["shown", "currency", "share"]].iloc[0] if len(trips) else {{"shown": "{NONE_PASSES}", "currency": "", "share": 1}}
 
 # The trips of each query that start in its places, and those that end there. A trip counts at the hour it starts.
 matches = matches.assign(at=matches["started"].dt.floor("h"), minutes=(matches["ended"] - matches["started"]).dt.total_seconds() / 60)
 rows = pd.concat([matches[matches["starts_here"]].assign(of="start there"), matches[matches["ends_here"]].assign(of="end there")], ignore_index=True)
-keys, sums = ["number", "of", "at"], {"fare": "fares", "tip": "tips", "distance": "kilometres", "minutes": "minutes"}
+keys, sums = ["number", "of", "at"], {{"fare": "fares", "tip": "tips", "distance": "kilometres", "minutes": "minutes"}}
 series = rows.groupby(keys)[[*sums]].sum(min_count=1).rename(columns=sums)
 series.insert(0, "trips", rows.groupby(keys).size())
 # A trip is under way in each hour from the one it starts in to the one it ends in.
@@ -321,15 +327,15 @@ series["under way"] = under.groupby(keys).size()
 grid = pd.MultiIndex.from_product([queries["number"], ["start there", "end there"], np.sort(trips["started"].dt.floor("h").unique())], names=keys)
 series = series.reindex(grid)
 series[["trips", "under way"]] = series[["trips", "under way"]].fillna(0)
-series = (series.where(series["trips"] > 0, series.fillna(0)) / trips["share"].iloc[0]).round().reset_index()
+series = (series.where(series["trips"] > 0, series.fillna(0)) / told["share"]).round().reset_index()
 
 # By the hour of the day. An hour that no trip of the file starts in has no value.
 hours = series.groupby(["number", "of", series["at"].dt.hour.rename("hour")])["trips"].sum()
 hours = hours.reindex(pd.MultiIndex.from_product([queries["number"], ["start there", "end there"], range(24)], names=["number", "of", "hour"])).reset_index()
 
 # Each query, with how many of its trips start there and how many end there, and what the charts say above them.
-totals = series.pivot_table(index="number", columns="of", values="trips", aggfunc="sum")
-queries = queries[["number", "query"]].assign(**{column: trips[column].iloc[0] for column in ("shown", "currency", "share")})
+totals = series.groupby(["number", "of"])["trips"].sum().unstack().reindex(index=queries["number"], columns=["start there", "end there"], fill_value=0)
+queries = queries[["number", "query"]].assign(shown=told["shown"], currency=told["currency"], share=told["share"])
 return hours.merge(queries.join(totals, on="number"), on="number"), series, queries
 """
 
@@ -362,14 +368,14 @@ turn = rides.groupby("number").cumcount()
 EACH_TRIP = """\
 import pandas as pd
 
-matches, queries = [!! input_0:matches !!], [!! input_0:queries !!]
+trips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]
 
 """ + SAMPLE + """
 # The trips that the scatter plot draws, 1,500 of each query, those that the histogram counts, up to 50,000 of each, and
 # the queries.
 rows = amounts.assign(number=rides["number"])
 dots = rows.assign(match=rides["match"])[turn < 1500]
-return dots, rows[turn < 50_000], queries[["query", "number"]].assign(currency=[!! input_0:trips !!]["currency"].iloc[0])
+return dots, rows[turn < 50_000], queries[["query", "number"]].assign(currency=trips["currency"].iloc[0] if len(trips) else "")
 """
 
 TRIP_ENDS = """\
@@ -398,7 +404,7 @@ most = min((np.quantile(band[band > 0], 0.97) for band in cells if band.any()), 
 path = curio_output_file("where-trips-start-and-end.tif")
 with rasterio.open(path, "w", driver="GTiff", height=shape[0], width=shape[1], count=2, dtype="float32", nodata=0, compress="deflate",
                    crs=crs, transform=rasterio.transform.from_origin(west, north, size, size)) as raster:
-    raster.write((cells.clip(0, most) / matches["share"].max()).astype("float32"))
+    raster.write((cells.clip(0, most) / (matches["share"].max() if len(matches) else 1)).astype("float32"))
 
 # Where both maps open: over all that is asked about, and over the trips' ends but for the farthest 2% on each side. A map
 # of Autark can stand at a row of a table and look its way. This row is over the middle and looks down, as high as a view of
@@ -422,7 +428,7 @@ return {"area": area, "seen_from": seen_from, "density": rasterio.open(path), "q
 #: What *Small maps* can have a map for, and what each map can show.
 SPLITS = ["part of the day", "day", "weekday", "query"]
 SHOWS = ["where its trips go", "where its trips come from"]
-SIDE_BY_SIDE = """\
+SIDE_BY_SIDE = f"""\
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -431,8 +437,8 @@ trips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! in
 places, area, about = [!! input_1:places !!], [!! input_1:area !!], [!! input_1:about !!]["name"].iloc[0]
 crs = area.estimate_utm_crs()
 for end in ("start", "end"):
-    points = gpd.GeoSeries(gpd.points_from_xy(matches[f"{end}_lon"], matches[f"{end}_lat"]), crs=4326).to_crs(crs)
-    matches = matches.assign(**{f"{end}_x": points.x.to_numpy(), f"{end}_y": points.y.to_numpy()})
+    points = gpd.GeoSeries(gpd.points_from_xy(matches[f"{{end}}_lon"], matches[f"{{end}}_lat"]), crs=4326).to_crs(crs)
+    matches = matches.assign(**{{f"{{end}}_x": points.x.to_numpy(), f"{{end}}_y": points.y.to_numpy()}})
 asked = matches[matches["query"] == about]
 
 # One grid for every small map, a square of 120 by 120 cells. It holds the ends of the trips asked about and those of every
@@ -440,20 +446,21 @@ asked = matches[matches["query"] == about]
 corners = []
 for held in (asked, matches):
     if len(held):
-        corners.append([np.nanquantile(np.r_[held[f"start_{axis}"], held[f"end_{axis}"]], share) for share in (0.02, 0.98) for axis in "xy"])
+        corners.append([np.nanquantile(np.r_[held[f"start_{{axis}}"], held[f"end_{{axis}}"]], share) for share in (0.02, 0.98) for axis in "xy"])
 corners = np.array(corners or [area.to_crs(crs).total_bounds])
 low, high = corners[:, :2].min(axis=0), corners[:, 2:].max(axis=0)
 side = max(*(high - low), 1000)
 (west, south), size = (low + high - side) / 2, side / 120
 
 # What there is a map for: each part of the day, each of the first 14 days, each weekday, and each query.
-days = pd.date_range(trips["started"].min().normalize(), min(trips["started"].max(), trips["started"].min() + pd.Timedelta(days=13)))
-splits = {
-    "part of the day": (asked, asked["started"].dt.hour // 4, [f"{hour}:00 to {hour + 3}:59" for hour in range(0, 24, 4)]),
-    "day": (asked, (asked["started"].dt.normalize() - days[0]).dt.days, [f"{day:%a} {day.day} {day:%b}" for day in days]),
+first_day = trips["started"].dt.normalize().min()
+days = pd.date_range(first_day, min(trips["started"].max(), first_day + pd.Timedelta(days=13))) if len(trips) else []
+splits = {{
+    "part of the day": (asked, asked["started"].dt.hour // 4, [f"{{hour}}:00 to {{hour + 3}}:59" for hour in range(0, 24, 4)]),
+    "day": (asked, (asked["started"].dt.normalize() - first_day).dt.days, [f"{{day:%a}} {{day.day}} {{day:%b}}" for day in days]),
     "weekday": (asked, asked["started"].dt.dayofweek, ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]),
     "query": (matches, matches["number"] - 1, queries["query"].tolist()),
-}
+}}
 
 # For each map, the cells that hold trips, and how many of its trips start in each hour. The trips that start in the place
 # are counted where they end, and those that end there where they start.
@@ -461,28 +468,28 @@ maps, cells, hours, number = [], [], [], 0
 for split, (held, of, names) in splits.items():
     for show, here, end in (("where its trips go", "starts_here", "end"), ("where its trips come from", "ends_here", "start")):
         rows = held.assign(map=of + number, hour=held["started"].dt.hour)[held[here] & (of < len(names))]
-        rows["x"], rows["y"] = (rows[f"{end}_x"] - west) // size, (rows[f"{end}_y"] - south) // size
+        rows["x"], rows["y"] = (rows[f"{{end}}_x"] - west) // size, (rows[f"{{end}}_y"] - south) // size
         inside = rows["x"].between(0, 119) & rows["y"].between(0, 119)
         cells.append(rows[inside].groupby(["map", "x", "y"], as_index=False).size().astype(int))
         first = pd.Series([4 * part if split == "part of the day" else 0 for part in range(len(names))])
         last = first + (3 if split == "part of the day" else 23)
         every = pd.MultiIndex.from_tuples([(number + at, hour) for at in range(len(names)) for hour in range(first[at], last[at] + 1)], names=["map", "hour"])
         hours.append(rows.groupby(["map", "hour"]).size().reindex(every, fill_value=0).rename("trips").reset_index())
-        maps.append(pd.DataFrame({"map": range(number, number + len(names)), "split": split, "show": show, "place": range(len(names)), "of": len(names), "name": names, "first": first, "last": last}))
+        maps.append(pd.DataFrame({{"map": range(number, number + len(names)), "split": split, "show": show, "place": range(len(names)), "of": len(names), "name": names, "first": first, "last": last}}))
         number += len(names)
 
 # One trip in the file stands for several.
 maps, cells, hours = (pd.concat(rows, ignore_index=True) for rows in (maps, cells, hours))
-hours["trips"] = (hours["trips"] / trips["share"].iloc[0]).round().astype(int)
+hours["trips"] = (hours["trips"] / (trips["share"].iloc[0] if len(trips) else 1)).round().astype(int)
 maps = maps.merge(hours.groupby("map", as_index=False)["trips"].sum(), on="map")
-maps = maps.assign(key=maps["split"] + ", " + maps["show"] + ", " + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0])
+maps = maps.assign(key=maps["split"] + ", " + maps["show"] + ", " + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0] if len(trips) else "{NONE_PASSES}")
 
 # The outlines of the places, to 20 metres, in cells.
 shapes = places.to_crs(crs).geometry.dropna().make_valid().clip_by_rect(west, south, west + side, south + side)
 shapes = shapes[~shapes.is_empty].simplify(20).explode(ignore_index=True)
 outlines = shapes[shapes.geom_type == "Polygon"].exterior.get_coordinates().rename_axis("shape").reset_index()
 outlines["x"], outlines["y"] = ((outlines["x"] - west) / size).round(1), ((outlines["y"] - south) / size).round(1)
-return maps, cells.rename(columns={"size": "count"}), hours, outlines.assign(order=outlines.groupby("shape").cumcount())
+return maps, cells.rename(columns={{"size": "count"}}), hours, outlines.assign(order=outlines.groupby("shape").cumcount())
 """
 
 # ---------------------------------------------------------------------------
@@ -537,7 +544,7 @@ def ends_map(table: str, band: int, title: str, color: str) -> dict:
     return a_map([
         {"dataRef": "density", "title": title, "getFnv": f"band_{band}", "colorMapInterpolator": "interpolateYlOrRd", "legend": True},
         {"dataRef": "queries", "title": "What is asked about", **BY_QUERY, "width": 60},
-        {**dots, "title": "Dots: 1,500 trips of each query", "color": color, "opacity": 0.5, "isSkip": True},
+        {**dots, "title": "Dots: up to 1,500 trips of each query", "color": color, "opacity": 0.5, "isSkip": True},
         {**dots, "title": "Trips lit from a chart", "color": LIT, "opacity": 0, "isPick": True},
     ], id=table, camera={"standAt": {"dataRef": "seen_from", "direction": {"bearing": "bearing", "pitch": "pitch"}}})
 
@@ -624,7 +631,7 @@ BARS = {
     "transform": [{"filter": f"isValid(datum['{AMOUNT}'])"}, {"bin": {"maxbins": "[!! bars !!]"}, "field": AMOUNT, "as": ["from", "to"]}],
     "encoding": {
         "x": {"field": "middle", "type": "quantitative"},
-        "y": {"field": "share", "type": "quantitative", "title": "share of each query's trips", "axis": {"format": "%", "tickCount": 4, **OVER}},
+        "y": {"field": "share", "type": "quantitative", "title": "share of each query's trips", "axis": {"format": "~%", "tickCount": 4, **OVER}},
         "color": QUERY_COLOR,
     },
     "layer": [
@@ -633,7 +640,7 @@ BARS = {
             "transform": [{"aggregate": [{"op": "max", "field": AMOUNT, "as": AMOUNT}]}],
             "params": [{"name": "stretch", "select": {"type": "interval", "encodings": ["x"]}}],
             "mark": {"type": "rule", "opacity": 0},
-            "encoding": {"x": {"field": AMOUNT, "type": "quantitative", "title": AMOUNT}, "y": {"value": 0}, "color": {"value": INK}},
+            "encoding": {"x": {"field": AMOUNT, "type": "quantitative", "title": AMOUNT, "axis": {"format": ",~f"}}, "y": {"value": 0}, "color": {"value": INK}},
         },
         {"transform": SHARES, "mark": {"type": "line", "interpolate": "step", "strokeWidth": 1.5, "opacity": 0.25}},
         {"transform": [{"filter": {"param": "box"}}, *SHARES], "mark": {"type": "line", "interpolate": "step", "strokeWidth": 2}},
@@ -643,8 +650,8 @@ POINTS = {
     "data": {"name": "input_0"}, "width": PANE_WIDTH, "height": PANE_HEIGHT,
     "transform": [{"filter": f"isValid(datum['{ACROSS}']) && isValid(datum['{UP}'])"}],
     "encoding": {
-        "x": {"field": ACROSS, "type": "quantitative", "title": ACROSS},
-        "y": {"field": UP, "type": "quantitative", "title": UP, "axis": {"tickCount": 5, **OVER}},
+        "x": {"field": ACROSS, "type": "quantitative", "title": ACROSS, "axis": {"format": ",~f"}},
+        "y": {"field": UP, "type": "quantitative", "title": UP, "axis": {"format": ",~f", "tickCount": 5, **OVER}},
     },
     "layer": [
         {"params": [{"name": "box", "select": {"type": "interval"}}], "mark": {"type": "circle", "size": 10, "opacity": 0.12, "color": "#8b8b95"}},
@@ -656,7 +663,7 @@ AMOUNT_PANES = {
     "vconcat": [
         key("input_2", PANES_WIDTH, left=34),
         {"hconcat": [BARS, POINTS], "spacing": 26},
-        says(f"'Drag over either to light those trips on the maps. The farthest 1% is left out.' + (test(/fare|tip/, '{AMOUNT} {ACROSS} {UP}') ? ' Money: ' + datum.currency + '.' : '')",
+        says(f"'Drag over either to light those trips on the maps. The farthest 1% is left out.' + (test(/fare|tip/, '{AMOUNT} {ACROSS} {UP}') && datum.currency ? ' Money: ' + datum.currency + '.' : '')",
              "input_2", PANES_WIDTH, left=34),
     ],
     "spacing": 8,
@@ -721,7 +728,7 @@ PLACES_COMPARED = {
     ],
     "vconcat": [
         says("'Trips that start for every 100 that end'", "input_0", PLACES_WIDTH, left=NAMES_WIDTH, **HEADING),
-        says(f"!datum.known ? 'No place has enough trips to say' : order === '{ORDERS[1]}' ? 'The places with the most trips' : 'The lowest of the 40 places where most trips ended'", "input_0", PLACES_WIDTH,
+        says(f"!datum.known ? 'No place has enough trips to say' : order === '{ORDERS[1]}' ? 'The places with the most trips' : datum.known > 40 ? 'The lowest of the 40 places where most trips ended' : (datum.known > {SHOWN_PLACES} ? 'The lowest of the ' : 'The ') + datum.known + ' places with enough trips to say'", "input_0", PLACES_WIDTH,
              {"joinaggregate": [{"op": "valid", "field": BALANCE, "as": "known"}]}, left=NAMES_WIDTH),
         {
             "spacing": 14,
@@ -853,7 +860,7 @@ THROUGH_THE_DAYS = {
         {"name": "long", "expr": f"{{{', '.join(f'{name!r}: {hours}' for name, hours in STEPS.items())}}}[step]"},
     ],
     "vconcat": [
-        says(f"upper(slice(show, 0, 1)) + slice(show, 1) + ' in each ' + step + ({MONEY} ? ', ' + datum.currency : '')", "input_2", DAYS_WIDTH, left=36, **HEADING),
+        says(f"upper(slice(show, 0, 1)) + slice(show, 1) + ' in each ' + step + (({MONEY}) && datum.currency ? ', ' + datum.currency : '')", "input_2", DAYS_WIDTH, left=36, **HEADING),
         key("input_2", DAYS_WIDTH, columns=2, height=50, left=36),
         {
             "data": {"name": "input_1"},
@@ -928,15 +935,16 @@ SMALL_MAPS = {
                     {"transform": [{"calculate": "datum.bottom + 15 + datum.tall", "as": "below"}], **written(hour, side, "below", align=align, fontSize=11.5)}
                     for hour, side, align in (("first", "left", "left"), ("last", "right", "right"))
                 ),
-                {
-                    "transform": [
-                        {"filter": "datum.place === 0"},
-                        {"calculate": "('[!! split !!]' === 'query' ? 'Each query' : datum.about) + ': ' + (datum.show === 'where its trips go' ? 'where the trips that start there end' : 'where the trips that end there start') + ', and how many by the hour they start, ' + datum.shown", "as": "says"},
-                        {"calculate": "0", "as": "x"}, {"calculate": "9", "as": "y"},
-                    ],
-                    **written("says", "x", "y", **HEADING),
-                },
             ],
+        },
+        {
+            "transform": [
+                {"filter": "datum.show === '[!! show !!]'"}, {"calculate": "'[!! split !!]' === 'day' && datum.split === 'day' && datum.of === 14 ? 1 : 0", "as": "cut"},
+                {"joinaggregate": [{"op": "max", "field": "cut", "as": "cut"}]}, {"window": [{"op": "row_number", "as": "turn"}]}, {"filter": "datum.turn === 1"},
+                {"calculate": "('[!! split !!]' === 'query' ? 'Each query' : datum.about) + ': ' + (datum.show === 'where its trips go' ? 'where the trips that start there end' : 'where the trips that end there start') + ', and how many by the hour they start, ' + datum.shown + (datum.cut ? ', the first 14 days' : '')", "as": "says"},
+                {"calculate": "0", "as": "x"}, {"calculate": "9", "as": "y"},
+            ],
+            **written("says", "x", "y", **HEADING),
         },
         {
             "data": {"name": "input_3"},
@@ -989,6 +997,7 @@ GUIDE = """\
 - **Ask about** another place.
 - **Which trips**: pick days, hours or amounts.
 - Drag in **What trips are like** to light those trips on the maps.
+- Gray on **Place map**: too few trips to say.
 """
 
 #: The widgets that stand for a whole value of a document, written without quotes.

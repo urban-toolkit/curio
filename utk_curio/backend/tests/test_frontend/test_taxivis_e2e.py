@@ -14,7 +14,8 @@ its walkthrough says:
   them: the group has that neighborhood's trips too, and the arrow's are a fifth query in every view; undone and committed,
   the four are as they were;
 - opens the dashboard as a visitor, with no sign-in: asks about another place, then for the nights on top of it, then shows
-  another amount and drags over it, for which no node is computed again;
+  another amount and drags over it, for which no node is computed again, and then asks for a range that no trip has, which
+  empties the views and stops none of them;
 - runs it as a hosted guest, in a copy of their own.
 
 The scenes share one dataflow of one account, run once. The numbers are held by ``test_packages/test_taxivis_example.py``.
@@ -81,7 +82,7 @@ DRAWN = {
 #: The histogram and the scatter plot of What trips are like, as Vega-Lite names them, each with its brush.
 BARS, DOTS = ("concat_1_concat_0", "stretch"), ("concat_1_concat_1", "box")
 #: The layer of dots in the menu of each map of trip ends.
-DOTS_LAYER = "Dots: 1,500 trips of each query"
+DOTS_LAYER = "Dots: up to 1,500 trips of each query"
 #: The time, in milliseconds, for the example's one run, and for a view to show what a person did.
 RUN_MS, SHOWN_MS = 300_000, 60_000
 
@@ -440,6 +441,17 @@ class TestTaxiVis:
                 assert nights and fares.items() <= nights.items(), f"a menu of a chart had a node computed again: {fares}, after {nights}" + visitor.story()
                 visitor.waits_for("the fares lit on both maps", lambda: _drag_over(visitor.page, BARS, (10, None), (20, None)))
                 assert len(_runs_started(visitor.asked)) == 3, "a drag started a run" + visitor.story()
+
+                # A range that no trip has: the views are empty and say so, and no node fails.
+                pick(WHICH, "amount", "minutes")
+                for at, value in enumerate(("-5", "-1")):
+                    end = node_locator(visitor.page, WHICH).locator('[data-widget-row="range"] input').nth(at)
+                    end.fill(value)
+                    end.press("Tab")
+                empty = "no trip passes: choose more days or hours, or a wider range"
+                visitor.waits_for("the empty views", lambda: _until(visitor.page, lambda: [_says(visitor.page, each, empty) for each in (HOURS, SMALL)], [True, True], "the titles say that no trip passes"))
+                visitor.waits_for("the empty ranking", lambda: _until(visitor.page, lambda: _says(visitor.page, RANKED, "No place has enough trips to say"), True, "no place has a number"))
+                visitor.waits_for("no failure", lambda: expect(visitor.page.get_by_text("failed", exact=False)).to_have_count(0))
                 assert not visitor.page_errors, visitor.story()
         finally:
             visitor.close()
