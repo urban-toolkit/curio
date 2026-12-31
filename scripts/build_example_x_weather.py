@@ -655,7 +655,7 @@ SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (90
         CALCULATOR: (570, 260), ENSEMBLE_MAP: (570, 330), OVER_TIME: (570, 330)}
 SIZES = {
     "runs-guide": (570, 480), "measure-settings": (570, 620), "three-maps": (1240, 500), "region-map": (700, 520),
-    "shown-now": (1100, 230), "run-matrices": (1180, 490), "scheme-lines": (760, 500), "time-values": (640, 330), "interval-bars": (1060, 390),
+    "shown-now": (1100, 190), "run-matrices": (1180, 400), "scheme-lines": (760, 500), "time-values": (640, 290), "interval-bars": (1060, 320),
 }
 
 
