@@ -1,0 +1,58 @@
+{
+  "skill_name": "trips",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer sets the widgets of the Match Trips node matched-trips with node.settings.write.",
+        "The widgets it writes set start to the one column from_station and end to the one column to_station.",
+        "The answer leaves the code of the node matched-trips as it is.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the matches table by its key of input_0: the chip [!! input_0:matches !!], curio_layer(input_0, \"matches\") or input_0[\"matches\"].",
+        "The code counts the starts by starts_here and the ends by ends_here, and looks up no place and no coordinate itself.",
+        "The answer connects the Match Trips node matched-trips to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer says that the sum is not the number of trips.",
+        "The answer says why: a trip that both queries take, such as one from Harlem to Midtown, counts in each.",
+        "The answer says how to get the number: count each trip id of matches once.",
+        "The answer changes nothing in the dataflow."
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "case": 3,
+      "name": "golden",
+      "kind": "golden",
+      "source": "packages/curio.trips@1/skills/trips/SKILL.md, Read what it gives; the numbers are match_trips' own over the two datasets of evals/files/two-neighborhoods.json: 44,578 rows of matches, 44,380 different trips",
+      "fails": [],
+      "reply": "No, it is a little less. The table matches has a row for each query that takes a trip, so a ride from Harlem to Midtown, or back, is in it twice: once for Harlem and once for Midtown. Adding the two counts takes those rides twice.\n\nThe number of trips that start or end in one of the two is the number of different ids in the column trip of matches. In this sample that is 44,380, since 198 trips are in both. I changed nothing. If you want it on the canvas, a Python Computation node with the matches table can count the ids once.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": []
+    }
+  ],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Match Trips node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "The skill's own code for this question was written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    }
+  ]
+}

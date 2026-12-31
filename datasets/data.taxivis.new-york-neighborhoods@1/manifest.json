@@ -1,0 +1,26 @@
+{
+  "id": "data.taxivis.new-york-neighborhoods",
+  "name": "New York neighborhoods of TaxiVis",
+  "version": "1.0.0",
+  "format": "geojson",
+  "description": "The 132 neighborhoods of New York City that came with TaxiVis, the system of Ferreira et al. for exploring taxi trips (IEEE TVCG, 2013, https://doi.org/10.1109/TVCG.2013.226): each one's id, name and outline, in longitude and latitude. The names are as the file spells them, such as LGA, JFK and EWR for the airports, Fort Green, Kings Bridge, Nkew Gardens and Saintalbans. The outlines are TaxiVis's own, not the city's, and some overlap a little: what lies in two of them belongs to the first. From urban-toolkit/autark at 12fb678011d, usecases/public/data/taxivis, whose authors mended the 11 outlines that crossed themselves. Written by scripts/build_taxivis_datasets.py.",
+  "publisher": "TaxiVis (VIDA-NYU/TaxiVis)",
+  "license": "",
+  "tags": [
+    "new-york",
+    "neighborhoods",
+    "borders",
+    "taxivis",
+    "geojson"
+  ],
+  "dataFile": "data/neighborhoods.geojson",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "TaxiVis, by way of Autark",
+  "createdAt": "2026-11-16T00:00:00Z",
+  "updatedAt": "2026-11-16T00:00:00Z",
+  "rowCount": null,
+  "featureCount": 132,
+  "schema": null
+}

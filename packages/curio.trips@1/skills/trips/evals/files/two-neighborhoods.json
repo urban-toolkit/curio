@@ -1,0 +1,116 @@
+{
+  "dataflow": {
+    "name": "Taxi trips of two neighborhoods",
+    "description": "New York's taxi trips of January 2013, a sample of 1%, with the neighborhoods they start and end in, and the trips of Harlem and of Midtown.",
+    "task": "See which trips start and which end in two neighborhoods.",
+    "timestamp": 0,
+    "provenance_id": "trips-two-neighborhoods",
+    "packages": [
+      "curio.trips@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.nyc.yellow-taxi-trips-2013-01",
+        "dirName": "data.nyc.yellow-taxi-trips-2013-01@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-11-16T00:00:00Z"
+      },
+      {
+        "datasetId": "data.taxivis.new-york-neighborhoods",
+        "dirName": "data.taxivis.new-york-neighborhoods@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-11-16T00:00:00Z"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "taxi-records",
+        "type": "curio.builtin/data-loading",
+        "title": "Trips",
+        "x": 0,
+        "y": 0,
+        "content": "trips = curio_load_data(\"data.nyc.yellow-taxi-trips-2013-01\")\nreturn trips.rename(columns={\n    \"id\": \"trip\", \"pickup_t\": \"started\", \"dropoff_t\": \"ended\",\n    \"px\": \"start_lon\", \"py\": \"start_lat\", \"dx\": \"end_lon\", \"dy\": \"end_lat\",\n})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load a sample of 1% of New York's taxi trips of January 2013, a row for each, with where and when it starts and ends.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "city-places",
+        "type": "curio.builtin/data-loading",
+        "title": "Places",
+        "x": 0,
+        "y": 430,
+        "content": "places = curio_load_data(\"data.taxivis.new-york-neighborhoods\").rename(columns={\"name\": \"place\"})\nplaces[\"query\"] = places[\"place\"].where(places[\"place\"].isin([\"Harlem\", \"Midtown\"]))\nreturn {\"places\": places}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the city's neighborhoods, with Harlem and Midtown each named as a query.",
+        "metadata": {
+          "keywords": []
+        }
+      },
+      {
+        "id": "matched-trips",
+        "type": "curio.trips/match-trips",
+        "title": "Trips of each query",
+        "x": 645,
+        "y": 215,
+        "content": "from match_trips import match_trips\n\nreturn match_trips(input_0, input_1, trip=[!! trip !!], start=[!! start !!], end=[!! end !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the trips that start or end in Harlem, and those that start or end in Midtown.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "trip",
+              "type": "text",
+              "label": "Trip: the column with its id",
+              "default": "trip"
+            },
+            {
+              "name": "start",
+              "type": "text-list",
+              "label": "Start: its longitude and latitude, or its place",
+              "default": [
+                "start_lon",
+                "start_lat"
+              ]
+            },
+            {
+              "name": "end",
+              "type": "text-list",
+              "label": "End: its longitude and latitude, or its place",
+              "default": [
+                "end_lon",
+                "end_lat"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-taxi-recordsout-matched-tripsin",
+        "source": "taxi-records",
+        "sourceHandle": "out",
+        "target": "matched-trips",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-placesout-matched-tripsin_1",
+        "source": "city-places",
+        "sourceHandle": "out",
+        "target": "matched-trips",
+        "targetHandle": "in_1"
+      }
+    ]
+  }
+}

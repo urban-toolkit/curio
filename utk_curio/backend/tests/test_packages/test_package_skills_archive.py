@@ -159,6 +159,7 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
     ("curio.parcel-history@1", "parcel-history"),
     ("curio.rasterization@1", "rasterization"),
     ("curio.shade@1", "shade"),
+    ("curio.trips@1", "trips"),
     ("curio.vega-lite@1", "vega-lite-charts"),
     ("curio.view-field@1", "view-field"),
     ("model.curio.sam3@1", "sam3-tracking"),
@@ -171,7 +172,7 @@ def test_a_shipped_package_ships_its_skill_its_integrity_map_covers_it_and_an_ad
     Proposals' one, ``building-proposals``, Ensembles' one, ``ensembles``,
     OpenStreetMap's one, ``openstreetmap``, Parcel History's one,
     ``parcel-history``, Rasterization's one, ``rasterization``, Shade's one,
-    ``shade``, the Vega-Lite package's one, ``vega-lite-charts``, View Field's
+    ``shade``, Trips' one, ``trips``, the Vega-Lite package's one, ``vega-lite-charts``, View Field's
     one, ``view-field``, SAM 3's model package one, ``sam3-tracking``, and
     Tile2Net's one, ``tile2net``, which
     Curio's strict reader takes; the package's
