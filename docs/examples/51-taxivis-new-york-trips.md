@@ -144,11 +144,12 @@ they bring more people than they take in every hour of the day. It comes closest
 with fewer than 50 ends in the file, too few to say. The airports lead the blue ones: 246 trips start at JFK Airport for
 every 100 that end there, and 162 at LaGuardia. On the right, the darkest places are where the trips of the place asked
 about go: 15.9% of those from Harlem and East Harlem stay in Harlem, 14.8% go to the Upper East Side and 11.3% to the
-Upper West Side. Its menu has six other measures.
+Upper West Side. Its menu has six other measures. The whole map is gray where the measure you choose has no number.
 
 The menus of a node are on its **Widgets** tab, the toolbox in its header. On the dashboard they are on its tile.
 
-**Places compared** ranks the 40 places where most trips end, those with the fewest starts for their ends first. Click a
+**Places compared** ranks the 40 places where most trips end, those with the fewest starts for their ends first. Its menu
+ranks every place by its trips instead, and says "too few" of one with fewer than 50 ends in the file. Click a
 bar, and its place lights up on both maps. Double-click a place on a map to add it: its row lights up here too, and the
 line below the rows gives the number of each. A second double click takes a place back, and one beside them all lets go
 of every place on that map.
@@ -176,13 +177,14 @@ and click the eye beside **Dots: up to 1,500 trips of each query**. The eye besi
 
 | Widget | What it asks |
 |---|---|
-| **Place** | The first query, all trips, or a neighborhood by its name |
+| **Place** | The first query, all trips, or a neighborhood by its name. One that was taken off the map in **Queries** takes no trip, and the query's name says so |
 | **Its trips** | Those that start or end there, that start there, or that end there |
-| **Going to** | Only the trips from there to this other place |
+| **Going to** | Only the trips from there to this other place. A first query that is an arrow has no place to go from, so this is left out |
 | **Beside the others** | Off, it leaves the other queries out |
 
-With **end there**, none of its trips starts there. Then choose where they come from on **Place map** and **Small maps**,
-which open on where they go and would show 0.
+With **end there**, the trips that start there are not asked for, so no view gives a number for them. **Place map** and
+**Small maps** open on where the trips go: the map is then gray and the small maps are empty. Choose where they come from in
+both.
 
 Choose JFK Airport under **Place**. The charts get a fifth query, **Small maps** shows its trips, and the maps of trip
 ends draw back to show the airport too.
@@ -194,7 +196,8 @@ ends draw back to show the airport too.
 - rush hours, nights, or the hours you tick;
 - trips with one or two amounts in a range, such as 0 to 10 minutes.
 
-When no trip passes, the views are empty and say so. At **nights**, 822 trips start at JFK Airport for every 100 that end there.
+When no trip passes, the views are empty and say so. At **nights**, 508 trips start at LaGuardia Airport for every 100 that
+end there, and JFK Airport has too few to say.
 
 The days and the names in these menus come from the data, by way of **Menus**.
 
@@ -211,7 +214,7 @@ neighborhood:
 5. **Commit edits** runs the nodes below, and the arrow gets a color, a pane and lines of its own.
 
 A region with a name of its own asks for the trips with an end in it, and its **counts** says which end. Shapes with the
-same name ask together.
+same name ask together. Draw it in `regions`: an area added to `places` gets only the ends that no other place has.
 
 To move a neighborhood into one of the four groups, choose the `places` layer, then **Edit areas**. Click the neighborhood
 on the map, pick the group in **query**, and click **Apply changes**. Pick **(empty)** to take one out of its group.
@@ -222,7 +225,8 @@ on the map, pick the group in **query**, and click **Apply changes**. Pick **(em
 trips by the hour below it. It shows where the trips of the place asked about go, or where they come from.
 
 **Through the days** shows the trips of each query over the month, or one of eleven other amounts, such as the fare for a
-kilometre, in steps of an hour to a day.
+kilometre, in steps of an hour to a day. A mean divides by the trips that have the amount on record. **Trips under way**
+counts a trip in each hour from the one it starts in to the one it ends in, and a longer step shows the mean of its hours.
 
 **Export** writes the trips of every query to a file, with the query of each row.
 
@@ -241,7 +245,8 @@ beside them. A visitor can ask about another place, choose other days and hours,
 Only the two loading nodes change:
 
 1. Drop your own trips on **Trips**, and give their columns the names of Step 1 there. An end is a longitude and a
-   latitude. A trip that lacks one end counts by the other, and an amount can be empty. Set `currency` to the name of
+   latitude. A trip that lacks one end counts by the other, and an amount can be empty. An end too far off for the
+   city's map projection, such as 0, 0, is left out of the maps. Set `currency` to the name of
    your money, and `share` to 1 if you have every trip.
 2. Drop your own areas on **Places**, each with its name in `place`. Give the ones to ask about as the dataflow opens a
    name in `query`, and set the box of `area` to the part of the city that the maps show.

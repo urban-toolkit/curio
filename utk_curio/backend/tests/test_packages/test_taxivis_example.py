@@ -36,6 +36,8 @@ CHOICES = {(name, widget["name"]): widget["options"]["choices"] for name, node i
 AMOUNTS = CHOICES["amount-panes", "amount"]
 #: Of the trips from the place asked about, the share that goes to each place, and of those to it, the share that comes from there.
 GOING, COMING = CHOICES["place-maps", "measure"][:2]
+#: What the small maps can show: where the trips from the place asked about go, and where those to it come from.
+SHOWS = CHOICES["small-maps", "show"]
 #: The nodes that work out what the views draw.
 VIEWED = ("counts-by-place", "counts-by-time", "amounts-of-trips", "trip-ends", "small-map-cells")
 
@@ -408,6 +410,257 @@ def test_the_dashboards_page_stays_far_from_its_limit(run, settings, most):
 
 
 # ---------------------------------------------------------------------------
+# What is not there gets no number, and what is there is not left out
+# ---------------------------------------------------------------------------
+
+def _with_edits(monkeypatch, *edits, at_first=True):
+    """The dataflow with these edits in *Queries*, as its map's form writes them; without the one it opens with when *at_first* is off."""
+    node = NODES["drawn-queries"]
+    before, rest = node["content"].split("], key=")
+    if not at_first:
+        before = before[:before.index("[") + 1] + "\n"
+    monkeypatch.setitem(node, "content", before + "".join(f"    {edit!r},\n" for edit in edits) + "], key=" + rest)
+
+
+def _drawn(layer: str, kind: str, corners: list, **values) -> dict:
+    return {"op": "add", "id": 1, "layer": layer, "crs": "EPSG:4326", "values": values, "geometry": {"type": kind, "coordinates": [corners] if kind == "Polygon" else corners}}
+
+
+#: A region of the city's south end, and an arrow from Harlem into it.
+SOUTH_END = [[-74.02, 40.70], [-73.98, 40.70], [-73.98, 40.725], [-74.02, 40.725], [-74.02, 40.70]]
+ARROW = [[-73.945, 40.811], [-74.0, 40.712]]
+
+
+@pytest.mark.parametrize("end, here, there, unasked, has, lacks", [
+    ("start there", "start there", "end there", COMING, "91,000 start", "end"), ("end there", "end there", "start there", GOING, "201,000 end", "start"),
+], ids=["by its starts", "by its ends"])
+def test_an_end_that_is_not_asked_for_has_no_number(run, end, here, there, unasked, has, lacks):
+    """Of a query by one end alone, no view says that the other end has no trip: it was not asked for."""
+    settings = ask(end=end)
+    hours, series, _ = run.of("counts-by-time", settings)
+    fifth = hours[hours["number"] == 5]
+    assert fifth[there].isna().all() and fifth.loc[fifth["of"] == there, "trips"].isna().all() and (fifth.loc[fifth["of"] == here, "trips"] > 0).all()
+    assert series.loc[series["number"] == 5, "of"].unique().tolist() == [here]
+    assert fifth["says"].unique().tolist() == [has] and lacks not in fifth["says"].iloc[0]
+    assert fifth["balance"].unique().tolist() == [f"only its {end.split()[0]}s are asked for"]
+    assert hours.loc[hours["number"] == 1, ["says", "balance"]].drop_duplicates().to_numpy().tolist() == [["91,000 start, 201,000 end", "45 for every 100 that end"]]
+    places, _, _ = run.of("counts-by-place", settings)
+    asked_for = COMING if unasked == GOING else GOING
+    assert places[unasked].isna().all() and places[asked_for].notna().all() and places[asked_for].sum() > 90
+
+    maps, _, by_hour, _ = run.of("small-map-cells", settings)
+    show, other = SHOWS if unasked == GOING else SHOWS[::-1]
+    own = maps[(maps["split"] != "query") & (maps["show"] == show)]
+    assert own["trips"].isna().all() and not by_hour["map"].isin(own["map"]).any()
+    assert own["says"].str.contains(f"only the trips that {end} are asked for. Under Show, choose {other}", regex=False).all()
+    of_queries = maps[(maps["split"] == "query") & (maps["show"] == show)]
+    assert of_queries["trips"].notna().tolist() == [True] * 4 + [False]
+
+
+def test_a_place_where_no_trip_starts_or_ends_has_a_zero(run):
+    """That was asked for. A share of no trip at all is still no number."""
+    settings = ask(place="Woodrow")
+    fifth = run.of("counts-by-time", settings)[0].query("number == 5")
+    assert (fifth[["start there", "end there"]] == 0).all(axis=None) and fifth["balance"].unique().tolist() == ["none ends there"]
+    assert run.of("counts-by-place", settings)[0][[GOING, COMING]].isna().all(axis=None)
+    maps = run.of("small-map-cells", settings)[0]
+    assert (maps.loc[maps["split"] != "query", "trips"] == 0).all()
+
+
+def test_the_second_map_is_gray_where_its_measure_has_no_number():
+    """Autark draws a layer whose measure has no number at all in the layer's own color, and refuses to run when that layer has the legend.
+    The map's legend is then that of its only other layer colored by value, so there is none."""
+    balance, measure = json.loads(NODES["place-maps"]["content"].replace("[!! measure !!]", "a measure"))["map"]
+    (layer,) = [layer for layer in measure["layerRefs"] if layer.get("getFnv") == "a measure"]
+    assert layer["color"] and layer["isColorMap"] is True and "legend" not in layer
+    assert [layer["title"] for layer in measure["layerRefs"] if "getFnv" in layer] == ["a measure"]
+    assert [layer["getFnv"] for layer in balance["layerRefs"] if layer.get("legend")] == ["color"]
+
+
+def test_trips_under_way_are_counted_in_each_hour_of_the_window(run):
+    """Of the 60 trips that start from 8:00 to 8:59 on Monday and take ten minutes, ten are still under way at nine, when none starts."""
+    given = _rough_city()
+    _, series, _ = run.of("counts-by-time", given=given)
+    assert series.groupby("of").size().to_dict() == {"end there": 48, "start there": 48}, "two days of 24 hours"
+    ends = series[series["of"] == "end there"].set_index("at")
+    assert ends.loc["2019-05-06 08:00", ["trips", "under way"]].tolist() == [120, 120] and ends.loc["2019-05-06 09:00", ["trips", "under way"]].tolist() == [0, 20]
+    assert ends["under way"].sum() == 120 + 20 + 2 + 2
+    # The hours that a visitor leaves out are no hours of the window.
+    _, series, _ = run.of("counts-by-time", which(hours="the ticked hours", ticked_hours=["8", "18"]), given)
+    assert series["at"].dt.hour.unique().tolist() == [8, 18] and series.loc[series["of"] == "end there", "under way"].sum() == 120
+    assert "'Under way an hour, mean of each ' + step" in NODES["through-the-days"]["content"]
+
+
+def test_all_trips_under_way_in_harlem_are_counted(run):
+    """Held to a count of the trips themselves, hour by hour, of a week in which hours pass with no trip from there."""
+    import pandas as pd
+
+    settings = which(first="Friday 4 January 2013", span="a week")
+    _, series, _ = run.of("counts-by-time", settings)
+    trips = run.of("matched-trips", settings)["matches"].query("number == 1 and starts_here")
+    counted = series[(series["number"] == 1) & (series["of"] == "start there")].set_index("at")
+    first, last = trips["started"].dt.floor("h"), trips[["started", "ended"]].max(axis=1).dt.floor("h")
+    assert len(counted) == 7 * 24 and (counted["trips"] == 0).any()
+    for hour, row in counted.iterrows():
+        assert row["under way"] == 100 * ((first <= hour) & (last >= hour)).sum(), hour
+    assert counted.loc[counted["trips"] == 0, "under way"].sum() > 0 and isinstance(counted.index, pd.DatetimeIndex)
+
+
+def test_going_to_starts_from_a_region_too(run, monkeypatch):
+    """What the first query holds is every place and region with its name, and each is a start."""
+    monkeypatch.setitem(NODES["city-places"], "content", NODES["city-places"]["content"].replace("places[\"query\"] = places[\"place\"].map(asked)", "places[\"query\"] = None"))
+    _with_edits(monkeypatch, _drawn("regions", "Polygon", SOUTH_END, query="the south end", counts="either"))
+    trips = run.of("matched-trips", ask(going_to="Midtown"))["queries"].set_index("query")["trips"]
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+
+    every = run.of("matched-trips")["trips"]
+    inside = gpd.GeoSeries(gpd.points_from_xy(every["start_lon"], every["start_lat"]), crs=4326).intersects(Polygon(SOUTH_END)).to_numpy()
+    assert trips.to_dict() == {"the south end": trips["the south end"], "the south end to Midtown": (inside & (every["end_place"] == "Midtown")).sum()} and trips.min() > 100
+
+
+def test_going_to_starts_from_the_places_and_the_region_of_one_query(run, monkeypatch):
+    _with_edits(monkeypatch, _drawn("regions", "Polygon", SOUTH_END, query="Harlem, East Harlem", counts="either"))
+    alone = run.of("matched-trips", ask(going_to="Midtown"))["queries"].set_index("query")["trips"]["Harlem, East Harlem to Midtown"]
+    assert alone > 61 + 100, "the 61 of the two neighborhoods, and those of the region"
+
+
+def test_going_to_is_left_out_where_the_first_query_is_an_arrow(run, monkeypatch, capsys):
+    monkeypatch.setitem(NODES["city-places"], "content", NODES["city-places"]["content"].replace("places[\"query\"] = places[\"place\"].map(asked)", "places[\"query\"] = None"))
+    _with_edits(monkeypatch, _drawn("arrows", "LineString", ARROW, query="downtown"))
+    asked = run.of("asked-about", ask(going_to="Midtown"))
+    assert asked["about"]["name"].tolist() == ["downtown"]
+    assert "downtown has no place and no region to go from, so Going to is left out. Pick a place under Place" in capsys.readouterr().out
+    assert run.of("matched-trips", ask(going_to="Midtown"))["queries"]["query"].tolist() == ["downtown"]
+
+
+def test_all_trips_to_a_place_are_those_that_end_there(run):
+    table = run.of("matched-trips", ask(place="all trips", going_to="Midtown", others=False))["queries"]
+    assert table[["query", "counts"]].to_numpy().tolist() == [["To Midtown", "end"]] and 0 < table["trips"].iloc[0] < 42_854
+
+
+def test_a_name_with_blanks_around_it_is_the_same_name(run):
+    given = _rough_city()
+    places = given["city-places"]["places"]
+    given["city-places"]["places"] = places.assign(place=[" Sé", "Bairro B1 ", "Luz", "Brás"], query=["centro ", None, None, " "])
+    lists = run.of("menu-lists", given=given)
+    assert lists["places"][2:] == ["Bairro B1", "Brás", "Luz", "Sé"]
+    for settings, taken in ((ask(place="Bairro B1", others=False), {"Bairro B1": 90}), (ask(place="Bairro B1", going_to="Sé", others=False), {"Bairro B1 to Sé": 60})):
+        table = run.of("matched-trips", settings, given)["queries"]
+        assert dict(zip(table["query"], table["trips"])) == taken, settings
+    counted = run.of("counts-by-place", given=given)[0]
+    assert dict(zip(counted["place"].str.strip(), counted["trips that end"])) == {"Sé": 124, "Bairro B1": 60, "Luz": 0, "Brás": 0}
+
+
+@pytest.mark.parametrize("settings", [ask(place="JFK Airport", others=False), ask(place="JFK Airport"), ask(place="Harlem", going_to="JFK Airport", others=False)],
+                         ids=["alone", "beside the others", "as where they go"])
+def test_a_place_that_was_taken_off_the_map_is_told_and_takes_no_trip(run, monkeypatch, capsys, settings):
+    """The menus list the places as they are loaded. An answer with every trip would be of another question."""
+    _with_edits(monkeypatch, {"op": "remove", "ids": ["JFK Airport"]})
+    table, asked = run.of("matched-trips", settings)["queries"], run.of("asked-about", settings)
+    (about,) = asked["about"]["name"]
+    assert "no place here" in about and table.loc[table["query"] == about, "trips"].tolist() == [0] and "All trips" not in table["query"].tolist()
+    assert "JFK Airport is no place of the map in Queries, so this query takes no trip. Pick another" in capsys.readouterr().out
+    for view in VIEWED:
+        run.of(view, settings)
+
+
+#: Names that the nodes give to columns of their own.
+OWN_NAMES = ["minutes", "kilometres", "fare a km", "km an hour", "hour of the day", "number", "query", "match", "shown", "window", "at", "of", "hour", "map", "x", "y", "count", "size",
+             "trips", "starts_here", "start_x", "end_place", "geometry", "says", "level_0", "index"]
+
+
+def test_a_column_of_the_trips_own_stops_no_node_whatever_its_name(run):
+    given = _rough_city()
+    trips = given["taxi-records"]
+    usual = {view: run.of(view, given=given) for view in VIEWED}
+    odd = {"taxi-records": trips.assign(**{name: 7.5 for name in OWN_NAMES}, espera=trips["started"] - trips["started"].min(), pedágio=3.5), "city-places": given["city-places"]}
+    for view, told in usual.items():
+        made = run.of(view, given=odd)
+        assert [len(table) for table in _tables(made)] == [len(table) for table in _tables(told)], view
+    dots, _, _ = run.of("amounts-of-trips", given=odd)
+    assert dots["minutes"].max() == 15 and dots["kilometres"].max() == 4 and (dots["pedágio"] == 3.5).all(), "the menus' own amounts, and a toll as it came"
+
+
+def _of_the_series(series, show: str) -> float:
+    """What *Through the days* makes of a table of sums, all of its rows as one step, for one choice of **Show**."""
+    how = re.search(rf"show === '{show}' \? (.*?) : (?:show ===|null)", NODES["through-the-days"]["content"]).group(1)
+    how = re.sub(r"datum(?:\.(\w+)|\['([^']+)'\])", lambda found: f"held[{(found[1] or found[2])!r}]", how)
+    return eval(how, {"held": series.sum(numeric_only=True).to_dict()})  # noqa: S307 - the example's own arithmetic
+
+
+@pytest.mark.parametrize("share", [0.3, 1], ids=["a share", "every trip on file"])
+def test_a_mean_divides_by_the_trips_that_have_the_value_and_nothing_is_rounded_before(run, share):
+    """Of four trips from one place, one lacks its distance, one its fare and two their tip. The map and the chart say the same."""
+    import pandas as pd
+
+    given = _rough_city()
+    trips = given["taxi-records"].iloc[:4].assign(share=share, distance=[0.42, 1.37, None, 2.0], fare=[4.0, 6.5, 9.0, None], tip=[1.0, None, None, 0.5])
+    given = {**given, "taxi-records": trips}
+    settings = ask(place="12", others=False)
+    _, series, _ = run.of("counts-by-time", settings, given)
+    series = series[series["of"] == "start there"]
+    right = {"fare a trip": 19.5 / 3, "tip a trip": 0.75, "fare a km": 10.5 / 1.79, "tip a km": 1.5 / 2.42, "km a trip": 3.79 / 3, "minutes a trip": 10, "km an hour": 60 * 3.79 / 30}
+    assert {show: _of_the_series(series, show) for show in right} == pytest.approx(right)
+    place = run.of("counts-by-place", settings, given)[0].set_index("place").loc[12]
+    assert place[["fare a km", "tip a trip", "minutes a trip"]].tolist() == pytest.approx([right["fare a km"], right["tip a trip"], 10], abs=0.006)
+    assert _of_the_series(series, "trips") == pytest.approx(4 / share)
+    # One trip in an hour of its own keeps its own distance.
+    alone = pd.concat([trips.iloc[:1].assign(started=lambda one: one["started"] + pd.Timedelta(hours=3), ended=lambda one: one["ended"] + pd.Timedelta(hours=3)), trips.iloc[1:]])
+    _, series, _ = run.of("counts-by-time", settings, {**given, "taxi-records": alone})
+    assert _of_the_series(series[series["at"].dt.hour == 11], "km a trip") == pytest.approx(0.42)
+
+
+def test_a_day_with_no_amount_on_record_has_none(run):
+    """Nobody recorded a tip there. An hour in which no trip starts does not turn that into a zero."""
+    _, series, _ = run.of("counts-by-time", given=_rough_city())
+    how = re.search(r"show === 'tips' \? (.*?) : show ===", NODES["through-the-days"]["content"]).group(1)
+    assert series["with a tip"].sum() == 0 < series["trips"].sum() and "datum['with a tip']" in how
+
+
+def test_an_end_that_lies_nowhere_near_is_left_out_of_the_maps(run):
+    """Where nobody recorded an end some files say 0, 0, and others 999, 999. The zone of the city has no place for either."""
+    import numpy as np
+
+    given = _rough_city()
+    trips = given["taxi-records"].copy()
+    trips.loc[[0, 1], ["start_lon", "start_lat"]] = [[999.0, 999.0], [45.0, 0.0]]
+    trips.loc[2, ["end_lon", "end_lat"]] = [999.0, 999.0]
+    given = {**given, "taxi-records": trips}
+    ends, usual = run.of("trip-ends", given=given), run.of("trip-ends", given=_rough_city())
+    assert (len(ends["starts"]), len(ends["ends"])) == (90, 91) and np.isfinite(ends["starts"].get_coordinates()).all(axis=None)
+    assert ends["seen_from"].distance(usual["seen_from"], align=False).iloc[0] < 200, "the maps open where they did"
+    maps, cells, _, outlines = run.of("small-map-cells", given=given)
+    assert len(cells) > 0 and outlines["shape"].nunique() == 2 and maps.loc[maps["split"] == "query", "trips"].tolist() == [64, 122]
+
+
+@pytest.mark.parametrize("first, last, said", [
+    ("2020-01-05", "2021-01-19", "5 January 2020 to 19 January 2021"), ("2020-03-02", "2021-03-01", "2 March 2020 to 1 March 2021"),
+    ("2019-12-28", "2020-01-06", "28 December 2019 to 6 January 2020"), ("2020-03-02", "2020-04-01", "2 March to 1 April 2020"), ("2020-03-02", "2020-03-09", "2 to 9 March 2020"),
+])
+def test_a_span_over_two_years_names_both(run, first, last, said):
+    import pandas as pd
+
+    given = _rough_city()
+    trips = given["taxi-records"].iloc[:2].assign(started=pd.to_datetime([f"{first} 08:00", f"{last} 09:00"]), ended=pd.to_datetime([f"{first} 08:10", f"{last} 09:10"]))
+    assert run.of("trips-that-pass", given={**given, "taxi-records": trips})["shown"].unique().tolist() == [said]
+
+
+def test_the_places_ask_for_either_end_without_the_edit_that_says_so(run, monkeypatch):
+    _with_edits(monkeypatch, at_first=False)
+    for name in ("the first", "the first, by its starts", "from the first to another", "one that is there already", "one place of the first", "another place"):
+        settings, about, taken, queries = ASKED[name]
+        table = run.of("matched-trips", ask(**settings))["queries"]
+        assert len(table) == queries and table.loc[table["query"] == about, "trips"].tolist() == [taken], name
+
+
+def test_the_first_14_days_are_named_where_there_are_more(run):
+    for settings, cut in (({}, True), (which(first="Friday 4 January 2013", span="two weeks"), False)):
+        maps = run.of("small-map-cells", settings)[0]
+        assert maps.loc[maps["split"] == "day", "says"].str.endswith(", the first 14 days").all() == cut and maps["of"].max() == 14
+
+
+# ---------------------------------------------------------------------------
 # The walkthrough
 # ---------------------------------------------------------------------------
 
@@ -450,7 +703,8 @@ def _told(run) -> list[str]:
     long = known["minutes"].between(20, 32).groupby(known["number"].map(names)).mean()
     lit = matches.set_index("match").loc[dots.loc[dots["minutes"].between(20, 32), "match"]]
     ends, starts = (lit[end].isin(["Harlem", "East Harlem"]).sum() for end in ("end_place", "start_place"))
-    night = run.of("counts-by-time", {**ask(place="JFK Airport"), **which(hours="nights")})[0].set_index("query").loc["JFK Airport"].iloc[0]
+    night = run.of("counts-by-place", which(hours="nights"))[0].set_index("place")["starts for every 100 ends"]
+    assert math.isnan(night["JFK Airport"]) and night.idxmax() == "LaGuardia Airport"
     others = ["Midtown", "Upper East Side", "The Villages"]
     assert (closest < 100).all() and with_tip["mean"].idxmax() == recorded.idxmin() == "Harlem, East Harlem"
     return [
@@ -471,7 +725,7 @@ def _told(run) -> list[str]:
         f"cells of {run.of('trip-ends')['density'].res[0]:.0f} metres",
         f"{long['Harlem, East Harlem']:.0%} of Harlem's trips take that long, and {long[others].max():.0%} of the others'.",
         f"about {round(ends, -1)} of the lit trips end in Harlem or East Harlem, and about {round(starts, -1)} start there.",
-        f"At **nights**, {100 * night['start there'] / night['end there']:.0f} trips start at JFK Airport for every 100 that end there.",
+        f"At **nights**, {night['LaGuardia Airport']:.0f} trips start at LaGuardia Airport for every 100 that end there, and JFK Airport has too few to say.",
         f"a tip is {tip['Harlem, East Harlem']:.2f} dollars, less than from Midtown ({tip['Midtown']:.2f}) or the Villages ({tip['The Villages']:.2f}).",
         f"Over the trips with a tip on record it is {with_tip['mean'].max():.2f}, the most of the four.",
         f"Harlem has the fewest trips with one: {recorded['Harlem, East Harlem']:.0%}, where the others have {recorded[others].min():.0%} to {recorded[others].max():.0%}.",
