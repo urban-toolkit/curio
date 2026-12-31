@@ -14,7 +14,8 @@ const VALUE_ENVELOPES = new Set(["int", "float", "bool", "str", "list", "dict", 
  * sandbox/util/parsers.py). */
 const FRAME_ENVELOPES = new Set(["dataframe", "geodataframe", "raster"]);
 
-function isEnvelope(value: unknown): value is { dataType: string; data: unknown } {
+/** Whether *value* is an envelope of the sandbox's, around whatever it holds. */
+export function isEnvelope(value: unknown): value is { dataType: string; data: unknown } {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     && typeof (value as { dataType?: unknown }).dataType === "string" && "data" in value;
 }

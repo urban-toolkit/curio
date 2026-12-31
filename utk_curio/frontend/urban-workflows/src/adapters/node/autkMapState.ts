@@ -563,6 +563,18 @@ export type MapDrawing = {
     terrainTiles: { readyTiles: number; failedTiles: number; complete: boolean } | null;
     /** The map tiles under its layers and how they have loaded (`basemap`), or null for a map without them. */
     tiles: DrawnTiles | null;
+    /** The map's lens and the layers in it (`lens`, `isLens`), or null for a map that shows none. */
+    lens: DrawnLens | null;
+};
+
+/** A map's lens as it is drawn. */
+export type DrawnLens = {
+    /** West, south, east and north, in the units of the map's workspace. */
+    bounds: number[];
+    /** Where its south-west and its north-east corner are on the canvas: how far from the left and from the top, each from 0 to 1. */
+    corners: [southWest: [number, number], northEast: [number, number]];
+    /** The layers drawn inside it alone, by their ids. */
+    layers: string[];
 };
 
 /**
@@ -626,6 +638,25 @@ function grammarAnswer(grammar: unknown, ask: 'getFlowRows' | 'getBuildingAnalys
     }
 }
 
+/** Where *map* draws its lens, on the ground and on its canvas, from its camera (`DrawnLens`), or null when it shows none. */
+function drawnLens(map: any): DrawnLens | null {
+    if (!map.lens || typeof map.camera?.getViewProjectionMatrix !== 'function') return null;
+    const bounds: number[] = Array.from(map.lens as ArrayLike<number>, Number);
+    const [west, south, east, north] = bounds;
+    const [originX, originY] = map.layerManager.origin as number[];
+    const m = map.camera.getViewProjectionMatrix() as ArrayLike<number>;
+    const onCanvas = (groundX: number, groundY: number): [number, number] => {
+        const [x, y] = [groundX - originX, groundY - originY];
+        const w = m[3] * x + m[7] * y + m[15];
+        return [((m[0] * x + m[4] * y + m[12]) / w + 1) / 2, (1 - (m[1] * x + m[5] * y + m[13]) / w) / 2];
+    };
+    return {
+        bounds,
+        corners: [onCanvas(west, south), onCanvas(east, north)],
+        layers: layersOf(map).flatMap((layer) => (layer?.layerRenderInfo?.isLens ? [String(idOf(layer))] : [])),
+    };
+}
+
 /**
  * What map *index* of *grammar* draws of the keys a document writes on a map
  * and its layers, read from autk-map's own objects: each layer's type, the
@@ -633,7 +664,8 @@ function grammarAnswer(grammar: unknown, ask: 'getFlowRows' | 'getBuildingAnalys
  * its points, the size of its points and what a raster draws, the layer its
  * legend shows and the labels of its color scale, whether its menu and
  * legend are on the page, the heights of its terrain and how its terrain
- * tiles loaded, the map tiles under its layers and how they loaded, its named
+ * tiles loaded, the map tiles under its layers and how they loaded, where its
+ * lens is and the layers in it, its named
  * selections, and what the grammar read of its trips
  * and measured of its buildings. The drawing tools a Map Editor node puts on
  * the map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
@@ -695,6 +727,7 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
             ? { readyTiles: Number(tiles.readyTiles), failedTiles: Number(tiles.failedTiles), complete: tiles.complete === true }
             : null,
         tiles: drawnTilesOf(map),
+        lens: drawnLens(map),
     };
 }
 

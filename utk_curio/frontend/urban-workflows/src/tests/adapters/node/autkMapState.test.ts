@@ -414,6 +414,21 @@ describe("each building's top, as a buildings layer draws it", () => {
     expect(mapDrawingOf(terrainMap({ heightSource: { ...heightSource, levels: [] } })).terrain).toBeNull();
   });
 
+  test("a map's lens is read where it is on the ground and on the canvas, with the layers in it", () => {
+    // A map of 200 by 100 units around (1000, 2000), whose matrix, column by column, takes a unit to 1/100 across and 1/50 up.
+    const layer = (id: string, isLens?: boolean) => ({ layerInfo: { id, typeLayer: "polygons" }, layerRenderInfo: { isLens } });
+    const lensMap = (lens: number[] | null) => ({ maps: [{
+      lens,
+      layerManager: { layers: [layer("rain"), layer("humidity", true)], origin: [1000, 2000] },
+      camera: { getViewProjectionMatrix: () => [0.01, 0, 0, 0, 0, 0.02, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] },
+    }] });
+    const { bounds, corners, layers } = mapDrawingOf(lensMap([950, 1975, 1050, 2050])).lens;
+    expect({ bounds, layers }).toEqual({ bounds: [950, 1975, 1050, 2050], layers: ["humidity"] });
+    // Half a view west of the middle and half a view south; half a view east and up to the canvas's top.
+    [[0.25, 0.75], [0.75, 0]].forEach((corner, at) => corner.forEach((place, i) => expect(corners[at][i]).toBeCloseTo(place, 10)));
+    expect(mapDrawingOf(lensMap(null)).lens).toBeNull();
+  });
+
   test("a building drawn with no point has no top, and the one after it keeps its own", () => {
     // The second tower drew nothing: its running count stays at the first's.
     const drawn = drawnTowers(towers([30, 45], [8, 8, 16]));

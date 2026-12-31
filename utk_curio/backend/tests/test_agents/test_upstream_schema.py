@@ -74,6 +74,12 @@ class TestSummarize:
         assert s["kind"] == "parts"
         assert [p["kind"] for p in s["parts"]] == ["geotable", "table"]
 
+    def test_each_table_of_a_tuple_or_a_list_has_the_rows_its_own_preview_says(self):
+        # A preview cuts each of them to its first rows, and marks each.
+        for kind in ("outputs", "list"):
+            cut = {"dataType": kind, "data": [{**BOUNDARIES, "totalRows": 40_000}, POPULATION]}
+            assert [p["rowCount"] for p in us.summarize(cut)["parts"]] == [40_000, 77], kind
+
     def test_a_list_is_described_up_to_as_many_parts_as_an_input_contract_lists(self):
         # The Merge Flow's five-input cap is gone (#662): a node takes as many
         # inputs as its circles, and the description stops where the input

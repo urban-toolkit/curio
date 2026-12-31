@@ -2,9 +2,9 @@
  * The words a node and the agents' document check tell a document whose views
  * autk-grammar refuses (autkGrammar.json's `viewRules`, contracts/autkGrammar
  * `autkViewProblem`) are the grammar's own, read from the build the app
- * bundles: its run refuses the same documents' ids with the same sentence as
- * it starts, and its sentences of links, which it says once it drew, are in
- * its code, as is what it tells one that selects tiles on terrain
+ * bundles: its run refuses the same documents' ids and shared lenses with the
+ * same sentence as it starts, and its sentences of links, which it says once
+ * it drew, are in its code, as is what it tells one that selects tiles on terrain
  * (`tilesOnTerrain`, `autkTilesOnTerrainProblem`). The stand-in of `arrangeViews` the node's suites use
  * (_support/autkArrangeViews) places every view where the grammar's does.
  */
@@ -48,7 +48,9 @@ function ruleOf(sentence: string): string | undefined {
 }
 
 /** The rules the grammar checks as its run starts; it checks the others, of links, once it drew. */
-const AT_THE_START = ["emptyId", "sharedId", "plotsWithoutIds", "plotIdIsDataRef"];
+const AT_THE_START = [
+  "emptyId", "sharedId", "plotsWithoutIds", "plotIdIsDataRef", "lensMap", "lensMissing", "lensShared", "lensWorkspace",
+];
 
 const grammar = () => require("@urban-toolkit/autk-grammar");
 
