@@ -262,6 +262,7 @@ from .canvas_authoring import (  # noqa: F401
     read_node_output_text,
     _OUTPUT_ARTIFACT_JS,
     activate_header_icon,
+    leave_every_node,
     point_at_node,
     press_header_button,
     select_node,

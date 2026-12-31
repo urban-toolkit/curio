@@ -1429,6 +1429,21 @@ def point_at_node(page, node_id: str) -> None:
     page.mouse.move(*spot["point"])
 
 
+def leave_every_node(page) -> None:
+    """Click the empty canvas, as a person does once done with a node.
+
+    None is then selected, focused or under the pointer, so every header is at
+    rest: it says how its node's last run went, where its buttons show otherwise.
+    Call it before reading that word, or before a picture of a node that a later
+    one is compared with: a click that selects another node changes the header.
+    """
+    page.mouse.click(*park_pointer(page, bare=True))
+    page.wait_for_function(
+        "() => !document.querySelector('.curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu)')",
+        timeout=10000,
+    )
+
+
 def press_header_button(page, node_id: str, name: str) -> None:
     """Press *name* ("Delete node", "Minimize"), a button of *node_id*'s header,
     as a person does: with the mouse, which shows it first."""

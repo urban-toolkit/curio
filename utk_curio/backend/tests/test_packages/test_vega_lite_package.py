@@ -276,16 +276,18 @@ def test_each_chart_is_a_vega_lite_node_with_a_starter_of_its_own(template_id):
     """It draws with the Vega-Lite node's behavior and grammar, takes one input
     per scenario on circles that grow as the Vega-Lite node's do, hands its
     input on as the Vega-Lite node does, and opens with its starter, which is
-    its whole content."""
+    its whole content. Its icon, which says what it is once somebody renames
+    it, is no other chart's."""
     template = _template(template_id)
     builtin = {t["id"]: t for t in json.loads(BUILTIN.read_text(encoding="utf-8"))["templates"]}["vis-vega"]
     expected = {
         "behavior": "vega", "editor": "grammar", "grammarId": "vega-lite", "engine": "python",
         "hasCode": False, "hasGrammar": True, "hasWidgets": True,
-        "badge": "VEGA", "category": "vis_grammar", "iconRef": "fa-solid:chart-line",
+        "badge": "VEGA", "category": "vis_grammar",
     }
     assert {key: template.get(key) for key in expected} == expected
     assert {key: builtin.get(key) for key in expected} == expected, "the Vega-Lite node itself changed"
+    assert [t["id"] for t in _manifest()["templates"] if t["iconRef"] == template["iconRef"]] == [template_id]
     assert template["inputPorts"] == [{"cardinality": "[1,n]", "types": ["DATAFRAME", "GEODATAFRAME"]}]
     assert template["inputPorts"] == builtin["inputPorts"]
     assert template["outputPorts"] == [{"cardinality": "1", "types": builtin["outputPorts"][0]["types"]}]

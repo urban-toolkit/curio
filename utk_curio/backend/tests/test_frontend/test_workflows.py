@@ -60,6 +60,7 @@ from .utils import (
     _LIT_MARKS_JS,
     frame_nodes,
     keep_drawing,
+    leave_every_node,
     lit_marks,
     mark_point,
     save_interaction_frame,
@@ -1416,6 +1417,8 @@ class TestWorkflowCanvas:
         # idle first, as the captures do; a node that never stops fails here,
         # named, and any node still running is noted in the report.
         _wait_for_no_node_running(self.page, report_as="running after the last Play")
+        # The node whose tab a click opened last is still selected.
+        leave_every_node(self.page)
 
         # A batched Autark compute reads every feature of its layer.
         # autk-grammar logs "[autk-grammar] batched compute ..." only when it
@@ -1801,8 +1804,10 @@ class TestWorkflowCanvas:
         # Before the gesture, while the pointer may still move: an error toast
         # stays until it is closed (example 17's two refusing nodes leave one
         # each, over the bar chart), and the frames never sweep, so that a
-        # held hover is not let go.
+        # held hover is not let go. With no node selected, the gesture's own
+        # selection of the source leaves the target's header as it is.
         dismiss_toasts(page)
+        leave_every_node(page)
         frame_nodes(page, [step.source, step.target])
         _wait_for_no_node_running(page)
         for node_id in (step.source, step.target):
@@ -1917,6 +1922,7 @@ class TestWorkflowCanvas:
         try:
             with canvas_painted_at_shown_zoom(page):
                 dismiss_toasts(page)
+                leave_every_node(page)
                 frame_nodes(page, [step.source, step.target])
                 _wait_for_no_node_running(page)
                 for node_id in (step.source, step.target):
