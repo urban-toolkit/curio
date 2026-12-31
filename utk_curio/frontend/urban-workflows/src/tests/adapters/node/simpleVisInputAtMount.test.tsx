@@ -9,11 +9,13 @@
  * run 40545118565: "the table never showed the twelve months").
  *
  * Read at mount, the input is no new run: it is filed in no provenance and
- * sent no further, as a later input is.
+ * sent no further, as a later input is. A later one that brings nothing new
+ * here (utils/restoredInput) is sent on, and is no run either.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react';
 import { useSimpleVisBehavior } from '../../../adapters/node/simpleVisBehavior';
+import { markOnlyShown } from '../../../utils/restoredInput';
 
 const mockProvenance = jest.fn();
 jest.mock('reactflow', () => ({ useEdges: () => [{ source: 'months', target: 'sv-1' }] }));
@@ -92,6 +94,23 @@ test('read at mount, the input is filed in no provenance and sent no further; th
   });
   expect(mockProvenance).toHaveBeenCalledTimes(1);
   expect(data.outputCallback).toHaveBeenCalledWith('sv-1', next);
+});
+
+test('a later input that is only shown here is sent on, and filed in no provenance', async () => {
+  api.fetchData.mockResolvedValue(MONTHS);
+  const nodeState = { setOutput: jest.fn() };
+  const data = base();
+  const view = render(<Harness data={{ ...data, input: '' }} nodeState={nodeState} />);
+  await act(async () => {});
+
+  const shown = { path: 'months-8', dataType: 'dataframe' };
+  markOnlyShown(shown);
+  await act(async () => {
+    view.rerender(<Harness data={{ ...data, input: shown }} nodeState={nodeState} />);
+  });
+  expect(view.container.textContent).toContain('February');
+  expect(data.outputCallback).toHaveBeenCalledWith('sv-1', shown);
+  expect(mockProvenance).not.toHaveBeenCalled();
 });
 
 test('an input it mounts with that carries its rows shows at once, with no read', async () => {
