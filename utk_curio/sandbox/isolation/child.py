@@ -604,30 +604,15 @@ def rebuild_input(spec, scratch_dir, accounts=()):
             value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"], accounts),
         )
 
-    if kind == "dataframe":
-        import pandas as pd
+    if kind in ("dataframe", "geodataframe"):
+        # A preview's read names how many rows it reads of each table
+        # (``reads._staged``): those alone are read (``codec.FirstRows``).
         from utk_curio.sandbox.util import codec
 
-        path = os.path.join(scratch_dir, spec["file"])
-        frame = pd.read_parquet(path)
-        frame = codec._restore_frame_from_parquet(
-            frame, spec.get("encoded_object_columns") or [], source=path
+        return codec.stored_table(
+            kind, os.path.join(scratch_dir, spec["file"]), spec.get("encoded_object_columns") or [],
+            spec.get("frame_metadata"), rows=spec.get("rows"),
         )
-        return codec.restore_table_metadata(frame, spec.get("frame_metadata"))
-
-    if kind == "geodataframe":
-        # A read of a geo table's first rows names how many it reads
-        # (``reads._staged``): those alone are read.
-        from utk_curio.sandbox.reads import geo_open
-        from utk_curio.sandbox.util import codec
-
-        frame = geo_open.geoframe(os.path.join(scratch_dir, spec["file"]), rows=spec.get("rows"))
-        frame = codec._restore_frame_from_parquet(
-            frame,
-            spec.get("encoded_object_columns") or [],
-            geometry_col=codec.active_geometry_name(frame),
-        )
-        return codec.restore_geo_table_metadata(frame, spec.get("frame_metadata"))
 
     if kind == "raster":
         from utk_curio.sandbox.reads import geo_open

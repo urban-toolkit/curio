@@ -188,6 +188,36 @@
       "says": "Link target \"town\" is not the id of a map of this specification."
     },
     {
+      "name": "maps that share the lens of one of them, in one workspace, named or not",
+      "spec": {"map": [{"id": "after", "lens": "before", "layerRefs": [{"dataRef": "input_0"}]}, {"id": "before", "workspace": "autk", "lens": {"dataRef": "input_1"}, "layerRefs": [{"dataRef": "input_0"}]}, {"lens": "before", "layerRefs": [{"dataRef": "input_0"}]}]},
+      "says": null
+    },
+    {
+      "name": "a lens of a name no map has",
+      "spec": {"map": [{"id": "before", "lens": {"dataRef": "input_1"}, "layerRefs": [{"dataRef": "input_0"}]}, {"lens": "befor", "layerRefs": [{"dataRef": "input_0"}]}]},
+      "says": "Map 1: lens \"befor\" is not the id of another map of this specification."
+    },
+    {
+      "name": "a lens of the map's own name",
+      "spec": {"map": {"id": "before", "lens": "before", "layerRefs": [{"dataRef": "input_0"}]}},
+      "says": "Map 0: lens \"before\" is not the id of another map of this specification."
+    },
+    {
+      "name": "a lens of a map that has none",
+      "spec": {"map": [{"id": "before", "layerRefs": [{"dataRef": "input_0"}]}, {"lens": "before", "layerRefs": [{"dataRef": "input_0"}]}]},
+      "says": "Map 1: lens \"before\" names a map that has no lens."
+    },
+    {
+      "name": "a lens of a map that shares another's",
+      "spec": {"map": [{"id": "before", "lens": {"dataRef": "input_1"}, "layerRefs": [{"dataRef": "input_0"}]}, {"id": "after", "lens": "before", "layerRefs": [{"dataRef": "input_0"}]}, {"lens": "after", "layerRefs": [{"dataRef": "input_0"}]}]},
+      "says": "Map 2: lens \"after\" names a map whose lens is that of \"before\": name that one."
+    },
+    {
+      "name": "a lens of a map of another workspace",
+      "spec": {"map": [{"id": "before", "workspace": "east", "lens": {"dataRef": "input_1"}, "layerRefs": [{"dataRef": "input_0"}]}, {"lens": "before", "layerRefs": [{"dataRef": "input_0"}]}]},
+      "says": "Map 1: lens \"before\" names a map of another workspace, and maps that share a lens read one."
+    },
+    {
       "name": "links in a document that draws no view are left to the document check",
       "spec": {"links": [{"source": "heights", "target": "city"}]},
       "says": null

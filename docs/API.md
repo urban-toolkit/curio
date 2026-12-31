@@ -122,6 +122,6 @@ Your open canvas shows the run as it goes. A node that nothing changed since its
 | `POST /api/projects/<id>/runs` | Runs it, or with `{"target": "<node id>"}` a node and those it reads from. With `"fresh": true`, that node, or every node, runs its code though nothing changed |
 | `GET /api/runs/<run id>` | Reads a run and its steps |
 | `POST /api/runs/<run id>/cancel?dataflow=<id>` | Stops a run |
-| `GET /api/projects/<id>/outputs/get-preview?fileName=<outputPath>` | Reads what a step returned, the first 100 rows of a table |
+| `GET /api/projects/<id>/outputs/get-preview?fileName=<outputPath>` | Reads what a step returned: the first 100 rows of a table, or of each table in a dict, a list or a tuple, with how many it has in `totalRows` |
 
 They are the calls Curio's own canvas makes, and a new release can change them.

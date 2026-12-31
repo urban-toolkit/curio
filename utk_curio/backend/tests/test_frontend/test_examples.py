@@ -253,11 +253,12 @@ EXAMPLE_INVARIANTS = [
       "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
       "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
     # 160 runs of a weather model: what to load, the runs, and the region with its
-    # Map Editor, its map and its edge; what there is to choose from, the settings
-    # and the time; for each of two maps its scheme and two Ensemble Maps; their
-    # differences and the three maps; Ensemble Over Time, a step for each of its
-    # three tables, and five charts. The Map Editor is linked to its map.
-    ("49-x-weather-heavy-rain.json", 28, 65,
+    # Map Editor, its map, and its edge with the lens's sheet; what there is to
+    # choose from, the settings and the time; for each of two maps its scheme and
+    # two Ensemble Maps; their differences and the three maps; Ensemble Over Time,
+    # a step for each of its three tables, and five charts. The Map Editor is
+    # linked to its map.
+    ("49-x-weather-heavy-rain.json", 28, 63,
      {"curio.builtin/note": 1, "curio.builtin/data-loading": 2, "curio.builtin/python-computation": 10,
       "curio.builtin/edit-features": 1, "curio.ensembles/ensemble-map": 4, "curio.ensembles/ensemble-over-time": 1,
       "curio.rasterization/raster-calculator": 2, "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 5}, True),

@@ -60,27 +60,17 @@ def artifact_envelope(values, options, folder):
     with the artifact's name (``filename``), written as the route writes
     JSON (``envelopes.envelope_json``). Each raster is named by the file its
     output names, as a read in the server names it
-    (``envelopes.with_stored_names``). A geo table read as its first rows
-    (``reads.FirstRows``) is answered as ``/get`` answers a page of a
-    table: ``preview``, ``previewRows`` and ``totalRows`` beside them. With
-    ``withoutRows``, each table inside a dict or a list is its columns alone
-    (``parsers.without_rows``)."""
-    from utk_curio.sandbox.reads import ENVELOPE_FILE, FirstRows, written_now
+    (``envelopes.with_stored_names``). Each table read as its first rows
+    (``codec.FirstRows``) is marked as its preview, as ``/get`` marks one it
+    reads itself. With ``withoutRows``, each table inside a dict or a list is
+    its columns alone (``parsers.without_rows``)."""
+    from utk_curio.sandbox.reads import ENVELOPE_FILE, written_now
     from utk_curio.sandbox.util import envelopes
     from utk_curio.sandbox.util.parsers import parseOutput, without_rows
 
-    value, total = values[0], None
-    if isinstance(value, FirstRows):
-        value, total = value.frame, value.total
-    if options.get("withoutRows"):
-        value = without_rows(value)
-    data = parseOutput(value)
+    data = parseOutput(without_rows(values[0]) if options.get("withoutRows") else values[0])
     envelopes.with_stored_names(data, options.get("names") or {}, folder)
     data["filename"] = options.get("filename")
-    if total is not None:
-        data["preview"] = True
-        data["previewRows"] = min(len(value), total)
-        data["totalRows"] = total
     with written_now(), open(os.path.join(folder, ENVELOPE_FILE), "w", encoding="utf-8") as handle:
         handle.write(envelopes.envelope_json(data))
     return None, [(ENVELOPE_FILE, "application/json")]

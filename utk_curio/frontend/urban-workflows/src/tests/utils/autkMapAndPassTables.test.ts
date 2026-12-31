@@ -5,7 +5,8 @@
  * - a map's `terrain` names the raster table its ground rises to, and its
  *   `flowData` the table of trips it draws, which the node reads from its
  *   input like any table a map draws, but by its columns alone, so it needs no
- *   geometry, and hands autk-db as a JSON table of its own;
+ *   geometry, and hands autk-db as a JSON table of its own; its `lens` can name
+ *   the table it starts at;
  * - a `windows` pass writes a table of points, one a window, and a `clusters`
  *   pass a row each, in place or under its own name; a node runs neither over
  *   a table with no rows, nor a pass over what one of them would write.
@@ -44,6 +45,14 @@ describe("a map's terrain", () => {
     const prepared = autkSourcesFrom(read(frame({ name: "dem", dataType: "raster" as any, payload: "the raster" })), spec);
     expect(prepared.rasters.map((raster) => raster.outputTableName)).toContain("input_0");
   });
+});
+
+test("a map's lens names a table the document reads: the one it starts at, though no layer draws it, in its map's workspace", () => {
+  const lens = { dataRef: "region" };
+  expect(documentTableRefs({ map: { lens, layerRefs: [{ dataRef: "zones" }] } }).sort()).toEqual(["region", "zones"]);
+  expect(documentTableRefs({ map: { workspace: "east", lens, layerRefs: [{ dataRef: "zones" }] } }).sort()).toEqual(["east/region", "east/zones"]);
+  // A box in degrees, and the lens of another map, name none.
+  expect(documentTableRefs({ map: [{ id: "a", lens: { bbox: [0, 0, 1, 1] }, layerRefs: [] }, { lens: "a", layerRefs: [] }] })).toEqual([]);
 });
 
 describe("a map's flowData", () => {

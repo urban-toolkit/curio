@@ -29,29 +29,28 @@ flowchart LR
   P[region-and-borders · Data Loading<br/>the region and the municipalities] --> E[drawn-region · Map Editor<br/>the region, to redraw]
   E --> RM[region-map · autk-grammar<br/>where the region is drawn]
   E <-.-> RM
-  E --> L[region-edge · Python<br/>the region's edge, to draw]
+  E --> L[region-edge · Python<br/>the region's edge, and a sheet for the lens]
   R --> C[menu-choices · Python<br/>what there is to choose from]
   C --> S[measure-settings · Python<br/>the process, the measure, the limits]
   C --> T[chosen-time · Python<br/>the time to show]
   subgraph Map 1
     S --> A1[map-1-scheme · Python<br/>the scheme of map 1]
     A1 --> A2[map-1-runs · Ensemble Map<br/>the first variable, in each cell]
-    A1 --> A3[map-1-lens · Ensemble Map<br/>the second one, in the region]
+    A1 --> A3[map-1-lens · Ensemble Map<br/>the second one, for the lens]
   end
   subgraph Map 2
     S --> B1[map-2-scheme · Python<br/>the scheme of map 2]
     B1 --> B2[map-2-runs · Ensemble Map<br/>the first variable, in each cell]
-    B1 --> B3[map-2-lens · Ensemble Map<br/>the second one, in the region]
+    B1 --> B3[map-2-lens · Ensemble Map<br/>the second one, for the lens]
   end
   R --> A2 & A3 & B2 & B3
   S --> A2 & A3 & B2 & B3
   T --> A2 & A3 & B2 & B3
-  E --> A3 & B3
   A2 --> D[map-difference · Raster Calculator<br/>map 1 less map 2]
   B2 --> D
-  A3 --> DL[lens-difference · Raster Calculator<br/>the same, in the region]
+  A3 --> DL[lens-difference · Raster Calculator<br/>the same, for the lens]
   B3 --> DL
-  A2 & B2 & D & A3 & B3 & DL & L --> M[three-maps · autk-grammar<br/>the three maps]
+  A2 & B2 & D & A3 & B3 & DL & L --> M[three-maps · autk-grammar<br/>the three maps, and their lens]
   R & S & E --> O[runs-and-schemes · Ensemble Over Time<br/>the region, at every time]
   O & S --> O1[by-run · Python<br/>the table by run]
   O & S --> O2[by-scheme · Python<br/>the table by scheme]
@@ -91,9 +90,10 @@ The dotted edge is an interaction edge: it carries what a person picks on the ma
 5. Pick another **Time**, or another **Scheme** for a map.
 6. In **Settings**, compare the runs by the **Planetary Boundary Layer**. With MYNN3, 20 of 80 runs reach 10 mm
    somewhere, and with MRF 1 of 80. By **Cumulus Convection**, BMJ has the most: 8.3% of the cells.
-7. Untick **Hide the lens** in **Maps**. Inside the region, the maps now show the share of the runs whose K-index
-   reaches 35 °C: 94% of the cells of Kessler's runs, and 13 to 29% of the other schemes'. A gray cell has no
-   value: the ground is too high there for the K-index.
+7. Untick **Hide the lens** in **Maps**. A frame opens on the region, on all three maps. Inside it they show the
+   share of the runs whose K-index reaches 35 °C: there, 94% of the cells of Kessler's runs, and 13 to 29% of the
+   other schemes'. A gray cell has no value: the ground is too high there for the K-index. Drag the lens by its
+   inside to look elsewhere, or by a side or a corner to resize it. It moves on all three maps, and nothing runs.
 8. The lens can also answer a question about both variables: of the runs with a high K-index, how many have the
    rain? In **Variables**, set **Maps and charts** to K-index and **Inside the lens** to Rain. In **Settings**, tick
    **Count inside the lens only the runs that reach the first limit**. In **Maps**, set the first scale to 0 to 100
@@ -102,7 +102,8 @@ The dotted edge is an interaction edge: it carries what a person picks on the ma
 To ask about another place, move the region on the canvas. In **Drawn region**, pick the layer `area`, choose
 **Edit** and click the region on **Region map**. Choose **Move whole area** and drag it with Shift held, or
 **Move points** to drag its corners. You can also **Remove** it, or **Add** another. Then click **Commit edits**:
-the lens, the outline and the charts all follow. With no region at all, the charts cover the whole grid.
+the outline and the charts follow, and so does the lens, wherever you dragged it. With no region at all, the
+charts cover the whole grid, and the lens has nowhere to start.
 
 ## Step 1: Load the runs and the place (`two-variables`, `runs-2011`, `region-and-borders`)
 
@@ -165,7 +166,7 @@ return ensemble_map(
 )
 ```
 
-`map-1-lens` does the same for the second variable, in the drawn region alone.
+`map-1-lens` does the same for the second variable.
 
 **Ensemble Over Time** looks at the region at every time. It hands on three tables: by run, by scheme, and by
 interval of values. A chart reads one table, so `by-run`, `by-scheme` and `by-interval` take one each, and number
@@ -173,21 +174,25 @@ the schemes so that each has one color in every chart.
 
 ## Step 4: Draw the maps and the charts
 
-`three-maps` draws each map in a pane of its own. The first raster is the first variable. Over it, when the lens
-shows, come a gray sheet and the second variable, both in the region alone.
+`three-maps` draws each map in a pane of its own. The first raster is the first variable. A gray sheet and the
+second variable come over it with `isLens`, so they show inside the [lens](../USAGE.md#a-lens) alone. The first map
+says where the lens starts, at the region, and the other two share it by that map's `id`.
 
 ```json
 {
   "layout": { "type": "horizontal", "gap": 10 },
   "map": [
     {
+      "id": "map-1",
+      "lens": { "dataRef": "area", "isSkip": [!! hidden !!] },
       "basemap": { "source": "osmLight" },
       "layerRefs": [
         { "dataRef": "[!! input_0 !!]", "title": "Map 1", "getFnv": "band_1", "colorMapRange": [!! scale !!] },
-        { "dataRef": "area", "color": "#b5b5b5", "isSkip": [!! hidden !!] },
-        { "dataRef": "[!! input_3 !!]", "title": "Lens on map 1", "colorMapRange": [!! lens_scale !!], "isSkip": [!! hidden !!] }
+        { "dataRef": "sheet", "color": "#b5b5b5", "isLens": true },
+        { "dataRef": "[!! input_3 !!]", "title": "Lens on map 1", "colorMapRange": [!! lens_scale !!], "isLens": true }
       ]
-    }
+    },
+    { "id": "map-2", "lens": "map-1" }
   ]
 }
 ```
@@ -216,8 +221,8 @@ These are findings of this port, not the paper's.
 - **Missing values are left out.** The paper's code stores a missing K-index as 0 and counts it.
 - **The band around a line** is twice the spread around the value shown, as in the paper's code and its figures.
   Its text says twice the standard deviation. For a mean, they are the same.
-- **The lens lies where the region is,** and follows it after **Commit edits**. In the paper's tool you drag the
-  lens on a map, which shows it at once, and it is apart from the region of the charts.
+- **The lens moves on any of the three maps,** and the region stays beside it. In the paper's tool you drag it on the
+  first map, and the region is gone while it shows.
 - **The lens on both variables** has no value where no run reaches the first limit. The paper's code says 0%.
 - **Two of its seven variables are here,** and one of its two storms. The runs of January 2020 are not published.
 - **Each cell has its own color.** The paper draws contours.

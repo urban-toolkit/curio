@@ -167,3 +167,7 @@ Trips of a table, drawn as points at the origins and destinations of the trips t
 ## map-ui
 
 The floating controls autk-map shows on a map, set apart: the menu and the legend, each shown unless it is set to false. The "made with autark" credit stays. A run refuses another key, and a value that is not true or false.
+
+## lens
+
+A rectangle that people drag over the map, by its inside to move it and by a side or a corner to resize it. It shows the layers with "isLens": true inside it alone, over those listed before them, so a second variable is read in its place, and a drag runs nothing. {"dataRef": "region"} starts it at the extent of a table, which no layer needs to draw, and {"bbox": [west, south, east, north]} at a box in degrees. "isSkip": true leaves it out, as a widget can. Maps share one lens when one of them has an "id" and the lens, and the "lens" of the others is that "id". The lens stays where a person left it when the node runs again, until the place it starts at moves.

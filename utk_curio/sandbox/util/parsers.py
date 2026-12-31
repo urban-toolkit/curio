@@ -40,6 +40,7 @@ from utk_curio.sandbox.util.codec import (
     PARQUET_DECODE_SIDECAR_SUFFIX,
     PART_LABEL,
     SPILL_SUFFIX,
+    FirstRows,
     TableNotWritten,
     _decode_object_cell_from_parquet,
     _duration_ticks,
@@ -77,6 +78,7 @@ from utk_curio.sandbox.util.codec import (
     spill_folder_beside,
     stored_crs_name,
     stored_index_levels,
+    stored_table,
     text_of_each_value,
 )
 from utk_curio.sandbox.util.rasters import is_dataset
@@ -220,15 +222,23 @@ def restore_parquet_sidecar(frame, path, *, geometry_col=None):
     return frame
 
 
-def load_dataset_parquet(path):
+def load_dataset_parquet(path, rows=None):
     """Read a dataset parquet written by :func:`save_dataset_parquet`, restoring
     any JSON-encoded object columns recorded in the ``<file>.decode.json`` sidecar.
 
     Reads as a GeoDataFrame when the file is GeoParquet
     (``tabular_preview.is_geoparquet``), through ``reads/geo_open.py``,
     otherwise, or when geopandas refuses it, a plain DataFrame. The inverse
-    of :func:`save_dataset_parquet`.
+    of :func:`save_dataset_parquet`. With *rows*, its first *rows* rows alone,
+    as the store's own table is read (``codec.stored_table``).
     """
+    if rows is not None:
+        frame_metadata, encoded_object_columns = _read_parquet_sidecar_meta(path)
+        if parquet_is_geo(path):
+            # A key geopandas refuses: the file is read as a plain table.
+            with contextlib.suppress(Exception):
+                return stored_table("geodataframe", path, encoded_object_columns, frame_metadata, rows=rows)
+        return stored_table("dataframe", path, encoded_object_columns, frame_metadata, rows=rows)
     frame = geoparquet_frame(path)
     if frame is not None:
         geometry_col = active_geometry_name(frame)
@@ -484,9 +494,10 @@ def _frame_columns(frame):
 
 
 def _is_frame_or_raster(value):
-    """Whether *value* is a DataFrame, a GeoDataFrame or a rasterio dataset:
-    what JSON cannot carry, and ``parseOutput`` sends as an envelope."""
-    return isinstance(value, pd.DataFrame) or is_dataset(value)
+    """Whether *value* is a DataFrame, a GeoDataFrame, the first rows of one
+    or a rasterio dataset: what JSON cannot carry, and ``parseOutput`` sends
+    as an envelope."""
+    return isinstance(value, (pd.DataFrame, FirstRows)) or is_dataset(value)
 
 
 def _holds_frames(mapping):
@@ -541,7 +552,10 @@ def parseOutput(output, stored_levels=None):
     table read from a stored file, is what that file stores of its index
     levels (:func:`stored_table_levels`): the envelope names them when they
     fit the table read (``codec.index_levels``), which a read of its first
-    rows cannot tell by itself."""
+    rows cannot tell by itself. The first rows of a table
+    (``codec.FirstRows``), on their own or in a list, a tuple or a dict, go
+    as the table does, marked as its preview: ``preview``, ``previewRows``,
+    how many they are, and ``totalRows``, how many the table has."""
     import math
     json_output = {'data': '', 'dataType': ''}
     if isinstance(output, float) and not math.isfinite(output):
@@ -635,6 +649,11 @@ def parseOutput(output, stored_levels=None):
     elif isinstance(output, tuple):
         json_output['data'] = [parseOutput(elem) for elem in output]
         json_output['dataType'] = 'outputs'
+    elif isinstance(output, FirstRows):
+        json_output = parseOutput(output.frame, output.levels)
+        json_output['preview'] = True
+        json_output['previewRows'] = len(output.frame)
+        json_output['totalRows'] = output.total
 
     return json_output
 
@@ -1252,7 +1271,7 @@ def stored_row(art_id, session_id=None):
     return row[:6]
 
 
-def load_from_duckdb(art_id, session_id=None):
+def load_from_duckdb(art_id, session_id=None, rows=None):
     """
     Load an artifact by id.
 
@@ -1261,6 +1280,8 @@ def load_from_duckdb(art_id, session_id=None):
     :func:`stored_row`.
 
     Returns the reconstructed Python value (DataFrame, GeoDataFrame, tuple, int, etc.).
+    With *rows*, each table in it, at any depth, is its first *rows* rows alone,
+    read from its file and no further (``codec.FirstRows``); anything else is whole.
     """
     kind, v_int, v_float, v_str, v_json, blob = stored_row(art_id, session_id)
 
@@ -1278,34 +1299,20 @@ def load_from_duckdb(art_id, session_id=None):
         result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
     elif kind == 'dict':
         result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
-    elif kind == 'dataframe':
-        source = _parquet_source(v_str, blob)
-        result = pd.read_parquet(source)
+    elif kind in ('dataframe', 'geodataframe'):
+        # With the .metadata attribute stashed at save time (see save_to_duckdb).
         frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-        result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
-        result = restore_table_metadata(result, frame_meta)
-    elif kind == 'geodataframe':
-        from utk_curio.sandbox.reads import geo_open
-
-        result = geo_open.geoframe(_parquet_source(v_str, blob))
-        frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-        result = _restore_frame_from_parquet(
-            result,
-            encoded_object_columns,
-            geometry_col=active_geometry_name(result),
-        )
-        # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
-        restore_geo_table_metadata(result, frame_meta)
+        result = stored_table(kind, _parquet_source(v_str, blob), encoded_object_columns, frame_meta, rows=rows)
     elif kind == 'raster':
         from utk_curio.sandbox.reads import geo_open
 
         result = geo_open.raster(v_str)
     elif kind == 'list_of_ids':
-        result = [load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json)]
+        result = [load_from_duckdb(cid, session_id=session_id, rows=rows) for cid in json.loads(v_json)]
     elif kind == 'dict_of_ids':
-        result = {k: load_from_duckdb(cid, session_id=session_id) for k, cid in json.loads(v_json).items()}
+        result = {k: load_from_duckdb(cid, session_id=session_id, rows=rows) for k, cid in json.loads(v_json).items()}
     elif kind == 'outputs':
-        result = tuple(load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json))
+        result = tuple(load_from_duckdb(cid, session_id=session_id, rows=rows) for cid in json.loads(v_json))
     else:
         raise ValueError(f"Unknown kind: {kind}")
 
@@ -1514,41 +1521,6 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
     return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
 
 
-def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
-    """Load only the first rows of a DataFrame artifact from parquet.
-
-    Returns ``(preview_df, total_rows)`` for DataFrame artifacts, ``None`` for
-    non-DataFrame artifacts so callers can fall back to the full loader.
-
-    An index level the file keeps as JSON text is decoded, or kept as its
-    text, as its whole column in the file decides
-    (``codec.level_holds_labels``, which scans that column a batch at a
-    time), as a read of the whole table does: a dict past the first rows
-    keeps it as text.
-    """
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    kind, _v_int, _v_float, v_str, v_json, blob = stored_row(art_id, session_id)
-    if kind != 'dataframe':
-        return None
-
-    parquet_file = pq.ParquetFile(_parquet_source(v_str, blob))
-    total_rows = parquet_file.metadata.num_rows
-    batches = []
-    if max_rows > 0 and total_rows > 0:
-        for batch in parquet_file.iter_batches(batch_size=max_rows):
-            batches.append(batch)
-            break
-    table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
-    preview = table.to_pandas()
-    _, encoded_object_columns = _parse_parquet_meta(v_json)
-    preview = _restore_frame_from_parquet(
-        preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
-    )
-    return preview, total_rows
-
-
 #: The first four bytes of a TIFF, little- and big-endian, then of a BigTIFF.
 _TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 
@@ -1556,11 +1528,12 @@ _TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 _VRT_START = b"<VRTDataset"
 
 
-def load_saved_output(path, name):
+def load_saved_output(path, name, rows=None):
     """A dataflow's saved output *name*, read in place from *path*, the file
     its owner's store holds for it, which the backend resolved
     (``projects/storage.saved_output_file``) and the only caller may send.
-    Nothing is copied.
+    Nothing is copied. With *rows*, each table in it is its first *rows* rows
+    alone, as :func:`load_from_duckdb` reads one.
 
     That is the normal state for a saved output read outside the session that
     produced it: the artifact row is session-tagged (see
@@ -1590,8 +1563,8 @@ def load_saved_output(path, name):
     if not path.is_file():
         raise missing
     if path.name == "bundle.json":
-        return _load_bundle(path, path.parent.parent, missing)
-    return _decode_output_file(path, name, missing)
+        return _load_bundle(path, path.parent.parent, missing, rows)
+    return _decode_output_file(path, name, missing, rows)
 
 
 def _is_parquet(header, path) -> bool:
@@ -1627,14 +1600,15 @@ def saved_output_kind(path) -> str:
     return "list"
 
 
-def _decode_output_file(path, name, missing):
+def _decode_output_file(path, name, missing, rows=None):
     """The value the output file at *path* holds, the output being called
-    *name*; ``missing`` raised for bytes this cannot decode. A dict or list
-    output's JSON, compressed or plain, is read up to the limit, and one that
-    holds more, or cannot be decompressed, is refused in words
-    (:func:`_held_json`, :func:`json_past_the_limit`). A server whose
-    isolation is on parses a node's JSON, whatever its file's name, only in
-    a read's own process (``geo_open.require``)."""
+    *name*; ``missing`` raised for bytes this cannot decode. A table is, with
+    *rows*, its first *rows* rows alone. A dict or list output's JSON,
+    compressed or plain, is read up to the limit, and one that holds more, or
+    cannot be decompressed, is refused in words (:func:`_held_json`,
+    :func:`json_past_the_limit`). A server whose isolation is on parses a
+    node's JSON, whatever its file's name, only in a read's own process
+    (``geo_open.require``)."""
     with open(path, "rb") as handle:
         header = handle.read(64)
 
@@ -1643,7 +1617,7 @@ def _decode_output_file(path, name, missing):
     # come back as objects rather than JSON strings.
     if _is_parquet(header, path):
         try:
-            return load_dataset_parquet(path)
+            return load_dataset_parquet(path, rows=rows)
         except Exception:
             raise missing
 
@@ -1712,7 +1686,7 @@ def _is_install_placeholder(value, part) -> bool:
     )
 
 
-def _load_bundle(bundle, data_dir, missing):
+def _load_bundle(bundle, data_dir, missing, rows=None):
     """The value a bundle holds, as the store gives it, read from a saved
     output's own dataset folder, *data_dir* being the folder it must lie in.
     Its parts go in the container its
@@ -1722,14 +1696,15 @@ def _load_bundle(bundle, data_dir, missing):
 
     Each part is read as ``curio_load_data`` reads one
     (``catalog_helpers.read_bundle_part``): a frame with its ``.decode.json``,
-    a GeoTIFF with rasterio, a JSON value or a scalar as it was returned. Only
-    the files ``listed_bundle_parts`` gives are read, the regular files inside
-    the bundle's own folder: this read has no session check, so a part named
-    anywhere else is not followed. A part that is not there, cannot be read,
-    or is the install's placeholder for a value it could not find makes the
-    whole output missing, never a shorter one, and so does a container that
-    a bundle cannot be. A server whose isolation is on reads a bundle in a
-    process of its own (``reads/geo_open.py``).
+    a GeoTIFF with rasterio, a JSON value or a scalar as it was returned. With
+    *rows*, a table, whose file is Parquet, is its first *rows* rows alone.
+    Only the files ``listed_bundle_parts`` gives are read, the regular files
+    inside the bundle's own folder: this read has no session check, so a part
+    named anywhere else is not followed. A part that is not there, cannot be
+    read, or is the install's placeholder for a value it could not find makes
+    the whole output missing, never a shorter one, and so does a container
+    that a bundle cannot be. A server whose isolation is on reads a bundle in
+    a process of its own (``reads/geo_open.py``).
     """
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.catalog_helpers import (
@@ -1755,7 +1730,10 @@ def _load_bundle(bundle, data_dir, missing):
         listed.sort(key=lambda item: item[0].get("index", 0))
         rebuild = bundle_container(spec, [part for part, _file in listed])
         for part, file in listed:
-            values.append(read_bundle_part(str(file), part))
+            values.append(
+                load_dataset_parquet(file, rows=rows) if rows is not None and file.suffix == ".parquet"
+                else read_bundle_part(str(file), part)
+            )
             if _is_install_placeholder(values[-1], part):
                 raise missing
         return rebuild(values)
@@ -1795,12 +1773,14 @@ def shape_saved_paths(raw):
     return shaped
 
 
-def load_artifact(art_id, session_id=None, saved_paths=None):
+def load_artifact(art_id, session_id=None, saved_paths=None, rows=None):
     """An artifact by id: under the session of the read first, then, for an
     output the runs of the run's dataflow kept, under the kept session that
     made it, and last, for a saved output, from the file its owner's store
     holds (*saved_paths*, see :func:`shape_saved_paths`), which does not say
-    all that the row does, such as the name of a coordinate system.
+    all that the row does, such as the name of a coordinate system. With
+    *rows*, as a preview asks for it, each table in it, wherever it is read
+    from, is its first *rows* rows alone (:func:`load_from_duckdb`).
 
     The one rule every reader of a saved output follows, ``/get`` and node
     inputs alike (#407, #408). The store is session-tagged, so after a reopen
@@ -1814,18 +1794,18 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
     decompressed (:func:`_held_json`), is refused with them.
     """
     try:
-        return load_from_duckdb(art_id, session_id=session_id)
+        return load_from_duckdb(art_id, session_id=session_id, rows=rows)
     except Exception as store_error:
         saved = (saved_paths or {}).get(art_id) or {}
         if saved.get("session"):
             try:
-                return load_from_duckdb(art_id, session_id=saved["session"])
+                return load_from_duckdb(art_id, session_id=saved["session"], rows=rows)
             except Exception as unread:
                 if not saved.get("path") and not isinstance(unread, KeyError):
                     raise
         if saved.get("path"):
             with contextlib.suppress(KeyError):
-                return load_saved_output(saved["path"], art_id)
+                return load_saved_output(saved["path"], art_id, rows=rows)
         raise store_error
 
 

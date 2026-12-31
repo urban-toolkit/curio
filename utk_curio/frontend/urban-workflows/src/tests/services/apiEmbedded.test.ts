@@ -11,7 +11,8 @@
  * The preview has to keep its shape as well as its rows. The sandbox previews by
  * cutting the frame down and then serialising, so a dataframe arrives as columns
  * cut to length and a geodataframe as its first features, both carrying the row
- * counts the tile reports. Anything that is not a frame it sends whole.
+ * counts the tile reports, and so does each table of a dict, a list or a tuple.
+ * Anything that is no table it sends whole.
  *
  * An Autark map over a Python node's raster asks `fetchRaster` for the raster's
  * GeoTIFF, which the page carries as `/raster` answered it when it was built.
@@ -118,6 +119,45 @@ describe("fetchPreviewData on a standalone page", () => {
     expect(result.data.features).toHaveLength(100);
     expect(result.data.type).toBe("FeatureCollection");
     expect(result.totalRows).toBe(150);
+  });
+
+  test("each table of a dict, a list or a tuple is cut to its hundred rows, and says how many it has", async () => {
+    const table = { dataType: "dataframe", data: { n: rows(250), m: rows(250) }, schema: {} };
+    const layer = {
+      dataType: "geodataframe", schema: {},
+      data: { type: "FeatureCollection", features: rows(150).map((i) => ({ type: "Feature", properties: { i } })) },
+    };
+    const few = { dataType: "dataframe", data: { n: [1, 2] }, schema: {} };
+    const names = { dataType: "list", data: rows(5000).map((i) => ({ dataType: "str", data: `name ${i}` })) };
+    const whole = { "a dict": { dataType: "dict", data: { table, names, both: { dataType: "list", data: [layer, few] } } },
+      "a list": { dataType: "list", data: [layer, table] },
+      "a tuple": { dataType: "outputs", data: [few, layer, { dataType: "int", data: 3 }] } };
+    serve({ meta: {}, spec: {}, outputs: whole });
+
+    const cutTable = {
+      ...table, data: { n: rows(100), m: rows(100) }, preview: true, previewRows: 100, totalRows: 250,
+    };
+    const cutLayer = {
+      ...layer, data: { ...layer.data, features: layer.data.features.slice(0, 100) },
+      preview: true, previewRows: 100, totalRows: 150,
+    };
+    expect((await fetchPreviewData("a dict")).data).toEqual({
+      table: cutTable, names, both: { dataType: "list", data: [cutLayer, few] },
+    });
+    expect((await fetchPreviewData("a list")).data).toEqual([cutLayer, cutTable]);
+    expect((await fetchPreviewData("a tuple")).data).toEqual([few, cutLayer, { dataType: "int", data: 3 }]);
+    // What a chart draws of it stays whole.
+    for (const [name, envelope] of Object.entries(whole)) expect(await fetchData(name)).toMatchObject(envelope);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test("a table an Autark node handed on in its own JSON is sent whole, as the endpoint sends it", async () => {
+    const layer = { dataType: "geodataframe", data: { type: "FeatureCollection", features: rows(150).map((i) => ({ i })) } };
+    const outputs = { alone: { dataType: "dict", data: layer }, several: { dataType: "dict", data: { dataType: "outputs", data: [layer] } } };
+    serve({ meta: {}, spec: {}, outputs });
+
+    expect(await fetchPreviewData("alone")).toEqual({ ...outputs.alone, filename: "alone" });
+    expect(await fetchPreviewData("several")).toEqual({ ...outputs.several, filename: "several" });
   });
 
   test("a dict is sent whole, as the endpoint sends it", async () => {

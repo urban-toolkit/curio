@@ -217,17 +217,24 @@ class FakeSandbox:
         return data
 
     def _read(self, kwargs):
-        """As many first rows as are asked for, and how many there are. A
-        table given as features is a geo table."""
+        """As many first rows as are asked for, and how many there are, of
+        each table of a tuple."""
         params = dict(kwargs["params"])
         with self.lock:
             self.reads.append((params, kwargs.get("account")))
-        table, most = self._table(params["fileName"]), params["maxRows"]
+        made, most = self._table(params["fileName"]), params["maxRows"]
+        if isinstance(made, tuple):
+            return Reply({"dataType": "outputs", "data": [self._first_rows(table, most) for table in made]})
+        return Reply(self._first_rows(made, most))
+
+    @staticmethod
+    def _first_rows(table, most):
+        """The first *most* rows of *table*. One given as features is a geo table."""
         if "features" in table:
             rows = table["features"]
-            return Reply({"dataType": "geodataframe", "data": {**table, "features": rows[:most]}, "totalRows": len(rows)})
-        return Reply({"dataType": "dataframe", "data": {name: values[:most] for name, values in table.items()},
-                      "totalRows": max(map(len, table.values()))})
+            return {"dataType": "geodataframe", "data": {**table, "features": rows[:most]}, "totalRows": len(rows)}
+        return {"dataType": "dataframe", "data": {name: values[:most] for name, values in table.items()},
+                "totalRows": max(map(len, table.values()))}
 
     def _check(self, kwargs):
         import pandas as pd
@@ -801,6 +808,23 @@ def test_a_try_shows_three_rows_of_an_output_whose_first_20_are_too_large_to_rea
     assert (_sampled(load), load["output"]["rowCount"]) == (_zips(3)["zip"], 21)
 
 
+def test_a_try_shows_three_rows_of_each_table_of_a_tuple_whose_first_20_are_too_large_to_read(
+        client, people, sandbox, monkeypatch):
+    """A tuple's tables are read by their first rows, so fewer of them can
+    fit, and each says how many rows it has."""
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    sandbox.kind = "outputs"
+    monkeypatch.setattr(sandbox, "_table", lambda name: ({**_zips(21), "area": ["x" * 30_000] * 21}, _areas(40)))
+
+    [load] = _answer(_try(people, pid, {"nodeIds": ["load"]}))["nodes"]
+
+    assert [params["maxRows"] for params, _account in sandbox.reads] == [20, 3]
+    assert [(part["kind"], part["rowCount"], len(part["sampleRows"])) for part in load["output"]["parts"]] == [
+        ("table", 21, 3), ("geotable", 40, 3),
+    ]
+
+
 def test_a_try_shows_three_rows_of_a_large_table_saved_of_what_javascript_returned(
         client, people, sandbox, shown, monkeypatch):
     """The saved file is a table, and its label names what the node returned."""
@@ -818,8 +842,8 @@ def test_a_try_shows_three_rows_of_a_large_table_saved_of_what_javascript_return
 
 
 def test_a_try_reads_a_list_too_large_to_read_once(client, people, sandbox, monkeypatch):
-    """However many rows a read asks for, it takes a list whole, so asking
-    for fewer would take as long again for the same answer."""
+    """However many rows a read asks for, it takes a list of plain JSON whole,
+    so asking for fewer would take as long again for the same answer."""
     nodes, edges = _street_trees()
     pid = _dataflow(client, people, nodes, edges)
     sandbox.kind = "list"
