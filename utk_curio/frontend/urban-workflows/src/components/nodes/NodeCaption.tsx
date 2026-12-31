@@ -1,5 +1,5 @@
 import React, { useRef } from "react";
-import { internalsSymbol, useStore, type ReactFlowState } from "reactflow";
+import { internalsSymbol, useStore, type Node, type ReactFlowState } from "reactflow";
 import { useSized } from "../../providers/flow/canvasLevel";
 import { NodeIconTile, NodeMarkSign } from "./NodeIconTile";
 import { NodeNameField } from "./NodeNameField";
@@ -7,48 +7,73 @@ import type { NodeSummaryProps } from "./NodeSummary";
 import { SUMMARY_ATTR } from "./useHeldWhole";
 import styles from "./NodeCaption.module.css";
 
-/** What the name takes over its card with its icon, and the least a line of it
- *  alone takes, in px on screen. */
+/** What the name takes over its card with its icon, the least and the most a line
+ *  of it alone takes, and the least width it takes beside its icon, in px on screen. */
 const WITH_ICON_PX = 29;
 const LINE_PX = 10;
+const LINE_MOST_PX = 16.5;
+const NAMED_PX = 45;
 
 /** The strip at the card's top its hidden header leaves empty, and how far the
  *  dot on its top edge stands over it, in the canvas's px (Node.css). */
 const STRIP = 42;
 const TOP_DOT = 20;
 
-/** The room over a card with nothing above it. */
+/** Between a name and the node to its right, in the canvas's px. */
+const BESIDE = 16;
+
+/** The room where nothing stands. */
 const OPEN = 100_000;
 
-/** How much of the canvas is free right over the card of node *id*, in its px. */
-function roomOver(state: ReactFlowState, id: string): number {
-  const own = state.nodeInternals.get(id);
-  if (!own?.positionAbsolute) return OPEN;
-  const { x: left, y: top } = own.positionAbsolute;
-  const right = left + (own.width ?? 0);
-  let room = OPEN;
-  state.nodeInternals.forEach((other) => {
-    const at = other.positionAbsolute;
-    if (other.id === id || other.hidden || !at || at.y >= top) return;
-    if (at.x >= right || at.x + (other.width ?? 0) <= left) return;
-    room = Math.min(room, Math.max(0, top - at.y - (other.height ?? 0)));
-  });
-  return room;
+interface Place {
+  /** Over its card, on a line at its top edge, or nowhere. */
+  at: "over" | "line" | null;
+  /** Whether there is room for its words, or for its icon alone. */
+  named: boolean;
+  /** In the canvas's px: how much of it is free right over the card, and from the
+   *  card's left edge to the right of the name; how wide the card is; and how far
+   *  the dot on its top edge stands over it. */
+  over: number;
+  wide: number;
+  card: number;
+  dot: number;
 }
 
-/** How far a dot stands over the card of node *id*. */
-function dotOver(state: ReactFlowState, id: string): number {
-  const dots = state.nodeInternals.get(id)?.[internalsSymbol]?.handleBounds;
-  return [...(dots?.source ?? []), ...(dots?.target ?? [])].some((dot) => dot.position === "top") ? TOP_DOT : 0;
+const samePlace = (a: Place, b: Place) => (Object.keys(a) as (keyof Place)[]).every((key) => a[key] === b[key]);
+
+function hasTopDot(node: Node | undefined): boolean {
+  const dots = node?.[internalsSymbol]?.handleBounds;
+  return [...(dots?.source ?? []), ...(dots?.target ?? [])].some((dot) => dot.position === "top");
 }
 
-/** Where the name of node *id* has room as the canvas stands: over its card, on
- *  a line at its top edge, or nowhere. */
-function placeOf(state: ReactFlowState, id: string): "over" | "line" | null {
+/** Where the name of node *id* has room as the canvas stands. */
+function placeOf(state: ReactFlowState, id: string): Place {
   const zoom = state.transform[2];
-  const room = roomOver(state, id);
-  if ((room - dotOver(state, id)) * zoom >= WITH_ICON_PX) return "over";
-  return (room + STRIP) * zoom >= LINE_PX ? "line" : null;
+  const own = state.nodeInternals.get(id);
+  const { x: left, y: top } = own?.positionAbsolute ?? { x: 0, y: 0 };
+  const card = own?.width ?? 0;
+  const dot = hasTopDot(own) ? TOP_DOT : 0;
+  const eachOther = (seen: (at: { x: number; y: number }, right: number, bottom: number) => void) =>
+    state.nodeInternals.forEach(({ id: other, hidden, positionAbsolute: at, width, height }) => {
+      if (other !== id && !hidden && at) seen(at, at.x + (width ?? 0), at.y + (height ?? 0));
+    });
+
+  let over = OPEN;
+  eachOther((at, right, bottom) => {
+    if (at.y < top && at.x < left + card && right > left) over = Math.min(over, Math.max(0, top - bottom));
+  });
+  const place = (over - dot) * zoom >= WITH_ICON_PX ? "over" : (over + STRIP) * zoom >= LINE_PX ? "line" : null;
+
+  // The band of the canvas it takes, which ends before the next node to its right
+  // and before the name that can stand over that one.
+  const to = place === "over" ? top - dot : top + STRIP;
+  const from = to - (place === "over" ? WITH_ICON_PX / zoom : Math.min(LINE_MOST_PX / zoom, over + STRIP));
+  let wide = OPEN;
+  eachOther((at, _right, bottom) => {
+    if (at.x < left + card || bottom <= from || at.y - TOP_DOT - WITH_ICON_PX / zoom >= to) return;
+    wide = Math.min(wide, Math.max(card, at.x - left - BESIDE));
+  });
+  return { at: place, named: place !== "over" || wide * zoom >= NAMED_PX, over, wide, card, dot };
 }
 
 /**
@@ -58,8 +83,10 @@ function placeOf(state: ReactFlowState, id: string): "over" | "line" | null {
  * It takes only room that is free, so it covers no output, its own or
  * another's: over its card, with its icon and its type; or, where another node
  * stands too close above, on a line that reaches from the gap between them into
- * the strip its hidden header leaves empty. It is part of the card, so a press
- * on it selects or drags the node, and what is dropped on it is the node's.
+ * the strip its hidden header leaves empty. A name longer than its card is wide
+ * goes on over the canvas to its right, up to the next node. It is part of the
+ * card, so a press on it selects or drags the node, and what is dropped on it is
+ * the node's.
  */
 export function NodeCaption({
   nodeId, descriptor, name, typeLine, typeTooltip, mark, renaming, onRename, onRenamed,
@@ -69,11 +96,9 @@ export function NodeCaption({
 >) {
   const box = useRef<HTMLDivElement>(null);
   useSized(box);
-  // Each is one word or number: a step of a zoom that changes none renders nothing.
-  const free = useStore((state) => placeOf(state, nodeId));
-  const room = useStore((state) => roomOver(state, nodeId));
-  const dot = useStore((state) => dotOver(state, nodeId));
-  const place = free ?? (renaming ? "line" : null);
+  // A step of a zoom that changes none of it renders nothing.
+  const { at, named, over, wide, card, dot } = useStore((state) => placeOf(state, nodeId), samePlace);
+  const place = at ?? (renaming ? "line" : null);
 
   return (
     <div
@@ -81,27 +106,34 @@ export function NodeCaption({
       className={place ? styles[place] : undefined}
       hidden={place === null}
       {...{ [SUMMARY_ATTR]: "true", "data-curio-caption-of": nodeId }}
-      style={{ "--curio-caption-room": `${room}px`, "--curio-caption-dot": `${dot}px` } as React.CSSProperties}
+      style={{
+        "--curio-caption-over": `${over}px`,
+        "--curio-caption-wide": `${wide}px`,
+        "--curio-caption-card": `${card}px`,
+        "--curio-caption-dot": `${dot}px`,
+      } as React.CSSProperties}
     >
       {place === "over" ? (
         <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={mark} inSummary />
       ) : mark ? (
         <NodeMarkSign mark={mark} alone />
       ) : null}
-      <span className={styles.words}>
-        {renaming ? (
-          <NodeNameField name={name} className={styles.field} onRename={onRename} onClose={onRenamed} />
-        ) : (
-          <span className={styles.name} data-curio-summary-name="true" data-tooltip={name}>
-            {name}
-          </span>
-        )}
-        {typeLine && place === "over" && !renaming ? (
-          <span className={styles.type} data-curio-summary-type="true" data-tooltip={typeTooltip}>
-            {typeLine}
-          </span>
-        ) : null}
-      </span>
+      {named || renaming ? (
+        <span className={styles.words}>
+          {renaming ? (
+            <NodeNameField name={name} className={styles.field} onRename={onRename} onClose={onRenamed} />
+          ) : (
+            <span className={styles.name} data-curio-summary-name="true" data-tooltip={name}>
+              {name}
+            </span>
+          )}
+          {typeLine && place === "over" && !renaming ? (
+            <span className={styles.type} data-curio-summary-type="true" data-tooltip={typeTooltip}>
+              {typeLine}
+            </span>
+          ) : null}
+        </span>
+      ) : null}
     </div>
   );
 }

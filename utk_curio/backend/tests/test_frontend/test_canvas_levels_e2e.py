@@ -7,7 +7,9 @@ gestures is checked here:
 1. At 35% and at 16% each kind of node shows what its card has room for, its
    text at one size on screen; at 75% it is whole. A chart keeps its output, with
    its name over its card and nothing over the chart. One that stands close under
-   another has its name on a line between the two, which reaches neither chart.
+   another has its name on a line between the two, which reaches neither chart. A
+   name is whole where the canvas beside its card is free, and lies over no node.
+   A folded node keeps its icon, as large.
 2. The name over a chart is the node's: a click selects it, a drag moves it, a
    right-click opens its menu and a double-click zooms onto it.
 3. A wheel past 50% while somebody types keeps their editor, what they typed and
@@ -116,6 +118,8 @@ _AT_ZOOM_JS = """([id, zoom]) => {
 def _at(page, zoom: float, node_id: str | None = None) -> None:
     page.evaluate(_AT_ZOOM_JS, [node_id, zoom])
     assert abs(settled_viewport(page)["zoom"] - zoom) < 0.001
+    # What keeps one size on screen takes it once the view rests (SIZE_SETTLE_MS).
+    page.wait_for_timeout(200)
 
 
 # What node *id* shows, as the page draws it: the words that can be seen in what
@@ -136,12 +140,20 @@ _SHOWN_JS = """(id) => {
     };
     const name = stand && stand.querySelector('[data-curio-summary-name]');
     const card = node.querySelector('.curio-node-card');
+    const others = [...document.querySelectorAll('.react-flow__node')].filter((el) => el !== node);
+    const lies = (el, over) => {
+        const [l, t, r, b] = box(el), [l2, t2, r2, b2] = box(over);
+        return l < r2 - 1 && r > l2 + 1 && t < b2 - 1 && b > t2 + 1;
+    };
     const play = [...node.querySelectorAll('.curio-node-play svg.fa-circle-play')].filter(seen);
     return {
         name: words('name'), type: words('type'), dataType: words('data-type'), status: words('status'),
         facts: stand ? [...stand.querySelectorAll('[data-curio-summary-fact]')].filter(seen).map((el) => el.textContent) : [],
         icon: seen(stand && stand.querySelector('[data-curio-summary-icon]')),
         text: name ? parseFloat(getComputedStyle(name).fontSize) * zoom : null,
+        // Nothing of the name is cut, and what stands for the node lies over these others.
+        whole: !!name && name.scrollWidth <= name.clientWidth + 1 && name.scrollHeight <= name.clientHeight + 1,
+        over: stand ? others.filter((el) => lies(stand, el)).map((el) => el.dataset.id) : [],
         plays: play.map((el) => el.getBoundingClientRect().height),
         header: seen(node.querySelector('.curio-node-header')),
         corner: seen(node.querySelector('.resizer')),
@@ -157,13 +169,25 @@ def _shown(page, node_id: str) -> dict:
 
 def _name_between_two_charts(page, zoom: float) -> None:
     """The lower chart's name can be read, on a line between the upper chart's
-    card and the lower one's own chart."""
+    card and the lower one's own chart, whole and over no other node."""
     upper, lower = _shown(page, CHART), _shown(page, BELOW)
     assert lower["name"] == "The same hours" and 9 <= lower["text"] <= TEXT_PX + 0.6, lower
     assert not lower["icon"] and lower["type"] is None, lower
-    (_l, top, right, bottom), card = lower["stand"], lower["card"]
+    (_l, top, _r, bottom), card = lower["stand"], lower["card"]
     assert top >= upper["card"][3] - 1, f"at {zoom:.0%} the lower chart's name reaches the upper one: {upper} {lower}"
-    assert bottom <= card[1] + (STRIP + 1) * zoom + 1 and right <= card[2] + 1, f"at {zoom:.0%} its name reaches its own chart: {lower}"
+    assert bottom <= card[1] + (STRIP + 1) * zoom + 1, f"at {zoom:.0%} its name reaches its own chart: {lower}"
+    assert lower["whole"] and lower["over"] == [], f"at {zoom:.0%} {lower}"
+
+
+# How wide a folded node's icon is on screen.
+_CHIP_ICON_JS = """(id) =>
+    document.querySelector(`.react-flow__node[data-id="${id}"] .curio-node-chip [data-curio-node-icon]`).getBoundingClientRect().width"""
+
+# Whether the dot on the top edge of node *id*'s card lies under its name.
+_TOP_DOT_UNDER_JS = """(id) => {
+    const b = document.querySelector(`.react-flow__node[data-id="${id}"] .react-flow__handle-top`).getBoundingClientRect();
+    return !!document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)?.closest(`[data-curio-caption-of="${id}"]`);
+}"""
 
 
 def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
@@ -199,6 +223,7 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     (left, top, right, _bottom), (l, _t, r, b) = chart["card"], chart["stand"]
     assert b <= top + 1 and l >= left - 1 and r <= right + 1, chart
     _name_between_two_charts(page, 0.35)
+    assert 20 <= page.evaluate(_CHIP_ICON_JS, FOLDED) <= 24
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="summaries", fit_reactflow=False)
 
     # A card of 84 by 56 px: the icon and the name, still as large.
@@ -207,8 +232,17 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
         shown = _shown(page, node_id)
         assert shown["icon"] and shown["name"] == name and abs(shown["text"] - TEXT_PX) < 0.6, shown
         assert shown["plays"] == [] and shown["status"] is None and shown["facts"] == [], shown
+        assert shown["whole"] and shown["over"] == [], shown
     _name_between_two_charts(page, 0.16)
+    assert page.evaluate(_TOP_DOT_UNDER_JS, BELOW), "the dot on the lower chart's top edge is drawn over its name"
+    assert 20 <= page.evaluate(_CHIP_ICON_JS, FOLDED) <= 24
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="far-out", fit_reactflow=False)
+
+    # A card of 71 by 47 px still has room for a name of two lines.
+    _at(page, 0.135)
+    code = _shown(page, CODE)
+    assert code["icon"] and code["whole"] and code["name"] == "Only the mornings", code
+    assert abs(code["text"] - TEXT_PX) < 0.6, code
 
     # Nearer, everything has room: what the node gives, and how its run went.
     _at(page, 0.48)
@@ -238,6 +272,10 @@ def test_the_name_over_a_chart_is_the_nodes_to_click_drag_and_open(
     name.click()
     expect(node).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
     assert page.evaluate(where, CHART) == before
+    # The canvas beside the name is the canvas's.
+    stand = _shown(page, CHART)["stand"]
+    page.mouse.click(stand[2] + 12, (stand[1] + stand[3]) / 2)
+    expect(node).not_to_have_class(re.compile(r"\bselected\b"), timeout=5000)
 
     # The chart itself is the chart's: a press in its middle meets no name or summary.
     left, top, right, bottom = _shown(page, CHART)["card"]
@@ -325,7 +363,7 @@ def test_far_out_a_name_can_be_typed_and_no_corner_resizes_a_chart(
     _enter(page, app_frontend, current_server, "levels_far_rename")
     run_all_and_wait(page)
     wait_for_node_done(page, CHART, node_type="vis-vega")
-    # A card of 42 by 28 px: its icon alone.
+    # A card of 42 by 28 px: its icon alone, or its name over it.
     for node_id, name in ((CODE, "Mornings"), (CHART, "Shade")):
         _at(page, 0.08, node_id)
         left, top, right, _bottom = _shown(page, node_id)["card"]

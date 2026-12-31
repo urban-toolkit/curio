@@ -40,6 +40,23 @@
   font-size: 1.18em;
 }
 
+/* On a folded node: as in a summary while the canvas is zoomed out. */
+.onChip {
+  flex: none;
+  display: inline-flex;
+}
+
+:global([data-curio-far]) .onChip {
+  font-size: calc(11px / var(--curio-zoom));
+}
+
+:global([data-curio-far]) .onChip .tile {
+  width: 1.7em;
+  height: 1.7em;
+  border-radius: 0.35em;
+  font-size: 1.18em;
+}
+
 /* How the node's last run went, on the tile's corner: 12 px beside a 26 px tile. */
 .mark {
   position: absolute;

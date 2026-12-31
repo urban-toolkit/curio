@@ -71,7 +71,7 @@ import { useStarterContext } from "../providers/StarterProvider";
 import { useCode } from "../hook/useCode";
 import { ICodeData } from "types";
 import { NodeHeader } from "./nodes/NodeHeader";
-import { NodeIconTile } from "./nodes/NodeIconTile";
+import { ChipIcon } from "./nodes/NodeIconTile";
 import { NodeMenu, type NodeMenuAt } from "./nodes/NodeMenu";
 import { NoteSummary } from "./notes/NoteSummary";
 import { NodeCaption } from "./nodes/NodeCaption";
@@ -1106,7 +1106,7 @@ export const NodeContainer = ({
                         }
                     }}
                 >
-                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={standIn.mark} dataType={loads?.dataType} />
+                    <ChipIcon descriptor={packageDescriptor} tooltip={typeTooltip} mark={standIn.mark} dataType={loads?.dataType} />
                     {/* The name, wrapped to as many lines as the chip holds
                         over the type's one, and cut with an ellipsis after the
                         last, the whole name on hover. A click on it opens the

@@ -3,12 +3,16 @@
    summary (NodeSummary.module.css). */
 .over,
 .line {
-  /* Each set on the element, in the canvas's px. */
-  --curio-caption-room: 0px;
+  /* Each set on the element, in the canvas's px (Place). */
+  --curio-caption-over: 0px;
+  --curio-caption-wide: 0px;
+  --curio-caption-card: 0px;
   --curio-caption-dot: 0px;
   position: absolute;
   left: 0;
   box-sizing: border-box;
+  width: max-content;
+  max-width: min(var(--curio-caption-wide), 26em);
   display: flex;
   align-items: center;
   font-family: var(--curio-font-family);
@@ -17,12 +21,9 @@
   color: var(--curio-text-primary);
 }
 
-/* Over the card and the dot on its top edge, as wide as the card, with room over
-   the icon for its mark. */
+/* Over the card and the dot on its top edge, with room over the icon for its mark. */
 .over {
-  right: 0;
   bottom: calc(100% + var(--curio-caption-dot));
-  container-type: inline-size;
   gap: 0.5em;
   padding: 0.5em 0 0.35em;
   /* It is read over the edges and the scenario boxes behind it. */
@@ -32,36 +33,55 @@
     0 0 0.2em var(--curio-page-bg);
 }
 
+/* The canvas beside its words is not the node's. */
+.over,
+.over .words {
+  pointer-events: none;
+}
+
+.over > :not(.words),
+.over .words > * {
+  pointer-events: auto;
+}
+
 /* A line at the card's top edge, like the tab of a folder. It ends where the
    card's empty strip does, 42 px down, and starts in the gap over the card, as
-   high as a line is or as the two leave room for. */
+   high as a line is or as the two leave room for. The dot on that edge lies
+   under it. */
 .line {
-  --curio-caption-tall: min(1.5em, calc(var(--curio-caption-room) + 42px));
+  --curio-caption-tall: min(1.5em, calc(var(--curio-caption-over) + 42px));
+  z-index: 2;
   top: calc(42px - var(--curio-caption-tall));
-  max-width: 100%;
   height: var(--curio-caption-tall);
   gap: 0.35em;
   padding: 0 0.5em 0 0.35em;
-  font-size: min(calc(11px / var(--curio-zoom, 1)), calc((var(--curio-caption-room) + 42px) / 1.15));
+  font-size: min(calc(11px / var(--curio-zoom, 1)), calc((var(--curio-caption-over) + 42px) / 1.15));
   line-height: 1.15;
   /* The card's own, which is dark on a node a keyword highlights. */
   background: inherit;
-  border-radius: 0.45em 0.45em 0 0;
+  border-radius: 0.45em 0.45em 0.45em 0;
 }
 
 :global(.curio-node-card.is-highlighted) > .line {
   color: var(--curio-text-on-dark);
 }
 
-/* The card's ring goes around the line too, but not between the two. */
-:global([data-curio-far] .curio-node-card.is-selected) > .line {
+/* The card's ring goes around the line too, but not between the two: under it
+   only where it reaches past the card. */
+:global([data-curio-far] .curio-node-card:is(.is-selected, [data-curio-node-status="error"])) > .line {
   box-shadow: 0 0 0 calc(2px / var(--curio-zoom)) var(--curio-node-accent);
-  clip-path: inset(-1em -1em 0 -1em);
+  clip-path: polygon(
+    -1em -1em,
+    calc(100% + 1em) -1em,
+    calc(100% + 1em) calc(100% + 1em),
+    var(--curio-caption-card) calc(100% + 1em),
+    var(--curio-caption-card) 100%,
+    -1em 100%
+  );
 }
 
 :global([data-curio-far] .curio-node-card[data-curio-node-status="error"]) > .line {
   box-shadow: 0 0 0 calc(2.5px / var(--curio-zoom)) var(--curio-danger-text);
-  clip-path: inset(-1em -1em 0 -1em);
 }
 
 .words {
@@ -73,7 +93,6 @@
 
 /* One line: a type that does not fit beside the name wraps out of sight. */
 .over .words {
-  flex: 1;
   flex-wrap: wrap;
   height: 1.3em;
 }
@@ -85,6 +104,7 @@
   height: auto;
 }
 
+.over:has(input),
 .line:has(input) {
   max-width: none;
 }
@@ -119,11 +139,4 @@
 
 .field:focus {
   outline: none;
-}
-
-/* Under 45 px wide: the icon alone. */
-@container (width < 4.1em) {
-  .words:not(:has(input)) {
-    display: none;
-  }
 }

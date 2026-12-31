@@ -193,23 +193,28 @@
   }
 }
 
-/* Under 48 px: the name on one line, cut where the card ends. */
+/* Under 48 px: two lines close together. */
 @container (height < 4.4em) {
-  .name {
-    display: block;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
-/* Under 38 px: that line and the icon fill the card. */
-@container (height < 3.4em) {
   .inner {
     padding-block: 0;
   }
 
   .head {
     gap: 0;
+  }
+
+  .name {
+    line-height: 1.13;
+  }
+}
+
+/* Under 46 px: the name on one line, cut where the card ends. */
+@container (height < 4.2em) {
+  .name {
+    display: block;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

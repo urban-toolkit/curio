@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useRef } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { faCheck, faClock, faExclamation, faSpinner, faXmark } from "@fortawesome/free-solid-svg-icons";
 import { dataTypeVisual } from "../../constants/dataTypeVisuals";
 import { NODE_CATEGORY_KEY } from "../../constants/nodeCategoryPalette";
+import { useSized } from "../../providers/flow/canvasLevel";
 import { resolveIconRef } from "../../registry/iconRegistry";
 import type { NodeDescriptor } from "../../registry/types";
 import type { LoaderDataType } from "../../services/datasetCatalog/loaderProfile";
@@ -33,6 +34,28 @@ export function NodeMarkSign({ mark, alone = false }: { mark: NodeMark; alone?: 
     );
 }
 
+interface NodeIconTileProps {
+    descriptor: Pick<NodeDescriptor, "category" | "icon" | "dataIconRefs"> | undefined;
+    tooltip?: string;
+    mark?: NodeMark | null;
+    /** The type of data a node that loads some loads. */
+    dataType?: LoaderDataType;
+    /** Sized by the text it stands beside, and marked apart from the header's. */
+    inSummary?: boolean;
+}
+
+/** A folded node's icon, all it shows of itself while the canvas is zoomed out:
+ *  it keeps one size on screen, past the edges of a chip that is lower. */
+export function ChipIcon(props: NodeIconTileProps) {
+    const box = useRef<HTMLSpanElement>(null);
+    useSized(box);
+    return (
+        <span ref={box} className={styles.onChip}>
+            <NodeIconTile {...props} />
+        </span>
+    );
+}
+
 /**
  * A node's icon on its category's tint: what says at a glance which node it is,
  * whatever somebody named it. The icon is the one its template's manifest
@@ -49,15 +72,7 @@ export function NodeIconTile({
     mark = null,
     dataType,
     inSummary = false,
-}: {
-    descriptor: Pick<NodeDescriptor, "category" | "icon" | "dataIconRefs"> | undefined;
-    tooltip?: string;
-    mark?: NodeMark | null;
-    /** The type of data a node that loads some loads. */
-    dataType?: LoaderDataType;
-    /** Sized by the text it stands beside, and marked apart from the header's. */
-    inSummary?: boolean;
-}) {
+}: NodeIconTileProps) {
     const key = descriptor ? NODE_CATEGORY_KEY[descriptor.category] : "package";
     const dataIconRef = dataType && descriptor?.dataIconRefs?.[dataType];
     return (

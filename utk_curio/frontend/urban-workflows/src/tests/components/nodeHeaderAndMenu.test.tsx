@@ -839,6 +839,34 @@ describe("zoomed out", () => {
       expect(caption()!.querySelectorAll("[data-curio-summary-icon], [data-curio-summary-type]")).toHaveLength(place === "over" ? 2 : 0);
     });
 
+    // A node to its right, at *x* and *y*; its own card ends at 525 and starts at 1000.
+    const beside = (x: number, y: number, more = {}) => ({
+      id: "n3", position: { x, y }, width: 525, height: 350, data: {}, ...more,
+    });
+    test.each([
+      ["nothing beside it", 0.3, [], 100000],
+      ["a node beside it", 0.3, [beside(700, 1000)], 684],
+      ["two beside it", 0.3, [beside(1500, 1000, { id: "n4" }), beside(700, 1000)], 684],
+      ["one that touches its card", 0.3, [beside(530, 1000)], 525],
+      ["one lower down, whose own name can stand as high", 0.3, [beside(700, 1080)], 684],
+      ["one well under it", 0.3, [beside(700, 1400)], 100000],
+      ["one well over it", 0.3, [beside(700, 400)], 100000],
+      ["one that is hidden", 0.3, [beside(700, 1000, { hidden: true })], 100000],
+      ["one beside its line", 0.16, [above(80), beside(700, 1000)], 684],
+      ["one over what its line takes", 0.16, [above(80), beside(700, 500)], 100000],
+    ])("with %s, a long name goes on over the free canvas, up to the next node", (_what, at, around, wide) => {
+      canvas = { around, zoom: at };
+      drawPicture();
+      expect(caption()!.style.getPropertyValue("--curio-caption-wide")).toBe(`${wide}px`);
+    });
+
+    test("a card with no width for words, next to another, keeps its icon alone", () => {
+      canvas = { around: [beside(530, 1000)], zoom: 0.08 };
+      drawPicture();
+      expect(caption()!.querySelector("[data-curio-summary-icon]")).not.toBeNull();
+      expect(name()).toBeNull();
+    });
+
     test.each([
       ["never drew", { code: "", content: "" }, "Not run yet"],
       ["failed to draw", { code: "error", content: "boom" }, "Error"],
@@ -871,10 +899,11 @@ describe("zoomed out", () => {
     expect(summary()).not.toBeNull();
   });
 
-  test("a folded node's icon says how its last run went", () => {
+  test("a folded node's icon says how its last run went, at one size on screen", () => {
     draw({ minimized: true }, { output: { code: "error", content: "boom" } });
     zoom(0.3);
     expect(chip()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
+    expect(chip()!.querySelector("[data-curio-node-icon]")!.parentElement!.style.getPropertyValue("--curio-zoom")).toBe("0.3");
   });
 
   test("a folded node keeps its chip, and an icon-only one too", () => {

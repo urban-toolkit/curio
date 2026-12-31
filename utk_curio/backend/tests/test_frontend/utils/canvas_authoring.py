@@ -448,7 +448,7 @@ def save_dataflow(page, *, timeout: float = 30000) -> dict:
     menu can close before the save is answered, and a test that then reads the
     server sees what it held before. Returns what ``save_answer`` returns.
     """
-    file_btn = page.get_by_role("button", name=re.compile("File"))
+    file_btn = page.get_by_role("button", name="File menu", exact=True)
     file_btn.wait_for(state="visible", timeout=15000)
     file_btn.click(force=True)
     save_btn = page.get_by_role("button", name="Save dataflow", exact=True)

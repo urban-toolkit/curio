@@ -327,8 +327,8 @@ describe("the keyboard in a menu", () => {
   test("Escape is the menu's alone: whatever closes on it under the menu leaves it", async () => {
     const answered: boolean[] = [];
     const listen = (event: KeyboardEvent) => answered.push(escapeAnswered(event));
-    window.addEventListener("keydown", listen);
     openOver();
+    window.addEventListener("keydown", listen);
     await userEvent.keyboard("{Escape}");
     window.removeEventListener("keydown", listen);
     expect(screen.queryByRole("menu")).toBeNull();

@@ -307,6 +307,8 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
         " { configurable: true, value: window.__curioRealGpu })"
     )
     ctx.say("WebGPU is back", "Check again re-probes and re-runs the node.")
+    # The capture above framed the whole dataflow, where a node shows its summary.
+    zoom_in_on(page, compute_id)
     check_again.click()
     expect(fallback.first).to_be_hidden(timeout=45000)
     # The compute pass ran this time, so the map below it has rows to draw.
