@@ -294,8 +294,8 @@ class TestHeavyRain:
         frame_nodes(page, [editor, REGION_MAP])
         dismiss_toasts(page)
         edit = node_locator(page, editor)
-        # The region drawn before leaves the node at that layer.
-        if edit.get_by_role("button", name="← All layers").count():
+        # The region drawn before leaves the node in that layer's form.
+        if not edit.get_by_test_id("interaction-layers").count():
             _back_to_layers(page, editor)
         _open_layer(page, editor, "edit", "area")
         canvas = page.locator(f'canvas[id^="autk-grammar-map-{REGION_MAP}"]').first.bounding_box()
