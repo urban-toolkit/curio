@@ -54,6 +54,8 @@ import { type NodeType, SupportedType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
 import { noteCodeEdit } from "../../utils/references/codeEdits";
 import { runKeyOf } from "../../utils/references/runKeys";
+import { normalizeScenarios } from "../../utils/scenarios/scenarioModel";
+import { normalizeScenarioSets } from "../../utils/scenarios/scenarioSets";
 
 const PROJECT = "7c3e0f42-5b9a-4d0e-9c1f-2a8b6d4e1f30";
 const PYTHON = "curio.builtin/python-computation@1";
@@ -90,7 +92,8 @@ beforeAll(() => {
     } as NodeDescriptor);
 });
 
-/** Parks and Trees feed Join, which feeds Map. */
+/** Parks and Trees feed Join, which feeds Map. A scenario holds Parks and
+ *  Join, in a set with its context and outcomes, as the server keeps one. */
 function spec() {
     const node = (id: string, title: string, x: number, content: string, more = {}) => ({
         id, type: PYTHON, x, y: 0, content, out: "DEFAULT", in: "DEFAULT", goal: "", title, saveOutputDataset: false, ...more,
@@ -98,15 +101,19 @@ function spec() {
     const edge = (source: string, target: string, targetHandle: string) => ({
         id: `${source}-${target}`, source, target, sourceHandle: "out", targetHandle,
     });
+    const nodes = [
+        node("a", "Parks", 0, "return 1\n", { dashboardPinned: true }), node("b", "Trees", 300, "return 2\n"),
+        node("t", "Join", 600, LOADED), node("u", "Map", 900, "return [!! input_0 !!]\n"),
+    ];
+    const edges = [edge("a", "t", "in"), edge("b", "t", "in_1"), edge("t", "u", "in")];
+    const ids = nodes.map((one) => one.id);
+    const { scenarios, sets } = normalizeScenarioSets(
+        normalizeScenarios([{ id: "s", name: "Today", color: "#2b5c8a", nodes: ["a", "t"] }], ids), undefined, ids, edges, "Undone",
+    );
     return {
         dataflow: {
             name: "Undone", task: "", timestamp: 1, provenance_id: "Undone", packages: ["curio.builtin@1"],
-            nodes: [
-                node("a", "Parks", 0, "return 1\n", { dashboardPinned: true }), node("b", "Trees", 300, "return 2\n"),
-                node("t", "Join", 600, LOADED), node("u", "Map", 900, "return [!! input_0 !!]\n"),
-            ],
-            edges: [edge("a", "t", "in"), edge("b", "t", "in_1"), edge("t", "u", "in")],
-            scenarios: [{ id: "s", name: "Today", color: "#2b5c8a", nodes: ["a", "t"] }],
+            nodes, edges, scenarios, scenarioSets: sets,
         },
     };
 }
