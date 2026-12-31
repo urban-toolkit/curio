@@ -1,0 +1,49 @@
+/* A node's icon on its category's tint, 26 px on the canvas. */
+.tile {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--curio-radius-md);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.tile_data {
+  color: var(--curio-category-data-on-tint);
+  background-color: var(--curio-category-data-bg);
+}
+
+.tile_computation {
+  color: var(--curio-category-computation-on-tint);
+  background-color: var(--curio-category-computation-bg);
+}
+
+.tile_vis {
+  color: var(--curio-category-vis-on-tint);
+  background-color: var(--curio-category-vis-bg);
+}
+
+.tile_package {
+  color: var(--curio-category-package-on-tint);
+  background-color: var(--curio-category-package-bg);
+}
+
+/* The check of a node whose result holds, on the tile's corner. */
+.executed {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  color: var(--curio-card-bg);
+  background-color: var(--curio-role-installed-fg);
+  font-size: 7px;
+}

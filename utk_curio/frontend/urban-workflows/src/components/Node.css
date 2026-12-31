@@ -107,82 +107,252 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   flex: 0 0 auto;
 }
 
-/* A node's tools (the editor's tabs, Save output, the gear, info, pin and, on
-   the canvas, minimize and delete) show while the pointer is
-   over the node, or the node is selected or holds the focus, as a Jupyter
-   cell's toolbar does. Play, the title, the kind and the run status always
-   show. The same on the canvas and in a notebook cell. */
-.curio-node-card .curio-node-tools {
+/* A node's header, on the canvas and in a notebook cell (NodeHeader): Play, the
+   node's icon, its name over what it is, its pills and its pin, then the word
+   for its last run at the right end. While the pointer is over the node, or the
+   node is selected, holds the focus or has its menu open, its tools take that
+   word's place, and nothing else that shows at rest moves. */
+.curio-node-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  margin-bottom: 1px;
+  padding: 0 4px;
+  flex-shrink: 0;
+  font-family: var(--curio-font-family);
+}
+
+/* The hidden pencil keeps its room in the row, 26 px and the gap before it, and
+   lends it to the name (EditableNodeHeaderLabel). */
+.curio-node-header:has(> .curio-node-pencil) {
+  --curio-node-name-over: 32px;
+}
+
+.curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu) .curio-node-header {
+  --curio-node-name-over: 0px;
+}
+
+/* Play and the spinner of a run share one box. */
+.curio-node-play {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: rgb(251, 170, 105);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.curio-node-play svg {
+  flex: none;
+  cursor: pointer;
+}
+
+.curio-node-play-spinner.spinner-border {
+  width: 20px;
+  height: 20px;
+  border-width: 3px;
+}
+
+/* The header's buttons, and those of an icon-only node's chip. */
+.curio-node-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--curio-text-secondary);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.curio-node-button:hover,
+.curio-node-button[aria-expanded="true"],
+.curio-node-tabs .nav-pills .nav-link:hover {
+  background-color: #dcdfe5;
+  color: var(--curio-text-primary);
+}
+
+.curio-node-button:focus-visible,
+.curio-node-tabs .nav-link:focus-visible {
+  outline: 2px solid var(--curio-focus-ring);
+  outline-offset: 1px;
+}
+
+/* Delete node, red, with a line between it and the other tools. */
+.curio-node-bin {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.curio-node-bin::before {
+  content: "";
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background-color: var(--curio-border-strong);
+}
+
+.curio-node-bin .curio-node-button,
+.curio-node-bin .curio-node-button:hover {
+  color: var(--curio-danger-text);
+}
+
+.curio-node-bin .curio-node-button:hover {
+  background-color: var(--curio-danger-bg);
+}
+
+.curio-node-pin {
+  flex: none;
+  color: var(--curio-text-secondary);
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* The word for the node's last run. Never narrower than Delete node with its
+   line, so the name ends before the place Delete node shows in. */
+.curio-node-status {
+  flex: none;
+  min-width: 39px;
+  margin-left: auto;
+  text-align: right;
+  white-space: nowrap;
+  font-size: var(--curio-font-size-xs);
+}
+
+.curio-node-status-done {
+  color: color-mix(in srgb, var(--curio-success-text) 85%, #000);
+}
+
+.curio-node-status-quiet {
+  color: var(--curio-text-secondary);
+}
+
+.curio-node-status-warning {
+  color: var(--curio-warning-text);
+}
+
+.curio-node-status-error {
+  color: var(--curio-danger-text);
+}
+
+.curio-node-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  margin-left: auto;
+}
+
+/* Two arrangements at rest. With a pill or a pin after the name, the hidden
+   tools keep their room in the row and the word lies over it. Without, they
+   leave the row to the name and wait at the place they show in. */
+.curio-node-header[data-curio-keeps-room] > .curio-node-status,
+.curio-node-card:not(:hover, :focus-within, .is-selected, .has-menu)
+  .curio-node-header:not([data-curio-keeps-room]) > .curio-node-tools {
+  position: absolute;
+  right: 4px;
+}
+
+.curio-node-card :is(.curio-node-tools, .curio-node-pencil) {
   opacity: 0;
+}
+
+.curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu) :is(.curio-node-tools, .curio-node-pencil) {
+  opacity: 1;
   transition: opacity 120ms ease;
 }
 
-.curio-node-card:hover .curio-node-tools,
-.curio-node-card:focus-within .curio-node-tools,
-.curio-node-card.is-selected .curio-node-tools {
-  opacity: 1;
+.curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu) .curio-node-status {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .curio-node-card .curio-node-tools {
+  .curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu) :is(.curio-node-tools, .curio-node-pencil) {
     transition: none;
   }
 }
 
-/* In a header too narrow for its title beside its tools (useHeaderFit), the
-   hidden tools step out of the row, which leaves their room to the title, and
-   take no click. They hide at once, so they never fade out over the title.
-   Shown, they are back in the row (styles.tsx). */
-.curio-node-card:not(:hover):not(:focus-within):not(.is-selected) .curio-node-tools.curio-node-tools-aside {
-  position: absolute;
-  right: 4px;
+/* What is hidden takes no press, Delete node least of all: a finger's, which
+   shows nothing before it lands. The tabs take one where a pointer hovers, and
+   so shows them first. */
+.curio-node-card:not(:hover, :focus-within, .is-selected, .has-menu) :is(.curio-node-tools, .curio-node-pencil) {
   pointer-events: none;
-  transition: none;
 }
 
-/* In such a header, the executed mark and the run status give way to the
-   tools while they show, as a row's date gives way to its actions: the header
-   shows them again once the tools hide. The status sets its display inline. */
-.curio-node-card:hover .curio-node-gives-way,
-.curio-node-card:focus-within .curio-node-gives-way,
-.curio-node-card.is-selected .curio-node-gives-way {
-  display: none !important;
+@media (hover: hover) {
+  .curio-node-card:not(:hover, :focus-within, .is-selected, .has-menu) .curio-node-tabs .nav-link {
+    pointer-events: auto;
+  }
 }
 
-/* The tabs among those tools: icons in a row, the active one darker, no pill
-   or bar. */
-.curio-node-tabs .nav.flex-column {
-  flex-direction: row !important;
-  flex-wrap: nowrap;
+/* The editor's tabs among those tools: words, or icons as wide as the other
+   buttons, the active one on gray. `!important` against Bootstrap's pills and
+   NodeEditor.css, which mark an active one dark. */
+.curio-node-tabs {
+  display: flex;
 }
 
-/* Widths `auto`: Bootstrap's `.row > *` sets `width: 100%`, which collapses in
-   a header that is as wide as its content and piles the icons up. */
-.curio-node-tabs .row {
-  --bs-gutter-x: 0;
-  width: auto;
-  margin: 0;
-  flex-wrap: nowrap;
-  font-size: 12px;
+.curio-node-tabs[hidden] {
+  display: none;
 }
 
-.curio-node-tabs .row > .col {
-  flex: 0 0 auto;
-  width: auto;
-  max-width: none;
-  padding: 0;
+.curio-node-tabs .nav {
+  gap: 2px;
 }
 
-/* `!important` against NodeEditor.css's own, which marks an active pill dark. */
 .curio-node-tabs .nav-pills .nav-link {
-  padding: 2px 6px;
-  background: none !important;
-  color: #a3a3a3 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--curio-text-secondary) !important;
+  font-size: var(--curio-font-size-sm);
+  line-height: 1;
+  white-space: nowrap;
 }
 
-.curio-node-tabs .nav-pills .nav-link.active,
-.curio-node-tabs .nav-pills .nav-link:hover {
-  color: var(--curio-text-primary, #222) !important;
+.curio-node-tabs .nav-pills .nav-link:has(> svg) {
+  padding: 0;
+  font-size: 14px;
+}
+
+.curio-node-tabs .nav-pills .nav-link.active {
+  background-color: var(--curio-surface-muted) !important;
+}
+
+.curio-node-tabs .nav-pills .nav-link:is(.active, :hover) {
+  color: var(--curio-text-primary) !important;
+}
+
+/* On a node a keyword highlights, whose card is dark. */
+.curio-node-card.is-highlighted :is(.curio-node-button, .curio-node-pin, .curio-node-status),
+.curio-node-card.is-highlighted .curio-node-tabs .nav-link:not(.active, :hover) {
+  color: var(--curio-text-on-dark-muted) !important;
+}
+
+/* A node's menu has one width, whatever its rows say (NodeMenu). */
+.curio-node-menu > [role="menu"] {
+  width: 270px;
 }
 
 /* A node's code or spec sits in a light gray box, as a notebook's input does. */

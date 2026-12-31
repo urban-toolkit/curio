@@ -13,10 +13,9 @@ export const NOT_RUN = "not-run";
 /**
  * Map a node's latest output onto a run status.
  *
- * The node header already switches on these same ``output.code`` values to
- * render "Done" / a spinner / "Error", but that rendering is a styled ``span``
- * matched by text, which makes every assertion about a run depend on copy. This
- * exposes the same state as a stable attribute instead.
+ * The node header says the same state in a word (`nodeStatusWord`), but that is
+ * a styled ``span`` matched by text, which makes every assertion about a run
+ * depend on copy. This exposes the state as a stable attribute instead.
  *
  * "idle" covers a node that has never run (``output`` undefined), one that did
  * not run for want of a package (``NEEDS_PACKAGE``, ``NOT_RUN``) and one
@@ -33,6 +32,31 @@ export function nodeRunStatus(output?: ICodeData): NodeRunStatus {
             return "error";
         default:
             return "idle";
+    }
+}
+
+/** The color a header's status word takes (Node.css). */
+export type NodeStatusTone = "done" | "quiet" | "warning" | "error";
+
+/** What a node's header says of its last run, or null of a node that never
+ *  ran. *stale*: something that made its result has changed since. */
+export function nodeStatusWord(
+    output: ICodeData | undefined,
+    stale: boolean,
+): { text: string; tone: NodeStatusTone } | null {
+    switch (output?.code) {
+        case "success":
+            return stale ? { text: "Stale", tone: "warning" } : { text: "Done", tone: "done" };
+        case "exec":
+            return { text: "Running", tone: "quiet" };
+        case "error":
+            return { text: "Error", tone: "error" };
+        case NEEDS_PACKAGE:
+            return { text: "Needs a package", tone: "warning" };
+        case NOT_RUN:
+            return { text: "Not run", tone: "quiet" };
+        default:
+            return null;
     }
 }
 

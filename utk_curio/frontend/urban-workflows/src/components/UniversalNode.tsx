@@ -732,7 +732,6 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
         disablePlay={disablePlay}
         storedResultOnly={resultOnly}
         output={output}
-        templateData={nodeState.templateData}
         code={nodeState.code}
         user={nodeState.user}
         sendCodeToWidgets={sendCode}

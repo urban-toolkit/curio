@@ -1,4 +1,5 @@
-import React, { ReactNode, useState, useEffect, useMemo, useRef } from "react";
+import React, { ReactNode, useCallback, useState, useEffect, useMemo, useRef } from "react";
+import clsx from "clsx";
 import CSS from "csstype";
 
 import { useFlowContext } from "../providers/FlowProvider";
@@ -6,10 +7,6 @@ import { useNotebookViewContext } from "../providers/flow/notebookViewContext";
 import { NodeRemoveChange, useReactFlow, useStore } from "reactflow";
 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import {
-    faCircle,
-    faCircleDot,
-} from "@fortawesome/free-solid-svg-icons";
 import { useToastContext } from "../providers/ToastProvider";
 import {
     useDatasetDetails,
@@ -27,13 +24,7 @@ import {
     NodeTemplateConfigModal,
     PackageMetaHeader,
 } from "./packages/editing";
-import {
-    faCopy,
-    faFloppyDisk,
-    faMinus,
-    faCircleInfo,
-    faTriangleExclamation,
-} from "@fortawesome/free-solid-svg-icons";
+import { faEllipsis, faTriangleExclamation } from "@fortawesome/free-solid-svg-icons";
 import {
     DEFAULT_NODE_HEIGHT,
     DEFAULT_NODE_WIDTH,
@@ -46,7 +37,8 @@ import {
     SupportedType,
 } from "../constants";
 import { clampNodeBox, minimizedChipBox } from "../utils/nodeBoxSize";
-import { getNodeDescriptor, modelTypeOfPackage, tryGetNodeDescriptor } from "../registry";
+import { modelTypeOfPackage, tryGetNodeDescriptor } from "../registry";
+import { BUILTIN_PACKAGE_ID } from "../registry/packageKeys";
 import { NodeCategory, NodeTemplateId } from "../registry/types";
 import {
     applyDatasetToNodeData,
@@ -78,18 +70,23 @@ import {
 import { useStarterContext } from "../providers/StarterProvider";
 import { useCode } from "../hook/useCode";
 import { ICodeData } from "types";
-import { NodeRunControls } from "./nodes/NodeRunControls";
+import { NodeHeader } from "./nodes/NodeHeader";
+import { NodeIconTile } from "./nodes/NodeIconTile";
+import { NodeMenu, type NodeMenuAt } from "./nodes/NodeMenu";
 import { NodeResizeHandle } from "./nodes/NodeResizeHandle";
-import { NodeDeleteTool } from "./nodes/NodeDeleteTool";
-import { useHeaderFit } from "./nodes/useHeaderFit";
+import { TAB_WORDS_FROM_PX, useHeaderFit } from "./nodes/useHeaderFit";
+import { useGraphEditGates } from "../hook/useGraphEditGates";
 import { useSharedView } from "../hook/useSharedView";
-import { NodeHeaderSlotContext } from "./editing/nodeHeaderSlot";
+import { NodeHeaderSlotContext, NodeHeaderTabsContext, type NodeEditorHandle } from "./editing/nodeHeaderSlot";
 import { resolveSaveOutputDataset, showsSaveOutputToggle } from "../utils/saveOutputDataset";
 import { nodeRunStatus, nodeRunError } from "../utils/nodeRunStatus";
 import { hasNodeDescription } from "../utils/nodeDescription";
+import { isNodeDragRegion } from "../utils/nodeDragRegion";
+import { nodeTypeLine, nodeTypeTooltip } from "../utils/nodeTypeLine";
 import { droppedDatasetSource, isDatasetPaletteNode } from "../services/datasetCatalog/datasetApplication";
 import { DatasetMetaHeader } from "./datasets/DatasetMetaHeader";
 import { useDatasetPalette } from "../providers/DatasetPaletteContext";
+import { requestFor, useHeldEditorRequests } from "../services/editorRequests";
 
 
 // Node Container
@@ -97,10 +94,8 @@ export const NodeContainer = ({
     data,
     children,
     nodeId,
-    templateData,
     code,
     promptDescription,
-    updateTemplate,
     sendCodeToWidgets,
     output,
     nodeWidth,
@@ -115,10 +110,8 @@ export const NodeContainer = ({
     data: any;
     children: ReactNode;
     nodeId: string;
-    templateData: any;
     code?: string;
     promptDescription: any;
-    updateTemplate?: any;
     user?: any;
     setOutputCallback: any;
     sendCodeToWidgets?: any;
@@ -182,6 +175,9 @@ export const NodeContainer = ({
     const consumerSource = datasetPaletteNode
         ? (data.datasetSource ?? null)
         : droppedDatasetSource(data, (id) => datasetsById?.get(id));
+    // What an invited editor asked the dataflow's owner to add: the node's
+    // package, or a model dropped on it.
+    const { requests: ownersRequests, viewer: requestViewer } = useHeldEditorRequests();
     // Whether this node is selected on the canvas — drives a more vibrant dataset
     // chip. Read reactively from the React Flow store so it updates on selection.
     const isNodeSelected = useStore((s) => !!s.nodeInternals.get(nodeId)?.selected);
@@ -414,57 +410,80 @@ export const NodeContainer = ({
         setPinForDashboard(nodeId, !value);
     };
 
-    const nodeIconTranslation = (nodeType: NodeTemplateId) => {
-        try { return getNodeDescriptor(nodeType).icon; }
-        catch { return faCopy; }
-    };
-
     const packageDescriptor = tryGetNodeDescriptor(data.nodeType as NodeTemplateId);
     const headerKindLabel = resolveNodeDisplayLabel(data);
+    // The node's type, whatever it is called: the line under its name, and
+    // what its icon says.
+    const typeLabel = resolveNodeDisplayLabel({ ...data, title: undefined });
+    const typeLine = nodeTypeLine(headerKindLabel, typeLabel, packageDescriptor);
+    const typeTooltip = nodeTypeTooltip(typeLabel, packageDescriptor);
     const hasPackageMetaHeader = packageDescriptor?.source === "package" && !!packageDescriptor.package;
-    const showPackageNodeActions = hasPackageMetaHeader && !dashboardOn;
     const suggestionActive = data.suggestionType != "none" && data.suggestionType != undefined;
-    // The header holds Play, the title, the pills, the status and the tools,
-    // on the canvas and in a notebook cell alike.
+    const itsPackage = packageDescriptor?.package;
+    const packageRequest = itsPackage && itsPackage.packageId !== BUILTIN_PACKAGE_ID
+        ? requestFor(ownersRequests, { dirName: `${itsPackage.packageId}@${itsPackage.major}`, nodeId })
+        : undefined;
+    const executed = nodeExecStatus[nodeId] === "executed";
+    const canPlay = sendCodeToWidgets != undefined && !disablePlay;
+    const graphEdits = useGraphEditGates();
+    // The name is its field, from the header's pencil or the node's menu.
+    const [renaming, setRenaming] = useState(false);
+    // The header holds Play, the node's icon and name, the pills, the status
+    // and the tools, on the canvas and in a notebook cell alike.
     const nodeHeaderBandPx = 36;
-    // Where the header holds the editor's tab switchers (nodeHeaderSlot).
+    // Where the header holds the editor's tab switchers, and what the node's
+    // menu asks of that editor (nodeHeaderSlot).
     const [tabSlot, setTabSlot] = useState<HTMLElement | null>(null);
-    // A narrow node shows its title before its whole pills, and before the
-    // room its hidden tools keep in the row (useHeaderFit). The key names
-    // what beside the title can change while no box the hook watches changes
-    // size: the title, the pills, the executed mark and the run status.
+    const editorHandle = useRef<NodeEditorHandle | null>(null);
+    // A narrow node shows its name before its whole pills and its tools
+    // (useHeaderFit). The key names what its header holds.
     const [header, setHeader] = useState<HTMLElement | null>(null);
-    const { pillsCompact, toolsAside } = useHeaderFit(
+    const wideEnoughForWords = (boxWidth ?? 0) >= TAB_WORDS_FROM_PX;
+    const fit = useHeaderFit(
         header,
         [
-            headerKindLabel,
-            hasPackageMetaHeader,
-            !!consumerSource,
-            !!producerDataset,
-            nodeExecStatus[nodeId] === "executed",
-            output?.code ?? "",
+            headerKindLabel, canPlay, wideEnoughForWords,
+            !!packageRequest, !!consumerSource, !!producerDataset, pinnedToDashboard,
         ].join("|"),
     );
-    // Play, the Save output toggle and the status, each in its place in the
-    // header.
-    const runControls = {
-        nodeId,
-        disablePlay: !!disablePlay,
-        storedResultOnly,
-        isLoading,
-        output,
-        showSaveToggle: showsSaveOutputToggle(data, !!disablePlay),
-        saveOutput: saveOutputDataset,
-        onSaveOutputChange: (next: boolean) => {
-            updateDataNode(nodeId, { ...data, saveOutputDataset: next });
-            // The output the node holds goes to the Data Catalog once its Save
-            // is on, and its recorded output goes once it is off.
-            recordOutputsSoon?.();
-        },
-        onPlay: (fresh: boolean) => {
-            playNodesUpTo(data.nodeId, { fresh });
-        },
+    const tabWords = wideEnoughForWords && !fit.tabIcons;
+    const headerTabs = useMemo(() => ({ words: tabWords, editor: editorHandle }), [tabWords]);
+
+    // The node's menu, from "..." in its header or a right-click, with what its
+    // editor had for it then.
+    const [menu, setMenu] = useState<{ at: NodeMenuAt; node: HTMLElement; editor: NodeEditorHandle | null } | null>(null);
+    const closeMenu = useCallback(() => setMenu(null), []);
+    const openMenu = (at: NodeMenuAt, node: HTMLElement | null) => {
+        if (node) setMenu({ at, node, editor: editorHandle.current });
     };
+    const chooseInMenu = (id: string) => {
+        if (id === "run") playNodesUpTo(data.nodeId, { fresh: false });
+        else if (id === "rename") setRenaming(true);
+        else if (id === "settings") setConfigOpen(true);
+        else if (id === "about") promptDescription();
+        else if (id === "provenance") editorHandle.current?.openProvenance?.();
+        else if (id === "save") setSaveOutput(!saveOutputDataset);
+        else if (id === "pin") updatePin(nodeId, pinnedToDashboard);
+        else if (id === "fold") setMinimized(!shownMinimized);
+        else if (id === "delete") onDelete();
+        else if (id.startsWith("tab:")) editorHandle.current?.showTab(id.slice("tab:".length));
+    };
+    // A right-click asks for the menu where a press drags the node, and on
+    // Play. Editors, fields, charts and maps keep their own.
+    const askForMenu = (event: React.MouseEvent<HTMLElement>) => {
+        const node = event.currentTarget;
+        const onPlay = event.target instanceof Element && event.target.closest(".curio-node-play") !== null;
+        if (dashboardOn || !(onPlay || isNodeDragRegion(event.target, node))) return;
+        event.preventDefault();
+        openMenu({ x: event.clientX }, node);
+    };
+    const setSaveOutput = (next: boolean) => {
+        updateDataNode(nodeId, { ...data, saveOutputDataset: next });
+        // The output the node holds goes to the Data Catalog once its Save
+        // is on, and its recorded output goes once it is off.
+        recordOutputsSoon?.();
+    };
+    const rename = (label: string) => updateDataNode(nodeId, { ...data, title: label });
     // A dashboard tile's title band: narrower than the canvas header, and the
     // only thing on the tile that can be dragged while the layout is unlocked.
     const dashboardTitleBandPx = 28;
@@ -475,6 +494,7 @@ export const NodeContainer = ({
     // capture-phase listeners lets us intercept the event *before* Monaco.
     const resizableRef = useRef<HTMLDivElement>(null);
     const chipRef = useRef<HTMLDivElement>(null);
+    const chipMenuButton = useRef<HTMLButtonElement>(null);
 
     // Whether a file or a dataset this node takes is dragged over it, which
     // its dataset widget shows.
@@ -736,49 +756,6 @@ export const NodeContainer = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [datasetWidgetsKey, datasetsById, canTakeFiles, dropping]);
 
-    // The header's icons, among the node's tools, which show while the pointer
-    // is over the node or it is selected.
-    const headerIcons = (
-        <>
-        {/* Right-side action icons */}
-        {/* The node's own documentation. ``DescriptionModal`` was
-            already implemented and already mounted for every node,
-            and ``promptDescription`` was already threaded down to
-            here -- destructured at the top of this component and
-            then never called. So every kind's manifest description
-            shipped unreachable (#225). This is the trigger.
-
-            Generic on purpose: Spatial Join is the kind the issue
-            names, but the fix is one button that any kind with a
-            description gets, rather than help bolted onto one node. */}
-        {hasNodeDescription(packageDescriptor) ? (
-            <HeaderIconButton
-                icon={faCircleInfo}
-                style={{ ...headerIconStyle, ...(data.keywordHighlighted ? {color: "rgb(251, 252, 246)"} : {}) }}
-                title={`About ${headerKindLabel}`}
-                onActivate={promptDescription}
-            />
-        ) : null}
-        <HeaderIconButton
-            icon={pinnedToDashboard ? faCircleDot : faCircle}
-            style={{
-                ...headerIconStyle,
-                color: pinnedToDashboard ? "red" : (data.keywordHighlighted ? "rgb(251, 252, 246)" : "#888787"),
-            }}
-            title={pinnedToDashboard ? "Unpin from dashboard" : "Pin to dashboard"}
-            onActivate={() => updatePin(nodeId, pinnedToDashboard)}
-        />
-        {updateTemplate != undefined && code != undefined && templateData.id != undefined && templateData.custom && code != templateData.code ? (
-            <HeaderIconButton
-                icon={faFloppyDisk}
-                style={{ ...headerIconStyle, ...(data.keywordHighlighted ? {color: "rgb(251, 252, 246)"} : {}) }}
-                title="Save template"
-                onActivate={() => updateTemplate({ ...templateData, code: code })}
-            />
-        ) : null}
-        </>
-    );
-
     return (
         <>
 
@@ -853,11 +830,16 @@ export const NodeContainer = ({
                 id={nodeId + "resizable"}
                 // A node's tools show while it is hovered or selected (Node.css);
                 // a dashboard tile has none.
-                className={dashboardOn ? "resizable" : `resizable curio-node-card${isNodeSelected ? " is-selected" : ""}`}
+                className={dashboardOn ? "resizable" : clsx("resizable curio-node-card", {
+                    "is-selected": isNodeSelected,
+                    "has-menu": menu,
+                    "is-highlighted": data.keywordHighlighted,
+                })}
                 data-curio-node-status={nodeRunStatus(output)}
                 data-curio-node-error={nodeRunError(output)}
                 onDragOver={onDatasetDragOver}
                 onDrop={onDatasetDrop}
+                onContextMenu={askForMenu}
                 style={{
                     ...getNodeContainerStyles(data.nodeType, {
                         dashboardOn,
@@ -910,143 +892,73 @@ export const NodeContainer = ({
                 ) : null}
 
                 {!noContent && !dashboardOn ? (
-                    <>
-                        <div className="curio-node-header" ref={setHeader} style={{
-                        display: "flex",
-                        alignItems: "center",
-                        height: `${nodeHeaderBandPx}px`,
-                        marginBottom: "1px",
-                        gap: "4px",
-                        padding: "0 4px",
-                        boxSizing: "border-box",
-                        width: "100%",
-                        flexShrink: 0,
-                        // Hidden tools set aside stay in the header (Node.css).
-                        ...(toolsAside ? { position: "relative" } : {}),
-                        ...((data.suggestionType != "none" && data.suggestionType != undefined) ? {pointerEvents: "none"} : {})
-                        }}>
-                        {/* Play first, as a notebook cell has it. */}
-                        {sendCodeToWidgets != undefined ? (
-                            <NodeRunControls {...runControls} part="play" />
-                        ) : null}
-
-                        {/* The node's title, its one name: any node's can be renamed
-                            on a canvas that is not read-only; the settings cog stays
-                            a package node's. */}
-                        <EditableNodeHeaderLabel
-                            displayLabel={headerKindLabel}
-                            editable={!sizeLocked && !suggestionActive}
-                            showConfig={showPackageNodeActions}
-                            executed={nodeExecStatus[nodeId] === "executed"}
-                            keywordHighlighted={!!data.keywordHighlighted}
-                            onLabelCommit={(label) => {
-                                updateDataNode(nodeId, { ...data, title: label });
-                            }}
-                            onConfigure={() => setConfigOpen(true)}
-                            toolsAside={toolsAside}
-                        />
-
-                        {hasPackageMetaHeader && packageDescriptor?.package ? (
-                            <PackageMetaHeader
-                                pkg={packageDescriptor.package}
-                                nodeType={packageDescriptor.id}
-                                category={packageDescriptor.category}
-                                suggestionActive={suggestionActive}
-                                nodeId={nodeId}
-                                compact={pillsCompact}
-                            />
-                        ) : null}
-
-                        {/* Dataset linkage pills — independent of the PACKAGE pill
-                            and of each other; any combination may render. */}
-                        {consumerSource ? (
-                            <DatasetMetaHeader
-                                source={consumerSource}
-                                variant="consumer"
-                                selected={isNodeSelected}
-                                suggestionActive={suggestionActive}
-                                compact={pillsCompact}
-                            />
-                        ) : null}
-
-                        {producerDataset ? (
-                            <DatasetMetaHeader
-                                source={{
-                                    datasetId: producerDataset.id,
-                                    title: producerDataset.title,
-                                    format: producerDataset.format,
-                                    origin: producerDataset.origin,
-                                }}
-                                variant="producer"
-                                selected={isNodeSelected}
-                                suggestionActive={suggestionActive}
-                                compact={pillsCompact}
-                            />
-                        ) : null}
-
-                        {/* The run status, at the right, which pushes the
-                            tools (the editor's tabs, Save output, the icons
-                            and, on the canvas, Minimize and Delete node)
-                            right after it. In a header whose tools step
-                            aside, it gives way to them while they show
-                            (Node.css). */}
-                        <span
-                            className={toolsAside ? "curio-node-gives-way" : undefined}
-                            style={{ marginLeft: "auto", display: "flex", alignItems: "center", flexShrink: 0 }}
-                        >
-                            {sendCodeToWidgets != undefined ? (
-                                <NodeRunControls {...runControls} part="status" />
-                            ) : null}
-                        </span>
-
-                        {/* In a header too narrow for its title beside them, the
-                            tools step aside (useHeaderFit): out of the row
-                            while hidden (Node.css). Shown, they are in the
-                            row, at its right end in place of the run status
-                            and the executed mark, and the title takes only the
-                            room they leave (EditableNodeHeaderLabel); with too
-                            little, they are cut from their start, so Minimize
-                            and Delete node stay in the node. */}
-                        <span
-                            className={toolsAside ? "curio-node-tools curio-node-tools-aside" : "curio-node-tools"}
-                            style={{
-                                display: "flex", alignItems: "center", gap: "4px", flexShrink: 0,
-                                ...(toolsAside
-                                    ? {
-                                        marginLeft: "auto", flexShrink: 1, minWidth: 0,
-                                        overflowX: "clip", justifyContent: "flex-end",
-                                        // Room for the first and the last one's
-                                        // focus rings, the last one where it
-                                        // sits in any header.
-                                        paddingLeft: "3px", paddingRight: "3px", marginRight: "-3px",
-                                    }
-                                    : {}),
-                            }}
-                        >
-                            <span ref={setTabSlot} className="curio-node-tabs" style={{ display: "flex" }} />
-                            {sendCodeToWidgets != undefined ? (
-                                <NodeRunControls {...runControls} part="save" />
-                            ) : null}
-                            {headerIcons}
-                            {/* A notebook cell keeps its size. */}
-                            {!notebookCell ? (
-                                <HeaderIconButton
-                                    icon={faMinus}
-                                    style={{ ...headerIconStyle, ...(data.keywordHighlighted ? {color: "rgb(251, 252, 246)"} : {}) }}
-                                    title="Minimize"
-                                    onActivate={() => setMinimized(true)}
-                                />
-                            ) : null}
-                            {/* Delete node comes last. It shows only where the
-                                viewer deletes nodes, so not in a notebook cell
-                                or on a read-only canvas. */}
-                            <NodeDeleteTool
-                                style={{ ...headerIconStyle, ...(data.keywordHighlighted ? {color: "rgb(251, 252, 246)"} : {}) }}
-                                onDelete={onDelete}
-                            />
-                        </span>
-                    </div>
-                    </>
+                    <NodeHeader
+                        headerRef={setHeader}
+                        fit={fit}
+                        descriptor={packageDescriptor}
+                        name={headerKindLabel}
+                        typeLine={typeLine}
+                        typeTooltip={typeTooltip}
+                        run={sendCodeToWidgets != undefined ? {
+                            disablePlay: !!disablePlay,
+                            storedResultOnly,
+                            isLoading,
+                            output,
+                            stale: nodeExecStatus[nodeId] === "stale",
+                            onPlay: (fresh) => playNodesUpTo(data.nodeId, { fresh }),
+                        } : undefined}
+                        executed={executed}
+                        // Any node's name can be changed on a canvas that is
+                        // not read-only.
+                        onRename={!sizeLocked && !suggestionActive ? rename : undefined}
+                        renaming={renaming && !shownMinimized}
+                        onRenaming={setRenaming}
+                        pills={packageRequest || consumerSource || producerDataset ? (
+                            // Independent of each other: any combination may render.
+                            <>
+                                {packageRequest ? (
+                                    <PackageMetaHeader
+                                        descriptor={{ id: packageDescriptor!.id, package: packageDescriptor!.package! }}
+                                        request={packageRequest}
+                                        viewer={requestViewer}
+                                        suggestionActive={suggestionActive}
+                                    />
+                                ) : null}
+                                {consumerSource ? (
+                                    <DatasetMetaHeader
+                                        source={consumerSource}
+                                        variant="consumer"
+                                        selected={isNodeSelected}
+                                        suggestionActive={suggestionActive}
+                                        compact={fit.pillsCompact}
+                                    />
+                                ) : null}
+                                {producerDataset ? (
+                                    <DatasetMetaHeader
+                                        source={{
+                                            datasetId: producerDataset.id,
+                                            title: producerDataset.title,
+                                            format: producerDataset.format,
+                                            origin: producerDataset.origin,
+                                        }}
+                                        variant="producer"
+                                        selected={isNodeSelected}
+                                        suggestionActive={suggestionActive}
+                                        compact={fit.pillsCompact}
+                                    />
+                                ) : null}
+                            </>
+                        ) : undefined}
+                        pinned={pinnedToDashboard}
+                        tabSlotRef={setTabSlot}
+                        // A notebook cell keeps its size.
+                        onMinimize={notebookCell ? undefined : () => setMinimized(true)}
+                        menuOpen={menu !== null}
+                        onMenu={(button) => (menu ? closeMenu() : openMenu({ opener: button }, resizableRef.current))}
+                        onDelete={onDelete}
+                        inert={suggestionActive}
+                        keywordHighlighted={!!data.keywordHighlighted}
+                    />
                 ) : null}
 
                 <div style={{
@@ -1059,9 +971,11 @@ export const NodeContainer = ({
                     ...(notebookCell ? { paddingBottom: "8px" } : {}),
                 }}>
                     <NodeHeaderSlotContext.Provider value={dashboardOn ? null : tabSlot}>
-                        <DatasetWidgetContext.Provider value={datasetWidgetNode}>
-                            {children}
-                        </DatasetWidgetContext.Provider>
+                        <NodeHeaderTabsContext.Provider value={dashboardOn ? null : headerTabs}>
+                            <DatasetWidgetContext.Provider value={datasetWidgetNode}>
+                                {children}
+                            </DatasetWidgetContext.Provider>
+                        </NodeHeaderTabsContext.Provider>
                     </NodeHeaderSlotContext.Provider>
                 </div>
 
@@ -1073,6 +987,7 @@ export const NodeContainer = ({
                     className="curio-node-chip"
                     onMouseEnter={() => setChipHovered(true)}
                     onMouseLeave={() => setChipHovered(false)}
+                    onContextMenu={askForMenu}
                     style={{
                         ...{
                             // An icon-only node in the notebook view is a chip
@@ -1087,12 +1002,12 @@ export const NodeContainer = ({
                             backgroundColor: "#ffffff",
                             border: "1px solid var(--curio-border)",
                             borderRadius: "8px",
-                            // A folded node shows its icon and its title,
-                            // wrapped, the two centered in the chip; an
-                            // icon-only node, its icon.
-                            padding: noContent ? "5px" : `${CHIP_PADDING_Y}px 12px`,
-                            justifyContent: "center",
-                            gap: "10px",
+                            // A folded node shows its icon and its name over
+                            // its type, from the left; an icon-only node, its
+                            // icon.
+                            padding: noContent ? "5px" : `${CHIP_PADDING_Y}px 9px`,
+                            justifyContent: noContent ? "center" : "flex-start",
+                            gap: "9px",
                             display: "flex",
                             alignItems: "center",
                             position: "relative",
@@ -1112,73 +1027,80 @@ export const NodeContainer = ({
                         }
                     }}
                 >
-                    <FontAwesomeIcon
-                        icon={nodeIconTranslation(data.nodeType)}
-                        style={{
-                            ...iconStyle,
-                            fontSize: noContent ? "23px" : "18px",
-                            flexShrink: 0,
-                            ...(data.keywordHighlighted ? {color: "rgb(251, 252, 246)"} : {color: "#888787"})
-                        }}
-                    />
-                    {/* The node's title, wrapped to as many lines as the
-                        chip holds and cut with an ellipsis after the last, the
-                        whole title on hover. A click on it opens the node, as
-                        on the rest of the chip. */}
+                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} executed={executed} />
+                    {/* The name, wrapped to as many lines as the chip holds
+                        over the type's one, and cut with an ellipsis after the
+                        last, the whole name on hover. A click on it opens the
+                        node, as on the rest of the chip. */}
                     {!noContent ? (
                         <EditableNodeHeaderLabel
                             displayLabel={headerKindLabel}
-                            lines={Math.max(1, Math.floor((chipBox.height - 2 * CHIP_PADDING_Y) / CHIP_TITLE_LINE_HEIGHT))}
-                            editable={false}
-                            showConfig={false}
-                            executed={nodeExecStatus[nodeId] === "executed"}
+                            typeLine={typeLine}
+                            typeTooltip={typeTooltip}
+                            lines={Math.max(1, Math.floor(
+                                (chipBox.height - 2 * CHIP_PADDING_Y - CHIP_TYPE_LINE_HEIGHT) / CHIP_TITLE_LINE_HEIGHT,
+                            ))}
+                            editing={renaming}
+                            onEditingChange={setRenaming}
+                            onLabelCommit={rename}
                             keywordHighlighted={!!data.keywordHighlighted}
-                            onLabelCommit={() => {}}
-                            onConfigure={() => {}}
                         />
                     ) : null}
-                    {/* A noContent node is the one
-                        shape that never renders the header band, and it can
-                        never be expanded to reach one - so without this it has
-                        no on-node control at all, and the only way to remove a
-                        mis-dropped one is the Delete key, which nothing on
-                        screen suggests. Revealed on hover so the 50x180 chip
-                        reads the same at rest.
-
-                        Info joins Delete here because this shape is exactly the
-                        one that needs it most: Spatial Join was a noContent node
-                        when #225 was reported against it, and with no header
-                        band this chip is the ONLY surface such a node has. */}
+                    {/* An icon-only node never renders the header band, and can
+                        never be opened to reach one, so its menu is here: what
+                        it is (#225), and a way to remove one dropped by
+                        mistake but the Delete key, which nothing on screen
+                        suggests. Revealed on hover, so the 50x180 chip reads
+                        the same at rest. */}
                     {noContent && !dashboardOn ? (
-                        <div
+                        <span
                             style={{
                                 position: "absolute",
                                 top: "2px",
-                                right: "3px",
+                                right: "2px",
                                 display: "flex",
-                                gap: "2px",
-                                // Quiet at rest, legible on hover. This file
-                                // styles inline, so the transition is state
-                                // rather than a :hover rule.
-                                opacity: chipHovered ? 1 : 0.35,
+                                opacity: chipHovered || menu ? 1 : 0.35,
                                 transition: "opacity 120ms ease",
                             }}
                         >
-                            {hasNodeDescription(packageDescriptor) ? (
-                                <HeaderIconButton
-                                    icon={faCircleInfo}
-                                    style={{ ...headerIconStyle, fontSize: "10px" }}
-                                    title={`About ${headerKindLabel}`}
-                                    onActivate={promptDescription}
-                                />
-                            ) : null}
-                            <NodeDeleteTool
-                                style={{ ...headerIconStyle, fontSize: "10px" }}
-                                onDelete={onDelete}
+                            <HeaderIconButton
+                                ref={chipMenuButton}
+                                icon={faEllipsis}
+                                title="Node menu"
+                                aria-haspopup="menu"
+                                aria-expanded={menu !== null}
+                                onActivate={() => {
+                                    if (menu) closeMenu();
+                                    else if (chipMenuButton.current) openMenu({ opener: chipMenuButton.current }, chipRef.current);
+                                }}
                             />
-                        </div>
+                        </span>
                     ) : null}
                 </div>
+            ) : null}
+
+            {menu ? (
+                <NodeMenu
+                    node={menu.node}
+                    at={menu.at}
+                    descriptor={packageDescriptor}
+                    rows={{
+                        type: typeLabel,
+                        run: canPlay,
+                        running: !!isLoading,
+                        rename: !sizeLocked && !noContent,
+                        settings: hasPackageMetaHeader,
+                        about: hasNodeDescription(packageDescriptor),
+                        provenance: !!menu.editor?.openProvenance,
+                        savesOutput: showsSaveOutputToggle(data, !!disablePlay) ? !!saveOutputDataset : null,
+                        pinned: pinnedToDashboard,
+                        tabs: fit.tabsInMenu && !shownMinimized ? menu.editor?.tabs ?? [] : [],
+                        fold: noContent || notebookCell ? null : shownMinimized ? "Open" : "Minimize",
+                        delete: graphEdits.delete,
+                    }}
+                    onSelect={chooseInMenu}
+                    onDismiss={closeMenu}
+                />
             ) : null}
 
             {/* No maximize button: noContent nodes have no body to expand
@@ -1210,26 +1132,14 @@ export const NodeContainer = ({
     );
 };
 
-export const iconStyle: CSS.Properties = {
-    cursor: "pointer",
-    fontSize: "14px",
-    color: "#888787",
-};
-
-const headerIconStyle: CSS.Properties = {
-    cursor: "pointer",
-    fontSize: "11px",
-    color: "#888787",
-    flexShrink: 0,
-};
-
 /** A canvas node's soft shadow: the one a raised Curio card carries. */
 const NODE_CARD_SHADOW = "var(--curio-shadow-browse-card-raised)";
-// A chip's padding above and below its title, and the height of each line of
-// the title (EditableNodeHeaderLabel's `.labelTextWrapped`): how many lines a
-// chip holds.
-const CHIP_PADDING_Y = 6;
+// A chip's padding above and below its words, and the height of each line of the
+// name (EditableNodeHeaderLabel's `.labelTextWrapped`) and of its type's under
+// it: how many lines a chip holds.
+const CHIP_PADDING_Y = 4;
 const CHIP_TITLE_LINE_HEIGHT = 16;
+const CHIP_TYPE_LINE_HEIGHT = 14;
 
 /** The node container's border and surface, resolved in one place.
  *

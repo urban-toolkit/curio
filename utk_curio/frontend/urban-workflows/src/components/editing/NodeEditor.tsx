@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import Tab from "react-bootstrap/Tab";
 import CodeEditor from "./CodeEditor";
@@ -12,13 +12,7 @@ import Row from "react-bootstrap/Row";
 import CSS from "csstype";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 
-import {
-    faToolbox,
-    faCode,
-    faSpellCheck,
-    faRotateLeft,
-    faRightFromBracket,
-} from "@fortawesome/free-solid-svg-icons";
+import { faCode, faEye, faSliders } from "@fortawesome/free-solid-svg-icons";
 import { ICodeData } from "../../types";
 import { useFlowContext } from "../../providers/FlowProvider";
 import { useNotebookViewContext } from "../../providers/flow/notebookViewContext";
@@ -27,7 +21,7 @@ import { resolveInitialEditorTab } from "../../utils/canvasTemplateConfig";
 import { NEEDS_PACKAGE } from "../../utils/nodeRunStatus";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { notebookOutputBox } from "../../utils/notebookLayout";
-import { useNodeHeaderSlot } from "./nodeHeaderSlot";
+import { useNodeHeaderSlot, useNodeHeaderTabs, type NodeEditorTab } from "./nodeHeaderSlot";
 import { normalizeWidgets, type WidgetDef, type WidgetValue } from "../../utils/widgets/widgetModel";
 import { readsAWidget } from "../../utils/widgets/datasetWidgets";
 import { registerNodeSettingWriter, withWidgetValues } from "../../utils/nodeSettingsWriters";
@@ -633,19 +627,7 @@ function NodeEditor({
         if (data.defaultCode === defaultCode) writeAgain(data.defaultCode);
     }, [data.codeWrite]);
 
-    // The Provenance pill is not a tab: it opens the node's runs in the
-    // provenance drawer, and the node keeps the pane it shows.
-    const provenanceDrawer = useProvenanceDrawerOptional();
     const handleTabSelect = (eventKey: any) => {
-        if (eventKey === "provenance") {
-            provenanceDrawer?.openNodeProvenance({
-                nodeId: data.nodeId,
-                title: resolveNodeDisplayLabel({ nodeType, title: data.title }),
-                restore: (runCode: string) => restoreRunRef.current(runCode),
-                showCode: () => showCodeRef.current(),
-            });
-            return;
-        }
         tabSettledRef.current = true;
         if (heldTab) setPickedWhileHeld(true);
         setActiveTab(eventKey);
@@ -685,130 +667,57 @@ function NodeEditor({
             ? tabContentFullscreen
             : tabContentStyle;
 
-    const navItemStyle: CSS.Properties = {
-        maxWidth: "100%",
-    };
-
-    const navLinkStyle: CSS.Properties = {
-        display: "flex",
-        justifyContent: "center",
-    };
-
-    // The tab pills: among the node's tools in its header, on the canvas and in
-    // a notebook cell alike (nodeHeaderSlot, styled by `.curio-node-tabs` in
+    // The tabs: among the node's tools in its header, on the canvas and in a
+    // notebook cell alike (nodeHeaderSlot, styled by `.curio-node-tabs` in
     // Node.css), or above the panes when the node has no header to hold them.
     const tabSlot = useNodeHeaderSlot();
-    const pillsInHeader = tabSlot !== null;
+    const headerTabs = useNodeHeaderTabs();
+    const tabs: NodeEditorTab[] = [
+        ...(code ? [{ key: "code", word: "Code", icon: faCode }] : []),
+        ...(widgetsTab ? [{ key: "widgets", word: "Widgets", icon: faSliders }] : []),
+        ...(grammar ? [{ key: "grammar", word: "Grammar", icon: faCode }] : []),
+        ...((outputId != undefined || contentComponent != undefined) && !split
+            ? [{ key: "output", word: "Output", icon: faEye }]
+            : []),
+    ];
     const pills = !dashboardOn ? (
-        <Nav
-            variant="pills"
-            className="flex-column"
-            style={pillsInHeader ? { background: "none", margin: 0 } : {
-                backgroundColor: "#f2f2f2",
-                borderRadius: "10px",
-                width: "40%",
-                height: "25px",
-                marginLeft: "auto",
-                marginTop: "4px",
-                marginBottom: "6px",
-            }}
-        >
-            <Row
-                style={{
-                    fontSize: "10px",
-                    paddingRight: 0,
-                    paddingLeft: 0,
-                }}
-            >
-                {code ? (
-                    <Col>
-                        {/* Each tab is an icon: its name is the word its
-                            tooltip shows. */}
-                        <Nav.Item style={navItemStyle}>
-                            <Nav.Link
-                                eventKey="code"
-                                style={navLinkStyle}
-                                aria-label="Code"
-                                data-tooltip="Code"
-                            >
-                                <FontAwesomeIcon
-                                    icon={faCode}
-                                />
-                            </Nav.Link>
-                        </Nav.Item>
-                    </Col>
-                ) : null}
-
-                {widgetsTab ? (
-                    <Col>
-                        <Nav.Item style={navItemStyle}>
-                            <Nav.Link
-                                eventKey="widgets"
-                                style={navLinkStyle}
-                                aria-label="Widgets"
-                                data-tooltip="Widgets"
-                            >
-                                <FontAwesomeIcon
-                                    icon={faToolbox}
-                                />
-                            </Nav.Link>
-                        </Nav.Item>
-                    </Col>
-                ) : null}
-
-                {grammar ? (
-                    <Col>
-                        <Nav.Item style={navItemStyle}>
-                            <Nav.Link
-                                eventKey="grammar"
-                                style={navLinkStyle}
-                                aria-label="Grammar"
-                                data-tooltip="Grammar"
-                            >
-                                <FontAwesomeIcon
-                                    icon={faSpellCheck}
-                                />
-                            </Nav.Link>
-                        </Nav.Item>
-                    </Col>
-                ) : null}
-
-                {provenance == undefined || provenance ? (
-                    <Col>
-                        <Nav.Item style={navItemStyle}>
-                            <Nav.Link
-                                eventKey="provenance"
-                                style={navLinkStyle}
-                                aria-label="Provenance"
-                                data-tooltip="Provenance"
-                            >
-                                <FontAwesomeIcon
-                                    icon={faRotateLeft}
-                                />
-                            </Nav.Link>
-                        </Nav.Item>
-                    </Col>
-                ) : null}
-
-                {(outputId != undefined || contentComponent != undefined) && !split ? (
-                    <Col>
-                        <Nav.Item style={navItemStyle}>
-                            <Nav.Link
-                                eventKey="output"
-                                style={navLinkStyle}
-                                aria-label="Output"
-                                data-tooltip="Output"
-                            >
-                                <FontAwesomeIcon
-                                    icon={faRightFromBracket}
-                                />
-                            </Nav.Link>
-                        </Nav.Item>
-                    </Col>
-                ) : null}
-            </Row>
+        <Nav variant="pills" className="flex-nowrap">
+            {tabs.map(({ key, word, icon }) => (
+                <Nav.Item key={key}>
+                    {/* A word on a node wide enough for it, or an icon, whose
+                        name is that word and its tooltip shows it. */}
+                    <Nav.Link eventKey={key} aria-label={word} data-tooltip={headerTabs?.words ? undefined : word}>
+                        {headerTabs?.words ? word : <FontAwesomeIcon icon={icon} aria-hidden />}
+                    </Nav.Link>
+                </Nav.Item>
+            ))}
         </Nav>
     ) : null;
+
+    // What the node's menu asks of its editor: a tab its header has no room
+    // for, and the node's runs in the provenance drawer, beside which the node
+    // keeps the pane it shows.
+    const provenanceDrawer = useProvenanceDrawerOptional();
+    const editorHandle = headerTabs?.editor;
+    useLayoutEffect(() => {
+        if (!editorHandle) return;
+        const handle = {
+            tabs,
+            showTab: handleTabSelect,
+            openProvenance: provenance === false || !provenanceDrawer
+                ? null
+                : () => provenanceDrawer.openNodeProvenance({
+                    nodeId: data.nodeId,
+                    title: resolveNodeDisplayLabel({ nodeType, title: data.title }),
+                    restore: (runCode: string) => restoreRunRef.current(runCode),
+                    showCode: () => showCodeRef.current(),
+                }),
+        };
+        editorHandle.current = handle;
+        return () => {
+            if (editorHandle.current === handle) editorHandle.current = null;
+        };
+    });
 
     // Under a tile's controls the output fills what they leave.
     const belowControls: CSS.Properties = { flex: 1, minHeight: 0 };
@@ -869,8 +778,7 @@ function NodeEditor({
                 }}
             >
                 <Tab.Container activeKey={effectiveTab} onSelect={handleTabSelect}>
-                    {!pillsInHeader && pills}
-                    {pillsInHeader && pills ? createPortal(pills, tabSlot!) : null}
+                    {tabSlot && pills ? createPortal(pills, tabSlot) : pills}
                     {/* No gutter: its negative margins pulled every pane out of
                         the node body, under the port markers (#668). */}
                     <Row className="g-0" style={inCell ? undefined : { height: "100%" }}>
