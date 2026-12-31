@@ -326,9 +326,9 @@ found["rank"] = np.arange(1, len(found) + 1)
 blocks = gpd.GeoDataFrame(found[["view_id", "check"]].assign(height=found["eye"] + 24, min_height=found["eye"] + 6),
                           geometry=found.geometry.buffer(9, cap_style="square"), crs=found.crs)
 blocks.metadata = {"layerType": "buildings"}
-# Where the map of them opens: from the southeast, 35 degrees above them, far enough to hold them all.
+# Where the map of them opens: from the southeast, 35 degrees above them, far enough to hold them all in a square tile.
 west, south, east, north = blocks.total_bounds
-far, down, way = 0.8 * max(east - west, north - south) + 200, np.radians(35), np.radians(320)
+far, down, way = 1.25 * np.hypot(east - west, north - south) + 120, np.radians(35), np.radians(320)
 eye = shapely.Point((west + east) / 2 - far * np.cos(down) * np.sin(way), (south + north) / 2 - far * np.cos(down) * np.cos(way), found["eye"].mean() + far * np.sin(down))
 return {"found": found, "blocks": blocks, "eye": gpd.GeoDataFrame({"bearing": [320.0], "pitch": [-35.0]}, geometry=[eye], crs=found.crs)}
 """

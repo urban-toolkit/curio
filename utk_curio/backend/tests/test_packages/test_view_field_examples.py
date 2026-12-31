@@ -366,6 +366,7 @@ def test_every_question_of_43_is_answered_for_another_city(run, quarter):
     assert (table["check"] == "as asked").mean() > 0.8 and list(table["rank"]) == list(range(1, len(table) + 1))
     assert (blocks["min_height"] < blocks["height"]).all() and set(blocks["view_id"]) == set(found["view_id"])
     _looks_at(both["eye"], blocks)
+    _all_in_a_square_tile(both["eye"], blocks)
     stored = run(FIELD, "stored-and-found", field, both)
     assert stored["view"].value_counts().to_dict() == {"stored": len(field["views"]), "found": len(found)} and stored["view_id"].is_unique
 
@@ -537,6 +538,19 @@ def _in_degrees(point) -> tuple[float, float]:
 
     at = gpd.GeoSeries([point], crs=ZONE).to_crs(4326).iloc[0]
     return at.x, at.y
+
+
+def _all_in_a_square_tile(eye, things) -> None:
+    """A map's height spans 45 degrees, and so does the width of a square one, as the dashboard's tile of the places found is.
+    A place it cut off would be missed, and one that Autark did not confirm would look as if there were none."""
+    import numpy as np
+    import shapely
+
+    way, down = np.radians(eye["bearing"].iloc[0]), np.radians(-eye["pitch"].iloc[0])
+    x, y, z = (shapely.get_coordinates(things.centroid) - shapely.get_coordinates(eye.geometry)[0]).T.tolist() + [(things["height"] - eye.geometry.z.iloc[0]).tolist()]
+    ahead, aside = np.multiply(x, np.sin(way)) + np.multiply(y, np.cos(way)), np.multiply(x, np.cos(way)) - np.multiply(y, np.sin(way))
+    deep = ahead * np.cos(down) - np.asarray(z) * np.sin(down)
+    assert deep.min() > 0 and np.degrees(np.arctan2(np.abs(aside), deep)).max() < 22.5
 
 
 def _looks_at(eye, things) -> None:
