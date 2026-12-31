@@ -64,6 +64,7 @@ jest.mock("vega", () => {
     height() { return this; }
     resize() { return this; }
     // A listener hears its signal after each run that changed it, the first included.
+    finalize() { return this; }
     runAsync() {
       return Promise.resolve().then(() => {
         for (const [name, listener] of Object.entries(this.listeners)) {

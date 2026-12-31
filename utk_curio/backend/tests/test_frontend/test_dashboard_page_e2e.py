@@ -34,6 +34,8 @@ What replaced it, and what each test below pins:
   of its code, a chart's above it. A pick on a code node's tile runs it on the
   server for the tiles below; a chart draws again with its own new value in
   the page. A tile's code is read-only (#1117);
+* a chart's own control draws that chart alone, also once a visitor changed what
+  the server computes, and a chart drawn again leaves the page's memory;
 * a tile's chart is laid out for the axis labels it draws, whether the page
   drew it fresh, gave it new rows in place or fitted it again after a resize.
 
@@ -944,17 +946,17 @@ def _pick(page, node_id: str, choice: str):
     return node_locator(page, node_id).get_by_role("radio", name=choice)
 
 
-def _chart_redrew(page, saved_pixels: str) -> None:
+def _chart_redrew(page, saved_pixels: str, chart: str = CHART) -> None:
     """The chart drew again, and not what it drew before."""
     page.wait_for_function(
         "([id, saved]) => {"
         " const canvas = document.querySelector('#vega' + id + ' canvas');"
         " return !!canvas && canvas.toDataURL('image/png') !== saved; }",
-        arg=[CHART, saved_pixels],
+        arg=[chart, saved_pixels],
         timeout=90000,
         polling=500,
     )
-    _chart_drew(page)
+    assert_vega_canvas_rendered(page, chart, timeout=90000)
 
 
 def _catalog_ids(current_server: str, token: str, project_id: str) -> list[str]:
@@ -1550,6 +1552,114 @@ def test_a_pinned_charts_own_slider_draws_it_again_with_no_run(
 
     after = _project(current_server, session["token"], project_id)
     assert after["spec"] == before["spec"], "a visitor's value changed the owner's dataflow"
+
+
+BESIDE = "dash-chart-beside"
+
+# Before the app's scripts: every Vega view the page builds, by the element it
+# draws in. Held weakly, so a view is here only while the page itself keeps it.
+_WATCH_VEGA_VIEWS_JS = """(() => {
+    window.__curioTestViewRefs = [];
+    let vega;
+    Object.defineProperty(window, '__curio_vega', {
+        configurable: true,
+        get() { return vega; },
+        set(value) {
+            vega = value;
+            const initialize = value.View.prototype.initialize;
+            value.View.prototype.initialize = function (...args) {
+                window.__curioTestViewRefs.push({ mount: args[0], view: new WeakRef(this) });
+                return initialize.apply(this, args);
+            };
+        },
+    });
+})();"""
+
+# How many views the page built for a chart, and how many of them it keeps.
+_VIEWS_OF_JS = """(id) => {
+    const views = window.__curioTestViewRefs.filter(({ mount }) => mount === '#vega' + id);
+    return { drawn: views.length, kept: views.filter(({ view }) => view.deref()).length };
+}"""
+
+
+def _two_charts_spec() -> dict:
+    """The producer pinned with its Rows choice, the chart with its Opacity
+    slider behind the pool, and beside it a pinned chart of the same rows."""
+    spec = _own_opacity_spec()
+    spec["dataflow"]["name"] = "Dashboard one chart alone e2e"
+    nodes = spec["dataflow"]["nodes"]
+    nodes[0] = _with_choice({**nodes[0], "content": ROWS_PRODUCER_CODE}, "rows", "Rows", ["three", "five"])
+    nodes.append({**_node(BESIDE, "curio.builtin/vis-vega", 1400, CHART_SPEC), "y": 700, "dashboardPinned": True})
+    spec["dataflow"]["edges"].append(
+        {"id": f"reactflow__edge-{PRODUCER}out-{BESIDE}in", "source": PRODUCER, "target": BESIDE},
+    )
+    return spec
+
+
+@pytest.mark.accounts
+def test_a_charts_own_slider_draws_that_chart_alone_and_the_page_keeps_no_old_one(
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
+):
+    """One chart's own control leaves the other tiles as they are, also once a
+    visitor has changed what the server computes.
+
+    A visitor picks five rows, so from then on each change starts a run that
+    brings the producer's five rows again. Moving one chart's Opacity three
+    times draws that chart three times, and the chart beside it not once. And
+    a view of Vega's that another took the place of leaves the page's memory
+    with every row it drew: three redraws later the page keeps the one it
+    shows, and at most the one before it.
+    """
+    session = _pinned_and_saved(
+        page, app_frontend, current_server, prefix="dash_one_alone", spec=_two_charts_spec(),
+    )
+    project_id = session["project"]["id"]
+    page.goto("about:blank")
+    hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
+
+    visitor = _Visitor(browser, current_server)
+    visitor.page.add_init_script(_WATCH_VEGA_VIEWS_JS)
+    try:
+        visitor.opens(hosted, project_id)
+        visitor.waits_for("the saved chart", lambda: _chart_drew(visitor.page))
+        visitor.waits_for(
+            "the saved chart beside it", lambda: assert_vega_canvas_rendered(visitor.page, BESIDE, timeout=90000),
+        )
+        three_rows = {chart: visitor.page.evaluate(_CHART_PIXELS_JS, chart) for chart in (CHART, BESIDE)}
+        five = _pick(visitor.page, PRODUCER, "five")
+        five.check()
+        five.blur()
+        for drawn in three_rows.items():
+            visitor.waits_for(
+                f"five rows in {drawn[0]}", lambda drawn=drawn: _chart_redrew(visitor.page, drawn[1], drawn[0]),
+            )
+        visitor.waits_for_runs(1)
+        moved_before = visitor.page.evaluate(_VIEWS_OF_JS, CHART)
+        beside_before = visitor.page.evaluate(_VIEWS_OF_JS, BESIDE)
+
+        opacity = node_locator(visitor.page, CHART).get_by_role("slider", name="Opacity")
+        for runs, key in ((2, "Home"), (3, "End"), (4, "ArrowLeft")):
+            pixels = visitor.page.evaluate(_CHART_PIXELS_JS, CHART)
+            opacity.press(key)
+            visitor.waits_for(f"the chart after {key}", lambda pixels=pixels: _chart_redrew(visitor.page, pixels))
+            visitor.waits_for_runs(runs)
+        # A tile that draws again does it as the run ends, as the chart just did.
+        visitor.page.wait_for_timeout(1000)
+
+        assert _files_read(visitor.asked), "the visitor's five rows came from no run" + visitor.story()
+        assert len(_runs_started(visitor.asked)) == 4, "four changes started other than four runs" + visitor.story()
+        visitor.ctx.new_cdp_session(visitor.page).send("HeapProfiler.collectGarbage")
+        moved = visitor.page.evaluate(_VIEWS_OF_JS, CHART)
+        beside = visitor.page.evaluate(_VIEWS_OF_JS, BESIDE)
+        assert moved["drawn"] >= moved_before["drawn"] + 3, f"three moves of the slider: {moved_before!r}, then {moved!r}"
+        wrong = []
+        if beside["drawn"] != beside_before["drawn"]:
+            wrong.append(f"the chart beside it drew {beside['drawn'] - beside_before['drawn']} times more, though none of its rows changed")
+        if moved["kept"] > 2:
+            wrong.append(f"the page keeps {moved['kept']} of the {moved['drawn']} views it built for the chart")
+        assert not wrong, f"three moves of a chart's slider: {'; '.join(wrong)}" + visitor.story()
+    finally:
+        visitor.close()
 
 
 # ---------------------------------------------------------------------------
