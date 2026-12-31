@@ -235,8 +235,8 @@ These are findings of this port, not the paper's.
 - **It is an estimate.** A share is off by 8 points on average, and by far more between tall buildings. Look down Wall
   Street toward the river, from 60 m up at 40.7050, -74.0070 to the southeast. In five trainings the field said each
   time that buildings fill about 90% of the view. Autark sees 22%, and sky and river at the end of the street.
-- **It finds rivers well and trees badly.** Over five trainings, Autark confirmed 86 to 91% of the places found on
-  the street with a view of the river, and 42 to 60% of those with a view of trees. One search swings more:
+- **It finds rivers well and trees badly.** Over five trainings, Autark confirmed 85 to 91% of the places found on
+  the street with a view of the river, and 48 to 56% of those with a view of trees. One search swings more:
   of its 23 to 27 places by the river, 19 to 23 were confirmed. A crown is 7 m wide, and a step aside changes
   the view.
 - **It learns this area alone.** Asked about a place outside the views it read, or higher up, it says that it knows
