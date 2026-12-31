@@ -260,6 +260,18 @@ def test_ask_about_makes_the_query_it_says(run, settings, about, taken, queries)
         assert table["query"].tolist()[:4] == ["Harlem, East Harlem", "Midtown", "Upper East Side", "The Villages"]
 
 
+def test_a_neighborhood_moved_into_a_group_is_asked_for_with_it(run, monkeypatch):
+    """The edit that *Queries* gets when a person picks a group for a neighborhood under **Edit areas**."""
+    node = NODES["drawn-queries"]
+    edits, rest = node["content"].split("], key=")
+    moved = '    {"op": "set", "ids": ["Chelsea"], "column": "query", "value": "The Villages"},\n'
+    monkeypatch.setitem(node, "content", f"{edits}{moved}], key={rest}")
+    queries, (hours, _, _) = run.of("matched-trips")["queries"], run.of("counts-by-time")
+    assert dict(zip(queries["query"], queries["trips"])) == {"Harlem, East Harlem": 2_718, "Midtown": 42_854, "Upper East Side": 32_561, "The Villages": 40_458}
+    villages = hours[hours["query"] == "The Villages"].iloc[0]
+    assert (villages["start there"], villages["end there"]) == (2_572_100, 2_230_400)
+
+
 def test_the_menus_list_the_days_of_the_trips_and_the_names_of_the_places(run):
     lists = run.of("menu-lists")
     assert lists["days"][:2] == ["the first day", "Tuesday 1 January 2013"] and len(lists["days"]) == 1 + 31

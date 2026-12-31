@@ -10,8 +10,9 @@ its walkthrough says:
 - shows the dots with the eye in a map's own menu, and hides them again;
 - clicks a bar of Places compared, which lights its place on both maps of Place map, and double-clicks a place on one of
   them, which lights its row and gives its numbers;
-- draws a region that asks for nothing and an arrow into it, and commits them: the arrow's trips are a fifth query in every
-  view; undone and committed, the four are as they were;
+- moves a neighborhood into one of the four groups, draws a region that asks for nothing and an arrow into it, and commits
+  them: the group has that neighborhood's trips too, and the arrow's are a fifth query in every view; undone and committed,
+  the four are as they were;
 - opens the dashboard as a visitor, with no sign-in: asks about another place, then for the nights on top of it, then shows
   another amount and drags over it, which starts no run;
 - runs it as a hosted guest, in a copy of their own.
@@ -310,18 +311,35 @@ class TestTaxiVis:
         _until(page, lambda: _says(page, RANKED, "JFK Airport: 220,400 start, 89,600 end, 246 for every 100"), True, "the chart gives its numbers")
         _until(page, lambda: page.evaluate(_LIT_PLACES_JS, [PLACES, "balance"]), ["JFK Airport"], "the map lights the place picked on it")
 
-    def test_an_arrow_into_a_region_that_asks_for_nothing_is_a_query_of_its_own(self, opened, workflow_page):
+    def test_a_moved_neighborhood_and_an_arrow_into_a_region_change_what_is_asked(self, opened, workflow_page):
         page, edit = workflow_page, node_locator(workflow_page, EDITOR)
 
-        def draw(layer: str, corners: list[tuple[float, float]], query: str = "") -> None:
+        def open_layer(action: str, layer: str) -> None:
             frame_nodes(page, [EDITOR, QUERY_MAP])
             dismiss_toasts(page)
-            _open_layer(page, EDITOR, "add", layer)
+            _open_layer(page, EDITOR, action, layer)
+
+        def click(corner: tuple[float, float]) -> None:
+            at = page.evaluate(_SCREEN_AT_JS, {"id": QUERY_MAP, "xy": list(corner), "by": [0, 0]})
+            assert at, f"the map shows no {corner}"
+            page.mouse.click(at["x"], at["y"])
+            page.wait_for_timeout(250)
+
+        # Chelsea moves into one of the four groups. The form offers their names, and nothing else.
+        open_layer("edit", "places")
+        click((-73.9989, 40.7473))
+        query = edit.get_by_test_id("interaction-field-query")
+        expect(query).to_be_visible(timeout=15000)
+        assert sorted(query.locator("option").all_text_contents()) == sorted(["(empty)", *GROUPS])
+        query.select_option("The Villages")
+        edit.get_by_test_id("interaction-form-submit").click()
+        expect(edit.locator('[data-edit-op="set"]')).to_contain_text("Chelsea")
+        _back_to_layers(page, EDITOR)
+
+        def draw(layer: str, corners: list[tuple[float, float]], query: str = "") -> None:
+            open_layer("add", layer)
             for corner in corners:
-                at = page.evaluate(_SCREEN_AT_JS, {"id": QUERY_MAP, "xy": list(corner), "by": [0, 0]})
-                assert at, f"the map shows no {corner}"
-                page.mouse.click(at["x"], at["y"])
-                page.wait_for_timeout(250)
+                click(corner)
             edit.get_by_test_id("interaction-finish").click()
             form = edit.get_by_test_id("interaction-property-form")
             form.wait_for(state="visible", timeout=15000)
@@ -337,14 +355,16 @@ class TestTaxiVis:
         _until(page, lambda: _queries(page), [*GROUPS, "Harlem to the region"], "the arrow is a fifth query")
         of_the_arrow = [trip for trip in page.evaluate(_BRUSHED_JS, [PANES, BARS[1]])["trips"] if trip["number"] == 5]
         assert len(of_the_arrow) == 12, f"the arrow takes {len(of_the_arrow)} trips"
+        _until(page, lambda: _says(page, HOURS, "2,572,100 start, 2,230,400 end"), True, "Chelsea is one of The Villages")
         save_node_closeup(page, STEM, QUERY_MAP, test_name=f"arrow-{QUERY_MAP}", still=True, sweep_toasts=True)
 
         # Taken back, the four are as they were.
         frame_nodes(page, [EDITOR])
-        for _ in range(2):
+        for _ in range(3):
             edit.get_by_test_id("interaction-undo").click()
         edit.get_by_test_id("interaction-update").click()
         _until(page, lambda: _queries(page), GROUPS, "the four queries are alone again")
+        _until(page, lambda: _says(page, HOURS, "1,589,200 start, 1,343,800 end"), True, "Chelsea is out of The Villages again")
         wait_for_run_guard_released(page, timeout_ms=RUN_MS)
         _wait_for_drawn(page, DRAWN, "with nothing drawn")
 

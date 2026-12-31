@@ -202,8 +202,10 @@ neighborhood:
 5. **Commit edits** runs the nodes below, and the arrow gets a color, a pane and lines of its own.
 
 A region with a name of its own asks for the trips with an end in it, and its **counts** says which end. Shapes with the
-same name ask together. To ask for another neighborhood here, choose the `places` layer, then **Edit areas**, click it,
-and write the name of a query.
+same name ask together.
+
+To move a neighborhood into one of the four groups, choose the `places` layer, then **Edit areas**. Click the neighborhood
+on the map, pick the group in **query**, and click **Apply changes**. Pick **(empty)** to take one out of its group.
 
 ## Step 7: Set small maps side by side, and keep the trips (`small-map-cells`, `small-maps`, `through-the-days`, `matched-trips-file`)
 
