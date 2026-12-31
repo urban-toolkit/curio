@@ -50,6 +50,7 @@ jest.mock("vega", () => {
     width() { return this; }
     height() { return this; }
     resize() { return this; }
+    finalize() { return this; }
     runAsync() {
       return Promise.resolve().then(() => {
         for (const [name, listener] of Object.entries(this.listeners)) {

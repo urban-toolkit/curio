@@ -63,12 +63,14 @@ export function useStepOutcomes({
      * is restored as a load restores one. *runKey* is the node's key when the
      * run started, which a success carries, and *code* the node's code then,
      * which the provenance records (useServerRun); without it, the code the
-     * node holds now.
+     * node holds now. A restored output the nodes below hold already is shown
+     * on its node alone (*handsOn* false): a chart or a map draws again for
+     * each output it is handed, the one it draws from too.
      */
     const showResult = (
         nodeId: string,
         change: Extract<NodeChange, { kind: "result" }>,
-        { live, runKey, code }: { live: boolean; runKey?: string; code?: string },
+        { live, runKey, code, handsOn = true }: { live: boolean; runKey?: string; code?: string; handsOn?: boolean },
     ) => {
         const node = reactFlow.getNode(nodeId);
         if (!node) return;
@@ -103,6 +105,7 @@ export function useStepOutcomes({
         // dataflow unchanged.
         const restored = { nodeId, output: artifact };
         markNodeExecutedRef.current(nodeId);
+        if (!handsOn) return;
         setOutputs((prev) => [...prev.filter((o) => o.nodeId !== nodeId), restored]);
         hydrateRestoredOutputs([restored]);
     };
