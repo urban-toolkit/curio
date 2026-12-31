@@ -274,9 +274,9 @@
         "title": "Neighborhood score",
         "dashboardPinned": true,
         "dashboardX": 480,
-        "dashboardY": 710,
+        "dashboardY": 680,
         "dashboardWidth": 240,
-        "dashboardHeight": 220
+        "dashboardHeight": 250
       },
       {
         "id": "neighborhood-map",
@@ -297,7 +297,7 @@
         "dashboardX": 480,
         "dashboardY": 0,
         "dashboardWidth": 1000,
-        "dashboardHeight": 700
+        "dashboardHeight": 670
       },
       {
         "id": "neighborhood-table",
@@ -316,9 +316,9 @@
         "title": "Neighborhood table",
         "dashboardPinned": true,
         "dashboardX": 730,
-        "dashboardY": 710,
+        "dashboardY": 680,
         "dashboardWidth": 750,
-        "dashboardHeight": 220
+        "dashboardHeight": 250
       },
       {
         "id": "neighborhood-ranking",
@@ -489,9 +489,9 @@
         "title": "Building score",
         "dashboardPinned": true,
         "dashboardX": 1490,
-        "dashboardY": 710,
+        "dashboardY": 680,
         "dashboardWidth": 240,
-        "dashboardHeight": 220
+        "dashboardHeight": 250
       },
       {
         "id": "building-map",
@@ -525,7 +525,7 @@
         "dashboardX": 1490,
         "dashboardY": 0,
         "dashboardWidth": 1000,
-        "dashboardHeight": 700
+        "dashboardHeight": 670
       },
       {
         "id": "building-table",
@@ -544,9 +544,9 @@
         "title": "Building table",
         "dashboardPinned": true,
         "dashboardX": 1740,
-        "dashboardY": 710,
+        "dashboardY": 680,
         "dashboardWidth": 750,
-        "dashboardHeight": 220
+        "dashboardHeight": 250
       },
       {
         "id": "landmarks",
@@ -607,7 +607,7 @@
         "dashboardX": 2102,
         "dashboardY": 940,
         "dashboardWidth": 260,
-        "dashboardHeight": 290
+        "dashboardHeight": 320
       },
       {
         "id": "tower-site",
@@ -987,7 +987,7 @@
         "type": "curio.builtin/python-computation",
         "x": 6732,
         "y": 2220,
-        "content": "import geopandas as gpd\nimport pandas as pd\n\n# What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the\n# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in,\n# as a text, since a street has none.\nnames, rows, totals = [!! names !!], [], []\nlooks = lambda shares: (shares * 100).map(\"{:.1f}\".format)\nif len(names) != 2:\n    raise ValueError(f\"Name the two designs, in the order of the circles. There are {len(names)} names.\")\nfor design, given in zip(names, (input_0, input_1)):\n    buildings, streets = curio_layer(given, \"buildings\"), curio_layer(given, \"streets\")\n    new = buildings[buildings[\"shown\"] == \"The new building\"]\n    # A building has a row for each of its pieces, and counts once.\n    once = buildings[buildings[\"shown\"] != \"The new building\"].drop_duplicates(\"building_id\")\n    changed = once[once[\"shown\"] != \"Other buildings\"]\n    seen = changed[changed[\"before_pixels\"] > 0]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Building\", \"name\": changed[\"name\"].fillna(changed[\"building_id\"]), \"before\": changed[\"before_pixels\"] * 100,\n                                  \"after\": changed[\"after_pixels\"] * 100, \"change\": changed[\"change_pixels\"], \"looks before\": looks(changed[\"before_looks\"]),\n                                  \"looks after\": looks(changed[\"after_looks\"]), \"place_id\": changed[\"place_id\"]}, geometry=changed.geometry, crs=changed.crs))\n    moved = streets[streets[\"shown\"] != \"Under 1 point\"]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Street\", \"name\": moved[\"name\"].fillna(\"A street with no name\"), \"before\": moved[\"before_sky\"] * 100,\n                                  \"after\": moved[\"after_sky\"] * 100, \"change\": moved[\"change_sky\"], \"looks before\": \"\", \"looks after\": \"\", \"place_id\": moved[\"place_id\"]}, geometry=moved.geometry, crs=moved.crs))\n    under = streets[streets[\"before_sky\"] > 0]\n    totals += [\n        (design, \"Height (m)\", new[\"design_height\"].max()), (design, \"Floor area (m2)\", new[\"design_floor_area\"].max()),\n        (design, \"Buildings that lose view of the landmark\", (changed[\"shown\"] == \"Loses view\").sum()),\n        (design, \"Of these, seen in fewer looks\", ((changed[\"shown\"] == \"Loses view\") & (changed[\"result_looks\"] == \"loss\")).sum()),\n        (design, \"Buildings that gain view\", (changed[\"shown\"] == \"Gains view\").sum()),\n        (design, \"Mean change of their view (%)\", (seen[\"after_pixels\"] / seen[\"before_pixels\"] - 1).mean() * 100),\n        (design, \"Pieces of street that lose sky\", (streets[\"shown\"] == \"Loses sky\").sum()),\n        (design, \"Mean change of the sky over the streets (%)\", (under[\"after_sky\"] / under[\"before_sky\"] - 1).mean() * 100),\n    ]\nlisted = pd.concat(rows)\nlisted = listed.iloc[listed[\"change\"].abs().argsort()[::-1]]\nfacts = gpd.GeoDataFrame(pd.DataFrame(totals, columns=[\"design\", \"name\", \"after\"]).assign(what=\"Design\"), geometry=[None] * len(totals), crs=listed.crs)\nreturn pd.concat([facts, listed], ignore_index=True)\n",
+        "content": "import geopandas as gpd\nimport pandas as pd\n\n# What each design changes, the buildings and then the streets, the largest changes first, and each design in a few\n# numbers. All are percents: of what the landmark sees, and of the sky over a street. Beside a building's part of the view\n# is the share of the looks it shows in, as a text, since a street has none.\nnames, rows, totals = [!! names !!], [], []\nlooks = lambda shares: (shares * 100).map(\"{:.1f}\".format)\nif len(names) != 2:\n    raise ValueError(f\"Name the two designs, in the order of the circles. There are {len(names)} names.\")\nfor design, given in zip(names, (input_0, input_1)):\n    buildings, streets = curio_layer(given, \"buildings\"), curio_layer(given, \"streets\")\n    new = buildings[buildings[\"shown\"] == \"The new building\"]\n    # A building has a row for each of its pieces, and counts once.\n    once = buildings[buildings[\"shown\"] != \"The new building\"].drop_duplicates(\"building_id\")\n    changed = once[once[\"shown\"] != \"Other buildings\"]\n    seen = changed[changed[\"before_pixels\"] > 0]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Building\", \"name\": changed[\"name\"].fillna(changed[\"building_id\"]), \"before\": changed[\"before_pixels\"] * 100,\n                                  \"after\": changed[\"after_pixels\"] * 100, \"change\": changed[\"change_pixels\"], \"looks before\": looks(changed[\"before_looks\"]),\n                                  \"looks after\": looks(changed[\"after_looks\"]), \"place_id\": changed[\"place_id\"]}, geometry=changed.geometry, crs=changed.crs))\n    moved = streets[streets[\"shown\"] != \"Under 1 point\"]\n    rows.append(gpd.GeoDataFrame({\"design\": design, \"what\": \"Street\", \"name\": moved[\"name\"].fillna(\"A street with no name\"), \"before\": moved[\"before_sky\"] * 100,\n                                  \"after\": moved[\"after_sky\"] * 100, \"change\": moved[\"change_sky\"], \"looks before\": \"\", \"looks after\": \"\", \"place_id\": moved[\"place_id\"]}, geometry=moved.geometry, crs=moved.crs))\n    under = streets[streets[\"before_sky\"] > 0]\n    totals += [\n        (design, \"Height (m)\", new[\"design_height\"].max()), (design, \"Floor area (m2)\", new[\"design_floor_area\"].max()),\n        (design, \"Buildings that lose view of the landmark\", (changed[\"shown\"] == \"Loses view\").sum()),\n        (design, \"Of these, seen in fewer looks\", ((changed[\"shown\"] == \"Loses view\") & (changed[\"result_looks\"] == \"loss\")).sum()),\n        (design, \"Buildings that gain view\", (changed[\"shown\"] == \"Gains view\").sum()),\n        (design, \"Mean change of their view (%)\", (seen[\"after_pixels\"] / seen[\"before_pixels\"] - 1).mean() * 100),\n        (design, \"Pieces of street that lose sky\", (streets[\"shown\"] == \"Loses sky\").sum()),\n        (design, \"Mean change of the sky over the streets (%)\", (under[\"after_sky\"] / under[\"before_sky\"] - 1).mean() * 100),\n    ]\nlisted = pd.concat(rows)\nlisted = listed.iloc[listed[\"change\"].abs().argsort()[::-1]].sort_values(\"what\", kind=\"stable\")\nfacts = gpd.GeoDataFrame(pd.DataFrame(totals, columns=[\"design\", \"name\", \"after\"]).assign(what=\"Design\"), geometry=[None] * len(totals), crs=listed.crs)\nreturn pd.concat([facts, listed], ignore_index=True)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List what each design changes, and put each design in a few numbers.",
@@ -1014,7 +1014,7 @@
         "y": 2185,
         "width": 820,
         "height": 420,
-        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"title\": {\n    \"text\": \"The two designs, number by number\",\n    \"anchor\": \"start\",\n    \"fontSize\": 13\n  },\n  \"transform\": [\n    {\n      \"filter\": \"datum.what === 'Design'\"\n    },\n    {\n      \"window\": [\n        {\n          \"op\": \"row_number\",\n          \"as\": \"order\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"abs(datum.after)\",\n      \"as\": \"size\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"size\",\n          \"as\": \"most\"\n        },\n        {\n          \"op\": \"min\",\n          \"field\": \"order\",\n          \"as\": \"place\"\n        }\n      ],\n      \"groupby\": [\n        \"name\"\n      ]\n    },\n    {\n      \"calculate\": \"datum.most > 0 ? datum.size / datum.most : 0\",\n      \"as\": \"share\"\n    }\n  ],\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"place\",\n        \"op\": \"min\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelLimit\": 420,\n        \"ticks\": false,\n        \"domain\": false\n      }\n    },\n    \"yOffset\": {\n      \"field\": \"design\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"order\",\n        \"op\": \"min\"\n      }\n    },\n    \"x\": {\n      \"field\": \"share\",\n      \"type\": \"quantitative\",\n      \"axis\": null,\n      \"scale\": {\n        \"domain\": [\n          0,\n          1.25\n        ]\n      }\n    }\n  },\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"bar\"\n      },\n      \"encoding\": {\n        \"color\": {\n          \"field\": \"design\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"sort\": {\n            \"field\": \"order\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#0ea5e9\",\n              \"#f59e0b\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"bottom\"\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"design\",\n            \"title\": \"Design\"\n          },\n          {\n            \"field\": \"name\",\n            \"title\": \"What\"\n          },\n          {\n            \"field\": \"after\",\n            \"type\": \"quantitative\",\n            \"title\": \"Value\",\n            \"format\": \",.2~f\"\n          }\n        ]\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": 4,\n        \"fontSize\": 11,\n        \"color\": \"#374151\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"after\",\n          \"type\": \"quantitative\",\n          \"format\": \",.2~f\"\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"title\": {\n    \"text\": \"The two designs, number by number\",\n    \"anchor\": \"start\",\n    \"fontSize\": 13\n  },\n  \"transform\": [\n    {\n      \"filter\": \"datum.what === 'Design'\"\n    },\n    {\n      \"window\": [\n        {\n          \"op\": \"row_number\",\n          \"as\": \"order\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"abs(datum.after)\",\n      \"as\": \"size\"\n    },\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"size\",\n          \"as\": \"most\"\n        },\n        {\n          \"op\": \"min\",\n          \"field\": \"order\",\n          \"as\": \"place\"\n        }\n      ],\n      \"groupby\": [\n        \"name\"\n      ]\n    },\n    {\n      \"calculate\": \"datum.most > 0 ? datum.size / datum.most : 0\",\n      \"as\": \"share\"\n    }\n  ],\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"place\",\n        \"op\": \"min\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelLimit\": 420,\n        \"ticks\": false,\n        \"domain\": false\n      }\n    },\n    \"yOffset\": {\n      \"field\": \"design\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"order\",\n        \"op\": \"min\"\n      }\n    },\n    \"x\": {\n      \"field\": \"share\",\n      \"type\": \"quantitative\",\n      \"axis\": null,\n      \"scale\": {\n        \"domain\": [\n          0,\n          1.25\n        ]\n      }\n    }\n  },\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"bar\"\n      },\n      \"encoding\": {\n        \"color\": {\n          \"field\": \"design\",\n          \"type\": \"nominal\",\n          \"title\": null,\n          \"sort\": {\n            \"field\": \"order\",\n            \"op\": \"min\"\n          },\n          \"scale\": {\n            \"range\": [\n              \"#0ea5e9\",\n              \"#f59e0b\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"right\"\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"design\",\n            \"title\": \"Design\"\n          },\n          {\n            \"field\": \"name\",\n            \"title\": \"What\"\n          },\n          {\n            \"field\": \"after\",\n            \"type\": \"quantitative\",\n            \"title\": \"Value\",\n            \"format\": \",.2~f\"\n          }\n        ]\n      }\n    },\n    {\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"dx\": 4,\n        \"fontSize\": 11,\n        \"color\": \"#374151\"\n      },\n      \"encoding\": {\n        \"text\": {\n          \"field\": \"after\",\n          \"type\": \"quantitative\",\n          \"format\": \",.2~f\"\n        }\n      }\n    }\n  ],\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    }\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Compare the two designs.",
@@ -1026,7 +1026,7 @@
         "dashboardX": 2372,
         "dashboardY": 940,
         "dashboardWidth": 688,
-        "dashboardHeight": 290
+        "dashboardHeight": 320
       },
       {
         "id": "changes-by-row",
@@ -1045,9 +1045,9 @@
         "title": "Changes by row",
         "dashboardPinned": true,
         "dashboardX": 2102,
-        "dashboardY": 1240,
+        "dashboardY": 1270,
         "dashboardWidth": 958,
-        "dashboardHeight": 262
+        "dashboardHeight": 232
       }
     ],
     "edges": [

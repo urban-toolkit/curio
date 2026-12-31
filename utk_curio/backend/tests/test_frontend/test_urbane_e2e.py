@@ -109,6 +109,11 @@ _CELLS_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id=
     .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent.trim()))"""
 
 
+def _number(cell: str) -> float:
+    """The number a table's cell shows, whose minus sign is no hyphen."""
+    return float(cell.replace("\u2212", "-"))
+
+
 @pytest.fixture(scope="class")
 def city(workflow_page, workflow_frontend: "FrontendPage", current_server: str) -> Iterator[_Example]:
     """The example as the dataflow of a new account, run once, which every scene goes on with."""
@@ -192,10 +197,10 @@ class TestWhereToBuild:
             assert {name: towers[design][name] for name in told} == {name: pytest.approx(value, abs=NEAR.get(name, 0)) for name, value in told.items()}, design
         # Trinity Commons loses the most view, a third of its part behind the slender tower, and shows in as many looks as before.
         cells = page.evaluate(_CELLS_JS, BY_ROW)
+        assert cells == sorted(cells, key=lambda row: (*row[:2], -abs(_number(row[5])))), "each tower's buildings and then its streets, the largest changes first"
         trinity = {cells_of[0]: cells_of for cells_of in cells if cells_of[2] == "Trinity Commons"}
         assert set(trinity) == {"Wide", "Slender"}, cells[:20]
-        # A number below 0 has a minus sign there, and no hyphen.
-        before, after, _change, looks_before, looks_after = (float(cell.replace("\u2212", "-")) for cell in trinity["Slender"][3:])
+        before, after, _change, looks_before, looks_after = map(_number, trinity["Slender"][3:])
         assert (before, after) == (pytest.approx(0.214, abs=0.003), pytest.approx(0.136, abs=0.003)) and looks_before == looks_after == pytest.approx(11.5, abs=0.4)
 
     def test_a_bar_and_a_row_light_their_places(self, city: _Example, workflow_page):

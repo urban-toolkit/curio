@@ -147,7 +147,7 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
   its place lights up on the map and in the table.
 - **Density map**, on the canvas alone, shows where the subway stations are, spread over a quarter mile.
 - **Designs side by side** puts the two towers against each other, number by number.
-- **Changes by row** lists each building and each piece of street that changes, each tower's largest changes first.
+- **Changes by row** lists what each tower changes, the buildings and then the pieces of street, the largest changes first.
   Trinity Commons loses the most view: it fills 0.21% of what the landmark sees, and 0.14% behind the slender tower. It
   still shows in 11.5% of the looks, so only the pixels tell. Click the row of a building, and it lights up on both maps.
 

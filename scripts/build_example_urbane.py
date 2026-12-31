@@ -577,9 +577,9 @@ CHANGES = """\
 import geopandas as gpd
 import pandas as pd
 
-# What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the
-# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in,
-# as a text, since a street has none.
+# What each design changes, the buildings and then the streets, the largest changes first, and each design in a few
+# numbers. All are percents: of what the landmark sees, and of the sky over a street. Beside a building's part of the view
+# is the share of the looks it shows in, as a text, since a street has none.
 names, rows, totals = [!! names !!], [], []
 looks = lambda shares: (shares * 100).map("{:.1f}".format)
 if len(names) != 2:
@@ -608,7 +608,7 @@ for design, given in zip(names, (input_0, input_1)):
         (design, "Mean change of the sky over the streets (%)", (under["after_sky"] / under["before_sky"] - 1).mean() * 100),
     ]
 listed = pd.concat(rows)
-listed = listed.iloc[listed["change"].abs().argsort()[::-1]]
+listed = listed.iloc[listed["change"].abs().argsort()[::-1]].sort_values("what", kind="stable")
 facts = gpd.GeoDataFrame(pd.DataFrame(totals, columns=["design", "name", "after"]).assign(what="Design"), geometry=[None] * len(totals), crs=listed.crs)
 return pd.concat([facts, listed], ignore_index=True)
 """
@@ -774,7 +774,7 @@ DESIGNS = chart_of(
     },
     layer=[
         {"mark": {"type": "bar"}, "encoding": {
-            "color": {"field": "design", "type": "nominal", "title": None, "sort": {"field": "order", "op": "min"}, "scale": {"range": ["#0ea5e9", "#f59e0b"]}, "legend": {"orient": "bottom"}},
+            "color": {"field": "design", "type": "nominal", "title": None, "sort": {"field": "order", "op": "min"}, "scale": {"range": ["#0ea5e9", "#f59e0b"]}, "legend": {"orient": "right"}},
             "tooltip": [{"field": "design", "title": "Design"}, {"field": "name", "title": "What"}, {"field": "after", "type": "quantitative", "title": "Value", "format": ",.2~f"}],
         }},
         {"mark": {"type": "text", "align": "left", "dx": 4, "fontSize": 11, "color": "#374151"}, "encoding": {"text": {"field": "after", "type": "quantitative", "format": ",.2~f"}}},
@@ -926,11 +926,11 @@ SCENARIOS = [
 #: mark a lot of another on a dashboard.
 LAYOUT = {
     "the-question": (0, 0, 470, 280), "measure-weights": (0, 290, 470, 190), "measures-chart": (0, 490, 470, 440),
-    "neighborhood-map": (480, 0, 1000, 700), "neighborhood-score": (480, 710, 240, 220), "neighborhood-table": (730, 710, 750, 220),
-    "building-map": (1490, 0, 1000, 700), "building-score": (1490, 710, 240, 220), "building-table": (1740, 710, 750, 220),
+    "neighborhood-map": (480, 0, 1000, 670), "neighborhood-score": (480, 680, 240, 250), "neighborhood-table": (730, 680, 750, 250),
+    "building-map": (1490, 0, 1000, 670), "building-score": (1490, 680, 240, 250), "building-table": (1740, 680, 750, 250),
     "neighborhood-ranking": (2500, 0, 560, 470), "landmarks": (2500, 480, 560, 450),
     "wide-tower": (18, 1004, 290, 480), "wide-changes": (318, 1004, 700, 480), "slender-tower": (1074, 1004, 290, 480), "slender-changes": (1374, 1004, 700, 480),
-    "around-the-landmark": (2102, 940, 260, 290), "designs-chart": (2372, 940, 688, 290), "changes-by-row": (2102, 1240, 958, 262),
+    "around-the-landmark": (2102, 940, 260, 320), "designs-chart": (2372, 940, 688, 320), "changes-by-row": (2102, 1270, 958, 232),
 }
 
 
