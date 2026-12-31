@@ -6,8 +6,9 @@ paths read only this account's store, so a package the user had not added
 answered ``package X is not installed`` and a built-in agent never imported
 produced a bare ``Export failed.`` in the Prompts section. Nothing downloaded.
 
-Two rows are exported here, on a fresh account that has installed nothing: the
-package and the agent named in the report.
+Two rows are exported here, on a fresh account that has installed nothing: a
+package planted in the catalog, which no store holds, and the agent named in the
+report.
 """
 from __future__ import annotations
 
@@ -19,6 +20,12 @@ from playwright.sync_api import expect
 
 import pytest
 
+from utk_curio.backend.tests._support.ui_test_package import (
+    UI_TEST_PACKAGE,
+    UI_TEST_PACKAGE_ID,
+    UI_TEST_PACKAGE_NAME,
+)
+
 from .utils import (
     EXPORT_DOWNLOAD_TIMEOUT_MS,
     stub_db_login,
@@ -26,9 +33,10 @@ from .utils import (
 
 pytestmark = pytest.mark.accounts
 
-#: Shipped in packages/, referenced by no example, so no seeder installs it.
-PACKAGE_NAME = "Urban Heat Vulnerability Index"
-PACKAGE_DIR = "ai.utk.uhvi@1"
+#: In the catalog for the test alone (``ui_node_in_catalog``), so no seeder
+#: installs it.
+PACKAGE_NAME = UI_TEST_PACKAGE_NAME
+PACKAGE_DIR = UI_TEST_PACKAGE
 
 #: A built-in from the roster; readable without ever being imported. Its
 #: chat and each of its two modes have a prompt of their own, so the bundle
@@ -66,7 +74,7 @@ def _open_details(page, base: str, path: str, heading: str, name: str) -> None:
     expect(page.get_by_role("dialog")).to_be_visible(timeout=10000)
 
 
-def test_a_catalog_only_package_exports_from_view_details(app_frontend, current_server, page):
+def test_a_catalog_only_package_exports_from_view_details(app_frontend, current_server, page, ui_node_in_catalog):
     _login(page, app_frontend, current_server)
     _open_details(page, app_frontend.base_url, "/catalog/nodes", "Node Catalog", PACKAGE_NAME)
 
@@ -79,7 +87,7 @@ def test_a_catalog_only_package_exports_from_view_details(app_frontend, current_
     with zipfile.ZipFile(download.path()) as zf:
         names = zf.namelist()
         manifest = json.loads(zf.read("manifest.json"))
-    assert manifest["id"] == "ai.utk.uhvi", manifest
+    assert manifest["id"] == UI_TEST_PACKAGE_ID, manifest
     assert "integrity.json" not in names
     # No error line appeared under the header.
     assert dialog.locator("text=/is not installed|Export failed/i").count() == 0

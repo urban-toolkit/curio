@@ -1143,7 +1143,7 @@ class TestSchemaMatchesConstants:
         for candidate in (
             "curio.builtin/data-loading",
             "curio.builtin/vis-vega@1",
-            "ai.utk.uhvi/uhvi-load",
+            "curio.weather/utci-compute",
             "a.b.c.d.e.f/thing@0",
         ):
             backend_ok = bool(

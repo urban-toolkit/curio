@@ -580,8 +580,8 @@ def _walk_manifests(
 
     # Catalog walk is scoped to ``curio.builtin@*`` by default — the
     # catalog lists every *available* package, but only the built-in is
-    # auto-seeded for every user. Other catalog entries (UHVI,
-    # weather, the model packages, …) are opt-in via the /catalog drawer;
+    # auto-seeded for every user. Other catalog entries
+    # (weather, the model packages, …) are opt-in via the /catalog drawer;
     # their deps come along when the user installs them, via the
     # per-user-store walk below. When example seeding is on
     # (--with-examples => CURIO_SEED_EXAMPLES=1), also walk the

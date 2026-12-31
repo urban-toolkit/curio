@@ -27,11 +27,12 @@ The node's **Widgets** tab holds its settings:
 
 | Widget | Default | What it sets |
 |---|---|---|
+| Forecast (`forecast`) | `netcdf.scout-wrf` | The Data Catalog's group of NetCDF files the weather is read from (below) |
 | Origin (`origin`) | 41.868, -87.636 | Where the routes start, snapped to the nearest road node |
 | Destination (`destination`) | 41.889, -87.624 | Where they end |
 | Mode (`mode`) | Default weights | Which routes to find (below) |
 | Routes per factor (`K`) | `1` | How many routes per factor in Custom weights, 1 to 3 |
-| Start time (`time`) | 2025-07-06 12:00 | The trip's start, in Chicago time |
+| Start time (`time`) | 2025-07-06 12:00 | The trip's start, local time in the forecast's time zone |
 | Rain weight (`rain`) | `0.85834` | How much rain counts against a road |
 | Wind weight (`wind`) | `0.01657` | How much wind counts against a road |
 
@@ -61,13 +62,19 @@ weighted by the rest.
 
 ## Weather
 
-The node reads the Data Catalog's SCOUT WRF group, one NetCDF dataset per
-variable (`data.scout.wrf-rain`, `-t2`, `-rh2`, `-wspd10` and `-wdir10`): SCOUT's
-WRF-Chem forecast over Chicago, an hour a step from 2025-07-06 00:00 UTC to
-2025-07-08 00:00 UTC. A start time is read in the time zone the files declare,
-Chicago's, so the forecast runs from 2025-07-05 19:00 to 2025-07-07 19:00 there;
-the trip reads the hour it starts in, and each 15 minutes of it the hour it is
-in by then. The weather at each road node comes from SCOUT's graph network, this
+The node reads the forecast its **Forecast** widget holds: a group of NetCDF
+files from the Data Catalog, one for each of `RAIN`, `T2`, `RH2`, `WSPD10` and
+`WDIR10`, an hour a step. The files give the place of each cell (`XLAT`,
+`XLONG`), the first step in UTC (`START_DATE`) and the time zone a start time is
+read in (`timezone`, UTC when they name none). The trip reads the hour it starts
+in, and each 15 minutes of it the hour it is in by then.
+
+A new node holds the SCOUT WRF group (`netcdf.scout-wrf`), SCOUT's WRF-Chem
+forecast over Chicago from 2025-07-05 19:00 to 2025-07-07 19:00 there. For
+another city, drop its group on the node, connect its roads, and set the trip
+and the start time.
+
+The weather at each road node comes from SCOUT's graph network, this
 package's weights, which the node loads with
 `curio_load_model("model.scout.weather-gnn")` and runs with onnxruntime on the
 CPU, on as many threads as `OMP_NUM_THREADS` names, else on one per core. They
@@ -88,14 +95,8 @@ which gives it as a GeoDataFrame:
 ```python
 from weather_routing import calculate_weather_route
 
-# The Data Catalog's SCOUT WRF group, a NetCDF file per variable.
-weather = {
-    "RAIN": curio_data_path("data.scout.wrf-rain"),
-    "T2": curio_data_path("data.scout.wrf-t2"),
-    "WSPD10": curio_data_path("data.scout.wrf-wspd10"),
-    "WDIR10": curio_data_path("data.scout.wrf-wdir10"),
-    "RH2": curio_data_path("data.scout.wrf-rh2"),
-}
+# The forecast: a group of NetCDF files, one per variable.
+weather = curio_load_data([!! forecast !!])
 model = curio_load_model("model.scout.weather-gnn")
 return calculate_weather_route(
     [!! input_0:table_osm_roads !!],
@@ -119,6 +120,5 @@ one map and charted in their colors.
 ## Setup
 
 Curio installs the package's Python libraries with it: `osmnx`, `networkx`,
-`netCDF4`, `scipy`, `scikit-learn`, `onnxruntime`, `geopandas`, `numpy`,
-`pandas` and `shapely`. It is installed for you when Curio starts with
-`--with-examples`.
+`scipy`, `scikit-learn`, `onnxruntime`, `geopandas`, `numpy`, `pandas` and
+`shapely`. It is installed for you when Curio starts with `--with-examples`.

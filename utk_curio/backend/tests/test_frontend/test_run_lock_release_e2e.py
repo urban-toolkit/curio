@@ -52,7 +52,7 @@ pytestmark = pytest.mark.accounts
 EXAMPLE = "09-heterogeneous-data-linked-views.json"
 INDEPENDENT_PREFIX = "4b7c2234"
 #: The Python node that hands example 09's map its census tracts.
-MAP_FEEDER_PREFIX = "3cc268ee"
+MAP_FEEDER_PREFIX = "cdb373b6"
 
 NOTIFICATIONS = "Notifications"
 RUN_IN_PROGRESS = re.compile("already in progress", re.I)

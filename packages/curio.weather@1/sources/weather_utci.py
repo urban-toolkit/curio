@@ -2,7 +2,7 @@
 a mean radiant temperature raster, under one hour's weather (``utci_grid``),
 which UTCI from raster + weather calls.
 
-Its mean over census polygons is ``weather_census``'s. Only this module
+Its mean over polygons is ``weather_zones``'s. Only this module
 imports ``pythermalcomfort``, whose code numba compiles as it loads, so only
 the node that computes the index loads it.
 """
@@ -22,13 +22,14 @@ def utci_grid(raster, weather, *, timestamp=12, upscale_factor=1.0):
 
     *raster* is an open ``rasterio`` dataset of mean radiant temperature in
     °C, read at *upscale_factor* times its width and height; its nodata
-    cells are NaN in the grid. *weather* is a table with a row per hour, the
-    hour in ``it``: the row whose ``it`` is *timestamp* gives the air
-    temperature ``Td`` (°C), the wind speed ``Wind`` (m/s) and the relative
-    humidity ``RH`` (%). The index is ``pythermalcomfort``'s, in SI units,
-    with ``limit_inputs=False``: a cell whose radiant temperature is more than
-    30 °C above the air's, common at noon in Milan, keeps its index, which the
-    library's default would make NaN. The grid is lists, not an array, so it
+    cells are NaN in the grid. *weather* is a table with a row per hour in the
+    columns of UMEP's weather files, the hour in ``it``: the row whose ``it``
+    is *timestamp* gives the air temperature ``Td`` (°C), the wind speed
+    ``Wind`` (m/s) and the relative humidity ``RH`` (%). The index is
+    ``pythermalcomfort``'s, in SI units, with ``limit_inputs=False``: a cell
+    whose radiant temperature is more than 30 °C above the air's, common at
+    noon in summer, keeps its index, which the library's default would make
+    NaN. The grid is lists, not an array, so it
     reaches the next node as it is, and UTCI Zonal Mean places it on the
     raster by its shape.
     """

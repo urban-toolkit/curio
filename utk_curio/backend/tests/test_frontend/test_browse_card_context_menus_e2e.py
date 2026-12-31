@@ -8,8 +8,8 @@ shaped card produced Back / Reload / View Page Source from the browser instead.
 The menu markup lived inline in ``ProjectsList``, which is why nothing else
 could have one. It is ``CardContextMenu`` now, and each grid supplies the
 actions its own detail drawer offers. Two of the three new surfaces are
-exercised here, on rows that ship with every deployment and need no fixture:
-the Node Catalog's shipped package and the Agent Catalog's built-in.
+exercised here: the Node Catalog, on a package planted in it for the test,
+which no account holds, and the Agent Catalog, on a built-in.
 
 The Data Catalog is left to the Jest wiring tests - its grid needs datasets
 seeded into the account first, which says nothing more about the menu.
@@ -20,15 +20,18 @@ from playwright.sync_api import expect
 
 import pytest
 
+from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE_NAME
+
 from .utils import (
     stub_db_login,
 )
 
 pytestmark = pytest.mark.accounts
 
-#: Shipped in packages/, referenced by no example, so nothing installs it and
-#: the menu's primary action is the way in rather than the update.
-PACKAGE_NAME = "Urban Heat Vulnerability Index"
+#: In the catalog for the test alone (``ui_node_in_catalog``), so nothing
+#: installs it and the menu's primary action is the way in rather than the
+#: update.
+PACKAGE_NAME = UI_TEST_PACKAGE_NAME
 
 #: A built-in from the roster, in every account by default.
 AGENT_NAME = "Researcher"
@@ -61,7 +64,7 @@ def _menu(page, name: str):
 
 
 def test_a_node_card_opens_an_app_menu_on_right_click(
-    app_frontend, current_server, page
+    app_frontend, current_server, page, ui_node_in_catalog
 ):
     """The Node Catalog answers the gesture itself, with the drawer's actions."""
     _login(page, app_frontend, current_server)
@@ -98,7 +101,7 @@ def test_an_agent_card_opens_an_app_menu_on_right_click(
     )
 
 
-def test_escape_closes_the_menu(app_frontend, current_server, page):
+def test_escape_closes_the_menu(app_frontend, current_server, page, ui_node_in_catalog):
     """The projects page's inline menu had no Escape; the shared one does."""
     _login(page, app_frontend, current_server)
     card = _card(page, app_frontend.base_url, "/catalog/nodes", "Node Catalog", PACKAGE_NAME)

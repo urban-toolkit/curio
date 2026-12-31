@@ -1,8 +1,8 @@
 {
   "sha256": {
-    "README.md": "c1041a4fa908d08e902140f91d8a53c9d395b0379b7ca0be019e02ac6f34129b",
-    "manifest.json": "7826b981430812bd230c1eee1f0babbe7e5f6ac8ecb9b178699ffa05f94c51d2",
-    "skills/rasterization/SKILL.md": "274fdfb17409f58bf91a1c66c759f95ea683b2fefe8d8ae5d728e1ff943baa0b",
+    "README.md": "0efff0047fb4ef6d3b629a025bb66df4e7ba526a63413dcb646ebe4bf6db7ad5",
+    "manifest.json": "337c9339b9cc167290ce44ba5ac29c33c2845bd98a74efe9fede3fb20c36b7ab",
+    "skills/rasterization/SKILL.md": "9780aeaa17feac3d63d20d50951037a1d6be06c90fea6395c921cecb36967989",
     "skills/rasterization/evals/evals.json": "60defbe1fee1aa2a4e4a1ebc0489a715699c554a6ec1a1201bc3f72730833c72",
     "skills/rasterization/evals/truth.json": "d126c294532082c7cc3f8b8cf3deb101792d3a58bac0f26fe67f25571809d008",
     "sources/raster-calculator.py": "463a522521da2453290c6a06525edf97f305eb4082dc304b85c8fbe9e28761dc",
@@ -12,6 +12,8 @@
     "sources/scout_rasters/mosaic.py": "028b108ee25f0a7a1e77939805b4f24330464daa2fc67589c48973ece53b9f9e",
     "sources/scout_rasters/node_outputs.py": "259d619c41dcd24c93af2b7d48217ae42935cd03a0abf7caee3d5b98272ce8fc",
     "sources/scout_rasters/raster_algebra.py": "57ab66d82ca4c09cdeab27c71d2e526e207eb71373755ac2e10b11bbc70e54fb",
-    "sources/scout_rasters/web_tiles.py": "6e11404537c08471eb6c691f5bd5022d6e91760177f83899e34f8e6519faf677"
+    "sources/scout_rasters/web_tiles.py": "6e11404537c08471eb6c691f5bd5022d6e91760177f83899e34f8e6519faf677",
+    "sources/scout_rasters/zones.py": "0f8cf493824521b53d6bae75f81f3aadeb6aca535d3421680f69046ed5d24089",
+    "sources/zonal-mean.py": "275bc6e8d25a59d007ea821f93f3861b3035adb95311159e8b941ca10d3947d4"
   }
 }

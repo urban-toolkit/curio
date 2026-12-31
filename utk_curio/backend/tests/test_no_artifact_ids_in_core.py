@@ -100,12 +100,11 @@ _CASES = "cases beside the code they test, read only by the Jest and pytest suit
 #: Each other hit app code may hold: file -> (ids, why).
 ALLOWED = {
     "utk_curio/backend/app/packages/repositories/legacy_catalog_digests.json": (
-        {"ai.utk.uhvi", "curio.media", "curio.weather"},
+        {"curio.media", "curio.weather"},
         _DIGESTS,
     ),
     "utk_curio/backend/app/agents/evaluation/live.py": ({"agent.curio.dataflow-builder"}, _EVALUATION),
     "utk_curio/tools/agent_eval.py": ({"agent.curio.dataflow-builder"}, _EVALUATION),
-    "utk_curio/frontend/urban-workflows/src/utils/nodeDisplayLabel.cases.json": ({"ai.utk.uhvi"}, _CASES),
     "utk_curio/frontend/urban-workflows/src/utils/scenarios/scenarioParts.cases.json": (
         {"curio.vega-lite/donuts"},
         _CASES,
