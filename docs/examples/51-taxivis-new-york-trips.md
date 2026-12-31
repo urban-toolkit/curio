@@ -23,7 +23,10 @@ rules that match a trip to a query are those of Autark's version
 > Autark relies on WebGPU. Run this example in a Chromium-based browser (Chrome / Edge) on a machine
 > with a working GPU stack. The charts draw without it.
 
-Its data comes with Curio, so nothing is downloaded but the maps' tiles. The dataflow takes about 20 seconds.
+- **Downloaded on a pip install.** A pip install downloads the trips, 3.5 MB, from GitHub when Curio starts with
+  `--with-examples`, or the first time the dataflow runs
+  ([Installation from pip](../USAGE.md#installation-from-pip)). A clone has them already.
+- **A run** takes about 20 seconds.
 
 ## Pipeline overview
 
