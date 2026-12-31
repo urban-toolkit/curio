@@ -144,7 +144,8 @@ about go: 15.9% of those from Harlem and East Harlem stay in Harlem, 14.8% go to
 Upper West Side. Its menu has six other measures.
 
 **Places compared** ranks the 40 places where most trips end, those with the fewest starts for their ends first. Click a
-bar, or a place on either map, and it lights up in the other views.
+bar, and its place lights up on both maps. Double-click a place on a map, and its row lights up here, with its numbers
+below.
 
 ## Step 4: See where trips start and end, and light some (`trip-ends`, `end-maps`, `amounts-of-trips`, `amount-panes`)
 

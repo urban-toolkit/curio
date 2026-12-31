@@ -760,7 +760,7 @@ PLACES_COMPARED = {
             ],
         },
         says(
-            f"datum.interacted === '1' ? datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end' + (isValid(datum['{BALANCE}']) ? ', ' + format(datum['{BALANCE}'], '.0f') + ' for every 100' : ', too few to say') : 'Click a bar, or a place on a map, to find it on the other.'",
+            f"datum.interacted === '1' ? datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end' + (isValid(datum['{BALANCE}']) ? ', ' + format(datum['{BALANCE}'], '.0f') + ' for every 100' : ', too few to say') : 'Click a bar, or double-click a map, to find a place.'",
             "input_0", PLACES_WIDTH, {"window": [{"op": "row_number", "as": "lit_first"}], "sort": [{"field": "interacted", "order": "descending"}]}, {"filter": "datum.lit_first === 1"}, left=NAMES_WIDTH, color=INK),
     ],
     "spacing": 4,
@@ -980,7 +980,7 @@ GUIDE = """\
 - **Ask about** another place.
 - **Which trips**: pick days, hours or amounts.
 - Drag in **What trips are like** to light those trips on the maps.
-- Click a place to find it on the other views.
+- Click a bar, or double-click a map, to find a place.
 """
 
 #: The widgets that stand for a whole value of a document, written without quotes.
