@@ -433,7 +433,7 @@
             {
               "name": "measure",
               "type": "choice",
-              "label": "Second map (all gray: choose another)",
+              "label": "Second map",
               "default": "where trips from the place asked about go (%)",
               "options": {
                 "choices": [

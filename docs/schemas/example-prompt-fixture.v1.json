@@ -194,6 +194,14 @@
                 ],
                 "minimum": 0,
                 "description": "Input circle parsed from targetHandle in_N; null for a single-input port or circle 0 (in)."
+              },
+              "fromView": {
+                "type": "string",
+                "description": "The view of an Autark node an interaction edge starts at, where two such edges join the same two nodes."
+              },
+              "toView": {
+                "type": "string",
+                "description": "The view of an Autark node an interaction edge ends at, where two such edges join the same two nodes."
               }
             }
           }

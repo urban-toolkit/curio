@@ -1122,7 +1122,7 @@ NODES = [
     ("asked-about", PYTHON, "Ask about", "Ask about one more place, or about the trips from it to another.", ASK_ABOUT, ASK_ABOUT_WIDGETS),
     ("matched-trips", MATCH, "Trips of each query", "Find the trips that each query takes, by where they start and end.", MATCH_CODE, MATCH_WIDGETS),
     ("counts-by-place", PYTHON, "By place", "Count the trips that start and that end in each place, and work out its measures.", BY_PLACE, []),
-    ("place-maps", AUTARK, "Place map", "Color the places by how many trips start there for every 100 that end, and by a measure of your choice.", document(PLACE_MAPS), [menu("measure", "Second map (all gray: choose another)", MEASURES[0], MEASURES)]),
+    ("place-maps", AUTARK, "Place map", "Color the places by how many trips start there for every 100 that end, and by a measure of your choice.", document(PLACE_MAPS), [menu("measure", "Second map", MEASURES[0], MEASURES)]),
     ("places-compared", VEGA_LITE, "Places compared", "Rank the places by how many trips start there for every 100 that end, or by their trips.", document(PLACES_COMPARED), [menu("order", "First, the places with", ORDERS[0], ORDERS)]),
     ("counts-by-time", PYTHON, "By time", "Add up the trips of each query and their amounts, hour by hour.", BY_TIME, []),
     ("hours-of-the-day", VEGA_LITE, "By hour of the day", "Show the trips that start in each query's places beside those that end there.", document(BY_HOUR), []),

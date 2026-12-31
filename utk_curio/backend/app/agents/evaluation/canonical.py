@@ -34,7 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
-from utk_curio.backend.app.execution.run_plan import is_interaction_edge
+from utk_curio.backend.app.execution.run_plan import interaction_handle_view, is_interaction_edge
 from utk_curio.backend.app.packages.service import (
     canonical_template_id,
     template_is_executable,
@@ -112,12 +112,20 @@ class CNode:
 
 @dataclass(frozen=True)
 class CEdge:
-    """One edge as a pair of node indices into the sorted node tuple."""
+    """One edge as a pair of node indices into the sorted node tuple.
+
+    ``from_view`` and ``to_view`` are the views an interaction edge joins, an
+    Autark node's map or plot, kept only where two such edges join the same two
+    nodes: a plan has to name them then, or the second repeats the first. They
+    are no part of identity (``compare=False``).
+    """
 
     src: int
     dst: int
     kind: str = "data"
     slot: int | None = None
+    from_view: str | None = field(default=None, compare=False)
+    to_view: str | None = field(default=None, compare=False)
 
     def sort_key(self) -> tuple:
         return (self.src, self.dst, self.kind, -1 if self.slot is None else self.slot)
@@ -209,6 +217,8 @@ class CanonicalGraph:
                     "to": names[e.dst],
                     "kind": e.kind,
                     **({"slot": e.slot} if e.slot is not None else {}),
+                    **({"fromView": e.from_view} if e.from_view else {}),
+                    **({"toView": e.to_view} if e.to_view else {}),
                 }
                 for e in self.edges
             ],
@@ -464,6 +474,7 @@ def canonical_graph_from_spec(
             original_of_id.setdefault(node_id, index)
     in_adj: list = [[] for _ in prepared]
     out_adj: list = [[] for _ in prepared]
+    views: dict = {}
     for edge, kind in zip(raw_edges, kinds):
         src = original_of_id.get(str(edge.get("source")))
         dst = original_of_id.get(str(edge.get("target")))
@@ -472,6 +483,12 @@ def canonical_graph_from_spec(
         slot = edge_slot(edge)
         in_adj[dst].append((src, kind, -1 if slot is None else slot))
         out_adj[src].append((dst, kind, -1 if slot is None else slot))
+        if kind == "interaction":
+            views.setdefault((src, dst), []).append(tuple(
+                interaction_handle_view(edge.get(end)) or "" for end in ("sourceHandle", "targetHandle")
+            ))
+    # Only edges between the same two nodes have to be told apart.
+    views = {ends: sorted(named) for ends, named in views.items() if len(named) > 1}
 
     attr_keys = [cnode.sort_key() for _, cnode in prepared]
     order, exact = _canonical_order(attr_keys, in_adj, out_adj)
@@ -481,12 +498,16 @@ def canonical_graph_from_spec(
     edges: list = []
     for dst_original, incoming in enumerate(in_adj):
         for src_original, kind, slot in incoming:
+            named = views.get((src_original, dst_original)) if kind == "interaction" else None
+            from_view, to_view = named.pop(0) if named else ("", "")
             edges.append(
                 CEdge(
                     src=position_of_original[src_original],
                     dst=position_of_original[dst_original],
                     kind=kind,
                     slot=None if slot < 0 else slot,
+                    from_view=from_view or None,
+                    to_view=to_view or None,
                 )
             )
 
