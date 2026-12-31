@@ -970,6 +970,7 @@ export const NodeContainer = ({
                         typeTooltip={typeTooltip}
                         run={run}
                         executed={executed}
+                        mark={standIn.mark}
                         dataType={loads?.dataType}
                         // Any node's name can be changed on a canvas that is
                         // not read-only.

@@ -17,7 +17,7 @@ export type HeaderFit = {
   /** The tabs and Minimize are in the node's menu alone. */
   tabsInMenu: boolean;
   /** So are Rename and Delete node, and the header says no status: the icon's
-   *  check says Done, its Play that the node runs, and its body why it failed. */
+   *  mark does, its Play that the node runs, and its body why it failed. */
   bare: boolean;
 };
 

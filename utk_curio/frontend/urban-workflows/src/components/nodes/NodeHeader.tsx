@@ -6,6 +6,7 @@ import { HeaderIconButton } from "../HeaderIconButton";
 import { EditableNodeHeaderLabel } from "../packages/editing/EditableNodeHeaderLabel";
 import { NodeDeleteTool } from "./NodeDeleteTool";
 import type { LoaderDataType } from "../../services/datasetCatalog/loaderProfile";
+import type { NodeMark } from "../../utils/nodeRunStatus";
 import { NodeIconTile } from "./NodeIconTile";
 import { NodeRunControls, type NodeRunControlsProps } from "./NodeRunControls";
 import type { HeaderFit } from "./useHeaderFit";
@@ -25,6 +26,8 @@ export interface NodeHeaderProps {
     run?: Omit<NodeRunControlsProps, "part">;
     /** Its result holds. */
     executed: boolean;
+    /** How its last run went, which its icon says where the word has no room. */
+    mark: NodeMark | null;
     /** The type of data it loads, of a node that loads some. */
     dataType?: LoaderDataType;
     /** Rename the node; absent where it keeps its name. */
@@ -70,6 +73,7 @@ export function NodeHeader({
     typeTooltip,
     run,
     executed,
+    mark,
     dataType,
     onRename,
     renaming,
@@ -93,7 +97,13 @@ export function NodeHeader({
             style={inert ? { pointerEvents: "none" } : undefined}
         >
             {run ? <NodeRunControls {...run} part="play" /> : null}
-            <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={executed ? "done" : null} dataType={dataType} />
+            <NodeIconTile
+                descriptor={descriptor}
+                tooltip={typeTooltip}
+                // The word says the rest, and Play that it runs.
+                mark={executed ? "done" : fit.bare && mark !== "running" ? mark : null}
+                dataType={dataType}
+            />
             {pinned ? (
                 <span className="curio-node-pin" role="img" aria-label="Pinned to the dashboard" data-tooltip="Pinned to the dashboard">
                     <FontAwesomeIcon icon={faThumbtack} aria-hidden />

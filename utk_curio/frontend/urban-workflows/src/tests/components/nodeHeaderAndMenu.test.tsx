@@ -62,12 +62,14 @@ jest.mock("../../components/packages/editing/NodeTemplateConfigModal", () => ({
 }));
 
 import { NodeContainer } from "../../components/styles";
+import { NodeHeader } from "../../components/nodes/NodeHeader";
 import { CanvasLevelContext, createCanvasLevel, type FollowedLevel } from "../../providers/flow/canvasLevel";
 import { useNodeHeaderSlot, useNodeHeaderTabs } from "../../components/editing/nodeHeaderSlot";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 import { registerNode } from "../../registry/nodeRegistry";
 import type { NodeDescriptor } from "../../registry/types";
+import type { NodeMark } from "../../utils/nodeRunStatus";
 
 const LOADER = "curio.builtin/data-loading@1";
 const NOTE = "curio.builtin/note@1";
@@ -578,6 +580,35 @@ describe("an icon-only node", () => {
 });
 
 /** Zoomed out (`providers/flow/canvasLevel`), the node gives way to its summary. */
+test.each([
+  ["with room for the word, a header's icon marks", false, { done: "done", stale: null, error: null, package: null, running: null }],
+  ["with none, it marks what the word would say, but that it runs", true, { done: "done", stale: "stale", error: "error", package: "package", running: null }],
+])("%s", (_what, bare, marks) => {
+  for (const [mark, shown] of Object.entries(marks)) {
+    const { container, unmount } = render(
+      <NodeHeader
+        headerRef={() => {}}
+        fit={{ pillsCompact: bare, tabIcons: bare, tabsInMenu: bare, bare }}
+        descriptor={undefined}
+        name="Parks"
+        typeLine="Python Computation"
+        typeTooltip=""
+        executed={mark === "done"}
+        mark={mark as NodeMark}
+        renaming={false}
+        onRenaming={() => {}}
+        pinned={false}
+        tabSlotRef={() => {}}
+        menuOpen={false}
+        onMenu={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+    expect([mark, container.querySelector("[data-curio-node-mark]")?.getAttribute("data-curio-node-mark") ?? null]).toEqual([mark, shown]);
+    unmount();
+  }
+});
+
 describe("zoomed out", () => {
   const summary = () => document.querySelector<HTMLElement>("[data-curio-node-summary]:not([data-curio-caption-of])");
   const card = () => document.querySelector<HTMLElement>(".curio-node-card")!;
