@@ -597,7 +597,7 @@ def tower_example():
     nodes = [
         note("what-is-lost", "What a new tower takes", """**What does a new tower take from the windows around it?**
 
-The tower, in violet, is 100 m high. Autark looks out of the 5,000 windows within 80 m of it, with the tower and without it.
+The tower, in violet, is 100 m high. Autark looks out of the 4,900 windows within 80 m of it, with the tower and without it.
 
 - **Class to show** chooses what the colors count. Rust is a loss, blue a gain.
 - Click a bar to light the windows of its building, or a window to find its bar.
