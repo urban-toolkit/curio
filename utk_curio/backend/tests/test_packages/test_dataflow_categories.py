@@ -61,6 +61,8 @@ SHIPPED = {
     ("curio.rasterization@1", None): {"tags": ["SCOUT"]},
     ("curio.rasterization@1", "raster-calculator"): {"dataTypes": ["Rasters"]},
     ("curio.rasterization@1", "rasterize-buildings"): {"dataTypes": ["Rasters"]},
+    # Match Trips: a table of trips and layers of shapes, in its package's module.
+    ("curio.trips@1", "match-trips"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries"]},
     ("curio.weather@1", "utci-compute"): {"dataTypes": ["Rasters"]},
     # Weather's loaders: what the imports in their code gave before it became
     # one read of the Data Catalog, which example 09's placement holds.

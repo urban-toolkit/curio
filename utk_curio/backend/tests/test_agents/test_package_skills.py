@@ -81,6 +81,8 @@ OPENSTREETMAP = "curio.openstreetmap@1"
 OPENSTREETMAP_SKILL = REPO_ROOT / "packages" / OPENSTREETMAP / "skills" / "openstreetmap"
 SHADE = "curio.shade@1"
 SHADE_SKILL = REPO_ROOT / "packages" / SHADE / "skills" / "shade"
+TRIPS = "curio.trips@1"
+TRIPS_SKILL = REPO_ROOT / "packages" / TRIPS / "skills" / "trips"
 #: The two packages, in the order the shipped dataflows that use both list them.
 PACKAGES = [RASTERIZATION, VEGA_LITE]
 CALC = "curio.rasterization/raster-calculator"
@@ -423,12 +425,12 @@ def test_every_skill_a_shipped_package_ships_serves_its_own_templates_by_names_t
     Proposals' its Stack Blocks, Ensembles' its Ensemble Map and Ensemble Over
     Time, OpenStreetMap's its OpenStreetMap Buildings, Parcel History's its
     Link Lots Across Years, Rasterization's every Rasterization template,
-    Shade's its Sun Steps, Measure Shade and Shade Casters, the Vega-Lite
-    package's every chart of its own, SAM 3's its Track Objects and Segment
-    Images, and Tile2Net's its Extract Sidewalks and Screen Tiles, and none a
-    behavior, since their templates' behaviors are those of Curio's Python,
-    Vega-Lite and Autark nodes; a package's skill holds no marker, since it is
-    read as written."""
+    Shade's its Sun Steps, Measure Shade and Shade Casters, Trips' its Match
+    Trips, the Vega-Lite package's every chart of its own, SAM 3's its Track
+    Objects and Segment Images, and Tile2Net's its Extract Sidewalks and Screen
+    Tiles, and none a behavior, since their templates' behaviors are those of
+    Curio's Python, Vega-Lite and Autark nodes; a package's skill holds no
+    marker, since it is read as written."""
     from utk_curio.backend.app.agents.domain import skills
     from utk_curio.backend.app.packages.repositories.skills import skill_folders
 
@@ -456,11 +458,11 @@ def test_every_skill_a_shipped_package_ships_serves_its_own_templates_by_names_t
     assert list(served) == [
         f"{ACTIVITY_PULSES}/activity-pulses", f"{BUILDING_PROPOSALS}/building-proposals", f"{ENSEMBLES}/ensembles",
         f"{OPENSTREETMAP}/openstreetmap", f"{PARCEL_HISTORY}/parcel-history", f"{RASTERIZATION}/rasterization",
-        f"{SHADE}/shade", f"{VEGA_LITE}/vega-lite-charts", f"{SAM3}/sam3-tracking", f"{TILE2NET}/tile2net"], list(served)
+        f"{SHADE}/shade", f"{TRIPS}/trips", f"{VEGA_LITE}/vega-lite-charts", f"{SAM3}/sam3-tracking", f"{TILE2NET}/tile2net"], list(served)
     for package, folder in ((ACTIVITY_PULSES, ACTIVITY_PULSES_SKILL), (BUILDING_PROPOSALS, BUILDING_PROPOSALS_SKILL),
                             (ENSEMBLES, ENSEMBLES_SKILL), (OPENSTREETMAP, OPENSTREETMAP_SKILL),
                             (PARCEL_HISTORY, PARCEL_HISTORY_SKILL), (RASTERIZATION, RASTERIZATION_SKILL),
-                            (SHADE, SHADE_SKILL), (VEGA_LITE, VEGA_LITE_SKILL), (SAM3, SAM3_SKILL),
+                            (SHADE, SHADE_SKILL), (TRIPS, TRIPS_SKILL), (VEGA_LITE, VEGA_LITE_SKILL), (SAM3, SAM3_SKILL),
                             (TILE2NET, TILE2NET_SKILL)):
         skill = skills.parse(folder)
         assert (skill.license, skill.metadata["author"]) == ("MIT", "curio")

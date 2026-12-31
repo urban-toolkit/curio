@@ -590,30 +590,52 @@ def test_the_package_names_no_city_and_no_column_of_its_files():
     assert set(re.findall(r"\w+", said)) & {*columns, "York", "Manhattan", "Harlem", "taxi", "neighborhood", "pickup", "dropoff", "miles"} == set()
 
 
-def test_the_example_of_the_readme_gives_the_numbers_it_says(node):
-    """Its three pieces of code, run around the node with the settings it names."""
+def _run_code(code, value=None):
+    """What the code of a Python node returns for its one input, or for none,
+    with the two datasets in its Data Catalog."""
     import geopandas as gpd
     import pandas as pd
     from utk_curio.backend.app.execution.workflow_spec import resolve_code_references
     from utk_curio.sandbox.util.input_layers import curio_layer
     from utk_curio.sandbox.util.input_names import call_as_node
 
+    catalog = {TRIPS.parents[1].name: lambda: pd.read_parquet(TRIPS), PLACES.parents[1].name: lambda: gpd.read_file(PLACES)}
+    slots = [] if value is None else [0]
+    code = "\n".join("    " + line for line in resolve_code_references(code, [], "python", slots).splitlines())
+    return call_as_node(code, {"curio_layer": curio_layer, "curio_load_data": lambda name: catalog[f"{name}@1"]()}, value, slots or None)
+
+
+def _code_blocks(path):
+    return re.findall(r"```python\n(.*?)```", path.read_text(encoding="utf-8"), re.S)
+
+
+def test_the_example_of_the_readme_gives_the_numbers_it_says(node):
+    """Its three pieces of code, run around the node with the settings it names."""
     readme = (PACKAGE / "README.md").read_text(encoding="utf-8")
-    datasets = {TRIPS.parents[1].name: pd.read_parquet, PLACES.parents[1].name: gpd.read_file}
-    files = {TRIPS.parents[1].name: TRIPS, PLACES.parents[1].name: PLACES}
+    trips, places, count = _code_blocks(PACKAGE / "README.md")
+    named = dict(re.findall(r"\*\*(Trip|Start|End)\*\*\s+`(id|\[[^`]+\])`", readme))
+    settings = {name.lower(): json.loads(value) if value.startswith("[") else value for name, value in named.items()}
+    assert settings == FILE
+    counted = _run_code(count, node(_run_code(trips), _run_code(places), **settings)).set_index("query")
+    said = re.findall(r"\d[\d,]*", readme.partition("Of the sample's trips,")[2].partition("\n\n")[0])
+    assert [int(number.replace(",", "")) for number in said] == [int(counted[end][query]) for query in ("Harlem", "Midtown") for end in FIRST[3:]]
 
-    def run(code, *inputs):
-        code = resolve_code_references(code, [], "python", list(range(len(inputs))))
-        names = {"curio_layer": curio_layer, "curio_load_data": lambda name: datasets[f"{name}@1"](files[f"{name}@1"])}
-        return call_as_node("\n".join("    " + line for line in code.splitlines()), names, *(inputs or (None,)), list(range(len(inputs))) or None)
 
-    trips, places, count = re.findall(r"```python\n(.*?)```", readme, re.S)
-    settings = {name: json.loads(value if value.startswith("[") else f'"{value}"') for name, value in re.findall(
-        r"\*\*(Trip|Start|End)\*\*\s+`(id|\[[^`]+\])`", readme)}
-    assert settings == {"Trip": FILE["trip"], "Start": FILE["start"], "End": FILE["end"]}
-    counted = run(count, node(run(trips), run(places), **{name.lower(): value for name, value in settings.items()}))
-    said = [int(number.replace(",", "")) for number in re.findall(r"\d[\d,]*", readme.partition("Of the sample's trips,")[2].partition("\n\n")[0])]
-    assert said == [int(counted.set_index("query")[end][query]) for query in ("Harlem", "Midtown") for end in ("starts_here", "ends_here")]
+def test_the_skills_code_counts_the_starts_for_every_100_ends(node, city):
+    """What the skill gives an agent for the question, on two neighborhoods, with a query that nothing answers."""
+    trips, places = city
+    asked = places.assign(query=places["place"].where(places["place"].isin(["Harlem", "Midtown", "Woodrow"])))
+    _loading, count = _code_blocks(PACKAGE / "skills" / "trips" / "SKILL.md")
+    counted = _run_code(count, node(trips, {"places": asked}, **FILE))
+    assert counted.set_index("query")["starts_for_100_ends"].round(1).to_dict() == {"Harlem": 42.5, "Midtown": 102.9}
+
+
+def test_the_dataflow_of_the_skills_evaluations_holds_the_node_as_it_ships():
+    flow = json.loads((PACKAGE / "skills" / "trips" / "evals" / "files" / "two-neighborhoods.json").read_text(encoding="utf-8"))["dataflow"]
+    (template,) = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))["templates"]
+    (held,) = [node for node in flow["nodes"] if node["type"] == f"curio.trips/{template['id']}"]
+    source = (PACKAGE / template["source"]).read_text(encoding="utf-8")
+    assert source.endswith(held["content"]) and held["metadata"]["widgets"] == template["widgets"]
 
 
 def test_its_source_names_the_original_by_commit_and_the_readme_cites_the_paper(recorded):

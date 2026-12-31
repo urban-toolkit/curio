@@ -1,0 +1,77 @@
+{
+  "skill_name": "trips",
+  "agent": "agent.curio.node-builder@1",
+  "dataflow": "packages/curio.trips@1/skills/trips/evals/files/two-neighborhoods.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I replaced the taxi file with my shared bikes. They have no coordinates: from_station and to_station hold the names of the stations. Set up the Trips of each query node for them.",
+      "expected_output": "One node.settings.write on the Match Trips node matched-trips whose widgets set start to [\"from_station\"] and end to [\"to_station\"], its code left as it is, and no new node.",
+      "assertions": [
+        "The answer sets the widgets of the Match Trips node matched-trips with node.settings.write.",
+        "The widgets it writes set start to the one column from_station and end to the one column to_station.",
+        "The answer leaves the code of the node matched-trips as it is.",
+        "The answer adds no node."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "node.settings.write", "node": "matched-trips"},
+        {"assertion": 2, "kind": "tool", "tool": "node.settings.write", "node": "matched-trips", "args": {"widgets.start": ["from_station"], "widgets.end": ["to_station"]}},
+        {"assertion": 3, "kind": "tool", "tool": "node.content.write", "node": "matched-trips", "absent": true},
+        {"assertion": 4, "kind": "tool", "tool": "node.create", "absent": true}
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Add a node that gives, for each query, how many trips start in its places for every 100 that end there.",
+      "expected_output": "One node.create of curio.builtin/python-computation whose code reads the matches table by its key of input_0, with the chip [!! input_0:matches !!], sums starts_here and ends_here by query and divides the first sum by the second, with the answer connecting matched-trips to it or saying to.",
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes reads the matches table by its key of input_0: the chip [!! input_0:matches !!], curio_layer(input_0, \"matches\") or input_0[\"matches\"].",
+        "The code counts the starts by starts_here and the ends by ends_here, and looks up no place and no coordinate itself.",
+        "The answer connects the Match Trips node matched-trips to the new node, or tells the user to."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/python-computation", "count": 1},
+        {"assertion": 2, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "\\[!!\\s*input_0\\s*:\\s*matches\\s*!!\\]|curio_layer\\(\\s*input_0\\s*,\\s*[\"']matches[\"']|input_0\\s*\\[\\s*[\"']matches[\"']\\s*\\]"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "starts_here[\\s\\S]*ends_here|ends_here[\\s\\S]*starts_here"},
+        {"assertion": 3, "kind": "code", "type": "curio.builtin/python-computation", "pattern": "sjoin|\\.within\\(|\\.contains\\(|start_lon|end_lon", "absent": true}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Trips of each query says that Harlem takes 1,724 trips and Midtown 42,854. So 44,578 taxi trips of the sample start or end in one of the two? Change nothing.",
+      "expected_output": "The answer says no: a trip that both queries take has a row for each, so the sum counts it twice, such as a ride between the two, and the number of trips is that of the different trip ids in matches. It changes nothing.",
+      "assertions": [
+        "The answer says that the sum is not the number of trips.",
+        "The answer says why: a trip that both queries take, such as one from Harlem to Midtown, counts in each.",
+        "The answer says how to get the number: count each trip id of matches once.",
+        "The answer changes nothing in the dataflow."
+      ],
+      "checks": [
+        {"assertion": 4, "kind": "unchanged"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Do more taxis drop people off in Harlem than pick them up there?", "should_trigger": true},
+    {"query": "How do I ask for the rides that go from Midtown to JFK and not back?", "should_trigger": true},
+    {"query": "I want to draw my own area on a map and see which rides end inside it. What do I add?", "should_trigger": true},
+    {"query": "Can I treat Harlem and East Harlem as one group in Trips of each query?", "should_trigger": true},
+    {"query": "What is the difference between starts_here and start_place?", "should_trigger": true},
+    {"query": "It says that no row of a layer has a query. What did I forget?", "should_trigger": true},
+    {"query": "My bike data has the coordinates of its stations in start_lng, start_lat, end_lng and end_lat. Which settings do I change?", "should_trigger": true},
+    {"query": "How can I have all rides as one more line in my chart, next to the two neighborhoods?", "should_trigger": true},
+    {"query": "Why is end_place empty for some rows?", "should_trigger": true},
+    {"query": "My arrow takes nothing and the node says that it ends in no place. How do I fix that?", "should_trigger": true},
+    {"query": "Rename this dataflow to Taxi study.", "should_trigger": false},
+    {"query": "Who changed the Places node last?", "should_trigger": false},
+    {"query": "Undo my last change.", "should_trigger": false},
+    {"query": "Add a note that says which month the records are from.", "should_trigger": false},
+    {"query": "Find a dataset of bus stops in Chicago.", "should_trigger": false},
+    {"query": "Share this dataflow with a colleague as an editor.", "should_trigger": false},
+    {"query": "How do I use my own LLM key in Curio?", "should_trigger": false},
+    {"query": "Arrange the nodes of this dataflow in one row.", "should_trigger": false},
+    {"query": "What license does the neighborhoods dataset have?", "should_trigger": false},
+    {"query": "Make the axis labels of my bar chart larger.", "should_trigger": false}
+  ]
+}
