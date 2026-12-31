@@ -250,7 +250,8 @@ class TestTowersOnThePark:
         # Off the canvas first: it can still save on its way out.
         page.goto("about:blank")
         visitor = _Visitor(browser, park.backend)
-        visitor.page.set_viewport_size({"width": 1960, "height": 1360})
+        # The window of a full screen of 1920 by 1080, or near it.
+        visitor.page.set_viewport_size({"width": 1960, "height": 1080})
         visitor.page.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
             with street_tiles(visitor.page):
