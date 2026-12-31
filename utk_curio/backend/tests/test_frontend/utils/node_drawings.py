@@ -1361,15 +1361,15 @@ def _assert_legend_reads(page, node_id: str, numbers) -> None:
     raise AssertionError(f"the map's legend reads {shown!r}, not {list(numbers)!r}")
 
 
-# What a node's first map draws of its document's keys (autkMapState
-# `mapDrawingOf`), among them the layer autk-map keeps the color scale of for
-# its legend (`legend`, by its id, the layerRef's title) and that scale's labels
-# (`scale`, the texts the legend writes under its color bar), which autk-map
-# computes whether its legend shows or not.
-_MAP_DRAWING_JS = "(id) => typeof window.__curio_mapDrawing === 'function' ? window.__curio_mapDrawing(id) : null"
+# What a node's first map, or the map `view` of `[id, view]`, draws of its
+# document's keys (autkMapState `mapDrawingOf`), among them the layer autk-map
+# keeps the color scale of for its legend (`legend`, by its id, the layerRef's
+# title) and that scale's labels (`scale`, the texts the legend writes under its
+# color bar), which autk-map computes whether its legend shows or not.
+_MAP_DRAWING_JS = "(named) => typeof window.__curio_mapDrawing === 'function' ? window.__curio_mapDrawing(...[named].flat()) : null"
 
 
-def assert_map_scale(page, node_id: str, title: str, numbers=None) -> None:
+def assert_map_scale(page, node_id: str, title: str, numbers=None, *, view: int = 0) -> None:
     """The node's map colors a layer by value on the scale autk-map keeps for
     its legend, shown or not: the layer titled *title*, the layerRef's title,
     not the table the layer is read as, and the labels autk-map computes for
@@ -1377,12 +1377,13 @@ def assert_map_scale(page, node_id: str, title: str, numbers=None) -> None:
     colored by value), *numbers* in order when given (the ends of the layer's
     ``colorMapRange``, and its middle on a diverging scheme). Read from
     autk-map's own objects (``window.__curio_mapDrawing``), as a map whose
-    ``showUi`` hides its legend draws no labels."""
+    ``showUi`` hides its legend draws no labels. *view* is the map's number in
+    a node of several."""
     expected = None if numbers is None else [float(number) for number in numbers]
     deadline = time.time() + 15
     drawn = None
     while time.time() < deadline:
-        drawn = page.evaluate(_MAP_DRAWING_JS, node_id)
+        drawn = page.evaluate(_MAP_DRAWING_JS, [node_id, view] if view else node_id)
         scale = drawn.get("scale") if drawn else None
         if drawn and drawn.get("legend") == title and isinstance(scale, list) and scale and (
                 expected is None or _legend_numbers(scale) == expected):
@@ -1411,19 +1412,20 @@ _MAP_CONTROLS_JS = """(id) => {
 }"""
 
 
-def assert_map_legend(page, node_id: str, title: str, numbers=None) -> None:
+def assert_map_legend(page, node_id: str, title: str, numbers=None, *, view: int = 0) -> None:
     """The node's map colors a layer by value on a scale titled *title*
     (``assert_map_scale``), and shows autk-map's layer menu and its legend,
     as a map that hides neither with ``showUi`` does: the legend titled
     *title*, the layerRef's title, and labelled with *numbers* in order when
-    given."""
-    assert_map_scale(page, node_id, title, numbers)
+    given. *view* is the map's number in a node of several."""
+    assert_map_scale(page, node_id, title, numbers, view=view)
+    element = autark_view_element(node_id, view)
     deadline = time.time() + 15
-    shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
+    shown = page.evaluate(_MAP_CONTROLS_JS, element)
     while shown != {"menu": True, "legend": True} and time.time() < deadline:
         page.wait_for_timeout(250)
-        shown = page.evaluate(_MAP_CONTROLS_JS, node_id)
+        shown = page.evaluate(_MAP_CONTROLS_JS, element)
     assert shown == {"menu": True, "legend": True}, f"the map shows {shown!r}, not its layer menu and its legend"
-    _assert_legend_title(page, node_id, title)
+    _assert_legend_title(page, element, title)
     if numbers is not None:
-        _assert_legend_reads(page, node_id, numbers)
+        _assert_legend_reads(page, element, numbers)

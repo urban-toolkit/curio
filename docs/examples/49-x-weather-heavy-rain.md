@@ -131,7 +131,9 @@ return {
 ```
 
 `region-and-borders` hands on the region of the paper's Figure 5, around Nova Friburgo, and the borders, as thin
-areas.
+areas. A line around the place, `extent`, goes before them and does not show. A map cuts its tables to the
+[first one with shapes](../USAGE.md#its-input), and with the borders first, only dots of the region
+would be left.
 
 ## Step 2: Choose what to show (`menu-choices`, `measure-settings`, `chosen-time`, `map-1-scheme`)
 

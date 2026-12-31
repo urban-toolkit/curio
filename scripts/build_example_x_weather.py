@@ -75,8 +75,8 @@ places = curio_load_data("data.ibge.rio-de-janeiro-municipalities")
 lines = gpd.GeoDataFrame({"name": places["name"]}, geometry=places.boundary, crs=places.crs).clip(frame)
 borders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))
 
-# A line around it all comes first: a map cuts what follows to its box.
-extent = gpd.GeoDataFrame({"name": ["extent"]}, geometry=[frame.buffer(0.01, join_style="mitre").boundary], crs=4326)
+# A line around the place comes first: a map cuts what follows to its box.
+extent =gpd.GeoDataFrame({"name": ["extent"]}, geometry=[frame.buffer(0.01, join_style="mitre").boundary], crs=4326)
 return {"extent": extent, "borders": borders, "area": area}
 """
 
@@ -91,7 +91,9 @@ area, extent = input_0["area"], input_0["extent"]
 metres = extent.estimate_utm_crs()
 west, _, east, _ = extent.to_crs(metres).total_bounds
 edge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)
-return {"borders": input_0["borders"], "area": area, "edge": area.set_geometry(edge)}
+
+# The line around the place stays first: a map cuts what follows to its box.
+return {"extent": extent, "borders": input_0["borders"], "area": area, "edge": area.set_geometry(edge)}
 """
 
 CHOICES_CODE = """\
@@ -522,6 +524,8 @@ BARS_SPEC = {
 }
 #: Cells of 0 are clear, where no run reaches the limit or the two maps agree, and all others let a little of the streets through.
 ZERO_IS_CLEAR = {"mode": "far-zero", "opacityMin": 0, "opacityMax": 0.85, "gamma": 0.0001}
+#: The line around the place, which a map with areas needs: Autark cuts every table to the outlines of the first one, when that one holds areas.
+EXTENT = {"dataRef": "extent", "title": "Extent", "isSkip": True}
 BORDERS = {"dataRef": "borders", "title": "Borders", "color": "#7a7a7a", "stroke": False}
 EDGE = {"dataRef": "edge", "title": "Region", "color": INK, "stroke": False}
 
@@ -535,7 +539,7 @@ def one_map(title: str, values: int, lens: int, colors: dict, lens_colors: dict)
             {"dataRef": "area", "title": "No value in the lens", "color": "#b5b5b5", "stroke": False, "isSkip": "[!! hidden !!]"},
             {"dataRef": f"[!! input_{lens} !!]", "title": f"{title}, inside the lens", "getFnv": "band_1", **lens_colors,
              "transferFunction": {"opacityMin": 1, "opacityMax": 1}, "isSkip": "[!! hidden !!]"},
-            BORDERS, EDGE,
+            EXTENT, BORDERS, EDGE,
         ],
     }
 
@@ -556,7 +560,7 @@ MAPS_WIDGETS = [
 ]
 REGION_SPEC = {"map": {
     "basemap": {"source": "osmLight"},
-    "layerRefs": [{"dataRef": "extent", "title": "Extent", "isSkip": True}, BORDERS, {"dataRef": "area", "title": "Region", "color": "#f47230", "opacity": 0.45, "stroke": INK, "isPick": True}],
+    "layerRefs": [EXTENT, BORDERS, {"dataRef": "area", "title": "Region", "color": "#f47230", "opacity": 0.45, "stroke": INK, "isPick": True}],
 }}
 #: A widget that stands for a whole value is written without quotes, so a list or a tick stays one.
 ALONE = ("scale", "lens_scale", "hidden", "bands", "usual")
@@ -646,12 +650,13 @@ LINKED = [("drawn-region", "region-map")]
 #: The dashboard: x, y, width and height of each tile. Its page fits them all into the window, so they lie wider than high.
 TILES = {
     # To the left, the question, its answer and what is asked.
-    "runs-guide": (0, 0, 480, 340), "time-values": (0, 350, 480, 320), "two-variables": (0, 680, 480, 185), "measure-settings": (0, 875, 480, 605),
-    # In the middle, the maps. Above each stands what sets it: the scheme, in the frame of its scenario with its name above, or the time.
+    "runs-guide": (0, 0, 480, 360), "time-values": (0, 370, 480, 330), "two-variables": (0, 710, 480, 190), "measure-settings": (0, 910, 480, 685),
+    # In the middle, the maps, high enough that their legends cover no cell. Above each stands what sets it: the scheme, in the frame
+    # of its scenario with its name above, or the time.
     "map-1-scheme": (518, 46, 436, 125), "map-2-scheme": (1000, 46, 436, 125), "chosen-time": (1464, 46, 436, 125),
-    "shown-now": (500, 199, 1400, 165), "three-maps": (500, 374, 1400, 665), "run-matrices": (500, 1049, 1400, 431),
+    "shown-now": (500, 199, 1400, 165), "three-maps": (500, 374, 1400, 780), "run-matrices": (500, 1164, 1400, 431),
     # To the right, the schemes over time, and how the values are spread before, at and after the time.
-    "scheme-lines": (1920, 0, 600, 660), "interval-bars": (1920, 670, 600, 810),
+    "scheme-lines": (1920, 0, 600, 760), "interval-bars": (1920, 770, 600, 825),
 }
 #: Width and height of a node on the canvas, by type, but for those of SIZES.
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),

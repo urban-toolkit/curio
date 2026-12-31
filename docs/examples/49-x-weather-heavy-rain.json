@@ -28,7 +28,7 @@
         "dashboardX": 0,
         "dashboardY": 0,
         "dashboardWidth": 480,
-        "dashboardHeight": 340,
+        "dashboardHeight": 360,
         "dashboardPinned": true
       },
       {
@@ -75,9 +75,9 @@
         },
         "title": "Variables",
         "dashboardX": 0,
-        "dashboardY": 680,
+        "dashboardY": 710,
         "dashboardWidth": 480,
-        "dashboardHeight": 185,
+        "dashboardHeight": 190,
         "dashboardPinned": true
       },
       {
@@ -103,7 +103,7 @@
         "y": 1885,
         "width": 570,
         "height": 330,
-        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The region to study, that of the paper's Figure 5.\narea = gpd.GeoDataFrame({\"name\": [\"around Nova Friburgo\"]}, geometry=[box(-42.7425, -22.4544, -42.3541, -22.2029)], crs=4326)\n\n# The borders of the municipalities where the runs are, as thin areas, 300 m wide.\nframe = box(-43.0726, -22.58, -42.1405, -22.068)\nplaces = curio_load_data(\"data.ibge.rio-de-janeiro-municipalities\")\nlines = gpd.GeoDataFrame({\"name\": places[\"name\"]}, geometry=places.boundary, crs=places.crs).clip(frame)\nborders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))\n\n# A line around it all comes first: a map cuts what follows to its box.\nextent = gpd.GeoDataFrame({\"name\": [\"extent\"]}, geometry=[frame.buffer(0.01, join_style=\"mitre\").boundary], crs=4326)\nreturn {\"extent\": extent, \"borders\": borders, \"area\": area}\n",
+        "content": "import geopandas as gpd\nfrom shapely.geometry import box\n\n# The region to study, that of the paper's Figure 5.\narea = gpd.GeoDataFrame({\"name\": [\"around Nova Friburgo\"]}, geometry=[box(-42.7425, -22.4544, -42.3541, -22.2029)], crs=4326)\n\n# The borders of the municipalities where the runs are, as thin areas, 300 m wide.\nframe = box(-43.0726, -22.58, -42.1405, -22.068)\nplaces = curio_load_data(\"data.ibge.rio-de-janeiro-municipalities\")\nlines = gpd.GeoDataFrame({\"name\": places[\"name\"]}, geometry=places.boundary, crs=places.crs).clip(frame)\nborders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))\n\n# A line around the place comes first: a map cuts what follows to its box.\nextent =gpd.GeoDataFrame({\"name\": [\"extent\"]}, geometry=[frame.buffer(0.01, join_style=\"mitre\").boundary], crs=4326)\nreturn {\"extent\": extent, \"borders\": borders, \"area\": area}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Load the region to study and the borders of the municipalities.",
@@ -151,7 +151,7 @@
         "y": 1885,
         "width": 570,
         "height": 330,
-        "content": "# The edge of the drawn region as a thin area, for the maps, since an outline fades with its area. Its width is a share of the place's.\narea, extent = input_0[\"area\"], input_0[\"extent\"]\nmetres = extent.estimate_utm_crs()\nwest, _, east, _ = extent.to_crs(metres).total_bounds\nedge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)\nreturn {\"borders\": input_0[\"borders\"], \"area\": area, \"edge\": area.set_geometry(edge)}\n",
+        "content": "# The edge of the drawn region as a thin area, for the maps, since an outline fades with its area. Its width is a share of the place's.\narea, extent = input_0[\"area\"], input_0[\"extent\"]\nmetres = extent.estimate_utm_crs()\nwest, _, east, _ = extent.to_crs(metres).total_bounds\nedge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)\n\n# The line around the place stays first: a map cuts what follows to its box.\nreturn {\"extent\": extent, \"borders\": input_0[\"borders\"], \"area\": area, \"edge\": area.set_geometry(edge)}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Take the edge of the region as a thin area, for the maps.",
@@ -280,9 +280,9 @@
         },
         "title": "Settings",
         "dashboardX": 0,
-        "dashboardY": 875,
+        "dashboardY": 910,
         "dashboardWidth": 480,
-        "dashboardHeight": 605,
+        "dashboardHeight": 685,
         "dashboardPinned": true
       },
       {
@@ -357,7 +357,7 @@
         "y": 1367,
         "width": 1240,
         "height": 500,
-        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 10\n  },\n  \"map\": [\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"title\": \"Map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_3 !!]\",\n          \"title\": \"Map 1, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"Map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_4 !!]\",\n          \"title\": \"Map 2, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_2 !!]\",\n          \"title\": \"Map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolatePRGn\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_5 !!]\",\n          \"title\": \"Map 1 less map 2, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateBrBG\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    }\n  ]\n}",
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 10\n  },\n  \"map\": [\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"title\": \"Map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_3 !!]\",\n          \"title\": \"Map 1, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"Map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_4 !!]\",\n          \"title\": \"Map 2, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_2 !!]\",\n          \"title\": \"Map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolatePRGn\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_5 !!]\",\n          \"title\": \"Map 1 less map 2, inside the lens\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateBrBG\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    }\n  ]\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Draw map 1, map 2 and their difference, with the second variable inside the lens.",
@@ -426,7 +426,7 @@
         "dashboardX": 500,
         "dashboardY": 374,
         "dashboardWidth": 1400,
-        "dashboardHeight": 665,
+        "dashboardHeight": 780,
         "dashboardPinned": true
       },
       {
@@ -548,7 +548,7 @@
         },
         "title": "Runs by time",
         "dashboardX": 500,
-        "dashboardY": 1049,
+        "dashboardY": 1164,
         "dashboardWidth": 1400,
         "dashboardHeight": 431,
         "dashboardPinned": true
@@ -585,7 +585,7 @@
         "dashboardX": 1920,
         "dashboardY": 0,
         "dashboardWidth": 600,
-        "dashboardHeight": 660,
+        "dashboardHeight": 760,
         "dashboardPinned": true
       },
       {
@@ -604,9 +604,9 @@
         },
         "title": "Values at this time",
         "dashboardX": 0,
-        "dashboardY": 350,
+        "dashboardY": 370,
         "dashboardWidth": 480,
-        "dashboardHeight": 320,
+        "dashboardHeight": 330,
         "dashboardPinned": true
       },
       {
@@ -625,9 +625,9 @@
         },
         "title": "Distribution",
         "dashboardX": 1920,
-        "dashboardY": 670,
+        "dashboardY": 770,
         "dashboardWidth": 600,
-        "dashboardHeight": 810,
+        "dashboardHeight": 825,
         "dashboardPinned": true
       },
       {

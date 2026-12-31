@@ -340,6 +340,16 @@ def test_a_scheme_has_one_number_in_every_chart(run):
     assert [run.of(f"{which}-scheme")["number"].tolist() for which in MAPS] == [[1], [2]]
 
 
+@pytest.mark.parametrize("node, source", [("region-map", "drawn-region"), ("three-maps", "region-edge")])
+def test_a_line_around_the_place_goes_before_the_borders_on_every_map(run, node, source):
+    """A map cuts its tables to the outlines of the first one that holds areas, and the borders are thin areas: first, they would leave dots of the region."""
+    tables = run.of(source)
+    assert list(tables)[:2] == ["extent", "borders"] and set(tables["extent"].geometry.geom_type) == {"LineString"}
+    maps = json.loads(resolved(node, {}, [None] * len(WIRED[node]), "json", "autk-grammar"))["map"]
+    for one in maps if isinstance(maps, list) else [maps]:
+        assert [ref["isSkip"] for ref in one["layerRefs"] if ref["dataRef"] == "extent"] == [True]
+
+
 @pytest.mark.parametrize("chart", CHARTS)
 def test_a_chart_reads_columns_its_inputs_hold_or_it_makes(run, chart):
     tables = [run.of(source) for source in WIRED[chart]]

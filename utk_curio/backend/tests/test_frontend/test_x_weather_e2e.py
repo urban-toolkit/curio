@@ -17,7 +17,8 @@ one model side by side. Here a person does what its walkthrough says:
   storm's, which changes no hour.
 
 The scenes share one dataflow of one account, run once. The numbers are held by
-``test_packages/test_x_weather_example.py``. The street map under the maps is
+``test_packages/test_x_weather_example.py``, and the pictures of the maps and the
+charts as they open by ``test_workflows.py``. The street map under the maps is
 answered in the page (``street_tiles``), so no request leaves the stack. The maps
 are Autark's and need WebGPU, so these run on a GPU runner (``runner_split.py``).
 """
@@ -129,10 +130,13 @@ def _lines_on(page) -> list[str]:
 
 
 def _drew(page) -> None:
-    """The three maps and the five charts drew."""
-    assert autark_panes(page, MAPS) == ["map-0", "map-1", "map-2"]
+    """The three maps, each with the region's edge on it, and the five charts drew."""
+    _until(page, lambda: autark_panes(page, MAPS), ["map-0", "map-1", "map-2"], "the node of the maps has a pane for each")
     for view in range(3):
         assert_autark_map_drawn(page, MAPS, view=view, timeout=SHOWN_MS, attach_as=f"{MAPS} {view}")
+        picture = _picture(page, view)
+        left, top, right, bottom = _region_edge(picture) or (0, 0, 0, 1)
+        assert (right - left) / (bottom - top) == pytest.approx(REGION_SHAPE, rel=0.06), f"map {view} draws no edge around the region: {(left, top, right, bottom)} of {picture.size}"
     for each in CHARTS:
         assert_vega_canvas_rendered(page, each, timeout=SHOWN_MS)
 
@@ -146,13 +150,29 @@ def _picture(page, view: int):
     return Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
 
 
+def _region_edge(picture) -> tuple[int, int, int, int] | None:
+    """The box of the region's edge on a picture of a map: the outermost straight dark lines across it and down it. No border runs straight for so long."""
+    dark = picture.convert("L").point(lambda value: 1 if value < 90 else 0)
+    width, height = dark.size
+    cells = bytes(dark.getdata())
+    longest = lambda line: max(map(len, line.split(b"\0")))  # noqa: E731
+    across = [y for y in range(height) if longest(cells[y * width:(y + 1) * width]) > 0.3 * width]
+    down = [x for x in range(width) if longest(cells[x::width]) > 0.15 * width]
+    return (down[0], across[0], down[-1], across[-1]) if across and down else None
+
+
+def _grays(picture) -> int:
+    """How many dots of a map have the gray of a cell with no value in the lens."""
+    return sum(count for count, color in picture.getcolors(1 << 24) if max(color) - min(color) <= 6 and 172 <= color[0] <= 190)
+
+
 def _moved(before, after):
     """The box of what differs between two pictures of a map, by more than a shade."""
     from PIL import ImageChops
 
     channels = ImageChops.difference(before, after).split()
     most = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
-    return most.point(lambda value: 255 if value > 24 else 0).getbbox()
+    return most.point(lambda value: 255 if value > 12 else 0).getbbox()
 
 
 @pytest.fixture(scope="class")
@@ -176,10 +196,8 @@ class TestHeavyRain:
         _until(page, lambda: _table(page), TABLE, "the table lists every scheme at the storm")
         assert _says(page)[:4] == ["Map 1: WSM6, 40 runs", "Map 2: Kessler, 40 runs", "Map 1 less map 2, in points", "The storm in the mountains of Rio de Janeiro, Wed 12 Jan 2011, 01:00"]
         for view, (title, scale) in enumerate(OPENS_ON):
-            assert_map_legend(page, autark_view_element(MAPS, view), title, scale)
+            assert_map_legend(page, MAPS, title, scale, view=view)
         _wait_for_drawn(page, {REGION_MAP: {"extent": 1, "borders": 21, "area": 1}}, "once the example ran")
-        for each in (MAPS, REGION_MAP, *CHARTS):
-            save_node_closeup(page, STEM, each, test_name=f"opens-{each}", still=True, sweep_toasts=True)
 
     def test_a_name_in_the_legend_keeps_its_line_alone(self, opened, workflow_page):
         page = workflow_page
@@ -240,14 +258,17 @@ class TestHeavyRain:
                 # The lens changes the region alone, on each map, and its scale takes the legend's place.
                 before = [_picture(seen, view) for view in range(3)]
                 node_locator(seen, MAPS).get_by_role("checkbox").uncheck()
-                visitor.waits_for("the lens", lambda: assert_map_legend(seen, autark_view_element(MAPS, 1), "Map 2, inside the lens", [0, 100]))
+                visitor.waits_for("the lens", lambda: assert_map_legend(seen, MAPS, "Map 2, inside the lens", [0, 100], view=1))
                 for view, was in enumerate(before):
                     left, top, right, bottom = _moved(was, _picture(seen, view)) or (0, 0, 0, 1)
                     assert (right - left) / (bottom - top) == pytest.approx(REGION_SHAPE, rel=0.06), f"map {view} changed in {(left, top, right, bottom)}"
                     assert 0.3 < (right - left) / was.size[0] < 0.5, f"map {view} changed in {(left, top, right, bottom)} of {was.size}"
-                # In nearly every cell of Kessler's region each run has a K-index of 35: the darkest red.
-                red, _green, blue = _picture(seen, 1).getpixel(((left + right) // 2, (top + bottom) // 2))
-                assert red > blue + 40, f"the middle of the lens on map 2 is {(red, _green, blue)}"
+                # In the middle of the region each of Kessler's runs has a K-index of 35: the darkest red. The ground is too high for it in 59 of the 1,120 cells: gray.
+                lens = _picture(seen, 1)
+                red, green, blue = lens.getpixel(((left + right) // 2, (top + bottom) // 2))
+                assert red > blue + 40, f"the middle of the lens on map 2 is {(red, green, blue)}"
+                gray = _grays(lens) - _grays(before[1])
+                assert gray > 0.02 * (right - left) * (bottom - top), f"{gray} more dots of map 2 are gray, of the {(right - left) * (bottom - top)} of the region"
                 assert _runs_started(visitor.asked) == [], "showing the lens started a run" + visitor.story()
                 save_workflow_test_screenshot(seen, STEM, test_name="dashboard-lens", sweep_toasts=True)
 
