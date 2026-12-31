@@ -172,13 +172,14 @@ def test_a_preview_holds_the_first_rows_of_each_table_and_reads_no_further(read_
         _damage_past_the_first_rows(path)
 
     before = len(read_children.reads())
-    isolated = _get(art_id, maxRows=ASKED, **params), _get(art_id, **params)
+    preview = _get(art_id, maxRows=ASKED, **params)
     in_children = read_children.reads()[before:]
+    isolated = preview, _get(art_id, **params)
     monkeypatch.setattr(api, "_isolation_state", False)
     in_process = _get(art_id, maxRows=ASKED, **params), _get(art_id, **params)
 
     bundle = kept == "a-saved-output" and not made.startswith("one-")
-    assert in_children == (["artifact.envelope"] * 2 if bundle or "geodataframe" in whole else [])
+    assert in_children == (["artifact.envelope"] if bundle or "geodataframe" in whole else [])
     for (status, body), (whole_status, _damaged) in (isolated, in_process):
         assert status == 200, body[:500]
         assert _tables(json.loads(body)) == expected
