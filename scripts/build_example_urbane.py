@@ -869,7 +869,7 @@ def nodes() -> list[tuple]:
         ("building-measures", "Building measures", "Count what each building has around it.", own(PYTHON, BUILDING_MEASURES, REACH), {}),
         ("building-score", "Building score", "Add up the measures of each building by the same weights.", own(PYTHON, BUILDING_SCORE, shown_widget("input_0.kinds")), {}),
         ("building-map", "Building map", "Draw the buildings by a measure, beside every measure of each.", own(AUTARK, BUILDING_MAP, OPACITY), PAIR),
-        ("building-table", "Building table", "List the buildings with what each has around it.", own(AUTARK, BUILDING_TABLE), WIDE),
+        ("building-table", "Building table", "List the buildings with what each has around it.", own(AUTARK, BUILDING_TABLE), {"width": 620, "height": 350}),
         ("landmarks", "Landmarks", "Show the tallest buildings, one of which the views are of.", own(VEGA_LITE, LANDMARKS), WIDE),
 
         ("around-the-landmark", "Around the landmark", "Keep what can be seen from the landmark.", own(PYTHON, AROUND, AROUND_WIDGETS), {}),
@@ -885,8 +885,8 @@ def nodes() -> list[tuple]:
         ("slender-changes", "What changes", "Draw what loses and what gains.", own(AUTARK, WHAT_CHANGES), VIEW),
 
         ("design-changes", "Changes", "List what each design changes, and put each design in a few numbers.", own(PYTHON, CHANGES, DESIGN_NAMES), {}),
-        ("designs-chart", "Designs side by side", "Compare the two designs.", own(VEGA_LITE, DESIGNS), {"width": 820, "height": 420}),
-        ("changes-by-row", "Changes by row", "List the buildings and the streets that change.", own(AUTARK, CHANGES_BY_ROW), WIDE),
+        ("designs-chart", "Designs side by side", "Compare the two designs.", own(VEGA_LITE, DESIGNS), {"width": 820, "height": 380}),
+        ("changes-by-row", "Changes by row", "List the buildings and the streets that change.", own(AUTARK, CHANGES_BY_ROW), {"width": 620, "height": 380}),
     ]
 
 
