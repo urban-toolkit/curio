@@ -67,18 +67,18 @@ def _draft():
 # ---------------------------------------------------------------------------
 
 def test_catalog_lists_committed_fixtures(client, user_and_token, tmp_curio):
-    """The catalog stub mirrors the fixture package ``ai.utk.uhvi@1``."""
+    """The catalog lists the packages Curio ships, ``curio.weather@1`` among them."""
     _, token = user_and_token
     resp = client.get("/api/packages/catalog", headers=_auth(token))
     assert resp.status_code == 200
     packages = resp.get_json()["packages"]
     ids = {p["packageId"] for p in packages}
-    assert "ai.utk.uhvi" in ids
-    item = next(p for p in packages if p["packageId"] == "ai.utk.uhvi")
+    assert "curio.weather" in ids
+    item = next(p for p in packages if p["packageId"] == "curio.weather")
     assert item["installed"] is False
-    assert item["dirName"] == "ai.utk.uhvi@1"
+    assert item["dirName"] == "curio.weather@1"
     assert item["lineage"] is None
-    assert item["familyKey"] == "ai.utk.uhvi@1"
+    assert item["familyKey"] == "curio.weather@1"
     assert isinstance(item["installUpdatedAtMs"], int)
     assert isinstance(item["createdAtMs"], int)
     assert item["channel"] == "stable"
@@ -148,15 +148,15 @@ def test_install_from_catalog_endpoint(client, user_and_token, tmp_curio):
     _, token = user_and_token
     resp = client.post(
         "/api/packages/catalog/install",
-        data=json.dumps({"dirName": "ai.utk.uhvi@1"}),
+        data=json.dumps({"dirName": "curio.weather@1"}),
         headers=_auth(token),
     )
     assert resp.status_code == 201, resp.get_data(as_text=True)
     body = resp.get_json()
-    assert body["package"]["packageId"] == "ai.utk.uhvi"
+    assert body["package"]["packageId"] == "curio.weather"
 
     listing = client.get("/api/packages", headers=_auth(token)).get_json()["packages"]
-    assert "ai.utk.uhvi" in {p["packageId"] for p in listing}
+    assert "curio.weather" in {p["packageId"] for p in listing}
 
 
 def test_install_from_catalog_rejects_unknown(client, user_and_token, tmp_curio):
@@ -467,12 +467,13 @@ def test_reload_from_catalog_installs_the_packages_declared_deps(
     _, token = user_and_token
     resp = client.post(
         "/api/packages/catalog/install",
-        data=json.dumps({"dirName": "ai.utk.uhvi@1"}),
+        data=json.dumps({"dirName": "curio.weather@1"}),
         headers=_auth(token),
     )
     assert resp.status_code == 201, resp.get_data(as_text=True)
     assert pip_spy == [
-        {"geopandas": ">=0.14", "numpy": ">=1.26", "rasterio": ">=1.3"},
+        {"geopandas": ">=1.1.3", "numpy": ">=1.26", "pandas": ">=3.0.2",
+         "pythermalcomfort": "^3.9", "rasterio": ">=1.5.0", "rasterstats": "^0.20"},
     ]
 
 
@@ -511,7 +512,7 @@ def test_every_file_first_install_reports_a_library_that_cannot_be_imported(
     else:
         resp = client.post(
             "/api/packages/catalog/install",
-            data=json.dumps({"dirName": "ai.utk.uhvi@1"}),
+            data=json.dumps({"dirName": "curio.weather@1"}),
             headers=_auth(token),
         )
 
@@ -1429,13 +1430,13 @@ def test_resolve_falls_back_to_catalog_for_uninstalled_package(
     # Catalog candidate that the user has not installed.
     resp = client.post(
         "/api/packages/resolve",
-        data=json.dumps({"packages": ["ai.utk.uhvi@1"]}),
+        data=json.dumps({"packages": ["curio.weather@1"]}),
         headers=_auth(token),
     )
     assert resp.status_code == 200, resp.get_json()
     body = resp.get_json()
     assert body["conflicts"] == []
-    assert body["lockfile"]["installedPackages"][0]["dirName"] == "ai.utk.uhvi@1"
+    assert body["lockfile"]["installedPackages"][0]["dirName"] == "curio.weather@1"
     # Catalog manifest's deps came through.
     assert "rasterio" in body["lockfile"]["pythonDeps"]
 
@@ -1471,8 +1472,8 @@ def test_resolve_catalog_fallback_still_reports_conflicts(
     candidate's manifest comes from, not the conflict semantics."""
     _, token = user_and_token
 
-    # An installed package that conflicts with the UHVI catalog candidate's
-    # ``rasterio >=1.3``: ``^0.36`` means ``<1.0.0``.
+    # An installed package that conflicts with the Weather catalog candidate's
+    # ``rasterio >=1.5.0``: ``^0.36`` means ``<1.0.0``.
     _upload_with_python_deps(
         client, token, make_archive, manifest_dict, "ai.test.rasterio0", {"rasterio": "^0.36"},
     )
@@ -1480,7 +1481,7 @@ def test_resolve_catalog_fallback_still_reports_conflicts(
     resp = client.post(
         "/api/packages/resolve",
         data=json.dumps({
-            "packages": ["ai.test.rasterio0@1", "ai.utk.uhvi@1"],
+            "packages": ["ai.test.rasterio0@1", "curio.weather@1"],
         }),
         headers=_auth(token),
     )
@@ -1495,12 +1496,12 @@ def test_resolve_catalog_candidate_alongside_the_builtin_package(
     """The install probe the UI actually sends: candidate **plus** builtin.
 
     This is the gap that let #154 ship. The test above resolves
-    ``ai.utk.uhvi@1`` on its own, but no real install ever looks like
+    ``curio.weather@1`` on its own, but no real install ever looks like
     that - ``useNodeCatalogBrowse.onInstall`` posts every installed package plus
     the candidate, and ``curio.builtin@1`` is force-reseeded for every user, so
     it is always in that list.
 
-    UHVI used to declare ``geopandas ^0.14`` (i.e. ``<1.0.0``) against builtin's
+    A shipped package once declared ``geopandas ^0.14`` (i.e. ``<1.0.0``) against builtin's
     ``>=1.1.3``. Disjoint, so the resolver correctly 409'd and the Install button
     stayed disabled - permanently, because builtin is ``readOnly`` and refuses to
     uninstall. Resolving the candidate alone could never see it.
@@ -1508,7 +1509,7 @@ def test_resolve_catalog_candidate_alongside_the_builtin_package(
     _, token = user_and_token
     resp = client.post(
         "/api/packages/resolve",
-        data=json.dumps({"packages": ["curio.builtin@1", "ai.utk.uhvi@1"]}),
+        data=json.dumps({"packages": ["curio.builtin@1", "curio.weather@1"]}),
         headers=_auth(token),
     )
     assert resp.status_code == 200, resp.get_json()
@@ -1519,9 +1520,12 @@ def test_resolve_catalog_candidate_alongside_the_builtin_package(
         "conflicting packages' is impossible to follow when one of them is "
         "curio.builtin@1"
     )
-    # The merged range must still be builtin's floor - relaxing the candidate
-    # must not have quietly loosened what actually gets pip-installed.
+    # Each merged range is the stricter of the two: builtin's floor where the
+    # candidate's is no higher, and the candidate's where it is
+    # (``rasterio >=1.4`` in builtin). Neither loosens what gets
+    # pip-installed.
     assert body["lockfile"]["pythonDeps"]["geopandas"] == ">=1.1.3"
+    assert body["lockfile"]["pythonDeps"]["rasterio"] == ">=1.5.0"
 
 
 def test_resolve_unknown_package_still_errors(client, user_and_token, tmp_curio):
@@ -2089,9 +2093,9 @@ class TestExportFromTheCatalog:
     committed catalog copy.
     """
 
-    #: In the shipped catalog, referenced by no example, so no seeder installs
-    #: it for a fresh account - the exact package the issue was filed against.
-    CATALOG_ONLY = "ai.utk.uhvi@1"
+    #: In the shipped catalog, and in no store until an account adds it or a
+    #: start with the examples seeds it, which no test here does.
+    CATALOG_ONLY = "curio.weather@1"
 
     def test_catalog_only_package_exports_the_catalog_copy(self, client, user_and_token, tmp_curio):
         _, token = user_and_token
@@ -2102,7 +2106,7 @@ class TestExportFromTheCatalog:
         with zipfile.ZipFile(io.BytesIO(r.data)) as zf:
             names = zf.namelist()
             manifest = json.loads(zf.read("manifest.json"))
-        assert manifest["id"] == "ai.utk.uhvi"
+        assert manifest["id"] == "curio.weather"
         assert any(n.startswith("sources/") for n in names), names
         # The installer's own record never travels in an archive.
         assert "integrity.json" not in names

@@ -107,7 +107,7 @@ class TestRenderPrompt:
         """A prompt names a template of a package Curio ships as its manifest
         labels it, as it names a built-in one: Rasterization's nodes and the
         Vega-Lite package's charts."""
-        for package, count in (("curio.rasterization", 2), ("curio.vega-lite", 15)):
+        for package, count in (("curio.rasterization", 3), ("curio.vega-lite", 15)):
             manifest = json.loads((REPO_ROOT / "packages" / f"{package}@1" / "manifest.json").read_text(
                 encoding="utf-8"))
             assert len(manifest["templates"]) == count, package

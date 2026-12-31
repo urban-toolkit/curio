@@ -13,7 +13,6 @@
     "packages": {},
     "python": {
       "geopandas": ">=1.1.3",
-      "netCDF4": ">=1.7",
       "networkx": ">=3.2",
       "numpy": "",
       "onnxruntime": ">=1.17",
@@ -45,7 +44,7 @@
   "templates": [
     {
       "category": "computation",
-      "description": "SCOUT's weather-aware routing. Input: the layers an Autark node loads from OpenStreetMap, whose roads layer, table_osm_roads, the node reads through its layer chip as a GeoDataFrame of road lines (with highway, and oneway and maxspeed where known), or such a GeoDataFrame on its own. The routes run inside its bounds. The node predicts the rain, temperature, humidity and wind at every road node with this package's weather graph network, model.scout.weather-gnn, from the WRF forecast in the Data Catalog (the SCOUT WRF group) at the start time, weighs each road by them, and finds the mode's routes: Default weights, the fastest route and the weather-weighted one; Custom weights, the K routes that weigh rain most, the K that weigh wind most, and the fastest; Single-factor weights, one route per factor, and the fastest. Output: (routes, metrics): a GeoDataFrame with one line per route and its distance_m (metres), duration_minutes and rain, heat, wind and humidity exposure, which an Autark map draws; and the same routes as a table, with distance in km and duration in minutes, which the Vega-Lite package's charts draw for each scenario. The Widgets tab sets the origin and destination, the mode, K, the start time (local time where the weather is, Chicago) and the rain and wind weights.",
+      "description": "SCOUT's weather-aware routing. Input: the layers an Autark node loads from OpenStreetMap, whose roads layer, table_osm_roads, the node reads through its layer chip as a GeoDataFrame of road lines (with highway, and oneway and maxspeed where known), or such a GeoDataFrame on its own. The routes run inside its bounds. The node predicts the rain, temperature, humidity and wind at every road node with this package's weather graph network, model.scout.weather-gnn, from the WRF forecast its Forecast widget holds, a group of NetCDF files with one for each of RAIN, T2, WSPD10, WDIR10 and RH2, at the start time, weighs each road by them, and finds the mode's routes: Default weights, the fastest route and the weather-weighted one; Custom weights, the K routes that weigh rain most, the K that weigh wind most, and the fastest; Single-factor weights, one route per factor, and the fastest. Output: (routes, metrics): a GeoDataFrame with one line per route and its distance_m (metres), duration_minutes and rain, heat, wind and humidity exposure, which an Autark map draws; and the same routes as a table, with distance in km and duration in minutes, which the Vega-Lite package's charts draw for each scenario. The Widgets tab sets the forecast, the origin and destination, the mode, K, the start time (local time in the forecast's time zone) and the rain and wind weights.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -69,6 +68,12 @@
       ],
       "source": "sources/weather-routing.py",
       "widgets": [
+        {
+          "name": "forecast",
+          "type": "dataset",
+          "label": "Forecast",
+          "default": "netcdf.scout-wrf"
+        },
         {
           "name": "origin",
           "type": "location",
@@ -101,7 +106,7 @@
         {
           "name": "time",
           "type": "datetime",
-          "label": "Start time (Chicago)",
+          "label": "Start time",
           "default": "2025-07-06T12:00:00"
         },
         {

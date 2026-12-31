@@ -3587,6 +3587,11 @@ reads the riverside tracts and the waterways that way. **A JSON value** on an
 input circle is read as it is: the same node reads its region's corners on its
 third circle, from the Python node that holds them.
 
+**The mean under each polygon** of a layer, such as the heat of each census
+tract, is another node of the package, **Zonal Mean**. Connect a raster and the
+polygons to its two input circles, in either order: it hands on the polygons
+with their columns and `mean`.
+
 ## Notebook view
 
 The **Canvas | Notebook** switch, at the right of the canvas bar beside **Monitor**, shows a dataflow two ways. **Notebook**

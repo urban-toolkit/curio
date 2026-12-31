@@ -175,8 +175,8 @@ def run_node(buildings, workspace, *, fails=False, **values):
 # The package
 # ---------------------------------------------------------------------------
 
-def test_the_package_holds_the_raster_calculator_and_rasterize_buildings():
-    """Rasterization: one read-only package of the two raster nodes, each a
+def test_the_package_holds_the_raster_calculator_rasterize_buildings_and_zonal_mean():
+    """Rasterization: one read-only package of the three raster nodes, each a
     computation node with its own icon and place in the package's palette
     group, and the
     module Rasterize Buildings' code imports."""
@@ -190,6 +190,7 @@ def test_the_package_holds_the_raster_calculator_and_rasterize_buildings():
     assert [(t.template_id, t.label, t.category, t.icon_ref) for t in manifest.templates] == [
         ("raster-calculator", "Raster Calculator", "computation", "fa-solid:calculator"),
         ("rasterize-buildings", "Rasterize Buildings", "computation", "fa-solid:city"),
+        ("zonal-mean", "Zonal Mean", "computation", "fa-solid:draw-polygon"),
     ]
     orders = [t.palette_order for t in manifest.templates]
     assert all(isinstance(order, int) for order in orders) and orders == sorted(set(orders)), orders
@@ -224,30 +225,30 @@ def test_the_raster_calculator_gives_a_raster_or_a_table_of_statistics():
     assert calculator.starter_is_content is False and not calculator.widgets
 
 
-def test_a_dropped_node_of_either_template_opens_with_its_starter(tmp_curio):
+def test_a_dropped_node_of_each_template_opens_with_its_starter(tmp_curio):
     """The starters the canvas fills a freshly dropped node from, once the
     package is added: each template's source file, named for the file, the
-    Raster Calculator's as Rasterize Buildings'."""
+    Raster Calculator's as the others'."""
     from utk_curio.backend.app.packages.application.starters import generate_package_starters
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
 
     install_package_from_directory("guest", PACKAGE)
     starters = {starter["type"]: starter for starter in generate_package_starters("guest")}
-    for template_id in ("raster-calculator", "rasterize-buildings"):
+    for template_id in ("raster-calculator", "rasterize-buildings", "zonal-mean"):
         starter = starters.get(f"{PACKAGE_ID}/{template_id}@1")
         assert starter is not None, (template_id, sorted(starters))
         source = (SOURCES / f"{template_id}.py").read_text(encoding="utf-8")
         assert (starter["name"], starter["code"]) == (template_id, source)
 
 
-def test_both_nodes_run_and_are_checked_as_python_code_nodes():
+def test_the_nodes_run_and_are_checked_as_python_code_nodes():
     """A template with the ``code`` behavior, Python and a code editor is a
     Python Computation node to the runner's offline tables and to the e2e
     suite (``workflow_spec``), which plays it, reads its editor and compares
-    its output with a run of its own: both of the package's nodes."""
+    its output with a run of its own: each of the package's nodes."""
     from utk_curio.backend.app.execution.workflow_spec import classify_node, normalize_type
 
-    for node_type in (CALCULATOR_TYPE, NODE_TYPE):
+    for node_type in (CALCULATOR_TYPE, NODE_TYPE, f"{PACKAGE_ID}/zonal-mean"):
         assert normalize_type(f"{node_type}@1") == "PYTHON_COMPUTATION", node_type
         assert classify_node(normalize_type(node_type)) == "code", node_type
 
@@ -270,7 +271,7 @@ def test_raster_conversion_is_retired_and_no_shipped_dataflow_names_the_old_type
 def test_every_shipped_dataflow_with_a_raster_node_declares_the_package():
     """A dataflow's lockfile is how opening it, a scenario dropped from it and
     ``--with-examples`` add the package: each shipped dataflow with one of the
-    two raster nodes names ``curio.rasterization@1``, and so does each with a
+    package's nodes names ``curio.rasterization@1``, and so does each with a
     node of a package that needs it, and no other does. A package needs it when
     it names it in ``dependencies.packages`` (Media, whose Mosaic Rasters calls
     its mosaic) or names a package that needs it (SAM 3, which names Media):

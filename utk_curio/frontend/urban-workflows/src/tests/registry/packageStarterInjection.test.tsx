@@ -3,7 +3,7 @@
  * that code injected into a freshly-dropped node's editor — even when its
  * manifest names a behavior key that resolves to a registered built-in hook.
  *
- * Every `curio.weather@1` / `ai.utk.uhvi@1` template declares
+ * Every `curio.weather@1` template declares
  * `behavior: "code"` next to `source: "sources/<x>.py"`. Resolving `"code"`
  * through the behavior registry yields the no-op `useCodeNodeBehavior`, which
  * used to win outright over the starter-injecting `usePackageNodeBehavior` —
@@ -26,8 +26,8 @@ const DEFAULT_CELL = 'import onnxruntime as ort\n\nmodel = curio_load_model("mod
 jest.mock('../../providers/StarterProvider', () => ({
   useStarterContext: () => ({
     getStarters: (type: string) => {
-      if (type === 'curio.weather/mrt-load@1') {
-        return [{ id: 's1', type, name: 'mrt-load', description: '', accessLevel: 'ANY', code: STARTER_CODE, custom: false }];
+      if (type === 'curio.weather/utci-compute@1') {
+        return [{ id: 's1', type, name: 'utci-compute', description: '', accessLevel: 'ANY', code: STARTER_CODE, custom: false }];
       }
       if (type === 'model.example.tiny/image-segmentation@1') {
         return [{ id: 's2', type, name: 'image-segmentation', description: '', accessLevel: 'ANY', code: DEFAULT_CELL, custom: false }];
@@ -110,9 +110,9 @@ function mockChartStarters(type: string) {
 }
 
 const TEMPLATE = {
-  id: 'curio.weather/mrt-load@1',
-  templateId: 'mrt-load',
-  label: 'Milan MRT Loader',
+  id: 'curio.weather/utci-compute@1',
+  templateId: 'utci-compute',
+  label: 'UTCI from raster + weather',
   category: 'data',
   engine: 'python' as const,
   description: '',
@@ -128,7 +128,7 @@ const TEMPLATE = {
   badge: null,
   inputPorts: [],
   outputPorts: [{ types: ['RASTER'], cardinality: '1' }],
-  source: 'sources/mrt-load.py',
+  source: 'sources/utci-compute.py',
   bidirectional: false,
   containerStyle: null,
   hasProvenance: null,
@@ -573,7 +573,7 @@ describe('packageStarterCode', () => {
     const [desc] = registerPackageTemplates([{
       ...FIXTURE_PACK,
       packageId: 'curio.elsewhere',
-      templates: [{ ...TEMPLATE, id: 'curio.elsewhere/mrt-load@1' }],
+      templates: [{ ...TEMPLATE, id: 'curio.elsewhere/utci-compute@1' }],
     }]);
     expect(packageStarterCode(desc, getStarters)).toBeUndefined();
     expect(packageStarterCode(undefined, getStarters)).toBeUndefined();

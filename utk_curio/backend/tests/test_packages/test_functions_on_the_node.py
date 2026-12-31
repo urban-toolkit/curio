@@ -68,6 +68,7 @@ RASTERIZATION_LISTED = [
     ("curio.rasterization@1", "scout_rasters.node_outputs"),
     ("curio.rasterization@1", "scout_rasters.raster_algebra"),
     ("curio.rasterization@1", "scout_rasters.web_tiles"),
+    ("curio.rasterization@1", "scout_rasters.zones"),
 ]
 
 
@@ -118,6 +119,7 @@ def test_rasterization_offers_the_calls_its_readme_lists_and_the_weather_model_i
             ("mosaic_web_tiles", "mosaic_web_tiles(tiles, zoom, path, *, crs='EPSG:3395', tile_size=256, "
                                  "dtype='float32', fill=0, nodata=None, band_descriptions=None, tags=None)"),
         ],
+        "scout_rasters.zones": [("zonal_mean", "zonal_mean(first, second)")],
     }
     offered = _offered(WEATHER_GNN)
     routing = offered.pop("weather_routing")
@@ -184,8 +186,8 @@ def test_every_name_a_shipped_modules_all_lists_is_there_and_each_function_says_
             for function in modules.functions(module):
                 assert function.doc, f"{folder.name}: {module}.{function.name} says nothing in its docstring"
             checked += 1
-    # Deep Umbra's three, Rasterization's five, the weather model's five and Media's one.
-    assert checked >= 14, checked
+    # Deep Umbra's three, Rasterization's six, the weather model's five and Media's one.
+    assert checked >= 15, checked
 
 
 # ---------------------------------------------------------------------------

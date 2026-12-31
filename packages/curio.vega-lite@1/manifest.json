@@ -56,7 +56,7 @@
           ]
         }
       ],
-      "paletteOrder": 2,
+      "paletteOrder": 3,
       "source": "sources/lines-with-band.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -148,7 +148,7 @@
           ]
         }
       ],
-      "paletteOrder": 3,
+      "paletteOrder": 4,
       "source": "sources/curves-by-group.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -234,7 +234,7 @@
           ]
         }
       ],
-      "paletteOrder": 4,
+      "paletteOrder": 5,
       "source": "sources/bars-with-error-bars.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -314,7 +314,7 @@
           ]
         }
       ],
-      "paletteOrder": 5,
+      "paletteOrder": 6,
       "source": "sources/ensemble-strips.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -376,7 +376,7 @@
           ]
         }
       ],
-      "paletteOrder": 6,
+      "paletteOrder": 7,
       "source": "sources/stacked-bars-with-totals.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -450,7 +450,7 @@
           ]
         }
       ],
-      "paletteOrder": 7,
+      "paletteOrder": 8,
       "source": "sources/donuts.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -512,7 +512,7 @@
           ]
         }
       ],
-      "paletteOrder": 8,
+      "paletteOrder": 9,
       "source": "sources/weighted-matrix.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -568,7 +568,7 @@
           ]
         }
       ],
-      "paletteOrder": 9,
+      "paletteOrder": 10,
       "source": "sources/dots-with-a-range.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -636,7 +636,7 @@
           ]
         }
       ],
-      "paletteOrder": 10,
+      "paletteOrder": 11,
       "source": "sources/bars.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -708,7 +708,7 @@
           ]
         }
       ],
-      "paletteOrder": 11,
+      "paletteOrder": 12,
       "source": "sources/grouped-bars.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -792,7 +792,7 @@
           ]
         }
       ],
-      "paletteOrder": 12,
+      "paletteOrder": 13,
       "source": "sources/lines.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -890,7 +890,7 @@
           ]
         }
       ],
-      "paletteOrder": 13,
+      "paletteOrder": 14,
       "source": "sources/points.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -958,7 +958,7 @@
           ]
         }
       ],
-      "paletteOrder": 14,
+      "paletteOrder": 15,
       "source": "sources/pie.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -1030,7 +1030,7 @@
           ]
         }
       ],
-      "paletteOrder": 15,
+      "paletteOrder": 16,
       "source": "sources/lollipops.vl.json",
       "starterIsContent": true,
       "widgets": [
@@ -1102,7 +1102,7 @@
           ]
         }
       ],
-      "paletteOrder": 16,
+      "paletteOrder": 17,
       "source": "sources/table.vl.json",
       "starterIsContent": true,
       "widgets": [

@@ -40,7 +40,7 @@ RETIRED_ID = re.compile(r"(?<![\w.-])scout\.(?:rasters|comparison)(?![\w-])")
 SCOUT_ID = re.compile(r"(?<![\w.-])curio\.scout(?![\w-])")
 
 #: Its templates, in the palette's order.
-TEMPLATES = ["raster-calculator", "rasterize-buildings"]
+TEMPLATES = ["raster-calculator", "rasterize-buildings", "zonal-mean"]
 
 #: What Curio ships beside its code (``utk_curio/shipped.py``), and the code
 #: with the agents' prompts, from the repository's root.
@@ -130,9 +130,9 @@ def test_rasterization_is_one_package_from_curio_under_mit():
     assert _manifest()["version"] == "1.0.0"
 
 
-def test_it_holds_the_two_raster_nodes_only():
-    """The Raster Calculator, then Rasterize Buildings, each in its place in the
-    package's palette group, with the raster module they import. A chart that
+def test_it_holds_the_three_raster_nodes_only():
+    """The Raster Calculator, Rasterize Buildings, then Zonal Mean, each in its
+    place in the package's palette group, with the raster modules they import. A chart that
     compares scenarios is a node of the Vega-Lite package, not of this one."""
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
@@ -143,15 +143,19 @@ def test_it_holds_the_two_raster_nodes_only():
     assert not [t["id"] for t in templates if t.get("grammarId")]
     assert not list(PACKAGE.rglob("*.vl.json"))
     assert (PACKAGE / "sources" / "scout_rasters" / "raster_algebra.py").is_file()
+    assert (PACKAGE / "sources" / "scout_rasters" / "zones.py").is_file()
 
 
 def test_it_carries_the_scout_tag_and_its_raster_nodes_rasters():
-    """SCOUT's raster nodes tag a dataflow SCOUT, from this package's
-    manifest; the Vega-Lite package's charts tag it nothing."""
+    """SCOUT's two raster nodes tag a dataflow SCOUT, from their templates in
+    this package's manifest; Zonal Mean, which is not SCOUT's, does not, and
+    the Vega-Lite package's charts tag it nothing."""
     manifest = _manifest()
-    assert manifest["dataflowCategories"] == {"tags": ["SCOUT"]}
+    assert "dataflowCategories" not in manifest
     assert {t["id"]: t["dataflowCategories"] for t in manifest["templates"]} == {
-        template: {"dataTypes": ["Rasters"]} for template in TEMPLATES
+        "raster-calculator": {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+        "rasterize-buildings": {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+        "zonal-mean": {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     }
 
 

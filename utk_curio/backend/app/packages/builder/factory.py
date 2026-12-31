@@ -8,9 +8,9 @@ A draft looks like::
 
     {
       "manifest": {                  # full manifest schema, validated below
-        "id": "ai.utk.uhvi",
+        "id": "me.heat-index",
         "version": "1.0.0",
-        "name": "UHVI",
+        "name": "Heat Index",
         "publisher": "Curio",
         "description": "...",
         "license": "MIT",
@@ -19,8 +19,8 @@ A draft looks like::
         "permissions": ["filesystem.read"],
         "templates": [
           {
-            "id": "uhvi-load",
-            "label": "UHVI Loader",
+            "id": "heat-load",
+            "label": "Heat Loader",
             "category": "data",
             "engine": "python",
             "editor": "code",
@@ -28,23 +28,23 @@ A draft looks like::
             "iconRef": "fa-solid:upload",
             "inputPorts": [],
             "outputPorts": [{"types": ["RASTER"], "cardinality": "1"}],
-            "source": "sources/uhvi-load.py",
+            "source": "sources/heat-load.py",
             ...
           }
         ]
       },
       "sources": {
-        "uhvi-load": { "filename": "uhvi-load.py", "code": "import rasterio\n..." }
+        "heat-load": { "filename": "heat-load.py", "code": "import rasterio\n..." }
       },
-      "saved": "uhvi-load",   # optional; the template that is all of a node just
+      "saved": "heat-load",   # optional; the template that is all of a node just
                               # saved, in a draft laid over an installed package
-      "savedFrom": "ai.utk.uhvi@1",  # optional; the other package that node is of,
+      "savedFrom": "me.heat-index@1",  # optional; the other package that node is of,
                               # whose functions its code may call
                               # (application/factory_install.py)
       "ownersModules": {      # optional; for a node of someone else's dataflow,
                               # the modules a node of that package can import
                               # there, each with the package that ships it
-        "uhvi_grid": { "package": "ai.utk.uhvi@1", "name": "UHVI" }
+        "heat_grid": { "package": "me.heat-index@1", "name": "Heat Index" }
       },
       "ownersModels": {       # optional; and the owner's models its code loads,
                               # by the id it names each by, with who serves the
@@ -105,7 +105,7 @@ log = logging.getLogger(__name__)
 
 
 # Each ``sources`` filename must be a single safe segment with an
-# extension (e.g. ``uhvi-load.py``, ``chart.vl.json``, ``hook.js``).
+# extension (e.g. ``heat-load.py``, ``chart.vl.json``, ``hook.js``).
 # We do not allow nested paths — each template ships at most one starter,
 # laid out at ``sources/<filename>`` in the archive.
 _SOURCE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.[A-Za-z0-9]+$")

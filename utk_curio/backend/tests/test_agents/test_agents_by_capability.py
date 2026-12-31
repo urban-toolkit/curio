@@ -436,9 +436,8 @@ class TestADataLoadingNodeIsATemplateThatLoadsADataset:
         assert not source_grounding.loads_dataset(CA)
         assert source_grounding.loads_dataset("ai.test.loaders/fetch-weather", self.TEMPLATES)
         assert not source_grounding.loads_dataset("ai.test.loaders/data-loading", self.TEMPLATES)
-        # The shipped package loaders declare nothing, as before.
-        for loader in ("curio.weather/weather-load", "ai.utk.uhvi/uhvi-load"):
-            assert not source_grounding.loads_dataset(loader), loader
+        # A shipped package's loader declares nothing, as before.
+        assert not source_grounding.loads_dataset("curio.openstreetmap/openstreetmap-buildings")
 
     def test_a_package_template_that_declares_it_takes_the_finder(
         self, client, user_and_token, tmp_curio

@@ -682,9 +682,8 @@ class TestResolutionModePackageTemplates:
 
     def test_example_09s_steps_are_the_weather_packages_templates(self):
         """Example 09 declares ``curio.weather@1`` for its templates: its
-        loaders, its index, its zonal mean, its reprojection and its gt_65
-        column are the Weather package's nodes, so its fixture takes this
-        route, not the libraries' one. The package's manifest still owns the
+        index and its zonal mean are the Weather package's nodes, so its
+        fixture takes this route, not the libraries' one. The package's manifest still owns the
         libraries its modules import."""
         from pathlib import Path
 
@@ -706,10 +705,7 @@ class TestResolutionModePackageTemplates:
             node["type"] for node in fixture.expected["nodes"]
             if not node["type"].startswith("curio.builtin/")
         ) == [
-            "curio.weather/census-load", "curio.weather/census-reproject",
-            "curio.weather/gt65-projection", "curio.weather/mrt-load",
             "curio.weather/utci-compute", "curio.weather/utci-zonal",
-            "curio.weather/weather-load",
         ]
 
 

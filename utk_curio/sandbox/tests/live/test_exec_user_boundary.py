@@ -1015,11 +1015,21 @@ ROUTING_DATASETS = {
     "data.scout.wrf-" + name.lower(): "/datasets/data.scout.wrf-%s@1/data/%s.nc" % (name.lower(), name)
     for name in ("RAIN", "T2", "WSPD10", "WDIR10", "RH2")
 }
+#: The group of them, whose id the node's Forecast widget holds, as the
+#: backend tells the sandbox to read it.
+ROUTING_GROUP = "netcdf.scout-wrf"
+ROUTING_FORMATS = {
+    **{dataset_id: {"format": "netcdf"} for dataset_id in ROUTING_DATASETS},
+    ROUTING_GROUP: {
+        "format": "layer-group",
+        "layers": [[name, "data.scout.wrf-" + name.lower()] for name in ("RAIN", "T2", "WSPD10", "WDIR10", "RH2")],
+    },
+}
 
 
 def test_scouts_weather_routing_runs_as_the_exec_user():
     """The Weather Routing node's code, as the execution user: osmnx builds the
-    road graph of a grid of Loop streets, netCDF4 reads the WRF group's staged
+    road graph of a grid of Loop streets, xarray opens the WRF group's staged
     files, onnxruntime runs the package's weather GNN, staged as a model
     folder is, and networkx finds the routes."""
     body = textwrap.indent(textwrap.dedent("""
@@ -1031,8 +1041,7 @@ def test_scouts_weather_routing_runs_as_the_exec_user():
         ys = [41.876, 41.878, 41.880, 41.882]
         lines = [LineString([(x, y) for x in xs]) for y in ys] + [LineString([(x, y) for y in ys]) for x in xs]
         roads = gpd.GeoDataFrame({"highway": ["secondary"] * len(lines)}, geometry=lines, crs="EPSG:4326")
-        weather = {name: curio_data_path("data.scout.wrf-" + name.lower())
-                   for name in ("RAIN", "T2", "WSPD10", "WDIR10", "RH2")}
+        weather = curio_load_data("netcdf.scout-wrf")
         routes, metrics = calculate_weather_route(
             roads, weather, curio_load_model("model.scout.weather-gnn"),
             {"lat": 41.876, "lon": -87.636}, {"lat": 41.882, "lon": -87.624},
@@ -1049,6 +1058,7 @@ def test_scouts_weather_routing_runs_as_the_exec_user():
         "user_key": USER_KEY,
         "save_dataset": False,
         "dataset_paths": {dataset_id: LAUNCH_DIR + path for dataset_id, path in ROUTING_DATASETS.items()},
+        "dataset_formats": ROUTING_FORMATS,
         "package_modules": {"root": ROUTING_SOURCES, "names": ["weather_routing"]},
         "models": {WEATHER_GNN: WEATHER_GNN_PACKAGE},
     }), "routing over a grid of Loop streets")
@@ -1112,8 +1122,8 @@ def test_a_fetched_dataset_reaches_the_child_only_as_a_staged_link():
 
 
 def test_a_fetched_raster_a_node_returns_is_stored_and_read_whole():
-    """Milan MRT Loader's code, as the execution user, with the Milan raster
-    a pip install downloaded: the raster it returns is stored, and a node
+    """Example 09's load of the Milan raster, as the execution user, with the
+    file a pip install downloaded: the raster it returns is stored, and a node
     that reads that output as its input gets the raster's file whole."""
     with open(os.path.join(CHECKOUT, "datasets", "data.utk.milan-mrt@1", "data", "milan-mrt.tif"), "rb") as handle:
         expected = hashlib.sha256(handle.read()).hexdigest()

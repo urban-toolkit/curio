@@ -5,9 +5,9 @@ shows its review only once the open is in (#340), up to 15 s later
 (``PROJECT_LOAD_WAIT_MS``). On main's run 42323207500 the dataflow's load took
 7 s. The helper that adds ``test.ui-node@1`` (``_install_from_the_node_catalog``)
 clicked the UI Node card's Add, then the Add button of the last dialog on the
-page, which was the drawer itself: its last card's Add, Urban Heat
-Vulnerability Index. When the load came, both reviews opened, the second over
-the first, and nothing confirmed the UI Node.
+page, which was the drawer itself: its last card's Add, another package's.
+When the load came, both reviews opened, the second over the first, and
+nothing confirmed the UI Node.
 
 This holds the dataflow's load in the page until 3 s after the first Add, so
 the helper's every click comes while the dataflow opens, then lets the helper

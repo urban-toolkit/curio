@@ -1,12 +1,9 @@
 """The ``curio.weather@1`` nodes, run the way the canvas runs them.
 
-UTCI from raster + weather, UTCI Zonal Mean, Reproject census to EPSG:3395 and
-Project gt_65 column hold their settings and a call of a function of the
-package's modules: ``weather_utci``'s ``utci_grid``, and ``weather_census``'s
-``utci_zonal_mean``, ``reproject_census`` and ``gt65_column``. Each of the
-three loaders is one read of a Data Catalog dataset, which gives what a read
-of the dataset's file with its own library gives. Each template's source, its
-references resolved as a run resolves them, is run as the sandbox runs it
+UTCI from raster + weather and UTCI Zonal Mean hold their settings and a call
+of a function of the package's modules: ``weather_utci``'s ``utci_grid``, and
+``weather_zones``'s ``utci_zonal_mean``. Each template's source, its references
+resolved as a run resolves them, is run as the sandbox runs it
 (``input_names.call_as_node``), with the package's modules staged as the
 sandbox stages a node's modules (the ``package_modules`` fixture), on inputs
 built here: a mean radiant temperature raster of three rows of four cells,
@@ -17,8 +14,11 @@ the modules: the old starters, run on these inputs with pythermalcomfort
 3.9.8, rasterstats 0.21.0 and geopandas 1.1.3, gave them, and the new code
 gave the same results, warnings and errors, to the last bit.
 
-Example 09, Heterogeneous data + linked views, is made of the package's
-nodes, and its steps give, at its settings, the values its Python nodes gave.
+The nodes take any city's data, so the same inputs are also made south of the
+equator. Example 09, Heterogeneous data + linked views, is Milan's: its three
+Data Loading nodes load the city's data, its two Weather nodes give, at its
+settings, the values its Python nodes gave, and its views read them as they
+come.
 
 The libraries are imported inside the tests, so a checkout without one fails
 its tests alone.
@@ -37,11 +37,11 @@ import pytest
 REPO = Path(__file__).resolve().parents[4]
 PACKAGE = REPO / "packages" / "curio.weather@1"
 PACKAGE_ID = "curio.weather"
-#: The package's modules: the index, and the steps over the census polygons.
-MODULES = ["weather_census", "weather_utci"]
-#: Each starter that calls a module: its import, its settings, its widgets
-#: with their defaults, and the call it returns, its references written as a
-#: run writes them, each widget at its default.
+#: The package's modules: the index, and its mean over polygons.
+MODULES = ["weather_utci", "weather_zones"]
+#: Each starter: its import, its settings, its widgets with their defaults,
+#: and the call it returns, its references written as a run writes them, each
+#: widget at its default.
 STARTERS = {
     "utci-compute": (
         "from weather_utci import utci_grid",
@@ -49,33 +49,23 @@ STARTERS = {
         "utci_grid(input_0, input_1, timestamp=int(12), upscale_factor=float(1))",
     ),
     "utci-zonal": (
-        "from weather_census import utci_zonal_mean",
+        "from weather_zones import utci_zonal_mean",
         {},
         "utci_zonal_mean(input_0, input_1, input_2)",
-    ),
-    "census-reproject": (
-        "from weather_census import reproject_census",
-        {"source_crs": 32632, "target_crs": 3395},
-        "reproject_census(input_0, source_crs=int(32632), target_crs=int(3395))",
-    ),
-    "gt65-projection": (
-        "from weather_census import gt65_column",
-        {},
-        "gt65_column(input_0)",
     ),
 }
 #: The chips each starter reads its inputs (#706, #707) and its widgets through.
 CHIPS = {
     "utci-compute": ["[!! input_0 !!]", "[!! input_1 !!]", "[!! timestamp !!]", "[!! upscale_factor !!]"],
     "utci-zonal": ["[!! input_0 !!]", "[!! input_1 !!]", "[!! input_2 !!]"],
-    "census-reproject": ["[!! source_crs !!]", "[!! target_crs !!]"],
-    "gt65-projection": [],
 }
 #: What each module offers node code: its ``__all__``.
-OFFERED = {
-    "weather_utci": ["utci_grid"],
-    "weather_census": ["utci_zonal_mean", "reproject_census", "gt65_column"],
-}
+OFFERED = {"weather_utci": ["utci_grid"], "weather_zones": ["utci_zonal_mean"]}
+#: The columns of a UMEP weather file, as UMEP's MetPreprocessor writes its
+#: header (``metdata_processor.py``), where ``Td`` is the air temperature.
+UMEP_COLUMNS = (
+    "%iy id it imin Q* QH QE Qs Qf Wind RH Td press rain Kdn snow ldown fcld wuh xsmd lai_hr Kdiff Kdir Wd"
+).split()
 
 NODATA = -9999.0
 #: Mean radiant temperature in degrees C: the last cell of the second row is
@@ -96,12 +86,6 @@ UTCI_AT_HALF_SIZE = [[39.5, NAN]]
 #: The census polygons' mean UTCI at noon: the top-left four cells, the
 #: top-right four but the nodata cell, the nodata cell alone, and none.
 MEANS_AT_NOON = [(35.9 + 38.3 + 37.1 + 39.5) / 4, (40.7 + 43.2 + 41.9) / 3, NAN, NAN]
-#: The bounds, in EPSG:3395, of the two polygons Reproject census keeps of
-#: the table ``_merged`` builds.
-KEPT_BOUNDS = [
-    (1001875.4171394621, 5615423.331886688, 1001903.7411858232, 5615451.65593305),
-    (1001875.4171394621, 5615409.16978548, 1001932.0650538257, 5615423.331931277),
-]
 
 
 def _same(values, expected) -> bool:
@@ -178,22 +162,26 @@ def package_modules(tmp_path):
         yield staged
 
 
-@pytest.fixture()
-def mrt(tmp_path):
-    """``MRT`` as a GeoTIFF of 10 m cells in EPSG:32632, its corner at
-    (500000, 5000030), opened as Milan MRT Loader opens one."""
+def _write_mrt(path, crs="EPSG:32632", corner=(500000, 5000030)):
+    """``MRT`` as a GeoTIFF of 10 m cells in *crs*, its corner at *corner*."""
     import numpy as np
     import rasterio
     from rasterio.transform import from_origin
 
-    path = tmp_path / "mrt.tif"
-    values = np.asarray(MRT, dtype="float32")
     with rasterio.open(
         path, "w", driver="GTiff", width=4, height=3, count=1, dtype="float32",
-        crs="EPSG:32632", transform=from_origin(500000, 5000030, 10, 10), nodata=NODATA,
+        crs=crs, transform=from_origin(*corner, 10, 10), nodata=NODATA,
     ) as handle:
-        handle.write(values, 1)
-    with rasterio.open(path) as dataset:
+        handle.write(np.asarray(MRT, dtype="float32"), 1)
+    return path
+
+
+@pytest.fixture()
+def mrt(tmp_path):
+    """``MRT`` in EPSG:32632, opened as Data Loading opens one."""
+    import rasterio
+
+    with rasterio.open(_write_mrt(tmp_path / "mrt.tif")) as dataset:
         yield dataset
 
 
@@ -212,39 +200,21 @@ def _weather():
     })
 
 
-def _census(crs="EPSG:32632"):
+def _census(crs="EPSG:32632", corner=(500000, 5000030)):
     """Four census polygons over ``MRT``'s cells: the top-left four, the
     top-right four (the nodata cell among them), the nodata cell alone, and
     one off the raster, with their ``gt_65`` and a ``name``."""
     import geopandas as gpd
     from shapely.geometry import box
 
+    x, y = corner
     return gpd.GeoDataFrame(
         {"name": ["a", "b", "c", "d"], "gt_65": [120, 85, 40, 7]},
         geometry=[
-            box(500000, 5000010, 500020, 5000030),
-            box(500020, 5000010, 500040, 5000030),
-            box(500032, 5000012, 500038, 5000018),
-            box(600000, 5000000, 600010, 5000010),
-        ],
-        crs=crs,
-    )
-
-
-def _merged(crs="EPSG:32632"):
-    """What UTCI Zonal Mean hands Reproject census: geometry, ``mean`` and
-    ``gt_65``, with a mean of 0, one below 0 and one missing."""
-    import geopandas as gpd
-    from shapely.geometry import box
-
-    return gpd.GeoDataFrame(
-        {"mean": [41.25, 0.0, -3.5, NAN, 39.0], "gt_65": [120, 85, 40, 7, 64]},
-        geometry=[
-            box(500000, 5000010, 500020, 5000030),
-            box(500020, 5000010, 500040, 5000030),
-            box(500032, 5000012, 500038, 5000018),
-            box(600000, 5000000, 600010, 5000010),
-            box(500000, 5000000, 500040, 5000010),
+            box(x, y - 20, x + 20, y),
+            box(x + 20, y - 20, x + 40, y),
+            box(x + 32, y - 18, x + 38, y - 12),
+            box(x + 100000, y - 30, x + 100010, y - 20),
         ],
         crs=crs,
     )
@@ -254,18 +224,15 @@ def _merged(crs="EPSG:32632"):
 # The package
 # ---------------------------------------------------------------------------
 
-def test_the_package_ships_two_modules_beside_its_seven_templates():
-    """The index's module and the census polygons' module: only
-    ``weather_utci`` loads ``pythermalcomfort``, whose code numba compiles as
-    it loads, so UTCI Zonal Mean and Reproject census never load it."""
+def test_the_package_ships_two_modules_beside_its_two_templates():
+    """The index's module and the polygons' module: only ``weather_utci``
+    loads ``pythermalcomfort``, whose code numba compiles as it loads, so UTCI
+    Zonal Mean never loads it."""
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
     from utk_curio.backend.app.packages.repositories.python_modules import module_names
 
     manifest = load_package_manifest(PACKAGE)
-    assert [t.template_id for t in manifest.templates] == [
-        "mrt-load", "weather-load", "census-load", "utci-compute", "utci-zonal", "census-reproject",
-        "gt65-projection",
-    ]
+    assert [t.template_id for t in manifest.templates] == ["utci-compute", "utci-zonal"]
     assert module_names(PACKAGE, manifest) == frozenset(MODULES)
     imported = {}
     for module in MODULES:
@@ -275,8 +242,8 @@ def test_the_package_ships_two_modules_beside_its_seven_templates():
             | {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
         )
     assert imported == {
-        "weather_census": ["numpy", "rasterstats"],
         "weather_utci": ["numpy", "pythermalcomfort", "rasterio"],
+        "weather_zones": ["numpy", "rasterstats"],
     }, imported
 
 
@@ -345,87 +312,6 @@ def test_the_modules_offer_the_functions_their_all_names(package_modules):
 
 
 # ---------------------------------------------------------------------------
-# The loaders
-# ---------------------------------------------------------------------------
-
-#: Each loader and the Data Catalog dataset it reads.
-LOADERS = {
-    "mrt-load": "data.utk.milan-mrt",
-    "weather-load": "data.utk.milan-era5-weather",
-    "census-load": "data.utk.milan-census-gt65",
-}
-
-
-def _run_loader(template: str):
-    """``(output, file)``: the loader's output, its code run as the sandbox
-    runs it, with ``curio_load_data`` reading the dataset's shipped file as
-    the sandbox reads it, and that file."""
-    from utk_curio.sandbox.util.catalog_helpers import install_catalog_helpers
-    from utk_curio.sandbox.util.input_names import call_as_node
-
-    dataset_id = LOADERS[template]
-    folder = REPO / "datasets" / f"{dataset_id}@1"
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    path = folder / manifest["dataFile"]
-    namespace: dict = {}
-    install_catalog_helpers(
-        namespace, data_path={dataset_id: str(path)}.__getitem__,
-        formats={dataset_id: {"format": manifest["format"]}}, collections=None, media_dir=None, models=None,
-    )
-    body = "\n".join("    " + line for line in node_code(template).splitlines())
-    return call_as_node(body, namespace), path
-
-
-@pytest.mark.parametrize("template", sorted(LOADERS))
-def test_each_loader_is_one_read_of_its_data_catalog_dataset(template):
-    """A loader's whole code is the read of its dataset, by the id Curio reads
-    from the code before the node runs."""
-    assert _template_source(template) == f'return curio_load_data("{LOADERS[template]}")\n'
-
-
-def test_milan_mrt_loader_returns_the_raster_open_as_rasterio_opens_it():
-    """An open rasterio dataset, which the next nodes read as a raster, with
-    the grid and the cells ``rasterio.open`` gives of the file."""
-    import numpy as np
-    import rasterio
-
-    out, path = _run_loader("mrt-load")
-    try:
-        assert isinstance(out, rasterio.io.DatasetReader) and not out.closed, type(out)
-        with rasterio.open(path) as read:
-            assert (out.crs, out.transform, out.shape, out.count, out.nodata) == (
-                read.crs, read.transform, read.shape, read.count, read.nodata,
-            )
-            np.testing.assert_array_equal(out.read(), read.read())
-    finally:
-        out.close()
-
-
-def test_era5_milan_weather_returns_the_table_as_pandas_reads_it():
-    """A DataFrame, not a GeoDataFrame, equal to ``pandas.read_csv`` of the
-    file, so UTCI from raster + weather finds its ``it``, ``Td``, ``Wind`` and
-    ``RH`` columns."""
-    import pandas as pd
-
-    out, path = _run_loader("weather-load")
-    assert type(out) is pd.DataFrame, type(out)
-    pd.testing.assert_frame_equal(out, pd.read_csv(path))
-    assert {"it", "Td", "Wind", "RH"} <= set(out.columns), list(out.columns)
-
-
-def test_milan_census_polygons_returns_the_polygons_as_geopandas_reads_them():
-    """A GeoDataFrame equal to ``geopandas.read_file`` of the file, its CRS
-    and ``gt_65`` among them."""
-    import geopandas as gpd
-    from geopandas.testing import assert_geodataframe_equal
-
-    out, path = _run_loader("census-load")
-    assert isinstance(out, gpd.GeoDataFrame), type(out)
-    assert_geodataframe_equal(out, gpd.read_file(path))
-    assert out.crs is not None and "gt_65" in out.columns, (out.crs, list(out.columns))
-
-
-# ---------------------------------------------------------------------------
 # UTCI from raster + weather
 # ---------------------------------------------------------------------------
 
@@ -476,16 +362,35 @@ def test_the_milan_weather_dataset_says_its_temperature_is_the_air_temperature_u
 def test_utci_zonal_mean_of_each_census_polygon(package_modules, mrt, pair):
     """Each polygon's mean over the cells whose center it holds, NaN cells
     left out, and NaN for a polygon over no cell with a value. The polygons
-    keep their geometry, ``mean`` and ``gt_65``, and the table handed in
-    gains ``mean`` too."""
+    keep their geometry and every column they came with, and gain ``mean``;
+    the table handed in is left as it is."""
     census = _census()
     out = run_node("utci-zonal", [mrt, pair([UTCI_AT_NOON, [4, 3]]), census], [0, 1, 2])
-    assert list(out.columns) == ["geometry", "mean", "gt_65"]
+    assert list(out.columns) == ["name", "gt_65", "geometry", "mean"]
     assert out.crs.to_epsg() == 32632
-    assert out["gt_65"].tolist() == [120, 85, 40, 7]
+    assert out["name"].tolist() == ["a", "b", "c", "d"] and out["gt_65"].tolist() == [120, 85, 40, 7]
+    assert str(out["mean"].dtype) == "float64"
     assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
     assert out.geometry.geom_equals(_census().geometry).all()
-    assert _same([census["mean"].tolist()], [MEANS_AT_NOON]), census.columns
+    assert list(census.columns) == ["name", "gt_65", "geometry"], list(census.columns)
+
+
+def test_utci_zonal_mean_needs_no_column_of_the_polygons(package_modules, mrt):
+    """Polygons with no column but their shapes, such as another city's."""
+    bare = _census()[["geometry"]]
+    out = run_node("utci-zonal", [mrt, (UTCI_AT_NOON, [4, 3]), bare], [0, 1, 2])
+    assert list(out.columns) == ["geometry", "mean"]
+    assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
+
+
+def test_utci_zonal_mean_measures_polygons_in_another_crs_where_they_lie(package_modules, mrt):
+    """Polygons in longitude and latitude have the same means, and come back
+    in longitude and latitude, each shape as it was."""
+    given = _census().to_crs(4326)
+    out = run_node("utci-zonal", [mrt, (UTCI_AT_NOON, [4, 3]), given], [0, 1, 2])
+    assert out.crs.to_epsg() == 4326
+    assert out.geometry.geom_equals(given.geometry).all()
+    assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
 
 
 def test_utci_zonal_mean_places_a_smaller_grid_by_its_shape(package_modules, mrt):
@@ -508,85 +413,60 @@ def test_utci_zonal_mean_refuses_a_grid_that_is_not_two_dimensional(package_modu
 
 
 # ---------------------------------------------------------------------------
-# Reproject census to EPSG:3395
+# The two, wired as the README wires them
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("crs", ["EPSG:32632", None], ids=["in-utm", "without-a-crs"])
-def test_reproject_census_keeps_the_positive_means_in_world_mercator(package_modules, crs):
-    """The polygons in EPSG:3395, those whose mean is 0, below 0 or missing
-    left out, named ``census`` through ``__dict__``, so pandas does not warn
-    of an attribute set on a slice of a table."""
-    import warnings
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        out = run_node("census-reproject", _merged(crs), [0])
-    assert [str(w.message) for w in caught if "new attribute name" in str(w.message)] == []
-    assert out.crs.to_epsg() == 3395
-    assert list(out.index) == [0, 4]
-    assert list(out.columns) == ["mean", "gt_65", "geometry"]
-    assert out["mean"].tolist() == [41.25, 39.0] and out["gt_65"].tolist() == [120, 64]
-    for bounds, wanted in zip(out.geometry.bounds.itertuples(index=False), KEPT_BOUNDS):
-        assert tuple(bounds) == pytest.approx(wanted, abs=1e-3)
-    assert out.__dict__["metadata"] == {"name": "census"}
-
-
-def test_reproject_census_refuses_a_table_in_another_crs(package_modules):
-    with pytest.raises(ValueError, match="already has a CRS which is not equal to the passed CRS"):
-        run_node("census-reproject", _merged("EPSG:4326"), [0])
-
-
-# ---------------------------------------------------------------------------
-# Project gt_65 column
-# ---------------------------------------------------------------------------
-
-def test_project_gt65_column_keeps_that_column_alone(package_modules):
-    """A table of ``gt_65`` alone, its geometry left out, on the same index."""
-    import geopandas as gpd
-
-    out = run_node("gt65-projection", _census(), [0])
-    assert not isinstance(out, gpd.GeoDataFrame)
-    assert list(out.columns) == ["gt_65"]
-    assert list(out.index) == [0, 1, 2, 3]
+def test_the_two_nodes_wired_together(package_modules, mrt):
+    """The index, then its mean over the census polygons."""
+    utci = run_node("utci-compute", [mrt, _weather()], [0, 1])
+    out = run_node("utci-zonal", [mrt, utci, _census()], [0, 1, 2])
+    assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
     assert out["gt_65"].tolist() == [120, 85, 40, 7]
 
 
-# ---------------------------------------------------------------------------
-# The three, wired as the README wires them
-# ---------------------------------------------------------------------------
+def test_another_citys_data_gives_the_same_index_and_means(tmp_path, package_modules):
+    """The nodes name no city: the same radiant temperatures and weather south
+    of the equator, in São Paulo's UTM zone, over polygons in longitude and
+    latitude whose columns are their own, whole numbers for names among
+    them."""
+    import rasterio
 
-def test_the_three_nodes_wired_together(package_modules, mrt):
-    """The index, its mean over the census polygons, and the polygons in
-    EPSG:3395: the two polygons with a mean, in their order."""
-    utci = run_node("utci-compute", [mrt, _weather()], [0, 1])
-    merged = run_node("utci-zonal", [mrt, utci, _census()], [0, 1, 2])
-    out = run_node("census-reproject", merged, [0])
-    assert list(out.index) == [0, 1]
-    assert out["mean"].tolist() == pytest.approx(MEANS_AT_NOON[:2], abs=1e-6)
-    assert out["gt_65"].tolist() == [120, 85]
-    assert out.crs.to_epsg() == 3395
-    assert out.__dict__["metadata"] == {"name": "census"}
+    corner = (333000, 7395030)
+    blocks = _census("EPSG:32723", corner).to_crs(4326).rename(columns={"name": "setor", "gt_65": "2010"})
+    blocks["setor"] = [355030801000001, 355030801000002, 355030801000003, 355030801000004]
+    with rasterio.open(_write_mrt(tmp_path / "south.tif", "EPSG:32723", corner)) as south:
+        utci = run_node("utci-compute", [south, _weather()], [0, 1])
+        out = run_node("utci-zonal", [south, utci, blocks], [0, 1, 2])
+    assert _same(utci[0], UTCI_AT_NOON), utci[0]
+    assert out.geometry.bounds["maxy"].max() < 0, out.geometry.bounds
+    assert list(out.columns) == ["setor", "2010", "geometry", "mean"]
+    assert out["setor"].tolist() == blocks["setor"].tolist()
+    assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
 
 
 # ---------------------------------------------------------------------------
-# Example 09, made of the package's nodes
+# Example 09, Milan's data in the package's nodes
 # ---------------------------------------------------------------------------
 
 EXAMPLE_09 = REPO / "docs" / "examples" / "09-heterogeneous-data-linked-views.json"
 #: Example 09's nodes that do the package's steps, by id, and the template of
-#: each: its three loaders, then the index, its mean over the census polygons,
-#: the polygons reprojected for the views, and their gt_65 column.
+#: each: the index, and its mean over the census polygons.
 EXAMPLE_09_STEPS = {
-    "c80722e7-8960-4308-8f1d-90b121acf126": "mrt-load",
-    "48a522cd-b1d7-4947-98c2-fb50e07f1d82": "weather-load",
-    "4b7c2234-d107-4531-b890-5c582efbe444": "census-load",
     "ea821796-827b-47ac-8104-4bfb4dc5eb63": "utci-compute",
     "cdb373b6-1b35-47db-bfd7-fe4ae1e9efdc": "utci-zonal",
-    "3cc268ee-ec4b-4921-ac69-6d0bb3691cb4": "census-reproject",
-    "35bd75ce-005e-40e1-9172-7caef9ccf046": "gt65-projection",
 }
-#: What computes the index and its zonal mean: the libraries, and their calls.
-BY_HAND = {"pythermalcomfort", "rasterstats", "utci", "zonal_stats"}
+#: Its Data Loading nodes, and the Data Catalog dataset each reads.
+EXAMPLE_09_LOADERS = {
+    "c80722e7-8960-4308-8f1d-90b121acf126": "data.utk.milan-mrt",
+    "48a522cd-b1d7-4947-98c2-fb50e07f1d82": "data.utk.milan-era5-weather",
+    "4b7c2234-d107-4531-b890-5c582efbe444": "data.utk.milan-census-gt65",
+}
+MRT_LOADER, WEATHER_LOADER, CENSUS_LOADER = EXAMPLE_09_LOADERS
+#: Its views: the map, the scatter and the box plot.
+EXAMPLE_09_VIEWS = {
+    "6c4aa6a8-45eb-480e-bb3d-3fd54d13325b", "3334485c-50ad-4adf-9574-45f8a9704860",
+    "bcded943-0536-4d5b-adeb-e51dfc28afba",
+}
 
 
 def _example_09_nodes() -> dict:
@@ -613,12 +493,91 @@ def _example_09_step(node_id: str, value, slots):
     return call_as_node(body, {}, value, slots)
 
 
+def _dataset_file(dataset_id: str) -> tuple[Path, str]:
+    """A shipped dataset's file, and its format."""
+    folder = REPO / "datasets" / f"{dataset_id}@1"
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    return folder / manifest["dataFile"], manifest["format"]
+
+
+def _run_loader(node_id: str):
+    """``(output, file)``: the output of example 09's loader *node_id*, its
+    code run as the sandbox runs it, with ``curio_load_data`` reading the
+    dataset's shipped file as the sandbox reads it, and that file."""
+    from utk_curio.sandbox.util.catalog_helpers import install_catalog_helpers
+    from utk_curio.sandbox.util.input_names import call_as_node
+
+    dataset_id = EXAMPLE_09_LOADERS[node_id]
+    path, fmt = _dataset_file(dataset_id)
+    namespace: dict = {}
+    install_catalog_helpers(
+        namespace, data_path={dataset_id: str(path)}.__getitem__,
+        formats={dataset_id: {"format": fmt}}, collections=None, media_dir=None, models=None,
+    )
+    body = "\n".join("    " + line for line in _example_09_nodes()[node_id]["content"].splitlines())
+    return call_as_node(body, namespace), path
+
+
+@pytest.mark.parametrize("node_id", sorted(EXAMPLE_09_LOADERS), ids=lambda node_id: EXAMPLE_09_LOADERS[node_id])
+def test_example_09_loads_each_dataset_with_data_loading(node_id):
+    """The dataflow loads Milan's data, not the package: a Data Loading node
+    whose whole code is the read of its dataset."""
+    node = _example_09_nodes()[node_id]
+    assert node["type"] == "curio.builtin/data-loading"
+    assert node["content"] == f'return curio_load_data("{EXAMPLE_09_LOADERS[node_id]}")\n'
+
+
+def test_example_09_loads_the_raster_open_as_rasterio_opens_it():
+    """An open rasterio dataset, which the next nodes read as a raster, with
+    the grid and the cells ``rasterio.open`` gives of the file."""
+    import numpy as np
+    import rasterio
+
+    out, path = _run_loader(MRT_LOADER)
+    try:
+        assert isinstance(out, rasterio.io.DatasetReader) and not out.closed, type(out)
+        with rasterio.open(path) as read:
+            assert (out.crs, out.transform, out.shape, out.count, out.nodata) == (
+                read.crs, read.transform, read.shape, read.count, read.nodata,
+            )
+            np.testing.assert_array_equal(out.read(), read.read())
+    finally:
+        out.close()
+
+
+def test_example_09_loads_the_weather_table_as_pandas_reads_it():
+    """A DataFrame, not a GeoDataFrame, equal to ``pandas.read_csv`` of the
+    file, so UTCI from raster + weather finds its ``it``, ``Td``, ``Wind`` and
+    ``RH`` columns."""
+    import pandas as pd
+
+    out, path = _run_loader(WEATHER_LOADER)
+    assert type(out) is pd.DataFrame, type(out)
+    pd.testing.assert_frame_equal(out, pd.read_csv(path))
+    assert {"it", "Td", "Wind", "RH"} <= set(out.columns), list(out.columns)
+
+
+def test_example_09_loads_the_census_polygons_as_geopandas_reads_them():
+    """A GeoDataFrame equal to ``geopandas.read_file`` of the file, its CRS
+    and ``gt_65`` among them."""
+    import geopandas as gpd
+    from geopandas.testing import assert_geodataframe_equal
+
+    out, path = _run_loader(CENSUS_LOADER)
+    assert isinstance(out, gpd.GeoDataFrame), type(out)
+    assert_geodataframe_equal(out, gpd.read_file(path))
+    assert out.crs is not None and "gt_65" in out.columns, (out.crs, list(out.columns))
+
+
+#: What computes the index and its zonal mean: the libraries, and their calls.
+BY_HAND = {"pythermalcomfort", "rasterstats", "utci", "zonal_stats"}
+
+
 def test_example_09_does_the_packages_steps_with_the_packages_nodes():
     """Each of example 09's steps that a template of the package does is that
     template's node, so the dataflow shows the package's nodes: each holds its
-    template's code, the call of a function of the package's modules (or, for
-    a loader, its one read of the Data Catalog), and its template's widgets,
-    which hold its settings."""
+    template's code, the call of a function of the package's modules, and its
+    template's widgets, which hold its settings."""
     nodes = _example_09_nodes()
     assert {node_id: nodes[node_id]["type"] for node_id in EXAMPLE_09_STEPS} == {
         node_id: f"{PACKAGE_ID}/{template}" for node_id, template in EXAMPLE_09_STEPS.items()
@@ -660,23 +619,59 @@ def test_no_node_of_example_09_computes_the_index_or_its_zonal_mean_in_its_own_c
 def test_example_09s_steps_give_what_its_python_nodes_gave(package_modules, mrt):
     """Example 09's own nodes, wired as the example wires them, at the
     settings the example gives them, on the inputs built here: the index at
-    noon, its mean over each census polygon, the two polygons with a mean in
-    EPSG:3395 named ``census``, and their ``gt_65`` alone. These are the
-    values its Python nodes gave before they became the package's nodes, at
-    hour 12, the raster read at its own size, from EPSG:32632 to EPSG:3395."""
+    noon, and its mean over each census polygon. These are the values its
+    Python nodes gave before they became the package's nodes, at hour 12, the
+    raster read at its own size."""
     steps = {template: node_id for node_id, template in EXAMPLE_09_STEPS.items()}
     grid, shape = _example_09_step(steps["utci-compute"], [mrt, _weather()], [0, 1])
     assert shape == [4, 3]
     assert _same(grid, UTCI_AT_NOON), grid
-    merged = _example_09_step(steps["utci-zonal"], [mrt, (grid, shape), _census()], [0, 1, 2])
-    assert list(merged.columns) == ["geometry", "mean", "gt_65"]
-    assert _same([merged["mean"].tolist()], [MEANS_AT_NOON]), merged["mean"].tolist()
-    out = _example_09_step(steps["census-reproject"], merged, [0])
-    assert list(out.index) == [0, 1]
-    assert out.crs.to_epsg() == 3395
-    assert out["mean"].tolist() == pytest.approx(MEANS_AT_NOON[:2], abs=1e-6)
-    assert out.geometry.geom_equals_exact(_census().geometry.iloc[:2].to_crs(3395), tolerance=1e-6).all()
-    assert out.__dict__["metadata"] == {"name": "census"}
-    older = _example_09_step(steps["gt65-projection"], out, [0])
-    assert list(older.columns) == ["gt_65"]
-    assert older["gt_65"].tolist() == [120, 85]
+    out = _example_09_step(steps["utci-zonal"], [mrt, (grid, shape), _census()], [0, 1, 2])
+    assert _same([out["mean"].tolist()], [MEANS_AT_NOON]), out["mean"].tolist()
+    assert out["gt_65"].tolist() == [120, 85, 40, 7]
+
+
+def test_example_09s_views_read_the_zonal_mean_as_it_comes():
+    """The map, the scatter and the box plot each read the zonal mean's
+    table, with no step between: the map places it by the coordinate system
+    the census file declares, and the box plot plots its ``gt_65``."""
+    import geopandas as gpd
+
+    (zonal,) = [node_id for node_id, template in EXAMPLE_09_STEPS.items() if template == "utci-zonal"]
+    edges = json.loads(EXAMPLE_09.read_text(encoding="utf-8"))["dataflow"]["edges"]
+    feeds = {(e["source"], e["target"]) for e in edges if e.get("type") != "Interaction"}
+    assert {pair for pair in feeds if pair[1] in EXAMPLE_09_VIEWS} == {(zonal, view) for view in EXAMPLE_09_VIEWS}
+    assert set(_example_09_nodes()) == {*EXAMPLE_09_STEPS, *EXAMPLE_09_LOADERS, *EXAMPLE_09_VIEWS}
+    census, _fmt = _dataset_file(EXAMPLE_09_LOADERS[CENSUS_LOADER])
+    assert gpd.read_file(census, rows=1).crs.to_epsg() == 32632
+
+
+def test_every_census_tract_of_milan_has_a_cell_with_a_value():
+    """Why no step of example 09 leaves tracts out before the map: each of the
+    6,085 holds the center of a raster cell with a value, so each has a mean,
+    and none would stretch the map's colors from 0."""
+    import numpy as np
+    import rasterio
+    from rasterio.features import rasterize
+
+    census, _fmt = _dataset_file(EXAMPLE_09_LOADERS[CENSUS_LOADER])
+    raster, _fmt = _dataset_file(EXAMPLE_09_LOADERS[MRT_LOADER])
+    tracts = json.loads(census.read_text(encoding="utf-8"))["features"]
+    with rasterio.open(raster) as src:
+        valued = ~np.ma.getmaskarray(src.read(1, masked=True))
+        tract_of = rasterize(
+            ((tract["geometry"], n) for n, tract in enumerate(tracts, start=1)),
+            out_shape=src.shape, transform=src.transform, fill=0, dtype="int32",
+        )
+    cells = np.bincount(tract_of[valued], minlength=len(tracts) + 1)[1:]
+    assert len(tracts) == 6085
+    assert int((cells == 0).sum()) == 0
+
+
+def test_the_milan_weather_dataset_is_a_umep_weather_file():
+    """The table the index reads is in a standard form, the columns UMEP
+    writes, so another city's file has the same names."""
+    path, _fmt = _dataset_file(EXAMPLE_09_LOADERS[WEATHER_LOADER])
+    header = path.read_text(encoding="utf-8").splitlines()[0]
+    assert header.split(",") == UMEP_COLUMNS
+    assert {"it", "Td", "Wind", "RH"} <= set(UMEP_COLUMNS)
