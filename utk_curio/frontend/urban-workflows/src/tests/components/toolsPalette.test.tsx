@@ -67,6 +67,7 @@ jest.mock("../../providers/UserProvider", () => ({
 }));
 
 import ToolsMenu from "../../components/menus/nodes/ToolsMenu";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 
 const datasetsPanel = () => screen.queryByTestId("datasets-panel");
 const packagesPanel = () => screen.queryByTestId("packages-panel");
@@ -75,7 +76,7 @@ const modelsPanel = () => screen.queryByTestId("models-panel");
 
 describe("ToolsMenu palette coordination", () => {
     test("every palette starts closed", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         expect(datasetsPanel()).toBeNull();
         expect(packagesPanel()).toBeNull();
         expect(agentsPanel()).toBeNull();
@@ -83,14 +84,14 @@ describe("ToolsMenu palette coordination", () => {
     });
 
     test("a trigger opens its own palette", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle datasets"));
         expect(datasetsPanel()).not.toBeNull();
         expect(packagesPanel()).toBeNull();
     });
 
     test("opening one palette closes the other", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle datasets"));
         expect(datasetsPanel()).not.toBeNull();
 
@@ -108,7 +109,7 @@ describe("ToolsMenu palette coordination", () => {
         // Agents joined the rail after the other two. The invariant that matters
         // is that it shares the single `activePalette` slot rather than keeping
         // its own open state - two panels in one strip overlap.
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle agents"));
         expect(agentsPanel()).not.toBeNull();
         expect(datasetsPanel()).toBeNull();
@@ -132,7 +133,7 @@ describe("ToolsMenu palette coordination", () => {
     test("the fourth palette shares the same strip too", () => {
         // Models joined after agents, under the same invariant: one
         // `activePalette` slot, so two panels can never overlap in the strip.
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle models"));
         expect(modelsPanel()).not.toBeNull();
         expect(agentsPanel()).toBeNull();
@@ -155,7 +156,7 @@ describe("ToolsMenu palette coordination", () => {
     });
 
     test("clicking a trigger again closes its own palette", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle packages"));
         expect(packagesPanel()).not.toBeNull();
 
@@ -168,7 +169,7 @@ describe("ToolsMenu palette coordination", () => {
         // setOpen(false) from the palette that is NOT holding the strip must be
         // a no-op. Without the reducer's `prev === name` guard it would clear
         // the slot and shut the palette the user actually has open.
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         fireEvent.click(screen.getByText("toggle datasets"));
         expect(datasetsPanel()).not.toBeNull();
 

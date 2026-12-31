@@ -41,9 +41,10 @@ from utk_curio.backend.app.packages.domain.function_nodes import (
     widget_label,
 )
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
-from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
+from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID, PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
+from utk_curio.backend.app.packages.repositories import shipped_packages
 from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 from utk_curio.backend.app.packages.repositories.module_functions import PackageModules
 from utk_curio.backend.app.packages.repositories.store import list_user_packages, package_dir
@@ -306,6 +307,17 @@ def _uses(signature: FunctionSignature, bindings: dict) -> tuple[dict, list[dict
     return uses, widgets, inputs
 
 
+def _python_computations_icon() -> str | None:
+    """The icon the built-in package's manifest gives a Python Computation, the
+    kind of node that calls a function."""
+    builtin = shipped_packages.folder_of(BUILTIN_PACKAGE_ID)
+    if builtin is None:
+        return None
+    return next(
+        (t.icon_ref for t in load_package_manifest(builtin).templates if t.template_id == "python-computation"), None,
+    )
+
+
 def write_function_template(
     user_key: str, dir_name: str, module: str, function: str, label: str | None, bindings: dict,
 ) -> dict:
@@ -339,7 +351,6 @@ def write_function_template(
         "engine": "python",
         "editor": "code",
         "behavior": "code",
-        "iconRef": "fa-brands:python",
         "description": template_description(module, signature.name, plain_doc(signature.doc)),
         "hasCode": True,
         "hasWidgets": True,
@@ -350,6 +361,9 @@ def write_function_template(
     }
     if widgets:
         template["widgets"] = widgets
+    icon = _python_computations_icon()
+    if icon:
+        template["iconRef"] = icon
     return {
         "template": template,
         "source": {"filename": filename, "code": code},

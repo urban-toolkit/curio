@@ -307,6 +307,7 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
     engine: template.engine,
     label: template.label,
     icon,
+    ...(template.iconRef ? { iconRef: template.iconRef } : {}),
     inputPorts,
     outputPorts,
     editor: template.editor,

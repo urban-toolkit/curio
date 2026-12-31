@@ -318,6 +318,8 @@ export interface NodeDescriptor {
   engine?: 'python' | 'javascript';
   label: string;
   icon: IconDefinition;
+  /** The icon's name in the template's manifest, which a copy of its node names too. */
+  iconRef?: string;
   inputPorts: PortDef[];
   outputPorts: PortDef[];
   editor: EditorType;

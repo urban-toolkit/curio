@@ -259,7 +259,8 @@ _ALWAYS_SAID = {
     "id", "label", "category", "engine", "editor", "description",
     "hasCode", "hasWidgets", "hasGrammar", "inputPorts", "outputPorts",
 }
-#: What only the package says of a template: no node on a canvas holds it.
+#: What stays the package's where a draft leaves it out: what no node on a canvas
+#: holds, and the icon, since a node whose own type names none says none.
 _OF_THE_PACKAGE = {"badge", "iconRef", "paletteOrder", "dataflowCategories"}
 
 
@@ -315,6 +316,16 @@ def test_a_code_node_saved_over_a_chart_takes_none_of_its_document_over(tmp_path
     again["manifest"]["templates"][0].update(editor="grammar", hasCode=False, hasGrammar=True)
     manifest, _files = _built_onto(installed, again)
     assert manifest["templates"] == [was]
+
+
+def test_a_node_saved_over_a_template_brings_its_own_icon(tmp_path):
+    """The icon says what a node is, so a code node saved over a chart is not
+    left with the chart's."""
+    installed = _installed(tmp_path, _chart()["manifest"], {"sources/demo-kind.py": "{}"})
+    draft = _draft(saved="demo-kind")
+    draft["manifest"]["templates"][0]["iconRef"] = "fa-solid:tree"
+    manifest, _files = _built_onto(installed, draft)
+    assert manifest["templates"][0]["iconRef"] == "fa-solid:tree"
 
 
 def test_a_node_saved_empty_leaves_nothing_of_the_code_it_replaces(tmp_path):

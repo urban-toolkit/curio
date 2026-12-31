@@ -8,7 +8,7 @@ it is dragged to, and for whoever the dataflow is shared with:
    JavaScript node are saved, then the dataflow runs: each copy draws or hands on
    what the built-in one does. The Note's and the pool's tiles, dragged from the
    Packages palette, do too, and so does every copy once the dataflow is opened
-   again.
+   again. Each tile has the icon of the node it is a copy of.
 2. A Spatial Join is saved into a package of its own: its code still finds the
    functions of the package it came from.
 3. An agent sees the picture of a saved chart, and selects in it.
@@ -192,6 +192,13 @@ DRAWS = {
     EDITS: ('li[data-edit-op="remove"]', "Remove building_id 2"),
     NOTE: ('[role="note"]', NOTE_TEXT),
 }
+#: The icon each built-in node's manifest entry names, by its template.
+ICONS = {
+    template["id"]: template["iconRef"].split(":")[1]
+    for template in json.loads(
+        Path(REPO_ROOT, "packages", "curio.builtin@1", "manifest.json").read_text(encoding="utf-8")
+    )["templates"]
+}
 #: Where the grid's columns and rows start. At ZOOM all of it shows, the two
 #: nodes dropped into its last column among it.
 COLUMNS, ROWS, ZOOM = (400, 1050, 1700, 2350), (200, 650, 1100, 1550), 0.35
@@ -274,6 +281,8 @@ def test_a_saved_copy_of_each_kind_of_node_works_as_the_node_does(
     open_tools_palette(page, "packages")
     tiles = _package_anchor(page, package)
     _expand_package(tiles)
+    for title, template in ((POOL_TITLE, "data-pool"), (NOTE_TITLE, "note")):
+        expect(_template_row(tiles, title).locator("svg").first).to_have_attribute("data-icon", ICONS[template])
     set_canvas_zoom(page, ZOOM)
     spots = [(round(COLUMNS[-1] * ZOOM), round(row * ZOOM)) for row in ROWS[1:3]]
     new_pool = drag_to_canvas(page, _template_row(tiles, POOL_TITLE), at=spots[0])
