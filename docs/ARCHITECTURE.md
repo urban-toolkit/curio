@@ -195,9 +195,10 @@ details window and the code editor are parts too.
   a component imports its own module after the components it gives classes to.
 - **Names and limits.** The build names each file after its content
   (`canvas.<hash>.js`), and the page server has browsers keep such a file for a
-  year. `dist/page-files.json` lists the files of each part.
-  `scripts/check-script-sizes.cjs` fails the Docker image's build when the main
-  script or the canvas's part is over its limit.
+  year. `webpack/indexPage.js` writes `dist/index.html`, which names the main
+  script's files, from `src/index.html`, and `dist/page-files.json` lists the
+  files of each part. `scripts/check-script-sizes.cjs` fails the Docker image's
+  build when the main script or the canvas's part is over its limit.
 
 ### API Settings and the Monitor
 

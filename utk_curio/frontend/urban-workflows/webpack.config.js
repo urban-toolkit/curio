@@ -1,9 +1,9 @@
 const fs = require("fs");
 const path = require("path");
 const webpack = require("webpack");
-const HtmlWebpackPlugin = require("html-webpack-plugin");
 const Dotenv = require("dotenv-webpack");
 const IconChunksAsWritten = require("./webpack/iconChunks");
+const IndexPage = require("./webpack/indexPage");
 const PageFiles = require("./webpack/pageFiles");
 
 // The `utk` file dependency bundles `require("vega-lite")`; without aliases, webpack can
@@ -192,10 +192,10 @@ module.exports = {
     new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => {
       resource.request = resource.request.replace(/^node:/, '');
     }),
-    new HtmlWebpackPlugin({
+    // The page that loads the app, dist/index.html; see webpack/indexPage.js.
+    new IndexPage({
       template: "./src/index.html",
-      favicon: './src/assets/favicon.ico',
-      base: "/",
+      favicon: "./src/assets/favicon.ico",
     }),
     new Dotenv({
       path: ".env",
