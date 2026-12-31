@@ -100,6 +100,8 @@ With **Group by** at `Cloud Microphysics`, **Group** at `Kessler`, **Time** at
 **Variable** at `Rain`, each cell holds the share of the 40 Kessler runs with
 10 mm of rain or more in the 3 hours to 1 am.
 
+[Example 49](../../docs/examples/49-x-weather-heavy-rain.md) uses both nodes on these runs, with maps, charts and menus.
+
 ## Ensemble Map
 
 | Setting | What it is |

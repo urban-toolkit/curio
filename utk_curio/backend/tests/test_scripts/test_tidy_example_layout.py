@@ -237,7 +237,10 @@ def test_no_two_scenario_boxes_of_a_numbered_example_overlap():
                 f"{os.path.basename(path)}: the {a} and {b} boxes overlap by "
                 f"{max(width, 0):.0f} by {max(height, 0):.0f} px"
             )
-    assert with_boxes == ["06-back-bay-road-sunlight.json", "47-central-park-tower-shadows.json", "48-urban-pulse-city-rhythms.json"], with_boxes
+    assert with_boxes == [
+        "06-back-bay-road-sunlight.json", "47-central-park-tower-shadows.json",
+        "48-urban-pulse-city-rhythms.json", "49-x-weather-heavy-rain.json",
+    ], with_boxes
 
 
 # ---------------------------------------------------------------------------
