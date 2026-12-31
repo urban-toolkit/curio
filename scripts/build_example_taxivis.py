@@ -475,7 +475,7 @@ for split, (held, of, names) in splits.items():
 maps, cells, hours = (pd.concat(rows, ignore_index=True) for rows in (maps, cells, hours))
 hours["trips"] = (hours["trips"] / trips["share"].iloc[0]).round().astype(int)
 maps = maps.merge(hours.groupby("map", as_index=False)["trips"].sum(), on="map")
-maps = maps.assign(key=maps["split"] + "/" + maps["show"] + "/" + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0])
+maps = maps.assign(key=maps["split"] + ", " + maps["show"] + ", " + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0])
 
 # The outlines of the places, to 20 metres, in cells.
 shapes = places.to_crs(crs).geometry.dropna().make_valid().clip_by_rect(west, south, west + side, south + side)
@@ -932,7 +932,7 @@ SMALL_MAPS = {
         {
             "data": {"name": "input_3"},
             "transform": [
-                {"calculate": "sequence(0, 14)", "as": "place"}, {"flatten": ["place"]}, {"calculate": "'[!! split !!]/[!! show !!]/' + datum.place", "as": "key"},
+                {"calculate": "sequence(0, 14)", "as": "place"}, {"flatten": ["place"]}, {"calculate": "'[!! split !!], [!! show !!], ' + datum.place", "as": "key"},
                 of_a_map("key"), *IN_PLACE, {"calculate": "datum.left + datum.x * datum.cell", "as": "px"}, {"calculate": "datum.bottom - datum.y * datum.cell", "as": "py"},
             ],
             "mark": {"type": "line", "strokeWidth": 0.7, "color": "#c5cbd3", "interpolate": "linear-closed"},
