@@ -62,6 +62,7 @@ from utk_curio.sandbox.util.parsers import (
     saved_output_kind,
     shape_saved_paths,
     stored_table_levels,
+    without_rows,
 )
 from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
@@ -310,7 +311,9 @@ def get_artifact():
     node's list or dict, is read in a process of its own when this
     sandbox's isolation is on (``reads/geo_open.py``), and its envelope is
     the one that read writes (:func:`_envelope_read_in_a_child`); a geo
-    table asked for by its first ``maxRows`` rows is read no further. A hosted instance whose isolated
+    table asked for by its first ``maxRows`` rows is read no further. With
+    ``withoutRows``, each table is its columns alone
+    (:func:`~utk_curio.sandbox.util.parsers.without_rows`). A hosted instance whose isolated
     runner cannot start answers 503 ``runner-unavailable`` instead, as does
     any sandbox whose zygote exited and cannot start again.
     """
@@ -423,6 +426,8 @@ def _envelope_here(art_id, session_id, max_rows):
             if max_rows is not None and isinstance(raw, _pd.DataFrame):
                 total_rows = len(raw)
                 raw = raw.head(max_rows)
+        if request.args.get('withoutRows'):
+            raw = without_rows(raw)
         stored_levels = None
         if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
             # Its index levels as its file stores them, as the Arrow
@@ -451,7 +456,7 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
             [reads.artifact(
                 art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
             )],
-            {"filename": art_id}, isolation=isolation, **_read_for(),
+            {"filename": art_id, "withoutRows": bool(request.args.get('withoutRows'))}, isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({

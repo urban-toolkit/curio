@@ -4917,8 +4917,9 @@ of its own (`gone_pick`, `gonePick`).
   `runs/viewer.py` each build it from the `NodeRun` they execute, and
   `node_exec.input_value` reads the value as the node's own run reads that input
   (`_input_access`: the kept session that made it, the saved output's file, or
-  the run's session), through the sandbox's `/get`, bounded to
-  `INPUT_VALUE_MAX_BYTES`. A value the run could not read is not read, so a
+  the run's session), through the sandbox's `/get`, each table in it as its
+  columns alone (`withoutRows`), so a list beside a large table is a small read,
+  bounded to `INPUT_VALUE_MAX_BYTES`. A value the run could not read is not read, so a
   page's reuse ref cannot show another session's text. The headless runner
   reads under its own session (`runner._picked_values`). The run's code then
   names the picked id, which its scans find as any literal call's.
