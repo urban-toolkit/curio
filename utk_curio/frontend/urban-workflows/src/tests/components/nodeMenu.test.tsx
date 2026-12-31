@@ -16,7 +16,6 @@ import { nodeMenuItems, placeNodeMenu, type NodeMenuRows } from "../../component
 const CHART: NodeMenuRows = {
   type: "Donuts",
   run: true,
-  running: false,
   rename: true,
   settings: true,
   about: true,
@@ -72,13 +71,6 @@ describe("a node's menu", () => {
       nodeMenuItems({ ...CHART, ...over }).flatMap((item) => (item.checked === undefined ? [] : [[item.label, item.checked]]));
     expect(states({ savesOutput: true })).toEqual([["Save output", true], ["Pin to dashboard", false]]);
     expect(states({ pinned: true })).toEqual([["Pin to dashboard", true]]);
-  });
-
-  test("while the node runs, a run and what it saves are settled", () => {
-    const disabled = (running: boolean) =>
-      nodeMenuItems({ ...CHART, savesOutput: true, running }).filter((item) => item.disabled).map((item) => item.label);
-    expect(disabled(false)).toEqual([]);
-    expect(disabled(true)).toEqual(["Run this node", "Save output"]);
   });
 
   test("a narrow node has its tabs there, and a folded one opens from there", () => {

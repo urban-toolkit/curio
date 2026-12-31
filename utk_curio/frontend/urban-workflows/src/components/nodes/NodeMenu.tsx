@@ -25,8 +25,6 @@ export interface NodeMenuRows {
     /** The node's type, as its template names it. */
     type: string;
     run: boolean;
-    /** It is running: a run and what it saves are settled. */
-    running: boolean;
     rename: boolean;
     settings: boolean;
     about: boolean;
@@ -46,14 +44,14 @@ export interface NodeMenuRows {
 /** The rows of a node's menu, in order. A tab's id is `tab:<key>`. */
 export function nodeMenuItems(node: NodeMenuRows): CardContextMenuItem[] {
     return [
-        ...(node.run ? [{ id: "run", label: "Run this node", icon: faPlay, disabled: node.running }] : []),
+        ...(node.run ? [{ id: "run", label: "Run this node", icon: faPlay }] : []),
         ...(node.rename ? [{ id: "rename", label: "Rename", icon: faPen }] : []),
         ...(node.settings ? [{ id: "settings", label: "Node settings", icon: faGear }] : []),
         ...(node.about ? [{ id: "about", label: `About ${node.type}`, icon: faCircleInfo }] : []),
         ...(node.listedIn ? [{ id: "reveal", label: `Show in ${node.listedIn}`, icon: faCube }] : []),
         ...(node.provenance ? [{ id: "provenance", label: "Provenance", icon: faClockRotateLeft }] : []),
         ...(node.savesOutput !== null
-            ? [{ id: "save", label: "Save output", icon: faDatabase, checked: node.savesOutput, disabled: node.running }]
+            ? [{ id: "save", label: "Save output", icon: faDatabase, checked: node.savesOutput }]
             : []),
         { id: "pin", label: "Pin to dashboard", icon: faThumbtack, checked: node.pinned },
         ...node.tabs.map(({ key, word, icon }) => ({ id: `tab:${key}`, label: `Show ${word.toLowerCase()}`, icon })),

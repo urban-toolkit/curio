@@ -264,17 +264,15 @@ describe("what the header says", () => {
     expect(header()).not.toHaveTextContent("Done");
   });
 
-  test("that it runs, by a spinner in Play's place, since its buttons take the word's", () => {
+  test("that it runs, by a spinner around Play, since its buttons take the word's place", () => {
+    const running = () => within(header()).queryByRole("img", { name: "Running" });
     const { unmount } = draw({}, { output: { code: "exec", content: "" } });
-    expect(within(header()).getByRole("img", { name: "Running" })).toBeInTheDocument();
-    expect(header().querySelector("svg.fa-circle-play")).toBeNull();
-    openMenu();
-    expect(menuRows().filter((row) => (row as HTMLButtonElement).disabled).map(says)).toEqual(["Run this node", "Save output"]);
+    expect(running()).toBeInTheDocument();
+    fireEvent.click(header().querySelector("svg.fa-circle-play")!);
+    expect(mockFlow.playNodesUpTo).toHaveBeenCalledTimes(1);
     unmount();
-    // A map that only waits for its tiles keeps Play, which ends that wait.
-    draw({}, { output: { code: "exec", content: "", waits: true } });
-    expect(within(header()).queryByRole("img", { name: "Running" })).toBeNull();
-    expect(header().querySelector("svg.fa-circle-play")).not.toBeNull();
+    draw({}, { output: { code: "success", content: "" } });
+    expect(running()).toBeNull();
   });
 
   test("the pin, and keeps its tools' room beside a pin or a pill, which then never moves", () => {

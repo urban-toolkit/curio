@@ -115,8 +115,7 @@ export const NodeContainer = ({
     user?: any;
     setOutputCallback: any;
     sendCodeToWidgets?: any;
-    /** `waits`: a map that runs, but only waits for its tiles (hook/useNodeState). */
-    output?: ICodeData & { waits?: boolean };
+    output?: ICodeData;
     nodeWidth?: number;
     nodeHeight?: number;
     /** The notebook cell's width and least height, only in the notebook view;
@@ -424,8 +423,6 @@ export const NodeContainer = ({
         ? requestFor(ownersRequests, { dirName: `${itsPackage.packageId}@${itsPackage.major}`, nodeId })
         : undefined;
     const executed = nodeExecStatus[nodeId] === "executed";
-    // Its run goes on. A map that waits for its tiles keeps Play, which ends that wait.
-    const running = isLoading || (nodeRunStatus(output) === "running" && !output?.waits);
     const canPlay = sendCodeToWidgets != undefined && !disablePlay;
     const graphEdits = useGraphEditGates();
     // The name is its field, from the header's pencil or the node's menu.
@@ -906,7 +903,7 @@ export const NodeContainer = ({
                         run={sendCodeToWidgets != undefined ? {
                             disablePlay: !!disablePlay,
                             storedResultOnly,
-                            isLoading: running,
+                            isLoading: isLoading || nodeRunStatus(output) === "running",
                             output,
                             stale: nodeExecStatus[nodeId] === "stale",
                             onPlay: (fresh) => playNodesUpTo(data.nodeId, { fresh }),
@@ -1088,7 +1085,6 @@ export const NodeContainer = ({
                     rows={{
                         type: typeLabel,
                         run: canPlay,
-                        running,
                         rename: !sizeLocked && !noContent,
                         settings: hasPackageMetaHeader,
                         about: hasNodeDescription(packageDescriptor),

@@ -17,8 +17,8 @@ checked here, in the browser:
 4. By keyboard, its arrows move through it and not the node, Escape gives the
    focus back to its button, Rename opens the name's field, and Delete after it
    still deletes the node.
-5. A node that runs says so with a spinner in Play's place, also while its
-   buttons have the place of the word that says it.
+5. A node that runs says so with a spinner around Play, also while its buttons
+   have the place of the word that says it.
 6. A folded node keeps its icon and what it is, and opens from its menu.
 7. A node's icon is what its package's manifest names: with another name there,
    the palette, the canvas and the folded node show that icon.
@@ -47,7 +47,6 @@ from .utils import (
     hold_node_execution,
     node_locator,
     node_menu,
-    open_node_menu,
     open_tools_palette,
     park_pointer,
     point_at_node,
@@ -374,7 +373,7 @@ def test_the_menu_has_one_size_at_any_zoom_and_never_lies_over_its_node(
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="menu", fit_reactflow=False)
 
 
-def test_a_node_that_runs_shows_it_where_play_was_with_the_pointer_still_there(
+def test_a_node_that_runs_shows_it_around_play_with_the_pointer_still_there(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, "node_header_runs")
@@ -390,13 +389,13 @@ def test_a_node_that_runs_shows_it_where_play_was_with_the_pointer_still_there(
         play.click()
         wait_for_held_node_execution(page)
         expect(spinner).to_be_visible(timeout=10000)
-        expect(play).to_have_count(0)
         running = _header(page, PYTHON)
         assert running["shown"] and running["status"] is None and _same(running["still"]["play"], before), running
-        rows = open_node_menu(page, PYTHON)
-        expect(rows.get_by_role("menuitem", name="Run this node", exact=True)).to_be_disabled()
-        expect(rows.get_by_role("menuitemcheckbox", name="Save output", exact=True)).to_be_disabled()
-        close_node_menu(page)
+        # Around Play, which stays where a press reaches it. It turns, so its box grows and shrinks around one middle.
+        around, inside = ([box["x"] + box["width"] / 2, box["y"] + box["height"] / 2]
+                          for box in (spinner.bounding_box(), play.bounding_box()))
+        assert _same(around, inside, px=1), (around, inside)
+        assert page.evaluate("([x, y]) => !!document.elementFromPoint(x, y)?.closest('svg.fa-circle-play')", inside)
     finally:
         release_node_execution(page)
     wait_for_node_done(page, PYTHON, node_type="python-computation", timeout_ms=120000)

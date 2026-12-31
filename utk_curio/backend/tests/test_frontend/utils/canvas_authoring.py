@@ -1517,8 +1517,8 @@ def select_node(page, node_id: str, *, timeout: float = 30000) -> None:
         page.wait_for_timeout(250)
 
 
-# Any of these proves the play click was honoured: the header swaps the play SVG
-# for a spinner, the status attribute leaves "idle", or the inline counter flips
+# Any of these proves the play click was honoured: a spinner goes around the
+# header's play SVG, the status attribute leaves "idle", or the inline counter flips
 # from "[ ]:" to "[*]:".
 _PLAY_ACKNOWLEDGED_JS = r"""(nodeId) => {
     const el = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);
@@ -1562,10 +1562,6 @@ def play_node(page, node_id: str, *, again: bool = False, max_attempts: int = 3)
     node_el = node_locator(page, node_id)
     node_el.scroll_into_view_if_needed()
     play_btn = node_el.locator("svg.fa-circle-play")
-    # A spinner stands in Play's place while the node runs, as a map does that
-    # draws by itself what a run just handed it.
-    play_btn.or_(node_el.locator(".curio-node-play-spinner")).first.wait_for(state="visible", timeout=30000)
-    expect(node_el.locator(".curio-node-play-spinner")).to_have_count(0, timeout=node_execution_timeout_ms("AUTK_GRAMMAR"))
 
     last_error = None
     for _ in range(max_attempts):

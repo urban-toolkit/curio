@@ -439,7 +439,7 @@ package alone, or the node's category for one of Curio's own. The icon has a
 green check while the node's result is up to date, and a word at the right says
 how its last run went: **Done**, **Running**, **Error**, or **Stale** when
 something its result was made from has changed since. While the node runs, a
-spinner takes the place of its run button.
+spinner goes around its run button.
 
 While the pointer is over a node, or the node is selected, its buttons take that
 word's place: a pencil, which renames the node, the editor's tabs (code, widgets,

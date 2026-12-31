@@ -13,7 +13,7 @@ export interface NodeRunControlsProps {
     /** Which control. */
     part: "play" | "status";
     disablePlay: boolean;
-    /** The node runs: Play is a spinner. */
+    /** The node runs, or draws. */
     isLoading: boolean;
     output?: ICodeData;
     /** The node's result is out of date. */
@@ -40,40 +40,33 @@ export function NodeRunControls({
 }: NodeRunControlsProps) {
     if (part === "play") {
         if (disablePlay) return null;
-        // One box for Play and the spinner, so a run moves nothing beside it.
+        // While the node runs, a spinner goes around Play, which stays: a map
+        // takes a Play while it draws, such as one of its edited document.
         return (
             <span className="curio-node-play">
                 {isLoading ? (
-                    <Spinner
-                        animation="border"
-                        size="sm"
-                        className="curio-node-play-spinner"
-                        role="img"
-                        aria-label="Running"
-                        data-tooltip="Running"
-                    />
-                ) : (
-                    <FontAwesomeIcon
-                        className={"nowheel nodrag"}
-                        icon={faCirclePlay}
-                        // The shortcut is only useful if it
-                        // is discoverable, and the play
-                        // button is where someone looks for
-                        // "how do I run this" (#223). The
-                        // same words name the icon.
-                        aria-label={PLAY_LABEL}
-                        data-tooltip={storedResultOnly ? PLAY_LABEL : PLAY_TOOLTIP}
-                        // A Shift+click also selects the page's text up to the pointer.
-                        // Held back, it leaves a field the focus, and with it a value
-                        // the node has not taken yet: the field lets go here.
-                        onMouseDown={(event) => {
-                            if (!event.shiftKey) return;
-                            event.preventDefault();
-                            (document.activeElement as HTMLElement | null)?.blur();
-                        }}
-                        onClick={(event) => onPlay(event.shiftKey)}
-                    />
-                )}
+                    <Spinner animation="border" className="curio-node-play-spinner" role="img" aria-label="Running" />
+                ) : null}
+                <FontAwesomeIcon
+                    className={"nowheel nodrag"}
+                    icon={faCirclePlay}
+                    // The shortcut is only useful if it
+                    // is discoverable, and the play
+                    // button is where someone looks for
+                    // "how do I run this" (#223). The
+                    // same words name the icon.
+                    aria-label={PLAY_LABEL}
+                    data-tooltip={storedResultOnly ? PLAY_LABEL : PLAY_TOOLTIP}
+                    // A Shift+click also selects the page's text up to the pointer.
+                    // Held back, it leaves a field the focus, and with it a value
+                    // the node has not taken yet: the field lets go here.
+                    onMouseDown={(event) => {
+                        if (!event.shiftKey) return;
+                        event.preventDefault();
+                        (document.activeElement as HTMLElement | null)?.blur();
+                    }}
+                    onClick={(event) => onPlay(event.shiftKey)}
+                />
             </span>
         );
     }

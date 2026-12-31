@@ -76,13 +76,17 @@ describe("the run controls", () => {
     }
   });
 
-  test("shows a spinner instead of Play while the node loads, in the same box, and no Play when it has none", () => {
-    const loading = render(<NodeRunControls {...props({ isLoading: true })} part="play" />);
-    expect(play(loading.container)).toBeNull();
-    expect(loading.container.querySelector(".curio-node-play > .spinner-border")).not.toBeNull();
-    loading.unmount();
+  test("draws a spinner around Play while the node runs, in the same box, and no Play when it has none", () => {
+    // Play stays, and takes a press: a map takes one while it draws.
+    const p = props({ isLoading: true });
+    const running = render(<NodeRunControls {...p} part="play" />);
+    expect(running.getByRole("img", { name: "Running" }).parentElement).toBe(play(running.container)!.parentElement);
+    fireEvent.click(play(running.container)!);
+    expect(p.onPlay).toHaveBeenCalledTimes(1);
+    running.unmount();
     const still = render(<NodeRunControls {...props()} part="play" />);
     expect(still.container.querySelector(".curio-node-play > svg.fa-circle-play")).not.toBeNull();
+    expect(still.queryByRole("img", { name: "Running" })).toBeNull();
     still.unmount();
 
     const none = render(<NodeRunControls {...props({ disablePlay: true })} part="play" />);

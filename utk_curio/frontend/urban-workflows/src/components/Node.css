@@ -136,8 +136,9 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   --curio-node-name-over: 0px;
 }
 
-/* Play and the spinner of a run share one box. */
+/* Play, and around it, in the same box, the spinner of a run. */
 .curio-node-play {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -155,9 +156,19 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 .curio-node-play-spinner.spinner-border {
-  width: 20px;
-  height: 20px;
+  position: absolute;
+  inset: 0;
+  width: 22px;
+  height: 22px;
   border-width: 3px;
+  pointer-events: none;
+}
+
+.curio-node-play-spinner + svg {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 5px;
 }
 
 /* The header's buttons, and those of an icon-only node's chip. */
