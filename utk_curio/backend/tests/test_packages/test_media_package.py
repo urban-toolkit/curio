@@ -20,6 +20,7 @@ but the one whose raster a zonal node reads, since a map hands on the rows.
 from __future__ import annotations
 
 import ast
+import contextlib
 import json
 import math
 import re
@@ -181,19 +182,28 @@ def collection_rows(manifest, resource_id: str, tmp_path: Path, *, media: Path |
     return helpers["curio_load_collection"](f"imported.x{resource_id}"), helpers
 
 
-@pytest.fixture()
-def package_modules(tmp_path):
-    """While the test runs, the modules a run of a Media node is handed
-    (``MODULES``) import by name, staged into a folder of the run's own as the
-    sandbox stages them (``staging.stage_package_modules``). Yields what was
-    staged."""
+@contextlib.contextmanager
+def modules_of_a_run(modules, run: Path):
+    """While the block runs, *modules*, those a node's run is handed, import by
+    name, staged into *run*, a folder of the run's own, as the sandbox stages
+    them (``staging.stage_package_modules``). Yields what was staged. One run's
+    block ends before another's starts, as runs do: two of them can each bring
+    their own copy of one module."""
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util.staging import stage_package_modules
 
-    run = tmp_path / "run-media"
     run.mkdir()
-    staged = stage_package_modules(MODULES, str(run))
+    staged = stage_package_modules(modules, str(run))
     with importable(str(run / staged["root"]) if staged else None, staged["names"] if staged else []):
+        yield staged
+
+
+@pytest.fixture()
+def package_modules(tmp_path):
+    """While the test runs, the modules a run of a Media node is handed
+    (``MODULES``) import by name (``modules_of_a_run``). Yields what was
+    staged."""
+    with modules_of_a_run(MODULES, tmp_path / "run-media") as staged:
         yield staged
 
 
@@ -486,36 +496,33 @@ def test_mosaic_rasters_joins_adjacent_tiles(collection, on_a_map):
     assert most_apart(shown, mosaic) <= 12
 
 
-def test_zonal_mean_reads_a_mosaic(collection, tmp_path):
+def test_zonal_mean_reads_a_mosaic(tmp_path):
     """The mosaic is the RASTER a zonal-statistics node takes:
     Rasterization's Zonal Mean averages it under a polygon, as it does any
-    raster. Its code calls the package's module ``scout_rasters``, staged for
-    the run as the sandbox stages a node's modules."""
+    raster. Both nodes' code imports ``scout_rasters``, Mosaic Rasters from the
+    package its own depends on, so each runs with the modules its run is handed
+    (``modules_of_a_run``)."""
     import geopandas as gpd
     import numpy as np
     from rasterio.features import geometry_mask
     from shapely.geometry import box
 
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
     from utk_curio.sandbox.util.input_names import call_as_node
-    from utk_curio.sandbox.util.package_modules import importable
-    from utk_curio.sandbox.util.staging import stage_package_modules
 
-    tiles, helpers = collection("orthos")
-    mosaic = run_node("mosaic-rasters", tiles[tiles["year"] == 2024], helpers)
+    with modules_of_a_run(MODULES, tmp_path / "run-media"):
+        tiles, helpers = collection_rows(load_source_manifest(EXAMPLE), "orthos", tmp_path)
+        mosaic = run_node("mosaic-rasters", tiles[tiles["year"] == 2024], helpers)
     west, south, east, north = mosaic.bounds
     # The mosaic's left half: one tile's footprint.
     zone = box(west, south, (west + east) / 2, north)
     zones = gpd.GeoDataFrame({"zone": ["left"]}, geometry=[zone], crs=mosaic.crs)
-    rasterization = REPO / "packages" / "curio.rasterization@1"
-    code = (rasterization / "sources" / "zonal-mean.py").read_text(encoding="utf-8")
+    code = (RASTERIZATION / "sources" / "zonal-mean.py").read_text(encoding="utf-8")
     body = "\n".join("    " + line for line in code.splitlines())
-    run = tmp_path / "run-zonal-mean"
-    run.mkdir()
-    staged = stage_package_modules({"root": str(rasterization / "sources"), "names": ["scout_rasters"]}, str(run))
-    assert staged == {"root": "package_modules", "names": ["scout_rasters"]}, staged
 
     # The raster on circle 0 and the zones on circle 1.
-    with importable(str(run / staged["root"]), staged["names"]):
+    with modules_of_a_run(MODULES[1:], tmp_path / "run-zonal-mean") as staged:
+        assert staged == {"root": "package_modules", "names": [RASTER_MODULE]}, staged
         out = call_as_node(body, {}, [mosaic, zones], [0, 1])
     band = mosaic.read(1).astype(float)
     inside = geometry_mask([zone], transform=mosaic.transform, invert=True, out_shape=band.shape)
