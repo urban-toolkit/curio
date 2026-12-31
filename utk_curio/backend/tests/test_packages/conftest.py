@@ -79,7 +79,7 @@ def _a_data_folder_of_its_own(_the_data_folder_a_module_starts_with, tmp_path, m
 @pytest.fixture(autouse=True)
 def _stub_pip_runner(monkeypatch):
     """Stub the per-package pip runner so service-level tests never shell
-    out to the real pip. The UHVI fixture package's manifest declares real
+    out to the real pip. The Weather package's manifest declares real
     ``python_deps`` (geopandas, numpy, rasterio); without this stub the
     catalog install path tries to ``pip install`` them inside the test
     interpreter, which is slow and dependent on test-host network state.

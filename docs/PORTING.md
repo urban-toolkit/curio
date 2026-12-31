@@ -167,17 +167,17 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 ### Keep loading, computing and drawing apart
 
-| Part | It knows | It never names, in its code or its settings |
+| Part | It knows | Its code never names |
 |---|---|---|
 | Loading | The city, the source, the area and the dates. The source's column names, codes, units, clock and coordinate system. Local names, such as a list of known places | The method |
 | Computing | The method and its settings | The city or the source: no place name, coordinate or time zone, no coordinate system of one place, no size of one grid, no column or code of one source |
 | Drawing | Which columns to show, and how | How they were computed. It works out nothing that another node needs |
 
 - **Loading hands on general tables.** It renames the source's columns, turns codes into names and units into metric ones, puts times on the local clock, and fills or drops what the source lacks. Your page lists what it hands on, and computing reads nothing else.
-- **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent.
+- **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent. What the data cannot say is a widget's value, such as the two ends of a trip.
 - **A menu can name a city too.** The options you type for a Choice or a Checkbox group and the ends of a Slider are fixed, so a typed menu of one city's districts belongs to a loading node. A computing node takes a Choice that [lists what another node hands on](USAGE.md#choices-that-follow-the-data), a click through a selection tag, a rank, or years counted back from the last one in the data.
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
-- **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
+- **To check it,** put another city's data in the loading nodes. No code of any other node changes, and no setting but a place that one asks for. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 

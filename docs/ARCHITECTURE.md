@@ -1224,7 +1224,7 @@ Built-in templates (in `curio.builtin@1/manifest.json`) currently cover:
 | Grammar (Autark) | `autk-grammar`, one node whose UrbanSpec unifies OSM/PBF loading, GPU `compute`, and `map` + `plot` rendering |
 | Chart/table visualization | `vis-vega`, `vis-simple` (a table, or a card per row when the frame carries images) |
 
-Third-party packages (or first-party optional ones, like `ai.utk.uhvi@1`) install via the **catalog drawer** in the canvas, which copies the package directory into the user's store at `.curio/users/<user>/packages/`.
+Third-party packages (or first-party optional ones, like `curio.ensembles@1`) install via the **catalog drawer** in the canvas, which copies the package directory into the user's store at `.curio/users/<user>/packages/`.
 
 ### A dataflow's tags and data types
 

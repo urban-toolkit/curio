@@ -510,7 +510,7 @@ Two families of baseline live in that folder:
   `_chat` companion for the four that mutate), `agent-change-card`,
   `agent-reply-table`, `dataset-export`, `dataset-lineage`, `autark-grammar-edit`,
   `multi-input-authoring`, `canvas-delete-key`, `projects-page-scroll`,
-  `global-imports`, `uhvi-install`, `data-pool-scroll`,
+  `global-imports`, `optional-package-install`, `data-pool-scroll`,
   `computed-json-output` and `workflow-deps-import`. These guard what the semantic assertions cannot see -
   most usefully that an edge is actually *drawn*, not merely present in the
   React Flow store, and that a modal rendered the values the test typed in.
@@ -704,7 +704,7 @@ test_frontend/
   test_autark_grammar_edit_e2e.py  # a mid-document grammar edit sticks on the first keystroke (#157)
   test_project_page_scroll_e2e.py  # the projects grid scrolls inside the viewport (#161) - no canvas
   test_global_imports_e2e.py       # an upstream import reaches downstream; np/wkt need none (#158)
-  test_uhvi_install_e2e.py         # the UHVI package installs next to curio.builtin (#154)
+  test_optional_package_install_e2e.py # a package with the built-in package's libraries installs beside it (#154)
   test_example_docs_parity.py      # examples vs their walkthroughs and README (#148) - no browser
   test_spa_deep_link_e2e.py   # a dotted deep link boots the app on the PRODUCTION static server
                               # (needs a built dist/; FAILS rather than skips without one)
@@ -804,13 +804,13 @@ content: the Node Catalog reads `<repo_root>/packages/`, the Data Catalog reads
 reads the shipped agents in `<repo_root>/agents/`. A fresh test user already
 sees five packages, three datasets and seven agents.
 
-**Only `test.ui-node@1` may be installed in a test.** It is a test package
+**Only a test package may be installed in a test, `test.ui-node@1` when any will do.** It is a test package
 (`packages/test.ui-node@1/`, made with `scripts/new_package.py --with-ui`, its
 bundle built by `npm run build:packages`), which the `ui_node_in_catalog`
 fixture plants in the backend's catalog for one test and takes out after
 (`utils/offline_install.py`'s `catalog_test_package`). It declares no python
 dependencies, so nothing shells out to pip. `curio.weather@1`,
-`ai.utk.uhvi@1` and `model.curio.ddrnet23-slim@1` pull rasterio / geopandas /
+`curio.ensembles@1` and `model.curio.ddrnet23-slim@1` pull rasterio / geopandas /
 **torch** through a synchronous call capped at 30 minutes - and worse, the
 resulting user-store copy makes *every later* `curio start` re-resolve those deps
 (`utk_curio/cli/dependencies.py` walks every user store on boot and `sys.exit(1)`s if pip fails). The
@@ -1186,7 +1186,7 @@ file and the next run dies at conftest import with `PermissionError: [WinError
 |---|---|
 | `access` | signup validation, real signup, the persona picker, sign out, a wrong password, sign in; the projects page - search, all three sorts, grid/list, card click / Enter / Space / right-click, Duplicate, Rename, Delete, the detail drawer; Jupyter notebook import |
 | `canvas` | all ten built-in tiles dropped and identity-checked; header band, resize, pin; every editor tab; Node settings including the port editor; invalid connections and cycles; the guarded delete; Backspace inside Monaco; box select; zoom; minimize/expand all; a node that raises; Run All; Save-as JSON and notebook export |
-| `nodes` | the Node Catalog drawer's four tabs; **a real install of every catalog package** (`curio.weather`, `ai.utk.uhvi`, `model.curio.ddrnet23-slim` each shell out to pip); every template those packages ship dropped onto the canvas; **authoring a new node type** through Node settings -> Save as package node -> a new package, then dragging it back out of the palette; package metadata; export, re-import (400 by design), the library manager (a real `titlecase` install, then a JS install that 501s) |
+| `nodes` | the Node Catalog drawer's four tabs; **a real install of every catalog package** (`curio.weather`, `curio.ensembles`, `model.curio.ddrnet23-slim` each shell out to pip); every template those packages ship dropped onto the canvas; **authoring a new node type** through Node settings -> Save as package node -> a new package, then dragging it back out of the palette; package metadata; export, re-import (400 by design), the library manager (a real `titlecase` install, then a JS install that 501s) |
 | `data` | the Data Catalog drawer's four tabs; **every hub dataset added to the dataflow**; the detail panel's four tabs; **a real import of every format** - CSV, Parquet, GeoJSON, GeoTIFF, an OSM PBF (split per layer) and a shapefile the chapter synthesises, since the repo ships none; dataset drag to canvas; a computed dataset and its lineage; the catalog pages and a deliberately bad dataset id |
 | `agents` | API Settings from both of its entry points, a new LLM configuration with all four provider tabs and Fetch models, the HF token; **every agent in the catalog installed**; all three attach targets (node, connection, canvas); the chat panel's controls; **one live turn per attached agent** against the configured provider; applying a proposal |
 | `views` | all eleven bundled examples loaded and run, Autark/WebGPU among them; linked brushing; the Data Pool scroll; a node with several inputs; JS Computation; widgets; the dashboard page and its layout editing; the provenance drawer, for the dataflow and for a node |

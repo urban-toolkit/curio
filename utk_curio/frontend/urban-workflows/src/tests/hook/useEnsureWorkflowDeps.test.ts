@@ -98,17 +98,17 @@ describe("useEnsureWorkflowDeps - when it does nothing", () => {
 
 describe("useEnsureWorkflowDeps - the install path", () => {
   it("installs only what the check reported as missing", async () => {
-    mockCheck.mockResolvedValue({ packages: ["ai.utk.uhvi@1"] });
+    mockCheck.mockResolvedValue({ packages: ["curio.media@1"] });
     await ensure({
-      dataflow: { packages: ["curio.weather@1", "ai.utk.uhvi@1"] },
+      dataflow: { packages: ["curio.weather@1", "curio.media@1"] },
     });
     // The declared set is what we ask about; the *needed* subset is what we
     // install. Installing the full declared set would redo satisfied work.
     expect(mockCheck).toHaveBeenCalledWith([
       "curio.weather@1",
-      "ai.utk.uhvi@1",
+      "curio.media@1",
     ]);
-    expect(mockInstall).toHaveBeenCalledWith(["ai.utk.uhvi@1"]);
+    expect(mockInstall).toHaveBeenCalledWith(["curio.media@1"]);
   });
 
   it("warns before installing and confirms after", async () => {
@@ -396,12 +396,12 @@ describe("useEnsureWorkflowDeps - a dep that is installed but will not import", 
 
   it("still installs what is genuinely missing alongside the warning", async () => {
     // The two conditions are independent: one package broken, another absent.
-    mockCheck.mockResolvedValue({ packages: ["curio.uhvi@1"], broken: [BROKEN] });
-    mockInstall.mockResolvedValue({ packages: ["curio.uhvi@1"] });
+    mockCheck.mockResolvedValue({ packages: ["curio.media@1"], broken: [BROKEN] });
+    mockInstall.mockResolvedValue({ packages: ["curio.media@1"] });
 
-    await ensure({ dataflow: { packages: ["curio.weather@1", "curio.uhvi@1"] } });
+    await ensure({ dataflow: { packages: ["curio.weather@1", "curio.media@1"] } });
 
-    expect(mockInstall).toHaveBeenCalledWith(["curio.uhvi@1"]);
+    expect(mockInstall).toHaveBeenCalledWith(["curio.media@1"]);
     const levels = mockShowToast.mock.calls.map((c) => c[1]);
     expect(levels).toContain("error");
   });

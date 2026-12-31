@@ -45,7 +45,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 
 LOADER = "curio.builtin/data-loading"
 #: A data step: a data-category code template that declares no loadsDataset.
-TRANSFORM = "ai.utk.uhvi/uhvi-zones"
+TRANSFORM = "curio.openstreetmap/openstreetmap-buildings"
 VEGA = "curio.builtin/vis-vega"
 POOL = "curio.builtin/data-pool"
 #: A node that takes several inputs, one per circle (what a Merge Flow fed).

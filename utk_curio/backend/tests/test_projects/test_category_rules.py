@@ -168,7 +168,7 @@ def _declared(node_type: str) -> dict:
     "model.curio.ddrnet23-slim",
     "data.scout.wrf-rain",
     "curio.builtin/vis-vega",
-    "ai.utk.uhvi",
+    "curio.weather",
     "source.osm.openstreetmap",
 ])
 def test_the_scan_finds_an_id_or_a_prefix(text):

@@ -22,7 +22,7 @@ test asserts.
 ``test.ui-node@1``, planted in the catalog for the test
 (``ui_node_in_catalog``), is the declared package because it has zero python
 deps, so no pip runs. Never point this at ``curio.weather@1``,
-``ai.utk.uhvi@1`` or ``model.curio.ddrnet23-slim@1``: those pull
+``curio.ensembles@1`` or ``model.curio.ddrnet23-slim@1``: those pull
 rasterio/geopandas/onnxruntime through a synchronous 30-minute-capped pip call, and the
 resulting user-store copy makes every later ``curio start`` re-resolve them.
 

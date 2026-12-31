@@ -4,23 +4,26 @@ description: >-
   Use this skill when a dataflow uses Rasterization (curio.rasterization@1) and a task writes,
   wires or fixes one of its nodes: a Raster Calculator, for math or statistics over rasters on one grid, such as the
   difference of two scenarios' flood depths; Rasterize Buildings, for a buildings layer as the
-  height raster an Autark map draws and Deep Umbra reads. It gives the Raster Calculator's calls
-  and its rules on grids, masks and zones, and what Rasterize Buildings writes.
+  height raster an Autark map draws and Deep Umbra reads; Zonal Mean, for the mean of a raster under
+  each polygon of a layer, such as the heat of each census tract. It gives the Raster Calculator's
+  calls and its rules on grids, masks and zones, what Rasterize Buildings writes, and what Zonal
+  Mean takes and gives.
 license: MIT
 compatibility: Written for Curio's agents, on a dataflow that uses Curio's Rasterization package, curio.rasterization@1.
 metadata:
   author: curio
   version: "1.0.0"
-  curio-templates: raster-calculator rasterize-buildings
+  curio-templates: raster-calculator rasterize-buildings zonal-mean
 ---
 ## Rasterization
 
-Rasterization is SCOUT's two raster nodes in Curio, ported from SCOUT (urban-toolkit/scout). A plan names each by its node type, `curio.rasterization/<id>`, and a dataflow that holds the package lists them under **Rasterization** in the Tools panel's **Node Catalog** dropdown.
+Rasterization is three raster nodes: SCOUT's two, ported from SCOUT (urban-toolkit/scout), and Zonal Mean. A plan names each by its node type, `curio.rasterization/<id>`, and a dataflow that holds the package lists them under **Rasterization** in the Tools panel's **Node Catalog** dropdown.
 
 ### Which node
 
 - A raster computed from rasters, such as the difference of two scenarios' rasters or a class chosen per cell, and a raster's mean, median, minimum, maximum and count, is a Raster Calculator node, `curio.rasterization/raster-calculator`. A Python node of no package cannot import the package's functions, so a raster step is never one.
 - Heights drawn from a buildings layer, for an Autark map or for Deep Umbra's Accumulated Shadow, are a Rasterize Buildings node, `curio.rasterization/rasterize-buildings`.
+- A raster's mean under each polygon of a layer, such as the heat of each census tract, is a Zonal Mean node, `curio.rasterization/zonal-mean`. Another statistic by polygon, such as a median, or a mean over all the polygons together, is a Raster Calculator's, which reads the layer as zones or a mask.
 
 ### The Raster Calculator
 
@@ -56,4 +59,18 @@ return raster_calculate("subtract", [input_0, input_1], output_file=curio_output
 - Its output is one RASTER: the tiles side by side in one GeoTIFF in EPSG:3395, one band of heights in metres, each gray level 2.16 m at 550 m. An Autark map draws it as `{"dataRef": "input_0", "getFnv": "band_1"}`.
 - A tile with no building near it has no value, which a map, a Raster Calculator's statistics and Accumulated Shadow leave out. In a tile it writes, a cell with no building is 0, the ground. A building with no number in the height column is drawn at the height an Autark map draws it (its `height` or `building:height`, else 3.4 m a level, else 6 m above its base), and one taller than `max_height` is drawn at `max_height`.
 
-An agent sees a raster either node returned with node.output.picture, naming the node alone: its bands stretched as its thumbnail's are, at most 1,600 pixels on a side. node.output.read gives the raster's size, bands and coordinate system; read values from a Raster Calculator's statistics, never off the picture.
+### Zonal Mean
+
+Its code is one call, with no settings:
+
+```python
+from scout_rasters.zones import zonal_mean
+
+return zonal_mean(input_0, input_1)
+```
+
+- Its inputs are one raster and one GeoDataFrame of polygons, on its two circles in either order. A Data Loading node gives each as it is: `curio_load_data` of a GeoTIFF is a raster.
+- The polygons can be in any coordinate system: the node places them on the raster, and hands them on in their own.
+- Its output is the polygons with their columns and `mean`, the mean of the raster's first band over the cells whose center each holds. A polygon over no cell with a value has no `mean`. A map colors it by `"getFnv": "mean"`, and a chart plots `mean` against the layer's other columns.
+
+An agent sees a raster the Raster Calculator or Rasterize Buildings returned with node.output.picture, naming the node alone: its bands stretched as its thumbnail's are, at most 1,600 pixels on a side. node.output.read gives the raster's size, bands and coordinate system; read values from a Raster Calculator's statistics, never off the picture.
