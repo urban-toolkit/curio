@@ -64,6 +64,7 @@ flowchart LR
   A --> U
   U --> V[small-maps · Vega-Lite]
   M --> X[matched-trips-file · Data Export]
+  O[taxi-note · Note<br/>what the dataflow asks, and how to use it]
 ```
 
 Interaction edges, which the drawing leaves out, light the same things in two views at once: **Places compared** and
