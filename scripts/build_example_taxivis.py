@@ -529,13 +529,16 @@ PLACE_MAPS = {
 
 
 def ends_map(table: str, band: int, title: str, color: str) -> dict:
-    """One of the two maps: a band of the raster under the dots of one end of the sampled trips. The dots are faint, so that
-    the raster, which has every trip, reads first. A dot that a brush lights is drawn in full. A map opens on all that its
-    layers hold, and from there what is asked about would be a fifth of it. So both open where *Starts and ends* says."""
+    """One of the two maps: a band of the raster, which has every trip, and one end of the sampled trips as dots, twice. Over
+    the raster the dots would tint its colors, so they are off until the map's own menu of layers shows them, with the raster
+    or without it. A brush lights the last layer, which draws nothing else. A map opens on all that its layers hold, and from
+    there what is asked about would be a fifth of it. So both open where *Starts and ends* says."""
+    dots = {"dataRef": table, "pointSize": 45, "selectFields": ["match"]}
     return a_map([
         {"dataRef": "density", "title": title, "getFnv": f"band_{band}", "colorMapInterpolator": "interpolateYlOrRd", "legend": True},
         {"dataRef": "queries", "title": "What is asked about", **BY_QUERY, "width": 60},
-        {"dataRef": table, "title": "1,500 trips of each query", "color": color, "opacity": 0.1, "pointSize": 45, "isPick": True, "selectFields": ["match"]},
+        {**dots, "title": "Dots: 1,500 trips of each query", "color": color, "opacity": 0.5, "isSkip": True},
+        {**dots, "title": "Trips lit from a chart", "color": LIT, "opacity": 0, "isPick": True},
     ], id=table, camera={"standAt": {"dataRef": "seen_from", "direction": {"bearing": "bearing", "pitch": "pitch"}}})
 
 
@@ -725,11 +728,12 @@ PLACES_COMPARED = {
                             },
                         },
                         {"mark": {"type": "rule", "strokeDash": [6, 4], "strokeWidth": 1.5, "color": SOFT}, "encoding": {"x": {"datum": 100}, "y": {"value": 0}, "y2": {"value": "height"}}},
-                        # The number stands at the end of its bar, and inside a long one.
+                        # The number stands at the end of a short bar, and at the foot of a long one, where the line at 100 leaves it free.
                         {
-                            "mark": {"type": "text", "fontSize": 12, "align": {"expr": f"{SHORT} ? 'left' : 'right'"}, "dx": {"expr": f"{SHORT} ? 4 : -5"}},
+                            "transform": [{"calculate": f"{SHORT} ? datum['{BALANCE}'] : 0", "as": "stands"}],
+                            "mark": {"type": "text", "fontSize": 12, "align": "left", "dx": 4},
                             "encoding": {
-                                "x": {"field": BALANCE, "type": "quantitative"}, "text": {"field": BALANCE, "type": "quantitative", "format": ".0f"},
+                                "x": {"field": "stands", "type": "quantitative"}, "text": {"field": BALANCE, "type": "quantitative", "format": ".0f"},
                                 "color": {"condition": {"test": SHORT, "value": INK}, "value": "#ffffff"},
                             },
                         },
@@ -740,7 +744,7 @@ PLACES_COMPARED = {
                     "width": COUNT_WIDTH, "height": {"step": ROW}, "transform": RANKED,
                     "encoding": {"y": {**PLACE_ROW, "axis": None}},
                     "layer": [
-                        {"mark": {"type": "rule", "strokeWidth": 2, "color": "#c9c9cf"}, "encoding": {"x": {"field": "trips that start", "type": "quantitative", "title": None, "axis": {"tickCount": 2, "labelExpr": "datum.value ? format(datum.value, '~s') : '0'", "labelFontSize": 12}}, "x2": {"field": "trips that end"}}},
+                        {"mark": {"type": "rule", "strokeWidth": 2, "color": "#c9c9cf"}, "encoding": {"x": {"field": "trips that start", "type": "quantitative", "title": None, "axis": {"tickCount": 2, "labelExpr": "datum.value ? format(datum.value, '~s') : '0'", "labelFontSize": 12, "labelOverlap": True, "labelSeparation": 10}}, "x2": {"field": "trips that end"}}},
                         *(
                             {"mark": {"type": "circle", "size": 55, "opacity": 1, "color": color}, "encoding": {"x": {"field": field, "type": "quantitative"}}}
                             for field, color in (("trips that start", STARTS), ("trips that end", ENDS))
@@ -1043,7 +1047,7 @@ LINKED = [
 #: The dashboard: where each pinned node stands, x, y, width and height. The page fits it into the window, so it is twice as wide as
 #: high, as a window is: the note and the controls, the two pairs of maps, then the charts.
 LAYOUT = {
-    "taxi-note": (0, 0, 350, 278), "asked-about": (0, 288, 350, 306), "trips-that-pass": (0, 604, 350, 730),
+    "taxi-note": (0, 0, 350, 262), "asked-about": (0, 272, 350, 306), "trips-that-pass": (0, 588, 350, 746),
     "place-maps": (360, 0, 1010, 662), "end-maps": (360, 672, 1010, 662),
     "hours-of-the-day": (1380, 0, 1450, 254),
     "places-compared": (1380, 264, 400, 560), "through-the-days": (1790, 264, 360, 560), "amount-panes": (2160, 264, 670, 560),
