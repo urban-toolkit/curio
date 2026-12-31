@@ -140,7 +140,8 @@ Editor, marks the lot. Each scenario then has the same three nodes:
 Run the dataflow with **Run All**, and open its dashboard from **Share → Open dashboard**.
 
 - **Neighborhood map** and **Building map** each stand beside a plot with an axis for each measure and a line for each
-  place, the average in blue. Drag along an axis, and the map keeps the places inside. The tables list the same numbers.
+  place, the average in blue. Drag along an axis, and its places light up on the map and in the table, which lists the
+  same numbers.
 - **Ranking** orders the neighborhoods by their score, and **Landmarks** the tallest buildings by height. Click a bar, and
   its place lights up on the map and in the table.
 - **Density map** shows where the subway stations are, spread over a quarter mile.

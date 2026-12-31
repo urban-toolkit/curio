@@ -7,7 +7,9 @@ streets. Here is what its walkthrough tells the reader to do:
 
 - a run gives the numbers it opens with, for the neighborhoods and for both towers;
 - a bar clicked in **Ranking** lights its neighborhood on the map, and a row of
-  **Changes by row** lights its place on both maps of what changes;
+  **Changes by row** lights its building on both maps of what changes;
+- a drag along an axis of the plot lights its places on the map beside it and in
+  the table;
 - one measure picked for the map, and weights that count the subway alone;
 - points of one's own, from a CSV file, as one more measure;
 - a building picked on the map as a site too, and taken back;
@@ -71,6 +73,7 @@ pytestmark = pytest.mark.accounts
 STEM = "urbane"
 SPEC = {"name": FLOW["name"], "dataflow": FLOW}
 RANKING, NEIGHBORHOODS, NEIGHBORHOOD_SCORE, WEIGHTS = "neighborhood-ranking", "neighborhood-map", "neighborhood-score", "measure-weights"
+NEIGHBORHOOD_TABLE = "neighborhood-table"
 OWN, SITE_EDITOR, EXISTING, LANDMARK, WIDE = "own-points", "tower-site", "existing", "around-the-landmark", "wide-tower"
 LOT = "way/278033596"
 DESIGNS_CHART, BY_ROW, CHANGED = "designs-chart", "changes-by-row", ("wide-changes", "slender-changes")
@@ -99,6 +102,9 @@ _ROWS_JS = """([id, keys]) => {
 }"""
 # What the axes of an Autark node's parallel coordinates are of, from the left.
 _AXES_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="${id}"] g.autk-pcoords-axis`)].map((axis) => axis.getAttribute('autkBrushId'))"""
+# The names in the rows that an Autark node's table lights, in the plots' own blue; the name is the second column.
+_LIT_NAMES_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="${id}"] table.autk-table tbody tr`)]
+    .filter((row) => /29, 78, 216|#1d4ed8/i.test(row.getAttribute('style') || '')).map((row) => row.querySelectorAll('td')[1].textContent.trim())"""
 # The rows of a table that an Autark node draws, each its cells.
 _CELLS_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="${id}"] table.autk-table tbody tr`)]
     .map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent.trim()))"""
@@ -195,6 +201,30 @@ class TestWhereToBuild:
         node_locator(page, BY_ROW).locator("table.autk-table tbody tr").filter(has_text="Trinity Commons").filter(has_text="Slender").first.click()
         for each in CHANGED:
             _wait_until(page, lambda each=each: set(_lit(page, each, "buildings", "place_id") or []), {"way/278033628"}, f"{each} lights the building of the row")
+
+    def test_a_drag_along_an_axis_keeps_its_places_on_the_map_and_in_the_table(self, city: _Example, workflow_page):
+        """The upper half of the subway's axis: the neighborhoods with at least half the stations per square kilometer of the one
+        with the most. Where the drag ends decides those a hair above or below."""
+        page = workflow_page
+        frame_nodes(page, [NEIGHBORHOODS])
+        dismiss_toasts(page)
+        axis = page.locator(f'.react-flow__node[data-id="{NEIGHBORHOODS}"] g.autk-pcoords-axis[autkBrushId="measure_Subway"] rect.overlay').bounding_box()
+        assert axis, "the plot has no axis of the subway to drag along"
+        x, low, high = axis["x"] + axis["width"] / 2, axis["y"] + axis["height"] / 2, axis["y"] + 1
+        page.mouse.move(x, low)
+        page.mouse.down()
+        page.mouse.move(x, high, steps=8)
+        page.mouse.up()
+        rows = {row["area_id"]: row for row in _rows(page, RANKING, "area_id", "name", "measure_Subway") if row["name"] != "Average"}
+        kept, near = ({area for area, row in rows.items() if row["measure_Subway"] >= least} for least in (0.53, 0.47))
+        assert kept and near < set(rows), rows
+
+        def lit() -> set[str]:
+            return set(_lit(page, NEIGHBORHOODS, "input_1", "area_id") or []) - {"average"}
+
+        _wait_until(page, lambda: kept <= lit() <= near, True, f"the map lights the places from half the axis up, {sorted(kept)}")
+        names = sorted(rows[area]["name"] for area in lit())
+        _wait_until(page, lambda: sorted(set(page.evaluate(_LIT_NAMES_JS, NEIGHBORHOOD_TABLE)) - {"Average"}), names, "and so does the table")
 
     def test_one_measure_on_the_map_and_weights_for_the_subway_alone(self, city: _Example, workflow_page):
         page = workflow_page
