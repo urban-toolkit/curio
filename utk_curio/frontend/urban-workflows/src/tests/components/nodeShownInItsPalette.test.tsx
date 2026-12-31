@@ -55,6 +55,7 @@ jest.mock("../../registry", () => ({
 }));
 jest.mock("../../registry/nodeRegistry", () => ({
     getPaletteNodeTypes: () => mockListed,
+    subscribeToRegistry: () => () => {},
     tryGetNodeDescriptor: (id: string) => mockTypes.find((one) => one.id === id),
 }));
 jest.mock("../../registry/registryReadiness", () => ({
