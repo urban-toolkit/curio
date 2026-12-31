@@ -28,6 +28,9 @@ describe("nodeRunKey", () => {
   test("without widgets it is the code, as before widgets were saved", () => {
     expect(nodeRunKey("return 1")).toBe("return 1");
     expect(nodeRunKey("return 1", [])).toBe("return 1");
+    // A node nobody has written has none, and its key is none.
+    expect(nodeRunKey(undefined as unknown as string)).toBeUndefined();
+    expect(nodeRunKey("")).toBe("");
   });
 
   test("line ends alone change no key: a file's from Windows are the editor's own once it is open", () => {
