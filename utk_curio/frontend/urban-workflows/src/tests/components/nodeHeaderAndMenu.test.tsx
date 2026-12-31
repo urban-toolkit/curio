@@ -903,6 +903,7 @@ describe("zoomed out", () => {
     draw({ minimized: true }, { output: { code: "error", content: "boom" } });
     zoom(0.3);
     expect(chip()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
+    act(() => level.drawnAt(0.3));
     expect(chip()!.querySelector("[data-curio-node-icon]")!.parentElement!.style.getPropertyValue("--curio-zoom")).toBe("0.3");
   });
 
