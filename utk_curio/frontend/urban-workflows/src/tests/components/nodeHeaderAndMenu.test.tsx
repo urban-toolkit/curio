@@ -579,7 +579,7 @@ describe("an icon-only node", () => {
 
 /** Zoomed out (`providers/flow/canvasLevel`), the node gives way to its summary. */
 describe("zoomed out", () => {
-  const summary = () => document.querySelector<HTMLElement>("[data-curio-node-summary]");
+  const summary = () => document.querySelector<HTMLElement>("[data-curio-node-summary]:not([data-curio-caption-of])");
   const card = () => document.querySelector<HTMLElement>(".curio-node-card")!;
   const inNode = () => screen.getByRole("textbox", { name: "A field in the node" });
 
@@ -712,7 +712,7 @@ describe("zoomed out", () => {
   });
 
   test("a chart, a map or images keep their output in sight, and have a summary while another pane shows", () => {
-    draw({}, { drawsPicture: true });
+    draw({}, { drawsPicture: true, output: { code: "success", content: "" } });
     zoom(0.3);
     showPane("grammar");
     expect(card()).not.toHaveAttribute("data-curio-picture");
@@ -735,22 +735,32 @@ describe("zoomed out", () => {
       flowElement = null;
     });
     const drawPicture = (over = {}) => {
-      draw({ title: "Shade by hour", nodeType: HEAT }, { drawsPicture: true, ...over });
+      draw({ title: "Shade by hour", nodeType: HEAT }, { drawsPicture: true, output: { code: "success", content: "" }, ...over });
       showPane("output");
       zoom(0.3);
     };
 
     test("says what it is and how its last run went, outside its card and as wide", () => {
-      drawPicture({ output: { code: "error", content: "boom" } });
+      mockFlow.nodeExecStatus = { n1: "stale" };
+      drawPicture();
       expect(card()).not.toContainElement(caption());
       expect(name()).toHaveTextContent("Shade by hour");
       expect(caption()!.querySelector("[data-curio-summary-type]")).toHaveTextContent("Heat · Maps");
-      expect(caption()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
+      expect(caption()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "stale");
       expect(caption()!.style.width).toBe("525px");
       expect(caption()!.style.transform).toContain("translate(40px, 90px)");
       expect(caption()!.querySelector("button, .curio-node-play")).toBeNull();
       zoom(0.8);
       expect(caption()).toBeNull();
+    });
+
+    test.each([
+      ["never drew", { code: "", content: "" }, "Not run yet"],
+      ["failed to draw", { code: "error", content: "boom" }, "Error"],
+    ])("one that %s has a summary, which says so", (_what, output, word) => {
+      drawPicture({ output });
+      expect(caption()).toBeNull();
+      expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent(word);
     });
 
     test("a press on it is made on the node, whose drag listens there, and a click on it is the node's", () => {

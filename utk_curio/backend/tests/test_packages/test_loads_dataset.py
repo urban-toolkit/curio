@@ -17,7 +17,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from utk_curio.backend.app.packages import service as packages_services
-from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest, TemplateManifest
+from utk_curio.backend.app.packages.domain.manifest import ManifestError, TemplateManifest, package_manifest_from_dict
 from utk_curio.backend.app.packages.schemas.responses import package_payload
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.tests.test_packages.conftest import _manifest_dict
@@ -70,8 +70,9 @@ def test_a_loader_names_the_icon_of_each_type_of_data(refs, valid):
 
 
 def test_the_listing_gives_the_page_data_loadings_icons():
-    folder = REPO_ROOT / "packages" / "curio.builtin@1"
-    manifest = PackageManifest.from_json(json.loads((folder / "manifest.json").read_text(encoding="utf-8")))
+    path = REPO_ROOT / "packages" / "curio.builtin@1" / "manifest.json"
+    manifest = package_manifest_from_dict(
+        json.loads(path.read_text(encoding="utf-8")), manifest_path=path, dir_name="curio.builtin@1")
     listed = {template["templateId"]: template["dataIconRefs"] for template in package_payload(manifest)["templates"]}
     assert listed["data-loading"]["geojson"] == "fa-solid:draw-polygon"
     assert listed["python-computation"] is None

@@ -665,11 +665,27 @@ ZOOMED_OUT = "[data-curio-far]"
 
 
 def zoom_in_on(page, node_id: str) -> None:
-    """Frame *node_id* when the canvas is zoomed out, as a person does before
-    working in a node. Where nodes are whole it moves nothing."""
-    settled_viewport(page)
-    if page.locator(ZOOMED_OUT).count():
+    """Frame *node_id* when the canvas is zoomed out, or its header is out of the
+    window, as a person does before working in a node. A node that is whole and
+    in sight stays where it is. The canvas fits the dataflow it opens once its
+    nodes are there, which can land after a first look."""
+    node_locator(page, node_id).wait_for(state="attached", timeout=45000)
+    if page.locator(CANVAS_TITLE_HEADING).count():
+        wait_for_dataflow_open(page)
+    for _ in range(3):
+        settled_viewport(page)
+        if not page.locator(ZOOMED_OUT).count() and page.evaluate(_HEADER_IN_SIGHT_JS, node_id):
+            return
         frame_node(page, node_id)
+
+
+# Whether node *id*'s top edge, where its header is, lies in the canvas's pane.
+_HEADER_IN_SIGHT_JS = """(id) => {
+    const pane = document.querySelector('.react-flow').getBoundingClientRect();
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`).getBoundingClientRect();
+    const middle = (node.left + node.right) / 2;
+    return node.top >= pane.top && node.top + 30 <= pane.bottom && middle > pane.left && middle < pane.right;
+}"""
 
 
 def drag_to_canvas(page, source, *, at: tuple[float, float] | None = None,

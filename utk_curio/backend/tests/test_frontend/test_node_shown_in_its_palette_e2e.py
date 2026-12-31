@@ -34,6 +34,7 @@ from .utils import (
     require_owner_view,
     settled_viewport,
     stub_login_and_enter_workflow,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -88,11 +89,12 @@ def test_a_nodes_menu_brings_its_row_into_view_and_marks_it(
         node_locator(page, node_id).locator(
             f'.curio-node-header [data-curio-node-icon] svg[data-icon="{_icon_of(node_type)}"]'
         ).wait_for(state="attached", timeout=45000)
-    view = settled_viewport(page)
 
     # Each is looked at before the test fails, so its message names every one.
     problems = []
     for node_id, (node_type, label, palette, item) in NODES.items():
+        zoom_in_on(page, node_id)
+        view = settled_viewport(page)
         choose_in_node_menu(page, node_id, label)
         row = page.get_by_role("region", name=palette).locator(f'[data-palette-item="{item}"]')
         try:
@@ -108,5 +110,6 @@ def test_a_nodes_menu_brings_its_row_into_view_and_marks_it(
         # The palette and the node show the one icon the manifest names.
         if row.locator(f'svg[data-icon="{_icon_of(node_type)}"]').count() != 1:
             problems.append(f"{item} in the {palette} does not show the icon of {node_type}")
+        if settled_viewport(page) != view:
+            problems.append(f"{label} on {node_id} moved the canvas")
     assert not problems, "\n".join(problems)
-    assert settled_viewport(page) == view, "showing a node's row moved the canvas"

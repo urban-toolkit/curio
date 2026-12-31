@@ -40,6 +40,7 @@ from .utils import (
     require_owner_view,
     run_all_and_wait,
     save_workflow_test_screenshot,
+    select_node,
     settled_viewport,
     stub_login_and_enter_workflow,
     wait_for_node_done,
@@ -135,7 +136,7 @@ _SHOWN_JS = """(id) => {
         facts: stand ? [...stand.querySelectorAll('[data-curio-summary-fact]')].filter(seen).map((el) => el.textContent) : [],
         icon: seen(stand && stand.querySelector('[data-curio-summary-icon]')),
         text: name ? parseFloat(getComputedStyle(name).fontSize) * zoom : null,
-        plays: play.map((el) => el.getBoundingClientRect().width),
+        plays: play.map((el) => el.getBoundingClientRect().height),
         header: seen(node.querySelector('.curio-node-header')),
         corner: seen(node.querySelector('.resizer')),
         card: card && seen(card) ? box(card) : null,
@@ -249,8 +250,10 @@ def test_a_wheel_past_the_line_keeps_an_editor_somebody_types_in(
     frame_node(page, CODE, zoom=0.7)
     settled_viewport(page)
     node = node_locator(page, CODE)
+    # Selected, so that a Backspace the editor does not take would delete it.
+    select_node(page, CODE)
     node.locator(".monaco-editor .view-lines").first.click()
-    expect(node).to_have_class(re.compile(r"\bselected\b|\bfocus"), timeout=5000)
+    expect(node).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type("# typed")
     assert read_node_code(page, CODE).rstrip().endswith("# typed")

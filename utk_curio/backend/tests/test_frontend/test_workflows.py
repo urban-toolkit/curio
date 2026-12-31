@@ -87,6 +87,7 @@ from .utils import (
     wait_for_node_still,
     wait_for_run_guard_released,
     watch_brush,
+    zoom_in_on,
 )
 from .utils import _OUTPUT_ARTIFACT_JS, frame_node, node_locator
 from .runner_split import TORCH_RE
@@ -1104,6 +1105,7 @@ class TestWorkflowCanvas:
             # counter, so this only applies to "code" category nodes (their
             # success is already proven by the status attribute above).
             if node.category == "code":
+                zoom_in_on(self.page, node.id)
                 # A loader with a menu opens on its Widgets tab, and its output
                 # shows on its Code tab, which test_node_type_and_content
                 # leaves open when it runs first.
@@ -1231,6 +1233,7 @@ class TestWorkflowCanvas:
                 )
                 
                 if node.type in CODE_EDITOR_TYPES:
+                    zoom_in_on(self.page, node.id)
                     # 2. Check if the code tab is rendered
                     code_tab = node_el.locator(
                         '.nav-link[data-rr-ui-event-key="code"]'

@@ -65,7 +65,7 @@ LOADER, MAP, PYTHON = (f"curio.builtin/{name}" for name in ("data-loading", "aut
 COUNT_CODE = "print(f'<<cells {len(input_0)}>>')\nreturn len(input_0)\n"
 
 #: The mark a node's header shows once it ran, which a node out of date has not.
-EXECUTED = '[data-tooltip="Executed"]'
+EXECUTED = '[data-curio-node-icon] [data-tooltip="Executed"]'
 
 #: Before the app's own scripts: every preview of an output is held in the page
 #: until the run has reached both nodes the loader feeds (their ``triggerExec``

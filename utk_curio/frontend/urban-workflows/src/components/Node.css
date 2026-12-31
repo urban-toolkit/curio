@@ -404,6 +404,12 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   visibility: hidden;
 }
 
+/* Its editors keep parts that say they are visible themselves, such as a
+   scrollbar, and lie high: together they lie under the summary, which covers them. */
+[data-curio-far] .curio-node-card:not([data-curio-held], [data-curio-picture]) > .curio-node-body {
+  isolation: isolate;
+}
+
 /* A folded node's name while it is renamed: over the chip, at one size on screen. */
 [data-curio-far] .curio-node-chip input {
   position: absolute;

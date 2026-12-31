@@ -489,7 +489,10 @@ export const NodeContainer = ({
     // The pane its editor shows, which is the node's picture when it draws one.
     const [shownTab, setShownTab] = useState<string | null>(null);
     const headerTabs = useMemo(() => ({ words: tabWords, editor: editorHandle, shown: setShownTab }), [tabWords]);
-    const inPicture = drawsPicture && shownTab === "output";
+    // Empty or failed, it has a summary, which says so; one drawn again keeps its picture.
+    const drew = useRef(false);
+    if (output?.code !== "exec") drew.current = output?.code === "success";
+    const inPicture = drawsPicture && shownTab === "output" && drew.current;
 
     // The node's menu, from "..." in its header or a right-click, with what its
     // editor had for it then.

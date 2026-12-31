@@ -32,6 +32,7 @@ from .utils import (
     require_owner_view,
     save_dataflow,
     stub_login_and_enter_workflow,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -81,7 +82,7 @@ def _rename(page, node_id: str, name: str) -> None:
     """Rename a node from its header, as a user does: the pencil, then Enter."""
     node = _node(page, node_id)
     node.wait_for(state="visible", timeout=45000)
-    node.scroll_into_view_if_needed()
+    zoom_in_on(page, node_id)
     # The header's controls swallow the native click so press-and-drag still
     # moves the node; activate_header_icon dispatches the pointer pair instead.
     activate_header_icon(node.locator('button[aria-label^="Edit node title:"]'))

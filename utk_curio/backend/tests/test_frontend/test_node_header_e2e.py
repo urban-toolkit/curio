@@ -116,7 +116,7 @@ def _enter(page, app_frontend, current_server, username: str) -> dict:
         # Its package's template is here once the header names the package.
         type_line = "Python Computation" if node_id == PYTHON else "Dots with a range · Vega-Lite"
         expect(node_locator(page, node_id).locator("[data-curio-node-type]")).to_have_text(type_line, timeout=60000)
-        expect(node_locator(page, node_id).locator(".curio-node-play")).to_have_count(1, timeout=30000)
+        expect(node_locator(page, node_id).locator(".curio-node-header .curio-node-play")).to_have_count(1, timeout=30000)
     dismiss_toasts(page)
     return session
 

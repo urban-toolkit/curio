@@ -628,8 +628,8 @@ the farther out you zoom the less a node shows: its icon and its name stay last.
   they give and how their last run went, with one large **Run this node** button.
 - **A node that loads data** shows the type of its data, the dataset and where it is
   from ([Data Catalog](DATA-CATALOG.md#what-a-loader-loads)).
-- **A chart, a map, a table or images** keep their output, which you can still brush,
-  select in or pan, with their name above the card.
+- **A chart, a map, a table or images** keep their output once it is drawn, which you
+  can still brush, select in or pan, with their name above the card.
 - **A note** shows its heading and its first lines.
 - **A minimized node** shows its icon.
 

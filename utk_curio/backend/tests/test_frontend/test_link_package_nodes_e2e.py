@@ -176,7 +176,7 @@ def test_someone_with_only_the_link_gets_a_package_nodes_stored_result_or_what_i
     expect(words.locator("strong")).to_have_text("Flood tools")
     expect(_header(bob, DEPTH)).to_contain_text("Needs a package")
     expect(_header(bob, DEPTH)).not_to_contain_text(re.compile("Done|Error"))
-    expect(depth.locator('[data-tooltip="Executed"]')).to_have_count(0)
+    expect(depth.locator('[data-curio-node-icon] [data-tooltip="Executed"]')).to_have_count(0)
     shown = read_node_output_text(bob, DEPTH)
     assert made[DEPTH] in shown, f"Depth's last result went: {shown!r}"
     expect(_header(bob, BELOW)).to_contain_text("Not run")
