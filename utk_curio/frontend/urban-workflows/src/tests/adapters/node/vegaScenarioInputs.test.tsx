@@ -38,6 +38,7 @@ jest.mock("vega", () => {
     width() { return this; }
     height() { return this; }
     resize() { return this; }
+    finalize() { return this; }
     runAsync() { return Promise.resolve(this); }
     scenegraph() { return { root: { marktype: "rect", items: [{}, {}] } }; }
     getState() { return { signals: {}, data: {} }; }

@@ -53,6 +53,7 @@ jest.mock("vega", () => {
     width() { return this; }
     height() { return this; }
     resize() { return this; }
+    finalize() { return this; }
     runAsync() { return Promise.resolve(this); }
     change(name: string) {
       this.swapped.push(name);
