@@ -152,6 +152,29 @@ describe("readInputPreview", () => {
     expect(table.crs).toBeUndefined();
   });
 
+  test("each table a preview cut in a dict, a tuple or a list says how many rows it has, not how many came", async () => {
+    const first = Array.from({ length: 100 }, (_, i) => i);
+    const trips = {
+      dataType: "dataframe", data: { fare: first }, schema: { fare: "int64" }, preview: true, previewRows: 100, totalRows: 200_000,
+    };
+    const places = {
+      dataType: "geodataframe", data: fc("Point", first.map((place) => ({ place }))), preview: true, previewRows: 100, totalRows: 4_000,
+    };
+    const names = { dataType: "list", data: first.map((i) => ({ dataType: "str", data: `name ${i}` })) };
+    /** How many rows each table of the input has, and how many of them came. */
+    const rowsOf = async (dataType: string, data: unknown) => {
+      mockFetchPreviewData.mockResolvedValue({ dataType, data });
+      const preview = await readInputPreview({ path: "art", dataType });
+      const held = preview.kind === "layers" ? preview.layers : preview.kind === "tuple" ? preview.parts : [preview];
+      return held.map((one) => ("table" in one ? [one.table.totalRows, one.table.readRows] : one));
+    };
+    expect(await rowsOf("dict", { trips, names })).toEqual([[200_000, 100]]);
+    expect(await rowsOf("dict", { trips, places })).toEqual([[200_000, 100], [4_000, 100]]);
+    expect(await rowsOf("outputs", [trips, places])).toEqual([[200_000, 100], [4_000, 100]]);
+    // A Python list's GeoDataFrames, which are read as an Autark node's layers are.
+    expect(await rowsOf("list", [places, { ...places, totalRows: 3_000 }])).toEqual([[4_000, 100], [3_000, 100]]);
+  });
+
   test("an input carrying named layers: each layer's columns, rows, feature count and geometry type", async () => {
     mockFetchPreviewData.mockResolvedValue({
       dataType: "list",
