@@ -89,7 +89,7 @@ flowchart LR
 The dotted edges are interaction edges: they carry what a person picks from one view to another, never data. The drawing
 leaves out what many nodes share. **Manhattan's neighborhoods and points**, **Streets and their sky** and **Own points**
 also go to **Building measures**, the first and the third to **Density**, and the second to **Cameras**. **City** goes to
-the maps, and **Site** to each **Impact**.
+**Neighborhood map** and **Density map**, and **Site** to each **Impact**.
 
 ## Step 1: Load the city
 
