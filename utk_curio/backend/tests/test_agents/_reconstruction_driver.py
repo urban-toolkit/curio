@@ -346,17 +346,14 @@ class InProcessDriver:
                 f"the stand-in for the weights of {dir_name} is still in place"
             )
 
-    def catalog_dataset_ids(self) -> set:
+    def catalog_dataset_ids(self) -> frozenset:
+        from utk_curio.backend.app.agents.evaluation.dependencies import listed_dataset_ids
         from utk_curio.backend.app.datasets.application.catalog_service import (
             DatasetCatalogService,
         )
 
         listing = DatasetCatalogService(self.user).list_catalog(dataflow_id=self.project_id)
-        return {
-            str(item.get("id"))
-            for item in (listing.get("items") or [])
-            if isinstance(item, dict) and item.get("id")
-        }
+        return listed_dataset_ids(listing.get("items") or [])
 
     def installed_dataset_ids(self) -> set:
         from utk_curio.backend.app.datasets.application.catalog_service import (
@@ -845,7 +842,7 @@ def oracle_attempt(
 
     universe = Universe(
         templates=frozenset(driver.roster_ids()),
-        dataset_ids=frozenset(driver.catalog_dataset_ids()),
+        dataset_ids=driver.catalog_dataset_ids(),
         package_dir_names=frozenset(driver.catalog_package_dir_names()),
         allowed_paths=frozenset(fixture.required.get("paths") or ()),
     )

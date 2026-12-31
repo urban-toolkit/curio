@@ -42,6 +42,7 @@ from utk_curio.backend.app.packages.application.store_install import (
 )
 from utk_curio.backend.app.packages.application.seeding import seed_dev_packages
 from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE, ui_test_package_in
 
 
 REAL_CATALOG = Path(__file__).resolve().parents[4] / "packages"
@@ -82,7 +83,7 @@ def test_seeds_only_builtin_on_first_run(tmp_curio, real_fixtures_root):
     assert seeded, "expected the built-in package to seed"
     installed = _installed_names()
     assert any(name.startswith("curio.builtin@") for name in installed)
-    assert "ai.utk.uhvi@1" not in installed, (
+    assert "curio.weather@1" not in installed, (
         "third-party catalog packages must not auto-install"
     )
 
@@ -91,16 +92,16 @@ def test_seed_after_uninstall_of_third_party_remains_no_op(tmp_curio, real_fixtu
     """A third-party package that the user never installed (no auto-seed)
     must continue not to install on subsequent boots."""
     seed_dev_packages(user_key="guest")
-    assert "ai.utk.uhvi@1" not in _installed_names()
+    assert "curio.weather@1" not in _installed_names()
     # Second seed: still not installed.
     second = seed_dev_packages(user_key="guest")
-    assert "ai.utk.uhvi@1" not in second
-    assert "ai.utk.uhvi@1" not in _installed_names()
+    assert "curio.weather@1" not in second
+    assert "curio.weather@1" not in _installed_names()
 
     # Now uninstall and confirm the tombstone is sticky across restarts.
-    uninstall_package("guest", "ai.utk.uhvi@1")
+    uninstall_package("guest", "curio.weather@1")
     seed_dev_packages(user_key="guest")
-    assert "ai.utk.uhvi@1" not in _installed_names()
+    assert "curio.weather@1" not in _installed_names()
 
 
 def test_uninstall_without_prior_state_is_still_sticky(tmp_curio, real_fixtures_root):
@@ -109,20 +110,20 @@ def test_uninstall_without_prior_state_is_still_sticky(tmp_curio, real_fixtures_
     (so the seeder never had a chance to adopt the copy). The
     tombstone's fixture_mtime is ``None`` but the seeder still respects
     the uninstall — the user's intent wins over silent re-seeding."""
-    src = real_fixtures_root / "ai.utk.uhvi@1"
+    src = real_fixtures_root / "curio.weather@1"
     dest = user_packages_dir("guest") / src.name
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dest)
 
-    uninstall_package("guest", "ai.utk.uhvi@1")
-    rec = _state()["ai.utk.uhvi@1"]
+    uninstall_package("guest", "curio.weather@1")
+    rec = _state()["curio.weather@1"]
     assert rec.get("uninstalledAt") is not None
     assert "fixtureMtime" not in rec, (
         "no prior seeded record means we cannot anchor the tombstone"
     )
 
     seed_dev_packages(user_key="guest")
-    assert "ai.utk.uhvi@1" not in _installed_names()
+    assert "curio.weather@1" not in _installed_names()
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +145,7 @@ def test_corrupt_state_file_does_not_block_startup(tmp_curio, real_fixtures_root
     # Forcing a re-seed (uninstall + CURIO_RESEED_PACKAGES) restores a
     # well-formed marker on disk, proving the corrupt file is recoverable
     # without manual intervention.
-    uninstall_package("guest", "ai.utk.uhvi@1")
+    uninstall_package("guest", "curio.weather@1")
     from utk_curio.backend.app.packages.application import seeding as packages_seed
     original = packages_seed.CURIO_RESEED_PACKAGES
     packages_seed.CURIO_RESEED_PACKAGES = True
@@ -215,12 +216,15 @@ def test_example_10s_model_package_is_declared_and_reaches_the_boot_install():
 
 
 def test_examples_flag_seeds_weather(tmp_curio, real_fixtures_root, seed_examples_flag):
-    seed_dev_packages(user_key="guest")
+    with ui_test_package_in(real_fixtures_root) as planted:
+        assert (planted / "manifest.json").is_file()
+        seed_dev_packages(user_key="guest")
     installed = _installed_names()
     assert "curio.weather@1" in installed
     assert any(name.startswith("curio.builtin@") for name in installed)
-    # Still an allowlist, not a full-catalog walk.
-    assert "ai.utk.uhvi@1" not in installed
+    # Still an allowlist, not a full-catalog walk: a package in the catalog
+    # that no shipped dataflow declares stays out.
+    assert UI_TEST_PACKAGE not in installed
 
 
 def test_no_examples_flag_keeps_weather_out(tmp_curio, real_fixtures_root):
@@ -829,7 +833,7 @@ def test_fixture_catalog_reads_happen_before_the_lock_is_taken(
 # user removed does not come back.
 # ---------------------------------------------------------------------------
 
-PROBE_DIR = "ai.utk.uhvi@1"
+PROBE_DIR = "curio.weather@1"
 
 
 def _probe_file(user_key: str, dir_name: str, rel: str = "manifest.json") -> Path:
@@ -987,7 +991,7 @@ def test_the_shipped_catalog_digest_history_is_well_formed():
 
     history = seed_state.legacy_catalog_digests()
     for dir_name in (
-        "ai.utk.uhvi@1", "curio.media@1",
+        "curio.media@1",
         "curio.streetvision@1", "curio.weather@1",
     ):
         assert history.get(dir_name), f"no catalog digests for {dir_name}"
@@ -1130,7 +1134,7 @@ def test_an_uninstalled_package_is_not_resurrected_by_the_refresh(
     because the obvious implementation (widen the seed plan to the whole
     catalog) would resurrect it.
     """
-    dir_name = "ai.utk.uhvi@1"
+    dir_name = "curio.weather@1"
     install_package_from_directory("guest", real_fixtures_root / dir_name)
     uninstall_package("guest", dir_name)
     assert dir_name not in _installed_names()

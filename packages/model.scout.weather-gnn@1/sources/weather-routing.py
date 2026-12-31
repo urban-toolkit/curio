@@ -1,13 +1,7 @@
 from weather_routing import calculate_weather_route
 
-# The Data Catalog's SCOUT WRF group, a NetCDF file per variable.
-weather = {
-    "RAIN": curio_data_path("data.scout.wrf-rain"),
-    "T2": curio_data_path("data.scout.wrf-t2"),
-    "WSPD10": curio_data_path("data.scout.wrf-wspd10"),
-    "WDIR10": curio_data_path("data.scout.wrf-wdir10"),
-    "RH2": curio_data_path("data.scout.wrf-rh2"),
-}
+# The forecast: a group of NetCDF files, one per variable.
+weather = curio_load_data([!! forecast !!])
 model = curio_load_model("model.scout.weather-gnn")
 return calculate_weather_route(
     [!! input_0:table_osm_roads !!],

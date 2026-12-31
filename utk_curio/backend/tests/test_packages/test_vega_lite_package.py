@@ -259,14 +259,14 @@ def test_the_package_is_vega_lite_from_curio_under_mit_with_no_library_and_no_ta
 
 
 def test_it_holds_the_fifteen_charts_in_the_palettes_order():
-    """Each in its place in the palette, after Rasterization's two raster
-    nodes, its first two places, as a dataflow that uses both packages lists
+    """Each in its place in the palette, after Rasterization's three raster
+    nodes, its first three places, as a dataflow that uses both packages lists
     them."""
     templates = _manifest()["templates"]
     assert [t["id"] for t in templates] == TEMPLATES
     raster_places = [t["paletteOrder"] for t in json.loads(
         (REPO / "packages" / "curio.rasterization@1" / "manifest.json").read_text(encoding="utf-8"))["templates"]]
-    assert raster_places == [0, 1]
+    assert raster_places == [0, 1, 2]
     assert [t["paletteOrder"] for t in templates] == list(range(len(raster_places), len(raster_places) + len(TEMPLATES)))
     assert [t["label"] for t in templates] == LABELS
 

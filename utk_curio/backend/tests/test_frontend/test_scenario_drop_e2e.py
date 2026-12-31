@@ -593,7 +593,7 @@ def test_a_dropped_scenario_brings_the_packages_its_levers_need(
     # The source projects are never opened here, so nothing installs for them.
     source = _create_project(current_server, token, "Weather study", _dataflow(
         "Weather study",
-        [_node("weather", "curio.weather/weather-load@1", 0, "return 1")],
+        [_node("weather", "curio.weather/utci-zonal@1", 0, "return 1")],
         scenarios=[{"id": "era5", "name": "ERA5", "color": "#2f8f4a", "nodes": ["weather"]}],
     ))
     ghost = _create_project(current_server, token, "Ghosts", _dataflow(

@@ -325,7 +325,7 @@ def test_a_caret_zero_x_range_conflicts_with_a_one_x_floor():
     """``^0.14`` and ``>=1.1.3`` are genuinely disjoint.
 
     This pins the resolver's *correct* behaviour, because the tempting way to
-    "fix" #154 was to loosen the resolver until the UHVI package installed. That
+    "fix" #154 was to loosen the resolver until the package that hit it installed. That
     would have let real, unsatisfiable conflicts through for every package. The
     fix belonged in the manifest, and this test exists so a future recurrence is
     fixed there too.
@@ -335,7 +335,7 @@ def test_a_caret_zero_x_range_conflicts_with_a_one_x_floor():
     """
     merged, conflicts = merge_python_deps([
         ("curio.builtin@1", {"geopandas": ">=1.1.3"}),
-        ("ai.utk.uhvi@1", {"geopandas": "^0.14"}),
+        ("ai.test.heat@1", {"geopandas": "^0.14"}),
     ])
     assert [c.package for c in conflicts] == ["geopandas"]
     assert "geopandas" not in merged, (
@@ -345,14 +345,14 @@ def test_a_caret_zero_x_range_conflicts_with_a_one_x_floor():
 
 
 def test_an_open_ended_floor_below_the_builtin_floor_is_satisfiable():
-    """The shape UHVI ships now: a floor with no upper bound.
+    """The shape that package took: a floor with no upper bound.
 
     Intersecting ``>=0.14`` with ``>=1.1.3`` keeps the higher floor, so the
     package resolves and the environment still honours what builtin needs.
     """
     merged, conflicts = merge_python_deps([
         ("curio.builtin@1", {"geopandas": ">=1.1.3"}),
-        ("ai.utk.uhvi@1", {"geopandas": ">=0.14"}),
+        ("ai.test.heat@1", {"geopandas": ">=0.14"}),
     ])
     assert conflicts == []
     assert merged["geopandas"] == ">=1.1.3"
@@ -366,7 +366,7 @@ def test_an_empty_range_means_any_version():
     """
     merged, conflicts = merge_python_deps([
         ("curio.builtin@1", {"numpy": ""}),
-        ("ai.utk.uhvi@1", {"numpy": ">=1.26"}),
+        ("ai.test.heat@1", {"numpy": ">=1.26"}),
     ])
     assert conflicts == []
     assert merged["numpy"] == ">=1.26.0"

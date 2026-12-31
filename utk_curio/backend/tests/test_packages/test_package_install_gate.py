@@ -186,7 +186,7 @@ class TestTheRoutesEnforceIt:
         assert resp.status_code == 200, resp.get_data(as_text=True)
 
 
-UHVI_DIR = "ai.utk.uhvi@1"  # declares geopandas, numpy and rasterio, and is not pre-seeded
+WEATHER_DIR = "curio.weather@1"  # declares geopandas, numpy, rasterio and more, and is not pre-seeded
 
 
 def _guest_store_has(dir_name: str) -> bool:
@@ -258,38 +258,38 @@ class TestAHostedGuestInstallLeavesNothingBehind:
     ):
         resp = client.post(
             f"/api/packages/projects/{guest_project}/install",
-            json={"dirName": UHVI_DIR}, headers=_auth(shared_guest_token),
+            json={"dirName": WEATHER_DIR}, headers=_auth(shared_guest_token),
         )
         self._refused(resp, pip_calls)
-        assert not _guest_store_has(UHVI_DIR)
+        assert not _guest_store_has(WEATHER_DIR)
         lock = client.get(
             f"/api/packages/projects/{guest_project}", headers=_auth(shared_guest_token),
         ).get_json()["packages"]
-        assert UHVI_DIR not in lock
+        assert WEATHER_DIR not in lock
 
     def test_add_to_all_projects(
         self, client, shared_guest_token, auth_on, scoped, pip_calls, guest_project,
     ):
         resp = client.post(
             "/api/packages/defaults",
-            json={"dirName": UHVI_DIR}, headers=_auth(shared_guest_token),
+            json={"dirName": WEATHER_DIR}, headers=_auth(shared_guest_token),
         )
         self._refused(resp, pip_calls)
-        assert not _guest_store_has(UHVI_DIR)
+        assert not _guest_store_has(WEATHER_DIR)
         defaults = client.get(
             "/api/packages/defaults", headers=_auth(shared_guest_token),
         ).get_json()["packages"]
-        assert UHVI_DIR not in defaults
+        assert WEATHER_DIR not in defaults
 
     def test_install_from_catalog(
         self, client, shared_guest_token, auth_on, scoped, pip_calls,
     ):
         resp = client.post(
             "/api/packages/catalog/install",
-            json={"dirName": UHVI_DIR}, headers=_auth(shared_guest_token),
+            json={"dirName": WEATHER_DIR}, headers=_auth(shared_guest_token),
         )
         self._refused(resp, pip_calls)
-        assert not _guest_store_has(UHVI_DIR)
+        assert not _guest_store_has(WEATHER_DIR)
 
     def test_upload(self, client, shared_guest_token, auth_on, scoped, pip_calls):
         import io
@@ -327,12 +327,12 @@ class TestAHostedGuestInstallLeavesNothingBehind:
         ).get_json()["id"]
         resp = client.post(
             f"/api/packages/projects/{project}/install",
-            json={"dirName": UHVI_DIR}, headers=_auth("frank-token"),
+            json={"dirName": WEATHER_DIR}, headers=_auth("frank-token"),
         )
         assert resp.status_code == 201, resp.get_data(as_text=True)
         resp = client.post(
             "/api/packages/defaults",
-            json={"dirName": UHVI_DIR}, headers=_auth("frank-token"),
+            json={"dirName": WEATHER_DIR}, headers=_auth("frank-token"),
         )
         assert resp.status_code == 201, resp.get_data(as_text=True)
 

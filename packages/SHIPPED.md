@@ -3,7 +3,6 @@
 An agent whose manifest names a tool or a skill of a package holds it from the package listed here.
 `python scripts/shipped_packages.py` writes this list from the packages git holds in this folder.
 
-- ai.utk.uhvi@1
 - curio.activity-pulses@1
 - curio.building-proposals@1
 - curio.builtin@1

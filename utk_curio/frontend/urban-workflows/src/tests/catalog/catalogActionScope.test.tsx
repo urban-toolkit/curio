@@ -949,7 +949,7 @@ describe("the Node drawer's In project tab in an unsaved dataflow", () => {
   test("shows the account defaults, seeded into the scope by the loader", () => {
     // `projectPackages` is empty until the first save, so this read "No
     // packages added to this dataflow yet" while the account's defaults
-    // (curio.builtin, the examples, uhvi) were seeded into it the moment it
+    // (curio.builtin, the examples) were seeded into it the moment it
     // saved. Its two peers already did this.
     //
     // The guarantee is unchanged; where it is implemented moved (#204). The

@@ -1,39 +1,42 @@
 # `curio.weather@1`: Weather Analysis
 
-Nodes for weather data ingestion and thermal-comfort analysis: ERA5 meteorological
-loading, UTCI computation via `pythermalcomfort`, raster I/O via `rasterio`, raster
-zonal statistics via `rasterstats`, and census/polygon reprojection.
+Thermal comfort from weather data: the Universal Thermal Climate Index (UTCI) of
+each cell of a raster, computed with `pythermalcomfort`, and its mean over
+polygons, with `rasterstats`. The nodes take any city's data: a dataflow loads
+its own.
 
-Its seven nodes make every step of the [Heterogeneous data + linked views](../../docs/examples/09-heterogeneous-data-linked-views.md)
-example (Milan urban heat exposure) before its views. It is auto-seeded when
-Curio starts with `--with-examples`, because that seeded workflow uses its
+The [Heterogeneous data + linked views](../../docs/examples/09-heterogeneous-data-linked-views.md)
+example (Milan urban heat exposure) uses both nodes. The package is auto-seeded
+when Curio starts with `--with-examples`, because that seeded workflow uses its
 nodes and their Python dependencies.
 
 ## Kinds
 
 | Canonical id | Category | Label | Purpose |
 |---|---|---|---|
-| `curio.weather/mrt-load` | data | Milan MRT Loader | Open the `data.utk.milan-mrt` GeoTIFF from the Data Catalog and return the rasterio dataset. |
-| `curio.weather/weather-load` | data | ERA5 Milan Weather | Load `data.utk.milan-era5-weather` from the Data Catalog (Td / Wind / RH per hour). |
-| `curio.weather/census-load` | data | Milan Census Polygons | Load `data.utk.milan-census-gt65` from the Data Catalog as a GeoDataFrame. |
 | `curio.weather/utci-compute` | computation | UTCI from raster + weather | Per-pixel Universal Thermal Climate Index via `pythermalcomfort`. |
-| `curio.weather/utci-zonal` | computation | UTCI Zonal Mean | `rasterstats.zonal_stats` of the UTCI grid into census polygons. |
-| `curio.weather/census-reproject` | computation | Reproject census to EPSG:3395 | Reproject from UTM 32632 to EPSG:3395; tag as `census`. |
-| `curio.weather/gt65-projection` | computation | Project gt_65 column | Project down to `gt_65` for an independent boxplot view. |
+| `curio.weather/utci-zonal` | computation | UTCI Zonal Mean | `rasterstats.zonal_stats` of the UTCI grid over polygons, such as census tracts. |
+
+## Inputs
+
+- **The raster** holds mean radiant temperature in °C, such as one that SOLWEIG
+  computes.
+- **The weather table** has a row per hour in the columns of
+  [UMEP's weather files](https://umep-docs.readthedocs.io/en/latest/pre-processor/Meteorological%20Data%20MetPreprocessor.html):
+  `it` the hour, `Td` the air temperature (°C), `Wind` the wind speed (m/s) and
+  `RH` the relative humidity (%). Other columns are not read.
+- **The polygons** can be in any coordinate system. They keep it, and their
+  columns.
 
 ## Functions
 
-Each loader's code is one read of the Data Catalog, such as Milan MRT
-Loader's `return curio_load_data("data.utk.milan-mrt")`. The code of each
-computation node is its settings and the call of one function, which does the
-node's work:
+The code of each node is its settings and the call of one function, which does
+the node's work:
 
 | Function | Module | What it does |
 |---|---|---|
 | `utci_grid(raster, weather, *, timestamp=12, upscale_factor=1.0)` | `weather_utci` | The Universal Thermal Climate Index of each cell of a mean radiant temperature raster, under the weather of the hour `timestamp`: `(grid, shape)` |
-| `utci_zonal_mean(raster, utci, census)` | `weather_census` | The mean UTCI of each census polygon, with its geometry and `gt_65` |
-| `reproject_census(census, *, source_crs=32632, target_crs=3395)` | `weather_census` | The census polygons in `target_crs`, those whose mean UTCI is not above 0 left out, named `census` |
-| `gt65_column(census)` | `weather_census` | The census table cut to its `gt_65` column |
+| `utci_zonal_mean(raster, utci, polygons)` | `weather_zones` | The polygons with their columns and `mean`, the mean UTCI of each |
 
 UTCI from raster + weather's code, for one:
 
@@ -49,30 +52,26 @@ return utci_grid(
 
 ## Settings
 
-Each computation node's settings are its widgets, which you set in its
+UTCI from raster + weather's settings are its widgets, which you set in its
 Widgets tab, pin to a dashboard or vary in a scenario; its code reads each by
 its chip:
 
-| Node | Widget | Default | What it sets |
-|---|---|---|---|
-| UTCI from raster + weather | **Hour** (`timestamp`) | 12, from 0 to 23 | The hour, the weather table's `it`, whose weather is used |
-| UTCI from raster + weather | **Upscale factor** (`upscale_factor`) | 1 | How many times its width and height the raster is read at |
-| Reproject census to EPSG:3395 | **Source CRS** (`source_crs`) | 32632 | The EPSG code of the CRS the census polygons are in |
-| Reproject census to EPSG:3395 | **Target CRS** (`target_crs`) | 3395 | The EPSG code of the CRS the views draw them in |
+| Widget | Default | What it sets |
+|---|---|---|
+| **Hour** (`timestamp`) | 12, from 0 to 23 | The hour, the weather table's `it`, whose weather is used |
+| **Upscale factor** (`upscale_factor`) | 1 | How many times its width and height the raster is read at |
 
 ## Demo wiring
 
 As example 09 wires them, the circle each input arrives on in brackets:
 
 ```
-[ Milan MRT Loader ] ──raster─► input_0 [ UTCI from raster + weather ]
-[ ERA5 Milan Weather ] ──df───► input_1 [ UTCI from raster + weather ]
+[ Data Loading: raster ] ──raster─► input_0 [ UTCI from raster + weather ]
+[ Data Loading: weather ] ──df────► input_1 [ UTCI from raster + weather ]
 
-[ Milan MRT Loader ] ──raster─────────────────► input_0 [ UTCI Zonal Mean ]
+[ Data Loading: raster ] ──raster─────────────► input_0 [ UTCI Zonal Mean ]
 [ UTCI from raster + weather ] ──(grid, shape)─► input_1 [ UTCI Zonal Mean ]
-[ Milan Census Polygons ] ──gdf───────────────► input_2 [ UTCI Zonal Mean ]
-
-[ UTCI Zonal Mean ] ──gdf─► [ Reproject census to EPSG:3395 ] ──gdf─► [ Project gt_65 column ]
+[ Data Loading: polygons ] ──gdf──────────────► input_2 [ UTCI Zonal Mean ]
 ```
 
 Multi-input nodes read their input circles in order (`[!! input_0 !!]`,
@@ -91,6 +90,3 @@ inside the canvas (**Node Catalog → Browse Node Catalog +**) or the **Nodes** 
 - `pythermalcomfort ^3.9`
 - `rasterio >=1.5.0`
 - `rasterstats ^0.20`
-
-The package declares the `filesystem.read` permission; its loader nodes read the
-Milan datasets from the Data Catalog.

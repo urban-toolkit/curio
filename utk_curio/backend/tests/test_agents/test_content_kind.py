@@ -14,9 +14,9 @@ from utk_curio.backend.app.execution import workflow_spec as ws
 from utk_curio.backend.app.packages.application import templates as pkg_services
 
 BUILTIN = "curio.builtin"
-#: Rasterization's (``curio.rasterization@1``) two raster nodes, and the
+#: Rasterization's (``curio.rasterization@1``) three raster nodes, and the
 #: Vega-Lite package's (``curio.vega-lite@1``) fifteen charts.
-RASTER_NODES = ("raster-calculator", "rasterize-buildings")
+RASTER_NODES = ("raster-calculator", "rasterize-buildings", "zonal-mean")
 VEGA_LITE_CHARTS = (
     "lines-with-band", "curves-by-group", "bars-with-error-bars", "ensemble-strips",
     "stacked-bars-with-totals", "donuts", "weighted-matrix", "dots-with-a-range",
@@ -83,7 +83,7 @@ class TestTemplateContentKind:
         root = Path(__file__).resolve().parents[4] / "packages" / "curio.rasterization@1"
         manifest = load_package_manifest(root)
         kinds = {t.template_id: pkg_services.template_content_kind(t) for t in manifest.templates}
-        assert kinds == {"raster-calculator": "code", "rasterize-buildings": "code"}
+        assert kinds == {"raster-calculator": "code", "rasterize-buildings": "code", "zonal-mean": "code"}
         assert sorted(kinds) == sorted(RASTER_NODES)
 
     def test_the_comparison_charts_are_vega_lite_documents(self):

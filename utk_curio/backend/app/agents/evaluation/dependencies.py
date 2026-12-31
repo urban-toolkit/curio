@@ -26,6 +26,7 @@ from typing import Iterable, Mapping
 
 from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_widget_ids
+from utk_curio.backend.app.datasets.domain.constants import is_layer_group_id
 from utk_curio.backend.app.agents.evaluation.canonical import (
     Sources,
     TemplateIndex,
@@ -156,6 +157,21 @@ def referenced_sources(
         paths=tuple(sorted(paths)),
         urls=tuple(sorted(urls)),
     )
+
+
+def listed_dataset_ids(items: Iterable) -> frozenset:
+    """Every id a node can name of *items*, the Data Catalog's listing: each
+    dataset's own, and that of each group of layers, which
+    ``curio_load_data`` loads as its layers. A run's grounding knows the same
+    ids (``turns/grounding.py``'s ``_catalog_grounding_refs``)."""
+    ids: set = set()
+    for item in items:
+        if not isinstance(item, Mapping) or not item.get("id"):
+            continue
+        ids.add(str(item["id"]))
+        if is_layer_group_id(item.get("groupId")):
+            ids.add(item["groupId"])
+    return frozenset(ids)
 
 
 def url_allowed(url: str, allowlist: Iterable) -> bool:
