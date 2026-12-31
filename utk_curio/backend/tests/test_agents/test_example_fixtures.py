@@ -67,8 +67,9 @@ class TestCompleteness:
         # map linked by their id, 41 Tile2Net's sidewalks of the South Loop
         # from an aerial photo, 42 a person's review of its sidewalks of the
         # West Loop, 48 the places with the same rhythm in New York and San
-        # Francisco, 52 the lots of Downtown Brooklyn that split, merged
-        # and changed use, and 54 where it is sunny at lunchtime in and
+        # Francisco, 49 the heavy rain in 160 runs of a weather model, by
+        # the Ensembles package's nodes, 52 the lots of Downtown Brooklyn that
+        # split, merged and changed use, and 54 where it is sunny at lunchtime in and
         # around a park, by the Shade package's nodes)
         # and the 34 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
         # chicago-loop-shadow-towers, chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914
@@ -79,7 +80,7 @@ class TestCompleteness:
         # autark-grammar-wgsl-pass, autark-grammar-wgsl-widget and
         # autark-grammar-two-workspaces for the WGSL passes examples 07, 06 and
         # 38 had before the Shade package's nodes).
-        assert len(fixtures) == 79
+        assert len(fixtures) == 80
 
     def test_fixture_ids_are_unique(self):
         assert len(FIXTURE_IDS) == len(set(FIXTURE_IDS))
@@ -87,7 +88,7 @@ class TestCompleteness:
     def test_the_curated_and_legacy_corpora_are_both_covered(self):
         curated = [f for f in FIXTURES if f.path.parent.name == "prompts"]
         legacy = [f for f in FIXTURES if f.path.parent.name == "dataflows"]
-        assert len(curated) == 45
+        assert len(curated) == 46
         assert len(legacy) == 34
 
     def test_every_split_is_populated_and_heldout_is_a_minority(self):
@@ -324,7 +325,7 @@ class TestFixturesAreNotMistakenForDataflows:
         corpus by glob; the fixture directory must stay outside both."""
         curated = list((REPO_ROOT / "docs" / "examples").glob("[0-9][0-9]-*.json"))
         legacy = list((REPO_ROOT / "docs" / "examples" / "dataflows").glob("*.json"))
-        assert len(curated) == 45
+        assert len(curated) == 46
         assert len(legacy) == 34
         assert not any(".prompt.json" in p.name for p in curated + legacy)
 

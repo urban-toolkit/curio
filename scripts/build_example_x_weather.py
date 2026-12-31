@@ -670,7 +670,7 @@ def build() -> dict:
         "outcomes": ["map-difference", "lens-difference", "three-maps", "shown-now", "run-matrices", "time-values", "interval-bars"],
     } for which, one in MAPS.items()]
     return {"dataflow": {
-        "categories": {"city": ["Rio de Janeiro"], "topic": ["Climate and weather"], "complexity": ["Advanced"]},
+        "categories": {"city": ["Nova Friburgo"], "topic": ["Heat and climate"], "complexity": ["Advanced"]},
         "nodes": nodes, "edges": edges,
         "name": "x-weather: heavy rain in 160 weather runs",
         "description": (

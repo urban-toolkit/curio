@@ -92,6 +92,7 @@ pytestmark = pytest.mark.accounts
 SHIPPED = (
     "docs/examples/06-back-bay-road-sunlight.json",
     "docs/examples/48-urban-pulse-city-rhythms.json",
+    "docs/examples/49-x-weather-heavy-rain.json",
     "docs/examples/dataflows/scenarios.json",
     "docs/examples/dataflows/chicago-loop-shadow-towers.json",
     "docs/examples/dataflows/quad-cities-flood-vulnerability.json",
