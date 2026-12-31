@@ -41,8 +41,8 @@ def test_the_training_itself_learns_on_the_graphics_card(app_frontend, current_s
 
 def test_the_dataflow_of_the_views_makes_those_of_the_dataset(app_frontend, current_server, page, record_property):
     """In the open and from the street the same places and directions, and of each view the same shares, but for a few pixels
-    that another graphics card fills otherwise. Out of the walls another draw (``test_view_field_examples.py``), which sees
-    as much of each class."""
+    that another graphics card fills otherwise. Out of the walls the draw may be another one (``test_view_field_examples.py``),
+    which sees as much of each class."""
     import geopandas as gpd
     import numpy as np
 

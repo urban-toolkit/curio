@@ -58,7 +58,7 @@ out in the area's zone of UTM.
 | Looks at each height (`looks`) | 2 | In random directions |
 | Looks out of walls (`walls`) | 10,000 | From random points on the walls that face the open |
 | More looks from the lowest height (`street`) | 10,000 | From where people stand |
-| Seed (`seed`) | 1 | The same seed gives the same looks again. On another machine, those out of walls are others |
+| Seed (`seed`) | 1 | The same seed gives the same looks again. On another machine, those out of walls may be others |
 
 ## Train View Field
 

@@ -297,6 +297,7 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 - **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged. Add a few real blocks of a dense city, which are rougher than what one makes up.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
 - **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are. What a node trains is another network on each machine, so no saved picture can hang on it: the browser tests put one recorded training in its place ([`stand_ins.py`](../utk_curio/backend/tests/test_frontend/utils/stand_ins.py)).
+- **What ships comes out of Curio.** When a step's result ships as a dataset, take the table from a run of its dataflow, never from a script that does nearly the same. A test then makes it again and sets both side by side. Ours came from a script at first, which read the map almost as Curio does. It kept 60 trees too many, and 6 views in 100 were off by more than a point.
 - **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.
 - **As other people.** Run it in a new account, open it as a guest, and open its dashboard without signing in. Every number in the walkthrough comes from such a run, and a test holds the numbers.
 
