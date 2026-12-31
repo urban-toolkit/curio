@@ -69,6 +69,9 @@ TYPED = "a = [!! input_0 !!]\nb = [!! input_1 !!]\nprint(f'<<{a}|{b}>>')\nreturn
 RENUMBERED = TYPED.replace("input_0", "input_?").replace("input_1", "input_0")
 PRINTED = "<<11|31>>"
 
+#: The version the Provenance drawer marks as on the canvas.
+ON_THE_CANVAS = f'{PROVENANCE_ITEM}[data-provenance-current="true"]'
+
 ASSISTANT = "agent.curio.node-builder@1"
 
 
@@ -210,9 +213,8 @@ def test_a_joins_first_input_comes_back_with_its_results_as_the_version_before(
     made = history["versions"][len(was["versions"]):]
     assert [(v["kind"], v.get("restores")) for v in made] == [("graph", None), ("putBack", was["head"])], made
     assert (made[1]["parent"], history["head"]) == (was["head"], made[1]["id"])
-    panel = _open_versions(page)
-    current = panel.locator(f'{PROVENANCE_ITEM}[data-provenance-current="true"]')
-    expect(current).to_contain_text(re.compile(r"Put back version \d+"))
+    _open_versions(page)
+    expect(page.locator(ON_THE_CANVAS)).to_contain_text(re.compile(r"Put back version \d+"))
 
     # A reload finds the results where they were, and runs nothing.
     page.goto(f"{app_frontend.base_url}/dataflow/{session['project']['id']}")
@@ -269,7 +271,7 @@ def test_a_dataflow_not_saved_yet_goes_back_to_the_version_before_the_delete(
 
     def current_version() -> str:
         panel = _open_versions(page)
-        found = panel.locator(f'{PROVENANCE_ITEM}[data-provenance-current="true"]').get_attribute("data-provenance-item")
+        found = page.locator(ON_THE_CANVAS).get_attribute("data-provenance-item")
         page.get_by_role("button", name="Close Dataflow provenance", exact=True).click()
         panel.wait_for(state="detached", timeout=20000)
         return found
