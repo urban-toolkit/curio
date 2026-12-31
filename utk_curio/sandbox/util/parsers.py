@@ -517,6 +517,23 @@ def _holds_frames(mapping):
     return False
 
 
+def without_rows(value):
+    """*value* with each table inside it, in a dict or a list, as its columns
+    alone, with no rows: what a menu, or a dataset widget an input picks, reads
+    of that input (``/get``'s ``withoutRows``). No text it takes is in a table,
+    so a few words beside a large one are a small read. A table that is the
+    whole value keeps its rows. Tables are looked for where
+    :func:`_holds_frames` looks."""
+    def inside(held):
+        return held.iloc[:0] if isinstance(held, pd.DataFrame) else without_rows(held)
+
+    if isinstance(value, dict):
+        return {key: inside(cell) for key, cell in value.items()} if _holds_frames(value) else value
+    if isinstance(value, (list, tuple)) and any(_is_frame_or_raster(item) for item in value):
+        return type(value)(inside(item) for item in value)
+    return value
+
+
 def _raster_described(dataset):
     """What a chip's preview shows of the rasterio *dataset*
     (``rasters.described``), or None when GDAL cannot say: ``/get`` still

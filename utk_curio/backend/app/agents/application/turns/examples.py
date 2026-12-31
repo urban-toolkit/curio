@@ -38,6 +38,7 @@ from utk_curio import shipped
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.app.agents.domain import builtin
 from utk_curio.backend.app.agents.domain import contracts
+from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code, dataset_widget_ids
 from utk_curio.backend.app.execution.code_references import VEGA_LITE, normalize_widgets, widget_with_default
 from utk_curio.backend.app.projects import services as projects_services
@@ -60,6 +61,10 @@ TOP_K = 2
 #: alone, and the largest that fits, 10, about 13,900. An example that does not
 #: fit is left out; the next one in rank order may still fit.
 MAX_BLOCK_CHARS = 14_000
+#: The most characters of an example's line in the list (:func:`listing`). The
+#: list holds every example and has to fit in what a tool may answer
+#: (``tools.TOOL_RESULT_MAX_CHARS``); one read by its key has its whole line.
+LISTED_LINE_CHARS = 500
 #: Words shorter than this never count.
 MIN_WORD_LEN = 3
 #: Added to an example's score when it uses the attached node's template type.
@@ -474,9 +479,10 @@ def shown(example: Example) -> str:
 
 def listing(*, exclude=()) -> list[dict]:
     """The "Used" examples a run may read, in index order: each one's key,
-    title and line. *exclude* leaves examples out, as in ``select``."""
+    title and line, a long one by its start (:data:`LISTED_LINE_CHARS`).
+    *exclude* leaves examples out, as in ``select``."""
     return [
-        {"key": example.key, "title": example.entry.title, "line": example.entry.text}
+        {"key": example.key, "title": example.entry.title, "line": labels.fit(example.entry.text, LISTED_LINE_CHARS)}
         for example in used_examples()
         if not any(example.is_named_by(item) for item in exclude)
     ]

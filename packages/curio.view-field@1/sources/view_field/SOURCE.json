@@ -1,0 +1,40 @@
+{
+  "paper": "https://doi.org/10.1109/tvcg.2025.3635528",
+  "upstreams": [
+    {
+      "upstream": "https://github.com/urban-toolkit/neural-3d",
+      "commit": "612b27bf0bbf49e0d719253b87b036338ad1838f",
+      "files": {
+        "utils/scripts/architectures/torch_nerf_src/network/nerf.py": "d8ab29b63bab71c994621250d84571aeebfa735e5b78c81e2d2112e09f618411",
+        "utils/scripts/architectures/torch_nerf_src/signal_encoder/positional_encoder.py": "e9085a7e356854eecf601b3a5145ee83cd4806d33312562dd1674edb576a2ad6",
+        "utils/scripts/architectures/train_location_encoder.py": "d17b375c7f0cdfd679b3f763545c20660d63d3f6adc741e347faafbd458d3327",
+        "utils/gradient_walk_utils.py": "704f32a684c91d57ac45bbb5f36ddae4c6c8ac044a63fe4a1d812ab583410d73",
+        "utils/test_location_encoder.py": "aa3ceb7ff637f8279ab8b9b122e86b4c45e1e9861789dfe5c1c202a93c8e721e",
+        "utils/assets/data/semantics/models/encoder_100.pt": "2a3c9d6db94278da9a99666961a58238e1eaed90519d26ab08ec01d471e0bd6a"
+      }
+    },
+    {
+      "upstream": "https://github.com/StefanCobeli/visibility-data-generator",
+      "commit": "5747fe931788fe37e9e26f004cb203e0c0e8f315",
+      "files": {
+        "src/Experience/Utils/ScreenshotHelper.js": "3de5588a390c08e3abf8d763f529d916111430f7a3cfc9f4dd4ac52acf0ba9a2"
+      }
+    }
+  ],
+  "adaptations": [
+    "The method is written anew on PyTorch, SciPy and Shapely. No file is copied, and no trained network ships: one is trained for each area. The package's tests hold the network and the search to encoder_100.pt, the one that the original's server loads.",
+    "As the code: the encoded numbers of a view are split by frequency, the five low ones of its place and its direction first, the five high ones at the last layer. The paper's text sends the place in first and the direction last. On the original's own views the code's way learns better, 0.084 against 0.096 on places held out.",
+    "As the code: the encoding has no pi, the last hidden layer ends in ReLU, and a direction is three angles.",
+    "Changed: 20 passes of 256 views a step, at a rate of 0.002 that climbs and then falls to 0, in double precision, in place of 100 passes of 8 at 0.00001. The last layer starts at the mean of what is seen: without that, a training on a few thousand views can end with every share at 0. On the original's own views it takes a tenth of the time and is off by 0.083 at places held out, where the original's network is off by 0.091.",
+    "Changed: whole places are held out. The original holds single views out, whose neighbours from the same place it learned.",
+    "Changed: the places to look from start 2 m from a building and at 1.7 m, not 10 m and 5 m, go up to the tallest roof in the data, and come with looks out of walls and more from the street.",
+    "Mended: the shares of a view add up to 1. The original's add up to 0.77 to 1.32 on views it never saw.",
+    "Mended: a search moves the direction with the place, as the paper's Algorithm 1 does. The code draws a direction and keeps it.",
+    "Mended: a search ends inside the range asked for, as the paper says, a margin away from its ends. The code aims at its middle.",
+    "Mended: a search leaves the classes nobody asked for free. The code pulls them to 0.",
+    "Changed: a search stays on the area or the line it is handed, looks level unless told to tilt, keeps out of buildings, and hands on places that are some way apart, the deepest inside the range first.",
+    "Changed: a condition can be a formula of the shares. The code asks a second network about its perception metrics.",
+    "Left out: the search on a sphere, UMAP, the clusters of views, and the networks for perception metrics and for building materials.",
+    "The place is an input. The original's code holds the box, the origin and the largest height of its scene."
+  ]
+}

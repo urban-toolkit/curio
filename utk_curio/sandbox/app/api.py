@@ -61,6 +61,7 @@ from utk_curio.sandbox.util.parsers import (
     saved_output_kind,
     shape_saved_paths,
     stored_table_levels,
+    without_rows,
 )
 from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
@@ -316,7 +317,9 @@ def get_artifact():
     With ``maxRows``, a preview: each table in the value, on its own or in a
     dict, a list or a tuple, at any depth, is its first ``maxRows`` rows, read
     no further, and its own envelope says so (``preview``, ``previewRows`` and
-    ``totalRows``). What is no table goes whole.
+    ``totalRows``). What is no table goes whole. With ``withoutRows``, each
+    table inside a dict or a list is its columns alone
+    (:func:`~utk_curio.sandbox.util.parsers.without_rows`).
     """
     import traceback as _tb
 
@@ -401,6 +404,8 @@ def _envelope_here(art_id, session_id, max_rows):
         # output the producing session no longer owns.
         saved_paths = _saved_paths_of_read(art_id)
         raw = load_artifact(art_id, session_id=session_id, saved_paths=saved_paths, rows=max_rows)
+        if request.args.get('withoutRows'):
+            raw = without_rows(raw)
         stored_levels = None
         if isinstance(raw, _pd.DataFrame) and not is_geospatial_frame(raw):
             # Its index levels as its file stores them, as the Arrow route
@@ -427,7 +432,7 @@ def _envelope_read_in_a_child(art_id, session_id, isolation, max_rows=None):
             [reads.artifact(
                 art_id, session_id=session_id, saved_path=request.args.get('savedPath') or None, rows=max_rows,
             )],
-            {"filename": art_id}, isolation=isolation, **_read_for(),
+            {"filename": art_id, "withoutRows": bool(request.args.get('withoutRows'))}, isolation=isolation, **_read_for(),
         )
     except reads.ReadRefused as refused:
         return jsonify({

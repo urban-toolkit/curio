@@ -29,7 +29,7 @@ from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
 from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
-from utk_curio.backend.tests._support import tile2net_answers
+from utk_curio.backend.tests._support import tile2net_answers, view_field_training
 from utk_curio.backend.tests._support.tile_service import picture_of
 from utk_curio.backend.tests._support.tile_sources import autark_asks
 from utk_curio.backend.tests._unit_fixtures import app, client, db, tmp_curio, user_and_token  # noqa: F401 - fixtures
@@ -235,6 +235,24 @@ def test_a_package_that_a_removal_leaves_changed_is_told(stack):
         with stack.entered(stack.page):
             source = stack.package / tile2net_answers.SEGMENTATION
             source.write_text(source.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+
+
+def test_a_node_that_learns_hands_on_the_recorded_training_inside_the_block_alone(stack):
+    """The package is the one it was after it, and one that a removal leaves
+    changed is told."""
+    [package] = stand_ins.NODE_STAND_INS
+    folder = Path(shutil.copytree(REPO / "packages" / package, stack.package.parent / package, ignore=shutil.ignore_patterns("__pycache__")))
+    shipped, spec = _files(folder), {"dataflow": {"nodes": [], "edges": [], "packages": [package]}}
+
+    with stack.entered(None, spec):
+        planted = _files(folder)
+        assert {rel for rel in shipped if planted[rel] != shipped[rel]} == {view_field_training.LEARNING, "integrity.json"}
+        assert "def learn(numbers, shares, held_out, passes, seed)" in planted[view_field_training.LEARNING].decode("utf-8")
+
+    assert _files(folder) == shipped
+    with pytest.raises(AssertionError, match=f"{package} is not the package it was"):
+        with stack.entered(None, spec):
+            (folder / view_field_training.LEARNING).write_text("# changed\n", encoding="utf-8")
 
 
 def test_a_dataflow_that_lacks_nothing_asks_no_stack_and_leaves_its_page_alone(monkeypatch):

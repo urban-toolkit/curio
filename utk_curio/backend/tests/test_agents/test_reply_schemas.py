@@ -201,6 +201,24 @@ class TestDecoding:
         assert encoded["plot"] is None  # strict mode: every key, the optional ones null
         assert json.loads(reply.decode(json.dumps(encoded))) == document
 
+    def test_a_layer_taken_away_is_no_layer_of_both_cities(self):
+        """An impact layer's ``afterRef`` is null where nothing takes its place
+        in the second city, and left out where it stands in both. A strict reply
+        writes every key, so a word leaves this one out and its null is kept."""
+        from utk_curio.backend.tests.test_agents.test_autk_view_keys import IMPACT
+
+        reply = rs.autk_reply_schema(rs.FLAVOR_STRICT)
+        document = {"compute": [{**IMPACT, "layers": [
+            {"id": "city", "dataRef": "input_0", "type": "buildings"},
+            {"id": "gone", "dataRef": "input_1", "afterRef": None, "type": "buildings"},
+            {"id": "new", "dataRef": None, "afterRef": "input_2", "type": "buildings"},
+        ]}]}
+        encoded, dropped = reply.encode(document)
+        assert dropped == [] and jsonschema.Draft202012Validator(reply.schema).is_valid(encoded)
+        assert [layer["afterRef"] for layer in encoded["compute"][0]["layers"]] == [rs.LEFT_OUT, None, "input_2"]
+        assert json.loads(reply.decode(json.dumps(encoded))) == document
+        assert rs.LEFT_OUT in reply.schema["$defs"]["ImpactLayerSpec"]["properties"]["afterRef"]["description"]
+
     def test_a_reply_that_is_not_a_document_is_left_for_the_validator(self):
         reply = rs.autk_reply_schema(rs.FLAVOR_CLOSED)
         assert reply.decode("I cannot write this.") == "I cannot write this."
