@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write example 51, TaxiVis on New York's taxi trips: where do taxis drop
-people off, and pick hardly anyone up?
+off but rarely pick up?
 
     python scripts/build_example_taxivis.py [--out <file>]
 
@@ -33,7 +33,7 @@ sys.path[:0] = [str(REPO), str(REPO / "scripts")]
 from tidy_example_layout import _template_index, tidy_layout  # noqa: E402
 
 OUT = REPO / "docs" / "examples" / "51-taxivis-new-york-trips.json"
-NAME = "TaxiVis: where taxis drop people off and pick hardly anyone up"
+NAME = "TaxiVis: where taxis drop off but rarely pick up"
 PACKAGE = REPO / "packages" / "curio.trips@1"
 TRIPS_DATA, PLACES_DATA = "data.nyc.yellow-taxi-trips-2013-01", "data.taxivis.new-york-neighborhoods"
 STAMP = "2026-12-31T00:00:00Z"
@@ -328,7 +328,7 @@ hours = hours.reindex(pd.MultiIndex.from_product([queries["number"], ["start the
 
 # Each query, with how many of its trips start there and how many end there, and what the charts say above them.
 totals = series.pivot_table(index="number", columns="of", values="trips", aggfunc="sum")
-queries = queries[["number", "query"]].assign(shown=trips["shown"].iloc[0], currency=trips["currency"].iloc[0])
+queries = queries[["number", "query"]].assign(**{column: trips[column].iloc[0] for column in ("shown", "currency", "share")})
 return hours.merge(queries.join(totals, on="number"), on="number"), series, queries
 """
 
@@ -385,12 +385,13 @@ crs = area.estimate_utm_crs()
 west, south, east, north = area.to_crs(crs).total_bounds
 size = max(east - west, north - south) / 640
 shape = int(np.ceil((north - south) / size)), int(np.ceil((east - west) / size))
-trips, cells = matches.drop_duplicates("trip"), np.zeros((2, *shape), "float32")
-for band, end in enumerate(("start", "end")):
-    points = gpd.GeoSeries(gpd.points_from_xy(trips[f"{end}_lon"], trips[f"{end}_lat"]), crs=4326).to_crs(crs)
-    row, column = (north - points.y.to_numpy()) // size, (points.x.to_numpy() - west) // size
-    there = (row >= 0) & (row < shape[0]) & (column >= 0) & (column < shape[1])
-    np.add.at(cells[band], (row[there].astype(int), column[there].astype(int)), 1)
+trips, cells, points = matches.drop_duplicates("trip"), np.zeros((2, *shape), "float32"), []
+for band, end in zip(cells, ("start", "end")):
+    lon, lat = trips[[f"{end}_lon", f"{end}_lat"]].dropna().to_numpy().T
+    points.append(gpd.GeoSeries(gpd.points_from_xy(lon, lat), crs=4326).to_crs(crs).get_coordinates())
+    row, column = ((north - points[-1]["y"]) // size).astype(int), ((points[-1]["x"] - west) // size).astype(int)
+    there = row.between(0, shape[0] - 1) & column.between(0, shape[1] - 1)
+    np.add.at(band, (row[there], column[there]), 1)
 # The busiest 3% of the cells share the darkest color. It stands for as many trips on both maps: for the fewer of the two.
 most = min((np.quantile(band[band > 0], 0.97) for band in cells if band.any()), default=1)
 path = curio_output_file("where-trips-start-and-end.tif")
@@ -398,13 +399,23 @@ with rasterio.open(path, "w", driver="GTiff", height=shape[0], width=shape[1], c
                    crs=crs, transform=rasterio.transform.from_origin(west, north, size, size)) as raster:
     raster.write((cells.clip(0, most) / matches["share"].max()).astype("float32"))
 
+# Where both maps open: over all that is asked about, and over the trips' ends but for the farthest 2% on each side. A map
+# of Autark can stand at a row of a table and look its way. This row is over the middle and looks down, as high as a view of
+# 45 degrees needs on a map three quarters as wide as high.
+corners = [queries.to_crs(crs).total_bounds, pd.concat(points).quantile([0.02, 0.98]).to_numpy().ravel()]
+if np.isnan(corners).all():
+    corners = [[west, south, east, north]]
+(west, south), (east, north) = np.nanmin(corners, axis=0)[:2], np.nanmax(corners, axis=0)[2:]
+high = 1.08 * max(north - south, (east - west) / 0.75, 1000) / (2 * np.tan(np.pi / 8))
+seen_from = gpd.GeoDataFrame({"bearing": [0], "pitch": [-90]}, geometry=gpd.points_from_xy([(west + east) / 2], [(south + north) / 2], [high]), crs=crs)
+
 """ + SAMPLE + """
 # The two ends of the trips that the scatter plot draws, with the same amounts, by which a brush there lights them here.
 dots, ends = amounts.assign(match=rides["match"])[turn < 1500], {}
 for end in ("start", "end"):
     lon, lat = rides.loc[dots.index, f"{end}_lon"], rides.loc[dots.index, f"{end}_lat"]
     ends[f"{end}s"] = gpd.GeoDataFrame(dots, geometry=gpd.points_from_xy(lon, lat), crs=4326)[lon.notna() & lat.notna()]
-return {"area": area, "density": rasterio.open(path), "queries": queries[queries.geometry.notna()], **ends}
+return {"area": area, "seen_from": seen_from, "density": rasterio.open(path), "queries": queries[queries.geometry.notna()], **ends}
 """
 
 #: What *Small maps* can have a map for, and what each map can show.
@@ -423,16 +434,16 @@ for end in ("start", "end"):
     matches = matches.assign(**{f"{end}_x": points.x.to_numpy(), f"{end}_y": points.y.to_numpy()})
 asked = matches[matches["query"] == about]
 
-# One grid for every small map, 120 cells along its longer side. It holds the ends of the trips asked about and those of
-# every query, but for the farthest 2% on each side.
+# One grid for every small map, a square of 120 by 120 cells. It holds the ends of the trips asked about and those of every
+# query, but for the farthest 2% on each side.
 corners = []
 for held in (asked, matches):
     if len(held):
         corners.append([np.nanquantile(np.r_[held[f"start_{axis}"], held[f"end_{axis}"]], share) for share in (0.02, 0.98) for axis in "xy"])
 corners = np.array(corners or [area.to_crs(crs).total_bounds])
-(west, south), (east, north) = corners[:, :2].min(axis=0), corners[:, 2:].max(axis=0)
-size = max(east - west, north - south) / 120
-wide, high = (east - west) / size, (north - south) / size
+low, high = corners[:, :2].min(axis=0), corners[:, 2:].max(axis=0)
+side = max(*(high - low), 1000)
+(west, south), size = (low + high - side) / 2, side / 120
 
 # What there is a map for: each part of the day, each of the first 14 days, each weekday, and each query.
 days = pd.date_range(trips["started"].min().normalize(), min(trips["started"].max(), trips["started"].min() + pd.Timedelta(days=13)))
@@ -450,7 +461,7 @@ for split, (held, of, names) in splits.items():
     for show, here, end in (("where its trips go", "starts_here", "end"), ("where its trips come from", "ends_here", "start")):
         rows = held.assign(map=of + number, hour=held["started"].dt.hour)[held[here] & (of < len(names))]
         rows["x"], rows["y"] = (rows[f"{end}_x"] - west) // size, (rows[f"{end}_y"] - south) // size
-        inside = rows["x"].between(0, wide, inclusive="left") & rows["y"].between(0, high, inclusive="left")
+        inside = rows["x"].between(0, 119) & rows["y"].between(0, 119)
         cells.append(rows[inside].groupby(["map", "x", "y"], as_index=False).size().astype(int))
         first = pd.Series([4 * part if split == "part of the day" else 0 for part in range(len(names))])
         last = first + (3 if split == "part of the day" else 23)
@@ -463,10 +474,10 @@ for split, (held, of, names) in splits.items():
 maps, cells, hours = (pd.concat(rows, ignore_index=True) for rows in (maps, cells, hours))
 hours["trips"] = (hours["trips"] / trips["share"].iloc[0]).round().astype(int)
 maps = maps.merge(hours.groupby("map", as_index=False)["trips"].sum(), on="map")
-maps = maps.assign(wide=round(wide, 2), high=round(high, 2), key=maps["split"] + "/" + maps["show"] + "/" + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0])
+maps = maps.assign(key=maps["split"] + "/" + maps["show"] + "/" + maps["place"].astype(str), about=about, shown=trips["shown"].iloc[0])
 
 # The outlines of the places, to 20 metres, in cells.
-shapes = places.to_crs(crs).geometry.dropna().make_valid().clip_by_rect(west, south, east, north)
+shapes = places.to_crs(crs).geometry.dropna().make_valid().clip_by_rect(west, south, west + side, south + side)
 shapes = shapes[~shapes.is_empty].simplify(20).explode(ignore_index=True)
 outlines = shapes[shapes.geom_type == "Polygon"].exterior.get_coordinates().rename_axis("shape").reset_index()
 outlines["x"], outlines["y"] = ((outlines["x"] - west) / size).round(1), ((outlines["y"] - south) / size).round(1)
@@ -492,9 +503,9 @@ QUERY_MAP = {"map": a_map([
     {"dataRef": "places", "title": "Places", "color": "#8fa3b8", "opacity": 0.25, "stroke": "#5f7387", "isPick": True, "selectFields": ["place"]},
     {"dataRef": "regions", "title": "Regions", "color": LIT, "opacity": 0.15, "stroke": LIT},
     {"dataRef": "arrows", "title": "Arrows", "color": LIT, "width": 60},
-    # From *By place*, on the second circle: what the last run asked about.
+    # From *By place*, on the second circle: what the last run asked about. A legend would name the queries by their numbers.
     {"dataRef": "input_1_2", "title": "What is asked about", **BY_QUERY, "width": 130},
-])}
+], showUi={"legend": False})}
 
 
 def place_map(view: str, layer: dict) -> dict:
@@ -518,12 +529,13 @@ PLACE_MAPS = {
 
 def ends_map(table: str, band: int, title: str, color: str) -> dict:
     """One of the two maps: a band of the raster under the dots of one end of the sampled trips. The dots are faint, so that
-    the raster, which has every trip, reads first. A dot that a brush lights is drawn in full."""
+    the raster, which has every trip, reads first. A dot that a brush lights is drawn in full. A map opens on all that its
+    layers hold, and from there what is asked about would be a fifth of it. So both open where *Starts and ends* says."""
     return a_map([
         {"dataRef": "density", "title": title, "getFnv": f"band_{band}", "colorMapInterpolator": "interpolateYlOrRd", "legend": True},
         {"dataRef": "queries", "title": "What is asked about", **BY_QUERY, "width": 60},
         {"dataRef": table, "title": "1,500 trips of each query", "color": color, "opacity": 0.1, "pointSize": 45, "isPick": True, "selectFields": ["match"]},
-    ], id=table)
+    ], id=table, camera={"standAt": {"dataRef": "seen_from", "direction": {"bearing": "bearing", "pitch": "pitch"}}})
 
 
 END_MAPS = {
@@ -550,20 +562,28 @@ def at(field: str) -> dict:
 
 
 def key(table: str, width: int, columns: int = 0, height: int = 16, left: int = 0) -> dict:
-    """The queries' names beside their colors, from the table that holds them, in one row or in *columns*, from *left* of the
-    plot below. It stands in for a legend, whose colors would follow the queries that a brush leaves."""
-    across = {"calculate": f"{width} / {columns or 'datum.queries'}", "as": "room"}
-    turn = str(columns) if columns else "datum.queries"
+    """The queries' names beside their colors, from the table that holds them, from *left* of the plot below: in *columns*, or
+    in one row, where each has the room its name needs, or its share of it. It stands in for a legend, whose colors would
+    follow the queries that a brush leaves."""
+    if columns:
+        places = [
+            {"joinaggregate": [{"op": "count", "as": "queries"}]}, {"calculate": f"{width} / {columns}", "as": "room"},
+            {"calculate": f"((datum.number - 1) % {columns}) * datum.room - {left}", "as": "left"},
+            {"calculate": f"8 + min(17, {height} / ceil(datum.queries / {columns})) * floor((datum.number - 1) / {columns})", "as": "top"},
+        ]
+    else:
+        places = [
+            {"calculate": "36 + 7 * length(datum.query)", "as": "needs"}, {"joinaggregate": [{"op": "sum", "field": "needs", "as": "all"}]},
+            {"calculate": f"datum.needs * min(1, {width} / datum.all)", "as": "room"},
+            {"window": [{"op": "sum", "field": "room", "as": "right"}], "sort": [{"field": "number"}]},
+            {"calculate": f"datum.right - datum.room - {left}", "as": "left"}, {"calculate": "8", "as": "top"},
+        ]
     return {
-        "data": {"name": table}, "width": width - left, "height": height,
-        "transform": [
-            {"joinaggregate": [{"op": "count", "as": "queries"}]}, across,
-            {"calculate": f"((datum.number - 1) % {turn}) * datum.room - {left}", "as": "left"}, {"calculate": f"8 + min(17, {height} / ceil(datum.queries / {turn})) * floor((datum.number - 1) / {turn})", "as": "top"},
-        ],
+        "data": {"name": table}, "width": width - left, "height": height, "transform": places,
         "encoding": {"x": at("left"), "y": at("top"), "tooltip": {"field": "query", "type": "nominal", "title": "Query"}},
         "layer": [
             {"mark": {"type": "square", "size": 110, "opacity": 1, "xOffset": 6}, "encoding": {"color": QUERY_COLOR}},
-            {"mark": {"type": "text", "align": "left", "dx": 17, "fontSize": 13, "color": INK, "limit": {"expr": "datum.room - 24"}}, "encoding": {"text": {"field": "query", "type": "nominal"}}},
+            {"mark": {"type": "text", "align": "left", "dx": 17, "fontSize": 13, "color": INK, "limit": {"expr": "datum.room - 20"}}, "encoding": {"text": {"field": "query", "type": "nominal"}}},
         ],
     }
 
@@ -584,7 +604,7 @@ HEADING = {"fontSize": 14, "fontWeight": 600, "color": INK}
 
 #: The menus of the chart, as its document names them: each is a column's own name.
 AMOUNT, ACROSS, UP = "[!! amount !!]", "[!! across !!]", "[!! up !!]"
-PANE_WIDTH, PANE_HEIGHT, PANES_WIDTH = 246, 178, 594
+PANE_WIDTH, PANE_HEIGHT, PANES_WIDTH = 246, 139, 594
 #: An upright axis has its title over it, from left to right.
 OVER = {"titleAngle": 0, "titleAlign": "left", "titleAnchor": "end", "titleBaseline": "bottom", "titleX": -34, "titleY": -7}
 #: How many trips of a query each bar has, as a share of those of the query that are counted.
@@ -648,9 +668,10 @@ AMOUNT_MENUS = [
 # --- Places compared ---------------------------------------------------------
 
 ORDERS = ["the fewest starts for 100 ends", "the most trips"]
-SHOWN_PLACES, ROW = 21, 17
+SHOWN_PLACES, ROW = 19, 17
 RATIO_WIDTH, COUNT_WIDTH, NAMES_WIDTH, PLACES_WIDTH = 110, 66, 134, 326
 LIT_ROW = {"test": "datum.interacted === '1'"}
+SHORT = f"datum['{BALANCE}'] < 75"
 PLACE_ROW = {"field": "place", "type": "nominal", "sort": {"field": "by", "op": "min"}, "title": None}
 #: The places that the chart ranks, and their order. Of the ones with a number, the 40 where most trips end, or all of them by their trips.
 RANKED = [
@@ -704,11 +725,13 @@ PLACES_COMPARED = {
                         },
                         {"mark": {"type": "rule", "strokeDash": [6, 4], "strokeWidth": 1.5, "color": SOFT}, "encoding": {"x": {"datum": 100}, "y": {"value": 0}, "y2": {"value": "height"}}},
                         # The number stands at the end of its bar, and inside a long one.
-                        *(
-                            {"transform": [{"filter": f"datum['{BALANCE}'] {side} 75"}], "mark": {"type": "text", "align": align, "dx": dx, "fontSize": 12, "color": color},
-                             "encoding": {"x": {"field": BALANCE, "type": "quantitative"}, "text": {"field": BALANCE, "type": "quantitative", "format": ".0f"}}}
-                            for side, align, dx, color in (("<", "left", 4, INK), (">=", "right", -5, "#ffffff"))
-                        ),
+                        {
+                            "mark": {"type": "text", "fontSize": 12, "align": {"expr": f"{SHORT} ? 'left' : 'right'"}, "dx": {"expr": f"{SHORT} ? 4 : -5"}},
+                            "encoding": {
+                                "x": {"field": BALANCE, "type": "quantitative"}, "text": {"field": BALANCE, "type": "quantitative", "format": ".0f"},
+                                "color": {"condition": {"test": SHORT, "value": INK}, "value": "#ffffff"},
+                            },
+                        },
                         pick_a_row("ratios"),
                     ],
                 },
@@ -735,13 +758,13 @@ PLACES_COMPARED = {
             f"datum.interacted === '1' ? datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end' + (isValid(datum['{BALANCE}']) ? ', ' + format(datum['{BALANCE}'], '.0f') + ' for every 100' : ', too few to say') : 'Click a bar, or a place on a map, to find it on the other.'",
             "input_0", PLACES_WIDTH, {"window": [{"op": "row_number", "as": "lit_first"}], "sort": [{"field": "interacted", "order": "descending"}]}, {"filter": "datum.lit_first === 1"}, left=NAMES_WIDTH, color=INK),
     ],
-    "spacing": 5,
+    "spacing": 4,
     "config": CONFIG,
 }
 
 # --- By hour of the day ------------------------------------------------------
 
-HOUR_PANE, HOUR_HEIGHT, HOUR_COLUMNS = 228, 96, 5
+HOUR_PANE, HOUR_HEIGHT, HOUR_COLUMNS = 228, 90, 5
 
 
 def said_above(expression: str, y: int, **mark) -> dict:
@@ -761,7 +784,7 @@ BY_HOUR = {
             "transform": [{"filter": "datum.number === 1"}],
             "encoding": {"y": {"value": 8}},
             "layer": [
-                {"transform": [{"calculate": "'Trips by the hour they start, ' + datum.shown", "as": "says"}], "mark": {"type": "text", "align": "left", **HEADING}, "encoding": {"x": {"value": 0}, "text": {"field": "says", "type": "nominal"}}},
+                {"transform": [{"calculate": "'Trips by the hour they start, ' + datum.shown + (datum.share < 1 ? ', estimated from 1 trip in ' + format(1 / datum.share, ',.0f') : '')", "as": "says"}], "mark": {"type": "text", "align": "left", **HEADING}, "encoding": {"x": {"value": 0}, "text": {"field": "says", "type": "nominal"}}},
                 *(layer for word, color, x in (("start there", STARTS, 1080), ("end there", ENDS, 1190)) for layer in (
                     {"mark": {"type": "square", "size": 110, "opacity": 1, "color": color}, "encoding": {"x": {"value": x}}},
                     {"mark": {"type": "text", "align": "left", "fontSize": 13, "color": INK, "text": word}, "encoding": {"x": {"value": x + 11}}},
@@ -807,7 +830,7 @@ SERIES = {
     "km a trip": ("datum.kilometres / datum.trips", False), "minutes a trip": ("datum.minutes / datum.trips", False), "km an hour": ("60 * datum.kilometres / datum.minutes", False),
 }
 STEPS = {"hour": 1, "3 hours": 3, "6 hours": 6, "day": 24}
-DAYS_PANE, DAYS_HEIGHT, DAYS_WIDTH = 246, 110, 286
+DAYS_PANE, DAYS_HEIGHT, DAYS_WIDTH = 246, 95, 286
 MONEY = " || ".join(f"show === '{name}'" for name, (_, money) in SERIES.items() if money)
 THROUGH_THE_DAYS = {
     "$schema": VEGA,
@@ -849,21 +872,24 @@ SERIES_MENUS = [menu("show", "Show", "trips", [*SERIES]), menu("step", "In each"
 
 # --- Small maps --------------------------------------------------------------
 
-#: Where each small map lies: in one row or in two, whichever draws them larger, its name above it and its hours below.
+#: Where each small map lies: in one row or in two, whichever draws them larger, its name above it and its hours below, as tall as
+#: the room there lets them be.
 IN_PLACE = [
     {"filter": "datum.split === '[!! split !!]' && datum.show === '[!! show !!]'"},
-    {"calculate": "min((width / datum.of - 14) / datum.wide, (height - 104) / datum.high)", "as": "one"},
-    {"calculate": "min((width / ceil(datum.of / 2) - 14) / datum.wide, (height / 2 - 82) / datum.high)", "as": "two"},
+    {"calculate": "min(width / datum.of - 14, height - 93)", "as": "one"},
+    {"calculate": "min(width / ceil(datum.of / 2) - 14, height / 2 - 82)", "as": "two"},
     {"calculate": "datum.one >= datum.two ? 1 : 2", "as": "rows"},
-    {"calculate": "max(datum.one, datum.two)", "as": "cell"},
+    {"calculate": "max(datum.one, datum.two)", "as": "side"},
+    {"calculate": "datum.side / 120", "as": "cell"},
+    {"calculate": "min((height - 22) / datum.rows - datum.side - 39, 110)", "as": "tall"},
     {"calculate": "ceil(datum.of / datum.rows)", "as": "columns"},
     {"calculate": "(datum.place % datum.columns) * width / datum.columns", "as": "left"},
-    {"calculate": "44 + floor(datum.place / datum.columns) * (height - 24) / 2", "as": "top"},
-    {"calculate": "datum.left + datum.wide * datum.cell", "as": "right"},
-    {"calculate": "datum.top + datum.high * datum.cell", "as": "bottom"},
+    {"calculate": "40 + floor(datum.place / datum.columns) * (height - 22) / 2", "as": "top"},
+    {"calculate": "datum.left + datum.side", "as": "right"},
+    {"calculate": "datum.top + datum.side", "as": "bottom"},
 ]
 #: What a table of cells, of hours or of outlines takes from the table of the maps, by the number of a map or by its key.
-OF_A_MAP = ["split", "show", "place", "of", "wide", "high", "first", "last"]
+OF_A_MAP = ["split", "show", "place", "of", "first", "last"]
 
 
 def of_a_map(key: str) -> dict:
@@ -882,10 +908,10 @@ SMALL_MAPS = {
             "layer": [
                 {"mark": {"type": "rect", "color": "#eef1f5"}, "encoding": {"x": at("left"), "x2": {"field": "right"}, "y": at("top"), "y2": {"field": "bottom"}}},
                 {"transform": [{"calculate": "datum.top - 9", "as": "above"}], **written("name", "left", "above", fontWeight=600, color=INK, limit={"expr": "width / datum.columns - 8"})},
-                {"transform": [{"calculate": "datum.bottom + 50", "as": "below"}, {"calculate": "(datum.left + datum.right) / 2", "as": "middle"}, {"calculate": "format(datum.trips, ',.0f') + (datum.of > 7 ? '' : ' trips')", "as": "count"}],
+                {"transform": [{"calculate": "datum.bottom + 15 + datum.tall", "as": "below"}, {"calculate": "(datum.left + datum.right) / 2", "as": "middle"}, {"calculate": "format(datum.trips, ',.0f') + (datum.of > 7 ? '' : ' trips')", "as": "count"}],
                  **written("count", "middle", "below", align="center", fontSize=11.5)},
                 *(
-                    {"transform": [{"calculate": "datum.bottom + 50", "as": "below"}], **written(hour, side, "below", align=align, fontSize=11.5)}
+                    {"transform": [{"calculate": "datum.bottom + 15 + datum.tall", "as": "below"}], **written(hour, side, "below", align=align, fontSize=11.5)}
                     for hour, side, align in (("first", "left", "left"), ("last", "right", "right"))
                 ),
                 {
@@ -925,7 +951,7 @@ SMALL_MAPS = {
             "transform": [
                 of_a_map("map"), *IN_PLACE, {"joinaggregate": [{"op": "max", "field": "trips", "as": "most"}]},
                 {"calculate": "datum.left + (datum.hour - datum.first) / (datum.last - datum.first) * (datum.right - datum.left)", "as": "px"},
-                {"calculate": "datum.bottom + 42 - 34 * datum.trips / max(datum.most, 1)", "as": "py"},
+                {"calculate": "datum.bottom + 6 + datum.tall * (1 - datum.trips / max(datum.most, 1))", "as": "py"},
             ],
             "encoding": {"x": at("px"), "y": at("py")},
             "layer": [
@@ -944,14 +970,12 @@ SMALL_MENUS = [menu("split", "A map for each", "part of the day", SPLITS), menu(
 # ---------------------------------------------------------------------------
 
 GUIDE = """\
-**For every 100 trips that end in a neighborhood, how many start there?** Under 100, taxis bring more people than they take away.
+**For every 100 trips that end in a place, how many start there?** Under 100, taxis bring more people than they take away.
 
-- **Ask about** takes another place, or the trips from it to one other.
-- **Which trips** keeps some days, hours or amounts.
+- **Ask about** another place.
+- **Which trips**: pick days, hours or amounts.
 - Drag in **What trips are like** to light those trips on the maps.
-- Click a bar or a place on a map to find it on the other.
-
-The numbers stand for all trips. They are estimates from a sample.
+- Click a place to find it on the other views.
 """
 
 #: The widgets that stand for a whole value of a document, written without quotes.
@@ -1018,11 +1042,11 @@ LINKED = [
 #: The dashboard: where each pinned node stands, x, y, width and height. The page fits it into the window, so it is twice as wide as
 #: high, as a window is: the note and the controls, the two pairs of maps, then the charts.
 LAYOUT = {
-    "taxi-note": (0, 0, 350, 280), "asked-about": (0, 290, 350, 290), "trips-that-pass": (0, 590, 350, 744),
+    "taxi-note": (0, 0, 350, 278), "asked-about": (0, 288, 350, 306), "trips-that-pass": (0, 604, 350, 730),
     "place-maps": (360, 0, 1010, 662), "end-maps": (360, 672, 1010, 662),
-    "hours-of-the-day": (1380, 0, 1450, 262),
-    "places-compared": (1380, 272, 400, 600), "through-the-days": (1790, 272, 360, 600), "amount-panes": (2160, 272, 670, 600),
-    "small-maps": (1380, 882, 1450, 452),
+    "hours-of-the-day": (1380, 0, 1450, 254),
+    "places-compared": (1380, 264, 400, 560), "through-the-days": (1790, 264, 360, 560), "amount-panes": (2160, 264, 670, 560),
+    "small-maps": (1380, 834, 1450, 500),
 }
 #: The size on the canvas of the nodes that the dashboard does not have, where it is not the default.
 SIZES = {"drawn-queries": (640, 560), "query-map": (900, 780)}
@@ -1060,12 +1084,12 @@ def build() -> dict:
         "edges": edges,
         "name": NAME,
         "description": (
-            "Where do New York's taxis drop people off, and pick hardly anyone up? Match Trips, the node of the Trips package, takes the trips that start or end "
+            "Where do New York's taxis drop people off but rarely pick anyone up? Match Trips, the node of the Trips package, takes the trips that start or end "
             "in a place, in a region drawn on the map, or that go from one to another, and the views show where they go, at which hours, and what they are like. It is "
             "a port of TaxiVis, the system of Ferreira and others that Autark rebuilt, on a sample of the trips of January 2013. Its maps, its charts and their "
             "controls are on the dashboard: ask about another place, other days or hours, or drag over the trips of a chart to find them on the maps."
         ),
-        "task": "Find where taxis drop people off and pick hardly anyone up.",
+        "task": "Find where taxis drop people off but rarely pick anyone up.",
         "timestamp": 0,
         "provenance_id": "taxivis-new-york-trips",
         "packages": [PACKAGE.name],
