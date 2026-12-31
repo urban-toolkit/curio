@@ -158,11 +158,15 @@ function Editor() {
 /** What reaches the node from what is drawn in it, as React Flow and the room's lock hear it. */
 const heard = { onClick: jest.fn(), onKeyDown: jest.fn(), onFocus: jest.fn(), onContextMenu: jest.fn() };
 
+/** React Flow's own element, of a test that draws in its layers. */
+let flowElement: HTMLDivElement | null = null;
+
 /** React Flow holds the node, as the canvas's store does. */
 function Holds({ data }: { data: any }) {
   const store = useStoreApi();
   useLayoutEffect(() => {
-    store.getState().setNodes([{ id: "n1", position: { x: 0, y: 0 }, data }]);
+    store.getState().setNodes([{ id: "n1", position: { x: 40, y: 90 }, data }]);
+    if (flowElement) store.setState({ domNode: flowElement });
   }, [store, data]);
   return null;
 }
@@ -179,7 +183,7 @@ function draw(
         <NotebookViewContext.Provider value={{ on: notebook, laneX: new Map(), cellWidth: 1065, reveal: () => false }}>
         <CanvasLevelContext.Provider value={level}>
           <Holds data={given} />
-          <div {...heard}>
+          <div className="react-flow__node" data-id="n1" {...heard}>
             <NodeContainer
               data={given}
               nodeId="n1"
@@ -672,6 +676,66 @@ describe("zoomed out", () => {
     showPane("output");
     expect(card()).toHaveAttribute("data-curio-picture");
     expect(summary()).toBeNull();
+  });
+
+  describe("the name over a chart, a map or images", () => {
+    const caption = () => document.querySelector<HTMLElement>("[data-curio-caption-of]");
+    const name = () => caption()!.querySelector("[data-curio-summary-name]")!;
+    beforeEach(() => {
+      flowElement = document.createElement("div");
+      flowElement.innerHTML = '<div class="react-flow__edgelabel-renderer"></div>';
+      document.body.appendChild(flowElement);
+    });
+    afterEach(() => {
+      flowElement!.remove();
+      flowElement = null;
+    });
+    const drawPicture = (over = {}) => {
+      draw({ title: "Shade by hour", nodeType: HEAT }, { drawsPicture: true, ...over });
+      showPane("output");
+      zoom(0.3);
+    };
+
+    test("says what it is and how its last run went, outside its card and as wide", () => {
+      drawPicture({ output: { code: "error", content: "boom" } });
+      expect(card()).not.toContainElement(caption());
+      expect(name()).toHaveTextContent("Shade by hour");
+      expect(caption()!.querySelector("[data-curio-summary-type]")).toHaveTextContent("Heat · Maps");
+      expect(caption()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
+      expect(caption()!.style.width).toBe("525px");
+      expect(caption()!.style.transform).toContain("translate(40px, 90px)");
+      expect(caption()!.querySelector("button, .curio-node-play")).toBeNull();
+      zoom(0.8);
+      expect(caption()).toBeNull();
+    });
+
+    test("a press on it is made on the node, whose drag listens there, and a click on it is the node's", () => {
+      drawPicture();
+      const pressed = jest.fn();
+      card().addEventListener("mousedown", pressed);
+      fireEvent.mouseDown(name(), { button: 0, clientX: 7, clientY: 9, shiftKey: true });
+      expect(pressed).toHaveBeenCalledTimes(1);
+      expect(pressed.mock.calls[0][0]).toMatchObject({ button: 0, clientX: 7, clientY: 9, shiftKey: true, view: window });
+      fireEvent.mouseDown(name(), { button: 2 });
+      expect(pressed).toHaveBeenCalledTimes(1);
+      fireEvent.click(name());
+      expect(heard.onClick).toHaveBeenCalledTimes(1);
+      expect(caption()).toHaveClass("nopan");
+    });
+
+    test("a right-click on it opens the node's menu, whose Rename opens the field there", async () => {
+      drawPicture();
+      fireEvent.contextMenu(name(), { clientX: 20, clientY: 20 });
+      expect(rows()[0]).toBe("Run this node");
+      await act(async () => choose("Rename"));
+      expect(caption()).toContainElement(field());
+      const pressed = jest.fn();
+      card().addEventListener("mousedown", pressed);
+      fireEvent.mouseDown(field()!, { button: 0 });
+      expect(pressed).not.toHaveBeenCalled();
+      await userEvent.keyboard("Shadow{Enter}");
+      expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Shadow" })]]);
+    });
   });
 
   test("a node whose output is no picture has a summary, whatever pane shows", () => {

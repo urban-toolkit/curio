@@ -1,0 +1,76 @@
+/* A node's name over its chart or map while the canvas is zoomed out. 1em is
+   11 px on screen at any zoom, as in its summary (NodeSummary.module.css). */
+.caption {
+  position: absolute;
+  top: 0;
+  left: 0;
+  container-type: inline-size;
+  /* React Flow's layer takes no press. */
+  pointer-events: all;
+  font-family: var(--curio-font-family);
+  font-size: calc(11px / var(--curio-zoom, 1));
+  line-height: 1.3;
+  color: var(--curio-text-primary);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  /* Room for the mark on the icon's corner. */
+  padding: 0.5em 0 0.35em;
+}
+
+/* One line: a type that does not fit beside the name wraps out of sight. */
+.words {
+  flex: 1;
+  min-width: 0;
+  height: 1.3em;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.6em;
+  overflow: hidden;
+}
+
+.words:has(input) {
+  height: auto;
+}
+
+.name,
+.type {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-weight: 700;
+}
+
+.type {
+  color: var(--curio-text-secondary);
+}
+
+.field {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.1em 0.4em;
+  border: 0.09em solid var(--curio-top-bar-bg);
+  border-radius: 0.35em;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+  font: inherit;
+  font-weight: 700;
+}
+
+.field:focus {
+  outline: none;
+}
+
+/* Under 45 px wide: the icon alone. */
+@container (width < 4.1em) {
+  .words {
+    display: none;
+  }
+}

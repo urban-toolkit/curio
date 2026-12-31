@@ -73,6 +73,7 @@ import { ICodeData } from "types";
 import { NodeHeader } from "./nodes/NodeHeader";
 import { NodeIconTile } from "./nodes/NodeIconTile";
 import { NodeMenu, type NodeMenuAt } from "./nodes/NodeMenu";
+import { NodeCaption } from "./nodes/NodeCaption";
 import { NodeSummary, WhenFar } from "./nodes/NodeSummary";
 import { useHeldWhole } from "./nodes/useHeldWhole";
 import { NodeResizeHandle } from "./nodes/NodeResizeHandle";
@@ -506,6 +507,17 @@ export const NodeContainer = ({
         recordOutputsSoon?.();
     };
     const rename = (label: string) => updateDataNode(nodeId, { ...data, title: label });
+    // What stands for it zoomed out says: over its card, or over its picture.
+    const standIn = {
+        descriptor: packageDescriptor,
+        name: headerKindLabel,
+        typeLine,
+        typeTooltip,
+        mark: nodeMark(output, executed, stale),
+        renaming: renaming === "summary",
+        onRename: rename,
+        onRenamed: () => setRenaming(false),
+    };
     // A dashboard tile's title band: narrower than the canvas header, and the
     // only thing on the tile that can be dragged while the layout is unlocked.
     const dashboardTitleBandPx = 28;
@@ -1002,21 +1014,15 @@ export const NodeContainer = ({
                     </NodeHeaderSlotContext.Provider>
                 </div>
 
-                {/* Under a picture's name, its output shows alone. */}
                 {!noContent && !dashboardOn && !shownMinimized ? (
                     <WhenFar always={renaming === "summary"}>
-                        {held || inPicture ? null : (
+                        {held ? null : inPicture ? (
+                            <NodeCaption {...standIn} nodeId={nodeId} card={resizableRef} width={boxWidth} />
+                        ) : (
                             <NodeSummary
-                                descriptor={packageDescriptor}
-                                name={headerKindLabel}
-                                typeLine={typeLine}
-                                typeTooltip={typeTooltip}
+                                {...standIn}
                                 status={nodeStatusWord(output, stale) ?? (canPlay ? { text: "Not run yet", tone: "quiet" } : null)}
-                                mark={nodeMark(output, executed, stale)}
                                 run={canPlay ? run : undefined}
-                                renaming={renaming === "summary"}
-                                onRename={rename}
-                                onRenamed={() => setRenaming(false)}
                             />
                         )}
                     </WhenFar>
