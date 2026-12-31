@@ -23,8 +23,8 @@ const LAYOUT = {
   pencil: 26,
   pills: 60,
   compactPills: 24,
-  // Wider than anything: the tools take its place.
-  status: 500,
+  // One place with the tools, as wide as the wider.
+  status: 39,
   tabWords: 240,
   tabIcons: 150,
   menuAndBin: 70,
@@ -60,7 +60,11 @@ let fit: HeaderFit;
 
 /** A header as NodeHeader draws it; with *editing*, its title's field stands in
  *  the title's place, as EditableNodeHeaderLabel's does. */
-function Header({ resetKey = "title", editing = false }: { resetKey?: string; editing?: boolean }) {
+function Header({ resetKey = "title", editing = false, tabs = ["widgets", "grammar", "output"] }: {
+  resetKey?: string;
+  editing?: boolean;
+  tabs?: string[];
+}) {
   const [header, setHeader] = useState<HTMLElement | null>(null);
   fit = useHeaderFit(header, resetKey);
   return (
@@ -75,11 +79,15 @@ function Header({ resetKey = "title", editing = false }: { resetKey?: string; ed
       </span>
       {fit.bare ? null : <span data-part="pencil" />}
       <span data-part={fit.pillsCompact ? "compactPills" : "pills"} />
-      {fit.bare ? null : <span data-part="status" data-curio-node-status-word="true" />}
-      <span
-        data-testid="tools"
-        data-part={fit.bare ? "menuAlone" : fit.tabsInMenu ? "menuAndBin" : fit.tabIcons ? "tabIcons" : "tabWords"}
-      />
+      <span data-curio-header-end="true">
+        {fit.bare ? null : <span data-part="status" data-curio-node-status-word="true" />}
+        <span
+          data-testid="tools"
+          data-part={fit.bare ? "menuAlone" : fit.tabsInMenu ? "menuAndBin" : fit.tabIcons ? "tabIcons" : "tabWords"}
+        >
+          {tabs.map((key) => <a key={key} data-rr-ui-event-key={key} />)}
+        </span>
+      </span>
     </div>
   );
 }
@@ -195,6 +203,28 @@ test("the header is measured again when what sits beside the title grows, though
   layout.tabWords = LAYOUT.tabWords;
   sizeChanged(screen.getByTestId("tools"));
   expect(steps()).toBe(2);
+});
+
+test("a status word wider than the tools, as Needs a package beside the few a read-only canvas has, takes the room it needs", () => {
+  Object.assign(layout, { header: NEEDS.whole, status: LAYOUT.tabWords });
+  const { unmount } = render(<Header />);
+  expect(steps()).toBe(0);
+  unmount();
+  layout.status = LAYOUT.tabWords + 1;
+  render(<Header />);
+  expect(steps()).toBe(1);
+});
+
+test("a tab that goes measures the header anew, though the tabs are in the menu and no size changes", async () => {
+  layout.header = NEEDS.icons - 1;
+  const { rerender } = render(<Header />);
+  expect(steps()).toBe(3);
+  // One tab is left, which has room as a word.
+  layout.tabWords = 60;
+  await act(async () => {
+    rerender(<Header tabs={["output"]} />);
+  });
+  expect(steps()).toBe(0);
 });
 
 test("a new key, such as a new title or a pill gone, measures the header anew from its first step", () => {

@@ -16,8 +16,8 @@ export type HeaderFit = {
   tabIcons: boolean;
   /** The tabs and Minimize are in the node's menu alone. */
   tabsInMenu: boolean;
-  /** So are Rename and Delete node, and the header says no status: the menu
-   *  and the icon's check say the same. */
+  /** So are Rename and Delete node, and the header says no status: the icon's
+   *  check says Done, Play that the node runs, and its body why it failed. */
   bare: boolean;
 };
 
@@ -25,10 +25,10 @@ export type HeaderFit = {
 const STEPS = 4;
 
 /** What a header is measured by: its own width, the room its title has while
- *  its tools show, and the title's whole width. Null when there is nothing to
- *  measure: its title is being edited, its field in its place, or the header
- *  is not laid out (a minimized node). */
-function measure(header: HTMLElement): { width: number; room: number; whole: number } | null {
+ *  its tools show, the title's whole width, and which tabs it holds, shown or
+ *  not. Null when there is nothing to measure: its title is being edited, its
+ *  field in its place, or the header is not laid out (a minimized node). */
+function measure(header: HTMLElement): { width: number; room: number; whole: number; tabs: string } | null {
   const title = header.querySelector<HTMLElement>("[data-curio-node-title]");
   const width = header.clientWidth;
   if (!title || width === 0) return null;
@@ -36,13 +36,18 @@ function measure(header: HTMLElement): { width: number; room: number; whole: num
   const px = (value: string) => parseFloat(value) || 0;
   const gap = px(style.columnGap);
   let room = width - px(style.paddingLeft) - px(style.paddingRight);
-  for (const part of Array.from(header.children) as HTMLElement[]) {
-    // The status word gives its place to the tools.
-    if (part.contains(title) || part.hasAttribute("data-curio-node-status-word")) continue;
-    if (part.offsetWidth > 0) room -= part.offsetWidth + gap;
+  for (const part of partsOf(header)) {
+    if (part.contains(title)) continue;
+    // The status word and the tools have one place, as wide as the wider.
+    const taken = Math.max(...(isTheEnd(part) ? partsOf(part) : [part]).map((one) => one.offsetWidth));
+    if (taken > 0) room -= taken + gap;
   }
-  return { width, room, whole: title.scrollWidth };
+  const tabs = Array.from(header.querySelectorAll("[data-rr-ui-event-key]"), (tab) => tab.getAttribute("data-rr-ui-event-key"));
+  return { width, room, whole: title.scrollWidth, tabs: tabs.join() };
 }
+
+const partsOf = (box: HTMLElement) => Array.from(box.children) as HTMLElement[];
+const isTheEnd = (part: HTMLElement) => part.hasAttribute("data-curio-header-end");
 
 /**
  * How a node header makes room for its title, a step at a time, each taken
@@ -61,11 +66,11 @@ function measure(header: HTMLElement): { width: number; room: number; whole: num
  * editor, a font that loads. A step is undone, the last first, only once the
  * header is as wide as when it was taken plus what the title lacked then, so
  * the header never flickers between two steps. *resetKey* names what in the
- * header can change so that it has room again: when it changes, the header is
- * measured anew from its first step, before the page is drawn. While the title
- * is being edited or the header is not laid out, the steps stay as they are,
- * and a new key waits: the header is measured anew once the title is back or
- * the header is laid out, which may be a frame after it shows again.
+ * header can change so that it has room again: when it or a tab changes, the
+ * header is measured anew from its first step, before the page is drawn. While
+ * the title is being edited or the header is not laid out, the steps stay as
+ * they are, and a new key waits: the header is measured anew once the title is
+ * back or the header is laid out, which may be a frame after it shows again.
  */
 export function useHeaderFit(header: HTMLElement | null, resetKey: string): HeaderFit {
   // How many steps the header takes.
@@ -74,8 +79,8 @@ export function useHeaderFit(header: HTMLElement | null, resetKey: string): Head
   const [seen, setSeen] = useState("");
   // For each step taken, the header width at which it is undone.
   const undoneAt = useRef<number[]>([]);
-  // The resetKey the steps were taken for.
-  const takenFor = useRef(resetKey);
+  // The resetKey and the tabs the steps were taken for.
+  const takenFor = useRef("");
 
   useLayoutEffect(() => {
     if (!header || typeof ResizeObserver === "undefined") return;
@@ -85,13 +90,13 @@ export function useHeaderFit(header: HTMLElement | null, resetKey: string): Head
     read();
     const observer = new ResizeObserver(read);
     observer.observe(header);
-    for (const part of Array.from(header.children)) observer.observe(part);
-    // The title is replaced by its field and back in the box it sits in
-    // (EditableNodeHeaderLabel). That swap may change no size, so it is
-    // watched too.
-    const titleBox = header.querySelector<HTMLElement>("[data-curio-node-title-box]");
+    // The tools change size apart from their box, which they leave at rest.
+    for (const part of partsOf(header)) [part, ...(isTheEnd(part) ? partsOf(part) : [])].forEach((one) => observer.observe(one));
+    // The title that gives way to its field (EditableNodeHeaderLabel), and a tab
+    // that comes or goes while the tabs are in the menu, may change no size, so
+    // they are watched too.
     const swaps = typeof MutationObserver === "undefined" ? null : new MutationObserver(read);
-    if (titleBox) swaps?.observe(titleBox, { childList: true });
+    swaps?.observe(header, { childList: true, subtree: true });
     return () => {
       observer.disconnect();
       swaps?.disconnect();
@@ -101,8 +106,9 @@ export function useHeaderFit(header: HTMLElement | null, resetKey: string): Head
   useLayoutEffect(() => {
     const now = header && measure(header);
     if (!now) return;
-    if (takenFor.current !== resetKey) {
-      takenFor.current = resetKey;
+    const key = `${resetKey}|${now.tabs}`;
+    if (takenFor.current !== key) {
+      takenFor.current = key;
       if (step !== 0) {
         setStep(0);
         return;

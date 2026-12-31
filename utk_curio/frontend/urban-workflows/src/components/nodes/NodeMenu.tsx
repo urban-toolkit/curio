@@ -102,7 +102,8 @@ export function placeNodeMenu(
 
 /** React hands what happens in a portal to the parents of the component that
  *  opened it: here the node, which a click selects, an arrow key moves and the
- *  focus locks for everyone else in the room. */
+ *  focus locks for everyone else in the room. A key that comes up goes on: React
+ *  Flow, which saw it go down before the menu was there, waits for it. */
 const stop = (event: React.SyntheticEvent) => event.stopPropagation();
 const KEPT_FROM_THE_NODE = {
     onClick: stop,
@@ -113,7 +114,6 @@ const KEPT_FROM_THE_NODE = {
     onMouseDown: stop,
     onMouseUp: stop,
     onKeyDown: stop,
-    onKeyUp: stop,
     onFocus: stop,
     onBlur: stop,
 };
@@ -161,6 +161,8 @@ export function NodeMenu({
                     )
                 }
                 ariaLabel="Node menu"
+                // Over a drawer that stays open beside the canvas.
+                layer="overlay"
                 items={nodeMenuItems({ ...rows, listedIn })}
                 onSelect={(id) => (id === "reveal" ? showInPalette(descriptor) : onSelect(id))}
                 onDismiss={onDismiss}

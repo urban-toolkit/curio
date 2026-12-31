@@ -11,7 +11,7 @@
    outcomes, and the shared nodes carry both scenarios' circles. Collapsing
    the shared outcomes makes one box of cards, which the set keeps.
 3. A drawer opened over Define scenario: with a node picked, that node's
-   Provenance pill opens its runs in the provenance drawer, over Define.
+   menu's Provenance opens its runs in the provenance drawer, over Define.
    Escape closes the provenance drawer alone; Define still lists the node,
    and its Save saves the scenario.
 
@@ -259,7 +259,7 @@ def test_a_drawer_opened_over_define_scenario_closes_alone(
     picked = panel.get_by_role("region", name="Scenario-specific nodes").get_by_text(TITLES["real"])
     picked.wait_for(timeout=10000)
 
-    # The node beside the panel, then its Provenance pill: the provenance
+    # The node beside the panel, then Provenance in its menu: the provenance
     # drawer slides in over Define.
     page.evaluate("() => window.__curio_reactFlow.setViewport({ x: -270, y: 200, zoom: 0.6 })")
     page.wait_for_function(_LEFT_OF_DEFINE_JS, arg="real", timeout=10000)

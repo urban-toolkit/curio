@@ -115,7 +115,8 @@ export const NodeContainer = ({
     user?: any;
     setOutputCallback: any;
     sendCodeToWidgets?: any;
-    output?: ICodeData;
+    /** `waits`: a map that runs, but only waits for its tiles (hook/useNodeState). */
+    output?: ICodeData & { waits?: boolean };
     nodeWidth?: number;
     nodeHeight?: number;
     /** The notebook cell's width and least height, only in the notebook view;
@@ -423,6 +424,8 @@ export const NodeContainer = ({
         ? requestFor(ownersRequests, { dirName: `${itsPackage.packageId}@${itsPackage.major}`, nodeId })
         : undefined;
     const executed = nodeExecStatus[nodeId] === "executed";
+    // Its run goes on. A map that waits for its tiles keeps Play, which ends that wait.
+    const running = isLoading || (nodeRunStatus(output) === "running" && !output?.waits);
     const canPlay = sendCodeToWidgets != undefined && !disablePlay;
     const graphEdits = useGraphEditGates();
     // The name is its field, from the header's pencil or the node's menu.
@@ -443,6 +446,7 @@ export const NodeContainer = ({
         [
             headerKindLabel, canPlay, wideEnoughForWords,
             !!packageRequest, !!consumerSource, !!producerDataset, pinnedToDashboard,
+            !!consumerSource && !!requestFor(ownersRequests, { datasetId: consumerSource.datasetId }),
         ].join("|"),
     );
     const tabWords = wideEnoughForWords && !fit.tabIcons;
@@ -452,6 +456,7 @@ export const NodeContainer = ({
     // editor had for it then.
     const [menu, setMenu] = useState<{ at: NodeMenuAt; node: HTMLElement; editor: NodeEditorHandle | null } | null>(null);
     const closeMenu = useCallback(() => setMenu(null), []);
+    useEffect(closeMenu, [shownMinimized, closeMenu]);
     const openMenu = (at: NodeMenuAt, node: HTMLElement | null) => {
         if (node) setMenu({ at, node, editor: editorHandle.current });
     };
@@ -901,7 +906,7 @@ export const NodeContainer = ({
                         run={sendCodeToWidgets != undefined ? {
                             disablePlay: !!disablePlay,
                             storedResultOnly,
-                            isLoading,
+                            isLoading: running,
                             output,
                             stale: nodeExecStatus[nodeId] === "stale",
                             onPlay: (fresh) => playNodesUpTo(data.nodeId, { fresh }),
@@ -1014,7 +1019,8 @@ export const NodeContainer = ({
                         ...((data.suggestionType != "none" && data.suggestionType != undefined) ? {pointerEvents: "none"} : {})
                     }}
                     onClick={() => {
-                        if (!noContent) {
+                        // A press in the name's field that ends on the chip is the field's.
+                        if (!noContent && !renaming) {
                             const opened = clampNodeBox(nodeWidth, nodeHeight);
                             setCurrentNodeWidth(opened.width);
                             setCurrentNodeHeight(opened.height);
@@ -1082,7 +1088,7 @@ export const NodeContainer = ({
                     rows={{
                         type: typeLabel,
                         run: canPlay,
-                        running: !!isLoading,
+                        running,
                         rename: !sizeLocked && !noContent,
                         settings: hasPackageMetaHeader,
                         about: hasNodeDescription(packageDescriptor),

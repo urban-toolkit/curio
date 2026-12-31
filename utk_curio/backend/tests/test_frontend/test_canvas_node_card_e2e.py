@@ -161,8 +161,9 @@ _HEADER_JS = """(id) => {
     if (!header) return null;
     const kids = Array.from(header.children);
     const plays = Array.from(box.querySelectorAll('svg.fa-circle-play'));
-    const tools = header.querySelector(':scope > .curio-node-tools');
-    const status = kids.find((k) => /^(Done|Error)$/.test((k.textContent || '').trim()));
+    const tools = header.querySelector('.curio-node-tools');
+    const status = [...header.querySelectorAll('[data-curio-node-status-word]')]
+        .find((k) => /^(Done|Error)$/.test((k.textContent || '').trim()));
     const said = (selector) => {
         const el = kids[2] && kids[2].querySelector(selector);
         return el ? (el.textContent || '').trim() : '';
@@ -172,7 +173,7 @@ _HEADER_JS = """(id) => {
         icon: !!kids[1] && kids[1].matches('[data-curio-node-icon]') && !!kids[1].querySelector('svg'),
         title: said('[data-curio-node-title]'),
         type: said('[data-curio-node-type]'),
-        last: kids.length ? kids[kids.length - 1] === tools : false,
+        last: kids.length ? kids[kids.length - 1].lastElementChild === tools : false,
         status: status ? status.textContent.trim() : null,
         statusBeforeTools: !!status && !!tools
             && !!(status.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -206,7 +207,7 @@ _TOOLS_OPACITY_JS = """(id) => {
 #: node has. Null when the node has no tools.
 _TOOLS_ORDER_JS = """(id) => {
     const box = document.getElementById(`${id}resizable`);
-    const tools = box && box.querySelector(':scope > .curio-node-header > .curio-node-tools');
+    const tools = box && box.querySelector(':scope > .curio-node-header .curio-node-tools');
     if (!tools) return null;
     const buttons = Array.from(tools.querySelectorAll('button'));
     const last = tools.lastElementChild;

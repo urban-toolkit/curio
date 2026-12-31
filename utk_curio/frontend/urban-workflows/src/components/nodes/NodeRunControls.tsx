@@ -13,6 +13,7 @@ export interface NodeRunControlsProps {
     /** Which control. */
     part: "play" | "status";
     disablePlay: boolean;
+    /** The node runs: Play is a spinner. */
     isLoading: boolean;
     output?: ICodeData;
     /** The node's result is out of date. */
@@ -43,7 +44,14 @@ export function NodeRunControls({
         return (
             <span className="curio-node-play">
                 {isLoading ? (
-                    <Spinner animation="border" size="sm" className="curio-node-play-spinner" />
+                    <Spinner
+                        animation="border"
+                        size="sm"
+                        className="curio-node-play-spinner"
+                        role="img"
+                        aria-label="Running"
+                        data-tooltip="Running"
+                    />
                 ) : (
                     <FontAwesomeIcon
                         className={"nowheel nodrag"}

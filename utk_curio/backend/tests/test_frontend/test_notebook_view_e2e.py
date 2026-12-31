@@ -373,7 +373,7 @@ def _wait_for_column(page, ids: list[str], *, timeout_ms: int = 20000) -> list[d
 #: How visible a cell's tools (its tabs and its menu) are: the computed opacity
 #: of its header's group of tools.
 _TOOLS_OPACITY_JS = """(id) => {
-    const tools = document.querySelector(`[id="${id}resizable"] > .curio-node-header > .curio-node-tools`);
+    const tools = document.querySelector(`[id="${id}resizable"] > .curio-node-header .curio-node-tools`);
     return tools ? Number(getComputedStyle(tools).opacity) : null;
 }"""
 
@@ -726,7 +726,7 @@ def test_the_switch_shows_the_dataflow_as_a_column_of_cells(
     expect(page.locator("[data-curio-add-after]")).to_have_count(0)
     expect(page.locator(".react-flow__node .react-flow__handle")).not_to_have_count(0)
     expect(page.locator(".react-flow__node .react-flow__handle.connectable")).to_have_count(0)
-    expect(page.locator(".react-flow__node .curio-node-header > .curio-node-tools")).to_have_count(len(ORDER))
+    expect(page.locator(".react-flow__node .curio-node-header .curio-node-tools")).to_have_count(len(ORDER))
     expect(page.locator('.react-flow__node [data-tooltip="Delete node"]')).to_have_count(0)
     expect(page.locator("#notebook-run-all").get_by_role("button", name="Run all nodes")).to_be_visible()
 

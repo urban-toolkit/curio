@@ -108,7 +108,7 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 /* A node's header, on the canvas and in a notebook cell (NodeHeader): Play, the
-   node's icon, its name over what it is, its pills and its pin, then the word
+   node's icon, its name over what it is, its pin and its pills, then the word
    for its last run at the right end. While the pointer is over the node, or the
    node is selected, holds the focus or has its menu open, its tools take that
    word's place, and nothing else that shows at rest moves. */
@@ -127,8 +127,8 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 /* The hidden pencil keeps its room in the row, 26 px and the gap before it, and
-   lends it to the name (EditableNodeHeaderLabel). */
-.curio-node-header:has(> .curio-node-pencil) {
+   lends it to the name it follows (EditableNodeHeaderLabel). */
+.curio-node-header:has(> [data-curio-node-title-box] + .curio-node-pencil) {
   --curio-node-name-over: 32px;
 }
 
@@ -224,12 +224,24 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   line-height: 1;
 }
 
-/* The word for the node's last run. Never narrower than Delete node with its
-   line, so the name ends before the place Delete node shows in. */
-.curio-node-status {
+/* The header's right end: the word for the node's last run and the tools that
+   take its place, one over the other, as wide as the wider of the two. */
+.curio-node-end {
   flex: none;
-  min-width: 39px;
+  display: grid;
+  align-items: center;
+  justify-items: end;
   margin-left: auto;
+}
+
+.curio-node-end > * {
+  grid-area: 1 / 1;
+}
+
+/* The word is never narrower than Delete node with its line, so the name ends
+   before the place Delete node shows in. */
+.curio-node-status {
+  min-width: 39px;
   text-align: right;
   white-space: nowrap;
   font-size: var(--curio-font-size-xs);
@@ -252,21 +264,19 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 .curio-node-tools {
-  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
   width: max-content;
-  margin-left: auto;
 }
 
 /* Two arrangements at rest. With a pill or a pin after the name, the hidden
-   tools keep their room in the row and the word lies over it. Without, they
-   leave the row to the name and wait at the place they show in. */
-.curio-node-header[data-curio-keeps-room] > .curio-node-status,
+   tools keep their room in the row. Without, they leave the row to the name and
+   wait at the place they show in. */
 .curio-node-card:not(:hover, :focus-within, .is-selected, .has-menu)
-  .curio-node-header:not([data-curio-keeps-room]) > .curio-node-tools {
+  .curio-node-header:not([data-curio-keeps-room]) .curio-node-tools {
   position: absolute;
+  top: 5px;
   right: 4px;
 }
 
@@ -281,6 +291,14 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 
 .curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu) .curio-node-status {
   display: none;
+}
+
+/* Beside a pill or a pin the hidden word keeps its room too, or one wider than
+   the tools would let the pill move as it goes. */
+.curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu)
+  .curio-node-header[data-curio-keeps-room] .curio-node-status {
+  display: block;
+  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -350,9 +368,15 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   color: var(--curio-text-on-dark-muted) !important;
 }
 
-/* A node's menu has one width, whatever its rows say (NodeMenu). */
+/* A node's menu has one width, whatever its rows say (NodeMenu): a long name in
+   one is cut. */
 .curio-node-menu > [role="menu"] {
   width: 270px;
+}
+
+.curio-node-menu [role^="menuitem"] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* A node's code or spec sits in a light gray box, as a notebook's input does. */

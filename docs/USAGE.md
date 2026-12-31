@@ -438,7 +438,8 @@ node's kind, such as "Python Computation", and the line under it then shows the
 package alone, or the node's category for one of Curio's own. The icon has a
 green check while the node's result is up to date, and a word at the right says
 how its last run went: **Done**, **Running**, **Error**, or **Stale** when
-something its result was made from has changed since.
+something its result was made from has changed since. While the node runs, a
+spinner takes the place of its run button.
 
 While the pointer is over a node, or the node is selected, its buttons take that
 word's place: a pencil, which renames the node, the editor's tabs (code, widgets,
@@ -611,8 +612,8 @@ whose node has not run says which node to run.
 
 Drag a node's bottom-right corner to resize it. For someone who watches a dataflow,
 nodes keep their names and sizes and have no delete. A minimized node is a small chip with
-its icon and title, wrapped to the chip and cut short when it still doesn't fit;
-hover the title to read it whole. Drag the chip's bottom-right corner to resize
+its icon, its title and, under it, what the node is. The title is wrapped to the
+chip and cut short when it still doesn't fit; hover it to read it whole. Drag the chip's bottom-right corner to resize
 the chip alone: a larger chip shows more of the title, and the node opens back at its own size. The
 dataflow keeps it a chip at its size; click it to open the node again. Double-click a node where you
 would drag it, such as its header, to zoom the view onto it.

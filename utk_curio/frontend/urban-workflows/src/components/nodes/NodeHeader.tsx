@@ -47,12 +47,12 @@ export interface NodeHeaderProps {
 
 /**
  * A node's header, on the canvas and in a notebook cell alike: Play, the
- * node's icon, its name over what it is, its pills, its pin, and at the right
+ * node's icon, its name over what it is, its pin, its pills, and at the right
  * end the word for its last run.
  *
  * While the pointer is over the node, or the node is selected or holds the
- * focus, its tools take that word's place: the pencil right after the name,
- * and at the end the editor's tabs, Minimize, the node's menu and, set apart,
+ * focus, its tools take that word's place: the pencil after the name and its
+ * pin, and at the end the editor's tabs, Minimize, the node's menu and, set apart,
  * Delete node (Node.css). What shows at rest stays where it is. So a name
  * alone in its row runs on to the word, and the tools cut it as they show; one
  * with a pill or a pin after it stops where the tools leave it, or a press
@@ -99,6 +99,11 @@ export function NodeHeader({
                 onLabelCommit={(label) => onRename?.(label)}
                 keywordHighlighted={keywordHighlighted}
             />
+            {pinned ? (
+                <span className="curio-node-pin" role="img" aria-label="Pinned to the dashboard" data-tooltip="Pinned to the dashboard">
+                    <FontAwesomeIcon icon={faThumbtack} aria-hidden />
+                </span>
+            ) : null}
             {onRename && !fit.bare ? (
                 <HeaderIconButton
                     icon={faPen}
@@ -109,30 +114,27 @@ export function NodeHeader({
                 />
             ) : null}
             {pills}
-            {pinned ? (
-                <span className="curio-node-pin" role="img" aria-label="Pinned to the dashboard" data-tooltip="Pinned to the dashboard">
-                    <FontAwesomeIcon icon={faThumbtack} aria-hidden />
+            <span className="curio-node-end" data-curio-header-end="true">
+                {fit.bare ? null : (
+                    <span className="curio-node-status" data-curio-node-status-word="true">
+                        {run ? <NodeRunControls {...run} part="status" /> : null}
+                    </span>
+                )}
+                <span className="curio-node-tools">
+                    <span ref={tabSlotRef} className="curio-node-tabs" hidden={fit.tabsInMenu} />
+                    {onMinimize && !fit.tabsInMenu ? (
+                        <HeaderIconButton icon={faMinus} title="Minimize" onActivate={onMinimize} />
+                    ) : null}
+                    <HeaderIconButton
+                        ref={menuButton}
+                        icon={faEllipsis}
+                        title="Node menu"
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
+                        onActivate={() => menuButton.current && onMenu(menuButton.current)}
+                    />
+                    {fit.bare ? null : <NodeDeleteTool onDelete={onDelete} />}
                 </span>
-            ) : null}
-            {fit.bare ? null : (
-                <span className="curio-node-status" data-curio-node-status-word="true">
-                    {run ? <NodeRunControls {...run} part="status" /> : null}
-                </span>
-            )}
-            <span className="curio-node-tools">
-                <span ref={tabSlotRef} className="curio-node-tabs" hidden={fit.tabsInMenu} />
-                {onMinimize && !fit.tabsInMenu ? (
-                    <HeaderIconButton icon={faMinus} title="Minimize" onActivate={onMinimize} />
-                ) : null}
-                <HeaderIconButton
-                    ref={menuButton}
-                    icon={faEllipsis}
-                    title="Node menu"
-                    aria-haspopup="menu"
-                    aria-expanded={menuOpen}
-                    onActivate={() => menuButton.current && onMenu(menuButton.current)}
-                />
-                {fit.bare ? null : <NodeDeleteTool onDelete={onDelete} />}
             </span>
         </div>
     );

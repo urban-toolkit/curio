@@ -300,7 +300,7 @@ describe('Rasterization\'s Raster Calculator, as the repository ships it', () =>
     expect(runBehavior(calculatorPack(), '').filter((code) => code !== undefined)).toEqual([]);
   });
 
-  test('is a package node with its icon and the PACKAGE pill, and core holds no node or behavior of its own', async () => {
+  test('is a package node with its icon and a PACKAGE badge, and core holds no node or behavior of its own', async () => {
     const read = (dir: string) =>
       JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages', dir, 'manifest.json'), 'utf-8'));
     const templates = read('curio.rasterization@1').templates;

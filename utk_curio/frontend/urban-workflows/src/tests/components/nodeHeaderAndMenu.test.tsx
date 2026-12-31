@@ -162,7 +162,7 @@ function draw(
 ) {
   const given = { nodeId: "n1", nodeType: LOADER, ...data };
   const promptDescription = jest.fn();
-  const node = (
+  const node = (given: Record<string, unknown>) => (
     <ReactFlowProvider>
       <PackagePaletteProvider>
         <NotebookViewContext.Provider value={{ on: notebook, laneX: new Map(), cellWidth: 1065, reveal: () => false }}>
@@ -187,10 +187,10 @@ function draw(
       </PackagePaletteProvider>
     </ReactFlowProvider>
   );
-  const drawn = render(node);
+  const drawn = render(node(given));
   Object.values(heard).forEach((mock) => mock.mockClear());
   Object.values(editor).forEach((mock) => mock.mockClear());
-  return { ...drawn, promptDescription };
+  return { ...drawn, promptDescription, change: (more: Record<string, unknown>) => drawn.rerender(node({ ...given, ...more })) };
 }
 
 const header = () => document.querySelector<HTMLElement>(".curio-node-header")!;
@@ -264,13 +264,28 @@ describe("what the header says", () => {
     expect(header()).not.toHaveTextContent("Done");
   });
 
+  test("that it runs, by a spinner in Play's place, since its buttons take the word's", () => {
+    const { unmount } = draw({}, { output: { code: "exec", content: "" } });
+    expect(within(header()).getByRole("img", { name: "Running" })).toBeInTheDocument();
+    expect(header().querySelector("svg.fa-circle-play")).toBeNull();
+    openMenu();
+    expect(menuRows().filter((row) => (row as HTMLButtonElement).disabled).map(says)).toEqual(["Run this node", "Save output"]);
+    unmount();
+    // A map that only waits for its tiles keeps Play, which ends that wait.
+    draw({}, { output: { code: "exec", content: "", waits: true } });
+    expect(within(header()).queryByRole("img", { name: "Running" })).toBeNull();
+    expect(header().querySelector("svg.fa-circle-play")).not.toBeNull();
+  });
+
   test("the pin, and keeps its tools' room beside a pin or a pill, which then never moves", () => {
     const { unmount } = draw();
     expect(header()).not.toHaveAttribute("data-curio-keeps-room");
     unmount();
     mockFlow.dashboardPins = { n1: true };
     const pinned = draw();
-    expect(within(header()).getByRole("img", { name: "Pinned to the dashboard" })).toBeInTheDocument();
+    // Right after the name, with nothing hidden between them.
+    expect(within(header()).getByRole("img", { name: "Pinned to the dashboard" }).previousElementSibling)
+      .toHaveAttribute("data-curio-node-title-box");
     expect(header()).toHaveAttribute("data-curio-keeps-room", "true");
     pinned.unmount();
     mockFlow.dashboardPins = {};
@@ -343,6 +358,16 @@ describe("renaming", () => {
     await userEvent.keyboard("Trees{Enter}");
     expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Trees", minimized: true })]]);
   });
+
+  test("a press in the field that ends on the chip, as one that selects its text can, opens nothing", async () => {
+    draw({ title: "Parks", minimized: true });
+    fireEvent.contextMenu(chip()!, { clientX: 20, clientY: 20 });
+    await act(async () => choose("Rename"));
+    await userEvent.keyboard("Trees");
+    fireEvent.click(chip()!, { detail: 1 });
+    expect(field()).toHaveValue("Trees");
+    expect(mockFlow.updateDataNode).not.toHaveBeenCalled();
+  });
 });
 
 describe("a right-click", () => {
@@ -410,6 +435,30 @@ describe("the menu", () => {
     choose("Provenance");
     expect(editor.openProvenance).toHaveBeenCalledTimes(1);
     for (const [what, mock] of Object.entries(heard)) expect([what, mock.mock.calls.length]).toEqual([what, 0]);
+  });
+
+  test("lets a key that comes up in it go on to the page, where React Flow waits for one that went down before", () => {
+    const up = jest.fn();
+    document.addEventListener("keyup", up);
+    draw();
+    openMenu();
+    fireEvent.keyUp(menuRows()[0], { key: "Enter" });
+    document.removeEventListener("keyup", up);
+    expect(up).toHaveBeenCalledTimes(1);
+  });
+
+  test("lies over a drawer that stays open beside the canvas", () => {
+    draw();
+    openMenu();
+    expect(menu()!.style.zIndex).toBe("var(--curio-z-modal)");
+  });
+
+  test("closes when someone else folds the node", () => {
+    const { change } = draw();
+    openMenu();
+    change({ minimized: true });
+    expect(chip()).not.toBeNull();
+    expect(menu()).toBeNull();
   });
 
   test("runs, pins, saves, describes, folds and removes the node", () => {

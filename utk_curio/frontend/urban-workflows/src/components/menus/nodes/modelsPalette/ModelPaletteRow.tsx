@@ -1,4 +1,4 @@
-import React, { memo, useCallback } from "react";
+import React, { memo, useCallback, useSyncExternalStore } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useReactFlow, useStoreApi } from "reactflow";
 
@@ -11,7 +11,7 @@ import {
 } from "../../../../services/packages";
 import { modelLabelCount, modelRuntimeLabel } from "../../../models/catalog/modelFacts";
 import { resolveIconRef } from "../../../../registry/iconRegistry";
-import { tryGetNodeDescriptor } from "../../../../registry/nodeRegistry";
+import { subscribeToRegistry, tryGetNodeDescriptor } from "../../../../registry/nodeRegistry";
 import { focusLinkedNodes } from "../../../../utils/focusDatasetNodes";
 import { useNotebookViewContext } from "../../../../providers/flow/notebookViewContext";
 import { useToastContext } from "../../../../providers/ToastProvider";
@@ -20,6 +20,9 @@ import { PaletteRowMeta } from "../PaletteRowMeta";
 import packageStyles from "../toolsMenuPackagePalette/ToolsMenuPackagePalette.module.css";
 import { paletteItemAttrs } from "../toolsPaletteDismiss";
 import rowStyles from "./ModelPaletteRow.module.css";
+
+/** The icon a node's manifest names, or the cube until the registry has the node. */
+const iconOf = (templateId: string) => tryGetNodeDescriptor(templateId)?.icon ?? resolveIconRef(null);
 
 /**
  * One model package in the MODELS palette. Mirrors the Datasets and Agents
@@ -55,6 +58,8 @@ export const ModelPaletteRow = memo(function ModelPaletteRow({
     },
     [modelId, reactFlow, flowStore, showToast, reveal],
   );
+  // Read again once the registry has the nodes of a model just added.
+  useSyncExternalStore(subscribeToRegistry, () => model.templates.map(({ id }) => iconOf(id).iconName).join());
   if (!isModelPackage(model)) return null;
 
   return (
@@ -78,7 +83,7 @@ export const ModelPaletteRow = memo(function ModelPaletteRow({
         {model.templates.map(({ id }) => (
           <FontAwesomeIcon
             key={id}
-            icon={tryGetNodeDescriptor(id)?.icon ?? resolveIconRef(null)}
+            icon={iconOf(id)}
             className={rowStyles.avatarIcon}
           />
         ))}

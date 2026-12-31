@@ -12,6 +12,7 @@ one node:
   pointer, not the drawer's scrim;
 * a click on the node's header selects the node;
 * a mouse drag on the empty canvas pans it;
+* the node's menu, which reaches the panel, lies over it;
 * File opens on a plain click, and the drawer stays open after its Escape;
 * unpinned again, a click on the canvas lands on the scrim and closes the
   drawer, as before.
@@ -31,7 +32,10 @@ from playwright.sync_api import expect
 
 from .utils import (
     CANVAS_DROP_TARGET,
+    close_node_menu,
     drag_builtin_to_canvas,
+    node_menu,
+    press_header_button,
     require_owner_view,
     set_canvas_zoom,
     settled_viewport,
@@ -214,6 +218,18 @@ def test_a_pinned_drawer_leaves_the_canvas_and_the_top_bar_working(
     assert moved[0] > PAN[0] / 2 and moved[1] > PAN[1] / 2, (
         f"pinned, a drag of {PAN} on the canvas moved its viewport by {moved}"
     )
+
+    # The node, moved right by the drag, opens its menu beside it: over the
+    # panel, not under it. Its Escape is its own.
+    press_header_button(page, node, "Node menu")
+    expect(node_menu(page)).to_be_visible(timeout=5000)
+    menu = node_menu(page).bounding_box()
+    end = [menu["x"] + menu["width"] - 8, menu["y"] + menu["height"] / 2]
+    assert end[0] > panel_left, f"the menu, which ends at {end[0]}, does not reach the panel at {panel_left}: this proves nothing"
+    assert page.evaluate("([x, y]) => !!document.elementFromPoint(x, y)?.closest('[role=\"menu\"]')", end), (
+        f"pinned, the {opener} panel lies over the node's menu at {end}"
+    )
+    close_node_menu(page)
 
     # File opens on a plain click: no force, so the click must reach the button.
     page.locator(BAR).get_by_role("button", name="File menu", exact=True).click(timeout=5000)

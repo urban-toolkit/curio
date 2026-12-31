@@ -15,9 +15,12 @@ checked here, in the browser:
 3. The menu, by "..." and by a right-click, has one size at 20%, 50% and 200%
    zoom, stays in the window and never lies over its node.
 4. By keyboard, its arrows move through it and not the node, Escape gives the
-   focus back to its button, and Rename opens the name's field.
-5. A folded node keeps its icon and what it is, and opens from its menu.
-6. A node's icon is what its package's manifest names: with another name there,
+   focus back to its button, Rename opens the name's field, and Delete after it
+   still deletes the node.
+5. A node that runs says so with a spinner in Play's place, also while its
+   buttons have the place of the word that says it.
+6. A folded node keeps its icon and what it is, and opens from its menu.
+7. A node's icon is what its package's manifest names: with another name there,
    the palette, the canvas and the folded node show that icon.
 
 Run::
@@ -41,18 +44,23 @@ from .utils import (
     dismiss_toasts,
     end_routes,
     frame_node,
+    hold_node_execution,
     node_locator,
     node_menu,
+    open_node_menu,
     open_tools_palette,
     park_pointer,
     point_at_node,
     press_header_button,
+    release_node_execution,
     require_owner_view,
     run_node_and_wait,
     save_workflow_test_screenshot,
     select_node,
     settled_viewport,
     stub_login_and_enter_workflow,
+    wait_for_held_node_execution,
+    wait_for_node_done,
 )
 
 if TYPE_CHECKING:
@@ -131,7 +139,7 @@ _HEADER_JS = """(id) => {
     };
     const part = (selector) => header.querySelector(selector);
     const title = part('[data-curio-node-title]');
-    const tools = part(':scope > .curio-node-tools');
+    const tools = part('.curio-node-tools');
     const status = part('[data-curio-node-status-word]');
     const name = (el) => el.textContent.trim() || el.getAttribute('aria-label');
     const buttons = [...tools.querySelectorAll('.nav-link, button')].filter((el) => el.getClientRects().length > 0);
@@ -147,7 +155,8 @@ _HEADER_JS = """(id) => {
         still: {play: box(part('.curio-node-play')), icon: box(part('[data-curio-node-icon]')), pin: box(part('.curio-node-pin'))},
         title: box(title), type: box(part('[data-curio-node-type]')),
         titleShown: title.clientWidth, titleWhole: title.scrollWidth,
-        status: status && status.getClientRects().length > 0 ? status.textContent.trim() : null,
+        status: status && status.getClientRects().length > 0 && getComputedStyle(status).visibility === 'visible'
+            ? status.textContent.trim() : null,
         header: box(header), tools: box(tools), pencil: box(part('.curio-node-pencil')),
         buttons: buttons.map(name), takes,
     };
@@ -212,7 +221,9 @@ def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
         # What shows at rest keeps its place, and the name and its type are cut only at their end.
         for part, box in rest["still"].items():
             check(_same(box, pointed["still"][part]), f"{part} moved from {box} to {pointed['still'][part]}")
-        check((rest["still"]["pin"] is not None) == pinned, f"its pin is {rest['still']['pin']}")
+        pin = rest["still"]["pin"]
+        check((pin is not None) == pinned, f"its pin is {pin}")
+        check(not pin or 0 <= pin[0] - rest["title"][2] <= 8, f"its pin, {pin}, stands apart from its name, {rest['title']}")
         for part in ("title", "type"):
             start = [rest[part][k] for k in (0, 1, 3)], [pointed[part][k] for k in (0, 1, 3)]
             check(_same(*start), f"the {part} moved from {rest[part]} to {pointed[part]}")
@@ -363,6 +374,36 @@ def test_the_menu_has_one_size_at_any_zoom_and_never_lies_over_its_node(
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="menu", fit_reactflow=False)
 
 
+def test_a_node_that_runs_shows_it_where_play_was_with_the_pointer_still_there(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _enter(page, app_frontend, current_server, "node_header_runs")
+    frame_node(page, PYTHON, zoom=1.0)
+    settled_viewport(page)
+    node = node_locator(page, PYTHON)
+    play, spinner = node.locator("svg.fa-circle-play"), node.get_by_role("img", name="Running", exact=True)
+    point_at_node(page, PYTHON)
+    before = _header(page, PYTHON)["still"]["play"]
+    hold_node_execution(page)
+    try:
+        # A mouse's press of Play: the pointer stays there, so the buttons have the word's place.
+        play.click()
+        wait_for_held_node_execution(page)
+        expect(spinner).to_be_visible(timeout=10000)
+        expect(play).to_have_count(0)
+        running = _header(page, PYTHON)
+        assert running["shown"] and running["status"] is None and _same(running["still"]["play"], before), running
+        rows = open_node_menu(page, PYTHON)
+        expect(rows.get_by_role("menuitem", name="Run this node", exact=True)).to_be_disabled()
+        expect(rows.get_by_role("menuitemcheckbox", name="Save output", exact=True)).to_be_disabled()
+        close_node_menu(page)
+    finally:
+        release_node_execution(page)
+    wait_for_node_done(page, PYTHON, node_type="python-computation", timeout_ms=120000)
+    expect(play).to_be_visible()
+    expect(spinner).to_have_count(0)
+
+
 def test_the_menu_by_keyboard_moves_no_node_and_renames_one(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
@@ -403,6 +444,16 @@ def test_the_menu_by_keyboard_moves_no_node_and_renames_one(
     expect(node.locator("[data-curio-node-title]")).to_have_text("Shade by park")
     expect(node.locator("[data-curio-node-type]")).to_have_text("Dots with a range · Vega-Lite")
     assert page.evaluate(where, CHART) == before
+
+    # The canvas saw Enter go down on "..." and come up in the menu, so its own keys work at once.
+    opener.focus()
+    page.keyboard.press("Enter")
+    expect(rows.first).to_be_focused(timeout=5000)
+    page.keyboard.press("Escape")
+    expect(node_menu(page)).to_have_count(0)
+    expect(node).to_have_class(re.compile(r"\bselected\b"))
+    page.keyboard.press("Delete")
+    expect(node).to_have_count(0, timeout=5000)
 
 
 #: A folded node's chip beside the card it folds: their stripes, shadows and

@@ -4,7 +4,7 @@
  * drawn by the row said the same of every model.
  */
 import React from "react";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { faCrosshairs, faCube, faObjectUngroup } from "@fortawesome/free-solid-svg-icons";
 
@@ -23,17 +23,21 @@ const SEGMENT = "model.acme.sam/segment@1";
 const TRACK = "model.acme.sam/track@1";
 const NOT_HERE_YET = "model.acme.sam/count@1";
 
-function drawn(...ids: string[]) {
+/** Draws a model's row, and returns what reads its icons. */
+function draw(...ids: string[]) {
   const model = ddrnetPackage({ templates: ids.map((id) => template({ id, templateId: id.split(/[/@]/)[1] })) });
   const { container } = render(<ModelPaletteRow model={model} onOpenDetails={jest.fn()} />);
   const avatar = container.querySelector(".packageKindRowDrag")!;
-  return [...avatar.querySelectorAll("svg")].map((svg) => svg.getAttribute("data-icon"));
+  return () => [...avatar.querySelectorAll("svg")].map((svg) => svg.getAttribute("data-icon"));
 }
+const drawn = (...ids: string[]) => draw(...ids)();
+
+const register = (id: string, icon: typeof faCube) =>
+  registerNode({ id, icon, label: id, category: "computation", source: "package" } as unknown as NodeDescriptor);
 
 beforeAll(() => {
-  for (const [id, icon] of [[SEGMENT, faObjectUngroup], [TRACK, faCrosshairs]] as const) {
-    registerNode({ id, icon, label: id, category: "computation", source: "package" } as unknown as NodeDescriptor);
-  }
+  register(SEGMENT, faObjectUngroup);
+  register(TRACK, faCrosshairs);
 });
 
 test("one node, its icon", () => {
@@ -44,6 +48,9 @@ test("several nodes, the icon of each, in order", () => {
   expect(drawn(SEGMENT, TRACK)).toEqual([faObjectUngroup.iconName, faCrosshairs.iconName]);
 });
 
-test("a node the registry has not read yet, the cube", () => {
-  expect(drawn(NOT_HERE_YET)).toEqual([faCube.iconName]);
+test("a node the registry has not read yet, the cube, and its icon once it has", () => {
+  const icons = draw(NOT_HERE_YET);
+  expect(icons()).toEqual([faCube.iconName]);
+  act(() => register(NOT_HERE_YET, faCrosshairs));
+  expect(icons()).toEqual([faCrosshairs.iconName]);
 });

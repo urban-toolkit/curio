@@ -13,13 +13,15 @@ its tabs and Minimize are in the node's menu alone, and last so are Rename and
 Delete node, and its status goes.
 
 Three Python nodes, run, in the default box (525 px), 300 px wide and 200 px
-wide, the least a node takes, and two charts of a package, 340 px and 525 px
-wide, with one long name:
+wide, the least a node takes, and two charts of a package and two loaders with a
+DATASET pill, 340 px and 525 px wide, with one long name:
 
 * with the pointer away and with it over the node, each name shows at least its
   floor, 64 px, or whole when shorter, over the type, which names the package;
 * the name and Play each take a click with the pointer away: the hidden tools
   cover neither;
+* the pill is its icon alone on the narrow loader and whole on the wide one, and
+  takes a click in one place whether the pointer is over the node or not;
 * a node with room has its tabs in words; the 300 px one has neither tabs nor
   Minimize, and the 200 px one its menu alone;
 * what a header has no room for is in the node's menu, and works from there;
@@ -68,6 +70,7 @@ TITLE_FLOOR_PX = 64
 
 DEFAULT, W300, W200 = "header-default", "header-300", "header-200"
 CHART_340, CHART_525 = "narrow-chart", "wide-chart"
+PILL_340, PILL_525 = "narrow-loader", "wide-loader"
 LONG_NAME = "Mean accumulated shadow by scenario"
 CHART_TYPE = "Bars · Vega-Lite"
 #: Each node: the width of its box, and the buttons its header has under the
@@ -78,8 +81,14 @@ NODES = {
     W200: (200, ["Node menu"]),
     CHART_340: (340, ["Node menu", "Delete node"]),
     CHART_525: (525, ["Widgets", "Grammar", "Output", "Minimize", "Node menu", "Delete node"]),
+    PILL_340: (340, ["Node menu", "Delete node"]),
+    PILL_525: (525, ["Code", "Widgets", "Minimize", "Node menu", "Delete node"]),
 }
 CHARTS = (CHART_340, CHART_525)
+#: What each loader's pill says: nothing beside its icon where the name needs the room.
+PILLS = {PILL_340: "", PILL_525: "DATASET"}
+SAYS = {**{chart: CHART_TYPE for chart in CHARTS}, **{loader: "Data Loading" for loader in PILLS}}
+DATASET = {"datasetId": "data.utk.chicago-boundary", "title": "Chicago boundary", "format": "geojson", "origin": "published"}
 
 NAME = "A narrow node's header"
 
@@ -89,12 +98,14 @@ def _spec() -> dict:
     x = 0
     for node_id, (width, _buttons) in NODES.items():
         box = {} if width is None else {"width": width, "height": 350}
-        what = {"type": "curio.vega-lite/bars", "title": LONG_NAME} if node_id in CHARTS else {
-            "type": "curio.builtin/python-computation", "content": "return [1]",
-        }
+        what = {"type": "curio.builtin/python-computation", "content": "return [1]"}
+        if node_id in CHARTS:
+            what = {"type": "curio.vega-lite/bars", "title": LONG_NAME}
+        elif node_id in PILLS:
+            what = {"type": "curio.builtin/data-loading", "title": LONG_NAME, "content": "return [1]"}
         nodes.append({
             "id": node_id, "x": x, "y": 0, "in": "DEFAULT", "out": "DEFAULT", "goal": "",
-            "metadata": {"keywords": []}, **what, **box,
+            "metadata": {"keywords": [], **({"datasetSource": DATASET} if node_id in PILLS else {})}, **what, **box,
         })
         x += (width or 525) + 100
     return {"dataflow": {
@@ -117,7 +128,7 @@ _HEADER_JS = """(id) => {
     const header = box && box.querySelector(':scope > .curio-node-header');
     const title = header && header.querySelector('[data-curio-node-title]');
     const type = header && header.querySelector('[data-curio-node-type]');
-    const tools = header && header.querySelector(':scope > .curio-node-tools');
+    const tools = header && header.querySelector('.curio-node-tools');
     if (!header || !title || !type || !tools) return null;
     const rect = (el) => {
         const b = el.getBoundingClientRect();
@@ -130,6 +141,7 @@ _HEADER_JS = """(id) => {
         return !!hit && el.contains(hit);
     };
     const play = header.querySelector('svg.fa-circle-play');
+    const pill = header.querySelector('button[aria-label^="Reveal dataset "]');
     const name = (el) => el.textContent.trim() || el.getAttribute('aria-label');
     const buttons = [...tools.querySelectorAll('.nav-link, button')].filter((el) => el.getClientRects().length > 0);
     return {
@@ -145,6 +157,7 @@ _HEADER_JS = """(id) => {
         status: header.querySelectorAll('[data-curio-node-status-word]').length,
         titleTakesTheClick: takesTheClick(title),
         playTakesTheClick: takesTheClick(play),
+        pill: pill && {says: (pill.textContent || '').trim(), at: rect(pill), takesTheClick: takesTheClick(pill)},
         buttons: buttons.map(name),
         missed: buttons.filter((el) => !takesTheClick(el)).map(name),
     };
@@ -260,7 +273,7 @@ def test_a_narrow_node_shows_its_name_and_type_and_its_menu_has_what_its_header_
         assert h["titleTakesTheClick"] and h["playTakesTheClick"], (
             f"with nothing pointing at {node_id}, something covers its name or Play: {h}"
         )
-        assert h["type"] == (CHART_TYPE if node_id in CHARTS else "Compute"), f"{node_id} does not say what it is: {h}"
+        assert h["type"] == SAYS.get(node_id, "Compute"), f"{node_id} does not say what it is: {h}"
 
     for node_id, h in pointed.items():
         (left, top, right, bottom), (t_left, t_top, t_right, t_bottom) = h["header"], h["tools"]
@@ -270,6 +283,12 @@ def test_a_narrow_node_shows_its_name_and_type_and_its_menu_has_what_its_header_
         assert h["name"][2] <= t_left + 1, f"with the pointer over {node_id}, its tools reach its name: {h}"
         assert h["buttons"] == NODES[node_id][1], f"with the pointer over {node_id}, its header has {h['buttons']}"
         assert not h["missed"], f"with the pointer over {node_id}, {h['missed']} take no click where they are drawn: {h}"
+    # A pill keeps its place and takes a click there, with the pointer away and over its node.
+    for node_id, says in PILLS.items():
+        rest, over = at_rest[node_id]["pill"], pointed[node_id]["pill"]
+        assert rest and over and rest["says"] == over["says"] == says, f"{node_id}'s pill: {rest}, then {over}"
+        assert rest["takesTheClick"] and over["takesTheClick"], f"{node_id}'s pill takes no click: {rest}, then {over}"
+        assert all(abs(a - b) <= 1 for a, b in zip(rest["at"], over["at"])), f"{node_id}'s pill moved from {rest['at']} to {over['at']}"
     # The least node says its status with its icon's check alone.
     assert {node_id: h["status"] for node_id, h in at_rest.items()} == {node_id: int(node_id != W200) for node_id in NODES}
 
