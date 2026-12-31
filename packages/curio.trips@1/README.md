@@ -43,6 +43,7 @@ name, or one table, in any coordinate system. The columns say what each row is:
 | that is an area with no `place`, such as a region drawn in a Map Editor | that start or end inside it |
 | that is a line, an arrow | from what its first point lies in to what its last point lies in: the newest drawn region there, or else a place |
 | with a `start_place` and an `end_place` | from the first to the second. It needs no line |
+| that is a place or an area with one of the two | from it to the `end_place`, or from the `start_place` to it |
 | whose `counts` is `all` | every one. It needs no shape |
 
 - A row with no `query` asks for nothing. An arrow can still start or end in a
@@ -72,8 +73,11 @@ each query that takes it:
 | the others | The trip's own columns, with `start_place` and `end_place` |
 
 **`queries`**, a row for each query: `query`, `number`, how many `trips` it
-takes, and, as its shape, the outlines of its places and regions with its
-arrows. They are lines, so a map can draw them over anything.
+takes, `counts`, the end it asks about, and, as its shape, the outlines of its
+places and regions with its arrows. They are lines, so a map can draw them over
+anything. A query that asks about one end takes no trip by the other, which
+says nothing of how many there are: `counts` tells such an end, `start` or
+`end`, from one where no trip lies. It is `either` for all the others.
 
 Read one in the next node as `[!! input_0:trips !!]`, `[!! input_0:matches !!]`
 or `[!! input_0:queries !!]`.

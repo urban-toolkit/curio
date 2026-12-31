@@ -69,7 +69,7 @@ A dict of three tables, each by its key: `[!! input_0:matches !!]`.
 
 - `matches`, a row for each trip that a query takes: `match`, an id of its own; `query` and `number`, the query's name and its number from 1; `starts_here` and `ends_here`, whether the query takes the trip by its start and whether by its end; then the trip's columns, with `start_place` and `end_place`.
 - `trips`, all the trips that came in, with `start_place` and `end_place`, empty where an end lies in no place.
-- `queries`, a row for each query: `query`, `number`, how many `trips` it takes, and its outlines and arrows as lines.
+- `queries`, a row for each query: `query`, `number`, how many `trips` it takes, `counts`, the end it asks about (`start`, `end` or `either`), and its outlines and arrows as lines. Where `counts` is `start`, say nothing of the trips that end there: they were not asked for. The same goes for `end` and those that start there.
 
 Which one to count in:
 

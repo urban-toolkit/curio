@@ -74,7 +74,8 @@ def match_trips(trips, layers=None, trip="trip", start=("start_lon", "start_lat"
     - a line is an arrow. It asks for the trips from what its first point lies
       in to what its last point lies in: the newest drawn region there, else a
       place. With ``start_place`` and ``end_place`` a row names the two places
-      of an arrow, and needs no line.
+      of an arrow, and needs no line. A place or an area with one of them alone
+      is the other end itself.
 
     A drawn region with no query asks for nothing, and an arrow can still start
     or end in it. A line with no query asks for nothing. With no query
@@ -97,8 +98,9 @@ def match_trips(trips, layers=None, trip="trip", start=("start_lon", "start_lat"
     - the trip's own columns, with its two places.
 
     ``queries`` holds a row for each query: ``query``, ``number``, how many
-    ``trips`` it takes, and as its shape the outlines of its places and regions
-    and its arrows, all of them lines.
+    ``trips`` it takes, ``counts``, the end it asks about, ``start``, ``end``
+    or ``either``, and as its shape the outlines of its places and regions and
+    its arrows, all of them lines.
 
     It prints how many trips each query takes, and what may need mending, such
     as an arrow that ends in no place.
@@ -117,18 +119,21 @@ def match_trips(trips, layers=None, trip="trip", start=("start_lon", "start_lat"
     if bare and None in given:
         said.append(f"Places with no shape, so no end is found in them: {_listed(bare)}.")
     given = [places.numbered(_column(trips, name)) if name else None for name in given]
-    # The drawn regions are numbered on from the places.
+    # The drawn regions are numbered on from the places. One that two layers hold is one region.
     regions = (rows["number"] < 0) & (shapely.get_dimensions(rows["shape"].to_numpy()) == 2)
-    rows.loc[regions, "number"] = np.arange(regions.sum()) + len(places.values)
+    rows.loc[regions, "number"] = pd.factorize(shapely.to_wkb(rows["shape"][regions].to_numpy()))[0] + len(places.values)
     starts = _where(trips, start, given[0], rows, places, said, "start")
     ends = _where(trips, end, given[1], rows, places, said, "end")
+    written = [name for name in ("start_place", "end_place") if name in trips.columns and name not in (start_place, end_place)]
+    if written:
+        said.append(f"The trips have columns of their own named {_listed(written)}. The places found here are in their stead.")
     trips = trips.assign(start_place=places.named(starts.place), end_place=places.named(ends.place))
 
     asking = rows[rows["query"].notna()].groupby("query", sort=False)
     queries = [_taken(name, asked, rows, places, starts, ends, said) for name, asked in asking]
     if not queries:
         said.append("No row of a layer has a query, so there is one that takes every trip.")
-        queries = [_Query(ALL_TRIPS, np.arange(len(trips)), *np.ones((2, len(trips)), bool), None)]
+        queries = [_Query(ALL_TRIPS, np.arange(len(trips)), *np.ones((2, len(trips)), bool), EITHER, None)]
     names, sizes = [query.name for query in queries], [len(query.row) for query in queries]
     row, number = np.concatenate([query.row for query in queries]), np.repeat(np.arange(1, len(queries) + 1), sizes)
     own = {
@@ -146,7 +151,7 @@ def match_trips(trips, layers=None, trip="trip", start=("start_lon", "start_lat"
     return {
         "trips": trips,
         "matches": trips.iloc[row].reset_index(drop=True).assign(**own)[[*own, *(name for name in trips.columns if name not in own)]],
-        "queries": gpd.GeoDataFrame({"query": names, "number": np.arange(1, len(queries) + 1), "trips": sizes},
+        "queries": gpd.GeoDataFrame({"query": names, "number": np.arange(1, len(queries) + 1), "trips": sizes, "counts": [query.counts for query in queries]},
                                     geometry=[query.lines for query in queries], crs=DEGREES),
     }
 
@@ -338,12 +343,14 @@ def _points(trips, columns):
 
 class _Query(NamedTuple):
     """A query: the *row* of each trip it takes, whether it takes it by its
-    start and whether by its end, and what it asks about, as lines."""
+    start and whether by its end, the end it asks about, and what it asks
+    about, as lines."""
 
     name: str
     row: np.ndarray
     by_start: np.ndarray
     by_end: np.ndarray
+    counts: str
     lines: shapely.Geometry | None
 
 
@@ -351,6 +358,8 @@ def _taken(name, asked, rows, places, starts, ends, said):
     """What the rows *asked* of the query *name* take together."""
     by_start, by_end = np.zeros((2, len(starts.place)), bool)
     about, arrows, names = [], [], list(places.numbers)
+    # The one end that every row asks about. An arrow asks about both.
+    counts = {row.counts if not (row.start_place or row.end_place) and row.counts in (START, END) and shapely.get_dimensions(row.shape) != 1 else EITHER for row in asked.itertuples()}
     for row in asked.itertuples():
         if row.counts == ALL:
             by_start[:] = by_end[:] = True
@@ -368,7 +377,7 @@ def _taken(name, asked, rows, places, starts, ends, said):
             by_start |= along
             by_end |= along
             about += [one, other]
-            arrows.append(row.shape)
+            arrows.append(row.shape if shapely.get_dimensions(row.shape) == 1 else None)
         elif row.number >= 0:
             if row.counts != END:
                 by_start |= starts.inside(row.number)
@@ -381,15 +390,19 @@ def _taken(name, asked, rows, places, starts, ends, said):
     taken = np.flatnonzero(by_start | by_end)
     # A shape that two layers hold is drawn once.
     shapes = dict.fromkeys([*rows["shape"][rows["number"].isin(about)], *arrows])
-    return _Query(name, taken, by_start[taken], by_end[taken], _lines(list(shapes)))
+    return _Query(name, taken, by_start[taken], by_end[taken], counts.pop() if len(counts) == 1 else EITHER, _lines(list(shapes)))
 
 
 def _joined(arrow, rows, places):
-    """The numbers of what an arrow starts in and what it ends in, None for nothing."""
+    """The numbers of what an arrow starts in and what it ends in, None for
+    nothing. A place or an area that names one end is the other."""
+    named = [places.numbers.get(called) if called else None for called in (arrow.start_place, arrow.end_place)]
+    if arrow.number >= 0:
+        return [number if called else arrow.number for called, number in zip((arrow.start_place, arrow.end_place), named)]
     parts = shapely.get_parts(arrow.shape) if shapely.get_dimensions(arrow.shape) == 1 else [None]
     points = shapely.get_point(parts[0], 0), shapely.get_point(parts[-1], -1)
-    return [places.numbers.get(called) if called else _under(point, rows, len(places.values))
-            for called, point in zip((arrow.start_place, arrow.end_place), points)]
+    return [number if called else _under(point, rows, len(places.values))
+            for called, number, point in zip((arrow.start_place, arrow.end_place), named, points)]
 
 
 def _under(point, rows, first_region):

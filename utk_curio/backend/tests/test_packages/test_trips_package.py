@@ -252,7 +252,7 @@ def test_with_no_query_it_takes_every_trip_as_autark_does(recorded, node, city):
     asked = [answer for answer in recorded["answers"] if answer["case"] == "all trips"]
     assert [_digest(matches["id"][_in(answer["window"], matches["pickup_t"])]) for answer in asked] == [answer["digest"] for answer in asked]
     assert len(asked) == 3
-    assert queries.drop(columns="geometry").to_dict("records") == [{"query": "All trips", "number": 1, "trips": 144_897}]
+    assert queries.drop(columns="geometry").to_dict("records") == [{"query": "All trips", "number": 1, "trips": 144_897, "counts": "either"}]
 
 
 def test_four_groups_of_neighborhoods_by_both_ends_and_every_trip_beside_them(node, city):
@@ -529,6 +529,44 @@ def test_a_place_of_several_pieces_and_a_place_asked_for_again(node):
     assert taken["again"] == {**{trip: (True, False) for trip in "abce"}, "f": (False, True)}
     lines = out["queries"].geometry
     assert [len(shape.geoms) for shape in lines] == [2, 4], "each piece once, and the two triangles of D"
+
+
+def test_a_query_says_which_end_it_asks_about(node):
+    """No trip by an end that is not asked about is no zero. An arrow asks about both ends, and so do two rows of which each asks about one."""
+    asked = _rough_questions()
+    both = asked.iloc[[0, 0]].assign(query="each its own", counts=["start", "end"])
+    out = node(_rough_trips(), {"places": _rough_area(), "asked": asked, "both": both}, **ROUGH)
+    assert dict(zip(out["queries"]["query"], out["queries"]["counts"])) == {
+        "from 11": "start", "at 11": "either", "11 to 12": "either", "to nowhere": "either", "drawn": "end", "from 13": "start", "14": "either", "each its own": "either"}
+    assert node(_rough_trips(), None, **ROUGH)["queries"]["counts"].tolist() == ["either"]
+
+
+def test_a_place_or_a_region_with_the_name_of_one_end_goes_there_or_comes_from_it(node):
+    """So the places and the regions of a query can all start for one place, with no line drawn from each."""
+    import geopandas as gpd
+    import shapely
+
+    w, s = WEST, SOUTH
+    half = shapely.box(w + .012, s, w + .018, s + .01)
+    asked = gpd.GeoDataFrame({
+        "query": ["11 to 12", "region to 11", "11 to region", "nowhere"], "place": [11, None, None, 11],
+        "start_place": [None, None, 11, None], "end_place": ["12", 11, None, "99"],
+    }, geometry=[None, half, half, None], crs=4326)
+    out = node(_rough_trips(), {"places": _rough_area(), "asked": asked}, **ROUGH)
+    assert _taken(out, "corrida") == {"11 to 12": {"a": (True, True)}, "region to 11": {"b": (True, True)}, "11 to region": {"a": (True, True)}, "nowhere": {}}
+    # A region asked for again is still the older of two.
+    regions = gpd.GeoDataFrame({"query": ["large", None], "counts": "either"}, geometry=[shapely.box(w + .01, s, w + .02, s + .01), half], crs=4326)
+    arrow = gpd.GeoDataFrame({"query": ["arrow"]}, geometry=[shapely.LineString([(w + .005, s + .005), (w + .015, s + .008)])], crs=4326)
+    trips = _rough_trips()
+    trips.loc[0, "para_lon"] = w + .011
+    layers = {"places": _rough_area(), "regions": regions, "arrows": arrow, "again": regions.iloc[:1].assign(query="again")}
+    assert _taken(node(trips, layers, **ROUGH), "corrida")["arrow"] == {}
+
+
+def test_places_of_the_trips_own_are_told_when_they_are_written_over(node, capsys):
+    out = node(_rough_trips().assign(start_place="their own"), {"places": _rough_area()}, **ROUGH)
+    assert _places(out, "corrida") == ROUGH_PLACES
+    assert "columns of their own named start_place. The places found here are in their stead." in capsys.readouterr().out
 
 
 def test_no_layer_no_trip_and_columns_that_a_match_has_too(node, capsys):
