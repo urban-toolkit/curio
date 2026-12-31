@@ -55,6 +55,7 @@ import { type NodeType, SupportedType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
 import { noteCodeEdit } from "../../utils/references/codeEdits";
 import { OUT_OF_DATE, runKeyOf } from "../../utils/references/runKeys";
+import { bringsNothingNew } from "../../utils/restoredInput";
 import { normalizeScenarios } from "../../utils/scenarios/scenarioModel";
 import { normalizeScenarioSets } from "../../utils/scenarios/scenarioSets";
 
@@ -433,6 +434,26 @@ describe("on a dataflow the server keeps", () => {
         // What the join made of the one input it had is not what it makes of two.
         expect(api.nodeExecStatus.t).toBe("stale");
         expect(node("t").data.output.content).toBe("Saved to file: result-t-again");
+    });
+
+    test("what an Undo or another tab's connection hands over is only shown here: no run of the node it reaches", async () => {
+        await open(true);
+        await allRan();
+        const [ofJoin, ofMap] = [node("t").data.input, node("u").data.input];
+        expect(bringsNothingNew(ofJoin, undefined)).toBe(false);
+        await del(["a"]);
+        await undo();
+        expect(reads("t")).toEqual(["result-a", "result-b"]);
+        expect(node("t").data.input).not.toBe(ofJoin);
+        expect(bringsNothingNew(node("t").data.input, undefined)).toBe(true);
+
+        await fromAnotherTab((df) => {
+            df.edges.push({ id: "b-u", source: "b", target: "u", sourceHandle: "out", targetHandle: "in_1" });
+        });
+        expect(reads("u")).toEqual(["result-t", "result-b"]);
+        expect(bringsNothingNew(node("u").data.input, ofMap)).toBe(true);
+        await ran("b", "result-b-again");
+        expect(bringsNothingNew(node("u").data.input, ofMap)).toBe(false);
     });
 
     test("a node edited since it ran comes back out of date, with the result it had", async () => {

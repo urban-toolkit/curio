@@ -603,7 +603,7 @@ def test_a_hosted_guests_run_all_uses_curios_results_and_makes_no_copy(
     current_server: str,
     browser,
 ):
-    """The page notes each draw of the chart in the dataflow's history, which
+    """The page notes each run of the chart in the dataflow's history, which
     is the guest's copy's: it makes none for that either."""
     assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
     dataflow = _curios_bars(current_server)
