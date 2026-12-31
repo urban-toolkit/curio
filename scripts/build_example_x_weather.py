@@ -557,7 +557,8 @@ MAPS_SPEC = {
 LINES_WIDGETS = [tick("bands", "Bands of twice the spread, for a mean or a quantile", True), tick("usual", "Keep the usual range of the values in view")]
 RUNS_WIDGETS = [menu("colors", "Colors", "blues", ["blues", "purples", "greens", "greys", "viridis"])]
 MAPS_WIDGETS = [
-    ends("scale", "Scale of maps 1 and 2", [0, 30]), menu("colors", "Their colors", "Blues", ["Blues", "Purples", "Greens", "Greys", "Viridis"]),
+    # Low shares are most of a map, so the scale ends where the storm's hour does. At other hours a few cells lie past it, which the label says.
+    ends("scale", "Scale of maps 1 and 2: a cell past its end has the darkest color", [0, 30]), menu("colors", "Their colors", "Blues", ["Blues", "Purples", "Greens", "Greys", "Viridis"]),
     tick("hidden", "Hide the lens", True),
     ends("lens_scale", "Scale of maps 1 and 2 inside the lens", [0, 100]), menu("lens_colors", "Their colors inside the lens", "Reds", ["Reds", "Oranges", "YlOrBr", "Greys", "Viridis"]),
 ]
@@ -655,17 +656,17 @@ TILES = {
     # To the left, the question, its answer, and what is asked. Each map's scheme has the frame of its scenario around it, with its name above.
     "runs-guide": (0, 0, 690, 260), "time-values": (0, 270, 480, 280), "two-variables": (490, 270, 200, 280),
     "map-1-scheme": (18, 606, 200, 150), "map-2-scheme": (262, 606, 200, 150), "chosen-time": (488, 606, 202, 150),
-    "measure-settings": (0, 784, 690, 596),
-    # In the middle, the maps, high enough that their legends cover no cell, under what they show, and every run.
-    "shown-now": (710, 0, 1400, 160), "three-maps": (710, 170, 1400, 765), "run-matrices": (710, 945, 1400, 435),
+    "measure-settings": (0, 784, 690, 606),
+    # In the middle, under what they show, the maps, wide and high enough that their legends cover no cell and no credit, and every run.
+    "shown-now": (710, 0, 1500, 160), "three-maps": (710, 170, 1500, 775), "run-matrices": (710, 955, 1500, 435),
     # To the right, the schemes over time, and how the values are spread before, at and after the time.
-    "scheme-lines": (2130, 0, 600, 600), "interval-bars": (2130, 610, 600, 770),
+    "scheme-lines": (2230, 0, 600, 605), "interval-bars": (2230, 615, 600, 775),
 }
 #: Width and height of a node on the canvas, by type, but for those of SIZES.
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),
         CALCULATOR: (570, 260), ENSEMBLE_MAP: (570, 330), OVER_TIME: (570, 330)}
 SIZES = {
-    "runs-guide": (570, 400), "measure-settings": (570, 400), "three-maps": (1240, 500), "region-map": (700, 520),
+    "runs-guide": (570, 400), "measure-settings": (570, 400), "three-maps": (1500, 500), "region-map": (700, 520),
     "shown-now": (1100, 190), "run-matrices": (1400, 400), "scheme-lines": (760, 500), "time-values": (640, 290), "interval-bars": (600, 760),
 }
 

@@ -243,7 +243,11 @@ def test_the_maps_show_what_the_walkthrough_says(run, walkthrough):
     assert (difference == run.of("map-1-runs").read(1) - run.of("map-2-runs").read(1)).all()
     # The scale of maps 1 and 2 ends where the highest share does.
     (scale,) = [widget["default"] for widget in NODES["three-maps"]["metadata"]["widgets"] if widget["name"] == "scale"]
-    assert scale == [0, 30] and "so the scale of maps 1 and 2 ends at 30" in walkthrough
+    assert scale == [0, 30] and "so the scale of maps 1 and 2 ends at 30, the highest share at 1:00" in walkthrough
+    # At another hour some cells lie past it, which the scale's label says.
+    later = run.of("map-1-runs", settings={("chosen-time", "time"): "2011-01-12 16:00"}).read(1)
+    assert (round(100 * float((later > 30.01).mean()), 1), float(later.max())) == (3.5, 60)
+    assert "At 16:00 on 12 January those are 3.5% of WSM6's cells, and the highest has 60%." in walkthrough
 
 
 def test_the_schemes_are_highest_when_the_walkthrough_says(run, walkthrough):

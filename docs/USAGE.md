@@ -1938,9 +1938,9 @@ interaction dot of its own, which links that view alone (see
   OpenStreetMap download from the Discovery Catalog, named `parks`, `roads` and
   so on, bring its `surface` the same way.
 - Autark clips every table after the first to the box around the first, and to
-  the first's outline when it holds polygons. A raster has no shapes, so it
-  never is the first, also on the first input. So a map of OpenStreetMap layers
-  is cut to its load's area, and the tables one map draws lie in one area. A row
+  the first's outline when it holds polygons. So a map of OpenStreetMap layers
+  is cut to its load's area, and the tables one map draws lie in one area. A
+  raster has no shapes, so it never is the first, also on the first input. A row
   that touches nothing of the first is not drawn, such as a tree between
   buildings when the buildings are the node's first input. To draw every row,
   connect a layer that covers them all to the node's first input, and name it in

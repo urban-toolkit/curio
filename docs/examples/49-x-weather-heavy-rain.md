@@ -191,9 +191,10 @@ shows, come a gray sheet and the second variable, both in the region alone.
 }
 ```
 
-Few cells come near 100%, so the scale of maps 1 and 2 ends at 30. When you show a mean or a quantile, set it in
-**Maps** to the values you expect, such as 0 to 10 for rain in mm. The third map takes its scale from its own
-values, with 0 in the middle.
+Low shares are most of a map, so the scale of maps 1 and 2 ends at 30, the highest share at 1:00. A cell past its
+end has the darkest color too. At 16:00 on 12 January those are 3.5% of WSM6's cells, and the highest has 60%. Set
+the scale in **Maps** to 0 to 60 to tell them apart. When you show a mean or a quantile, set it to the values you
+expect, such as 0 to 10 for rain in mm. The third map takes its scale from its own values, with 0 in the middle.
 
 ## What the method gets wrong
 
@@ -222,7 +223,7 @@ These are findings of this port, not the paper's.
 
 ## Another place
 
-Change the three loading nodes, and none of the others.
+Change the three loading nodes. The others run as they are.
 
 1. *Runs of 2011* hands on `first` and `second`, a raster each, with a band for each run and time, tagged `run` and
    `time`; `runs`, a table with a row for each run and a column for each thing the runs differ in; `variables`, with
@@ -230,3 +231,6 @@ Change the three loading nodes, and none of the others.
 2. *Places* hands on `extent`, a line around the place, `borders`, thin areas to find one's way by, and `area`, the
    region.
 3. *Variables* names the variables in its two menus.
+
+Two things are still about this storm. The note *Guide* asks about it, so write your own question there. And the
+scale of maps 1 and 2, in *Maps*, ends where this storm's shares do, so set it to yours.

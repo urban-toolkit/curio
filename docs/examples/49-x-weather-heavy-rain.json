@@ -282,7 +282,7 @@
         "dashboardX": 0,
         "dashboardY": 784,
         "dashboardWidth": 690,
-        "dashboardHeight": 596,
+        "dashboardHeight": 606,
         "dashboardPinned": true
       },
       {
@@ -355,7 +355,7 @@
         "type": "curio.builtin/autk-grammar",
         "x": 7080,
         "y": 1367,
-        "width": 1240,
+        "width": 1500,
         "height": 500,
         "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 10\n  },\n  \"map\": [\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_0 !!]\",\n          \"title\": \"Map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_3 !!]\",\n          \"title\": \"Lens on map 1\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"Map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! colors !!]\",\n          \"colorMapRange\": [!! scale !!],\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_4 !!]\",\n          \"title\": \"Lens on map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolate[!! lens_colors !!]\",\n          \"colorMapRange\": [!! lens_scale !!],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    },\n    {\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_2 !!]\",\n          \"title\": \"Map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolatePRGn\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"mode\": \"far-zero\",\n            \"opacityMin\": 0,\n            \"opacityMax\": 0.85,\n            \"gamma\": 0.0001\n          },\n          \"legend\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"area\",\n          \"title\": \"No value in the lens\",\n          \"color\": \"#b5b5b5\",\n          \"stroke\": false,\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"[!! input_5 !!]\",\n          \"title\": \"Lens on map 1 less map 2\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateBrBG\",\n          \"colorMapCenter\": 0,\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"isSkip\": [!! hidden !!]\n        },\n        {\n          \"dataRef\": \"extent\",\n          \"title\": \"Extent\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"borders\",\n          \"title\": \"Borders\",\n          \"color\": \"#7a7a7a\",\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"edge\",\n          \"title\": \"Region\",\n          \"color\": \"#191919\",\n          \"stroke\": false\n        }\n      ]\n    }\n  ]\n}",
         "out": "DEFAULT",
@@ -367,7 +367,7 @@
             {
               "name": "scale",
               "type": "range",
-              "label": "Scale of maps 1 and 2",
+              "label": "Scale of maps 1 and 2: a cell past its end has the darkest color",
               "default": [
                 0,
                 30
@@ -425,8 +425,8 @@
         "title": "Maps",
         "dashboardX": 710,
         "dashboardY": 170,
-        "dashboardWidth": 1400,
-        "dashboardHeight": 765,
+        "dashboardWidth": 1500,
+        "dashboardHeight": 775,
         "dashboardPinned": true
       },
       {
@@ -510,7 +510,7 @@
         "title": "Shown now",
         "dashboardX": 710,
         "dashboardY": 0,
-        "dashboardWidth": 1400,
+        "dashboardWidth": 1500,
         "dashboardHeight": 160,
         "dashboardPinned": true
       },
@@ -548,8 +548,8 @@
         },
         "title": "Runs by time",
         "dashboardX": 710,
-        "dashboardY": 945,
-        "dashboardWidth": 1400,
+        "dashboardY": 955,
+        "dashboardWidth": 1500,
         "dashboardHeight": 435,
         "dashboardPinned": true
       },
@@ -582,10 +582,10 @@
           ]
         },
         "title": "Schemes over time",
-        "dashboardX": 2130,
+        "dashboardX": 2230,
         "dashboardY": 0,
         "dashboardWidth": 600,
-        "dashboardHeight": 600,
+        "dashboardHeight": 605,
         "dashboardPinned": true
       },
       {
@@ -624,10 +624,10 @@
           "keywords": []
         },
         "title": "Distribution",
-        "dashboardX": 2130,
-        "dashboardY": 610,
+        "dashboardX": 2230,
+        "dashboardY": 615,
         "dashboardWidth": 600,
-        "dashboardHeight": 770,
+        "dashboardHeight": 775,
         "dashboardPinned": true
       },
       {
