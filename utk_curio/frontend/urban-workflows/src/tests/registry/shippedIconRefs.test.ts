@@ -1,7 +1,8 @@
 /**
- * Every `iconRef` a shipped package names draws exactly the Font Awesome icon
- * it names, so no shipped node falls back to the generic cube or draws another
- * icon. The suite builds the palette the way the app does, through
+ * Every shipped node has an icon of its own in its package, named by its
+ * `iconRef`, and draws exactly the Font Awesome icon it names, so none falls
+ * back to the generic cube, draws another icon or looks like the node beside
+ * it. The suite builds the palette the way the app does, through
  * `loadInstalledPackages`, with every shipped package installed, so each icon
  * is checked as the palette gets it.
  */
@@ -161,6 +162,13 @@ describe('shipped package icons', () => {
     expect(tiles.some(([dir]) => dir === 'curio.builtin@1')).toBe(true);
     expect(tiles.some(([dir]) => dir === 'curio.rasterization@1')).toBe(true);
     expect(tiles.some(([dir]) => dir === 'curio.vega-lite@1')).toBe(true);
+  });
+
+  it.each(manifests)('%s gives each of its nodes an icon, no two the same', (_dir, manifest) => {
+    const templates = manifest.templates ?? [];
+    expect(templates.filter((t) => !t.iconRef || t.iconRef === CUBE).map((t) => t.id)).toEqual([]);
+    const sharing = templates.filter((t) => templates.some((other) => other !== t && other.iconRef === t.iconRef));
+    expect(sharing.map((t) => `${t.id}: ${t.iconRef}`)).toEqual([]);
   });
 
   it.each(refs)('%s names an icon Curio draws: %s', async (_dir, ref) => {
