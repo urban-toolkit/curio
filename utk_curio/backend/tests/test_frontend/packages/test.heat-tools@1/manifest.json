@@ -14,7 +14,7 @@
       "rasterio": ">=1.3"
     }
   },
-  "description": "Test package: one node that loads the raster its widget holds. Its libraries are the built-in package's, each with a lower floor than the built-in package's own.",
+  "description": "Test package: one node that averages the raster on its input. Its libraries are the built-in package's, each with a lower floor than the built-in package's own.",
   "id": "test.heat-tools",
   "license": "MIT",
   "name": "Heat Tools",
@@ -25,18 +25,15 @@
   "templates": [
     {
       "category": "data",
-      "description": "Load the raster dataset its Raster widget holds.",
+      "description": "The mean of a temperature raster, as a table of one row.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
       "hasGrammar": false,
-      "hasWidgets": true,
+      "hasWidgets": false,
       "icon": null,
-      "id": "heat-load",
-      "inputPorts": [],
-      "label": "Heat Loader",
-      "behavior": "code",
-      "outputPorts": [
+      "id": "heat-table",
+      "inputPorts": [
         {
           "cardinality": "1",
           "types": [
@@ -44,15 +41,17 @@
           ]
         }
       ],
-      "source": "sources/heat-load.py",
-      "widgets": [
+      "label": "Heat Table",
+      "behavior": "code",
+      "outputPorts": [
         {
-          "name": "raster",
-          "type": "dataset",
-          "label": "Raster",
-          "default": ""
+          "cardinality": "1",
+          "types": [
+            "DATAFRAME"
+          ]
         }
-      ]
+      ],
+      "source": "sources/heat-table.py"
     }
   ],
   "version": "1.0.0"
