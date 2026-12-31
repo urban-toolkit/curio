@@ -165,8 +165,8 @@ const written = (labels: ReadonlyMap<number, ScenarioLabel>): string | null => {
   return problems.length > 0 ? null : code;
 };
 
-/** The chart node over the two boxes' rows, drawn once by a Play. */
-async function playedChart() {
+/** The chart node over the two boxes' rows, drawn once by a Play, or as *output* says. */
+async function playedChart(output?: { code: string; content: string; onlyShown: boolean }) {
   setFlow([TALL, BASELINE]);
   const data: any = {
     nodeId: "chart",
@@ -174,7 +174,7 @@ async function playedChart() {
     outputCallback: jest.fn(),
     interactionsCallback: jest.fn(),
   };
-  const nodeState: any = { code: PICKED_BARS, setOutput: jest.fn(), templateData: { code: PICKED_BARS } };
+  const nodeState: any = { code: PICKED_BARS, output, setOutput: jest.fn(), templateData: { code: PICKED_BARS } };
   let hook: any;
   await act(async () => {
     hook = renderHook(() => useVegaBehavior(data, nodeState));
@@ -186,9 +186,9 @@ async function playedChart() {
     await hook.result.current.applyGrammar(spec!, written);
   });
   expect(views()).toHaveLength(1);
-  expect(mockProvenance).toHaveBeenCalledTimes(1);
+  expect(mockProvenance).toHaveBeenCalledTimes(output?.onlyShown ? 0 : 1);
   expect(data.outputCallback).toHaveBeenCalledTimes(1);
-  return { hook, data, nodeState, view: views()[0] };
+  return { hook, data, nodeState, spec: spec!, view: views()[0] };
 }
 
 /** One scenario's box recolored: the chart drawn again in its new color, and that view. */
@@ -222,6 +222,18 @@ beforeEach(() => {
   views().length = 0;
   vegaMock().View.ids = [1, 2, 3];
   mockProvenance.mockClear();
+});
+
+test("a chart that draws by itself what is only shown here lists no run, however often its spec reaches it", async () => {
+  const drawn = await playedChart({ code: "exec", content: "", onlyShown: true });
+  expect(drawn.nodeState.setOutput).toHaveBeenLastCalledWith({ code: "success", content: "", outputType: "" });
+
+  // Its editor takes the spec while it draws, when the node comes with its input.
+  await act(async () => {
+    await drawn.hook.result.current.applyGrammar(drawn.spec, written);
+  });
+  expect(views()).toHaveLength(2);
+  expect(mockProvenance).not.toHaveBeenCalled();
 });
 
 describe("a recolored box draws a chart reading inputs again", () => {

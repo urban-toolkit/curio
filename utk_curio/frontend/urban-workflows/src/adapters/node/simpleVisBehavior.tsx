@@ -19,6 +19,7 @@ import { CopyButton } from '../../components/CopyButton';
 import ImageCardGrid from './components/ImageCardGrid';
 import FrameTabs from './components/FrameTabs';
 import { RasterTab, TabTable } from './components/TabBodies';
+import { bringsNothingNew } from '../../utils/restoredInput';
 import { toRows } from '../../utils/rowSource';
 import { unwrapValueEnvelopes } from '../../utils/sandboxEnvelope';
 import {
@@ -358,6 +359,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
       if (data.input == null || data.input === '') return;
 
       const input = data.input;
+      const isRun = arrived && !bringsNothingNew(input, latestInputRef.current);
       latestInputRef.current = input;
       try {
         const startTime = formatDate(new Date());
@@ -381,7 +383,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
           return;
         }
 
-        if (arrived) {
+        if (isRun) {
           nodeExecProv(startTime, startTime, workflowNameRef.current, data.nodeId, mapTypes(typesInput), mapTypes(typesInput), '');
         }
 

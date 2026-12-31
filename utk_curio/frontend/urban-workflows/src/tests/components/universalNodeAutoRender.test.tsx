@@ -153,7 +153,7 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 }));
 
 import UniversalNode from "../../components/UniversalNode";
-import { markRestored } from "../../utils/restoredInput";
+import { markOnlyShown, markRestored } from "../../utils/restoredInput";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 
 const VEGA = "curio.builtin/vis-vega";
@@ -231,6 +231,22 @@ describe.each([
     expect(mockSetOutput).toHaveBeenCalledWith({ code: "exec", content: "" });
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockSendCode).toHaveBeenCalledWith(spec);
+  });
+
+  test("says so of what is only shown here, which is no run of it, and not of new data or a Play", async () => {
+    const shown = { ...INPUT_A };
+    markOnlyShown(shown);
+    const utils = await open(node({ input: shown }));
+    expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "", onlyShown: true });
+
+    await next(utils, node({ input: INPUT_B }));
+    expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "" });
+
+    await next(utils, node({ input: shown }));
+    expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "", onlyShown: true });
+    await next(utils, node({ input: shown, triggerExec: 1 }));
+    expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "" });
+    expect(mockSendCode).toHaveBeenCalledTimes(4);
   });
 
   test("and as a tile on the dashboard", async () => {
@@ -351,11 +367,11 @@ describe.each([
       return input;
     };
     /** *input* lands in the empty editor, and the starter chosen from it a moment later. */
-    const filled = async (input: unknown) => {
-      const utils = await open(node({ code: "", input }));
+    const filled = async (input: unknown, more: Record<string, unknown> = {}) => {
+      const utils = await open(node({ code: "", input, ...more }));
       expect(mockSendCode).not.toHaveBeenCalled();
       mockBehavior = { defaultValueOverride: spec, defaultValueIsStarter: true };
-      await next(utils, node({ input }));
+      await next(utils, node({ input, ...more }));
       return utils;
     };
 
@@ -369,6 +385,22 @@ describe.each([
       await next(utils, { ...node({ input }), output: { code: "exec", content: "" } });
       await next(utils, { ...node({ input }), output: { code: "success", content: "" } });
       expect(mockSendCode).toHaveBeenCalledTimes(1);
+    });
+
+    test("and once more when it comes back as it had drawn, by an Undo", async () => {
+      const input = { ...INPUT_A };
+      markOnlyShown(input);
+
+      await filled(input, { drewBefore: true });
+
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+      expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "", onlyShown: true });
+    });
+
+    test("not from a connection somebody draws to it since", async () => {
+      await filled({ ...INPUT_A }, { drewBefore: true });
+
+      expect(mockSendCode).not.toHaveBeenCalled();
     });
 
     test("not from the input of a connection somebody draws", async () => {
@@ -843,6 +875,8 @@ describe.each([
     const openedWithNone = () => data(type, { code: MAP_SPEC, opensWith: "" });
     const FROM_ITS_RESULT = [{ code: "exec", content: "", opensWith: STORED }];
     const A_DRAW = [{ code: "exec", content: "" }];
+    /** One of nothing new, which is no run of the map (utils/restoredInput). */
+    const NO_RUN = [{ code: "exec", content: "", onlyShown: true }];
 
     test("an unwired map draws the result it was left with, once", async () => {
       const utils = await mount(opened());
@@ -878,7 +912,7 @@ describe.each([
       mockBehavior = { drawsAlone: true };
       await mount(openedWithNone());
       await settle();
-      expect(mockSetOutput.mock.calls).toEqual([A_DRAW]);
+      expect(mockSetOutput.mock.calls).toEqual([NO_RUN]);
       expect(mockSendCode).toHaveBeenCalledTimes(1);
     });
 
