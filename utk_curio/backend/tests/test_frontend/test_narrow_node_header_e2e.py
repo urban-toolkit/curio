@@ -246,15 +246,13 @@ def test_a_narrow_node_shows_its_name_and_type_and_its_menu_has_what_its_header_
     for node_id in (DEFAULT, W300, W200):
         run_node_and_wait(page, node_id, node_type="python-computation", timeout_ms=120000)
     dismiss_toasts(page)
-    # Each node in view, whole, the pointer on the bare pane: nothing points at
-    # a node and none is selected, so every node's tools are hidden.
-    at_rest = {}
+    # Each node in view, whole, in one framing: first the pointer on the bare
+    # pane, so nothing points at a node and none is selected, and every node's
+    # tools are hidden; then the pointer over it.
+    at_rest, pointed = {}, {}
     for node_id in NODES:
         frame_nodes(page, [node_id])
         at_rest[node_id] = _header(page, node_id)
-
-    pointed = {}
-    for node_id in NODES:
         _point_at(page, node_id)
         _wait_tools_shown(page, node_id)
         pointed[node_id] = _header(page, node_id)

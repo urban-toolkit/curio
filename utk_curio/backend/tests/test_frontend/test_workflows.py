@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 import pytest
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
 from utk_curio.common.tile_grid import Tile
 
@@ -87,12 +87,17 @@ from .utils import (
     wait_for_node_still,
     wait_for_run_guard_released,
     watch_brush,
+    ZOOMED_OUT,
     zoom_in_on,
 )
 from .utils import _OUTPUT_ARTIFACT_JS, frame_node, node_locator
 from .runner_split import TORCH_RE
 from .test_player_linked_by_time_e2e import _KEEP_CANVAS_JS, _SAME_CANVAS_JS, _SEEK_JS
 from .workflow_spec import NodeSpec, CODE_EDITOR_TYPES, parse_workflow
+
+#: The canvas's smallest node, by its box: framed alone it is whole, and so is every other.
+_SMALLEST_NODE_JS = """() => window.__curio_reactFlow.getNodes()
+    .reduce((least, node) => (node.width * node.height < least.width * least.height ? node : least)).id"""
 
 """
 This test file is to test the loading of workflow files in the frontend.
@@ -1122,8 +1127,6 @@ class TestWorkflowCanvas:
                     has_text=re.compile(r"\[\d+\]:")
                 ).first
                 output_area.wait_for(state="visible", timeout=10000)
-        # The last node looked at can fill the window: the whole dataflow again.
-        _wait_for_reactflow_ready(self.page)
         self.__class__._executed_workflow = self.spec.filepath
 
     # -- 1. Node & edge counts --------------------------------------------
@@ -1430,8 +1433,14 @@ class TestWorkflowCanvas:
         # idle first, as the captures do; a node that never stops fails here,
         # named, and any node still running is noted in the report.
         _wait_for_no_node_running(self.page, report_as="running after the last Play")
-        # The node whose tab a click opened last is still selected.
+        # The node whose tab a click opened last is still selected. It can fill
+        # the window, which then has no empty canvas to click: the whole
+        # dataflow first. Then every node whole, its header and its output there
+        # to read, the pointer on none of them.
+        _wait_for_reactflow_ready(self.page)
         leave_every_node(self.page)
+        frame_nodes(self.page, [self.page.evaluate(_SMALLEST_NODE_JS)])
+        expect(self.page.locator(ZOOMED_OUT)).to_have_count(0)
 
         # A batched Autark compute reads every feature of its layer.
         # autk-grammar logs "[autk-grammar] batched compute ..." only when it
