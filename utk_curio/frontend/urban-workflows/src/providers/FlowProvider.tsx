@@ -29,7 +29,9 @@ import { useApplyOutput } from "./flow/useApplyOutput";
 import { useInteractions } from "./flow/useInteractions";
 import { useSelectionTags, type SelectionTagRoom } from "./flow/useSelectionTags";
 import { useDataflowDoc } from "./flow/useDataflowDoc";
+import { useLeftNodes } from "./flow/useLeftNodes";
 import { useRemovalAsk } from "./flow/useRemovalAsk";
+import { useUndoDelete } from "./flow/useUndoDelete";
 import { useInstallSave } from "./flow/useInstallSave";
 import { useLeavePageGuard } from "./flow/useSaveState";
 import { useServerRun } from "./flow/useServerRun";
@@ -54,6 +56,7 @@ import type { DataflowDocProvider } from "./collab/docProvider";
 import { canvasRole } from "./collab/participants";
 import { numberedName } from "./collab/presence";
 import { agentsDataflowId } from "../services/agents/agentEditors";
+import { chatsGoingWith } from "../services/agents/chatsOnCanvas";
 import { RUN_STARTED_EVENT } from "../services/runs/runsApi";
 import { getCurrentProjectId, subscribe as onOpenedDataflow } from "../registry/projectPackagesStore";
 import { useProvenanceContext } from "./ProvenanceProvider";
@@ -258,10 +261,15 @@ const FlowProvider = ({
     // taken off or changed reaches the dock through the room
     // (useAttachmentsInTheRoom).
     const onceDrawn = useOnceDrawn();
+    // What each node held as it left, for one that comes back.
+    const leftNodes = useLeftNodes({
+        reactFlow, outputsRef, setOutputs, emittedForInputRef, markNodeExecutedRef, markNodeStaleRef,
+    });
     const onNodesDelete = useCallback((...removed: Parameters<typeof dropNodes>) => {
+        leftNodes.noteLeaving(removed[0].flatMap((change) => (change.type === "remove" ? [change.id] : [])));
         dropNodes(...removed);
         if (removesNodes(removed[0])) onceDrawn(() => void refreshAgentsWhenKept(docBridgeRef.current?.whenKept));
-    }, [dropNodes, onceDrawn]);
+    }, [dropNodes, onceDrawn, leftNodes]);
     const onEdgesDelete = useCallback((...removed: Parameters<typeof dropEdges>) => {
         dropEdges(...removed);
         if (removed[0].length > 0) onceDrawn(() => void refreshAgentsWhenKept(docBridgeRef.current?.whenKept));
@@ -362,6 +370,7 @@ const FlowProvider = ({
         takeFilledOutcomes: workflowOps.takeFilledOutcomes,
         quietly: workflowOps.quietly,
         markNodeStale: workflowOps.markNodeStale,
+        asItWas: leftNodes.asItWas, recheckResults: leftNodes.recheck,
         addNode, onConnect, onEdgesDelete, onNodesDelete, onNodesChange,
         applyNewOutput, interactionsCallback, applyNewPropagation, defaultSaveOutputDataset,
         takeCanvasPosition: notebook.takeCanvasPosition, setDashboardPins, showToast,
@@ -389,11 +398,23 @@ const FlowProvider = ({
             showToast(`${who} removed that node, so this connection was not kept.`, "warning", { stay: true });
         });
     }, [collab.onRemote, showToast]);
-    // Removing a node someone else is editing asks first.
-    const removal = useRemovalAsk(dataflowDoc.editorsOf);
-    const applyRemoveChanges = useCallback((changes: NodeRemoveChange[]) => {
-        removal.ask(changes.map((change) => change.id), () => workflowOps.applyRemoveChanges(changes));
-    }, [removal.ask, workflowOps.applyRemoveChanges]);
+    // A person's delete says so, with Undo.
+    const deletes = useUndoDelete({
+        bridge: dataflowDoc, nodes, edges, scenarios: workflowOps.scenarios, scenarioSets: workflowOps.scenarioSets,
+        boundTo: boundProvider, loadedDataflowRef: workflowOps.loadedDataflowRef, showToast,
+        markDirty: workflowOps.markDirty,
+    });
+    // Removing a node someone else is editing asks first, and so does removing
+    // one that takes an agent's chat along.
+    const chatsOf = useCallback((nodeIds: readonly string[]) => chatsGoingWith(nodeIds, reactFlow.getEdges()), [reactFlow]);
+    const removal = useRemovalAsk(dataflowDoc.editorsOf, chatsOf);
+    const applyRemoveChanges = useCallback((changes: NodeRemoveChange[], alsoEdges?: readonly string[]) => {
+        const nodeIds = changes.map((change) => change.id);
+        removal.ask(nodeIds, () => {
+            deletes.takesOut(nodeIds);
+            workflowOps.applyRemoveChanges(changes, alsoEdges);
+        });
+    }, [removal.ask, deletes, workflowOps.applyRemoveChanges]);
 
     useDashboardPinSave({
         savePinChangeRef, dashboardOn, workflowOps, showToast, hostedGuest,
@@ -622,6 +643,7 @@ const FlowProvider = ({
                 recordOutputsSoon: () => savePinChangeRef.current(),
                 whenChangesKept,
                 applyRemoveChanges,
+                deletes,
                 dataflowDoc: {
                     bound: dataflowDoc.bound,
                     noteDrag: dataflowDoc.noteDrag,
@@ -641,7 +663,7 @@ const FlowProvider = ({
                     leaveRuns();
                     return workflowOps.loadSharedProject(id, options);
                 },
-                cleanCanvas: () => { leaveRuns(); workflowOps.cleanCanvas(); },
+                cleanCanvas: () => { leaveRuns(); workflowOps.cleanCanvas(); leftNodes.forget(); },
                 discardProject: () => { leaveRuns(); workflowOps.discardProject(); },
                 applyNodeContent,
                 applyNodeSettings,

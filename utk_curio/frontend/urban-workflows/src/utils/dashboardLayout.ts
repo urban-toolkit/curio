@@ -7,7 +7,9 @@ import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { autkOnlyDrawsItsInputString } from './autkSpecKind';
 import { getFlowNodeCanonicalType } from './flowNodeCanonicalType';
 import { hideNode } from './hiddenNodes';
+import { inputSlotOf, isDataEdge } from './inputSlots';
 import { isEmptySpecBuffer } from './starterSpec';
+import { normalizeWidgets, pickedSlotsOf } from './widgets/widgetModel';
 
 interface NodeWithPosition extends Node {
   position: { x: number; y: number };
@@ -290,13 +292,35 @@ export function isPassThroughNode(node: { type?: string | null; data?: any }): b
   return false;
 }
 
+/** The nodes that run code, on the server every one of them. */
+const CODE_BEHAVIORS: ReadonlySet<string> = new Set(['code']);
+const CODE_NODE_TYPES: ReadonlySet<string> = new Set([
+  NodeType.DATA_LOADING,
+  NodeType.PYTHON_COMPUTATION,
+  NodeType.JS_COMPUTATION,
+  'curio.builtin/spatial-join',
+]);
+
+type LayoutNode = { id: string; type?: string | null; data?: any };
+type LayoutEdge = {
+  source?: unknown;
+  target?: unknown;
+  type?: string | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+};
+
+const pinnedIds = (nodes: readonly LayoutNode[]) =>
+  nodes.filter((node) => node.data?.dashboardPinned).map((node) => node.id);
+
 /**
- * The nodes whose outputs a dashboard needs saved.
+ * The nodes whose outputs the dashboard's tiles need in order to draw, which
+ * its page holds: those of every tile (`tileSourceNodeIds`).
  *
  * Walking up from each pinned tile, the first node on every path that is not a
- * pass-through is where that tile's data is actually made. Those are the nodes
- * whose outputs go to the Data Catalog, so a reload can hand the tile its data
- * without anyone pressing Run.
+ * pass-through is where that tile's data is actually made. Its output is in
+ * the Data Catalog, so a reload can hand the tile its data without anyone
+ * pressing Run.
  *
  * A pinned node's own output is not in the set. What a tile renders comes from
  * its input; a node that renders its own run output instead (a code node's
@@ -306,24 +330,61 @@ export function isPassThroughNode(node: { type?: string | null; data?: any }): b
  * (NodeEditor): what it makes reaches the page through the tiles it feeds,
  * and is saved as theirs.
  */
-export function dashboardSourceNodeIds(
-  nodes: readonly { id: string; type?: string | null; data?: any }[],
-  edges: readonly { source?: unknown; target?: unknown }[],
+export function dashboardSourceNodeIds(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]): Set<string> {
+  return tileSourceNodeIds(pinnedIds(nodes), nodes, edges);
+}
+
+/**
+ * The nodes whose outputs are saved because of a pin: those that make what
+ * reaches a pinned node. Those that feed a code node's controls alone are here
+ * too: a run that a visitor's change of a control starts goes on from them, on
+ * the server. Mirrors `pinned_source_node_ids` in `projects/dashboard_payload.py`.
+ */
+export function pinnedSourceNodeIds(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]): Set<string> {
+  return producersFeeding(pinnedIds(nodes), nodes, edges);
+}
+
+/**
+ * The circles whose input the tile of a pinned *node* reads, or null for a
+ * tile that reads each of them. A code node with widgets shows them in place
+ * of its code and runs on the server, so its tile reads only what its menus
+ * and its picked datasets name.
+ */
+function circlesATileReads(node: LayoutNode): number[] | null {
+  const showsControls = normalizeWidgets(node.data?.widgets).length > 0
+    && declaresBehavior(getFlowNodeCanonicalType(node as any), CODE_BEHAVIORS, CODE_NODE_TYPES);
+  return showsControls ? pickedSlotsOf(node.data?.widgets, true) : null;
+}
+
+/**
+ * The nodes whose outputs the tiles of the pinned nodes *ids* need in order to
+ * draw: those that make the data reaching them (`producersFeeding`), on the
+ * circles each tile reads. Mirrors `tile_source_node_ids` in
+ * `projects/dashboard_payload.py`; both run `dashboardSources.cases.json`.
+ */
+export function tileSourceNodeIds(
+  ids: readonly string[],
+  nodes: readonly LayoutNode[],
+  edges: readonly LayoutEdge[],
 ): Set<string> {
-  const pinned = nodes.filter((node) => node.data?.dashboardPinned);
-  return producersFeeding(pinned.map((node) => node.id), nodes, edges);
+  const tiles = new Set(ids);
+  const circles = new Map(nodes.filter((node) => tiles.has(node.id)).map((node) => [node.id, circlesATileReads(node)]));
+  return producersFeeding(ids, nodes, edges.filter((edge) => {
+    const read = circles.get(edge.target as string) ?? null;
+    return read === null || (isDataEdge(edge as any) && read.includes(inputSlotOf(edge.targetHandle)));
+  }));
 }
 
 /**
  * The nodes that make the data reaching *ids*: walking up from each, the first
  * node on every path that is not a pass-through. *ids* themselves are not in
- * the set. A pinned tile and a scenario's pass-through context or outcome
+ * the set. A pinned node and a scenario's pass-through context or outcome
  * (#662) find what to save this way.
  */
 export function producersFeeding(
   ids: readonly string[],
-  nodes: readonly { id: string; type?: string | null; data?: any }[],
-  edges: readonly { source?: unknown; target?: unknown }[],
+  nodes: readonly LayoutNode[],
+  edges: readonly LayoutEdge[],
 ): Set<string> {
   const sources = new Set<string>();
   if (ids.length === 0) return sources;

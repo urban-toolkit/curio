@@ -299,7 +299,10 @@ function CodeEditor({
     // @ts-ignore
     const handleCodeChange = (value, event) => {
         setCode(value);
-        markNodeStale(data.nodeId);
+        // Code written back as its result was made from, by an Undo or a
+        // version put back, leaves the node Done.
+        const made = output?.code === "success" && runKeyOf(value ?? "", data.widgets, data.selections) === data.executedCode;
+        if (!made) markNodeStale(data.nodeId);
         scheduleScan(typeof value === "string" ? value : ""); // dev/117
     };
 

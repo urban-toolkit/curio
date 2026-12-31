@@ -13,16 +13,24 @@
  *    was feeding;
  *  - it is pure and idempotent, because a load can run it more than once.
  *
- * `dashboardSourceNodeIds` decides whose outputs get saved to the Data Catalog,
- * which is the whole reason a dashboard can draw without a run. Getting it wrong
- * is quiet in both directions: too narrow and the tile is empty, too wide and
- * the user's catalog fills with datasets nothing reads.
+ * `dashboardSourceNodeIds` decides whose outputs the page holds, and
+ * `pinnedSourceNodeIds` whose get saved to the Data Catalog, which is the whole
+ * reason a dashboard can draw without a run. Getting either wrong is quiet in
+ * both directions: too narrow and the tile is empty, too wide and the page and
+ * the user's catalog fill with data nothing reads. They differ in the inputs of
+ * a code node pinned for its controls, which
+ * `backend/tests/test_projects/test_dashboard_payload.py` tests by the same
+ * cases, `utils/dashboardSources.cases.json`.
  */
+import fs from "fs";
+import path from "path";
+
 import {
   DASHBOARD_TILE_DEFAULT_HEIGHT,
   DASHBOARD_TILE_DEFAULT_WIDTH,
   DASHBOARD_TILE_DRAG_HANDLE,
   dashboardSourceNodeIds,
+  pinnedSourceNodeIds,
   prepareDashboardNodes,
 } from "../../utils/dashboardLayout";
 import { NodeType } from "../../constants";
@@ -228,6 +236,42 @@ describe("prepareDashboardNodes", () => {
     expect(twice.nodes.map((n: any) => n.position)).toEqual(once.nodes.map((n: any) => n.position));
     expect(twice.nodes.map((n: any) => n.data.workflowPosition))
       .toEqual(once.nodes.map((n: any) => n.data.workflowPosition));
+  });
+});
+
+interface SourcesCase {
+  name: string;
+  nodes: { id: string; type: string; dashboardPinned?: boolean; metadata?: { widgets?: unknown[] } }[];
+  edges: { source: string; target: string; targetHandle: string }[];
+  page: string[];
+  saved: string[];
+}
+
+const SOURCES: SourcesCase[] = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "../../utils/dashboardSources.cases.json"), "utf8"),
+).cases;
+
+describe("what the page holds for its tiles, and what a pin saves", () => {
+  test.each(SOURCES.map((c) => [c.name, c] as const))("%s", (_name, c) => {
+    const nodes = c.nodes.map(({ id, type, dashboardPinned, metadata }) =>
+      node(id, type, { dashboardPinned, widgets: metadata?.widgets }));
+    const edges = c.edges.map(({ source, target, targetHandle }) => edge(source, target, targetHandle));
+
+    expect([...dashboardSourceNodeIds(nodes, edges)].sort()).toEqual([...c.page].sort());
+    expect([...pinnedSourceNodeIds(nodes, edges)].sort()).toEqual([...c.saved].sort());
+  });
+
+  test("a brush linked to a code node's controls brings the page nothing of the chart it is drawn on", () => {
+    const nodes = [
+      node("lots", NodeType.PYTHON_COMPUTATION),
+      node("chart", NodeType.VIS_VEGA),
+      node("pick", NodeType.PYTHON_COMPUTATION, {
+        dashboardPinned: true, widgets: [{ name: "zone", type: "choice", default: "All", options: { choicesFrom: "input_0" } }],
+      }),
+    ];
+    const linked = { ...edge("chart", "pick", "in/out"), sourceHandle: "in/out", type: "Interaction" };
+
+    expect([...dashboardSourceNodeIds(nodes, [edge("lots", "chart", "in"), linked])]).toEqual([]);
   });
 });
 

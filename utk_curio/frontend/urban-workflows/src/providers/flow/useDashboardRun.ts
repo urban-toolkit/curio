@@ -45,7 +45,7 @@ import {
     askPage, forgetPageSteps, keepPageResult, pageResultNotKept, whyNotKept,
 } from "../../services/runs/dashboardRunSteps";
 import { loadsAgainFor, startTaken } from "../../standalone/signInElsewhere";
-import { dashboardSourceNodeIds, producersFeeding } from "../../utils/dashboardLayout";
+import { dashboardSourceNodeIds, tileSourceNodeIds } from "../../utils/dashboardLayout";
 import { sandboxArtifactId } from "../../utils/flowOutputRef";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { dashboardValues, type DashboardValues } from "../../utils/widgets/dashboardControls";
@@ -442,7 +442,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         const nodes = reactFlow.getNodes();
         const edges = directedEdgesOf(reactFlow.getEdges());
         const tiles = nodes.filter((node) => node.data?.dashboardPinned).map((node) => ({
-            reads: [...producersFeeding([node.id], nodes, edges)],
+            reads: [...tileSourceNodeIds([node.id], nodes, edges)],
             told: drawnRef.current.get(node.id),
         }));
         const holdsOutput = (nodeId: string) => outputsRef.current.some((output) => output.nodeId === nodeId);

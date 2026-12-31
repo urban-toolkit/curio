@@ -86,6 +86,53 @@ export function madeFrom(nodeId: string, edges: Edge[], keys: Map<string, string
 }
 
 /**
+ * Whether each node's last result is still what made it, whatever the nodes
+ * above it would give if they ran again: a test per node of *currentNodes*.
+ */
+function resultHolds(
+    currentNodes: Node[], currentEdges: Edge[], emittedForInput: Map<string, Emitted>,
+): (node: Node) => boolean {
+    const resultKeys = resultKeysOf(currentNodes);
+    // A chart, a pool or a map of its input hands the data on as it came, so
+    // its own code changes no result below it.
+    const handsOn = new Set(currentNodes.filter(isPassThroughNode).map(n => n.id));
+    return (node) => {
+        // A success on node.data.output, or, for the kinds that never
+        // write one there, an emission for the input the node still
+        // has. A node whose last run failed, or did not run for want of a
+        // package, always runs again.
+        const outputCode = node.data.output?.code;
+        const emitted: Emitted = emittedForInput.get(node.id) ?? {};
+        const emittedCurrent = "input" in emitted && emitted.input === node.data.input;
+        const neverSucceeded =
+            outputCode !== "success" && (WITHOUT_RESULT.has(outputCode) || !emittedCurrent);
+        // #662: the key covers the node's widget values and its selection
+        // tags' ids too, so a changed value or a new selection counts as
+        // changed code.
+        const codeChanged =
+            node.data.executedCode !== undefined &&
+            node.data.executedCode !== runKeyOf(node.data.code, node.data.widgets, node.data.selections);
+        const made = handsOn.has(node.id) ? undefined : emitted.madeFrom;
+        const madeNow = madeFrom(node.id, currentEdges, resultKeys);
+        const aboveChanged = made !== undefined && (
+            made.size !== madeNow.size ||
+            [...madeNow].some(([what, key]) => made.get(what) !== key && !handsOn.has(what))
+        );
+        return !neverSucceeded && !codeChanged && !aboveChanged;
+    };
+}
+
+/** The nodes whose last result is still what made it. A node edited since is
+ *  out of it, and no node below one is for that alone: the marks a canvas
+ *  shows (`markNodeStale`). */
+export function nodesWhoseResultHolds(
+    currentNodes: Node[], currentEdges: Edge[], emittedForInput: Map<string, Emitted>,
+): Set<string> {
+    const holds = resultHolds(currentNodes, currentEdges, emittedForInput);
+    return new Set(currentNodes.filter(holds).map(n => n.id));
+}
+
+/**
  * The nodes playing *target* runs: the node, or every node of a list (a
  * scenario's levers, #662), and each ancestor whose output cannot be reused.
  * Read by the in-browser walk and by a run on the server, which reuses the
@@ -136,10 +183,7 @@ export function nodesToRunUpTo(
     // The last clause is what makes invalidation transitive - a node feeding
     // off a re-running ancestor must re-run too, or it would pass the old
     // artifact down while its parent computed a new one.
-    const resultKeys = resultKeysOf(currentNodes);
-    // A chart, a pool or a map of its input hands the data on as it came, so
-    // its own code changes no result below it.
-    const handsOn = new Set(currentNodes.filter(isPassThroughNode).map(n => n.id));
+    const holds = resultHolds(currentNodes, currentEdges, emittedForInput);
     const ancestorNodes = currentNodes.filter(n => ancestorIds.has(n.id));
     const ancestorEdges = currentEdges.filter(
         e => ancestorIds.has(e.source) && ancestorIds.has(e.target)
@@ -158,39 +202,10 @@ export function nodesToRunUpTo(
         for (const nodeId of level) {
             const node = currentNodes.find(n => n.id === nodeId);
             if (!node) continue;
-            // A success on node.data.output, or, for the kinds that never
-            // write one there, an emission for the input the node still
-            // has. A node whose last run failed, or did not run for want of a
-            // package, always runs again.
-            const outputCode = node.data.output?.code;
-            const emitted: Emitted = emittedForInput.get(nodeId) ?? {};
-            const emittedCurrent = "input" in emitted && emitted.input === node.data.input;
-            const neverSucceeded =
-                outputCode !== "success" && (WITHOUT_RESULT.has(outputCode) || !emittedCurrent);
-            // #662: the key covers the node's widget values and its selection
-            // tags' ids too, so a changed value or a new selection counts as
-            // changed code.
-            const codeChanged =
-                node.data.executedCode !== undefined &&
-                node.data.executedCode !== runKeyOf(node.data.code, node.data.widgets, node.data.selections);
-            const made = handsOn.has(nodeId) ? undefined : emitted.madeFrom;
-            const madeNow = madeFrom(nodeId, currentEdges, resultKeys);
-            const aboveChanged = made !== undefined && (
-                made.size !== madeNow.size ||
-                [...madeNow].some(([what, key]) => made.get(what) !== key && !handsOn.has(what))
-            );
             const upstreamRerunning = ancestorEdges.some(
                 e => e.target === nodeId && willRun.has(e.source)
             );
-            if (
-                targets.includes(nodeId) ||
-                neverSucceeded ||
-                codeChanged ||
-                aboveChanged ||
-                upstreamRerunning
-            ) {
-                willRun.add(nodeId);
-            }
+            if (targets.includes(nodeId) || upstreamRerunning || !holds(node)) willRun.add(nodeId);
         }
     }
     return { ancestorIds, willRun };

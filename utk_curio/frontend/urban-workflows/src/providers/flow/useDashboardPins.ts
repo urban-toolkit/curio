@@ -3,7 +3,7 @@
 // a pin or scenario change.
 import React, { useCallback, useRef } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
-import { dashboardSourceNodeIds } from "../../utils/dashboardLayout";
+import { pinnedSourceNodeIds } from "../../utils/dashboardLayout";
 import { savedSourceNodeIds } from "../../utils/scenarios/scenarioParts";
 import type { Scenario } from "../../utils/scenarios/scenarioModel";
 import type { useWorkflowOperations } from "../../hook/useWorkflowOperations";
@@ -59,7 +59,7 @@ export function useDashboardPins({
         // Say what pinning does beyond hiding the other nodes: the tile has to
         // be able to draw without a run, which means the outputs behind it get
         // saved to the Data Catalog.
-        const sources = dashboardSourceNodeIds(
+        const sources = pinnedSourceNodeIds(
             reactFlow.getNodes().map((n) =>
                 n.id === nodeId
                     ? { ...n, data: { ...n.data, dashboardPinned: true } }

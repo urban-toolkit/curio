@@ -87,7 +87,7 @@ def test_the_nodes_of_ensembles_have_no_widget_that_does_nothing():
 
 
 def test_no_pinned_node_is_fed_the_runs():
-    """What feeds a pinned node travels with the dashboard's page, which holds at most 25 MB. The runs weigh 30."""
+    """What a tile draws or a menu lists travels with the dashboard's page, which holds at most 25 MB. The runs weigh 30."""
     pinned = [name for name, node in NODES.items() if node.get("dashboardPinned")]
     assert len(pinned) == 12 and set(CHARTS) < set(pinned)
     assert [name for name in pinned if "runs-2011" in WIRED.get(name, [])] == []

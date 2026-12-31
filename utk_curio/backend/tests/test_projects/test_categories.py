@@ -44,8 +44,9 @@ whose package, Activity Pulses, declares ``Topology`` (2026-12-27), and example
 autark-grammar-two-workspaces test dataflows, which keep the WGSL passes of
 examples 07, 06 and 38, are placed as those three were (2026-12-30), and the
 three examples, measured by the Shade package's nodes since, did not move.
-Example 49, 160 runs of a weather model over the mountains around Nova Friburgo,
-is the first in that city (2026-12-30).
+Example 47, the shade of seven towers on Central Park, is placed by the same
+rules (2026-12-30), and so is example 49, 160 runs of a weather model over the
+mountains around Nova Friburgo, the first in that city (2026-12-30).
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -93,7 +94,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 80
+    assert len(SHIPPED) == 81
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -126,6 +127,7 @@ def test_sources():
         "33-sideseeing-frames-segments-blocks",
         "41-tile2net-south-loop-sidewalks",
         "42-west-loop-sidewalk-review",
+        "47-central-park-tower-shadows",
         "48-urban-pulse-city-rhythms",
         "49-x-weather-heavy-rain",
         "52-downtown-brooklyn-lots",

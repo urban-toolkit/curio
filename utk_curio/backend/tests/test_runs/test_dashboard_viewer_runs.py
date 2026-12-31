@@ -1216,6 +1216,84 @@ def _on_the_page(client, project_id, browser_outputs, token, values=None, **name
     )
 
 
+class TestControlsFedByAnotherNode:
+    """Grid, a code node pinned for its Period, picks from what Walls makes, a
+    step only a browser runs. Walls' output is saved with the dataflow and not
+    in the page, whose tiles draw none of it."""
+
+    NODES = [
+        {"id": "city", "type": CODE, "content": "# node city\nreturn 1"},
+        {"id": "walls", "type": AUTARK, "content": COMPUTE},
+        _grid(),
+        {"id": "chart", "type": CHART, "content": "{}", "dashboardPinned": True},
+    ]
+    EDGES = [
+        {"id": "city-walls", "source": "city", "target": "walls", "targetHandle": "in"},
+        {"id": "walls-grid", "source": "walls", "target": "grid", "targetHandle": "in"},
+        {"id": "grid-chart", "source": "grid", "target": "chart", "targetHandle": "in"},
+    ]
+
+    @staticmethod
+    def _saves(saved, *node_ids):
+        from utk_curio.backend.app.projects.schemas import OutputRef
+
+        saved[:] = [OutputRef(node_id=node_id, filename=f"saved-{node_id}", data_type="dict") for node_id in node_ids]
+
+    def test_a_change_runs_the_node_alone_on_the_saved_output_and_asks_the_page_for_no_step(self, client, user_and_token, sandbox, saved):
+        from utk_curio.backend.app.runs import viewer
+
+        _, token = user_and_token
+        pid = _create(client, token, self.NODES, self.EDGES)
+        self._saves(saved, "city", "walls", "grid")
+
+        started = _month(client, pid)
+
+        assert started["nodeIds"] == ["grid"] and viewer._RUNS[started["runId"]]["browserSteps"] == []
+        [(node, body)] = sandbox.runs
+        assert node == "grid" and "saved-walls" in json.dumps(body)
+
+    def test_the_page_opens_with_no_run_where_that_output_alone_is_not_saved(self, client, user_and_token, sandbox, saved):
+        _, token = user_and_token
+        pid = _create(client, token, self.NODES, self.EDGES)
+        self._saves(saved, "grid")
+
+        resp = _run(client, pid)
+
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        assert resp.get_json()["runId"] is None and sandbox.runs == []
+
+    def test_a_step_left_to_the_page_gets_what_only_the_controls_brought(self, client, user_and_token, sandbox, saved):
+        """Walls reads City too, which reaches the page's tiles through the
+        controls alone. So the page lacks City's saved output: the run makes it
+        for the page, and Walls after the change of a control above it."""
+        _, token = user_and_token
+        nodes = [
+            {"id": "day", "type": CODE, "content": "# node day\nreturn [!! day !!]", "dashboardPinned": True,
+             "metadata": {"widgets": [_day()]}},
+            {**self.NODES[0]},
+            self.NODES[1],
+            self.NODES[2],
+            {"id": "map", "type": CHART, "content": "{}", "dashboardPinned": True},
+        ]
+        edges = [
+            {"id": "day-walls", "source": "day", "target": "walls", "targetHandle": "in"},
+            {"id": "city-walls", "source": "city", "target": "walls", "targetHandle": "in_1"},
+            {"id": "city-grid", "source": "city", "target": "grid", "targetHandle": "in"},
+            {"id": "walls-map", "source": "walls", "target": "map", "targetHandle": "in"},
+        ]
+        pid = _create(client, token, nodes, edges)
+        self._saves(saved, "day", "city", "walls")
+
+        started = _run(client, pid, {"day": {"day": "2027-06-21"}})
+        assert started.status_code == 202, started.get_data(as_text=True)
+        body = started.get_json()
+        _wait(body["runId"])
+
+        assert sorted(node for node, _ in sandbox.runs) == ["city", "day"]
+        steps = {p["nodeId"]: p["status"] for k, p in _events(client, pid, body["runId"], body["token"]) if k == "step_finished"}
+        assert steps == {"day": "ok", "city": "ok", "walls": "browser"}
+
+
 class TestTheStepsLeftToThePage:
     """A step only a browser runs is the page's: the run ends asking for it,
     the page sends what it made, and its next start runs the steps below on

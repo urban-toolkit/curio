@@ -32,6 +32,7 @@ import { usePosition } from "../hook/usePosition";
 
 import { useFlowContext } from "../providers/FlowProvider";
 import { useEditedByOthers } from "../providers/collab/useEditedByOthers";
+import { nodesWithChats, useChatsOnCanvas } from "../services/agents/chatsOnCanvas";
 import { usePackagePalette } from "../providers/packages/PackagePaletteContext";
 import { useToastContext } from "../providers/ToastProvider";
 import {
@@ -186,12 +187,19 @@ export function MainCanvas() {
         loadFitPending,
         dataflowDoc,
         applyRemoveChanges,
+        deletes,
     } = useFlowContext();
     // The canvas's binding to the dataflow's doc, read when a change lands.
     const dataflowDocRef = useRef(dataflowDoc);
     dataflowDocRef.current = dataflowDoc;
-    // The nodes someone else is editing: removing one asks first.
+    // The nodes whose removal asks first: those someone else is editing, and
+    // those that take an agent's chat along.
     const editedByOthers = useEditedByOthers();
+    const chats = useChatsOnCanvas();
+    const askedAbout = useMemo<ReadonlySet<string>>(
+        () => (chats.size === 0 ? editedByOthers : new Set([...editedByOthers, ...nodesWithChats(chats, edges)])),
+        [editedByOthers, chats, edges],
+    );
     const hostedGuest = useHostedGuest();
 
     // The scenario pointed at in the Scenario Catalog drawer's In project tab
@@ -445,30 +453,37 @@ export function MainCanvas() {
     // double-click does not zoom it 2x at the pointer. A read-only canvas's
     // nodes do not drag, so they get the class here, and the double-click
     // below reaches them as it reaches an editable canvas's nodes.
-    // A node someone else is editing is not deleted by the Delete key: the key
-    // asks first (below).
+    // A node whose removal asks first is not deleted by React Flow's Delete
+    // key: the key asks (below).
     const drawnNodes = useMemo(() => {
         const drawn = isSharedView && !notebookOn ? keepPaneOffNodes(scenarioView.nodes) : scenarioView.nodes;
-        if (editedByOthers.size === 0) return drawn;
-        return drawn.map((node) => (editedByOthers.has(node.id) ? { ...node, deletable: false } : node));
-    }, [isSharedView, notebookOn, scenarioView.nodes, editedByOthers]);
+        if (askedAbout.size === 0) return drawn;
+        return drawn.map((node) => (askedAbout.has(node.id) ? { ...node, deletable: false } : node));
+    }, [isSharedView, notebookOn, scenarioView.nodes, askedAbout]);
 
-    // The Delete key on a selected node someone else is editing: "Ana is
-    // editing this node. Remove it anyway?" The others selected go at once,
-    // through React Flow's own delete.
+    // The Delete key with such a node selected: "Ana is editing this node.
+    // Remove it anyway?" One question for all that is selected, which goes in
+    // one delete, or stays: React Flow's own key stands back meanwhile.
+    const asksToDelete = useMemo(
+        () => askedAbout.size > 0 && nodes.some((node) => node.selected && askedAbout.has(node.id)),
+        [askedAbout, nodes],
+    );
     useEffect(() => {
-        if (!graphEdits.delete || editedByOthers.size === 0) return;
+        if (!graphEdits.delete || !asksToDelete) return;
         const onKey = (event: KeyboardEvent) => {
-            if (!DEFAULT_DELETE_KEY_CODES.includes(event.key)) return;
+            if (!DEFAULT_DELETE_KEY_CODES.includes(event.key) || event.repeat) return;
             const target = event.target as HTMLElement | null;
             if (target && (target.closest("input, textarea, select, [contenteditable='true'], .monaco-editor"))) return;
-            const asked = reactFlow.getNodes().filter((node) => node.selected && editedByOthers.has(node.id));
-            if (asked.length === 0) return;
-            applyRemoveChanges(asked.map((node) => ({ id: node.id, type: "remove" as const })));
+            const selected = reactFlow.getNodes().filter((node) => node.selected);
+            if (!selected.some((node) => askedAbout.has(node.id))) return;
+            applyRemoveChanges(
+                selected.map((node) => ({ id: node.id, type: "remove" as const })),
+                reactFlow.getEdges().filter((edge) => edge.selected).map((edge) => edge.id),
+            );
         };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
-    }, [graphEdits.delete, editedByOthers, reactFlow, applyRemoveChanges]);
+    }, [graphEdits.delete, asksToDelete, askedAbout, reactFlow, applyRemoveChanges]);
 
     // A double-click where a press drags a node (its header, its card's edge)
     // zooms the view onto it, framed as a focus frames its nodes, on an
@@ -886,10 +901,13 @@ export function MainCanvas() {
         if (dirty) markDirty();
         // The removal handler takes the removals alone: a drag's moves, a
         // selection and a new size go to onNodesChange only.
-        const removals = changes.filter((change) => change.type === "remove");
-        if (removals.length > 0) onNodesDelete(removals);
+        const removals = changes.flatMap((change) => (change.type === "remove" ? [change] : []));
+        if (removals.length > 0) {
+            deletes?.takesOut(removals.map((change) => change.id));
+            onNodesDelete(removals);
+        }
         return onNodesChange(changes);
-    }, [onNodesDelete, onNodesChange, markDirty]);
+    }, [onNodesDelete, onNodesChange, markDirty, deletes]);
 
     // A connection can move its target further down the notebook's column; the
     // view follows it there rather than leaving the cell to vanish off screen.
@@ -904,9 +922,12 @@ export function MainCanvas() {
     }, [onEdgesChange, markDirty]);
 
     const handleEdgesDelete = useCallback((edges: Edge[]) => {
-        if (edges.length > 0) markDirty();
+        if (edges.length > 0) {
+            deletes?.begins();
+            markDirty();
+        }
         return onEdgesDelete(edges);
-    }, [onEdgesDelete, markDirty]);
+    }, [onEdgesDelete, markDirty, deletes]);
 
     const handleSelectionChange = useCallback((selection: { nodes: any[]; edges: any[] }) => {
         const packageKey = selection.nodes
@@ -1033,7 +1054,7 @@ export function MainCanvas() {
                 // Delete got no response (#153). useKeyPress bails on isInputDOMNode,
                 // so neither key can fire while the caret is in Monaco or an input.
                 // No key deletes in the notebook view or on a read-only canvas.
-                deleteKeyCode={graphEdits.delete ? DEFAULT_DELETE_KEY_CODES : null}
+                deleteKeyCode={graphEdits.delete && !asksToDelete ? DEFAULT_DELETE_KEY_CODES : null}
                 {...(notebookProps ?? {})}
                 // The version badge owns the bottom-right corner, and the
                 // attribution drawn there sat under it (#509). The other three
