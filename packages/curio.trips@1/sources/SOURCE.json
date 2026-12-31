@@ -1,0 +1,18 @@
+{
+  "paper": "https://doi.org/10.1109/TVCG.2013.226",
+  "upstream": "https://github.com/urban-toolkit/autark",
+  "commit": "12fb678011d9ac8c99afa9388b521122c8b72f75",
+  "files": {
+    "autk-db/src/selection-sql.ts": "7dd59dc72f75d40e7f39d866b959900a35a01806bb479612d2749d0845290fab",
+    "usecases/src/taxivis/selection.ts": "3ae3c3aedc2ad394c031f8a3739702d93cb4763230813db1ebcffe854163b2e4",
+    "usecases/src/taxivis/sql.ts": "c42d3b0f1d46e2546296cadab7e7f7b95c2cede2b98ad0d85d4c936ab1cffc93"
+  },
+  "adaptations": [
+    "match_trips.py is written anew in Python, with geopandas and Shapely, from selectionSql and regionPredicate (selection-sql.ts, DuckDB queries), regionSql (sql.ts) and shapeAt (selection.ts).",
+    "What a query asks for comes in the columns of layers of shapes: place, query, counts, start_place and end_place. Autark keeps clicks, drawings and arrows in the page.",
+    "The place of each end is found from its coordinates, by Shapely's STRtree, and an end that lies in two places belongs to the first of them. Autark's data has it already, by the same rule, found before the coordinates were rounded to five digits.",
+    "An end can be given by the name of its place, an arrow can name its two places, a row can ask for every trip, and a trip that lacks an end counts by the other.",
+    "An outline that crosses itself is mended with Shapely's make_valid. Autark refuses such a drawing.",
+    "The time window, the weekdays and hours and the ranges of amounts that Autark puts in the same SQL text are not here: a step before the node leaves trips out."
+  ]
+}

@@ -273,6 +273,16 @@ EXAMPLE_INVARIANTS = [
      {"curio.builtin/note": 1, "curio.builtin/data-loading": 2, "curio.builtin/python-computation": 10,
       "curio.builtin/edit-features": 1, "curio.ensembles/ensemble-map": 4, "curio.ensembles/ensemble-over-time": 1,
       "curio.rasterization/raster-calculator": 2, "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 5}, True),
+    # New York's taxi trips by their two ends: what to load, the menus' lists, two
+    # nodes that say which trips and which place, the Map Editor of the queries
+    # with its map, and a package's node that matches them; five Python steps count
+    # them for five charts and two nodes of two maps, and an export writes them.
+    # Five interaction edges link the Map Editor to its map, and two charts to both
+    # maps of a node.
+    ("51-taxivis-new-york-trips.json", 22, 33,
+     {"curio.builtin/note": 1, "curio.builtin/data-loading": 2, "curio.builtin/python-computation": 8,
+      "curio.builtin/edit-features": 1, "curio.trips/match-trips": 1, "curio.builtin/autk-grammar": 3,
+      "curio.builtin/vis-vega": 5, "curio.builtin/data-export": 1}, True),
     # The lots of Downtown Brooklyn, year by year: a package's node links those
     # that cover the same ground, and nine Python steps work out what eight
     # charts and three maps draw. Seven interaction edges link the views: each
@@ -363,6 +373,10 @@ FAN_IN_NODES = {
     # and the time; the two differences and the maps; Ensemble Over Time, the three
     # steps that take its tables out, and the five charts.
     "49-x-weather-heavy-rain.json": 16,
+    # The menus' lists (the trips, the places); which trips and which place, each
+    # with those lists; the match of both; the counts by place, the ends and the
+    # small maps with what is asked about, and the two maps that outline it.
+    "51-taxivis-new-york-trips.json": 9,
     # The three nodes in view, of what the settings choose and of the lots of
     # one block, the filter and the lots to plot.
     "52-downtown-brooklyn-lots.json": 5,
@@ -375,7 +389,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(45, 54)) - {46, 47, 48, 49, 52}
+KEPT_FOR_PORTS = set(range(45, 54)) - {46, 47, 48, 49, 51, 52}
 
 
 def test_examples_present():

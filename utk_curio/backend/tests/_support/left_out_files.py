@@ -24,13 +24,14 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[4]
 #: The files the pip package leaves out, the one place a test writes them:
-#: the data files of thirteen datasets, the zip of Cook County's map tiles that
+#: the data files of fourteen datasets, the zip of Cook County's map tiles that
 #: come with Curio, Deep Umbra's weights, and DDRNet23-Slim's graph with the
 #: external data beside it.
 #: ``test_left_out_files.py`` checks that the manifests name exactly these.
 EXPECTED = (
     "datasets/data.cityofchicago.red-light-violations@1/data/red-light-violations.parquet",
     "datasets/data.cityofchicago.speed-camera-violations@1/data/speed-camera-violations.parquet",
+    "datasets/data.nyc.yellow-taxi-trips-2013-01@1/data/trips.parquet",
     "datasets/data.projectsidewalk.chicago-labels@1/data/chicago-labels.parquet",
     "datasets/data.scout.flood-depth-2020-2050-nbs@1/data/flood-depth-2020-2050-nbs.tif",
     "datasets/data.scout.flood-depth-2020-2050-no-nbs@1/data/flood-depth-2020-2050-no-nbs.tif",

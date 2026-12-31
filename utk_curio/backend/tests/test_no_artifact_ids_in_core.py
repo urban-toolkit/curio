@@ -86,6 +86,8 @@ NOT_SCANNED = {
     "scripts/build_manhattan_indicators_dataset.py": "builds the dataset of what is where in Manhattan",
     "scripts/build_manhattan_streets_sky_dataset.py": "builds the dataset of Manhattan's streets and their sky",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",
+    "scripts/build_example_taxivis.py": "builds the taxi trips example from its datasets and its package",
+    "scripts/build_taxivis_datasets.py": "builds the datasets of New York's taxi trips and of TaxiVis's neighborhoods",
     "scripts/build_x_weather_datasets.py": "builds the datasets of x-weather's published runs",
     "scripts/scout/crop_routing_data.py": "cuts SCOUT's weather into datasets and its roads into the Weather GNN's fixture",
     "scripts/scout/export_deep_umbra.py": "exports SCOUT's Deep Umbra model into its package",

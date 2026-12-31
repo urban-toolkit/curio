@@ -1,0 +1,1093 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "taxi-note",
+        "type": "curio.builtin/note",
+        "x": 88,
+        "y": 896,
+        "width": 350,
+        "height": 262,
+        "content": "**For every 100 trips that end in a place, how many start there?** Under 100, taxis bring more people than they take away.\n\n- **Ask about** another place.\n- **Which trips**: pick days, hours or amounts.\n- Drag in **What trips are like** to light those trips on the maps.\n- Gray places: too few trips to say.\n",
+        "goal": "Say what the dataflow asks and how to use it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Where taxis start and stop",
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 350,
+        "dashboardHeight": 262,
+        "dashboardPinned": true
+      },
+      {
+        "id": "taxi-records",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 1238,
+        "content": "# A row for each trip. Drop another city's trips here, and give their columns these names.\ntrips = curio_load_data([!! data !!]).rename(columns={\n    \"id\": \"trip\", \"pickup_t\": \"started\", \"dropoff_t\": \"ended\",\n    \"px\": \"start_lon\", \"py\": \"start_lat\", \"dx\": \"end_lon\", \"dy\": \"end_lat\",\n})\ntrips = trips.astype({\"started\": \"datetime64[us]\", \"ended\": \"datetime64[us]\"})\n\n# Its miles in kilometres, the money of its fares and tips, and the share of all trips that the file holds.\ntrips[\"distance\"] = trips[\"distance\"] * 1.609344\ntrips[\"currency\"] = \"US dollars\"\ntrips[\"share\"] = 0.01\n\n# What follows from the two times is left out.\nreturn trips.drop(columns=[\"duration\", \"dow\", \"hour\"], errors=\"ignore\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the trips, each with its two ends, its times and its amounts.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "data",
+              "type": "dataset",
+              "label": "Data",
+              "default": "",
+              "value": "data.nyc.yellow-taxi-trips-2013-01"
+            }
+          ]
+        },
+        "title": "Trips"
+      },
+      {
+        "id": "city-places",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 1668,
+        "content": "import geopandas as gpd\nimport shapely\n\n# The areas that a trip can start or end in, a row for each one. Drop another city's areas here.\nplaces = curio_load_data([!! data !!]).rename(columns={\"name\": \"place\"})\nplaces[\"place\"] = places[\"place\"].replace({\n    \"LGA\": \"LaGuardia Airport\", \"JFK\": \"JFK Airport\", \"EWR\": \"Newark Airport\", \"Fort Green\": \"Fort Greene\",\n    \"Kings Bridge\": \"Kingsbridge\", \"Nkew Gardens\": \"Kew Gardens\", \"Saintalbans\": \"St. Albans\",\n})\n\n# What the dataflow asks about as it opens: the name of each place's query. Their rows go first, so the queries are\n# numbered in this order.\nasked = {\n    \"Harlem\": \"Harlem, East Harlem\", \"East Harlem\": \"Harlem, East Harlem\", \"Midtown\": \"Midtown\", \"Upper East Side\": \"Upper East Side\",\n    \"East Village\": \"The Villages\", \"West Village\": \"The Villages\", \"Greenwich Village\": \"The Villages\",\n}\nplaces[\"query\"] = places[\"place\"].map(asked)\nturn = places[\"place\"].map({place: turn for turn, place in enumerate(asked)}).fillna(len(asked))\nplaces = places.iloc[turn.argsort(kind=\"stable\")]\n\n# A line around the part of the city that the maps show.\narea = gpd.GeoDataFrame({\"name\": [\"New York\"]}, geometry=[shapely.box(-74.05, 40.62, -73.75, 40.88).boundary], crs=4326)\nreturn {\"area\": area, \"places\": places[[\"place\", \"query\", \"geometry\"]]}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the places that a trip can start or end in, those asked about first, and the area that the maps show.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "data",
+              "type": "dataset",
+              "label": "Data",
+              "default": "",
+              "value": "data.taxivis.new-york-neighborhoods"
+            }
+          ]
+        },
+        "title": "Places"
+      },
+      {
+        "id": "menu-lists",
+        "type": "curio.builtin/python-computation",
+        "x": 702,
+        "y": 1313,
+        "content": "import pandas as pd\n\n# A name is a text, with no blanks around it: 12, 12.0 and \" 12\" are one.\ndef as_text(name):\n    return None if pd.isna(name) else str(int(name) if isinstance(name, float) and name.is_integer() else name).strip() or None\n\n\ntrips, places = [!! input_0 !!], [!! input_1:places !!]\n\n# What the menus of Which trips and of Ask about list: the days of the trips, and the names of the places.\ndays = pd.date_range(trips[\"started\"].min().normalize(), trips[\"started\"].max().normalize())\nnames = sorted(places[\"place\"].map(as_text).dropna().unique())\nreturn {\n    \"days\": [\"the first day\", *(f\"{day:%A} {day.day} {day:%B %Y}\" for day in days)],\n    \"places\": [\"the first one asked about\", \"all trips\", *names],\n    \"going_to\": [\"anywhere\", *names],\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "List the days of the trips and the names of the places, for the menus.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Menus"
+      },
+      {
+        "id": "trips-that-pass",
+        "type": "curio.builtin/python-computation",
+        "x": 1405,
+        "y": 1336,
+        "content": "import json\n\nimport pandas as pd\n\ntrips = [!! input_0 !!]\nstarted = trips[\"started\"]\n\n# The window. A trip is in it when it starts in it.\nfirst, last = started.min().normalize(), started.max().normalize()\nif [!! first !!] != \"the first day\":\n    first = pd.to_datetime([!! first !!], format=\"%A %d %B %Y\")\ndays = {\"a day\": 1, \"two days\": 2, \"a week\": 7, \"two weeks\": 14}.get([!! span !!])\nif days:\n    last = min(last, first + pd.Timedelta(days=days - 1))\nkeep = started.between(first, last + pd.Timedelta(days=1), inclusive=\"left\")\nsaid = [f\"{first.day} {first:%B %Y}\"]\nif first != last:\n    years, months = first.year != last.year, first.to_period(\"M\") != last.to_period(\"M\")\n    said = [f\"{first.day}{f' {first:%B}' if months else ''}{f' {first.year}' if years else ''} to {last.day} {last:%B %Y}\"]\n\n# The weekdays, from 0 for a Monday, and the hours. With none ticked, every one counts.\nticked = [[\"Mon\", \"Tue\", \"Wed\", \"Thu\", \"Fri\", \"Sat\", \"Sun\"].index(day) for day in [!! ticked_days !!]] or range(7)\nweekdays = {\"every day\": range(7), \"weekdays\": range(5), \"weekends\": [5, 6]}.get([!! days !!], ticked)\nticked = [int(hour) for hour in [!! ticked_hours !!]] or range(24)\nhours = {\"all day\": range(24), \"rush hours\": [7, 8, 9, 16, 17, 18], \"nights\": [22, 23, 0, 1, 2, 3, 4]}.get([!! hours !!], ticked)\nkeep &= started.dt.dayofweek.isin(weekdays) & started.dt.hour.isin(hours)\nif len(weekdays) < 7:\n    said.append({\"the ticked days\": \", \".join([!! ticked_days !!])}.get([!! days !!], [!! days !!]))\nif len(hours) < 24:\n    said.append({\"the ticked hours\": \"from \" + \", \".join(f\"{hour}:00\" for hour in hours)}.get([!! hours !!], [!! hours !!]))\n\n# The ranges of two amounts, both of their ends in.\namounts = {\"minutes\": (trips[\"ended\"] - started).dt.total_seconds() / 60, \"kilometres\": trips[\"distance\"], \"fare\": trips[\"fare\"], \"tip\": trips[\"tip\"]}\nfor amount, (low, high) in (([!! amount !!], [!! range !!]), ([!! and_amount !!], [!! and_range !!])):\n    if amount in amounts:\n        keep &= amounts[amount].between(low, high)\n        said.append(f\"{amount} from {low:g} to {high:g}\")\n\nif not keep.any():\n    print(f\"No trip passes: {', '.join(said)}. Choose more days or hours, or a wider range.\")\n# What passes: in words, for the titles of the charts, and as days and hours, for By time. An hour of them counts though no\n# trip starts in it.\nwindow = {\"first\": str(first.date()), \"last\": str(last.date())}\nif len(weekdays) < 7:\n    window[\"weekdays\"] = list(weekdays)\nif len(hours) < 24:\n    window[\"hours\"] = list(hours)\nreturn trips[keep].assign(shown=\", \".join(said), window=json.dumps(window))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the trips of some days, hours and amounts.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "first",
+              "type": "choice",
+              "label": "From",
+              "default": "the first day",
+              "options": {
+                "choicesFrom": "input_1.days",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "span",
+              "type": "choice",
+              "label": "For",
+              "default": "to the last day",
+              "options": {
+                "choices": [
+                  "to the last day",
+                  "a day",
+                  "two days",
+                  "a week",
+                  "two weeks"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "days",
+              "type": "choice",
+              "label": "Days",
+              "default": "every day",
+              "options": {
+                "choices": [
+                  "every day",
+                  "weekdays",
+                  "weekends",
+                  "the ticked days"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "ticked_days",
+              "type": "checkbox-group",
+              "label": "The ticked days (none: every one)",
+              "default": [],
+              "options": {
+                "choices": [
+                  "Mon",
+                  "Tue",
+                  "Wed",
+                  "Thu",
+                  "Fri",
+                  "Sat",
+                  "Sun"
+                ]
+              }
+            },
+            {
+              "name": "hours",
+              "type": "choice",
+              "label": "Hours (rush: 7 to 9 and 16 to 18, nights: 22 to 4)",
+              "default": "all day",
+              "options": {
+                "choices": [
+                  "all day",
+                  "rush hours",
+                  "nights",
+                  "the ticked hours"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "ticked_hours",
+              "type": "checkbox-group",
+              "label": "The ticked hours (none: every one)",
+              "default": [],
+              "options": {
+                "choices": [
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6",
+                  "7",
+                  "8",
+                  "9",
+                  "10",
+                  "11",
+                  "12",
+                  "13",
+                  "14",
+                  "15",
+                  "16",
+                  "17",
+                  "18",
+                  "19",
+                  "20",
+                  "21",
+                  "22",
+                  "23"
+                ]
+              }
+            },
+            {
+              "name": "amount",
+              "type": "choice",
+              "label": "Only trips by",
+              "default": "any amount",
+              "options": {
+                "choices": [
+                  "any amount",
+                  "minutes",
+                  "kilometres",
+                  "fare",
+                  "tip"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "range",
+              "type": "range",
+              "label": "from, to",
+              "default": [
+                0,
+                60
+              ]
+            },
+            {
+              "name": "and_amount",
+              "type": "choice",
+              "label": "and by",
+              "default": "any amount",
+              "options": {
+                "choices": [
+                  "any amount",
+                  "minutes",
+                  "kilometres",
+                  "fare",
+                  "tip"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "and_range",
+              "type": "range",
+              "label": "from, to",
+              "default": [
+                0,
+                60
+              ]
+            }
+          ]
+        },
+        "title": "Which trips",
+        "dashboardX": 0,
+        "dashboardY": 588,
+        "dashboardWidth": 350,
+        "dashboardHeight": 746,
+        "dashboardPinned": true
+      },
+      {
+        "id": "drawn-queries",
+        "type": "curio.builtin/edit-features",
+        "x": 645,
+        "y": 1743,
+        "width": 640,
+        "height": 560,
+        "content": "return curio_edit_features(input_0, [\n    {\"op\": \"add_column\", \"layer\": \"places\", \"column\": \"counts\", \"value\": \"either\"},\n], key=\"place\", layer=\"places\", new_layers=[\n    {\"name\": \"regions\", \"geometry\": \"Polygon\", \"properties\": [\n        {\"name\": \"query\", \"type\": \"text\"},\n        {\"name\": \"counts\", \"type\": \"choice\", \"choices\": [\"either\", \"start\", \"end\"], \"default\": \"either\"},\n    ]},\n    {\"name\": \"arrows\", \"geometry\": \"LineString\", \"properties\": [{\"name\": \"query\", \"type\": \"text\"}]},\n], crs=\"EPSG:4326\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add to each place which end of a trip counts. Ask for trips on the map: by a place, by a region drawn on it, or by an arrow from one to another.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Queries"
+      },
+      {
+        "id": "query-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3615,
+        "y": 1240,
+        "width": 900,
+        "height": 780,
+        "content": "{\n  \"map\": {\n    \"showUi\": {\n      \"legend\": false\n    },\n    \"basemap\": {\n      \"source\": \"osmLight\"\n    },\n    \"highlightColor\": \"#111827\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"area\",\n        \"isSkip\": true,\n        \"title\": \"The area shown\"\n      },\n      {\n        \"dataRef\": \"places\",\n        \"title\": \"Places\",\n        \"color\": \"#8fa3b8\",\n        \"opacity\": 0.25,\n        \"stroke\": \"#5f7387\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"place\"\n        ]\n      },\n      {\n        \"dataRef\": \"regions\",\n        \"title\": \"Regions\",\n        \"color\": \"#111827\",\n        \"opacity\": 0.15,\n        \"stroke\": \"#111827\"\n      },\n      {\n        \"dataRef\": \"arrows\",\n        \"title\": \"Arrows\",\n        \"color\": \"#111827\",\n        \"width\": 60\n      },\n      {\n        \"dataRef\": \"input_1_2\",\n        \"title\": \"What is asked about\",\n        \"getFnv\": \"number\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"1\",\n          \"2\",\n          \"3\",\n          \"4\",\n          \"5\",\n          \"6\",\n          \"7\",\n          \"8\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#6a4ce2\",\n          \"#008a17\",\n          \"#ee7fac\",\n          \"#f2a600\",\n          \"#00959c\",\n          \"#a8123d\",\n          \"#5fae00\",\n          \"#9b2fae\"\n        ],\n        \"width\": 130\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the places, the regions and the arrows, to edit them on.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Query map"
+      },
+      {
+        "id": "asked-about",
+        "type": "curio.builtin/python-computation",
+        "x": 1405,
+        "y": 1766,
+        "content": "import pandas as pd\n\n# A name is a text, with no blanks around it: 12, 12.0 and \" 12\" are one.\ndef as_text(name):\n    return None if pd.isna(name) else str(int(name) if isinstance(name, float) and name.is_integer() else name).strip() or None\n\nlayers, place, going_to = dict([!! input_0 !!]), as_text([!! place !!]), as_text([!! going_to !!])\nend = {\"start or end there\": \"either\", \"start there\": \"start\", \"end there\": \"end\"}[[!! end !!]]\n\n# The rows of the layers that ask for trips already, in the order of their queries. One that does not say which end counts\n# asks for either.\nasking = {name: layer.assign(query=layer[\"query\"].map(as_text), counts=layer[\"counts\"].map(as_text).fillna(\"either\") if \"counts\" in layer.columns else \"either\")\n          for name, layer in layers.items() if \"query\" in layer.columns}\nrows, places = pd.concat([layer[layer[\"query\"].notna()] for layer in asking.values()]), layers[\"places\"]\nif place == \"the first one asked about\" and rows.empty:\n    place = \"all trips\"\nif place == \"all trips\" and going_to != \"anywhere\":\n    place, end, going_to = going_to, \"end\", \"anywhere\"  # from anywhere to a place\n\n# A place that the menus list can be gone from the map. Its query takes no trip, and says so.\nthere = {\"the first one asked about\", \"all trips\", \"anywhere\", *places[\"place\"].map(as_text)}\ngone = [name for name in (place, going_to) if name not in there]\n\n# The query asked about, by its name, and the row or the rows that add it to the others.\nadded = None\nif gone:\n    print(f\"{' and '.join(gone)} is no place of the map in Queries, so this query takes no trip. Pick another here, or undo there what took it off.\")\n    name = f\"{gone[0]}, no place here\"\n    added = pd.DataFrame({\"query\": [name], \"place\": [name]})\nelif place == \"all trips\":\n    name, added = \"All trips\", pd.DataFrame({\"query\": [\"All trips\"], \"counts\": [\"all\"]})\nelse:\n    # What it holds: the places, regions and arrows of the first query, or the one place picked.\n    if place == \"the first one asked about\":\n        name, own = rows[\"query\"].iloc[0], rows[rows[\"query\"] == rows[\"query\"].iloc[0]]\n    else:\n        name, own = place, places[places[\"place\"].map(as_text) == place]\n    asked_for = rows[rows[\"query\"] == name]\n    starts = own[\"place\"].map(as_text).notna() | own.geometry.geom_type.isin([\"Polygon\", \"MultiPolygon\"])\n    if going_to != \"anywhere\" and not starts.any():\n        print(f\"{name} has no place and no region to go from, so Going to is left out. Pick a place under Place, or draw an arrow in Queries.\")\n        going_to = \"anywhere\"\n    if going_to != \"anywhere\":\n        if not starts.all():\n            print(f\"The arrows of {name} are left out: Going to starts from its places and regions.\")\n        name = f\"{name} to {going_to}\"\n        added = own[starts].assign(query=name, counts=\"either\", start_place=None, end_place=going_to)\n    elif end != \"either\":\n        name = f\"{'From' if end == 'start' else 'To'} {name}\"\n        added = own.assign(query=name, counts=end)\n    elif place != \"the first one asked about\" and not (len(asked_for) and asked_for[\"place\"].map(as_text).tolist() == own[\"place\"].map(as_text).tolist() and asked_for[\"counts\"].eq(\"either\").all()):\n        name = f\"{name} alone\" if len(asked_for) else name\n        added = own.assign(query=name, counts=end)\n\n# Without the others, their rows ask for nothing.\nif not [!! others !!]:\n    asking = {layer: held.assign(query=held[\"query\"].where(held[\"query\"] == name)) for layer, held in asking.items()}\nlayers.update(asking)\nif added is not None:\n    layers[\"asked\"] = added\nreturn {**layers, \"about\": pd.DataFrame({\"name\": [name]})}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Ask about one more place, or about the trips from it to another.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "place",
+              "type": "choice",
+              "label": "Place",
+              "default": "the first one asked about",
+              "options": {
+                "choicesFrom": "input_1.places",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "end",
+              "type": "choice",
+              "label": "Its trips",
+              "default": "start or end there",
+              "options": {
+                "choices": [
+                  "start or end there",
+                  "start there",
+                  "end there"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "going_to",
+              "type": "choice",
+              "label": "Going to",
+              "default": "anywhere",
+              "options": {
+                "choicesFrom": "input_1.going_to",
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "others",
+              "type": "checkbox",
+              "label": "Beside the others",
+              "default": true
+            }
+          ]
+        },
+        "title": "Ask about",
+        "dashboardX": 0,
+        "dashboardY": 272,
+        "dashboardWidth": 350,
+        "dashboardHeight": 306,
+        "dashboardPinned": true
+      },
+      {
+        "id": "matched-trips",
+        "type": "curio.trips/match-trips",
+        "x": 2050,
+        "y": 1420,
+        "content": "\"\"\"Match Trips.\n\nInputs: a table of trips, and layers of shapes: places, each with its name in\nthe column place, and what asks for trips, each row with the name of its query\nin the column query. A shape asks for the trips with an end in it, at the end\nthat counts says, and a line for those from its start to its end. The widgets\nname the trips' columns. Returns `trips`, each with the place it starts in and\nthe one it ends in, `matches`, a row for each trip that a query takes, and\n`queries`, a row for each query.\n\"\"\"\n\nfrom match_trips import match_trips\n\nreturn match_trips(input_0, input_1, trip=[!! trip !!], start=[!! start !!], end=[!! end !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the trips that each query takes, by where they start and end.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "trip",
+              "type": "text",
+              "label": "Trip: the column with its id",
+              "default": "trip"
+            },
+            {
+              "name": "start",
+              "type": "text-list",
+              "label": "Start: its longitude and latitude, or its place",
+              "default": [
+                "start_lon",
+                "start_lat"
+              ]
+            },
+            {
+              "name": "end",
+              "type": "text-list",
+              "label": "End: its longitude and latitude, or its place",
+              "default": [
+                "end_lon",
+                "end_lat"
+              ]
+            }
+          ]
+        },
+        "title": "Trips of each query"
+      },
+      {
+        "id": "counts-by-place",
+        "type": "curio.builtin/python-computation",
+        "x": 2695,
+        "y": 1635,
+        "content": "import pandas as pd\n\n# A name is a text, with no blanks around it: 12, 12.0 and \" 12\" are one.\ndef as_text(name):\n    return None if pd.isna(name) else str(int(name) if isinstance(name, float) and name.is_integer() else name).strip() or None\n\ntrips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]\nplaces, about = [!! input_1:places !!], [!! input_1:about !!][\"name\"].iloc[0]\n\n# Every trip that passes, by the place it starts in and by the one it ends in. One in the file stands for several.\nshare = trips[\"share\"].iloc[0] if len(trips) else 1\nplaces = places[[\"place\", \"geometry\"]].assign(name=places[\"place\"].map(as_text)).drop_duplicates(\"name\").set_index(\"name\")\nends_in = {end: matches[end].map(as_text) for end in (\"start_place\", \"end_place\")}\ntrips = trips.assign(minutes=(trips[\"ended\"] - trips[\"started\"]).dt.total_seconds() / 60, start_place=trips[\"start_place\"].map(as_text), end_place=trips[\"end_place\"].map(as_text))\nstarting, ending = trips.groupby(\"start_place\"), trips.groupby(\"end_place\")\nstarts, ends = (count.size().reindex(places.index).fillna(0) for count in (starting, ending))\nplaces[\"trips that start\"] = (starts / share).round()\nplaces[\"trips that end\"] = (ends / share).round()\n# With fewer than 50 ends in the file, there are too few trips to say. The map colors those as if in balance, under a gray. It\n# colors by the starts among all the trips of a place: 50 when as many start as end, and as far from it either way.\nplaces[\"starts for every 100 ends\"] = (100 * starts / ends.where(ends >= 50)).round(2)\nplaces[\"of its trips, start there (%)\"] = (100 * starts / (starts + ends).where(ends >= 50)).round(2).fillna(50)\n# Of the trips that start there: all fares over all kilometres, of those with both on record, and two means.\nboth = trips[trips[\"fare\"].notna() & trips[\"distance\"].notna()].groupby(\"start_place\")[[\"fare\", \"distance\"]].sum()\nplaces[\"fare a km\"] = (both[\"fare\"] / both[\"distance\"].where(both[\"distance\"] > 0)).round(2)\nplaces[\"tip a trip\"] = starting[\"tip\"].mean().round(2)\nplaces[\"minutes a trip\"] = starting[\"minutes\"].mean().round(1)\n\n# Of the trips of the place asked about, how many of a hundred go to each place, and come from it. A share of no trip, or of\n# trips that are not asked for, is no number: the map is gray then.\nfor measure, here, there in ((\"where trips from the place asked about go (%)\", \"starts_here\", \"end_place\"), (\"where trips to the place asked about come from (%)\", \"ends_here\", \"start_place\")):\n    its = ends_in[there][(matches[\"query\"] == about) & matches[here]]\n    places[measure] = (100 * its.value_counts() / len(its)).reindex(places.index).fillna(0).round(1) if len(its) else float(\"nan\")\n\n# The places, those with too few trips to say, and the outlines of what is asked about.\nreturn places.reset_index(drop=True), places[ends < 50][[\"place\", \"geometry\"]].reset_index(drop=True), queries.loc[queries.geometry.notna(), [\"query\", \"number\", \"geometry\"]]\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count the trips that start and that end in each place, and work out its measures.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By place"
+      },
+      {
+        "id": "place-maps",
+        "type": "curio.builtin/autk-grammar",
+        "x": 5130,
+        "y": 673,
+        "width": 1010,
+        "height": 589,
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": [\n    {\n      \"id\": \"balance\",\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"highlightColor\": \"#111827\",\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"area\",\n          \"isSkip\": true,\n          \"title\": \"The area shown\"\n        },\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"Its trips that start there (%). 50: as many end there\",\n          \"getFnv\": \"of its trips, start there (%)\",\n          \"colorMapInterpolator\": \"interpolateRdBu\",\n          \"colorMapRange\": [\n            0,\n            100\n          ],\n          \"legend\": true,\n          \"getFnvType\": \"quantitative\",\n          \"opacity\": 0.8,\n          \"stroke\": \"#ffffff\",\n          \"isPick\": true,\n          \"selectFields\": [\n            \"place\"\n          ]\n        },\n        {\n          \"dataRef\": \"input_1_1\",\n          \"title\": \"Too few trips to say\",\n          \"color\": \"#8d98a5\",\n          \"opacity\": 0.45,\n          \"stroke\": \"#ffffff\"\n        },\n        {\n          \"dataRef\": \"input_1_2\",\n          \"title\": \"What is asked about\",\n          \"getFnv\": \"number\",\n          \"getFnvType\": \"categorical\",\n          \"colorMapDomain\": [\n            \"1\",\n            \"2\",\n            \"3\",\n            \"4\",\n            \"5\",\n            \"6\",\n            \"7\",\n            \"8\"\n          ],\n          \"colorMapCategoryColors\": [\n            \"#6a4ce2\",\n            \"#008a17\",\n            \"#ee7fac\",\n            \"#f2a600\",\n            \"#00959c\",\n            \"#a8123d\",\n            \"#5fae00\",\n            \"#9b2fae\"\n          ],\n          \"width\": 70\n        }\n      ]\n    },\n    {\n      \"id\": \"measure\",\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"highlightColor\": \"#111827\",\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"area\",\n          \"isSkip\": true,\n          \"title\": \"The area shown\"\n        },\n        {\n          \"dataRef\": \"[!! input_1 !!]\",\n          \"title\": \"[!! measure !!]\",\n          \"getFnv\": \"[!! measure !!]\",\n          \"colorMapInterpolator\": \"interpolateOranges\",\n          \"isColorMap\": true,\n          \"color\": \"#8d98a5\",\n          \"getFnvType\": \"quantitative\",\n          \"opacity\": 0.8,\n          \"stroke\": \"#ffffff\",\n          \"isPick\": true,\n          \"selectFields\": [\n            \"place\"\n          ]\n        },\n        {\n          \"dataRef\": \"input_1_1\",\n          \"title\": \"Too few trips to say\",\n          \"color\": \"#8d98a5\",\n          \"opacity\": 0.45,\n          \"stroke\": \"#ffffff\"\n        },\n        {\n          \"dataRef\": \"input_1_2\",\n          \"title\": \"What is asked about\",\n          \"color\": \"#111827\",\n          \"width\": 70\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Color the places by how many of their trips start there, and by a measure of your choice.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "measure",
+              "type": "choice",
+              "label": "Second map",
+              "default": "where trips from the place asked about go (%)",
+              "options": {
+                "choices": [
+                  "where trips from the place asked about go (%)",
+                  "where trips to the place asked about come from (%)",
+                  "trips that start",
+                  "trips that end",
+                  "fare a km",
+                  "tip a trip",
+                  "minutes a trip"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Place map",
+        "dashboardX": 360,
+        "dashboardY": 0,
+        "dashboardWidth": 1010,
+        "dashboardHeight": 662,
+        "dashboardPinned": true
+      },
+      {
+        "id": "places-compared",
+        "type": "curio.builtin/vis-vega",
+        "x": 5435,
+        "y": 1342,
+        "width": 400,
+        "height": 487,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"params\": [\n    {\n      \"name\": \"order\",\n      \"value\": \"[!! order !!]\"\n    },\n    {\n      \"name\": \"pick\",\n      \"select\": {\n        \"type\": \"point\",\n        \"fields\": [\n          \"place\"\n        ]\n      },\n      \"views\": [\n        \"ratios\",\n        \"counts\"\n      ]\n    }\n  ],\n  \"vconcat\": [\n    {\n      \"data\": {\n        \"name\": \"input_0\"\n      },\n      \"width\": 192,\n      \"height\": 15,\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row === 1\"\n        },\n        {\n          \"calculate\": \"'Trips that start for every 100 that end'\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 14,\n        \"color\": \"#1e1f23\",\n        \"limit\": 326,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": -134\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"input_0\"\n      },\n      \"width\": 192,\n      \"height\": 15,\n      \"transform\": [\n        {\n          \"calculate\": \"datum['trips that start'] + datum['trips that end']\",\n          \"as\": \"either\"\n        },\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"valid\",\n              \"field\": \"starts for every 100 ends\",\n              \"as\": \"known\"\n            },\n            {\n              \"op\": \"max\",\n              \"field\": \"either\",\n              \"as\": \"busiest\"\n            }\n          ]\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row === 1\"\n        },\n        {\n          \"calculate\": \"order === 'the most trips' && datum.busiest > 0 ? 'The places with the most trips' : !datum.known ? 'No place has enough trips to say' : datum.known > 40 ? 'The lowest of the 40 places where most trips ended' : (datum.known > 19 ? 'The lowest of the ' : 'The ') + datum.known + (datum.known === 1 ? ' place' : ' places') + ' with enough trips to say'\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 12,\n        \"color\": \"#5b5b66\",\n        \"limit\": 326\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": -134\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    },\n    {\n      \"spacing\": 14,\n      \"hconcat\": [\n        {\n          \"width\": 110,\n          \"height\": {\n            \"step\": 17\n          },\n          \"transform\": [\n            {\n              \"filter\": \"order === 'the most trips' ? datum['trips that start'] + datum['trips that end'] > 0 : isValid(datum['starts for every 100 ends'])\"\n            },\n            {\n              \"window\": [\n                {\n                  \"op\": \"rank\",\n                  \"as\": \"busy\"\n                }\n              ],\n              \"sort\": [\n                {\n                  \"field\": \"trips that end\",\n                  \"order\": \"descending\"\n                }\n              ]\n            },\n            {\n              \"calculate\": \"order === 'the most trips' ? -(datum['trips that start'] + datum['trips that end']) : datum['starts for every 100 ends']\",\n              \"as\": \"by\"\n            },\n            {\n              \"filter\": \"order === 'the most trips' || datum.busy <= 40\"\n            },\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"row\"\n                }\n              ],\n              \"sort\": [\n                {\n                  \"field\": \"by\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.row <= 19\"\n            }\n          ],\n          \"encoding\": {\n            \"y\": {\n              \"field\": \"place\",\n              \"type\": \"nominal\",\n              \"sort\": {\n                \"field\": \"by\",\n                \"op\": \"min\"\n              },\n              \"title\": null,\n              \"axis\": {\n                \"labelLimit\": 128,\n                \"ticks\": false,\n                \"domain\": false,\n                \"labelFontSize\": 12,\n                \"labelPadding\": 6\n              }\n            }\n          },\n          \"layer\": [\n            {\n              \"mark\": {\n                \"type\": \"bar\",\n                \"height\": 11,\n                \"cornerRadiusEnd\": 3\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"starts for every 100 ends\",\n                  \"type\": \"quantitative\",\n                  \"title\": null,\n                  \"axis\": {\n                    \"tickCount\": 3,\n                    \"labelFontSize\": 12,\n                    \"labelOverlap\": true\n                  }\n                },\n                \"color\": {\n                  \"condition\": {\n                    \"test\": \"datum.interacted === '1'\",\n                    \"value\": \"#111827\"\n                  },\n                  \"value\": \"#257de0\"\n                }\n              }\n            },\n            {\n              \"mark\": {\n                \"type\": \"rule\",\n                \"strokeDash\": [\n                  6,\n                  4\n                ],\n                \"strokeWidth\": 1.5,\n                \"color\": \"#5b5b66\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"datum\": 100\n                },\n                \"y\": {\n                  \"value\": 0\n                },\n                \"y2\": {\n                  \"value\": \"height\"\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"calculate\": \"!isValid(datum['starts for every 100 ends']) || datum['starts for every 100 ends'] < 75 ? datum['starts for every 100 ends'] || 0 : 0\",\n                  \"as\": \"stands\"\n                },\n                {\n                  \"calculate\": \"isValid(datum['starts for every 100 ends']) ? format(datum['starts for every 100 ends'], '.0f') : 'too few'\",\n                  \"as\": \"told\"\n                }\n              ],\n              \"mark\": {\n                \"type\": \"text\",\n                \"fontSize\": 12,\n                \"align\": \"left\",\n                \"dx\": 4\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"stands\",\n                  \"type\": \"quantitative\"\n                },\n                \"text\": {\n                  \"field\": \"told\",\n                  \"type\": \"nominal\"\n                },\n                \"color\": {\n                  \"condition\": {\n                    \"test\": \"!isValid(datum['starts for every 100 ends']) || datum['starts for every 100 ends'] < 75\",\n                    \"value\": \"#1e1f23\"\n                  },\n                  \"value\": \"#ffffff\"\n                }\n              }\n            },\n            {\n              \"name\": \"ratios\",\n              \"mark\": {\n                \"type\": \"rect\",\n                \"opacity\": 0,\n                \"cursor\": \"pointer\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 0\n                },\n                \"x2\": {\n                  \"value\": \"width\"\n                },\n                \"tooltip\": [\n                  {\n                    \"field\": \"place\",\n                    \"type\": \"nominal\",\n                    \"title\": \"Place\"\n                  },\n                  {\n                    \"field\": \"trips that start\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Trips that start there\",\n                    \"format\": \",.0f\"\n                  },\n                  {\n                    \"field\": \"trips that end\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Trips that end there\",\n                    \"format\": \",.0f\"\n                  },\n                  {\n                    \"field\": \"starts for every 100 ends\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Starts for every 100 ends\",\n                    \"format\": \".0f\"\n                  }\n                ]\n              }\n            }\n          ]\n        },\n        {\n          \"width\": 66,\n          \"height\": {\n            \"step\": 17\n          },\n          \"transform\": [\n            {\n              \"filter\": \"order === 'the most trips' ? datum['trips that start'] + datum['trips that end'] > 0 : isValid(datum['starts for every 100 ends'])\"\n            },\n            {\n              \"window\": [\n                {\n                  \"op\": \"rank\",\n                  \"as\": \"busy\"\n                }\n              ],\n              \"sort\": [\n                {\n                  \"field\": \"trips that end\",\n                  \"order\": \"descending\"\n                }\n              ]\n            },\n            {\n              \"calculate\": \"order === 'the most trips' ? -(datum['trips that start'] + datum['trips that end']) : datum['starts for every 100 ends']\",\n              \"as\": \"by\"\n            },\n            {\n              \"filter\": \"order === 'the most trips' || datum.busy <= 40\"\n            },\n            {\n              \"window\": [\n                {\n                  \"op\": \"row_number\",\n                  \"as\": \"row\"\n                }\n              ],\n              \"sort\": [\n                {\n                  \"field\": \"by\"\n                }\n              ]\n            },\n            {\n              \"filter\": \"datum.row <= 19\"\n            }\n          ],\n          \"encoding\": {\n            \"y\": {\n              \"field\": \"place\",\n              \"type\": \"nominal\",\n              \"sort\": {\n                \"field\": \"by\",\n                \"op\": \"min\"\n              },\n              \"title\": null,\n              \"axis\": null\n            }\n          },\n          \"layer\": [\n            {\n              \"mark\": {\n                \"type\": \"rule\",\n                \"strokeWidth\": 2,\n                \"color\": \"#c9c9cf\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"trips that start\",\n                  \"type\": \"quantitative\",\n                  \"title\": null,\n                  \"axis\": {\n                    \"tickCount\": 2,\n                    \"labelExpr\": \"!datum.value ? '0' : abs(datum.value) < 1000 ? format(datum.value, ',~f') : format(datum.value, '~s')\",\n                    \"labelFontSize\": 12,\n                    \"labelOverlap\": true,\n                    \"labelSeparation\": 10\n                  }\n                },\n                \"x2\": {\n                  \"field\": \"trips that end\"\n                }\n              }\n            },\n            {\n              \"mark\": {\n                \"type\": \"circle\",\n                \"size\": 55,\n                \"opacity\": 1,\n                \"color\": \"#257de0\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"trips that start\",\n                  \"type\": \"quantitative\"\n                }\n              }\n            },\n            {\n              \"mark\": {\n                \"type\": \"circle\",\n                \"size\": 55,\n                \"opacity\": 1,\n                \"color\": \"#f47230\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"trips that end\",\n                  \"type\": \"quantitative\"\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": \"datum.row === 1\"\n                }\n              ],\n              \"mark\": {\n                \"clip\": false,\n                \"type\": \"circle\",\n                \"size\": 55,\n                \"opacity\": 1,\n                \"color\": \"#257de0\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 0\n                },\n                \"y\": {\n                  \"value\": -9\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": \"datum.row === 1\"\n                }\n              ],\n              \"mark\": {\n                \"clip\": false,\n                \"type\": \"text\",\n                \"align\": \"left\",\n                \"fontSize\": 12,\n                \"color\": \"#5b5b66\",\n                \"text\": \"start\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 7\n                },\n                \"y\": {\n                  \"value\": -9\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": \"datum.row === 1\"\n                }\n              ],\n              \"mark\": {\n                \"clip\": false,\n                \"type\": \"circle\",\n                \"size\": 55,\n                \"opacity\": 1,\n                \"color\": \"#f47230\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 40\n                },\n                \"y\": {\n                  \"value\": -9\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": \"datum.row === 1\"\n                }\n              ],\n              \"mark\": {\n                \"clip\": false,\n                \"type\": \"text\",\n                \"align\": \"left\",\n                \"fontSize\": 12,\n                \"color\": \"#5b5b66\",\n                \"text\": \"end\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 47\n                },\n                \"y\": {\n                  \"value\": -9\n                }\n              }\n            },\n            {\n              \"name\": \"counts\",\n              \"mark\": {\n                \"type\": \"rect\",\n                \"opacity\": 0,\n                \"cursor\": \"pointer\"\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"value\": 0\n                },\n                \"x2\": {\n                  \"value\": \"width\"\n                },\n                \"tooltip\": [\n                  {\n                    \"field\": \"place\",\n                    \"type\": \"nominal\",\n                    \"title\": \"Place\"\n                  },\n                  {\n                    \"field\": \"trips that start\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Trips that start there\",\n                    \"format\": \",.0f\"\n                  },\n                  {\n                    \"field\": \"trips that end\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Trips that end there\",\n                    \"format\": \",.0f\"\n                  },\n                  {\n                    \"field\": \"starts for every 100 ends\",\n                    \"type\": \"quantitative\",\n                    \"title\": \"Starts for every 100 ends\",\n                    \"format\": \".0f\"\n                  }\n                ]\n              }\n            }\n          ]\n        }\n      ]\n    },\n    {\n      \"data\": {\n        \"name\": \"input_0\"\n      },\n      \"width\": 192,\n      \"height\": 15,\n      \"transform\": [\n        {\n          \"calculate\": \"datum.interacted === '1' ? 1 : 0\",\n          \"as\": \"lit\"\n        },\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"sum\",\n              \"field\": \"lit\",\n              \"as\": \"picked\"\n            }\n          ]\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"turn\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.lit || (datum.picked === 0 && datum.turn === 1)\"\n        },\n        {\n          \"calculate\": \"datum.place + ': ' + format(datum['trips that start'], ',.0f') + ' start, ' + format(datum['trips that end'], ',.0f') + ' end, ' + (isValid(datum['starts for every 100 ends']) ? format(datum['starts for every 100 ends'], '.0f') + ' for every 100' : 'too few to say')\",\n          \"as\": \"alone\"\n        },\n        {\n          \"calculate\": \"datum.place + ' ' + (isValid(datum['starts for every 100 ends']) ? format(datum['starts for every 100 ends'], '.0f') : '(too few)')\",\n          \"as\": \"beside\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"values\",\n              \"as\": \"places\"\n            }\n          ]\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row === 1\"\n        },\n        {\n          \"calculate\": \"datum.places[0].picked === 0 ? 'Click a bar, or double-click a map, to find a place.' : length(datum.places) === 1 ? datum.places[0].alone : join(pluck(datum.places, 'beside'), ', ') + ' for every 100'\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 12,\n        \"color\": \"#1e1f23\",\n        \"limit\": 326\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": -134\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    }\n  ],\n  \"spacing\": 4,\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    },\n    \"axis\": {\n      \"labelFontSize\": 13,\n      \"titleFontSize\": 13,\n      \"titleFontWeight\": 400,\n      \"labelColor\": \"#5b5b66\",\n      \"titleColor\": \"#5b5b66\",\n      \"gridColor\": \"#ececee\",\n      \"domainColor\": \"#c9c9cf\",\n      \"tickColor\": \"#c9c9cf\"\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Rank the places by how many trips start there for every 100 that end, or by their trips.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "order",
+              "type": "choice",
+              "label": "First, the places with",
+              "default": "the fewest starts for 100 ends",
+              "options": {
+                "choices": [
+                  "the fewest starts for 100 ends",
+                  "the most trips"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Places compared",
+        "dashboardX": 1380,
+        "dashboardY": 264,
+        "dashboardWidth": 400,
+        "dashboardHeight": 560,
+        "dashboardPinned": true
+      },
+      {
+        "id": "counts-by-time",
+        "type": "curio.builtin/python-computation",
+        "x": 2695,
+        "y": 345,
+        "content": "import json\n\nimport pandas as pd\n\ntrips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]\n# What each trip says of all of them: the days and hours that pass, the money, and the share that the file holds.\ntold = trips[[\"shown\", \"window\", \"currency\", \"share\"]].iloc[0] if len(trips) else {\"shown\": \"no trip passes: choose more days or hours, or a wider range\", \"currency\": \"\", \"share\": 1}\nat = pd.DatetimeIndex([])\nif len(trips):\n    window = json.loads(told[\"window\"])\n    at = pd.date_range(window[\"first\"], pd.Timestamp(window[\"last\"]) + pd.Timedelta(days=1), freq=\"h\", inclusive=\"left\")\n    at = at[at.dayofweek.isin(window.get(\"weekdays\", range(7))) & at.hour.isin(window.get(\"hours\", range(24)))]\n\n# The trips of each query that start in its places, and those that end there. A trip counts at the hour it starts.\nmatches = matches.assign(at=matches[\"started\"].dt.floor(\"h\"), minutes=(matches[\"ended\"] - matches[\"started\"]).dt.total_seconds() / 60)\nrows = pd.concat([matches[matches[\"starts_here\"]].assign(of=\"start there\"), matches[matches[\"ends_here\"]].assign(of=\"end there\")], ignore_index=True)\nfare, tip, kilometres, minutes = (rows[name].astype(float) for name in (\"fare\", \"tip\", \"distance\", \"minutes\"))\nkeys = [\"number\", \"of\", \"at\"]\n# The sums of each hour. A mean divides by the trips that have the amount, and a ratio takes those that have both.\nrows = rows[keys].assign(**{\n    \"fares\": fare, \"tips\": tip, \"kilometres\": kilometres, \"minutes\": minutes, \"with a fare\": fare.notna(), \"with a tip\": tip.notna(), \"with a distance\": kilometres.notna(), \"with a time\": minutes.notna(),\n    \"fares by distance\": fare.where(kilometres.notna()), \"kilometres by fare\": kilometres.where(fare.notna()), \"tips by distance\": tip.where(kilometres.notna()), \"kilometres by tip\": kilometres.where(tip.notna()),\n    \"kilometres by time\": kilometres.where(minutes.notna()), \"minutes by distance\": minutes.where(kilometres.notna()),\n}, ended=rows[\"ended\"])\nseries = rows.drop(columns=\"ended\").groupby(keys).sum(min_count=1)\nseries.insert(0, \"trips\", rows.groupby(keys).size())\n# A trip is under way in each hour from the one it starts in to the one it ends in.\nspans = ((rows[\"ended\"].dt.floor(\"h\") - rows[\"at\"]) // pd.Timedelta(hours=1)).fillna(0).clip(lower=0).astype(int) + 1\nunder = rows.loc[rows.index.repeat(spans), keys]\nunder[\"at\"] += pd.to_timedelta(under.groupby(level=0).cumcount(), unit=\"h\")\nseries = series.join(under.groupby(keys).size().rename(\"under way\"), how=\"outer\")\n\n# Every hour of the window, for each end that a query asks about. An amount that no trip of an hour has on record stays empty.\n# One trip in the file stands for several.\nasks = [(number, end) for number, counts in zip(queries[\"number\"], queries[\"counts\"]) for end in (\"start there\", \"end there\") if counts in (\"either\", end.split()[0])]\ngrid = pd.DataFrame(asks, columns=[\"number\", \"of\"]).merge(pd.DataFrame({\"at\": at}), how=\"cross\")\nseries = grid.merge(series.reset_index(), on=keys, how=\"left\").set_index(keys)\nseries[[\"trips\", \"under way\"]] = series[[\"trips\", \"under way\"]].fillna(0)\nseries = (series.where(series[\"trips\"] > 0, series.fillna(0)).astype(float) / told[\"share\"]).reset_index()\n\n# By the hour of the day. An hour that no trip of the file starts in has no value, and an end that is not asked about has none.\nhours = series.groupby([\"number\", \"of\", series[\"at\"].dt.hour.rename(\"hour\")])[\"trips\"].sum()\nhours = hours.reindex(pd.MultiIndex.from_product([queries[\"number\"], [\"start there\", \"end there\"], range(24)], names=[\"number\", \"of\", \"hour\"])).reset_index()\nhours[\"trips\"] = hours[\"trips\"].where(hours[\"hour\"].isin(trips[\"started\"].dt.hour))\n\n# Each query, with how many of its trips start there and how many end there, and what the charts say above them.\ntotals = series.groupby([\"number\", \"of\"])[\"trips\"].sum().reindex(pd.MultiIndex.from_tuples(asks, names=[\"number\", \"of\"]), fill_value=0.0).unstack().reindex(columns=[\"start there\", \"end there\"])\ndef says(row):\n    starts, ends = row[\"start there\"], row[\"end there\"]\n    if pd.isna(starts) or pd.isna(ends):\n        return (f\"{ends:,.0f} end\", \"only its ends are asked for\") if pd.isna(starts) else (f\"{starts:,.0f} start\", \"only its starts are asked for\")\n    return f\"{starts:,.0f} start, {ends:,.0f} end\", f\"{100 * starts / ends:.0f} for every 100 that end\" if ends else \"none ends there\"\ntotals[[\"says\", \"balance\"]] = [says(row) for _, row in totals.iterrows()]\nqueries = queries[[\"number\", \"query\"]].assign(shown=told[\"shown\"], currency=told[\"currency\"], share=told[\"share\"])\nreturn hours.merge(queries.join(totals, on=\"number\"), on=\"number\"), series, queries\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Add up the trips of each query and their amounts, hour by hour.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By time"
+      },
+      {
+        "id": "hours-of-the-day",
+        "type": "curio.builtin/vis-vega",
+        "x": 3340,
+        "y": 0,
+        "width": 1450,
+        "height": 254,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"vconcat\": [\n    {\n      \"width\": 1300,\n      \"height\": 16,\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"transform\": [\n        {\n          \"filter\": \"datum.number === 1\"\n        }\n      ],\n      \"encoding\": {\n        \"y\": {\n          \"value\": 8\n        }\n      },\n      \"layer\": [\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"'Trips by the hour they start, ' + datum.shown + (datum.share < 1 ? ', estimated from 1 trip in ' + format(1 / datum.share, ',.3~r') : '')\",\n              \"as\": \"says\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"limit\": 1060,\n            \"fontSize\": 14,\n            \"fontWeight\": 600,\n            \"color\": \"#1e1f23\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 0\n            },\n            \"text\": {\n              \"field\": \"says\",\n              \"type\": \"nominal\"\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 110,\n            \"opacity\": 1,\n            \"color\": \"#257de0\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 1080\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"fontSize\": 13,\n            \"color\": \"#1e1f23\",\n            \"text\": \"start there\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 1091\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 110,\n            \"opacity\": 1,\n            \"color\": \"#f47230\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 1190\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"fontSize\": 13,\n            \"color\": \"#1e1f23\",\n            \"text\": \"end there\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"value\": 1201\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"facet\": {\n        \"field\": \"query\",\n        \"type\": \"nominal\",\n        \"sort\": {\n          \"field\": \"number\",\n          \"op\": \"min\"\n        },\n        \"header\": {\n          \"title\": null,\n          \"labelAnchor\": \"start\",\n          \"labelFontSize\": 13.5,\n          \"labelFontWeight\": 600,\n          \"labelColor\": \"#1e1f23\",\n          \"labelLimit\": 228,\n          \"labelPadding\": 2\n        }\n      },\n      \"columns\": 5,\n      \"spacing\": {\n        \"row\": 14,\n        \"column\": 10\n      },\n      \"resolve\": {\n        \"scale\": {\n          \"y\": \"independent\"\n        },\n        \"axis\": {\n          \"x\": \"independent\"\n        }\n      },\n      \"spec\": {\n        \"width\": 228,\n        \"height\": 90,\n        \"encoding\": {\n          \"x\": {\n            \"field\": \"hour\",\n            \"type\": \"quantitative\",\n            \"title\": null,\n            \"scale\": {\n              \"domain\": [\n                0,\n                23\n              ]\n            },\n            \"axis\": {\n              \"values\": [\n                0,\n                6,\n                12,\n                18,\n                23\n              ],\n              \"grid\": false\n            }\n          }\n        },\n        \"layer\": [\n          {\n            \"mark\": {\n              \"type\": \"line\",\n              \"strokeWidth\": 2\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"trips\",\n                \"type\": \"quantitative\",\n                \"title\": null,\n                \"axis\": {\n                  \"tickCount\": 3,\n                  \"labelExpr\": \"!datum.value ? '0' : abs(datum.value) < 1000 ? format(datum.value, ',~f') : format(datum.value, '~s')\"\n                }\n              },\n              \"color\": {\n                \"field\": \"of\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    \"start there\",\n                    \"end there\"\n                  ],\n                  \"range\": [\n                    \"#257de0\",\n                    \"#f47230\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"window\": [\n                  {\n                    \"op\": \"lag\",\n                    \"field\": \"trips\",\n                    \"as\": \"before\"\n                  },\n                  {\n                    \"op\": \"lead\",\n                    \"field\": \"trips\",\n                    \"as\": \"after\"\n                  }\n                ],\n                \"sort\": [\n                  {\n                    \"field\": \"hour\"\n                  }\n                ],\n                \"groupby\": [\n                  \"number\",\n                  \"of\"\n                ]\n              },\n              {\n                \"filter\": \"isValid(datum['trips']) && !isValid(datum.before) && !isValid(datum.after)\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"point\",\n              \"filled\": true,\n              \"size\": 45,\n              \"opacity\": 1\n            },\n            \"encoding\": {\n              \"y\": {\n                \"field\": \"trips\",\n                \"type\": \"quantitative\"\n              },\n              \"color\": {\n                \"field\": \"of\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    \"start there\",\n                    \"end there\"\n                  ],\n                  \"range\": [\n                    \"#257de0\",\n                    \"#f47230\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"pivot\": \"of\",\n                \"value\": \"trips\",\n                \"groupby\": [\n                  \"hour\",\n                  \"query\"\n                ]\n              }\n            ],\n            \"mark\": {\n              \"type\": \"rule\",\n              \"strokeWidth\": 8,\n              \"opacity\": 0\n            },\n            \"encoding\": {\n              \"tooltip\": [\n                {\n                  \"field\": \"query\",\n                  \"type\": \"nominal\",\n                  \"title\": \"Query\"\n                },\n                {\n                  \"field\": \"hour\",\n                  \"type\": \"quantitative\",\n                  \"title\": \"Hour\"\n                },\n                {\n                  \"field\": \"start there\",\n                  \"type\": \"quantitative\",\n                  \"title\": \"Trips that start there\",\n                  \"format\": \",.0f\"\n                },\n                {\n                  \"field\": \"end there\",\n                  \"type\": \"quantitative\",\n                  \"title\": \"Trips that end there\",\n                  \"format\": \",.0f\"\n                }\n              ]\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.hour === 0 && datum.of === 'start there'\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"square\",\n              \"size\": 90,\n              \"opacity\": 1,\n              \"clip\": false\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 5\n              },\n              \"y\": {\n                \"value\": -27\n              },\n              \"color\": {\n                \"field\": \"number\",\n                \"type\": \"nominal\",\n                \"legend\": null,\n                \"scale\": {\n                  \"domain\": [\n                    1,\n                    2,\n                    3,\n                    4,\n                    5,\n                    6,\n                    7,\n                    8\n                  ],\n                  \"range\": [\n                    \"#6a4ce2\",\n                    \"#008a17\",\n                    \"#ee7fac\",\n                    \"#f2a600\",\n                    \"#00959c\",\n                    \"#a8123d\",\n                    \"#5fae00\",\n                    \"#9b2fae\"\n                  ]\n                }\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.hour === 0 && datum.of === 'start there'\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"text\",\n              \"align\": \"left\",\n              \"baseline\": \"bottom\",\n              \"clip\": false,\n              \"dx\": 14,\n              \"fontSize\": 12.5,\n              \"color\": \"#5b5b66\",\n              \"limit\": 214\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 0\n              },\n              \"y\": {\n                \"value\": -20\n              },\n              \"text\": {\n                \"field\": \"says\",\n                \"type\": \"nominal\"\n              }\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"filter\": \"datum.hour === 0 && datum.of === 'start there'\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"text\",\n              \"align\": \"left\",\n              \"baseline\": \"bottom\",\n              \"clip\": false,\n              \"dx\": 14,\n              \"fontSize\": 12.5,\n              \"color\": \"#5b5b66\",\n              \"limit\": 214\n            },\n            \"encoding\": {\n              \"x\": {\n                \"value\": 0\n              },\n              \"y\": {\n                \"value\": -5\n              },\n              \"text\": {\n                \"field\": \"balance\",\n                \"type\": \"nominal\"\n              }\n            }\n          }\n        ],\n        \"resolve\": {\n          \"scale\": {\n            \"color\": \"independent\"\n          }\n        }\n      }\n    }\n  ],\n  \"spacing\": 6,\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    },\n    \"axis\": {\n      \"labelFontSize\": 13,\n      \"titleFontSize\": 13,\n      \"titleFontWeight\": 400,\n      \"labelColor\": \"#5b5b66\",\n      \"titleColor\": \"#5b5b66\",\n      \"gridColor\": \"#ececee\",\n      \"domainColor\": \"#c9c9cf\",\n      \"tickColor\": \"#c9c9cf\"\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show the trips that start in each query's places beside those that end there.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "By hour of the day",
+        "dashboardX": 1380,
+        "dashboardY": 0,
+        "dashboardWidth": 1450,
+        "dashboardHeight": 254,
+        "dashboardPinned": true
+      },
+      {
+        "id": "through-the-days",
+        "type": "curio.builtin/vis-vega",
+        "x": 3885,
+        "y": 334,
+        "width": 360,
+        "height": 430,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"params\": [\n    {\n      \"name\": \"show\",\n      \"value\": \"[!! show !!]\"\n    },\n    {\n      \"name\": \"step\",\n      \"value\": \"[!! step !!]\"\n    },\n    {\n      \"name\": \"long\",\n      \"expr\": \"{'hour': 1, '3 hours': 3, '6 hours': 6, 'day': 24}[step]\"\n    }\n  ],\n  \"vconcat\": [\n    {\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"width\": 250,\n      \"height\": 15,\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row === 1\"\n        },\n        {\n          \"calculate\": \"show === 'trips under way' && step !== 'hour' ? 'Under way an hour, mean of each ' + step : upper(slice(show, 0, 1)) + slice(show, 1) + ' in each ' + step + ((show === 'fares' || show === 'tips' || show === 'fares and tips' || show === 'fare a trip' || show === 'tip a trip' || show === 'fare a km' || show === 'tip a km') && datum.currency ? ', ' + datum.currency : '')\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 14,\n        \"color\": \"#1e1f23\",\n        \"limit\": 286,\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": -36\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"width\": 250,\n      \"height\": 50,\n      \"transform\": [\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"queries\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"286 / 2\",\n          \"as\": \"room\"\n        },\n        {\n          \"calculate\": \"((datum.number - 1) % 2) * datum.room - 36\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"8 + min(17, 50 / ceil(datum.queries / 2)) * floor((datum.number - 1) / 2)\",\n          \"as\": \"top\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"left\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y\": {\n          \"field\": \"top\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"tooltip\": {\n          \"field\": \"query\",\n          \"type\": \"nominal\",\n          \"title\": \"Query\"\n        }\n      },\n      \"layer\": [\n        {\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 110,\n            \"opacity\": 1,\n            \"xOffset\": 6\n          },\n          \"encoding\": {\n            \"color\": {\n              \"field\": \"number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#6a4ce2\",\n                  \"#008a17\",\n                  \"#ee7fac\",\n                  \"#f2a600\",\n                  \"#00959c\",\n                  \"#a8123d\",\n                  \"#5fae00\",\n                  \"#9b2fae\"\n                ]\n              }\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"dx\": 17,\n            \"fontSize\": 13,\n            \"color\": \"#1e1f23\",\n            \"limit\": {\n              \"expr\": \"datum.room - 20\"\n            }\n          },\n          \"encoding\": {\n            \"text\": {\n              \"field\": \"query\",\n              \"type\": \"nominal\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"data\": {\n        \"name\": \"input_1\"\n      },\n      \"transform\": [\n        {\n          \"calculate\": \"toDate(datum.at)\",\n          \"as\": \"when\"\n        },\n        {\n          \"calculate\": \"datetime(year(datum.when), month(datum.when), date(datum.when), floor(hours(datum.when) / long) * long)\",\n          \"as\": \"from\"\n        },\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"count\",\n              \"as\": \"hours\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"trips\",\n              \"as\": \"trips\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"under way\",\n              \"as\": \"under way\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"fares\",\n              \"as\": \"fares\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"tips\",\n              \"as\": \"tips\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"kilometres\",\n              \"as\": \"kilometres\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"minutes\",\n              \"as\": \"minutes\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"with a fare\",\n              \"as\": \"with a fare\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"with a tip\",\n              \"as\": \"with a tip\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"with a distance\",\n              \"as\": \"with a distance\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"with a time\",\n              \"as\": \"with a time\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"fares by distance\",\n              \"as\": \"fares by distance\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"kilometres by fare\",\n              \"as\": \"kilometres by fare\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"tips by distance\",\n              \"as\": \"tips by distance\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"kilometres by tip\",\n              \"as\": \"kilometres by tip\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"kilometres by time\",\n              \"as\": \"kilometres by time\"\n            },\n            {\n              \"op\": \"sum\",\n              \"field\": \"minutes by distance\",\n              \"as\": \"minutes by distance\"\n            }\n          ],\n          \"groupby\": [\n            \"number\",\n            \"of\",\n            \"from\"\n          ]\n        },\n        {\n          \"calculate\": \"show === 'trips' ? datum.trips : show === 'trips under way' ? datum['under way'] / datum.hours : show === 'fares' ? datum.trips && !datum['with a fare'] ? null : datum.fares : show === 'tips' ? datum.trips && !datum['with a tip'] ? null : datum.tips : show === 'fares and tips' ? datum.trips && !datum['with a fare'] && !datum['with a tip'] ? null : datum.fares + datum.tips : show === 'fare a trip' ? datum.fares / datum['with a fare'] : show === 'tip a trip' ? datum.tips / datum['with a tip'] : show === 'fare a km' ? datum['fares by distance'] / datum['kilometres by fare'] : show === 'tip a km' ? datum['tips by distance'] / datum['kilometres by tip'] : show === 'km a trip' ? datum.kilometres / datum['with a distance'] : show === 'minutes a trip' ? datum.minutes / datum['with a time'] : show === 'km an hour' ? 60 * datum['kilometres by time'] / datum['minutes by distance'] : null\",\n          \"as\": \"value\"\n        },\n        {\n          \"calculate\": \"isFinite(datum.value) ? datum.value : null\",\n          \"as\": \"value\"\n        },\n        {\n          \"lookup\": \"number\",\n          \"from\": {\n            \"data\": {\n              \"name\": \"input_2\"\n            },\n            \"key\": \"number\",\n            \"fields\": [\n              \"query\"\n            ]\n          }\n        }\n      ],\n      \"facet\": {\n        \"field\": \"of\",\n        \"type\": \"nominal\",\n        \"sort\": [\n          \"start there\",\n          \"end there\"\n        ],\n        \"header\": {\n          \"title\": null,\n          \"labelFontSize\": 13,\n          \"labelFontWeight\": 600,\n          \"labelColor\": \"#1e1f23\",\n          \"labelAnchor\": \"start\",\n          \"labelPadding\": 3\n        }\n      },\n      \"columns\": 1,\n      \"spacing\": 8,\n      \"spec\": {\n        \"width\": 246,\n        \"height\": 95,\n        \"layer\": [\n          {\n            \"mark\": {\n              \"type\": \"line\",\n              \"strokeWidth\": 1.8,\n              \"invalid\": \"break-paths-show-path-domains\"\n            }\n          },\n          {\n            \"transform\": [\n              {\n                \"window\": [\n                  {\n                    \"op\": \"lag\",\n                    \"field\": \"value\",\n                    \"as\": \"before\"\n                  },\n                  {\n                    \"op\": \"lead\",\n                    \"field\": \"value\",\n                    \"as\": \"after\"\n                  }\n                ],\n                \"sort\": [\n                  {\n                    \"field\": \"from\"\n                  }\n                ],\n                \"groupby\": [\n                  \"number\",\n                  \"of\"\n                ]\n              },\n              {\n                \"filter\": \"isValid(datum['value']) && !isValid(datum.before) && !isValid(datum.after)\"\n              }\n            ],\n            \"mark\": {\n              \"type\": \"point\",\n              \"filled\": true,\n              \"size\": 45,\n              \"opacity\": 1\n            }\n          }\n        ],\n        \"encoding\": {\n          \"x\": {\n            \"field\": \"from\",\n            \"type\": \"temporal\",\n            \"title\": \"when the trip starts\",\n            \"axis\": {\n              \"tickCount\": 4,\n              \"format\": \"%-d %b\",\n              \"grid\": false,\n              \"labelOverlap\": true\n            }\n          },\n          \"y\": {\n            \"field\": \"value\",\n            \"type\": \"quantitative\",\n            \"title\": null,\n            \"axis\": {\n              \"tickCount\": 4,\n              \"labelExpr\": \"!datum.value ? '0' : abs(datum.value) < 1000 ? format(datum.value, ',~f') : format(datum.value, '~s')\"\n            }\n          },\n          \"color\": {\n            \"field\": \"number\",\n            \"type\": \"nominal\",\n            \"legend\": null,\n            \"scale\": {\n              \"domain\": [\n                1,\n                2,\n                3,\n                4,\n                5,\n                6,\n                7,\n                8\n              ],\n              \"range\": [\n                \"#6a4ce2\",\n                \"#008a17\",\n                \"#ee7fac\",\n                \"#f2a600\",\n                \"#00959c\",\n                \"#a8123d\",\n                \"#5fae00\",\n                \"#9b2fae\"\n              ]\n            }\n          },\n          \"tooltip\": [\n            {\n              \"field\": \"query\",\n              \"type\": \"nominal\",\n              \"title\": \"Query\"\n            },\n            {\n              \"field\": \"from\",\n              \"type\": \"temporal\",\n              \"title\": \"From\",\n              \"format\": \"%a %-d %b, %-H:%M\"\n            },\n            {\n              \"field\": \"value\",\n              \"type\": \"quantitative\",\n              \"title\": \"[!! show !!]\",\n              \"format\": \",.4~r\"\n            }\n          ]\n        }\n      }\n    }\n  ],\n  \"spacing\": 8,\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    },\n    \"axis\": {\n      \"labelFontSize\": 13,\n      \"titleFontSize\": 13,\n      \"titleFontWeight\": 400,\n      \"labelColor\": \"#5b5b66\",\n      \"titleColor\": \"#5b5b66\",\n      \"gridColor\": \"#ececee\",\n      \"domainColor\": \"#c9c9cf\",\n      \"tickColor\": \"#c9c9cf\"\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show the trips of each query, or their amounts, over the days.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "show",
+              "type": "choice",
+              "label": "Show",
+              "default": "trips",
+              "options": {
+                "choices": [
+                  "trips",
+                  "trips under way",
+                  "fares",
+                  "tips",
+                  "fares and tips",
+                  "fare a trip",
+                  "tip a trip",
+                  "fare a km",
+                  "tip a km",
+                  "km a trip",
+                  "minutes a trip",
+                  "km an hour"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "step",
+              "type": "choice",
+              "label": "In each",
+              "default": "day",
+              "options": {
+                "choices": [
+                  "hour",
+                  "3 hours",
+                  "6 hours",
+                  "day"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Through the days",
+        "dashboardX": 1790,
+        "dashboardY": 264,
+        "dashboardWidth": 360,
+        "dashboardHeight": 560,
+        "dashboardPinned": true
+      },
+      {
+        "id": "amounts-of-trips",
+        "type": "curio.builtin/python-computation",
+        "x": 2695,
+        "y": 775,
+        "content": "import pandas as pd\n\ntrips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]\n\n# The amounts of each trip that a query takes, by the names that the menus of What trips are like show, in an order drawn\n# at random, the same each time. A trip under 160 metres has no fare for a kilometre.\nrides = matches.sample(frac=1, random_state=42).reset_index(drop=True)\nminutes = (rides[\"ended\"] - rides[\"started\"]).dt.total_seconds() / 60\namounts = pd.DataFrame({\n    \"minutes\": minutes.round(1),\n    \"kilometres\": rides[\"distance\"].round(2),\n    \"km an hour\": (60 * rides[\"distance\"] / minutes.where(minutes > 0)).round(1),\n    \"fare\": rides[\"fare\"],\n    \"tip\": rides[\"tip\"],\n    \"fare a km\": (rides[\"fare\"] / rides[\"distance\"].where(rides[\"distance\"] >= 0.16)).round(2),\n    \"passengers\": rides[\"passengers\"],\n    \"hour of the day\": (rides[\"started\"].dt.hour + rides[\"started\"].dt.minute / 60).round(2),\n})\n# Any other number that the trips came with, such as a toll, is here too. Add its column's name to the menus to show it.\nknown = [\"number\", \"trip\", \"start_lon\", \"start_lat\", \"end_lon\", \"end_lat\", \"distance\", \"fare\", \"tip\", \"passengers\", \"share\", \"start_place\", \"end_place\"]\namounts = amounts.join(rides.select_dtypes(\"number\", exclude=\"timedelta\").drop(columns=[*known, *amounts.columns], errors=\"ignore\"))\n# The farthest 1% of each amount is left out, or a few trips would squeeze the others into one bar.\nfarthest = amounts.drop(columns=\"hour of the day\").quantile(0.99)\namounts = amounts.mask(amounts > farthest.reindex(amounts.columns))\nturn = rides.groupby(\"number\").cumcount()\n\n# The trips that the scatter plot draws, 1,500 of each query, those that the histogram counts, up to 50,000 of each, and\n# the queries.\nrows = amounts.assign(number=rides[\"number\"])\ndots = rows.assign(match=rides[\"match\"])[turn < 1500]\nreturn dots, rows[turn < 50_000], queries[[\"query\", \"number\"]].assign(currency=trips[\"currency\"].iloc[0] if len(trips) else \"\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Work out the amounts of each trip, and draw a sample of each query.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Each trip"
+      },
+      {
+        "id": "amount-panes",
+        "type": "curio.builtin/vis-vega",
+        "x": 3730,
+        "y": 844,
+        "width": 670,
+        "height": 316,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"vconcat\": [\n    {\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"width\": 560,\n      \"height\": 16,\n      \"transform\": [\n        {\n          \"calculate\": \"36 + 7 * length(datum.query)\",\n          \"as\": \"needs\"\n        },\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"sum\",\n              \"field\": \"needs\",\n              \"as\": \"all\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.needs * min(1, 594 / datum.all)\",\n          \"as\": \"room\"\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"sum\",\n              \"field\": \"room\",\n              \"as\": \"right\"\n            }\n          ],\n          \"sort\": [\n            {\n              \"field\": \"number\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.right - datum.room - 34\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"8\",\n          \"as\": \"top\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"left\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y\": {\n          \"field\": \"top\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"tooltip\": {\n          \"field\": \"query\",\n          \"type\": \"nominal\",\n          \"title\": \"Query\"\n        }\n      },\n      \"layer\": [\n        {\n          \"mark\": {\n            \"type\": \"square\",\n            \"size\": 110,\n            \"opacity\": 1,\n            \"xOffset\": 6\n          },\n          \"encoding\": {\n            \"color\": {\n              \"field\": \"number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#6a4ce2\",\n                  \"#008a17\",\n                  \"#ee7fac\",\n                  \"#f2a600\",\n                  \"#00959c\",\n                  \"#a8123d\",\n                  \"#5fae00\",\n                  \"#9b2fae\"\n                ]\n              }\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"dx\": 17,\n            \"fontSize\": 13,\n            \"color\": \"#1e1f23\",\n            \"limit\": {\n              \"expr\": \"datum.room - 20\"\n            }\n          },\n          \"encoding\": {\n            \"text\": {\n              \"field\": \"query\",\n              \"type\": \"nominal\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"hconcat\": [\n        {\n          \"data\": {\n            \"name\": \"input_1\"\n          },\n          \"width\": 246,\n          \"height\": 139,\n          \"transform\": [\n            {\n              \"filter\": \"isValid(datum['[!! amount !!]'])\"\n            },\n            {\n              \"bin\": {\n                \"maxbins\": [!! bars !!]\n              },\n              \"field\": \"[!! amount !!]\",\n              \"as\": [\n                \"from\",\n                \"to\"\n              ]\n            }\n          ],\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"middle\",\n              \"type\": \"quantitative\"\n            },\n            \"y\": {\n              \"field\": \"share\",\n              \"type\": \"quantitative\",\n              \"title\": \"share of each query's trips\",\n              \"axis\": {\n                \"format\": \"~%\",\n                \"tickCount\": 4,\n                \"titleAngle\": 0,\n                \"titleAlign\": \"left\",\n                \"titleAnchor\": \"end\",\n                \"titleBaseline\": \"bottom\",\n                \"titleX\": -34,\n                \"titleY\": -7\n              }\n            },\n            \"color\": {\n              \"field\": \"number\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  1,\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8\n                ],\n                \"range\": [\n                  \"#6a4ce2\",\n                  \"#008a17\",\n                  \"#ee7fac\",\n                  \"#f2a600\",\n                  \"#00959c\",\n                  \"#a8123d\",\n                  \"#5fae00\",\n                  \"#9b2fae\"\n                ]\n              }\n            }\n          },\n          \"layer\": [\n            {\n              \"data\": {\n                \"name\": \"input_0\"\n              },\n              \"transform\": [\n                {\n                  \"aggregate\": [\n                    {\n                      \"op\": \"max\",\n                      \"field\": \"[!! amount !!]\",\n                      \"as\": \"[!! amount !!]\"\n                    }\n                  ]\n                }\n              ],\n              \"params\": [\n                {\n                  \"name\": \"stretch\",\n                  \"select\": {\n                    \"type\": \"interval\",\n                    \"encodings\": [\n                      \"x\"\n                    ]\n                  }\n                }\n              ],\n              \"mark\": {\n                \"type\": \"rule\",\n                \"opacity\": 0\n              },\n              \"encoding\": {\n                \"x\": {\n                  \"field\": \"[!! amount !!]\",\n                  \"type\": \"quantitative\",\n                  \"title\": \"[!! amount !!]\",\n                  \"axis\": {\n                    \"format\": \",~f\"\n                  }\n                },\n                \"y\": {\n                  \"value\": 0\n                },\n                \"color\": {\n                  \"value\": \"#1e1f23\"\n                }\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"aggregate\": [\n                    {\n                      \"op\": \"count\",\n                      \"as\": \"trips\"\n                    }\n                  ],\n                  \"groupby\": [\n                    \"number\",\n                    \"from\",\n                    \"to\"\n                  ]\n                },\n                {\n                  \"joinaggregate\": [\n                    {\n                      \"op\": \"sum\",\n                      \"field\": \"trips\",\n                      \"as\": \"of\"\n                    }\n                  ],\n                  \"groupby\": [\n                    \"number\"\n                  ]\n                },\n                {\n                  \"calculate\": \"datum.trips / datum.of\",\n                  \"as\": \"share\"\n                },\n                {\n                  \"calculate\": \"(datum.from + datum.to) / 2\",\n                  \"as\": \"middle\"\n                },\n                {\n                  \"impute\": \"share\",\n                  \"key\": \"middle\",\n                  \"value\": 0,\n                  \"groupby\": [\n                    \"number\"\n                  ]\n                }\n              ],\n              \"mark\": {\n                \"type\": \"line\",\n                \"interpolate\": \"step\",\n                \"strokeWidth\": 1.5,\n                \"opacity\": 0.25\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": {\n                    \"param\": \"box\"\n                  }\n                },\n                {\n                  \"aggregate\": [\n                    {\n                      \"op\": \"count\",\n                      \"as\": \"trips\"\n                    }\n                  ],\n                  \"groupby\": [\n                    \"number\",\n                    \"from\",\n                    \"to\"\n                  ]\n                },\n                {\n                  \"joinaggregate\": [\n                    {\n                      \"op\": \"sum\",\n                      \"field\": \"trips\",\n                      \"as\": \"of\"\n                    }\n                  ],\n                  \"groupby\": [\n                    \"number\"\n                  ]\n                },\n                {\n                  \"calculate\": \"datum.trips / datum.of\",\n                  \"as\": \"share\"\n                },\n                {\n                  \"calculate\": \"(datum.from + datum.to) / 2\",\n                  \"as\": \"middle\"\n                },\n                {\n                  \"impute\": \"share\",\n                  \"key\": \"middle\",\n                  \"value\": 0,\n                  \"groupby\": [\n                    \"number\"\n                  ]\n                }\n              ],\n              \"mark\": {\n                \"type\": \"line\",\n                \"interpolate\": \"step\",\n                \"strokeWidth\": 2\n              }\n            }\n          ]\n        },\n        {\n          \"data\": {\n            \"name\": \"input_0\"\n          },\n          \"width\": 246,\n          \"height\": 139,\n          \"transform\": [\n            {\n              \"filter\": \"isValid(datum['[!! across !!]']) && isValid(datum['[!! up !!]'])\"\n            }\n          ],\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"[!! across !!]\",\n              \"type\": \"quantitative\",\n              \"title\": \"[!! across !!]\",\n              \"axis\": {\n                \"format\": \",~f\"\n              }\n            },\n            \"y\": {\n              \"field\": \"[!! up !!]\",\n              \"type\": \"quantitative\",\n              \"title\": \"[!! up !!]\",\n              \"axis\": {\n                \"format\": \",~f\",\n                \"tickCount\": 5,\n                \"titleAngle\": 0,\n                \"titleAlign\": \"left\",\n                \"titleAnchor\": \"end\",\n                \"titleBaseline\": \"bottom\",\n                \"titleX\": -34,\n                \"titleY\": -7\n              }\n            }\n          },\n          \"layer\": [\n            {\n              \"params\": [\n                {\n                  \"name\": \"box\",\n                  \"select\": {\n                    \"type\": \"interval\"\n                  }\n                }\n              ],\n              \"mark\": {\n                \"type\": \"circle\",\n                \"size\": 10,\n                \"opacity\": 0.12,\n                \"color\": \"#8b8b95\"\n              }\n            },\n            {\n              \"transform\": [\n                {\n                  \"filter\": {\n                    \"param\": \"stretch\"\n                  }\n                }\n              ],\n              \"mark\": {\n                \"type\": \"circle\",\n                \"size\": 14,\n                \"opacity\": 0.5\n              },\n              \"encoding\": {\n                \"color\": {\n                  \"field\": \"number\",\n                  \"type\": \"nominal\",\n                  \"legend\": null,\n                  \"scale\": {\n                    \"domain\": [\n                      1,\n                      2,\n                      3,\n                      4,\n                      5,\n                      6,\n                      7,\n                      8\n                    ],\n                    \"range\": [\n                      \"#6a4ce2\",\n                      \"#008a17\",\n                      \"#ee7fac\",\n                      \"#f2a600\",\n                      \"#00959c\",\n                      \"#a8123d\",\n                      \"#5fae00\",\n                      \"#9b2fae\"\n                    ]\n                  }\n                }\n              }\n            }\n          ]\n        }\n      ],\n      \"spacing\": 26\n    },\n    {\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"width\": 560,\n      \"height\": 15,\n      \"transform\": [\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"row\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.row === 1\"\n        },\n        {\n          \"calculate\": \"'Drag over either to light those trips on the maps. The farthest 1% is left out.' + (test(/fare|tip/, '[!! amount !!] [!! across !!] [!! up !!]') && datum.currency ? ' Money: ' + datum.currency + '.' : '')\",\n          \"as\": \"says\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 12,\n        \"color\": \"#5b5b66\",\n        \"limit\": 594\n      },\n      \"encoding\": {\n        \"x\": {\n          \"value\": -34\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    }\n  ],\n  \"spacing\": 8,\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    },\n    \"axis\": {\n      \"labelFontSize\": 13,\n      \"titleFontSize\": 13,\n      \"titleFontWeight\": 400,\n      \"labelColor\": \"#5b5b66\",\n      \"titleColor\": \"#5b5b66\",\n      \"gridColor\": \"#ececee\",\n      \"domainColor\": \"#c9c9cf\",\n      \"tickColor\": \"#c9c9cf\"\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Show one amount of the trips as a histogram, and two of them against each other.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "amount",
+              "type": "choice",
+              "label": "Amount, on the left",
+              "default": "minutes",
+              "options": {
+                "choices": [
+                  "minutes",
+                  "kilometres",
+                  "km an hour",
+                  "fare",
+                  "tip",
+                  "fare a km",
+                  "passengers",
+                  "hour of the day"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "bars",
+              "type": "number",
+              "label": "Bars, at the most",
+              "default": 30,
+              "options": {
+                "min": 2,
+                "max": 200,
+                "step": 1
+              }
+            },
+            {
+              "name": "across",
+              "type": "choice",
+              "label": "Across, on the right",
+              "default": "hour of the day",
+              "options": {
+                "choices": [
+                  "minutes",
+                  "kilometres",
+                  "km an hour",
+                  "fare",
+                  "tip",
+                  "fare a km",
+                  "passengers",
+                  "hour of the day"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "up",
+              "type": "choice",
+              "label": "Up, on the right",
+              "default": "minutes",
+              "options": {
+                "choices": [
+                  "minutes",
+                  "kilometres",
+                  "km an hour",
+                  "fare",
+                  "tip",
+                  "fare a km",
+                  "passengers",
+                  "hour of the day"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "What trips are like",
+        "dashboardX": 2160,
+        "dashboardY": 264,
+        "dashboardWidth": 670,
+        "dashboardHeight": 560,
+        "dashboardPinned": true
+      },
+      {
+        "id": "trip-ends",
+        "type": "curio.builtin/python-computation",
+        "x": 2695,
+        "y": 2065,
+        "content": "import geopandas as gpd\nimport numpy as np\nimport pandas as pd\nimport rasterio\n\nmatches, queries, area = [!! input_0:matches !!], [!! input_0:queries !!], [!! input_1:area !!]\n\n# How many trips start, and how many end, in each cell of a grid of 640 cells along the longer side of the area, each trip\n# once. One in the file stands for several. An end that the city's zone has no place for is left out, as one nobody recorded.\ncrs = area.estimate_utm_crs()\nwest, south, east, north = area.to_crs(crs).total_bounds\nsize = max(east - west, north - south) / 640\nshape = int(np.ceil((north - south) / size)), int(np.ceil((east - west) / size))\ntrips, cells, points = matches.drop_duplicates(\"trip\"), np.zeros((2, *shape), \"float32\"), []\nfor band, end in zip(cells, (\"start\", \"end\")):\n    lon, lat = trips[[f\"{end}_lon\", f\"{end}_lat\"]].dropna().to_numpy().T\n    points.append(gpd.GeoSeries(gpd.points_from_xy(lon, lat), crs=4326).to_crs(crs).get_coordinates().replace([np.inf, -np.inf], np.nan).dropna())\n    row, column = ((north - points[-1][\"y\"]) // size).astype(int), ((points[-1][\"x\"] - west) // size).astype(int)\n    there = row.between(0, shape[0] - 1) & column.between(0, shape[1] - 1)\n    np.add.at(band, (row[there], column[there]), 1)\n# The busiest 3% of the cells share the darkest color. It stands for as many trips on both maps: for the fewer of the two.\nmost = min((np.quantile(band[band > 0], 0.97, method=\"higher\") for band in cells if band.any()), default=1)\npath = curio_output_file(\"where-trips-start-and-end.tif\")\nwith rasterio.open(path, \"w\", driver=\"GTiff\", height=shape[0], width=shape[1], count=2, dtype=\"float32\", nodata=0, compress=\"deflate\",\n                   crs=crs, transform=rasterio.transform.from_origin(west, north, size, size)) as raster:\n    raster.write((cells.clip(0, most) / (matches[\"share\"].max() if len(matches) else 1)).astype(\"float32\"))\n\n# Where both maps open: over all that is asked about, and over the trips' ends but for the farthest 2% on each side. A map\n# of Autark can stand at a row of a table and look its way. This row is over the middle and looks down, as high as a view of\n# 45 degrees needs on a map three quarters as wide as high.\ncorners = [queries.to_crs(crs).total_bounds, pd.concat(points).quantile([0.02, 0.98]).to_numpy().ravel()]\nif np.isnan(corners).all():\n    corners = [[west, south, east, north]]\n(west, south), (east, north) = np.nanmin(corners, axis=0)[:2], np.nanmax(corners, axis=0)[2:]\nhigh = 1.08 * max(north - south, (east - west) / 0.75, 1000) / (2 * np.tan(np.pi / 8))\nseen_from = gpd.GeoDataFrame({\"bearing\": [0], \"pitch\": [-90]}, geometry=gpd.points_from_xy([(west + east) / 2], [(south + north) / 2], [high]), crs=crs)\n\n# The amounts of each trip that a query takes, by the names that the menus of What trips are like show, in an order drawn\n# at random, the same each time. A trip under 160 metres has no fare for a kilometre.\nrides = matches.sample(frac=1, random_state=42).reset_index(drop=True)\nminutes = (rides[\"ended\"] - rides[\"started\"]).dt.total_seconds() / 60\namounts = pd.DataFrame({\n    \"minutes\": minutes.round(1),\n    \"kilometres\": rides[\"distance\"].round(2),\n    \"km an hour\": (60 * rides[\"distance\"] / minutes.where(minutes > 0)).round(1),\n    \"fare\": rides[\"fare\"],\n    \"tip\": rides[\"tip\"],\n    \"fare a km\": (rides[\"fare\"] / rides[\"distance\"].where(rides[\"distance\"] >= 0.16)).round(2),\n    \"passengers\": rides[\"passengers\"],\n    \"hour of the day\": (rides[\"started\"].dt.hour + rides[\"started\"].dt.minute / 60).round(2),\n})\n# Any other number that the trips came with, such as a toll, is here too. Add its column's name to the menus to show it.\nknown = [\"number\", \"trip\", \"start_lon\", \"start_lat\", \"end_lon\", \"end_lat\", \"distance\", \"fare\", \"tip\", \"passengers\", \"share\", \"start_place\", \"end_place\"]\namounts = amounts.join(rides.select_dtypes(\"number\", exclude=\"timedelta\").drop(columns=[*known, *amounts.columns], errors=\"ignore\"))\n# The farthest 1% of each amount is left out, or a few trips would squeeze the others into one bar.\nfarthest = amounts.drop(columns=\"hour of the day\").quantile(0.99)\namounts = amounts.mask(amounts > farthest.reindex(amounts.columns))\nturn = rides.groupby(\"number\").cumcount()\n\n# The two ends of the trips that the scatter plot draws, with the same amounts, by which a brush there lights them here.\ndots, ends = amounts.assign(match=rides[\"match\"])[turn < 1500], {}\nfor end in (\"start\", \"end\"):\n    points = gpd.GeoSeries(gpd.points_from_xy(rides.loc[dots.index, f\"{end}_lon\"], rides.loc[dots.index, f\"{end}_lat\"]), index=dots.index, crs=4326)\n    ends[f\"{end}s\"] = gpd.GeoDataFrame(dots, geometry=points)[np.isfinite(points.to_crs(crs).get_coordinates()).all(axis=1)]\nreturn {\"area\": area, \"seen_from\": seen_from, \"density\": rasterio.open(path), \"queries\": queries[queries.geometry.notna()], **ends}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count the trips that start and that end in each cell of a grid, and take the ends of the sample.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Starts and ends"
+      },
+      {
+        "id": "end-maps",
+        "type": "curio.builtin/autk-grammar",
+        "x": 5130,
+        "y": 1909,
+        "width": 1010,
+        "height": 662,
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": [\n    {\n      \"id\": \"starts\",\n      \"camera\": {\n        \"standAt\": {\n          \"dataRef\": \"seen_from\",\n          \"direction\": {\n            \"bearing\": \"bearing\",\n            \"pitch\": \"pitch\"\n          }\n        }\n      },\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"highlightColor\": \"#111827\",\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"area\",\n          \"isSkip\": true,\n          \"title\": \"The area shown\"\n        },\n        {\n          \"dataRef\": \"density\",\n          \"title\": \"Trips that start in a cell. Darkest: that many or more\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateYlOrRd\",\n          \"legend\": true\n        },\n        {\n          \"dataRef\": \"queries\",\n          \"title\": \"What is asked about\",\n          \"getFnv\": \"number\",\n          \"getFnvType\": \"categorical\",\n          \"colorMapDomain\": [\n            \"1\",\n            \"2\",\n            \"3\",\n            \"4\",\n            \"5\",\n            \"6\",\n            \"7\",\n            \"8\"\n          ],\n          \"colorMapCategoryColors\": [\n            \"#6a4ce2\",\n            \"#008a17\",\n            \"#ee7fac\",\n            \"#f2a600\",\n            \"#00959c\",\n            \"#a8123d\",\n            \"#5fae00\",\n            \"#9b2fae\"\n          ],\n          \"width\": 60\n        },\n        {\n          \"dataRef\": \"starts\",\n          \"pointSize\": 45,\n          \"selectFields\": [\n            \"match\"\n          ],\n          \"title\": \"Dots: up to 1,500 trips of each query\",\n          \"color\": \"#257de0\",\n          \"opacity\": 0.5,\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"starts\",\n          \"pointSize\": 45,\n          \"selectFields\": [\n            \"match\"\n          ],\n          \"title\": \"Trips lit from a chart\",\n          \"color\": \"#111827\",\n          \"opacity\": 0,\n          \"isPick\": true\n        }\n      ]\n    },\n    {\n      \"id\": \"ends\",\n      \"camera\": {\n        \"standAt\": {\n          \"dataRef\": \"seen_from\",\n          \"direction\": {\n            \"bearing\": \"bearing\",\n            \"pitch\": \"pitch\"\n          }\n        }\n      },\n      \"basemap\": {\n        \"source\": \"osmLight\"\n      },\n      \"highlightColor\": \"#111827\",\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"area\",\n          \"isSkip\": true,\n          \"title\": \"The area shown\"\n        },\n        {\n          \"dataRef\": \"density\",\n          \"title\": \"Trips that end in a cell. Darkest: that many or more\",\n          \"getFnv\": \"band_2\",\n          \"colorMapInterpolator\": \"interpolateYlOrRd\",\n          \"legend\": true\n        },\n        {\n          \"dataRef\": \"queries\",\n          \"title\": \"What is asked about\",\n          \"getFnv\": \"number\",\n          \"getFnvType\": \"categorical\",\n          \"colorMapDomain\": [\n            \"1\",\n            \"2\",\n            \"3\",\n            \"4\",\n            \"5\",\n            \"6\",\n            \"7\",\n            \"8\"\n          ],\n          \"colorMapCategoryColors\": [\n            \"#6a4ce2\",\n            \"#008a17\",\n            \"#ee7fac\",\n            \"#f2a600\",\n            \"#00959c\",\n            \"#a8123d\",\n            \"#5fae00\",\n            \"#9b2fae\"\n          ],\n          \"width\": 60\n        },\n        {\n          \"dataRef\": \"ends\",\n          \"pointSize\": 45,\n          \"selectFields\": [\n            \"match\"\n          ],\n          \"title\": \"Dots: up to 1,500 trips of each query\",\n          \"color\": \"#f47230\",\n          \"opacity\": 0.5,\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"ends\",\n          \"pointSize\": 45,\n          \"selectFields\": [\n            \"match\"\n          ],\n          \"title\": \"Trips lit from a chart\",\n          \"color\": \"#111827\",\n          \"opacity\": 0,\n          \"isPick\": true\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw where the trips start beside where they end.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Where trips start and end",
+        "dashboardX": 360,
+        "dashboardY": 672,
+        "dashboardWidth": 1010,
+        "dashboardHeight": 662,
+        "dashboardPinned": true
+      },
+      {
+        "id": "small-map-cells",
+        "type": "curio.builtin/python-computation",
+        "x": 2695,
+        "y": 2495,
+        "content": "import geopandas as gpd\nimport numpy as np\nimport pandas as pd\n\ntrips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! input_0:queries !!]\nplaces, area, about = [!! input_1:places !!], [!! input_1:area !!], [!! input_1:about !!][\"name\"].iloc[0]\ncrs = area.estimate_utm_crs()\nfor end in (\"start\", \"end\"):\n    points = gpd.GeoSeries(gpd.points_from_xy(matches[f\"{end}_lon\"], matches[f\"{end}_lat\"]), crs=4326).to_crs(crs).get_coordinates()\n    points = points.where(np.isfinite(points))  # the city's zone has no place for some\n    matches = matches.assign(**{f\"{end}_x\": points[\"x\"].to_numpy(), f\"{end}_y\": points[\"y\"].to_numpy()})\nasked = matches[matches[\"query\"] == about]\n\n# One grid for every small map, a square of 120 by 120 cells. It holds the ends of the trips asked about and those of every\n# query, but for the farthest 2% on each side.\ncorners = []\nfor held in (asked, matches):\n    if len(held):\n        corners.append([np.nanquantile(np.r_[held[f\"start_{axis}\"], held[f\"end_{axis}\"]], share) for share in (0.02, 0.98) for axis in \"xy\"])\ncorners = np.array(corners or [area.to_crs(crs).total_bounds])\nlow, high = corners[:, :2].min(axis=0), corners[:, 2:].max(axis=0)\nside = max(*(high - low), 1000)\n(west, south), size = (low + high - side) / 2, side / 120\n\n# What there is a map for: each part of the day, each of the first 14 days, each weekday, and each query.\nfirst_day = trips[\"started\"].dt.normalize().min()\ndays = pd.date_range(first_day, min(trips[\"started\"].max(), first_day + pd.Timedelta(days=13))) if len(trips) else []\nmore = len(trips) > 0 and trips[\"started\"].max() >= first_day + pd.Timedelta(days=14)\nsplits = {\n    \"part of the day\": (asked, asked[\"started\"].dt.hour // 4, [f\"{hour}:00 to {hour + 3}:59\" for hour in range(0, 24, 4)]),\n    \"day\": (asked, (asked[\"started\"].dt.normalize() - first_day).dt.days, [f\"{day:%a} {day.day} {day:%b}\" for day in days]),\n    \"weekday\": (asked, asked[\"started\"].dt.dayofweek, [\"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\", \"Sunday\"]),\n    \"query\": (matches, matches[\"number\"] - 1, queries[\"query\"].tolist()),\n}\n\n# For each map, the cells that hold trips, and how many of its trips start in each hour. The trips that start in the place\n# are counted where they end, and those that end there where they start. An end that a query does not ask about has no number.\nshare, shown = (trips[\"share\"].iloc[0], trips[\"shown\"].iloc[0]) if len(trips) else (1, \"no trip passes: choose more days or hours, or a wider range\")\nasks = queries.set_index(\"query\")[\"counts\"]\nmaps, cells, hours, number = [], [], [], 0\nfor split, (held, of, names) in splits.items():\n    for show, here, end, of_one, other in ((\"where its trips go\", \"starts_here\", \"end\", \"start\", \"where its trips come from\"), (\"where its trips come from\", \"ends_here\", \"start\", \"end\", \"where its trips go\")):\n        rows = held.assign(map=of + number, hour=held[\"started\"].dt.hour)[held[here] & (of < len(names))]\n        rows[\"x\"], rows[\"y\"] = (rows[f\"{end}_x\"] - west) // size, (rows[f\"{end}_y\"] - south) // size\n        inside = rows[\"x\"].between(0, 119) & rows[\"y\"].between(0, 119)\n        cells.append(rows[inside].groupby([\"map\", \"x\", \"y\"], as_index=False).size().astype(int))\n        first = pd.Series([4 * part if split == \"part of the day\" else 0 for part in range(len(names))])\n        last = first + (3 if split == \"part of the day\" else 23)\n        every = pd.MultiIndex.from_tuples([(number + at, hour) for at in range(len(names)) for hour in range(first[at], last[at] + 1)], names=[\"map\", \"hour\"])\n        asked_for = asks.loc[names if split == \"query\" else [about] * len(names)].isin([\"either\", of_one]).to_numpy()\n        counts = rows.groupby([\"map\", \"hour\"]).size().reindex(every, fill_value=0).rename(\"trips\").reset_index()\n        hours.append(counts[counts[\"map\"].isin(number + np.flatnonzero(asked_for))])\n        whose = \"Each query\" if split == \"query\" else about\n        says = f\"{whose}: where the trips that {of_one} there {end}, and how many by the hour they start, {shown}{', the first 14 days' if split == 'day' and more else ''}\"\n        if not asked_for.any():\n            says = f\"{whose}: only the trips that {end} there are asked for. Under Show, choose {other}\"\n        maps.append(pd.DataFrame({\"map\": range(number, number + len(names)), \"split\": split, \"show\": show, \"place\": range(len(names)), \"of\": len(names), \"name\": names, \"first\": first, \"last\": last, \"says\": says}))\n        number += len(names)\n\n# One trip in the file stands for several.\nmaps, cells, hours = (pd.concat(rows, ignore_index=True) for rows in (maps, cells, hours))\nmaps[\"trips\"] = (maps[\"map\"].map(hours.groupby(\"map\")[\"trips\"].sum()) / share).round()\nhours[\"trips\"] = (hours[\"trips\"] / share).round().astype(int)\nmaps = maps.assign(key=maps[\"split\"] + \", \" + maps[\"show\"] + \", \" + maps[\"place\"].astype(str), about=about, shown=shown)\n\n# The outlines of the places, to 20 metres, in cells.\nshapes = places.to_crs(crs).geometry.dropna().make_valid().clip_by_rect(west, south, west + side, south + side)\nshapes = shapes[~shapes.is_empty].simplify(20).explode(ignore_index=True)\noutlines = shapes[shapes.geom_type == \"Polygon\"].exterior.get_coordinates().rename_axis(\"shape\").reset_index()\noutlines[\"x\"], outlines[\"y\"] = ((outlines[\"x\"] - west) / size).round(1), ((outlines[\"y\"] - south) / size).round(1)\nreturn maps, cells.rename(columns={\"size\": \"count\"}), hours, outlines.assign(order=outlines.groupby(\"shape\").cumcount())\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count the trips of each small map, cell by cell and hour by hour.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Side by side"
+      },
+      {
+        "id": "small-maps",
+        "type": "curio.builtin/vis-vega",
+        "x": 4910,
+        "y": 2651,
+        "width": 1450,
+        "height": 370,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"layer\": [\n    {\n      \"transform\": [\n        {\n          \"filter\": \"datum.split === '[!! split !!]' && datum.show === '[!! show !!]'\"\n        },\n        {\n          \"calculate\": \"min(width / datum.of - 14, height - 93)\",\n          \"as\": \"one\"\n        },\n        {\n          \"calculate\": \"min(width / ceil(datum.of / 2) - 14, height / 2 - 82)\",\n          \"as\": \"two\"\n        },\n        {\n          \"calculate\": \"datum.one >= datum.two ? 1 : 2\",\n          \"as\": \"rows\"\n        },\n        {\n          \"calculate\": \"max(datum.one, datum.two)\",\n          \"as\": \"side\"\n        },\n        {\n          \"calculate\": \"datum.side / 120\",\n          \"as\": \"cell\"\n        },\n        {\n          \"calculate\": \"min((height - 22) / datum.rows - datum.side - 39, 110)\",\n          \"as\": \"tall\"\n        },\n        {\n          \"calculate\": \"ceil(datum.of / datum.rows)\",\n          \"as\": \"columns\"\n        },\n        {\n          \"calculate\": \"(datum.place % datum.columns) * width / datum.columns\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"40 + floor(datum.place / datum.columns) * (height - 22) / 2\",\n          \"as\": \"top\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.side\",\n          \"as\": \"right\"\n        },\n        {\n          \"calculate\": \"datum.top + datum.side\",\n          \"as\": \"bottom\"\n        }\n      ],\n      \"layer\": [\n        {\n          \"mark\": {\n            \"type\": \"rect\",\n            \"color\": \"#eef1f5\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"left\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"x2\": {\n              \"field\": \"right\"\n            },\n            \"y\": {\n              \"field\": \"top\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"y2\": {\n              \"field\": \"bottom\"\n            }\n          }\n        },\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"datum.top - 9\",\n              \"as\": \"above\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"fontSize\": 12.5,\n            \"color\": \"#1e1f23\",\n            \"fontWeight\": 600,\n            \"limit\": {\n              \"expr\": \"width / datum.columns - 8\"\n            }\n          },\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"left\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"y\": {\n              \"field\": \"above\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"text\": {\n              \"field\": \"name\",\n              \"type\": \"nominal\"\n            }\n          }\n        },\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"datum.bottom + 15 + datum.tall\",\n              \"as\": \"below\"\n            },\n            {\n              \"calculate\": \"(datum.left + datum.right) / 2\",\n              \"as\": \"middle\"\n            },\n            {\n              \"calculate\": \"isValid(datum.trips) ? format(datum.trips, ',.0f') + (datum.of > 7 ? '' : ' trips') : datum.of > 7 ? '' : 'not asked for'\",\n              \"as\": \"count\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"center\",\n            \"fontSize\": 11.5,\n            \"color\": \"#5b5b66\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"middle\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"y\": {\n              \"field\": \"below\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"text\": {\n              \"field\": \"count\",\n              \"type\": \"nominal\"\n            }\n          }\n        },\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"datum.bottom + 15 + datum.tall\",\n              \"as\": \"below\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"fontSize\": 11.5,\n            \"color\": \"#5b5b66\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"left\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"y\": {\n              \"field\": \"below\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"text\": {\n              \"field\": \"first\",\n              \"type\": \"nominal\"\n            }\n          }\n        },\n        {\n          \"transform\": [\n            {\n              \"calculate\": \"datum.bottom + 15 + datum.tall\",\n              \"as\": \"below\"\n            }\n          ],\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"right\",\n            \"fontSize\": 11.5,\n            \"color\": \"#5b5b66\"\n          },\n          \"encoding\": {\n            \"x\": {\n              \"field\": \"right\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"y\": {\n              \"field\": \"below\",\n              \"type\": \"quantitative\",\n              \"scale\": null,\n              \"axis\": null\n            },\n            \"text\": {\n              \"field\": \"last\",\n              \"type\": \"nominal\"\n            }\n          }\n        }\n      ]\n    },\n    {\n      \"transform\": [\n        {\n          \"filter\": \"datum.show === '[!! show !!]'\"\n        },\n        {\n          \"calculate\": \"datum.split === '[!! split !!]' ? 0 : 1\",\n          \"as\": \"other\"\n        },\n        {\n          \"window\": [\n            {\n              \"op\": \"row_number\",\n              \"as\": \"turn\"\n            }\n          ],\n          \"sort\": [\n            {\n              \"field\": \"other\"\n            }\n          ]\n        },\n        {\n          \"filter\": \"datum.turn === 1\"\n        },\n        {\n          \"calculate\": \"0\",\n          \"as\": \"x\"\n        },\n        {\n          \"calculate\": \"9\",\n          \"as\": \"y\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"text\",\n        \"align\": \"left\",\n        \"fontSize\": 14,\n        \"color\": \"#1e1f23\",\n        \"fontWeight\": 600\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"x\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y\": {\n          \"field\": \"y\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"text\": {\n          \"field\": \"says\",\n          \"type\": \"nominal\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"input_3\"\n      },\n      \"transform\": [\n        {\n          \"calculate\": \"sequence(0, 14)\",\n          \"as\": \"place\"\n        },\n        {\n          \"flatten\": [\n            \"place\"\n          ]\n        },\n        {\n          \"calculate\": \"'[!! split !!], [!! show !!], ' + datum.place\",\n          \"as\": \"key\"\n        },\n        {\n          \"lookup\": \"key\",\n          \"from\": {\n            \"data\": {\n              \"name\": \"input_0\"\n            },\n            \"key\": \"key\",\n            \"fields\": [\n              \"split\",\n              \"show\",\n              \"place\",\n              \"of\",\n              \"first\",\n              \"last\"\n            ]\n          }\n        },\n        {\n          \"filter\": \"datum.split === '[!! split !!]' && datum.show === '[!! show !!]'\"\n        },\n        {\n          \"calculate\": \"min(width / datum.of - 14, height - 93)\",\n          \"as\": \"one\"\n        },\n        {\n          \"calculate\": \"min(width / ceil(datum.of / 2) - 14, height / 2 - 82)\",\n          \"as\": \"two\"\n        },\n        {\n          \"calculate\": \"datum.one >= datum.two ? 1 : 2\",\n          \"as\": \"rows\"\n        },\n        {\n          \"calculate\": \"max(datum.one, datum.two)\",\n          \"as\": \"side\"\n        },\n        {\n          \"calculate\": \"datum.side / 120\",\n          \"as\": \"cell\"\n        },\n        {\n          \"calculate\": \"min((height - 22) / datum.rows - datum.side - 39, 110)\",\n          \"as\": \"tall\"\n        },\n        {\n          \"calculate\": \"ceil(datum.of / datum.rows)\",\n          \"as\": \"columns\"\n        },\n        {\n          \"calculate\": \"(datum.place % datum.columns) * width / datum.columns\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"40 + floor(datum.place / datum.columns) * (height - 22) / 2\",\n          \"as\": \"top\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.side\",\n          \"as\": \"right\"\n        },\n        {\n          \"calculate\": \"datum.top + datum.side\",\n          \"as\": \"bottom\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.x * datum.cell\",\n          \"as\": \"px\"\n        },\n        {\n          \"calculate\": \"datum.bottom - datum.y * datum.cell\",\n          \"as\": \"py\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"line\",\n        \"strokeWidth\": 0.7,\n        \"color\": \"#c5cbd3\",\n        \"interpolate\": \"linear-closed\"\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"px\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y\": {\n          \"field\": \"py\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"detail\": [\n          {\n            \"field\": \"place\",\n            \"type\": \"nominal\"\n          },\n          {\n            \"field\": \"shape\",\n            \"type\": \"nominal\"\n          }\n        ],\n        \"order\": {\n          \"field\": \"order\",\n          \"type\": \"quantitative\"\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"input_1\"\n      },\n      \"transform\": [\n        {\n          \"lookup\": \"map\",\n          \"from\": {\n            \"data\": {\n              \"name\": \"input_0\"\n            },\n            \"key\": \"map\",\n            \"fields\": [\n              \"split\",\n              \"show\",\n              \"place\",\n              \"of\",\n              \"first\",\n              \"last\"\n            ]\n          }\n        },\n        {\n          \"filter\": \"datum.split === '[!! split !!]' && datum.show === '[!! show !!]'\"\n        },\n        {\n          \"calculate\": \"min(width / datum.of - 14, height - 93)\",\n          \"as\": \"one\"\n        },\n        {\n          \"calculate\": \"min(width / ceil(datum.of / 2) - 14, height / 2 - 82)\",\n          \"as\": \"two\"\n        },\n        {\n          \"calculate\": \"datum.one >= datum.two ? 1 : 2\",\n          \"as\": \"rows\"\n        },\n        {\n          \"calculate\": \"max(datum.one, datum.two)\",\n          \"as\": \"side\"\n        },\n        {\n          \"calculate\": \"datum.side / 120\",\n          \"as\": \"cell\"\n        },\n        {\n          \"calculate\": \"min((height - 22) / datum.rows - datum.side - 39, 110)\",\n          \"as\": \"tall\"\n        },\n        {\n          \"calculate\": \"ceil(datum.of / datum.rows)\",\n          \"as\": \"columns\"\n        },\n        {\n          \"calculate\": \"(datum.place % datum.columns) * width / datum.columns\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"40 + floor(datum.place / datum.columns) * (height - 22) / 2\",\n          \"as\": \"top\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.side\",\n          \"as\": \"right\"\n        },\n        {\n          \"calculate\": \"datum.top + datum.side\",\n          \"as\": \"bottom\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.x * datum.cell - 0.3\",\n          \"as\": \"px\"\n        },\n        {\n          \"calculate\": \"datum.bottom - (datum.y + 1) * datum.cell - 0.3\",\n          \"as\": \"py\"\n        },\n        {\n          \"calculate\": \"datum.px + datum.cell + 0.6\",\n          \"as\": \"px2\"\n        },\n        {\n          \"calculate\": \"datum.py + datum.cell + 0.6\",\n          \"as\": \"py2\"\n        },\n        {\n          \"calculate\": \"sqrt(datum.count)\",\n          \"as\": \"depth\"\n        }\n      ],\n      \"mark\": {\n        \"type\": \"rect\",\n        \"strokeWidth\": 0\n      },\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"px\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"x2\": {\n          \"field\": \"px2\"\n        },\n        \"y\": {\n          \"field\": \"py\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y2\": {\n          \"field\": \"py2\"\n        },\n        \"color\": {\n          \"field\": \"depth\",\n          \"type\": \"quantitative\",\n          \"legend\": null,\n          \"scale\": {\n            \"scheme\": {\n              \"name\": \"yelloworangered\",\n              \"extent\": [\n                0.12,\n                1\n              ]\n            },\n            \"domainMin\": 0\n          }\n        }\n      }\n    },\n    {\n      \"data\": {\n        \"name\": \"input_2\"\n      },\n      \"transform\": [\n        {\n          \"lookup\": \"map\",\n          \"from\": {\n            \"data\": {\n              \"name\": \"input_0\"\n            },\n            \"key\": \"map\",\n            \"fields\": [\n              \"split\",\n              \"show\",\n              \"place\",\n              \"of\",\n              \"first\",\n              \"last\"\n            ]\n          }\n        },\n        {\n          \"filter\": \"datum.split === '[!! split !!]' && datum.show === '[!! show !!]'\"\n        },\n        {\n          \"calculate\": \"min(width / datum.of - 14, height - 93)\",\n          \"as\": \"one\"\n        },\n        {\n          \"calculate\": \"min(width / ceil(datum.of / 2) - 14, height / 2 - 82)\",\n          \"as\": \"two\"\n        },\n        {\n          \"calculate\": \"datum.one >= datum.two ? 1 : 2\",\n          \"as\": \"rows\"\n        },\n        {\n          \"calculate\": \"max(datum.one, datum.two)\",\n          \"as\": \"side\"\n        },\n        {\n          \"calculate\": \"datum.side / 120\",\n          \"as\": \"cell\"\n        },\n        {\n          \"calculate\": \"min((height - 22) / datum.rows - datum.side - 39, 110)\",\n          \"as\": \"tall\"\n        },\n        {\n          \"calculate\": \"ceil(datum.of / datum.rows)\",\n          \"as\": \"columns\"\n        },\n        {\n          \"calculate\": \"(datum.place % datum.columns) * width / datum.columns\",\n          \"as\": \"left\"\n        },\n        {\n          \"calculate\": \"40 + floor(datum.place / datum.columns) * (height - 22) / 2\",\n          \"as\": \"top\"\n        },\n        {\n          \"calculate\": \"datum.left + datum.side\",\n          \"as\": \"right\"\n        },\n        {\n          \"calculate\": \"datum.top + datum.side\",\n          \"as\": \"bottom\"\n        },\n        {\n          \"joinaggregate\": [\n            {\n              \"op\": \"max\",\n              \"field\": \"trips\",\n              \"as\": \"most\"\n            }\n          ]\n        },\n        {\n          \"calculate\": \"datum.left + (datum.hour - datum.first) / (datum.last - datum.first) * (datum.right - datum.left)\",\n          \"as\": \"px\"\n        },\n        {\n          \"calculate\": \"datum.bottom + 6 + datum.tall * (1 - datum.trips / max(datum.most, 1))\",\n          \"as\": \"py\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"px\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        },\n        \"y\": {\n          \"field\": \"py\",\n          \"type\": \"quantitative\",\n          \"scale\": null,\n          \"axis\": null\n        }\n      },\n      \"layer\": [\n        {\n          \"mark\": {\n            \"type\": \"line\",\n            \"strokeWidth\": 1.8\n          },\n          \"encoding\": {\n            \"detail\": {\n              \"field\": \"map\",\n              \"type\": \"nominal\"\n            },\n            \"color\": {\n              \"field\": \"show\",\n              \"type\": \"nominal\",\n              \"legend\": null,\n              \"scale\": {\n                \"domain\": [\n                  \"where its trips go\",\n                  \"where its trips come from\"\n                ],\n                \"range\": [\n                  \"#257de0\",\n                  \"#f47230\"\n                ]\n              }\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"circle\",\n            \"size\": 160,\n            \"opacity\": 0\n          },\n          \"encoding\": {\n            \"tooltip\": [\n              {\n                \"field\": \"hour\",\n                \"type\": \"quantitative\",\n                \"title\": \"Hour\"\n              },\n              {\n                \"field\": \"trips\",\n                \"type\": \"quantitative\",\n                \"title\": \"Trips\",\n                \"format\": \",.0f\"\n              }\n            ]\n          }\n        }\n      ]\n    }\n  ],\n  \"resolve\": {\n    \"scale\": {\n      \"color\": \"independent\"\n    }\n  },\n  \"config\": {\n    \"view\": {\n      \"stroke\": null\n    },\n    \"axis\": {\n      \"labelFontSize\": 13,\n      \"titleFontSize\": 13,\n      \"titleFontWeight\": 400,\n      \"labelColor\": \"#5b5b66\",\n      \"titleColor\": \"#5b5b66\",\n      \"gridColor\": \"#ececee\",\n      \"domainColor\": \"#c9c9cf\",\n      \"tickColor\": \"#c9c9cf\"\n    }\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Set small maps side by side, for each part of the day, day, weekday or query.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "split",
+              "type": "choice",
+              "label": "A map for each",
+              "default": "part of the day",
+              "options": {
+                "choices": [
+                  "part of the day",
+                  "day",
+                  "weekday",
+                  "query"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "show",
+              "type": "choice",
+              "label": "Show",
+              "default": "where its trips go",
+              "options": {
+                "choices": [
+                  "where its trips go",
+                  "where its trips come from"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "Small maps",
+        "dashboardX": 1380,
+        "dashboardY": 834,
+        "dashboardWidth": 1450,
+        "dashboardHeight": 500,
+        "dashboardPinned": true
+      },
+      {
+        "id": "matched-trips-file",
+        "type": "curio.builtin/data-export",
+        "x": 2695,
+        "y": 1205,
+        "content": "return curio_export(input_0, [!! file_name !!], part=[!! part !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Write the trips of each query to a file.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "file_name",
+              "type": "text",
+              "label": "File name",
+              "default": "",
+              "value": "trips-of-each-query.csv"
+            },
+            {
+              "name": "part",
+              "type": "text",
+              "label": "Part",
+              "default": "",
+              "value": "matches"
+            }
+          ]
+        },
+        "title": "Export"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-taxi-recordsout-menu-listsin",
+        "source": "taxi-records",
+        "sourceHandle": "out",
+        "target": "menu-lists",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-placesout-menu-listsin_1",
+        "source": "city-places",
+        "sourceHandle": "out",
+        "target": "menu-lists",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-taxi-recordsout-trips-that-passin",
+        "source": "taxi-records",
+        "sourceHandle": "out",
+        "target": "trips-that-pass",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-menu-listsout-trips-that-passin_1",
+        "source": "menu-lists",
+        "sourceHandle": "out",
+        "target": "trips-that-pass",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-placesout-drawn-queriesin",
+        "source": "city-places",
+        "sourceHandle": "out",
+        "target": "drawn-queries",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-drawn-queriesout-query-mapin",
+        "source": "drawn-queries",
+        "sourceHandle": "out",
+        "target": "query-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-counts-by-placeout-query-mapin_1",
+        "source": "counts-by-place",
+        "sourceHandle": "out",
+        "target": "query-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-drawn-queriesout-asked-aboutin",
+        "source": "drawn-queries",
+        "sourceHandle": "out",
+        "target": "asked-about",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-menu-listsout-asked-aboutin_1",
+        "source": "menu-lists",
+        "sourceHandle": "out",
+        "target": "asked-about",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-trips-that-passout-matched-tripsin",
+        "source": "trips-that-pass",
+        "sourceHandle": "out",
+        "target": "matched-trips",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-asked-aboutout-matched-tripsin_1",
+        "source": "asked-about",
+        "sourceHandle": "out",
+        "target": "matched-trips",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-counts-by-placein",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "counts-by-place",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-asked-aboutout-counts-by-placein_1",
+        "source": "asked-about",
+        "sourceHandle": "out",
+        "target": "counts-by-place",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-asked-aboutout-place-mapsin",
+        "source": "asked-about",
+        "sourceHandle": "out",
+        "target": "place-maps",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-counts-by-placeout-place-mapsin_1",
+        "source": "counts-by-place",
+        "sourceHandle": "out",
+        "target": "place-maps",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-counts-by-placeout-places-comparedin",
+        "source": "counts-by-place",
+        "sourceHandle": "out",
+        "target": "places-compared",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-counts-by-timein",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "counts-by-time",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-counts-by-timeout-hours-of-the-dayin",
+        "source": "counts-by-time",
+        "sourceHandle": "out",
+        "target": "hours-of-the-day",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-counts-by-timeout-through-the-daysin",
+        "source": "counts-by-time",
+        "sourceHandle": "out",
+        "target": "through-the-days",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-amounts-of-tripsin",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "amounts-of-trips",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-amounts-of-tripsout-amount-panesin",
+        "source": "amounts-of-trips",
+        "sourceHandle": "out",
+        "target": "amount-panes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-trip-endsin",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "trip-ends",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-asked-aboutout-trip-endsin_1",
+        "source": "asked-about",
+        "sourceHandle": "out",
+        "target": "trip-ends",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-trip-endsout-end-mapsin",
+        "source": "trip-ends",
+        "sourceHandle": "out",
+        "target": "end-maps",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-small-map-cellsin",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "small-map-cells",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-asked-aboutout-small-map-cellsin_1",
+        "source": "asked-about",
+        "sourceHandle": "out",
+        "target": "small-map-cells",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-small-map-cellsout-small-mapsin",
+        "source": "small-map-cells",
+        "sourceHandle": "out",
+        "target": "small-maps",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-matched-tripsout-matched-trips-filein",
+        "source": "matched-trips",
+        "sourceHandle": "out",
+        "target": "matched-trips-file",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-drawn-queriesin/out-query-mapin/out",
+        "type": "Interaction",
+        "source": "drawn-queries",
+        "sourceHandle": "in/out",
+        "target": "query-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-places-comparedin/out-place-mapsin/out@balance",
+        "type": "Interaction",
+        "source": "places-compared",
+        "sourceHandle": "in/out",
+        "target": "place-maps",
+        "targetHandle": "in/out@balance"
+      },
+      {
+        "id": "reactflow__edge-places-comparedin/out-place-mapsin/out@measure",
+        "type": "Interaction",
+        "source": "places-compared",
+        "sourceHandle": "in/out",
+        "target": "place-maps",
+        "targetHandle": "in/out@measure"
+      },
+      {
+        "id": "reactflow__edge-amount-panesin/out-end-mapsin/out@starts",
+        "type": "Interaction",
+        "source": "amount-panes",
+        "sourceHandle": "in/out",
+        "target": "end-maps",
+        "targetHandle": "in/out@starts"
+      },
+      {
+        "id": "reactflow__edge-amount-panesin/out-end-mapsin/out@ends",
+        "type": "Interaction",
+        "source": "amount-panes",
+        "sourceHandle": "in/out",
+        "target": "end-maps",
+        "targetHandle": "in/out@ends"
+      }
+    ],
+    "name": "TaxiVis: where taxis drop off but rarely pick up",
+    "description": "Where do New York's taxis drop people off but rarely pick anyone up? Match Trips, the node of the Trips package, takes the trips that start or end in a place, in a region drawn on the map, or that go from one to another, and the views show where they go, at which hours, and what they are like. It is a port of TaxiVis, the system of Ferreira and others that Autark rebuilt, on a sample of the trips of January 2013. Its maps, its charts and their controls are on the dashboard: ask about another place, other days or hours, or drag over the trips of a chart to find them on the maps.",
+    "task": "Find where taxis drop people off but rarely pick anyone up.",
+    "timestamp": 0,
+    "provenance_id": "taxivis-new-york-trips",
+    "packages": [
+      "curio.trips@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.nyc.yellow-taxi-trips-2013-01",
+        "dirName": "data.nyc.yellow-taxi-trips-2013-01@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-31T00:00:00Z"
+      },
+      {
+        "datasetId": "data.taxivis.new-york-neighborhoods",
+        "dirName": "data.taxivis.new-york-neighborhoods@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-31T00:00:00Z"
+      }
+    ]
+  }
+}

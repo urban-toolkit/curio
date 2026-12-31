@@ -443,7 +443,7 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 50, [p.name for p in curated]
+        assert len(curated) == 51, [p.name for p in curated]
         assert len(legacy) == 36, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
@@ -500,6 +500,7 @@ class TestTheShippedCorpus:
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
+            "51-taxivis-new-york-trips",
             "52-downtown-brooklyn-lots",
             "54-lunchtime-sun",
             "autark-grammar-wgsl-pass",
@@ -580,6 +581,7 @@ class TestTheShippedCorpus:
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
+            "51-taxivis-new-york-trips",
             "52-downtown-brooklyn-lots",
             "54-lunchtime-sun",
             "chicago-loop-shadow-towers",
@@ -703,6 +705,28 @@ class TestExpectedBlockRoundTrip:
             {"from": "loader1", "to": "analysis1", "kind": "data", "slot": 1}
         ]
         assert block["sources"]["datasetIds"] == ["data.x"]
+
+    def test_two_links_between_the_same_nodes_name_the_views_they_join(self):
+        """One chart linked to both maps of an Autark node: a plan that names
+        no map has the same link twice, and is refused whole."""
+        from utk_curio.backend.app.agents.domain import content
+        from utk_curio.backend.app.agents.evaluation import oracle
+
+        def expected(*views):
+            return canonical_graph_from_spec({
+                "nodes": [{"id": "chart", "type": VEGA}, {"id": "maps", "type": "curio.builtin/autk-grammar"}],
+                "edges": [{"source": "chart", "target": "maps", "sourceHandle": "in/out", "targetHandle": f"in/out@{view}"}
+                          for view in views],
+            }, templates=TEMPLATES).as_expected_dict()
+
+        both = expected("right", "left")
+        assert [edge.get("toView") for edge in both["edges"]] == ["left", "right"]
+        assert not any("fromView" in edge for edge in both["edges"])
+        plan = oracle.plan_for(both)
+        parsed, problems = content.parse_dataflow_plan_verbose({"goal": plan.goal, "nodes": list(plan.nodes), "edges": list(plan.edges)})
+        assert problems == [] and [edge["toView"] for edge in parsed["edges"]] == ["left", "right"]
+        # One link needs no view to be told from another.
+        assert "toView" not in expected("left")["edges"][0]
 
     def test_default_refs_number_each_role_in_canonical_order(self):
         graph = CanonicalGraph(

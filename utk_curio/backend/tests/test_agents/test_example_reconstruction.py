@@ -259,6 +259,9 @@ class TestReachability:
             # and each map's scheme, most of them menus that another node fills,
             # and the scales and the colors of its maps and charts.
             "49-x-weather-heavy-rain",
+            # Which trips and which place, some of them menus that the data fills, the
+            # columns that Match Trips reads, what each view shows, and the export's file.
+            "51-taxivis-new-york-trips",
             # What the maps and the charts show, the rule that links lots, the
             # filters, what two charts plot, a block's rank and a lot's age.
             "52-downtown-brooklyn-lots",
