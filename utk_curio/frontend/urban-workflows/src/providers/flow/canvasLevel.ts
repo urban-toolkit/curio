@@ -17,6 +17,11 @@ export const SUMMARY_BELOW = 0.5;
  *  that one which rests there does not make them flicker. */
 export const GESTURE_MARGIN = 0.02;
 
+/** How far off its size on screen, as a share of it, a summary may be while the
+ *  view moves, and how long after its last step it takes its size. */
+export const SIZE_SLACK = 1.25;
+export const SIZE_SETTLE_MS = 120;
+
 /** On React Flow's own element while its nodes show their summaries. */
 export const FAR_ATTR = "data-curio-far";
 
@@ -36,7 +41,8 @@ export interface CanvasLevel {
   /** Calls *listener* when `far` changes. */
   subscribe: (listener: () => void) => () => void;
   /** Keeps the canvas's zoom in *element*'s own `--curio-zoom`, by which what
-   *  keeps one size on screen divides its sizes, until the returned call. */
+   *  keeps one size on screen divides its sizes, until the returned call. While
+   *  the view moves, it follows by steps (`SIZE_SLACK`). */
   size: (element: HTMLElement) => () => void;
 }
 
@@ -49,10 +55,19 @@ export interface FollowedLevel extends CanvasLevel {
 
 export function createCanvasLevel(): FollowedLevel {
   let far = false;
+  // The zoom the sized elements are drawn for, and the canvas's own.
   let zoom = 1;
+  let atZoom = 1;
+  let settling: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   const sized = new Set<HTMLElement>();
   const write = (element: HTMLElement) => element.style.setProperty("--curio-zoom", String(zoom));
+  const writeAll = () => {
+    clearTimeout(settling);
+    if (zoom === atZoom) return;
+    zoom = atZoom;
+    sized.forEach(write);
+  };
   return {
     far: () => far,
     subscribe: (listener) => {
@@ -72,10 +87,15 @@ export function createCanvasLevel(): FollowedLevel {
       far = next;
       listeners.forEach((listener) => listener());
     },
+    // While a gesture moves the view, Chrome scales a picture of it, which each
+    // new size would have it paint again: the sizes go with the view until they
+    // are off by the slack, and are made exact once it rests.
     drawnAt: (to) => {
-      if (to === zoom) return;
-      zoom = to;
-      sized.forEach(write);
+      if (to === atZoom) return;
+      atZoom = to;
+      if (Math.max(to / zoom, zoom / to) >= SIZE_SLACK) return writeAll();
+      clearTimeout(settling);
+      settling = setTimeout(writeAll, SIZE_SETTLE_MS);
     },
   };
 }

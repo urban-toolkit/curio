@@ -19,7 +19,7 @@ interface NodeCaptionProps
   nodeId: string;
   /** The node's card, which a press on the name drags, and its width. */
   card: RefObject<HTMLElement | null>;
-  width: number;
+  width: number | undefined;
 }
 
 /**

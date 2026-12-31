@@ -30,7 +30,7 @@ const mockStore = {
 jest.mock("reactflow", () => ({ useStoreApi: () => mockStore }));
 
 import {
-  CanvasLevelContext, FAR_ATTR, createCanvasLevel, farAt, useFar, useFollowedLevel, useSized,
+  CanvasLevelContext, FAR_ATTR, SIZE_SETTLE_MS, createCanvasLevel, farAt, useFar, useFollowedLevel, useSized,
 } from "../../providers/flow/canvasLevel";
 
 describe("the line", () => {
@@ -134,14 +134,25 @@ describe("on a canvas", () => {
     expect(mockStore.state.domNode).toHaveAttribute(FAR_ATTR);
   });
 
-  test("a step of a zoom reaches what keeps its size, and renders nothing", () => {
-    const { getByTestId } = render(<Canvas />);
-    act(() => move(0.4, new Event("wheel")));
-    const before = { ...renders };
-    act(() => [0.35, 0.3, 0.25].forEach((zoom) => move(zoom, new Event("wheel"))));
-    expect(getByTestId("sized").style.getPropertyValue("--curio-zoom")).toBe("0.25");
-    expect(renders).toEqual(before);
-    expect(renders.other).toBe(1);
+  test("a step of a zoom renders nothing, and what keeps its size follows by a quarter, then exactly", () => {
+    jest.useFakeTimers();
+    try {
+      const { getByTestId } = render(<Canvas />);
+      const size = () => getByTestId("sized").style.getPropertyValue("--curio-zoom");
+      const step = (zoom: number) => {
+        act(() => move(zoom, new Event("wheel")));
+        return size();
+      };
+      expect(step(0.4)).toBe("0.4");
+      const before = { ...renders };
+      expect([0.36, 0.33, 0.31, 0.27].map(step)).toEqual(["0.4", "0.4", "0.31", "0.31"]);
+      act(() => void jest.advanceTimersByTime(SIZE_SETTLE_MS));
+      expect(size()).toBe("0.27");
+      expect(renders).toEqual(before);
+      expect(renders.other).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("a gesture that ends moves the line for no fit after it, as a plain press on the canvas would with a flag", () => {
