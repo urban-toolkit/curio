@@ -172,7 +172,7 @@ function mountCanvas({
   const openNodeProvenance = jest.fn<void, [NodeProvenanceTarget]>();
   const drawer = { openDataflowProvenance: jest.fn(), openNodeProvenance, closeProvenance: jest.fn(), isProvenanceOpen: false };
   // What the node's menu asks of its editor (NodeContainer).
-  const tabs = { words: true, editor: { current: null as NodeEditorHandle | null } };
+  const tabs = { words: true, editor: { current: null as NodeEditorHandle | null }, shown: () => undefined };
   const provenance: { current: ReturnType<typeof useProvenanceContext> | null } = { current: null };
   const play: { current: (spec: string) => Promise<void> } = { current: async () => {} };
 

@@ -1,0 +1,146 @@
+/* A node's summary, over its card while the canvas is zoomed out. 1em is 11 px on
+   screen at any zoom (`useSized` keeps the zoom in --curio-zoom), so its sizes
+   are in em, and the container queries below ask how much of the screen the card
+   has: its height or width in px, over 11. */
+.summary {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  font-family: var(--curio-font-family);
+  font-size: calc(11px / var(--curio-zoom, 1));
+  line-height: 1.3;
+  color: var(--curio-text-primary);
+  /* The card's own, which is dark on a node a keyword highlights. */
+  background: inherit;
+}
+
+:global(.curio-node-card.is-highlighted) .summary {
+  color: var(--curio-text-on-dark);
+}
+
+/* A container styles what is in it, never itself: what changes with its size is here. */
+.inner {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  padding: 0.75em 0.85em;
+  overflow: hidden;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  min-width: 0;
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--curio-text-secondary);
+}
+
+:global(.curio-node-card.is-highlighted) .type {
+  color: var(--curio-text-on-dark-muted);
+}
+
+.field {
+  width: 16em;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.1em 0.4em;
+  border: 0.09em solid var(--curio-top-bar-bg);
+  border-radius: 0.35em;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+  font: inherit;
+  font-weight: 700;
+}
+
+.field:focus {
+  outline: none;
+}
+
+.fact {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The one button of a summary: 25 px. */
+.play {
+  position: absolute;
+  right: 0.5em;
+  bottom: 0.45em;
+}
+
+.play :global(.curio-node-play) {
+  font-size: 2.3em;
+}
+
+/* Under 112 px tall: no facts. */
+@container (height < 10.2em) {
+  .fact {
+    display: none;
+  }
+}
+
+/* Under 84 px tall or 104 px wide: the icon over the name. */
+@container (height < 7.6em) or (width < 9.5em) {
+  .inner {
+    align-items: center;
+    justify-content: center;
+    padding: 0.1em 0.3em;
+    text-align: center;
+  }
+
+  .head {
+    flex-direction: column;
+    gap: 0.15em;
+    max-width: 100%;
+  }
+
+  .words {
+    max-width: 100%;
+  }
+
+  .fact,
+  .type,
+  .play {
+    display: none;
+  }
+}
+
+/* Under 54 px: the name on one line. */
+@container (height < 4.9em) {
+  .name {
+    -webkit-line-clamp: 1;
+  }
+}
+
+/* Under 32 px: the icon alone. */
+@container (height < 2.9em) {
+  .words {
+    display: none;
+  }
+}

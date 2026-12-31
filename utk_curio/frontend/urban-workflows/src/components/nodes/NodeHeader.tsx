@@ -89,7 +89,7 @@ export function NodeHeader({
             style={inert ? { pointerEvents: "none" } : undefined}
         >
             {run ? <NodeRunControls {...run} part="play" /> : null}
-            <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} executed={executed} />
+            <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={executed ? "done" : null} />
             <EditableNodeHeaderLabel
                 displayLabel={name}
                 typeLine={typeLine}

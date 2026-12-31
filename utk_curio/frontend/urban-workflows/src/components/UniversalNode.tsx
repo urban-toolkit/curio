@@ -23,6 +23,7 @@ import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
 import { useNodeState, type NodeOutput } from '../hook/useNodeState';
 import { classifyAutkSpecString } from '../utils/autkSpecKind';
+import { NODE_CATEGORY_KEY } from '../constants/nodeCategoryPalette';
 import { packageNeededOutput } from '../utils/executionResult';
 import { unversionedNodeType } from '../utils/flowNodeCanonicalType';
 import { hasIncomingEdge, upstreamErroredMessage } from '../utils/nodeEmptyState';
@@ -706,6 +707,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
         data={data}
         handleType={adapter.container.handleType}
         isLoading={showLoading}
+        // An Autark node that only loads or computes shows text.
+        drawsPicture={NODE_CATEGORY_KEY[descriptor.category] === "vis" && (!autarkNode || autarkRender)}
         noContent={adapter.container.noContent}
         // A tile keeps its own size, which the dashboard's resize handle writes
         // to ``dashboardWidth``/``dashboardHeight``. Read only here: writing the

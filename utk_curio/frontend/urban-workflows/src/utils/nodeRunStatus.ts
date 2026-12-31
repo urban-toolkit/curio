@@ -60,6 +60,24 @@ export function nodeStatusWord(
     }
 }
 
+/** What the mark on a node's icon says of its last run (NodeIconTile). */
+export type NodeMark = "done" | "running" | "stale" | "error" | "package";
+
+/** The mark of a node: *executed*, its result holds; *stale*, something that
+ *  made it has changed since. None for a node that never ran, or was left out. */
+export function nodeMark(output: ICodeData | undefined, executed: boolean, stale: boolean): NodeMark | null {
+    switch (output?.code) {
+        case "exec":
+            return "running";
+        case "error":
+            return "error";
+        case NEEDS_PACKAGE:
+            return "package";
+        default:
+            return stale ? "stale" : executed ? "done" : null;
+    }
+}
+
 /**
  * The failure text to expose as ``data-curio-node-error``, or undefined.
  *

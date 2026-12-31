@@ -73,7 +73,7 @@ function mount(p: Record<string, any> = props(), { drawer = true, words = true }
   const slot = document.createElement("div");
   document.body.appendChild(slot);
   const openNodeProvenance = jest.fn<void, [NodeProvenanceTarget]>();
-  const tabs = { words, editor: { current: null as NodeEditorHandle | null } };
+  const tabs = { words, editor: { current: null as NodeEditorHandle | null }, shown: jest.fn() };
   const editor = <NodeEditor {...(p as React.ComponentProps<typeof NodeEditor>)} />;
   const utils = render(
     <NodeHeaderSlotContext.Provider value={slot}>

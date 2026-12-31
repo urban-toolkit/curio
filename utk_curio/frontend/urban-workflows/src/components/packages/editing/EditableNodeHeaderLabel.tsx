@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
+import { NodeNameField } from "../../nodes/NodeNameField";
 import styles from "./EditableNodeHeaderLabel.module.css";
 
 /**
@@ -30,31 +31,6 @@ export function EditableNodeHeaderLabel({
    *  ellipsis (a minimized node's chip); one line when not given. */
   lines?: number;
 }) {
-  const [draft, setDraft] = useState(displayLabel);
-
-  useEffect(() => {
-    if (!editing) setDraft(displayLabel);
-  }, [displayLabel, editing]);
-
-  const commit = useCallback(() => {
-    const next = draft.trim();
-    if (next && next !== displayLabel) onLabelCommit(next);
-    onEditingChange(false);
-  }, [draft, displayLabel, onLabelCommit, onEditingChange]);
-
-  const onKeyDown = useCallback(
-    (ev: React.KeyboardEvent<HTMLInputElement>) => {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        commit();
-      } else if (ev.key === "Escape") {
-        ev.preventDefault();
-        onEditingChange(false);
-      }
-    },
-    [commit, onEditingChange],
-  );
-
   return (
     // The box the name sits in, which stays while the name is swapped for its
     // field and back: useHeaderFit watches it.
@@ -63,17 +39,11 @@ export function EditableNodeHeaderLabel({
       data-curio-node-title-box="true"
     >
       {editing ? (
-        <input
-          className={`nodrag nowheel ${styles.labelInput}`}
-          value={draft}
-          aria-label="Node title"
-          autoFocus
-          onFocus={(e) => e.target.select()}
-          // A press in the field is no press on the node, which opens a chip.
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={onKeyDown}
+        <NodeNameField
+          name={displayLabel}
+          className={styles.labelInput}
+          onRename={onLabelCommit}
+          onClose={() => onEditingChange(false)}
         />
       ) : (
         <>

@@ -143,8 +143,8 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 1em;
+  height: 1em;
   color: rgb(251, 170, 105);
   font-size: 22px;
   line-height: 1;
@@ -158,17 +158,17 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 .curio-node-play-spinner.spinner-border {
   position: absolute;
   inset: 0;
-  width: 22px;
-  height: 22px;
-  border-width: 3px;
+  width: 1em;
+  height: 1em;
+  border-width: 0.14em;
   pointer-events: none;
 }
 
 .curio-node-play-spinner + svg {
   box-sizing: border-box;
-  width: 22px;
-  height: 22px;
-  padding: 5px;
+  width: 1em;
+  height: 1em;
+  padding: 0.23em;
 }
 
 /* The header's buttons, and those of an icon-only node's chip. */
@@ -377,6 +377,39 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 .curio-node-card.is-highlighted :is(.curio-node-button:not(:hover), .curio-node-pin, .curio-node-status > *),
 .curio-node-card.is-highlighted .curio-node-tabs .nav-link:not(.active, :hover) {
   color: var(--curio-text-on-dark-muted) !important;
+}
+
+/* The canvas's zoom, on each element that keeps one size on screen (canvasLevel).
+   Not inherited: a step of a zoom styles those elements alone, and nothing in
+   the editors under them. */
+@property --curio-zoom {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+/* Zoomed out (canvasLevel), a node gives way to its summary, and a chart, a map
+   or images keep in sight without their header. What gives way keeps its room, so
+   no editor, chart or map changes size or is drawn again. A node somebody is at
+   work in stays whole. */
+[data-curio-far] .curio-node-card:not([data-curio-held]) > .curio-node-header,
+[data-curio-far] .curio-node-card:not([data-curio-held], [data-curio-picture]) > .curio-node-body,
+[data-curio-far] .curio-node-chip [data-curio-node-title-box]:not(:has(input)) {
+  visibility: hidden;
+}
+
+/* The corner that resizes a node, and its rings, which keep their width on
+   screen: a selected node's in its kind's color, a failed one's in red. */
+[data-curio-far] .react-flow__node .resizer {
+  display: none;
+}
+
+[data-curio-far] .curio-node-card.is-selected {
+  box-shadow: 0 0 0 calc(2px / var(--curio-zoom)) var(--curio-node-accent) !important;
+}
+
+[data-curio-far] .curio-node-card[data-curio-node-status="error"] {
+  box-shadow: 0 0 0 calc(2.5px / var(--curio-zoom)) var(--curio-danger-text) !important;
 }
 
 /* A node's menu has one width, whatever its rows say (NodeMenu): a long name in

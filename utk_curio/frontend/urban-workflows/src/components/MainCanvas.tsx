@@ -45,6 +45,7 @@ import { getFlowNodeCanonicalType } from "../utils/flowNodeCanonicalType";
 import { DEFAULT_DELETE_KEY_CODES } from "./canvasKeyBindings";
 import { useRunSelectedNodeShortcut } from "../hook/useRunSelectedNodeShortcut";
 import { useViewportMotionHint } from "../hook/useViewportMotionHint";
+import { CanvasLevelContext, useFollowedLevel } from "../providers/flow/canvasLevel";
 import { useFlowInSight } from "../hook/useFlowInSight";
 import UniversalNode from "./UniversalNode";
 import BiDirectionalEdge from "./edges/BiDirectionalEdge";
@@ -281,6 +282,8 @@ export function MainCanvas() {
     const reactFlow = useReactFlow();
     const { setViewport, screenToFlowPosition } = useReactFlow();
     const viewportMotionHint = useViewportMotionHint();
+    // Zoomed out, the nodes show a summary.
+    const followed = useFollowedLevel(viewportMotionHint.onMove);
     // A scroll of React Flow's own element, the browser's to show what Tab
     // reaches past the canvas's edge, becomes the same pan, and a node Tab
     // reaches on any side is panned into sight. The notebook view holds its
@@ -1021,6 +1024,7 @@ export function MainCanvas() {
                 className="curio-flow-sizer"
                 style={notebookOn ? { position: "relative", width: "100%", height: notebookContentHeight, minHeight: "100%" } : FILL_STYLE}
             >
+            <CanvasLevelContext.Provider value={followed.level}>
             <ReactFlow
                 nodes={drawnNodes}
                 edges={scenarioView.edges}
@@ -1040,7 +1044,7 @@ export function MainCanvas() {
                 minZoom={0.05}
                 translateExtent={translateExtent}
                 onMoveStart={viewportMotionHint.onMoveStart}
-                onMove={viewportMotionHint.onMove}
+                onMove={followed.onMove}
                 onMoveEnd={viewportMotionHint.onMoveEnd}
                 {...flowInSight}
                 nodesDraggable={!isSharedView}
@@ -1065,6 +1069,7 @@ export function MainCanvas() {
                 {!notebookOn && <CanvasControls />}
                 {!notebookOn && <CanvasScenarioLayers view={scenarioView} editable={!isSharedView} />}
             </ReactFlow>
+            </CanvasLevelContext.Provider>
             </div>
             </div>
             {/* Who is here: on the canvas of whoever drives the dataflow's

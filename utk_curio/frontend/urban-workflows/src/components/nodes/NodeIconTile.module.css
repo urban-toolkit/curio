@@ -32,18 +32,43 @@
   background-color: var(--curio-category-package-bg);
 }
 
-/* The check of a node whose result holds, on the tile's corner. */
-.executed {
+/* In a node's summary, whose 1em is 11 px on screen: 22 px. */
+.tileInSummary {
+  width: 1.7em;
+  height: 1.7em;
+  border-radius: 0.35em;
+  font-size: 1.18em;
+}
+
+/* How the node's last run went, on the tile's corner: 12 px beside a 26 px tile. */
+.mark {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: -0.57em;
+  right: -0.57em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 12px;
-  height: 12px;
+  width: 1.72em;
+  height: 1.72em;
   border-radius: 50%;
   color: var(--curio-card-bg);
+  font-size: 0.5em;
+}
+
+.mark_done {
   background-color: var(--curio-role-installed-fg);
-  font-size: 7px;
+}
+
+.mark_running {
+  color: var(--curio-text-secondary);
+  background-color: var(--curio-card-bg);
+}
+
+.mark_stale,
+.mark_package {
+  background-color: var(--curio-warning-text);
+}
+
+.mark_error {
+  background-color: var(--curio-danger-text);
 }

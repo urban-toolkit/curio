@@ -61,6 +61,7 @@ jest.mock("../../components/packages/editing/NodeTemplateConfigModal", () => ({
 }));
 
 import { NodeContainer } from "../../components/styles";
+import { CanvasLevelContext, createCanvasLevel, type FollowedLevel } from "../../providers/flow/canvasLevel";
 import { useNodeHeaderSlot, useNodeHeaderTabs } from "../../components/editing/nodeHeaderSlot";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
@@ -126,19 +127,29 @@ beforeEach(() => {
 });
 
 const editor = { openProvenance: jest.fn(), showTab: jest.fn() };
+/** The canvas's level, and the pane the editor says it shows. */
+let level: FollowedLevel;
+let showPane: (tab: string) => void;
+beforeEach(() => {
+  level = createCanvasLevel();
+});
+const zoom = (to: number) => act(() => level.moved(to, false));
 
 /** The node's editor, as far as its header goes. */
 function Editor() {
   const slot = useNodeHeaderSlot();
   const tabs = useNodeHeaderTabs();
   useLayoutEffect(() => {
-    if (tabs) tabs.editor.current = { tabs: [{ key: "code", word: "Code", icon: faCode }], ...editor };
+    if (!tabs) return;
+    tabs.editor.current = { tabs: [{ key: "code", word: "Code", icon: faCode }], ...editor };
+    showPane = (tab) => act(() => tabs.shown(tab));
   });
   return (
     <>
       {slot ? createPortal(<button type="button">Code</button>, slot) : null}
       <div className="nodrag" data-testid="editor">
         return df
+        <input aria-label="A field in the node" />
       </div>
     </>
   );
@@ -166,6 +177,7 @@ function draw(
     <ReactFlowProvider>
       <PackagePaletteProvider>
         <NotebookViewContext.Provider value={{ on: notebook, laneX: new Map(), cellWidth: 1065, reveal: () => false }}>
+        <CanvasLevelContext.Provider value={level}>
           <Holds data={given} />
           <div {...heard}>
             <NodeContainer
@@ -183,6 +195,7 @@ function draw(
               <Editor />
             </NodeContainer>
           </div>
+        </CanvasLevelContext.Provider>
         </NotebookViewContext.Provider>
       </PackagePaletteProvider>
     </ReactFlowProvider>
@@ -553,5 +566,128 @@ describe("an icon-only node", () => {
     press(opener);
     choose("Delete node");
     expect(mockFlow.applyRemoveChanges.mock.calls).toEqual([[[{ id: "n1", type: "remove" }]]]);
+  });
+});
+
+/** Zoomed out (`providers/flow/canvasLevel`), the node gives way to its summary. */
+describe("zoomed out", () => {
+  const summary = () => document.querySelector<HTMLElement>("[data-curio-node-summary]");
+  const card = () => document.querySelector<HTMLElement>(".curio-node-card")!;
+  const inNode = () => screen.getByRole("textbox", { name: "A field in the node" });
+
+  test("shows a summary of what it is and how its last run went, and nothing of it before", () => {
+    draw({ title: "Hot blocks", nodeType: HEAT }, { output: { code: "error", content: "boom" } });
+    expect(summary()).toBeNull();
+    zoom(0.3);
+    expect(summary()!.querySelector("[data-curio-summary-name]")).toHaveTextContent("Hot blocks");
+    expect(summary()!.querySelector("[data-curio-summary-type]")).toHaveTextContent("Heat · Maps");
+    expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent("Error");
+    expect(summary()!.querySelector("[data-curio-summary-icon] svg")).toBeInTheDocument();
+    expect(summary()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
+    zoom(0.8);
+    expect(summary()).toBeNull();
+  });
+
+  test.each([
+    ["never ran", {}, "Not run yet", null],
+    ["runs", { code: "exec" }, "Running", "running"],
+    ["needs a package", { code: "needs-package" }, "Needs a package", "package"],
+  ])("a node that %s says so, in a word and on its icon", (_what, output, word, mark) => {
+    draw({}, { output: { code: "", content: "", ...output } });
+    zoom(0.3);
+    expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent(word);
+    expect(summary()!.querySelector("[data-curio-node-mark]")?.getAttribute("data-curio-node-mark") ?? null).toBe(mark);
+  });
+
+  test("its one button runs it, and a press elsewhere on it is the node's", () => {
+    draw();
+    zoom(0.3);
+    expect(within(summary()!).queryAllByRole("button")).toEqual([]);
+    const plays = summary()!.querySelectorAll("svg.fa-circle-play");
+    expect(plays).toHaveLength(1);
+    fireEvent.click(plays[0]);
+    expect(mockFlow.playNodesUpTo.mock.calls).toEqual([["n1", { fresh: false }]]);
+    press(summary()!.querySelector("[data-curio-summary-name]")!);
+    expect(heard.onClick).toHaveBeenCalled();
+    expect(mockFlow.updateDataNode).not.toHaveBeenCalled();
+  });
+
+  test("a right-click opens its menu, Run this node first", () => {
+    draw();
+    zoom(0.3);
+    fireEvent.contextMenu(summary()!, { clientX: 20, clientY: 20 });
+    expect(rows()[0]).toBe("Run this node");
+  });
+
+  test("Rename opens the name's field in the summary alone, where it stays when the canvas is zoomed in", async () => {
+    draw({ title: "Parks" });
+    zoom(0.3);
+    fireEvent.contextMenu(summary()!, { clientX: 20, clientY: 20 });
+    await act(async () => choose("Rename"));
+    expect(screen.getAllByRole("textbox", { name: "Node title" })).toHaveLength(1);
+    expect(summary()).toContainElement(field());
+    zoom(0.8);
+    expect(summary()).toContainElement(field());
+    await userEvent.keyboard("Trees{Enter}");
+    expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Trees" })]]);
+    expect(summary()).toBeNull();
+  });
+
+  test("a node somebody is at work in stays whole until they leave it, looking at another window included", async () => {
+    draw();
+    act(() => inNode().focus());
+    zoom(0.3);
+    expect(card()).toHaveAttribute("data-curio-held");
+    expect(summary()).toBeNull();
+    // Another window takes the focus from this one: the field keeps it here.
+    await act(async () => {
+      fireEvent.focusOut(inNode(), { relatedTarget: null });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(document.activeElement).toBe(inNode());
+    expect(card()).toHaveAttribute("data-curio-held");
+    await act(async () => {
+      inNode().blur();
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(card()).not.toHaveAttribute("data-curio-held");
+    expect(summary()).not.toBeNull();
+  });
+
+  test("a press in its own summary does not make it whole", async () => {
+    draw({ title: "Parks" });
+    zoom(0.3);
+    fireEvent.contextMenu(summary()!, { clientX: 20, clientY: 20 });
+    await act(async () => choose("Rename"));
+    expect(field()).toHaveFocus();
+    expect(card()).not.toHaveAttribute("data-curio-held");
+  });
+
+  test("a chart, a map or images keep their output in sight, and have a summary while another pane shows", () => {
+    draw({}, { drawsPicture: true });
+    zoom(0.3);
+    showPane("grammar");
+    expect(card()).not.toHaveAttribute("data-curio-picture");
+    expect(summary()).not.toBeNull();
+    showPane("output");
+    expect(card()).toHaveAttribute("data-curio-picture");
+    expect(summary()).toBeNull();
+  });
+
+  test("a node whose output is no picture has a summary, whatever pane shows", () => {
+    draw();
+    showPane("output");
+    zoom(0.3);
+    expect(summary()).not.toBeNull();
+  });
+
+  test("a folded node keeps its chip, and an icon-only one too", () => {
+    const { unmount } = draw({ minimized: true });
+    zoom(0.3);
+    expect(summary()).toBeNull();
+    expect(chip()).not.toBeNull();
+    unmount();
+    draw({ nodeType: ICON_ONLY }, { noContent: true, nodeWidth: 50, nodeHeight: 180 });
+    expect(summary()).toBeNull();
   });
 });

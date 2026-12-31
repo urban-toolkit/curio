@@ -42,9 +42,13 @@ describe("a node's icon", () => {
   });
 
   it('is imported by nothing that draws it: a node\'s tile, and the rows of the palettes', () => {
-    // The tile's own check, for a node whose result holds, is no node's icon.
+    // The tile's own marks, of how a node's last run went, are no node's icon.
+    const marks = ['faCheck', 'faClock', 'faExclamation', 'faSpinner', 'faXmark'];
+    const inCode = (ref: string) => 'fa' + ref.split(':')[1].split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join('');
+    expect(inCode('fa-solid:circle-nodes')).toBe('faCircleNodes');
+    expect(named.filter((ref) => marks.includes(inCode(ref)))).toEqual([]);
     const own: Record<string, string[]> = {
-      [path.join('components', 'nodes', 'NodeIconTile.tsx')]: ['faCheck'],
+      [path.join('components', 'nodes', 'NodeIconTile.tsx')]: marks,
       [path.join('components', 'menus', 'nodes', 'toolsMenuPackagePalette', 'PackagePaletteRows.tsx')]: [],
       [path.join('components', 'menus', 'nodes', 'modelsPalette', 'ModelPaletteRow.tsx')]: [],
     };

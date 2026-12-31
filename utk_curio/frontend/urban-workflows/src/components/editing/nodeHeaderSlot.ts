@@ -31,6 +31,8 @@ export interface NodeHeaderTabs {
     words: boolean;
     /** Held by the editor while it is mounted, and read when the node's menu opens. */
     editor: MutableRefObject<NodeEditorHandle | null>;
+    /** Told by the editor of the pane it shows, by its key. */
+    shown: (tab: string) => void;
 }
 
 export const NodeHeaderTabsContext = createContext<NodeHeaderTabs | null>(null);

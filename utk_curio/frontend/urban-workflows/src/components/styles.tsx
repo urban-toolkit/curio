@@ -1,4 +1,4 @@
-import React, { ReactNode, useCallback, useState, useEffect, useMemo, useRef } from "react";
+import React, { ReactNode, useCallback, useContext, useState, useEffect, useMemo, useRef } from "react";
 import clsx from "clsx";
 import CSS from "csstype";
 
@@ -73,13 +73,16 @@ import { ICodeData } from "types";
 import { NodeHeader } from "./nodes/NodeHeader";
 import { NodeIconTile } from "./nodes/NodeIconTile";
 import { NodeMenu, type NodeMenuAt } from "./nodes/NodeMenu";
+import { NodeSummary, WhenFar } from "./nodes/NodeSummary";
+import { useHeldWhole } from "./nodes/useHeldWhole";
 import { NodeResizeHandle } from "./nodes/NodeResizeHandle";
 import { TAB_WORDS_FROM_PX, useHeaderFit } from "./nodes/useHeaderFit";
 import { useGraphEditGates } from "../hook/useGraphEditGates";
 import { useSharedView } from "../hook/useSharedView";
 import { NodeHeaderSlotContext, NodeHeaderTabsContext, type NodeEditorHandle } from "./editing/nodeHeaderSlot";
 import { resolveSaveOutputDataset, showsSaveOutputToggle } from "../utils/saveOutputDataset";
-import { nodeRunStatus, nodeRunError } from "../utils/nodeRunStatus";
+import { nodeMark, nodeRunStatus, nodeRunError, nodeStatusWord } from "../utils/nodeRunStatus";
+import { CanvasLevelContext, useSized } from "../providers/flow/canvasLevel";
 import { hasNodeDescription } from "../utils/nodeDescription";
 import { isNodeDragRegion } from "../utils/nodeDragRegion";
 import { nodeTypeLine, nodeTypeTooltip } from "../utils/nodeTypeLine";
@@ -106,6 +109,7 @@ export const NodeContainer = ({
     disablePlay = false,
     storedResultOnly = false,
     isLoading = false,
+    drawsPicture = false,
 }: {
     data: any;
     children: ReactNode;
@@ -130,6 +134,8 @@ export const NodeContainer = ({
     /** Play never runs the node's code here (NodeRunControls). */
     storedResultOnly?: boolean;
     isLoading?: boolean;
+    /** Its output is a chart, a map or images, which stay in sight zoomed out. */
+    drawsPicture?: boolean;
 }) => {
     const { showToast } = useToastContext();
     const { openDatasetDetails } = useDatasetDetails();
@@ -417,6 +423,7 @@ export const NodeContainer = ({
     const typeLine = nodeTypeLine(headerKindLabel, typeLabel, packageDescriptor);
     const typeTooltip = nodeTypeTooltip(typeLabel, packageDescriptor);
     const hasPackageMetaHeader = packageDescriptor?.source === "package" && !!packageDescriptor.package;
+    const accent = colorForCategory(packageDescriptor?.category);
     const suggestionActive = data.suggestionType != "none" && data.suggestionType != undefined;
     const itsPackage = packageDescriptor?.package;
     const packageRequest = itsPackage && itsPackage.packageId !== BUILTIN_PACKAGE_ID
@@ -424,9 +431,20 @@ export const NodeContainer = ({
         : undefined;
     const executed = nodeExecStatus[nodeId] === "executed";
     const canPlay = sendCodeToWidgets != undefined && !disablePlay;
+    const stale = nodeExecStatus[nodeId] === "stale";
+    const run = sendCodeToWidgets != undefined ? {
+        disablePlay: !!disablePlay,
+        storedResultOnly,
+        isLoading: isLoading || nodeRunStatus(output) === "running",
+        output,
+        stale,
+        onPlay: (fresh: boolean) => playNodesUpTo(data.nodeId, { fresh }),
+    } : undefined;
     const graphEdits = useGraphEditGates();
-    // The name is its field, from the header's pencil or the node's menu.
-    const [renaming, setRenaming] = useState(false);
+    // The name is its field, from the header's pencil or the node's menu: in the
+    // node itself, or in what stood for it when it began (NodeSummary), where it
+    // stays whatever the zoom does.
+    const [renaming, setRenaming] = useState<false | "node" | "summary">(false);
     // The header holds Play, the node's icon and name, the pills, the status
     // and the tools, on the canvas and in a notebook cell alike.
     const nodeHeaderBandPx = 36;
@@ -447,7 +465,10 @@ export const NodeContainer = ({
         ].join("|"),
     );
     const tabWords = wideEnoughForWords && !fit.tabIcons;
-    const headerTabs = useMemo(() => ({ words: tabWords, editor: editorHandle }), [tabWords]);
+    // The pane its editor shows, which is the node's picture when it draws one.
+    const [shownTab, setShownTab] = useState<string | null>(null);
+    const headerTabs = useMemo(() => ({ words: tabWords, editor: editorHandle, shown: setShownTab }), [tabWords]);
+    const inPicture = drawsPicture && shownTab === "output";
 
     // The node's menu, from "..." in its header or a right-click, with what its
     // editor had for it then.
@@ -459,7 +480,7 @@ export const NodeContainer = ({
     };
     const chooseInMenu = (id: string) => {
         if (id === "run") playNodesUpTo(data.nodeId, { fresh: false });
-        else if (id === "rename") setRenaming(true);
+        else if (id === "rename") setRenaming(level.far() && !held && !shownMinimized ? "summary" : "node");
         else if (id === "settings") setConfigOpen(true);
         else if (id === "about") promptDescription();
         else if (id === "provenance") editorHandle.current?.openProvenance?.();
@@ -494,6 +515,10 @@ export const NodeContainer = ({
     // stopPropagation() before React's event delegation layer runs. Using
     // capture-phase listeners lets us intercept the event *before* Monaco.
     const resizableRef = useRef<HTMLDivElement>(null);
+    // Zoomed out, the node gives way to its summary, unless somebody is in it.
+    const level = useContext(CanvasLevelContext);
+    const held = useHeldWhole(resizableRef);
+    useSized(resizableRef);
     const chipRef = useRef<HTMLDivElement>(null);
     const chipMenuButton = useRef<HTMLButtonElement>(null);
 
@@ -838,6 +863,8 @@ export const NodeContainer = ({
                 })}
                 data-curio-node-status={nodeRunStatus(output)}
                 data-curio-node-error={nodeRunError(output)}
+                data-curio-held={held ? "true" : undefined}
+                data-curio-picture={inPicture ? "true" : undefined}
                 onDragOver={onDatasetDragOver}
                 onDrop={onDatasetDrop}
                 onContextMenu={askForMenu}
@@ -851,6 +878,8 @@ export const NodeContainer = ({
                         selected: isNodeSelected,
                     }),
                     ...styles,
+                    // The color of its ring zoomed out (Node.css).
+                    ["--curio-node-accent" as any]: accent,
                     width: boxWidth + "px",
                     ...cellBoxStyle,
                     // `.resizable` draws the browser's own resize grip, which
@@ -900,20 +929,13 @@ export const NodeContainer = ({
                         name={headerKindLabel}
                         typeLine={typeLine}
                         typeTooltip={typeTooltip}
-                        run={sendCodeToWidgets != undefined ? {
-                            disablePlay: !!disablePlay,
-                            storedResultOnly,
-                            isLoading: isLoading || nodeRunStatus(output) === "running",
-                            output,
-                            stale: nodeExecStatus[nodeId] === "stale",
-                            onPlay: (fresh) => playNodesUpTo(data.nodeId, { fresh }),
-                        } : undefined}
+                        run={run}
                         executed={executed}
                         // Any node's name can be changed on a canvas that is
                         // not read-only.
                         onRename={!sizeLocked && !suggestionActive ? rename : undefined}
-                        renaming={renaming && !shownMinimized}
-                        onRenaming={setRenaming}
+                        renaming={renaming === "node" && !shownMinimized}
+                        onRenaming={(on) => setRenaming(on ? "node" : false)}
                         pills={packageRequest || consumerSource || producerDataset ? (
                             // Independent of each other: any combination may render.
                             <>
@@ -962,7 +984,7 @@ export const NodeContainer = ({
                     />
                 ) : null}
 
-                <div style={{
+                <div className="curio-node-body" style={{
                     // A notebook cell's body is as tall as what it holds; on
                     // the canvas the body fills the node under its header.
                     height: notebookCell ? "auto" : `calc(100% - ${dashboardOn ? dashboardTitleBandPx : nodeHeaderBandPx}px)`,
@@ -980,6 +1002,25 @@ export const NodeContainer = ({
                     </NodeHeaderSlotContext.Provider>
                 </div>
 
+                {/* Under a picture's name, its output shows alone. */}
+                {!noContent && !dashboardOn && !shownMinimized ? (
+                    <WhenFar always={renaming === "summary"}>
+                        {held || inPicture ? null : (
+                            <NodeSummary
+                                descriptor={packageDescriptor}
+                                name={headerKindLabel}
+                                typeLine={typeLine}
+                                typeTooltip={typeTooltip}
+                                status={nodeStatusWord(output, stale) ?? (canPlay ? { text: "Not run yet", tone: "quiet" } : null)}
+                                mark={nodeMark(output, executed, stale)}
+                                run={canPlay ? run : undefined}
+                                renaming={renaming === "summary"}
+                                onRename={rename}
+                                onRenamed={() => setRenaming(false)}
+                            />
+                        )}
+                    </WhenFar>
+                ) : null}
             </div>
 
             {shownMinimized ? (
@@ -1017,7 +1058,7 @@ export const NodeContainer = ({
                     }}
                     onClick={() => {
                         // A press in the name's field that ends on the chip is the field's.
-                        if (!noContent && !renaming) {
+                        if (!noContent && renaming === false) {
                             const opened = clampNodeBox(nodeWidth, nodeHeight);
                             setCurrentNodeWidth(opened.width);
                             setCurrentNodeHeight(opened.height);
@@ -1025,7 +1066,7 @@ export const NodeContainer = ({
                         }
                     }}
                 >
-                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} executed={executed} />
+                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={executed ? "done" : null} />
                     {/* The name, wrapped to as many lines as the chip holds
                         over the type's one, and cut with an ellipsis after the
                         last, the whole name on hover. A click on it opens the
@@ -1038,8 +1079,8 @@ export const NodeContainer = ({
                             lines={Math.max(1, Math.floor(
                                 (chipBox.height - 2 * CHIP_PADDING_Y - CHIP_TYPE_LINE_HEIGHT) / CHIP_TITLE_LINE_HEIGHT,
                             ))}
-                            editing={renaming}
-                            onEditingChange={setRenaming}
+                            editing={renaming !== false}
+                            onEditingChange={(on) => setRenaming(on ? "node" : false)}
                             onLabelCommit={rename}
                             keywordHighlighted={!!data.keywordHighlighted}
                         />

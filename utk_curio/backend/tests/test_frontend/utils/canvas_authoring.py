@@ -308,6 +308,7 @@ def open_node_menu(page, node_id: str):
     if chip.count() and not opener.count():
         chip.click(button="right")
     else:
+        zoom_in_on(page, node_id)
         activate_header_icon(opener.first)
     menu = node_menu(page)
     expect(menu).to_be_visible(timeout=15000)
@@ -657,6 +658,20 @@ def frame_node(page, node_id: str, *, zoom: float = 0.9,
     page.evaluate(_LAND_THE_PAN_JS, view)
 
 
+#: React Flow's element while the canvas is zoomed out under 50%: each node then
+#: shows its summary, and its header, its editor and its controls are hidden
+#: under it (``providers/flow/canvasLevel.ts``).
+ZOOMED_OUT = "[data-curio-far]"
+
+
+def zoom_in_on(page, node_id: str) -> None:
+    """Frame *node_id* when the canvas is zoomed out, as a person does before
+    working in a node. Where nodes are whole it moves nothing."""
+    settled_viewport(page)
+    if page.locator(ZOOMED_OUT).count():
+        frame_node(page, node_id)
+
+
 def drag_to_canvas(page, source, *, at: tuple[float, float] | None = None,
                    timeout: float = 15000) -> str:
     """Drag *source* onto the canvas and return the id of the node it created.
@@ -977,6 +992,7 @@ def set_node_code(page, node_id: str, code: str, *, timeout: float = 15000) -> N
     Python comes back with extra brackets and re-indentation and never
     round-trips.
     """
+    zoom_in_on(page, node_id)
     node_el = node_locator(page, node_id)
     node_el.scroll_into_view_if_needed()
     # The pane stays mounted when inactive, so the editor exists either way,
@@ -1095,6 +1111,7 @@ def open_strip_category(page, node_id: str, category: str, *, timeout: float = 1
     category.
     """
     assert category in STRIP_CATEGORIES, f"{category!r} is not one of {STRIP_CATEGORIES}"
+    zoom_in_on(page, node_id)
     strip = node_locator(page, node_id).locator("[data-widget-strip]:visible").first
     button = strip.locator(f'[data-strip-category="{category}"]')
     try:
@@ -1423,6 +1440,7 @@ _NODE_SELECTED_JS = "(id) => !!document.querySelector(`.react-flow__node[data-id
 def point_at_node(page, node_id: str) -> None:
     """Rest the mouse on *node_id*'s name: its tools show, and none is under
     the pointer."""
+    zoom_in_on(page, node_id)
     settled_viewport(page)
     spot = page.evaluate(_NAME_POINT_JS, node_id)
     assert "point" in spot, f"the pointer cannot rest on node {node_id}: {spot['why']}"
@@ -1503,6 +1521,7 @@ def select_node(page, node_id: str, *, timeout: float = 30000) -> None:
     deadline = time.monotonic() + timeout / 1000
     met: list[str] = []
     while True:
+        zoom_in_on(page, node_id)
         settled_viewport(page)
         spot = page.evaluate(_NAME_POINT_JS, node_id)
         missed = _click_the_name(page, node_id, spot["offset"]) if "offset" in spot else spot["why"]
@@ -1561,7 +1580,11 @@ def play_node(page, node_id: str, *, again: bool = False, max_attempts: int = 3)
     wait_for_run_guard_released(page, timeout_ms=300000)
     node_el = node_locator(page, node_id)
     node_el.scroll_into_view_if_needed()
-    play_btn = node_el.locator("svg.fa-circle-play")
+    # Zoomed out, a node's summary has a Play of its own, and a chart or a map,
+    # which shows its output alone, has none: it is run from near.
+    play_btn = node_el.locator("svg.fa-circle-play:visible").first
+    if page.locator(ZOOMED_OUT).count() and not play_btn.count():
+        zoom_in_on(page, node_id)
 
     last_error = None
     for _ in range(max_attempts):

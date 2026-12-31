@@ -694,6 +694,11 @@ function NodeEditor({
         </Nav>
     ) : null;
 
+    // The node goes by the pane it shows: zoomed out, one with its chart or map
+    // in sight keeps it there.
+    const tellShown = headerTabs?.shown;
+    useLayoutEffect(() => tellShown?.(effectiveTab), [tellShown, effectiveTab]);
+
     // What the node's menu asks of its editor: a tab its header has no room
     // for, and the node's runs in the provenance drawer, beside which the node
     // keeps the pane it shows.
