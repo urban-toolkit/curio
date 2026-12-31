@@ -191,7 +191,7 @@ A node tied to a dataset shows a pill on its title bar: **DATASET** when it read
 
 ### What a loader loads
 
-A node that loads data has a small badge on its icon for the type of its data, such as GeoJSON, CSV, Raster or Images. [Zoomed out](USAGE.md#zoomed-out), it says the type in words, then what it reads and where that is:
+A node that loads data has a small badge on its icon for the type of its data, such as GeoJSON, CSV, Raster or Collection. [Zoomed out](USAGE.md#zoomed-out), it says the type in words, then what it reads and where that is:
 
 | Source | Shown as |
 |---|---|

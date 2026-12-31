@@ -69,7 +69,7 @@
         "netcdf": "fa-solid:wind",
         "json": "fa-solid:code",
         "osm": "fa-solid:map",
-        "collection": "fa-solid:street-view",
+        "collection": "fa-solid:folder-open",
         "gtfs": "fa-solid:bus",
         "bundle": "fa-solid:box-archive",
         "onnx": "fa-solid:brain",

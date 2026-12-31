@@ -492,7 +492,8 @@ export const NodeContainer = ({
     // Empty or failed, it has a summary, which says so; one drawn again keeps its picture.
     const drew = useRef(false);
     if (output?.code !== "exec") drew.current = output?.code === "success";
-    const inPicture = drawsPicture && shownTab === "output" && drew.current;
+    const showsOutput = shownTab === "output" || packageDescriptor?.editor === "none";
+    const inPicture = drawsPicture && showsOutput && drew.current;
 
     // The node's menu, from "..." in its header or a right-click, with what its
     // editor had for it then.
@@ -1102,7 +1103,7 @@ export const NodeContainer = ({
                         }
                     }}
                 >
-                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={executed ? "done" : null} dataType={loads?.dataType} />
+                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={standIn.mark} dataType={loads?.dataType} />
                     {/* The name, wrapped to as many lines as the chip holds
                         over the type's one, and cut with an ellipsis after the
                         last, the whole name on hover. A click on it opens the

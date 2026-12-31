@@ -15,7 +15,7 @@ const LABELS: Record<Exclude<LoaderDataType, "unknown">, string> = {
   netcdf: "NetCDF",
   json: "JSON",
   osm: "OSM",
-  collection: "Images",
+  collection: "Collection",
   gtfs: "GTFS",
   bundle: "Bundle",
   onnx: "ONNX",

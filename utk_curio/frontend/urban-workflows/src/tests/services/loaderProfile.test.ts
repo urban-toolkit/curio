@@ -113,6 +113,23 @@ describe("external APIs", () => {
   });
 });
 
+describe("what is no file, or no file on disk", () => {
+  it.each([
+    ["a file the code writes", 'df = pd.read_csv(path)\ndf.to_csv("out.csv")', { kind: "disk", address: "" }],
+    ["a request whose address starts with a value", 'r = requests.get(f"{BASE}/a.json")', { kind: "api", address: "", dataType: "json" }],
+    ["a host filled in as it runs", 'r = requests.get(f"https://{HOST}/a.json")', { kind: "api", address: "", dataType: "json" }],
+    ["an address behind a prefix", 'rasterio.open("/vsicurl/https://host.org/x.tif?sig=KEY")', { kind: "api", address: "host.org", dataType: "geotiff" }],
+  ])("%s", (_what, code, source) => {
+    const profile = detectLoaderProfile(code);
+    expect(profile.sources).toEqual([source]);
+    expect(JSON.stringify([profile, loaderTitle(profile.sources[0])])).not.toContain("KEY");
+  });
+
+  it("a signature after a file's name is not said", () => {
+    expect(loaderTitle({ kind: "disk", address: "data/x.tif?sig=KEY" })).toBe("x.tif");
+  });
+});
+
 describe("data defined in code", () => {
   it.each([
     "df = pd.DataFrame({'a': [1, 2], 'b': [3, 4]})\nreturn df",

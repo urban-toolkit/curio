@@ -702,6 +702,45 @@ describe("zoomed out", () => {
     expect(summary()).not.toBeNull();
   });
 
+  test("it is whole in the very render the level changes in, or its editor would lose the focus for a frame", () => {
+    draw();
+    act(() => inNode().focus());
+    // Summaries drawn since, whatever each render was for.
+    const drawn: string[] = [];
+    const watch = new MutationObserver(() => {});
+    watch.observe(document.body, { childList: true, subtree: true });
+    zoom(0.3);
+    for (const { addedNodes } of watch.takeRecords()) {
+      addedNodes.forEach((node) => {
+        if (node instanceof Element && node.matches("[data-curio-node-summary]")) drawn.push(node.textContent ?? "");
+      });
+    }
+    watch.disconnect();
+    expect(drawn).toEqual([]);
+    expect(card()).toHaveAttribute("data-curio-held");
+  });
+
+  test("a press in it on what takes no focus, such as Play, leaves it whole; one outside does not", async () => {
+    draw();
+    const wrapper = document.querySelector<HTMLElement>(".react-flow__node")!;
+    wrapper.tabIndex = 0;
+    act(() => inNode().focus());
+    zoom(0.3);
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+    const play = header().querySelector("svg.fa-circle-play")!;
+    // The browser gives the focus to the nearest element that takes it.
+    fireEvent.pointerDown(play);
+    act(() => wrapper.focus());
+    await settle();
+    expect(card()).toHaveAttribute("data-curio-held");
+    fireEvent.click(play);
+    expect(mockFlow.playNodesUpTo).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(document.body);
+    await settle();
+    expect(card()).not.toHaveAttribute("data-curio-held");
+    expect(summary()).not.toBeNull();
+  });
+
   test("a press in its own summary does not make it whole", async () => {
     draw({ title: "Parks" });
     zoom(0.3);
@@ -777,6 +816,22 @@ describe("zoomed out", () => {
       expect(caption()).toHaveClass("nopan");
     });
 
+    test("a dataset dropped on it is dropped on the node", () => {
+      drawPicture();
+      const heardOnCard = jest.fn((event: Event) => event.preventDefault());
+      for (const type of ["dragover", "drop"]) card().addEventListener(type, heardOnCard);
+      // jsdom has no DragEvent.
+      const real = (window as any).DragEvent;
+      (window as any).DragEvent = MouseEvent;
+      try {
+        expect(fireEvent.dragOver(name())).toBe(false);
+        expect(fireEvent.drop(name())).toBe(false);
+      } finally {
+        (window as any).DragEvent = real;
+      }
+      expect(heardOnCard.mock.calls.map(([event]) => event.type)).toEqual(["dragover", "drop"]);
+    });
+
     test("a right-click on it opens the node's menu, whose Rename opens the field there", async () => {
       drawPicture();
       fireEvent.contextMenu(name(), { clientX: 20, clientY: 20 });
@@ -797,6 +852,12 @@ describe("zoomed out", () => {
     showPane("output");
     zoom(0.3);
     expect(summary()).not.toBeNull();
+  });
+
+  test("a folded node's icon says how its last run went", () => {
+    draw({ minimized: true }, { output: { code: "error", content: "boom" } });
+    zoom(0.3);
+    expect(chip()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "error");
   });
 
   test("a folded node keeps its chip, and an icon-only one too", () => {

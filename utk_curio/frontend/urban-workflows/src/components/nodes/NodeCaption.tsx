@@ -54,8 +54,26 @@ function Caption({
     return [...(dots?.source ?? []), ...(dots?.target ?? [])].some((dot) => dot.position === "top");
   });
 
+  const inField = (event: React.SyntheticEvent) => (event.target as Element).closest(".nodrag") !== null;
+  // A finger's moves come where its touch began, here.
+  const touchTheNode = (event: React.TouchEvent) => {
+    if (inField(event)) return;
+    const { touches, targetTouches, changedTouches } = event.nativeEvent;
+    card.current?.dispatchEvent(new TouchEvent(event.type, {
+      bubbles: true, cancelable: true, view: window,
+      touches: Array.from(touches), targetTouches: Array.from(targetTouches), changedTouches: Array.from(changedTouches),
+    }));
+  };
+  // A dataset or a model over the name is over the node, whose card listens for it.
+  const dragOverTheNode = (event: React.DragEvent) => {
+    event.stopPropagation();
+    const { clientX, clientY, dataTransfer } = event;
+    const over = new DragEvent(event.type, { bubbles: true, cancelable: true, clientX, clientY, dataTransfer });
+    card.current?.dispatchEvent(over);
+    if (over.defaultPrevented) event.preventDefault();
+  };
   const pressTheNode = (event: React.MouseEvent) => {
-    if (event.button !== 0 || (event.target as Element).closest(".nodrag")) return;
+    if (event.button !== 0 || inField(event)) return;
     const { clientX, clientY, screenX, screenY, ctrlKey, metaKey, shiftKey, altKey } = event;
     card.current?.dispatchEvent(new MouseEvent("mousedown", {
       bubbles: true, cancelable: true, view: window,
@@ -71,6 +89,13 @@ function Caption({
       {...{ [SUMMARY_ATTR]: "true", [CAPTION_OF_ATTR]: nodeId }}
       style={{ width, transform: `translate(${x}px, ${y - (dotOnTop ? TOP_DOT : 0)}px) translateY(-100%)` }}
       onMouseDown={pressTheNode}
+      onTouchStart={touchTheNode}
+      onTouchMove={touchTheNode}
+      onTouchEnd={touchTheNode}
+      onTouchCancel={touchTheNode}
+      onDragOver={dragOverTheNode}
+      onDragLeave={dragOverTheNode}
+      onDrop={dragOverTheNode}
     >
       <div className={styles.line}>
         <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={mark} inSummary />

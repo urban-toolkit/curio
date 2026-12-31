@@ -98,6 +98,9 @@ const READER_LITERAL_RE = /\b(?:read_csv|read_table|read_parquet|read_feather|re
 const READER_CALL_RE = /\b(?:read_csv|read_table|read_parquet|read_feather|read_excel|read_json|read_file|open_rasterio|open_dataset|open_mfdataset|rasterio\.open)\(/;
 // Socrata's client names the portal as its first argument: `Socrata("data.cityofchicago.org", …)`.
 const SOCRATA_RE = /\bSocrata\(\s*(["'])([A-Za-z0-9.-]{1,253})\1/g;
+/** What stands before a literal the code writes to, or asks a server for. */
+const WRITES_BEFORE_RE = /\.(?:to_[a-z_]+|savefig|save)\(\s*[fr]?$/;
+const REQUEST_BEFORE_RE = /\b(?:requests|httpx|session)\.(?:get|post|request)\(\s*[fr]?$/;
 const HTTP_CALL_RE = /\b(?:requests|httpx|session)\.(?:get|post|request)\(|\burlopen\(|\burllib\.request\b|\bfetch\(/;
 const INLINE_RE = /\b(?:pd|pandas)\.DataFrame\(\s*[[{]|\b(?:gpd|geopandas)\.GeoDataFrame\(\s*[[{]|\bGeoDataFrame\(\s*[[{]|\bDataFrame\.from_(?:dict|records)\(\s*[[{]|^\s*return\s+[[{]/m;
 
@@ -180,6 +183,12 @@ interface Found {
   source: LoaderSource;
 }
 
+/** The host of *url*, or "" when the code fills some of it in as it runs. */
+function knownHost(url: string): string {
+  const host = urlHost(url) ?? "";
+  return /[{}]/.test(host) ? "" : host;
+}
+
 function findSources(code: string, lookup?: LoaderEvidence["lookupDataset"]): LoaderSource[] {
   const found: Found[] = [];
   const add = (at: number, source: LoaderSource) => {
@@ -200,10 +209,9 @@ function findSources(code: string, lookup?: LoaderEvidence["lookupDataset"]): Lo
   }
 
   for (const m of code.matchAll(URL_LITERAL_RE)) {
-    const host = urlHost(m[2]);
-    if (!host) continue;
+    if (!urlHost(m[2])) continue;
     const format = formatOfPath(m[2]);
-    add(m.index ?? 0, { kind: "api", address: host, ...(format ? { dataType: format } : {}) });
+    add(m.index ?? 0, { kind: "api", address: knownHost(m[2]), ...(format ? { dataType: format } : {}) });
   }
   for (const m of code.matchAll(SOCRATA_RE)) {
     add(m.index ?? 0, { kind: "api", address: m[2].toLowerCase() });
@@ -211,10 +219,17 @@ function findSources(code: string, lookup?: LoaderEvidence["lookupDataset"]): Lo
 
   const catalogIds = new Set(found.map((f) => f.source.address));
   const fileAt = (literal: string, at: number) => {
-    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(literal)) return;
     if (catalogIds.has(literal)) return;
+    const before = code.slice(Math.max(0, at - 80), at);
+    if (WRITES_BEFORE_RE.test(before)) return;
     const format = formatOfPath(literal);
-    add(at, { kind: "disk", address: literal, ...(format ? { dataType: format } : {}) });
+    const type = format ? { dataType: format } : {};
+    // An address, though a prefix such as GDAL's /vsicurl/ comes first, or a
+    // request whose address starts with a value: its host at most.
+    const url = /[a-z][a-z0-9+.-]*:\/\/.*$/i.exec(literal);
+    if (url) add(at, { kind: "api", address: knownHost(url[0]), ...type });
+    else if (REQUEST_BEFORE_RE.test(before)) add(at, { kind: "api", address: "", ...type });
+    else add(at, { kind: "disk", address: literal, ...type });
   };
   for (const m of code.matchAll(FILE_LITERAL_RE)) fileAt(m[2], m.index ?? 0);
   for (const m of code.matchAll(READER_LITERAL_RE)) fileAt(m[2], m.index ?? 0);
@@ -242,7 +257,7 @@ const EMPTY_PROFILE: LoaderProfile = {
 
 /** Whether *code* has anything to load: not empty, not only comments. */
 export function hasLoaderCode(code: unknown): boolean {
-  return typeof code === "string" && stripPythonComments(code).trim().length > 0;
+  return typeof code === "string" && stripPythonComments(code.slice(0, LOADER_SCAN_CHARS)).trim().length > 0;
 }
 
 /**
@@ -283,7 +298,7 @@ export function loaderTitle(source: LoaderSource): string {
     case "catalog":
       return source.title || source.address;
     case "disk":
-      return source.address.split(/[\\/]/).filter(Boolean).pop() ?? "File (path built in code)";
+      return source.address.split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).pop() ?? "File (path built in code)";
     case "api":
       return source.address || "API (address built in code)";
     case "inline":

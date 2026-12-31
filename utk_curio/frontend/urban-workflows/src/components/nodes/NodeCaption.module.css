@@ -7,6 +7,8 @@
   container-type: inline-size;
   /* React Flow's layer takes no press. */
   pointer-events: all;
+  /* A finger's drag is the node's, as on its card. */
+  touch-action: none;
   font-family: var(--curio-font-family);
   font-size: calc(11px / var(--curio-zoom, 1));
   line-height: 1.3;
@@ -33,6 +35,8 @@
 }
 
 .words:has(input) {
+  flex: none;
+  width: 16em;
   height: auto;
 }
 
@@ -70,7 +74,7 @@
 
 /* Under 45 px wide: the icon alone. */
 @container (width < 4.1em) {
-  .words {
+  .words:not(:has(input)) {
     display: none;
   }
 }

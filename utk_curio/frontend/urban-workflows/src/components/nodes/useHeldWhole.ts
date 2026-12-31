@@ -1,14 +1,51 @@
-import { useContext, useEffect, useState, type RefObject } from "react";
-import { CanvasLevelContext } from "../../providers/flow/canvasLevel";
+import { useContext, useMemo, useSyncExternalStore, type RefObject } from "react";
+import { CanvasLevelContext, type CanvasLevel } from "../../providers/flow/canvasLevel";
 
 /** On a node's summary, and on its name over a chart or a map: what stands for
  *  the node while the canvas is zoomed out, and is not the node itself. */
 export const SUMMARY_ATTR = "data-curio-node-summary";
 
-/** Whether the focus is in the node itself, in *card* and not in its summary. */
-function holdsFocus(card: HTMLElement | null): boolean {
-  const at = document.activeElement;
-  return !!card && !!at && card.contains(at) && !at.closest(`[${SUMMARY_ATTR}]`);
+/** Whether *at* is in the node itself, in *card* and not in its summary. */
+const inNode = (card: HTMLElement | null, at: EventTarget | null) =>
+  !!card && at instanceof Element && card.contains(at) && !at.closest(`[${SUMMARY_ATTR}]`);
+
+/** Whether somebody is at work in the node of *card*, on a canvas at *level*. */
+function holdOf(card: RefObject<HTMLElement | null>, level: CanvasLevel) {
+  // The last press was in the node while it was held. A press on what takes no
+  // focus, such as Play or an output's text, gives it to React Flow's element
+  // around the card: the node is still being used, and the press has to end on
+  // what it began on.
+  let pressed = false;
+  const held = () => {
+    if (!level.far()) return false;
+    const at = document.activeElement;
+    return inNode(card.current, at) || (pressed && !!at && at === card.current?.closest(".react-flow__node"));
+  };
+  const subscribe = (changed: () => void) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // The focus is somewhere else once the event is over. A field that closes
+    // takes it away with no event at all, which the next press shows.
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(changed);
+    };
+    const press = (event: PointerEvent) => {
+      pressed = held() && inNode(card.current, event.target);
+      soon();
+    };
+    const stop = level.subscribe(changed);
+    document.addEventListener("focusin", changed);
+    document.addEventListener("focusout", soon);
+    document.addEventListener("pointerdown", press, true);
+    return () => {
+      stop();
+      clearTimeout(timer);
+      document.removeEventListener("focusin", changed);
+      document.removeEventListener("focusout", soon);
+      document.removeEventListener("pointerdown", press, true);
+    };
+  };
+  return { held, subscribe };
 }
 
 /**
@@ -17,31 +54,12 @@ function holdsFocus(card: HTMLElement | null): boolean {
  * Backspace would delete the selected node.
  *
  * It goes by `document.activeElement`, never by `:focus`: a window that loses
- * the focus keeps the first, so looking at another window hides no editor.
+ * the focus keeps the first, so looking at another window hides no editor. It
+ * is read as the level is (`useFar`), so both change in one render: an editor
+ * hidden for one frame has lost its focus.
  */
 export function useHeldWhole(card: RefObject<HTMLElement | null>): boolean {
   const level = useContext(CanvasLevelContext);
-  const [held, setHeld] = useState(false);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = () => setHeld(level.far() && holdsFocus(card.current));
-    // The focus is somewhere else once the event is over. A field that closes
-    // takes it away with no event at all, which the next press shows.
-    const lookSoon = () => {
-      clearTimeout(timer);
-      timer = setTimeout(look);
-    };
-    const stop = level.subscribe(look);
-    document.addEventListener("focusin", look);
-    document.addEventListener("focusout", lookSoon);
-    document.addEventListener("pointerdown", lookSoon, true);
-    return () => {
-      stop();
-      clearTimeout(timer);
-      document.removeEventListener("focusin", look);
-      document.removeEventListener("focusout", lookSoon);
-      document.removeEventListener("pointerdown", lookSoon, true);
-    };
-  }, [level, card]);
-  return held;
+  const { held, subscribe } = useMemo(() => holdOf(card, level), [card, level]);
+  return useSyncExternalStore(subscribe, held);
 }

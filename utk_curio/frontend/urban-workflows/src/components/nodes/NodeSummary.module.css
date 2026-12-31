@@ -157,7 +157,17 @@
 
 /* Under 32 px: the icon alone. */
 @container (height < 2.9em) {
-  .words {
+  .words:not(:has(input)) {
     display: none;
   }
+}
+
+/* The name's field, past the edge of a card too small for it. */
+.inner:has(input) {
+  overflow: visible;
+}
+
+.words:has(input) {
+  flex: none;
+  max-width: none;
 }

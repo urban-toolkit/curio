@@ -270,6 +270,13 @@ def test_a_wheel_past_the_line_keeps_an_editor_somebody_types_in(
     assert _shown(page, CODE)["header"] and _shown(page, CODE)["stand"] is None, "the node somebody types in became a summary"
     assert _shown(page, LOADER)["stand"], "the nodes around it did not"
 
+    # A press on Play there runs it, and leaves it whole.
+    node.locator(".curio-node-header svg.fa-circle-play").click()
+    wait_for_node_done(page, CODE, node_type="python-computation")
+    assert _shown(page, CODE)["header"], "a press on its Play took the node away"
+    node.locator(".monaco-editor .view-lines").first.click()
+    page.keyboard.press("ControlOrMeta+End")
+
     page.keyboard.press("Backspace")
     expect(node).to_have_count(1)
     assert read_node_code(page, CODE).rstrip().endswith("# type")
@@ -281,6 +288,41 @@ def test_a_wheel_past_the_line_keeps_an_editor_somebody_types_in(
     x, y = park_pointer(page, bare=True)
     page.mouse.click(x, y)
     page.wait_for_function(f"() => !!(({_SHOWN_JS})('{CODE}')).stand", timeout=5000)
+
+
+def test_far_out_a_name_can_be_typed_and_no_corner_resizes_a_chart(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _enter(page, app_frontend, current_server, "levels_far_rename")
+    run_all_and_wait(page)
+    wait_for_node_done(page, CHART, node_type="vis-vega")
+    # A card of 42 by 28 px: its icon alone.
+    for node_id, name in ((CODE, "Mornings"), (CHART, "Shade")):
+        _at(page, 0.08, node_id)
+        left, top, right, _bottom = _shown(page, node_id)["card"]
+        # Its card's top edge, or the name over it.
+        at = ((left + right) / 2, top + 3) if node_id == CODE else ((left + right) / 2, _shown(page, node_id)["stand"][3] - 6)
+        page.mouse.click(*at, button="right")
+        node_menu(page).get_by_role("menuitem", name="Rename", exact=True).click()
+        field = page.get_by_role("textbox", name="Node title")
+        expect(field).to_be_focused(timeout=5000)
+        assert field.bounding_box()["width"] > 100, field.bounding_box()
+        page.keyboard.type(name)
+        page.keyboard.press("Enter")
+        expect(field).to_have_count(0)
+        _at(page, 0.75, node_id)
+        expect(node_locator(page, node_id).locator("[data-curio-node-title]")).to_have_text(name)
+        expect(node_locator(page, node_id).locator("[data-curio-node-title]")).to_be_visible()
+
+    _at(page, 0.35, CHART)
+    size = "(id) => { const el = document.getElementById(`${id}resizable`); return [el.offsetWidth, el.offsetHeight]; }"
+    before = page.evaluate(size, CHART)
+    _left, _top, right, bottom = _shown(page, CHART)["card"]
+    page.mouse.move(right - 2, bottom - 2)
+    page.mouse.down()
+    page.mouse.move(right + 60, bottom + 40, steps=6)
+    page.mouse.up()
+    assert page.evaluate(size, CHART) == before, "a drag of its corner resized the chart"
 
 
 def test_a_summary_runs_its_node_and_a_change_of_level_draws_nothing_again(
