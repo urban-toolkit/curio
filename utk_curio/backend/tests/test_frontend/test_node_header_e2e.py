@@ -16,7 +16,8 @@ checked here, in the browser:
    zoom, stays in the window and never lies over its node.
 4. By keyboard, its arrows move through it and not the node, Escape gives the
    focus back to its button, and Rename opens the name's field.
-5. A node's icon is what its package's manifest names: with another name there,
+5. A folded node keeps its icon and what it is, and opens from its menu.
+6. A node's icon is what its package's manifest names: with another name there,
    the palette, the canvas and the folded node show that icon.
 
 Run::
@@ -49,6 +50,7 @@ from .utils import (
     require_owner_view,
     run_node_and_wait,
     save_workflow_test_screenshot,
+    select_node,
     settled_viewport,
     stub_login_and_enter_workflow,
 )
@@ -381,6 +383,40 @@ def test_the_menu_by_keyboard_moves_no_node_and_renames_one(
     expect(node.locator("[data-curio-node-title]")).to_have_text("Shade by park")
     expect(node.locator("[data-curio-node-type]")).to_have_text("Dots with a range · Vega-Lite")
     assert page.evaluate(where, CHART) == before
+
+
+#: A folded node's chip beside the card it folds: their stripes, shadows and
+#: rings, which are the same, and the chip's size, as laid out.
+_CHIP_JS = """(id) => {
+    const look = (el) => {
+        const s = getComputedStyle(el);
+        return [s.borderLeftWidth, s.borderLeftColor, s.borderTopColor, s.borderRadius, s.boxShadow];
+    };
+    const chip = document.querySelector(`.react-flow__node[data-id="${id}"] .curio-node-chip`);
+    return {chip: look(chip), card: look(document.getElementById(`${id}resizable`)), size: [chip.offsetWidth, chip.offsetHeight]};
+}"""
+
+
+def test_a_folded_node_still_says_what_it_is_and_opens_from_its_menu(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _enter(page, app_frontend, current_server, "node_header_folded")
+    frame_node(page, CHART, zoom=1.0)
+    select_node(page, CHART)
+    press_header_button(page, CHART, "Minimize")
+    node = node_locator(page, CHART)
+    chip = node.locator(".curio-node-chip")
+    expect(chip.locator("[data-curio-node-title]")).to_have_text(NAME, timeout=5000)
+    expect(chip.locator("[data-curio-node-type]")).to_have_text("Dots with a range · Vega-Lite")
+    expect(chip.locator('[data-curio-node-icon] svg[data-icon="arrows-left-right-to-line"]')).to_have_count(1)
+    # The card's own stripe and shadow, with the ring of the node still selected.
+    look = page.evaluate(_CHIP_JS, CHART)
+    assert look["chip"] == look["card"] and look["chip"][0] == "4px" and "2px" in look["chip"][-1], look
+    assert look["size"] == [250, 40], look
+
+    choose_in_node_menu(page, CHART, "Open")
+    expect(page.locator(f'[id="{CHART}resizable"]')).to_be_visible(timeout=5000)
+    expect(chip).to_have_count(0)
 
 
 def test_a_nodes_icon_is_the_one_its_packages_manifest_names(

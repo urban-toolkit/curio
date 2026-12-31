@@ -989,33 +989,29 @@ export const NodeContainer = ({
                     onMouseLeave={() => setChipHovered(false)}
                     onContextMenu={askForMenu}
                     style={{
-                        ...{
-                            // An icon-only node in the notebook view is a chip
-                            // stretched to the column, as tall as its dots need.
-                            // A folded node's chip is the size its handle
-                            // left it.
-                            width: (cellBox?.width ?? (noContent ? currentNodeWidth : chipBox.width)) + "px",
-                            height: (cellBox ? Math.max(cellBox.minHeight, MINIMIZED_NODE_HEIGHT) : noContent ? currentNodeHeight : chipBox.height) + "px",
-                            boxSizing: "border-box",
-                            // The node's card, folded: the same hairline,
-                            // radius and soft shadow.
-                            backgroundColor: "#ffffff",
-                            border: "1px solid var(--curio-border)",
-                            borderRadius: "8px",
-                            // A folded node shows its icon and its name over
-                            // its type, from the left; an icon-only node, its
-                            // icon.
-                            padding: noContent ? "5px" : `${CHIP_PADDING_Y}px 9px`,
-                            justifyContent: noContent ? "center" : "flex-start",
-                            gap: "9px",
-                            display: "flex",
-                            alignItems: "center",
-                            position: "relative",
-                            boxShadow: NODE_CARD_SHADOW,
-                            // Dark, as the open card is, so the highlighted
-                            // icon and title read.
-                            ...(data.keywordHighlighted ? {backgroundColor: "#1E1F23"} : {}),
-                        },
+                        // The node's card, folded: the same hairline and
+                        // stripe, radius and soft shadow, and the same ring
+                        // once it is selected.
+                        ...getNodeContainerStyles(data.nodeType, {
+                            category: packageDescriptor?.category,
+                            selected: isNodeSelected,
+                        }),
+                        // An icon-only node in the notebook view is a chip
+                        // stretched to the column, as tall as its dots need.
+                        // A folded node's chip is the size its handle left it.
+                        width: (cellBox?.width ?? (noContent ? currentNodeWidth : chipBox.width)) + "px",
+                        height: (cellBox ? Math.max(cellBox.minHeight, MINIMIZED_NODE_HEIGHT) : noContent ? currentNodeHeight : chipBox.height) + "px",
+                        boxSizing: "border-box",
+                        // A folded node shows its icon and its name over its
+                        // type, from the left; an icon-only node, its icon.
+                        padding: noContent ? "5px" : `${CHIP_PADDING_Y}px 9px`,
+                        justifyContent: noContent ? "center" : "flex-start",
+                        gap: "9px",
+                        display: "flex",
+                        alignItems: "center",
+                        // Dark, as the open card is, so the highlighted icon
+                        // and title read.
+                        ...(data.keywordHighlighted ? {backgroundColor: "#1E1F23"} : {}),
                         ...((data.suggestionType != "none" && data.suggestionType != undefined) ? {pointerEvents: "none"} : {})
                     }}
                     onClick={() => {

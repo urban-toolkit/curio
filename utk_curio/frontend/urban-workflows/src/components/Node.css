@@ -345,7 +345,7 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 /* On a node a keyword highlights, whose card is dark. */
-.curio-node-card.is-highlighted :is(.curio-node-button, .curio-node-pin, .curio-node-status),
+.curio-node-card.is-highlighted :is(.curio-node-button:not(:hover), .curio-node-pin, .curio-node-status > *),
 .curio-node-card.is-highlighted .curio-node-tabs .nav-link:not(.active, :hover) {
   color: var(--curio-text-on-dark-muted) !important;
 }
