@@ -335,7 +335,7 @@ class TestHeavyRain:
         frame_nodes(page, [MAPS])
         dismiss_toasts(page)
         _open_tab(page, MAPS, "widgets")
-        node_locator(page, MAPS).get_by_role("checkbox").set_checked(not shown)
+        node_locator(page, MAPS).get_by_role("checkbox", name="Hide the lens").set_checked(not shown)
         run_all_and_wait(page, timeout_ms=RUN_MS)
         _open_tab(page, MAPS, "output")
         dismiss_toasts(page)
