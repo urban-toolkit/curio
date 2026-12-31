@@ -1,6 +1,7 @@
-import React, { useRef } from "react";
-import { internalsSymbol, useStore, type Node, type ReactFlowState } from "reactflow";
-import { useSized } from "../../providers/flow/canvasLevel";
+import React, { useContext, useRef } from "react";
+import { internalsSymbol, useStore, type Node, type ReactFlowState, type Rect } from "reactflow";
+import { HEADERS_FROM, useSized } from "../../providers/flow/canvasLevel";
+import { ScenarioHeadersContext } from "../scenarios/scenarioHeaders";
 import { NodeIconTile, NodeMarkSign } from "./NodeIconTile";
 import { NodeNameField } from "./NodeNameField";
 import type { NodeSummaryProps } from "./NodeSummary";
@@ -19,8 +20,11 @@ const NAMED_PX = 45;
 const STRIP = 42;
 const TOP_DOT = 20;
 
-/** Between a name and the node to its right, in the canvas's px. */
+/** Between a name and what stands to its right, between it and a scenario's
+ *  header under it, and the most it can stand over its card, in the canvas's px. */
 const BESIDE = 16;
+const CLEAR = 4;
+const LIFT_MOST = 50;
 
 /** The room where nothing stands. */
 const OPEN = 100_000;
@@ -32,13 +36,13 @@ interface Place {
   named: boolean;
   /** In the canvas's px: how much of it is free right over the card, and from the
    *  card's left edge to the right of the name; how wide the card is; how far from
-   *  that edge the right-most node ends; and how far the dot on the card's top edge
-   *  stands over it. */
+   *  that edge the right-most node ends; and how far over the card the name stands,
+   *  clear of the dot on its top edge and of a scenario's header there. */
   over: number;
   wide: number;
   card: number;
   edge: number;
-  dot: number;
+  lift: number;
 }
 
 const samePlace = (a: Place, b: Place) => (Object.keys(a) as (keyof Place)[]).every((key) => a[key] === b[key]);
@@ -48,13 +52,18 @@ function hasTopDot(node: Node | undefined): boolean {
   return [...(dots?.source ?? []), ...(dots?.target ?? [])].some((dot) => dot.position === "top");
 }
 
-/** Where the name of node *id* has room as the canvas stands. */
-function placeOf(state: ReactFlowState, id: string): Place {
+/** Where the name of node *id* has room as the canvas stands, with the scenarios' *headers* on it. */
+function placeOf(state: ReactFlowState, id: string, headers: readonly Rect[]): Place {
   const zoom = state.transform[2];
   const own = state.nodeInternals.get(id);
   const { x: left, y: top } = own?.positionAbsolute ?? { x: 0, y: 0 };
   const card = own?.width ?? 0;
-  const dot = hasTopDot(own) ? TOP_DOT : 0;
+  const drawn = zoom >= HEADERS_FROM ? headers : [];
+  let lift = hasTopDot(own) ? TOP_DOT : 0;
+  for (const { x, y, width, height } of drawn) {
+    const inTheWay = x < left + card && x + width > left && y < top && y + height > top - lift - WITH_ICON_PX / zoom;
+    if (inTheWay) lift = Math.max(lift, top - y + CLEAR);
+  }
   const eachOther = (seen: (at: { x: number; y: number }, right: number, bottom: number) => void) =>
     state.nodeInternals.forEach(({ id: other, hidden, positionAbsolute: at, width, height }) => {
       if (other !== id && !hidden && at) seen(at, at.x + (width ?? 0), at.y + (height ?? 0));
@@ -66,18 +75,19 @@ function placeOf(state: ReactFlowState, id: string): Place {
     edge = Math.max(edge, right - left);
     if (at.y < top && at.x < left + card && right > left) over = Math.min(over, Math.max(0, top - bottom));
   });
-  const place = (over - dot) * zoom >= WITH_ICON_PX ? "over" : (over + STRIP) * zoom >= LINE_PX ? "line" : null;
+  const place = (over - lift) * zoom >= WITH_ICON_PX ? "over" : (over + STRIP) * zoom >= LINE_PX ? "line" : null;
 
   // The band of the canvas it takes, which ends before the next node to its right
-  // and before the name that can stand over that one.
-  const to = place === "over" ? top - dot : top + STRIP;
+  // and the name that can stand over that one, and before the next header.
+  const to = place === "over" ? top - lift : top + STRIP;
   const from = to - (place === "over" ? WITH_ICON_PX / zoom : Math.min(LINE_MOST_PX / zoom, over + STRIP));
   let wide = OPEN;
-  eachOther((at, _right, bottom) => {
-    if (at.x < left + card || bottom <= from || at.y - TOP_DOT - WITH_ICON_PX / zoom >= to) return;
-    wide = Math.min(wide, Math.max(card, at.x - left - BESIDE));
-  });
-  return { at: place, named: place !== "over" || wide * zoom >= NAMED_PX, over, wide, card, edge, dot };
+  const endsBefore = (x: number, y: number, bottom: number) => {
+    if (x >= left + card && bottom > from && y < to) wide = Math.min(wide, Math.max(card, x - left - BESIDE));
+  };
+  eachOther((at, _right, bottom) => endsBefore(at.x, at.y - LIFT_MOST - WITH_ICON_PX / zoom, bottom));
+  drawn.forEach(({ x, y, height }) => endsBefore(x, y, y + height));
+  return { at: place, named: place !== "over" || wide * zoom >= NAMED_PX, over, wide, card, edge, lift };
 }
 
 /**
@@ -87,7 +97,8 @@ function placeOf(state: ReactFlowState, id: string): Place {
  * It takes only room that is free, so it covers no output, its own or
  * another's: over its card, with its icon and its type; or, where another node
  * stands too close above, on a line that reaches from the gap between them into
- * the strip its hidden header leaves empty. A name longer than its card is wide
+ * the strip its hidden header leaves empty. Nor does it lie under a scenario's
+ * header, which is drawn over the nodes. A name longer than its card is wide
  * goes on over the canvas to its right, up to the next node. It is part of the
  * card, so a press on it selects or drags the node, and what is dropped on it is
  * the node's.
@@ -101,7 +112,10 @@ export function NodeCaption({
   const box = useRef<HTMLDivElement>(null);
   useSized(box);
   // A step of a zoom that changes none of it renders nothing.
-  const { at, named, over, wide, card, edge, dot } = useStore((state) => placeOf(state, nodeId), samePlace);
+  const headersOf = useContext(ScenarioHeadersContext);
+  const { at, named, over, wide, card, edge, lift } = useStore(
+    (state) => placeOf(state, nodeId, headersOf(state.nodeInternals)), samePlace,
+  );
   const place = at ?? (renaming ? "line" : null);
 
   return (
@@ -115,7 +129,7 @@ export function NodeCaption({
         "--curio-caption-wide": `${wide}px`,
         "--curio-caption-card": `${card}px`,
         "--curio-caption-edge": `${edge}px`,
-        "--curio-caption-dot": `${dot}px`,
+        "--curio-caption-lift": `${lift}px`,
       } as React.CSSProperties}
     >
       {place === "over" ? (

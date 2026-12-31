@@ -634,6 +634,8 @@ the farther out you zoom the less a node shows: its icon and its name stay last.
   beside the card.
 - **A note** shows its heading and its first lines.
 - **A minimized node** shows its icon.
+- **A scenario's** name and its **Collapse** go under 25% zoom, where they are too small
+  to read. Its frame stays.
 
 A mark on the icon says how the last run went at every zoom: a check, a spinner while it
 runs, a clock for a stale result, a cross for an error, with a red ring around the

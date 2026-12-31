@@ -112,6 +112,7 @@ import { frameNodesInView, revealRectInView } from "../utils/focusDatasetNodes";
 import { scenarioCanvasView } from "../utils/scenarios/scenarioCanvasView";
 import { BOX_WIDTH, boxLayout, groupBoxLayout, scenarioLayersExtent } from "./scenarios/ScenarioLayers";
 import { CanvasScenarioLayers } from "./scenarios/CanvasScenarioLayers";
+import { ScenarioHeadersContext, scenarioHeadersOf } from "./scenarios/scenarioHeaders";
 import { useScenarioUi } from "./scenarios/scenarioUi";
 import { useProjectLoadState } from "./projectLoadState";
 import { useDropsWhileOpening } from "../hook/useDropsWhileOpening";
@@ -413,6 +414,7 @@ export function MainCanvas() {
         setDrawnBeside(read);
         return () => setDrawnBeside(null);
     }, [flowStore]);
+    const [headersOf] = useState(() => scenarioHeadersOf(() => scenarioViewRef.current));
 
     // Test hook, as the one above: this tab's presence in the dataflow's room
     // (its doc's awareness), so Playwright can read what reached it and say
@@ -1025,6 +1027,7 @@ export function MainCanvas() {
                 style={notebookOn ? { position: "relative", width: "100%", height: notebookContentHeight, minHeight: "100%" } : FILL_STYLE}
             >
             <CanvasLevelContext.Provider value={followed.level}>
+            <ScenarioHeadersContext.Provider value={headersOf}>
             <ReactFlow
                 nodes={drawnNodes}
                 edges={scenarioView.edges}
@@ -1069,6 +1072,7 @@ export function MainCanvas() {
                 {!notebookOn && <CanvasControls />}
                 {!notebookOn && <CanvasScenarioLayers view={scenarioView} editable={!isSharedView} />}
             </ReactFlow>
+            </ScenarioHeadersContext.Provider>
             </CanvasLevelContext.Provider>
             </div>
             </div>

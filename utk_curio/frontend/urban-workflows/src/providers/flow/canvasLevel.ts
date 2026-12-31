@@ -13,6 +13,10 @@ import { useStoreApi, type Viewport } from "reactflow";
 /** Under this zoom a node shows its summary. */
 export const SUMMARY_BELOW = 0.5;
 
+/** Under this zoom a zoomed-out canvas leaves out a scenario's header, whose
+ *  letters would be under 3 px on screen. */
+export const HEADERS_FROM = 0.25;
+
 /** How far past that line a wheel or a pinch goes before the nodes change, so
  *  that one which rests there does not make them flicker. */
 export const GESTURE_MARGIN = 0.02;

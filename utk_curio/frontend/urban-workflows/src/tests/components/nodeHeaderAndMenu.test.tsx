@@ -63,6 +63,7 @@ jest.mock("../../components/packages/editing/NodeTemplateConfigModal", () => ({
 
 import { NodeContainer } from "../../components/styles";
 import { NodeHeader } from "../../components/nodes/NodeHeader";
+import { ScenarioHeadersContext } from "../../components/scenarios/scenarioHeaders";
 import { CanvasLevelContext, createCanvasLevel, type FollowedLevel } from "../../providers/flow/canvasLevel";
 import { useNodeHeaderSlot, useNodeHeaderTabs } from "../../components/editing/nodeHeaderSlot";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
@@ -165,8 +166,8 @@ function Editor() {
 /** What reaches the node from what is drawn in it, as React Flow and the room's lock hear it. */
 const heard = { onClick: jest.fn(), onKeyDown: jest.fn(), onFocus: jest.fn(), onContextMenu: jest.fn() };
 
-/** What else stands on the canvas, and its zoom. */
-let canvas: { around: any[]; zoom: number } = { around: [], zoom: 1 };
+/** What else stands on the canvas, its scenarios' headers among it, and its zoom. */
+let canvas: { around: any[]; headers?: any[]; zoom: number } = { around: [], zoom: 1 };
 beforeEach(() => {
   canvas = { around: [], zoom: 1 };
 });
@@ -192,6 +193,7 @@ function draw(
       <PackagePaletteProvider>
         <NotebookViewContext.Provider value={{ on: notebook, laneX: new Map(), cellWidth: 1065, reveal: () => false }}>
         <CanvasLevelContext.Provider value={level}>
+        <ScenarioHeadersContext.Provider value={() => canvas.headers ?? []}>
           <Holds data={given} />
           <div className="react-flow__node" data-id="n1" {...heard}>
             <NodeContainer
@@ -209,6 +211,7 @@ function draw(
               <Editor />
             </NodeContainer>
           </div>
+        </ScenarioHeadersContext.Provider>
         </CanvasLevelContext.Provider>
         </NotebookViewContext.Provider>
       </PackagePaletteProvider>
@@ -901,6 +904,23 @@ describe("zoomed out", () => {
       drawPicture();
       expect(caption()!.style.getPropertyValue("--curio-caption-edge")).toBe(`${edge}px`);
       expect(caption()!.style.getPropertyValue("--curio-caption-card")).toBe("525px");
+    });
+
+    // A scenario's header, over the frame around the card, or elsewhere.
+    const headerAt = (x = -18, y = 954) => ({ x, y, width: 195, height: 20 });
+    test.each([
+      ["its scenario's header over its corner", 0.3, [headerAt()], [], "over", 50, 100000],
+      ["that header, and too little room over it", 0.3, [headerAt()], [above(120)], "line", 50, 100000],
+      ["that header, too small to be drawn", 0.2, [headerAt()], [], "over", 0, 100000],
+      ["the header of a frame that starts to its left", 0.3, [headerAt(-900)], [], "over", 0, 100000],
+      ["a header well over it", 0.3, [headerAt(-18, 700)], [], "over", 0, 100000],
+      ["the next scenario's header to its right", 0.3, [headerAt(), headerAt(900, 900)], [], "over", 50, 884],
+    ])("with %s, its name stands clear of it", (_what, at, headers, around, place, lift, wide) => {
+      canvas = { around, headers, zoom: at };
+      drawPicture();
+      expect(caption()).toHaveClass(place);
+      expect(caption()!.style.getPropertyValue("--curio-caption-lift")).toBe(`${lift}px`);
+      expect(caption()!.style.getPropertyValue("--curio-caption-wide")).toBe(`${wide}px`);
     });
 
     test("a card with no width for words, next to another, keeps its icon alone", () => {

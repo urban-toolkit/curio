@@ -6,6 +6,7 @@ import type { SharedKind } from "../../utils/scenarios/scenarioModel";
 // A box's measures, which Duplicate scenario puts a collapsed copy's box by.
 import { CARD_GAP, CARD_HEIGHT, SCENARIO_BOX_HEADER, cardsHeight } from "../../utils/scenarios/duplicateScenario";
 import type { DrawnCursor, ViewTransform } from "../../providers/collab/cursors";
+import { HEADERS_FROM, useFar } from "../../providers/flow/canvasLevel";
 import type {
   MembershipDots,
   ScenarioBox,
@@ -26,8 +27,12 @@ const PORT_RADIUS = 6;
 const FRAME_PAD = 18;
 /** How far below a shared node its scenario circles sit. */
 const DOTS_GAP = 6;
-/** How far above its frame a frame's header sits. */
+/** How far above its frame a frame's header sits, how tall it is, and about how
+ *  wide: its Collapse and its paddings, and each letter of its name. */
 const FRAME_HEADER_OFFSET = 28;
+const FRAME_HEADER_HEIGHT = 20;
+const FRAME_HEADER_REST = 90;
+const FRAME_HEADER_LETTER = 7;
 /** Height of a shared node's row of circles, which the set's outline goes around. */
 const DOTS_HEIGHT = 34;
 /** How far in from its outline's left corner a set's title starts. */
@@ -223,6 +228,24 @@ export function scenarioLayersExtent(view: ScenarioCanvasView<any, any>, interna
   ];
 }
 
+/** Where the layers draw each frame's header and each shared box's, over the
+ *  nodes, in canvas units (scenarioHeaders.ts). */
+export function scenarioHeaders(view: ScenarioCanvasView<any, any>, internals: Internals): Rect[] {
+  const { boxes, groupBoxes } = placedBoxes(view);
+  const { frames, groupFrames } = layersGeometry(view, internals, boxes, groupBoxes);
+  const header = (name: string, left: number, top: number): Rect => ({
+    x: left,
+    y: top - FRAME_HEADER_OFFSET,
+    width: FRAME_HEADER_REST + FRAME_HEADER_LETTER * name.length,
+    height: FRAME_HEADER_HEIGHT,
+  });
+  return [
+    ...frames.map((f) => header(f.scenario.name, f.left, f.top)),
+    ...groupFrames.map((f) => header(SHARED_TITLE[f.group.kind], f.left, f.top)),
+    ...groupBoxes.map((b) => header(SHARED_TITLE[b.group.kind], b.x, b.y)),
+  ];
+}
+
 function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
   const bend = Math.max(40, Math.abs(b.x - a.x) / 2);
   return `M ${a.x} ${a.y} C ${a.x + bend} ${a.y}, ${b.x - bend} ${b.y}, ${b.x} ${b.y}`;
@@ -350,6 +373,13 @@ export function ScenarioLayers({
     .filter((p): p is { id: string; d: string } => !!p);
 
   const plane = { transform: `translate(${tx}px, ${ty}px) scale(${zoom})` };
+  // Too small to read, a header is left out, and a name over a chart can stand there.
+  const headed = !useFar() || zoom >= HEADERS_FROM;
+  const headerAt = (left: number, top: number): React.CSSProperties => ({
+    left,
+    top: top - FRAME_HEADER_OFFSET,
+    ...(headed ? {} : { visibility: "hidden" }),
+  });
 
   const startDrag = (id: string) => (event: React.PointerEvent) => {
     if (!editable || event.button !== 0) return;
@@ -553,7 +583,7 @@ export function ScenarioLayers({
               key={f.scenario.id}
               className={styles.frameHeader}
               data-scenario-header={f.scenario.id}
-              style={{ left: f.left, top: f.top - FRAME_HEADER_OFFSET }}
+              style={headerAt(f.left, f.top)}
             >
               <span className={styles.chip} style={{ background: f.scenario.color }}>
                 {f.scenario.name}
@@ -575,7 +605,7 @@ export function ScenarioLayers({
               key={`head-${f.group.key}`}
               className={styles.frameHeader}
               data-shared-header={f.group.key}
-              style={{ left: f.left, top: f.top - FRAME_HEADER_OFFSET }}
+              style={headerAt(f.left, f.top)}
             >
               <span className={styles.groupChip}>{SHARED_TITLE[f.group.kind]}</span>
               {onSharedCollapse && (
@@ -595,7 +625,7 @@ export function ScenarioLayers({
               <div
                 className={styles.frameHeader}
                 data-shared-header={group.key}
-                style={{ left: x, top: y - FRAME_HEADER_OFFSET }}
+                style={headerAt(x, y)}
               >
                 <span className={styles.groupChip}>{SHARED_TITLE[group.kind]}</span>
               </div>

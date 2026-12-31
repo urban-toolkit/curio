@@ -8,7 +8,7 @@
   --curio-caption-wide: 0px;
   --curio-caption-card: 0px;
   --curio-caption-edge: 0px;
-  --curio-caption-dot: 0px;
+  --curio-caption-lift: 0px;
   position: absolute;
   left: 0;
   box-sizing: border-box;
@@ -27,9 +27,9 @@
   color: var(--curio-text-primary);
 }
 
-/* Over the card and the dot on its top edge, with room over the icon for its mark. */
+/* Over the card and what stands on its top edge, with room over the icon for its mark. */
 .over {
-  bottom: calc(100% + var(--curio-caption-dot));
+  bottom: calc(100% + var(--curio-caption-lift));
   gap: 0.5em;
   padding: 0.5em 0 0.35em;
   /* It is read over the edges and the scenario boxes behind it. */
@@ -97,7 +97,8 @@
   overflow: hidden;
 }
 
-/* One line: a type that does not fit beside the name wraps out of sight. */
+/* One line: a type longer than the room beside the name is cut, and one with no
+   room for a word of it wraps out of sight. */
 .over .words {
   flex-wrap: wrap;
   height: 1.3em;
@@ -128,6 +129,8 @@
 }
 
 .type {
+  flex: 1 1 6em;
+  max-width: max-content;
   color: var(--curio-text-secondary);
 }
 
