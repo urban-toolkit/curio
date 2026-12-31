@@ -14,6 +14,7 @@ An agent whose manifest names a tool or a skill of a package holds it from the p
 - curio.segmentation@1
 - curio.shade@1
 - curio.vega-lite@1
+- curio.view-field@1
 - curio.weather@1
 - model.curio.ddrnet23-slim@1
 - model.curio.sam3@1

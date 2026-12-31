@@ -1,0 +1,42 @@
+"""The loop of the neural view field as one recorded training: what the tests run in the place of ``learning.py``.
+
+Its text is ``utk_curio/backend/tests/_support/view_field_training/learning.txt``, with ``training.npz`` beside it written in.
+"""
+import base64
+import hashlib
+import io
+import json
+
+import numpy as np
+
+__all__ = []
+
+
+def asked_for(numbers, shares, held_out, passes, seed):
+    """What a training is asked for, as one digest: the numbers of its views to six digits, what is seen in each, and the rest."""
+    held = hashlib.sha256(json.dumps([len(numbers), int(passes), int(seed)]).encode())
+    for part in (np.round(numbers, 6) + 0.0, np.asarray(shares, np.float32), np.asarray(held_out, bool)):
+        held.update(np.ascontiguousarray(part).tobytes())
+    return held.hexdigest()
+
+
+# The network it gave
+
+KEPT = "<training.npz>"
+
+
+def learn(numbers, shares, held_out, passes, seed):
+    """The network that the recorded training gave, the error after each pass, and where it stands for."""
+    import torch
+
+    from .network import ViewField
+
+    kept = np.load(io.BytesIO(base64.b64decode(KEPT)))
+    if asked_for(numbers, shares, held_out, passes, seed) != str(kept["asked for"]):
+        raise ValueError(
+            "This training was not recorded. The tests hold one, of the views, the passes and the seed that example 43 ships with. "
+            "utk_curio/backend/tests/_support/view_field_training/record.py says how to record another."
+        )
+    net = ViewField(shares.shape[1]).double().requires_grad_(False)
+    net.load_state_dict({name: torch.as_tensor(kept[name].astype(float)) for name in net.state_dict()})
+    return net, json.loads(str(kept["loss"])), "recorded"

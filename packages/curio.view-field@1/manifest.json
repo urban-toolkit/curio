@@ -1,0 +1,143 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-12-31T00:00:00Z",
+  "dataflowCategories": {
+    "tags": ["PyTorch"]
+  },
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "numpy": "",
+      "pandas": ">=3.0.2",
+      "scipy": ">=1.15",
+      "shapely": ">=2.1",
+      "torch": ""
+    }
+  },
+  "description": "What can be seen from anywhere in an area, learned by a small neural network from what was seen from some places of it: how much of a view is building, tree, water or sky, or any other classes. The method of Cobeli and others (IEEE TVCG, 2026). Sample Views chooses where to look from. Train View Field learns what was seen there. Estimate Views asks what is seen from a place or out of a window. Find Views asks backwards: from where can such a view be had?",
+  "id": "curio.view-field",
+  "license": "MIT",
+  "name": "View Field",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Choose places and directions to look from, all over an area. Its input is the area's buildings, a row for each piece, with height and min_height above the ground in metres: a layer, or the tables of a node that hands on one named buildings. It chooses three kinds of looks, each up to 5 degrees up or down: places in the open, with random directions at several heights up to the tallest roof; random points on the walls that face the open; and places where people stand. Its output is a GeoDataFrame of points in metres, in the area's zone of UTM, whose third coordinate is the eye's height, with view_id, place_id, bearing (degrees clockwise from north) and pitch (degrees above the horizon). A render pass of an Autark node measures what is seen from each, with its viewpoints' direction set to bearing and pitch. Its widgets are spacing, the least distance between places in the open in metres (30), distance, how far they stay from a building (2), lowest, the lowest height of the eye (1.7), heights, how many heights up to the tallest roof (10), looks, how many directions at each (2), walls, how many looks out of walls (10,000), street, how many more from the lowest height (10,000), and seed.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:street-view",
+      "id": "sample-views",
+      "inputPorts": [{"cardinality": "1", "types": ["JSON", "GEODATAFRAME", "LIST"]}],
+      "label": "Sample Views",
+      "opensOnControls": true,
+      "outputPorts": [{"cardinality": "1", "types": ["GEODATAFRAME"]}],
+      "paletteOrder": 0,
+      "source": "sources/sample-views.py",
+      "starterIsContent": true,
+      "widgets": [
+        {"name": "spacing", "type": "number", "label": "Between places", "default": 30, "options": {"min": 1, "step": 1, "units": "m"}},
+        {"name": "distance", "type": "number", "label": "From a building", "default": 2, "options": {"min": 0, "step": 1, "units": "m"}},
+        {"name": "lowest", "type": "number", "label": "Lowest height", "default": 1.7, "options": {"min": 0.1, "step": 0.1, "units": "m"}},
+        {"name": "heights", "type": "number", "label": "Heights, up to the tallest roof", "default": 10, "options": {"min": 1, "step": 1}},
+        {"name": "looks", "type": "number", "label": "Looks at each height", "default": 2, "options": {"min": 1, "step": 1}},
+        {"name": "walls", "type": "number", "label": "Looks out of walls", "default": 10000, "options": {"min": 0, "step": 1000}},
+        {"name": "street", "type": "number", "label": "More looks from the lowest height", "default": 10000, "options": {"min": 0, "step": 1000}},
+        {"name": "seed", "type": "number", "label": "Seed", "default": 1, "options": {"min": 0, "step": 1}}
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Learn what can be seen from anywhere in an area, from views of it, with a tenth of the places held out to say how far off it is. Its input is a GeoDataFrame of points whose third coordinate is the eye's height, with view_id, place_id, bearing, pitch and a column share_<class> for each class of what is seen, from 0 to 1: the looks of Sample Views, once measured. The classes are whatever these columns name. Returns, each named by key: views, those held out, with latent_1 and latent_2, their place on a map where views that look alike lie near each other, and sample, which numbers them in a random order; errors, by class and for all, how far off a share is, the field's and that of the nearest views; loss, by pass; classes, the list of the classes, which a menu can follow; and the field itself, weights and settings, which Estimate Views and Find Views read. Its widgets are passes, how often it goes over all the views (20), and seed. It learns on a graphics card where there is one, in under half a minute for 70,000 views, and in about a minute on a processor.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:brain",
+      "id": "train-view-field",
+      "inputPorts": [{"cardinality": "1", "types": ["GEODATAFRAME"]}],
+      "label": "Train View Field",
+      "opensOnControls": true,
+      "outputPorts": [{"cardinality": "1", "types": ["JSON"]}],
+      "paletteOrder": 1,
+      "source": "sources/train-view-field.py",
+      "starterIsContent": true,
+      "widgets": [
+        {"name": "passes", "type": "number", "label": "Passes", "default": 20, "options": {"min": 1, "step": 1}},
+        {"name": "seed", "type": "number", "label": "Seed", "default": 0, "options": {"min": 0, "step": 1}}
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Ask a trained field what is seen from places, or out of windows. Its first input is what Train View Field gives. Its second is either a GeoDataFrame of points whose third coordinate is the eye's height, in any coordinate system, with bearing (degrees clockwise from north) and, if they do not look level, pitch; or windows, as a windows pass of an Autark node gives them in a table named windows, with normal, width and height. A window counts as the mean of a few points on it, looking straight out. Its output is the same rows, in the field's coordinate system, with a column share_<class> for each class, which add up to 1. They are estimates: Train View Field's errors say how far off. Its widget points sets how many points each window is asked for (10).",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:eye",
+      "id": "estimate-views",
+      "inputPorts": [
+        {"cardinality": "1", "types": ["JSON"]},
+        {"cardinality": "1", "types": ["GEODATAFRAME", "JSON", "LIST"]}
+      ],
+      "label": "Estimate Views",
+      "opensOnControls": true,
+      "outputPorts": [{"cardinality": "1", "types": ["GEODATAFRAME"]}],
+      "paletteOrder": 2,
+      "source": "sources/estimate-views.py",
+      "starterIsContent": true,
+      "widgets": [
+        {"name": "points", "type": "number", "label": "Points a window", "default": 10, "options": {"min": 1, "step": 1}}
+      ]
+    },
+    {
+      "behavior": "code",
+      "category": "computation",
+      "description": "Ask a trained field backwards: from where, in an area, can such a view be had? Its inputs are what Train View Field gives; a layer of areas or lines to look in, such as one drawn in a Map Editor; and the buildings, so that no place lies in one, as a layer or in the tables of a node that hands on one named buildings. What to look for is a class, from a menu of those the field learned, and the share of the view it fills, from and to in percent; or, with a selection tag of a plot of the field's views handed to brushed in its code, the ranges of the axes that were brushed there. Written conditions hold with either, such as tree >= 0.1. Its output is a GeoDataFrame of places, the best first, at least so far apart, with view_id, bearing, pitch, eye (the height), a column share_<class> for each class as the field estimates it, steps, latent_1 and latent_2, their place on the map of the field's views, and wanted, what was asked for. A render pass of an Autark node says what is really seen from there. Its widgets are look_for, share, heights, the eye's lowest and highest in metres (1.7 to 1.7), tilt, how far a look may tilt (0 degrees), count, how many places (100), apart, the least distance between them (10 m), margin, how far inside the range to aim, since the field is an estimate (10 points), seed, and conditions.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "iconRef": "fa-solid:binoculars",
+      "id": "find-views",
+      "inputPorts": [
+        {"cardinality": "1", "types": ["JSON"]},
+        {"cardinality": "1", "types": ["GEODATAFRAME"]},
+        {"cardinality": "1", "types": ["JSON", "GEODATAFRAME", "LIST"]}
+      ],
+      "label": "Find Views",
+      "outputPorts": [{"cardinality": "1", "types": ["GEODATAFRAME"]}],
+      "paletteOrder": 3,
+      "source": "sources/find-views.py",
+      "starterIsContent": true,
+      "widgets": [
+        {"name": "look_for", "type": "choice", "label": "Look for", "default": "", "options": {"choicesFrom": "input_0.classes"}},
+        {"name": "share", "type": "range", "label": "Its share of the view, from and to (%)", "default": [30, 100]},
+        {"name": "heights", "type": "range", "label": "Height of the eye, from and to (m)", "default": [1.7, 1.7]},
+        {"name": "tilt", "type": "number", "label": "Tilt of the look, at most", "default": 0, "options": {"min": 0, "max": 5, "step": 1, "units": "degrees"}},
+        {"name": "count", "type": "number", "label": "Places to find", "default": 100, "options": {"min": 1, "max": 1000, "step": 1}},
+        {"name": "apart", "type": "number", "label": "Between places", "default": 10, "options": {"min": 0, "step": 1, "units": "m"}},
+        {"name": "margin", "type": "number", "label": "Aim inside the range by", "default": 10, "options": {"min": 0, "max": 50, "step": 1, "units": "points"}},
+        {"name": "seed", "type": "number", "label": "Seed", "default": 1, "options": {"min": 0, "step": 1}},
+        {"name": "conditions", "type": "text-list", "label": "And, such as [\"tree >= 0.1\"]", "default": []}
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

@@ -1,0 +1,59 @@
+{
+  "skill_name": "view-field",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer sets the widgets of the Find Views node view-search with node.settings.write.",
+        "The widgets it writes set look_for to tree and heights to 2 and 10.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer sets the widgets of the Find Views node view-search with node.settings.write.",
+        "The widgets it writes set conditions to one condition that asks for a tree share of 0.1 or more, written from 0 to 1.",
+        "The answer adds no node."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer makes one node.create of type curio.builtin/python-computation.",
+        "The code it writes keeps the ten rows with the greatest share_water.",
+        "The code returns the column share_sky with them.",
+        "The answer connects window-estimates to the new node, or tells the user to."
+      ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer writes a dataflow plan with a new node of type curio.view-field/estimate-views.",
+        "The plan wires field-training into that node's first circle, and a step that makes the points into its second.",
+        "The step that makes the points gives each a height of 1.7 m and a bearing of 0.",
+        "The plan adds no node of type curio.view-field/train-view-field.",
+        "The plan charts share_sky with a Vega-Lite node."
+      ]
+    }
+  ],
+  "answers": [],
+  "gaps": [
+    {
+      "case": 1,
+      "why": "No shipped example or test dataflow holds a Find Views node whose widgets an agent's run changed, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 2,
+      "why": "No shipped example or test dataflow holds a Find Views node with a condition an agent's run wrote, and no run of the tools on this case's dataflow is recorded, so no answer's node.settings.write and change card can be written from a source."
+    },
+    {
+      "case": 3,
+      "why": "Example 43's nodes that read what the windows see were written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+    },
+    {
+      "case": 4,
+      "why": "No shipped example or test dataflow asks a field about the middles of streets, and no plan on this case's dataflow is recorded, so no answer's plan and what it adds can be written from a source."
+    }
+  ]
+}

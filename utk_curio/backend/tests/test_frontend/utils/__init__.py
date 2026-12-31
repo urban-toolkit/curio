@@ -339,10 +339,12 @@ from .offline_install import (  # noqa: F401
 )
 from .street_tiles import STREET_BASEMAPS, draws_streets, drawn_tile, street_tiles  # noqa: F401
 from .stand_ins import (  # noqa: F401
+    NODE_STAND_INS,
     STAND_INS,
     StandIn,
     declared_stand_ins,
     fetched_weights_planted,
+    package_sources_planted,
     declared_photo,
     tiles_read,
     tiles_under,

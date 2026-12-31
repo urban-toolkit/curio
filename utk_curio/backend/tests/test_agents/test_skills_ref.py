@@ -92,7 +92,7 @@ def test_skills_ref_validates_every_skill_a_shipped_package_ships():
         "curio.activity-pulses@1/activity-pulses", "curio.building-proposals@1/building-proposals",
         "curio.ensembles@1/ensembles", "curio.openstreetmap@1/openstreetmap", "curio.parcel-history@1/parcel-history",
         "curio.rasterization@1/rasterization", "curio.shade@1/shade", "curio.vega-lite@1/vega-lite-charts",
-        "model.curio.sam3@1/sam3-tracking", "model.curio.tile2net@1/tile2net",
+        "curio.view-field@1/view-field", "model.curio.sam3@1/sam3-tracking", "model.curio.tile2net@1/tile2net",
     ], list(folders)
     problems = {name: skills_ref.validate(folder) for name, folder in folders.items()}
     assert problems == {name: [] for name in folders}
