@@ -875,6 +875,8 @@ describe.each([
     const openedWithNone = () => data(type, { code: MAP_SPEC, opensWith: "" });
     const FROM_ITS_RESULT = [{ code: "exec", content: "", opensWith: STORED }];
     const A_DRAW = [{ code: "exec", content: "" }];
+    /** One of nothing new, which is no run of the map (utils/restoredInput). */
+    const NO_RUN = [{ code: "exec", content: "", onlyShown: true }];
 
     test("an unwired map draws the result it was left with, once", async () => {
       const utils = await mount(opened());
@@ -910,7 +912,7 @@ describe.each([
       mockBehavior = { drawsAlone: true };
       await mount(openedWithNone());
       await settle();
-      expect(mockSetOutput.mock.calls).toEqual([A_DRAW]);
+      expect(mockSetOutput.mock.calls).toEqual([NO_RUN]);
       expect(mockSendCode).toHaveBeenCalledTimes(1);
     });
 

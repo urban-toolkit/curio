@@ -497,7 +497,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
       drawnValuesRef.current = values;
       const opensWith = opensWithRef.current;
       opensWithRef.current = undefined;
-      setOutputCallback({ code: "exec", content: "", ...(opensWith ? { opensWith } : {}), ...(onlyShown ? { onlyShown } : {}) });
+      // Neither is a run of the node: the result it opens with, nor what brings nothing new.
+      setOutputCallback({ code: "exec", content: "", ...(opensWith ? { opensWith } : onlyShown ? { onlyShown } : {}) });
       sendCode(code);
     };
     if (!autarkRender) {
