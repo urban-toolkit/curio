@@ -8,7 +8,9 @@ Whose: a dataflow saved under ``--save-node-outputs`` has an output for every
 node it ran. Embedding all of them would put rows from nodes the dashboard never
 shows into a page handed out by link. Only the nodes feeding a pinned tile
 travel, which is the same walk the frontend does when it decides whose outputs to
-save in the first place.
+save in the first place, but for what only a code node's controls are fed: that
+is saved, for the runs they start, and stays off the page, which draws none of
+it.
 
 How many: the limit is a refusal. A page that silently falls back to fetching
 what would not fit is a page that looks standalone and is not, and the owner
@@ -17,6 +19,7 @@ finds out when somebody opens it somewhere the server cannot be reached.
 import base64
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -78,7 +81,24 @@ def refs(*pairs):
 # Whose outputs travel
 # ---------------------------------------------------------------------------
 
+SOURCES = json.loads(
+    (Path(__file__).resolve().parents[3] / "frontend" / "urban-workflows" / "src" / "utils" / "dashboardSources.cases.json")
+    .read_text(encoding="utf-8")
+)["cases"]
+
+
 class TestWhichOutputsAreNeeded:
+    @pytest.mark.parametrize("case", SOURCES, ids=lambda case: case["name"])
+    def test_the_page_holds_what_its_tiles_draw_and_a_pin_saves_what_reaches_it(self, case):
+        """The cases the canvas runs too (``dashboardLayout.test.ts``). They
+        differ in the inputs of a code node pinned for its controls."""
+        from utk_curio.backend.app.execution.save_policy import saved_source_node_ids
+
+        spec = spec_of(case["nodes"], case["edges"])
+
+        assert dashboard_source_node_ids(spec) == set(case["page"])
+        assert saved_source_node_ids(spec) == set(case["saved"])
+
     def test_a_pinned_chart_needs_the_node_that_produced_its_rows(self):
         spec = spec_of(
             [
@@ -307,6 +327,31 @@ class TestBuildPayload:
         )
 
         assert set(payload.outputs) == {"py.parquet"}
+
+    def test_a_whole_city_behind_a_code_nodes_controls_stays_off_the_page(self):
+        # Its tile is a number to pick, and the node runs on the server: the
+        # city is neither read for the page nor weighed against its limit.
+        spec = spec_of(
+            [
+                node("city", "curio.builtin/python-computation"),
+                node("pick", "curio.builtin/python-computation", dashboardPinned=True,
+                     metadata={"widgets": [{"name": "floors", "type": "number", "default": 5}]}),
+                node("chart", "curio.builtin/vis-vega", dashboardPinned=True),
+            ],
+            [edge("city", "pick", 0), edge("pick", "chart", 0)],
+        )
+        weigh = {"city.parquet": envelope(100_000), "pick.parquet": envelope(3)}
+        read = []
+
+        payload = build_dashboard_payload(
+            spec=spec,
+            output_refs=refs(("city", "city.parquet"), ("pick", "pick.parquet")),
+            fetch_envelope=lambda name: read.append(name) or weigh[name],
+            limit_bytes=10_000,
+        )
+
+        assert set(payload.outputs) == {"pick.parquet"} and read == ["pick.parquet"]
+        assert [ref["node_id"] for ref in payload.to_dict()["outputRefs"]] == ["pick"]
 
     def test_it_keys_outputs_by_the_filename_a_tile_looks_up(self):
         spec = spec_of(

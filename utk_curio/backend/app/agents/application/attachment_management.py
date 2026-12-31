@@ -120,6 +120,9 @@ def _attachment_card(spec: dict, record: dict, user_key: str, *, project_id: str
         # client composes "<name>: <title>" at display time.
         "title": record.get("title") or None,
         "titleEdited": bool(record.get("titleEdited")),
+        # Whether its chat holds messages: the canvas asks before it deletes
+        # a node that takes one along.
+        "hasMessages": sessions.holds_turns(user_key, project_id, record.get("sessionId")),
         # An install's review mirror (memo dev/41): status card wiring only; the
         # transcript's proposal part remains the display record. dev/90 A16:
         # when the slot settled but a same-reply sibling is still pending in

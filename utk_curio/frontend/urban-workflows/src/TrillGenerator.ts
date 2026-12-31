@@ -162,6 +162,13 @@ export class TrillGenerator {
 
     }
 
+    /** The canvas is again as the change that made the versions since
+     *  *version* found it, as an undone delete leaves it: the next version is
+     *  made from *version*, and those since stay, as a branch of it. */
+    static backTo(version: string){
+        if (this.list_of_trills[version] !== undefined) this.latestTrill = version;
+    }
+
     static switchProvenanceTrill(name: string, loadTrillFunction: any){
 
         try{

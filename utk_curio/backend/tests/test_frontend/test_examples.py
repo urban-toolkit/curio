@@ -213,6 +213,19 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # The shade of seven towers on Central Park, in three scenarios: Measure
+    # Shade once in each, two of them after a Map Editor with a map of its own and
+    # one after Stack Blocks too, then for the walls and roofs and for each month,
+    # and Shade Casters. Ten Python steps load, compare and weigh, and four maps,
+    # three charts and a Simple View show it. Each Map Editor is linked to the map
+    # it edits on, and a chart to the map of who casts the shade.
+    ("47-central-park-tower-shadows.json", 35, 75,
+     {"curio.builtin/note": 1, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/python-computation": 10, "curio.builtin/edit-features": 3,
+      "curio.building-proposals/stack-blocks": 1, "curio.shade/sun-steps": 2,
+      "curio.shade/measure-shade": 5, "curio.shade/shade-casters": 1,
+      "curio.builtin/autk-grammar": 7, "curio.builtin/vis-vega": 3,
+      "curio.builtin/vis-simple": 1}, True),
     # Urban Pulse on two cities, a scenario each: its photos and its known
     # places loaded, Activity Grids and Find Pulses, the pulses named, a Map
     # Editor of the regions, one grid for the map, and the map. Similar Pulses
@@ -285,6 +298,12 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # Each Shade node (the buildings, the sun's steps, its place) and each map
+    # (the ground, the city, what was measured, the study area); the buildings that
+    # stand on the area, the measure to show with that of the buildings, the study
+    # area's shade and what changes there, their table, and the months and the
+    # score with their weights.
+    "47-central-park-tower-shadows.json": 19,
     # In each city the pulses and the places that name them, the activity and
     # the time chosen, and the map of both; Similar Pulses, and the rows of the
     # beats at the time chosen.
@@ -301,7 +320,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 54)) - {48, 52}
+KEPT_FOR_PORTS = set(range(43, 54)) - {47, 48, 52}
 
 
 def test_examples_present():
@@ -906,6 +925,8 @@ def test_the_wgsl_test_dataflows_drive_compute_gpgpu(basename, wanted):
 #: serve only the legacy ``docs/examples/dataflows`` fixtures.
 _DATA_DIR_ALLOWLIST = (
     "back_bay.osm.pbf",
+    # Central Park south of 79th Street, with what can shade it (example 47).
+    "central_park_south.osm.pbf",
     "chicago_loop.osm.pbf",
     "lower_mnt.osm.pbf",
     "niteroi.osm.pbf",

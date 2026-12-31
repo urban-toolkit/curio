@@ -11,6 +11,7 @@ import type { Scenario, ScenarioSet } from "../../utils/scenarios/scenarioModel"
 import type { IInteraction, IOutput, IPropagation, NodeExecOutcome } from "./flowTypes";
 import type { DataflowDocProvider } from "../collab/docProvider";
 import type { CanvasView } from "./useNotebookView";
+import type { DeleteWatch } from "./useUndoDelete";
 
 /** What a selection tag reads its node by: the view it names, of an Autark
  * node of several, if any, and its column. */
@@ -84,7 +85,11 @@ export interface FlowContextProps {
     setWorkflowGoal: (goal: string) => void;
     loading: boolean;
 
-    applyRemoveChanges: (changes: NodeRemoveChange[]) => void;
+    /** A person's delete of nodes, asked about first when it takes away what
+     *  no Undo brings back, with the connections *alsoEdges* names. */
+    applyRemoveChanges: (changes: NodeRemoveChange[], alsoEdges?: readonly string[]) => void;
+    /** What the Delete key tells as it deletes, for its message with Undo. */
+    deletes?: DeleteWatch;
     // Reviewed plan removals (dev/62): victims + their edge cascade leave in
     // one operation, without the manual "remove the edges first" guard.
     applyReviewedRemovals: (nodeIds: string[], edgeIds: string[]) => void;

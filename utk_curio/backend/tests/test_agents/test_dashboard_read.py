@@ -1,10 +1,11 @@
 """``dashboard.read``: the dataflow's dashboard as its page shows it.
 
-alice's dataflow has four tiles: a chart of the buildings' heights, placed
+alice's dataflow has five tiles: a chart of the buildings' heights, placed
 and sized, which draws the output she saved; a Python node with two controls,
-a slider a visitor may change and a text a visitor may not, whose input has
-no saved output, so the page computes it on the server; a chart of a map's
-parks, which only a browser computes; and a map that loads its own data,
+a slider a visitor may change and a text a visitor may not, which draws none
+of its input; a table of that input, which has no saved output, so the page
+computes it on the server; a chart of a map's parks, which only a browser
+computes; and a map that loads its own data,
 which the page cannot carry. An unpinned node is no tile, and a dataflow with
 no node pinned has none. bob, whom she invited to edit it, reads the same
 tiles. Nothing runs and nothing is written.
@@ -25,6 +26,7 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_hea
 
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
+TABLE = "curio.builtin/vis-simple"
 AUTARK = "curio.builtin/autk-grammar"
 BOB_TOKEN = "bob-token-for-dashboard-reads"
 #: A visitor's sign-in to the shared guest account.
@@ -47,6 +49,7 @@ def _nodes() -> list:
              {"name": "min_height", "type": "slider", "label": "Minimum height", "default": 100, "value": 150},
              {"name": "units", "type": "text", "default": "m"},
          ]}},
+        {"id": "filtered", "type": TABLE, "content": "", "dashboardPinned": True},
         {"id": "parks", "type": AUTARK, "content": _loads("parks")},
         {"id": "parks-chart", "type": CHART, "content": "{}", "dashboardPinned": True},
         {"id": "map", "type": AUTARK, "content": _loads("loop"), "dashboardPinned": True},
@@ -58,6 +61,7 @@ def _edges() -> list:
     return [
         {"id": "heights-chart", "source": "heights", "target": "chart", "targetHandle": "in"},
         {"id": "filter-tall", "source": "filter", "target": "tall", "targetHandle": "in"},
+        {"id": "filter-filtered", "source": "filter", "target": "filtered", "targetHandle": "in"},
         {"id": "parks-chart", "source": "parks", "target": "parks-chart", "targetHandle": "in"},
         {"id": "heights-unpinned", "source": "heights", "target": "unpinned", "targetHandle": "in"},
     ]
@@ -73,7 +77,8 @@ TILES = [
          {"widget": "min_height", "type": "slider", "label": "Minimum height", "value": 150, "viewersChange": True},
          {"widget": "units", "type": "text", "value": "m", "viewersChange": False},
      ],
-     "place": "automatic", "size": "automatic",
+     "place": "automatic", "size": "automatic"},
+    {"nodeId": "filtered", "title": "Simple View", "kind": "Simple View", "place": "automatic", "size": "automatic",
      "drawsFrom": [{"nodeId": "filter", "data": "computed on the server"}]},
     {"nodeId": "parks-chart", "title": "Vega-Lite", "kind": "Vega-Lite", "place": "automatic", "size": "automatic",
      "drawsFrom": [{"nodeId": "parks", "data": "computed in the browser"}]},
@@ -204,5 +209,5 @@ def test_a_hosted_guests_agent_reads_its_own_copys_dashboard(app, example):
     on_the_example = {tile["nodeId"]: tile for tile in _read(app, example.curio, example.id, example.guest, VISITOR)["tiles"]}
 
     assert tiles["chart"]["drawsFrom"] == [{"nodeId": "heights", "data": "saved"}]
-    assert tiles["tall"]["drawsFrom"] == [{"nodeId": "filter", "data": "computed on the server"}]
-    assert on_the_example["tall"]["drawsFrom"] == [{"nodeId": "filter", "data": "saved"}]
+    assert tiles["filtered"]["drawsFrom"] == [{"nodeId": "filter", "data": "computed on the server"}]
+    assert on_the_example["filtered"]["drawsFrom"] == [{"nodeId": "filter", "data": "saved"}]

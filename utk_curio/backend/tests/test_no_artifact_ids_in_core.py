@@ -72,6 +72,7 @@ NOT_SCANNED = {
     "scripts/build_example_lunchtime_sun.py": "builds the lunchtime sun example from its extract and packages",
     "scripts/build_example_mapillary.py": "builds the Mapillary sample dataset",
     "scripts/build_example_scenario_charts.py": "builds the datasets the scenario chart examples read",
+    "scripts/build_example_shadow_accrual.py": "builds the Central Park towers example from its extract and packages",
     "scripts/build_example_sideseeing.py": "builds the SideSeeing walk's datasets from its source",
     "scripts/build_example_sideseeing_corners.py": "builds the West Loop's street corners dataset from its extract",
     "scripts/build_example_storage.py": "builds the example storage datasets",

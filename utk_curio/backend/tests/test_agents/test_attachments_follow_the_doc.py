@@ -84,6 +84,29 @@ def test_a_node_removed_through_the_doc_takes_its_agent_and_transcript_with_it(
     assert not transcript.exists(), "the removed node's agent left its transcript behind"
 
 
+def test_the_listing_says_which_agents_have_a_chat_a_removal_would_take_along(
+    client, user_and_token, alice_project, tmp_curio,
+):
+    """``hasMessages``, by which the canvas asks before it deletes a node: a
+    chat goes with its node, and no Undo of the delete brings it back."""
+    from utk_curio.backend.app.agents.repositories import sessions
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    attached = _dataflow_with_an_agent_on_n1(client, token, alice_project)
+    ukey = _user_dir_key(user)
+
+    def says() -> list:
+        return [card["hasMessages"] for card in _listed(client, token, alice_project)]
+
+    assert says() == [False]
+    sessions.append_turns(ukey, alice_project, attached["sessionId"], attached["attachmentId"],
+                          [sessions.make_turn("user", "What does n1 do?")])
+    assert says() == [True]
+    sessions.clear_turns(ukey, alice_project, attached["sessionId"], attached["attachmentId"])
+    assert says() == [False]
+
+
 def test_an_agent_whose_node_is_still_there_stays(client, user_and_token, alice_project, tmp_curio):
     user, token = user_and_token
     attached = _dataflow_with_an_agent_on_n1(client, token, alice_project)

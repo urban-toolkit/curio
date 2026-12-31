@@ -115,7 +115,7 @@ def read(spec: dict, *, user_key: str, project_id: str, reader=None) -> tuple[st
             tile["controls"] = controls
         tile.update(_pairs(node))
         sources = []
-        for source_id in sorted(dashboard_payload.producers_feeding(spec, [node["id"]], packages)):
+        for source_id in sorted(dashboard_payload.tile_source_node_ids(spec, [node["id"]], packages)):
             if source_id in saved:
                 where = SAVED
             elif node_role(by_id[source_id], None, packages) == "browser":
