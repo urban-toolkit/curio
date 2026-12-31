@@ -1,10 +1,10 @@
 /**
  * What this canvas held of the nodes that left it, so that one that comes
  * back, by the Undo of a delete or a version put back, whoever did it, shows
- * the result it had, with no run. Its results are what made them, so each is
- * looked at again once the canvas has drawn the change: one that still holds
- * is Done, one that something changed since is out of date, the node's own and
- * those of the nodes it feeds (`runLevels.upToDateNodes`).
+ * the result it had, with no run. Once the canvas has drawn the change, the
+ * node's result, and those of the nodes the change joined it to, are looked at
+ * again (`runLevels.nodesWhoseResultHolds`): one that is still what made it is
+ * Done, any other is out of date.
  */
 import React, { useCallback, useMemo, useRef } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
@@ -18,7 +18,7 @@ import { restoredLine, withOutputs } from "../../utils/restoredOutputs";
 import { serverHistory } from "../history/serverHistory";
 import { useOnceDrawn } from "./agentDockAfterRemovals";
 import type { IOutput } from "./flowTypes";
-import { upToDateNodes, type Emitted } from "./runLevels";
+import { nodesWhoseResultHolds, type Emitted } from "./runLevels";
 
 /** What a node that left is built with again. */
 type Result = Pick<CreateCodeNodeOptions, "output" | "executedCode" | "opensWith">;
@@ -29,22 +29,21 @@ interface LeftNode {
     output: unknown;
 }
 
-/** The result *node* shows, whose last output is *output*. None for a node
- *  that only draws or hands on its input, which it does again once it holds
- *  it, nor for one whose run was not over. */
+/** The result *node* shows, whose last output is *output*, with the key of
+ *  what made it, by which a node edited since comes back out of date. None for
+ *  a node that only draws or hands on its input, which it does again once it
+ *  holds it, nor for one whose run was not over. */
 function resultOf(node: Node, output: unknown): Result | null {
     const shown = node.data?.output;
     if (!shown?.code || shown.code === "exec" || isPassThroughNode(node)) return null;
+    const { executedCode } = node.data;
+    if (shown.code !== "success") return { output: shown, executedCode };
     const file = sandboxArtifactId(output);
-    if (file && shown.code === "success" && isAutarkNodeType(getUnversionedFlowNodeType(node))) {
+    if (file && isAutarkNodeType(getUnversionedFlowNodeType(node))) {
         // Drawn from its result, as when its dataflow opens, not run again.
-        return {
-            output: { code: "success", content: restoredLine(file) },
-            executedCode: node.data.executedCode,
-            opensWith: file,
-        };
+        return { output: { code: "success", content: restoredLine(file), runKey: executedCode }, executedCode, opensWith: file };
     }
-    return { output: shown, executedCode: node.data.executedCode };
+    return { output: { ...shown, runKey: executedCode }, executedCode };
 }
 
 export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInputRef, markNodeExecutedRef, markNodeStaleRef }: {
@@ -94,7 +93,7 @@ export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInpu
                 const code = serverHistory()?.codeOf(node.id);
                 return code === undefined ? node : { ...node, data: { ...node.data, code } };
             });
-            const holds = upToDateNodes(nodes, reactFlow.getEdges(), emittedForInputRef.current);
+            const holds = nodesWhoseResultHolds(nodes, reactFlow.getEdges(), emittedForInputRef.current);
             for (const node of nodes) {
                 if (!due.has(node.id) || node.data?.output?.code !== "success" || isPassThroughNode(node)) continue;
                 (holds.has(node.id) ? markNodeExecutedRef : markNodeStaleRef).current(node.id);

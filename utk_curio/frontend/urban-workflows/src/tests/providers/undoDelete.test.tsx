@@ -42,6 +42,7 @@ jest.mock("vega", () => ({}), { virtual: true });
 jest.mock("vega-lite", () => ({}), { virtual: true });
 
 import FlowProvider, { useFlowContext } from "../../providers/FlowProvider";
+import { foundOn } from "../../providers/flow/useUndoDelete";
 import { useCode } from "../../hook/useCode";
 import { markBound } from "../../providers/collab/boundTexts";
 import { DataflowDocContext, type DocBinding } from "../../providers/collab/docContext";
@@ -286,7 +287,7 @@ describe("on a dataflow the server keeps", () => {
         expect(node("t").data.code).toBe(LOADED);
         // With no run: the node shows the result it had, the join holds both
         // of its inputs again, and every result still holds.
-        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a" });
+        expect(node("a").data.output).toMatchObject({ code: "success", content: "Saved to file: result-a" });
         expect(reads("t")).toEqual(["result-a", "result-b"]);
         expect(statuses()).toEqual(ALL_DONE);
         expect(node("a").data.dashboardPinned).toBe(true);
@@ -376,6 +377,23 @@ describe("on a dataflow the server keeps", () => {
         expect(node("t").data.output.content).toBe("Saved to file: result-t-again");
     });
 
+    test("a node edited since it ran comes back out of date, with the result it had", async () => {
+        await open(true);
+        await allRan();
+        const made = node("a").data.executedCode;
+        await fromAnotherTab((df) => {
+            df.nodes.find((n: any) => n.id === "a").content = "return 5\n";
+        });
+        expect(api.nodeExecStatus.a).toBe("stale");
+        await del(["a"]);
+        await undo();
+        expect(docCode("a")).toBe("return 5\n");
+        // The key of the code that made it, which a node that mounts keeps
+        // (useNodeState): with none it would take that of the code it holds.
+        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a", runKey: made });
+        expect(statuses()).toEqual({ ...ALL_DONE, a: "stale" });
+    });
+
     test("a node deleted while it ran comes back as one that has yet to run", async () => {
         await open(true);
         node("a").data.output = { code: "exec", content: "" };
@@ -395,7 +413,7 @@ describe("on a dataflow the server keeps", () => {
         });
         expect(mockShowToast).not.toHaveBeenCalled();
         await fromAnotherTab((df) => Object.assign(df, JSON.parse(JSON.stringify(before))));
-        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a" });
+        expect(node("a").data.output).toMatchObject({ code: "success", content: "Saved to file: result-a" });
         expect(reads("t")).toEqual(["result-a", "result-b"]);
         expect(statuses()).toEqual(ALL_DONE);
     });
@@ -413,7 +431,27 @@ describe("on a dataflow the server keeps", () => {
             df.nodes.find((n: any) => n.id === "b").content = "return 3\n";
         });
         expect(node("b").data.output.content).toBe("Saved to file: result-b");
-        expect(statuses()).toEqual({ a: "executed", b: "stale", t: "stale", u: "executed" });
+        // As when its code is edited in place, which marks no node below it.
+        expect(statuses()).toEqual({ ...ALL_DONE, b: "stale" });
+    });
+});
+
+describe("on a dataflow saved since the delete", () => {
+    test("Undo changes what the delete changed, and nothing of what only the server writes", () => {
+        const kept = { id: "b", type: PYTHON, x: 0, content: "return 2\n" };
+        const gone = { id: "a", type: PYTHON, x: 9, content: "return 1\n" };
+        const join = { id: "t", type: PYTHON, x: 5, content: LOADED };
+        const before = { name: "D", nodes: [gone, { ...kept, goal: "" }, join], edges: [{ id: "a-t" }, { id: "b-t", targetHandle: "in_1" }] };
+        const left = { name: "D", nodes: [{ ...kept, goal: "" }, { ...join, content: renumbered(LOADED) }], edges: [{ id: "b-t", targetHandle: "in" }] };
+        // As the server holds it: no goal on Trees, and lists of its own.
+        const now = {
+            name: "D", timestamp: 7, packages: ["curio.builtin@1"], datasets: [{ datasetId: "data.utk.parks" }],
+            nodes: [kept, left.nodes[1]], edges: left.edges,
+        };
+        expect(foundOn(now, before, left)).toEqual({
+            name: "D", timestamp: 7, packages: now.packages, datasets: now.datasets,
+            nodes: [gone, kept, join], edges: before.edges,
+        });
     });
 });
 
@@ -443,7 +481,7 @@ describe("on a dataflow not saved yet", () => {
         expect([node("t").data.code, node("t").data.defaultCode]).toEqual([TYPED, TYPED]);
         expect(node("b").position).toEqual({ x: 333, y: 44 });
         expect(reads("t")).toEqual(["result-a", "result-b"]);
-        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a" });
+        expect(node("a").data.output).toMatchObject({ code: "success", content: "Saved to file: result-a" });
         expect(statuses()).toEqual(ALL_DONE);
         expect(api.scenarios[0].nodes).toEqual(["a", "t"]);
         // The versions the delete made stay, as a branch, and the next change

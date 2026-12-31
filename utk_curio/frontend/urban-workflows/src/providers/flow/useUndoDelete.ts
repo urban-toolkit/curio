@@ -83,6 +83,24 @@ export function changedSince(left: Fields, now: Fields): boolean {
     return !same(drawnOf(left), drawnOf(now));
 }
 
+/** What a delete found, *before*, once *now* says the dataflow it *left* in a
+ *  way of its own: the canvas's leaves out what only the server writes, its
+ *  packages and datasets among it. Each entry the delete changed is as
+ *  *before* has it, and everything else as *now* does. */
+export function foundOn(now: Fields, before: Fields, left: Fields): Fields {
+    const out: Fields = { ...now };
+    for (const list of ["nodes", "edges", "scenarios", "scenarioSets"]) {
+        if (!before[list]) continue;
+        const byId = (dataflow: Fields) => new Map(((dataflow[list] ?? []) as Fields[]).map((entry) => [entry.id, entry]));
+        const was = byId(left);
+        const held = byId(now);
+        out[list] = (before[list] as Fields[]).map((entry) => (
+            held.has(entry.id) && was.has(entry.id) && same(entry, was.get(entry.id)) ? held.get(entry.id) : entry
+        ));
+    }
+    return out;
+}
+
 export function useUndoDelete({
     bridge, nodes, edges, scenarios, scenarioSets, boundTo, loadedDataflowRef, showToast, markDirty,
 }: {
@@ -126,8 +144,11 @@ export function useUndoDelete({
                 withdraw();
                 return;
             }
-            // Just bound to its doc, which says it in its own way.
-            Object.assign(offer, { bound: true, load, seen: now.changes(), left: now.dataflowNow() });
+            // Just saved, and bound to its doc.
+            const left = now.dataflowNow();
+            Object.assign(offer, {
+                bound: true, load, seen: now.changes(), left, dataflow: foundOn(left, offer.dataflow, offer.left),
+            });
             return;
         }
         if (offer.bound && offer.seen === now.changes()) return;

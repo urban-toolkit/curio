@@ -438,6 +438,16 @@ dataset and the saved dataflow. Its other buttons show while the pointer is over
 the node or the node is selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.
+
+Deleting a node takes its connections with it, and the **Delete** and
+**Backspace** keys delete every node you selected. A message says what went, such
+as `Deleted "Parks"`, with **Undo**, which brings back the nodes, their
+connections, the code of the nodes they fed, their scenarios and their results,
+and runs nothing. The message stays until something on the canvas changes, by
+you or by anyone else. After that, the version before the delete is in
+[Provenance](#provenance). Undo does not bring back the agents attached to a
+node, so Curio asks before it deletes a node whose agent has a chat.
+
 Code and specs sit in a gray box, and a code node's output is below its code.
 A node's table, such as a Data Pool's, wraps a long text over about three lines.
 A cell that ends in `…` holds more, such as a longer text or a shape's
@@ -759,7 +769,7 @@ right. Each node or connection added or removed makes a version, and so do
 each person's typing in a node once they pause or leave its editor ("Ana
 edited"), an agent's change ("Node Builder, asked by Ana") and its **Undo**
 ("Undid Dataflow Builder's change"), each **File > Save** and each version
-put back. A plan's **Undo anyway** that takes away lines someone typed first
+put back, as **Undo** puts back the one before a delete. A plan's **Undo anyway** that takes away lines someone typed first
 keeps the dataflow as it is ("Kept before the Undo") when no version holds it
 yet.
 
@@ -796,7 +806,9 @@ way.
 
 Your typing in a node is an entry too, named after you, and so is a change an
 agent made to the node's code, named after the agent, such as **Node Builder**;
-a node an agent added with its code starts with one. Open one to see when it was
+a node an agent added with its code starts with one. Deleting a node or a
+connection renumbers the inputs in the code below it, which is an entry there,
+**Node deleted** or **Connection deleted**. Open one to see when it was
 made and the code it left, and put that code back as you would a run's. The Node
 Builder and the Dataflow Builder read these histories, so you can ask either
 what changed in a node since a run.
