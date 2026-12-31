@@ -3195,6 +3195,48 @@ node.
 }
 ```
 
+### A lens
+
+A map's `lens` is a rectangle that shows other layers than the map around it.
+Drag it by its inside to move it, and by a side or a corner to resize it.
+Escape puts it back while you drag. The layers with `"isLens": true` are drawn
+inside it alone, over the layers below them, so you read a second variable in
+its place. A drag runs nothing.
+
+```json
+{
+  "layout": {"type": "horizontal", "gap": 8},
+  "map": [
+    {
+      "id": "before", "lens": {"dataRef": "study_area"},
+      "layerRefs": [{"dataRef": "input_0"}, {"dataRef": "input_1", "isLens": true}]
+    },
+    {"lens": "before", "layerRefs": [{"dataRef": "input_2"}, {"dataRef": "input_3", "isLens": true}]}
+  ]
+}
+```
+
+- **Where it starts.** `{"dataRef": "study_area"}` is the extent of a table,
+  such as a region drawn in a Map Editor node, or a raster. No layer needs to
+  draw the table. `{"bbox": [west, south, east, north]}` is a box in degrees.
+- **Where it stays.** The lens stays where you left it when the node runs
+  again. When the place it starts at moves, as a region does that you edit, the
+  lens goes there.
+- **One lens on several maps.** The maps of a node share a lens when one of
+  them has it and an `id`, and the `lens` of the others is that `id`. Drag it on
+  any of them, and it moves on all.
+- **Hidden.** `"isSkip": true` beside `dataRef` or `bbox` leaves out the lens
+  and the layers in it, so a checkbox widget there hides it. The legend then
+  shows the last layer outside the lens that is colored by value.
+
+A raster, areas, lines and points can be in a lens. A layer of buildings or
+windows cannot, since they stand up, and the node's error says so. Where a
+raster has no value, the layers below it show through: put a plain area under
+it, in the lens too, to tell the two apart. A table with no rows gives the map
+no lens, which the node says.
+
+[Example 49](examples/49-x-weather-heavy-rain.md) has one lens on three maps.
+
 ### Terrain
 
 A map's `terrain` raises its ground to the heights of a raster's band:
