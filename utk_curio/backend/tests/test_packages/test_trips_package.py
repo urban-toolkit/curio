@@ -176,6 +176,17 @@ def with_the_found(node, city):
     return {name: node(trips, _asked(case, places), **FILE)["matches"] for name, case in CASES.items() if case["queries"]}
 
 
+def test_the_datasets_are_autarks_files_without_the_neighborhood_of_each_end():
+    """Putting the city's names and miles right is the work of the node that
+    loads them, so the trips keep the file's own. The outlines are the file
+    itself: their order says which of two an end belongs to."""
+    import pyarrow.parquet as pq
+
+    assert pq.read_schema(TRIPS).names == [
+        "id", "pickup_t", "dropoff_t", "px", "py", "dx", "dy", "duration", "distance", "fare", "tip", "passengers", "dow", "hour"]
+    assert hashlib.sha256(PLACES.read_bytes()).hexdigest() == "b75c1fc7048f282c1c3f345a649dec809196851b92c1ae90f6b98f9d61821e51"
+
+
 def test_with_autarks_neighborhoods_every_query_takes_autarks_trips(recorded, with_the_files):
     others = [_name(answer) for answer, rows in _answers(recorded, with_the_files)
               if (len(rows), _digest(rows["id"])) != (answer["trips"], answer["digest"])]
@@ -509,16 +520,15 @@ def test_an_arrow_starts_in_the_newest_region_there_and_the_rows_of_a_query_ask_
 
 def test_a_place_of_several_pieces_and_a_place_asked_for_again(node):
     """A place can have a row for each of its pieces, and a layer further on
-    can ask for it again, by its name alone."""
-    import pandas as pd
-
-    area = _rough_area()
-    pieces = area.assign(place=["A", "A", "C", "D"], query=["both blocks", None, None, None])
-    out = node(_rough_trips(), {"places": pieces, "again": pd.DataFrame({"query": ["again", "again"], "place": ["A", "D"], "counts": ["start", "end"]})}, **ROUGH)
+    can ask for it again, by its name, with its shape beside it or without."""
+    pieces = _rough_area().assign(place=["A", "A", "C", "D"], query=["both blocks", None, None, None])
+    again = pieces.iloc[[0, 3]].assign(query="again", counts=["start", "end"], geometry=[pieces.geometry[0], None])
+    out = node(_rough_trips(), {"places": pieces, "again": again}, **ROUGH)
     taken = _taken(out, "corrida")
     assert taken["both blocks"] == {"a": (True, True), "b": (True, True), "c": (True, True), "d": (False, True), "e": (True, False), "g": (False, True)}
     assert taken["again"] == {**{trip: (True, False) for trip in "abce"}, "f": (False, True)}
-    assert len(out["queries"].geometry.iloc[0].geoms) == 2, "the outlines of both pieces"
+    lines = out["queries"].geometry
+    assert [len(shape.geoms) for shape in lines] == [2, 4], "each piece once, and the two triangles of D"
 
 
 def test_no_layer_no_trip_and_columns_that_a_match_has_too(node, capsys):

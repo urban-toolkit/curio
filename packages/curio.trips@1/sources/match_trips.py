@@ -106,23 +106,26 @@ def match_trips(trips, layers=None, trip="trip", start=("start_lon", "start_lat"
     if not isinstance(trips, pd.DataFrame):
         raise TypeError(f"The trips come as one table, a row for each, and not as {type(trips).__name__}. Connect it to the first circle.")
     start, end = _columns(trips, start, "start"), _columns(trips, end, "end")
-    told = [known or (columns[0] if len(columns) == 1 else None) for columns, known in ((start, start_place), (end, end_place))]
     ids = _ids(trips, trip)
+    # The column with the place of each end, when the trips give it.
+    given = [known or (columns[0] if len(columns) == 1 else None) for columns, known in ((start, start_place), (end, end_place))]
 
     places, said = _Places(), []
     rows = _rows(layers, places)
     shaped = set(rows["number"][rows["shape"].notna()])
     bare = [name for name, number in places.numbers.items() if number not in shaped]
-    if bare and None in told:
+    if bare and None in given:
         said.append(f"Places with no shape, so no end is found in them: {_listed(bare)}.")
-    told = [places.numbered(_column(trips, name)) if name else None for name in told]
+    given = [places.numbered(_column(trips, name)) if name else None for name in given]
     # The drawn regions are numbered on from the places.
     regions = (rows["number"] < 0) & (shapely.get_dimensions(rows["shape"].to_numpy()) == 2)
     rows.loc[regions, "number"] = np.arange(regions.sum()) + len(places.values)
-    starts, ends = _where(trips, start, told[0], rows, places, said, "start"), _where(trips, end, told[1], rows, places, said, "end")
+    starts = _where(trips, start, given[0], rows, places, said, "start")
+    ends = _where(trips, end, given[1], rows, places, said, "end")
     trips = trips.assign(start_place=places.named(starts.place), end_place=places.named(ends.place))
 
-    queries = [_taken(name, asked, rows, places, starts, ends, said) for name, asked in rows[rows["query"].notna()].groupby("query", sort=False)]
+    asking = rows[rows["query"].notna()].groupby("query", sort=False)
+    queries = [_taken(name, asked, rows, places, starts, ends, said) for name, asked in asking]
     if not queries:
         said.append("No row of a layer has a query, so there is one that takes every trip.")
         queries = [_Query(ALL_TRIPS, np.arange(len(trips)), *np.ones((2, len(trips)), bool), None)]
@@ -376,7 +379,9 @@ def _taken(name, asked, rows, places, starts, ends, said):
             said.insert(0, f"A row of \"{name}\" in {row.layer} has neither a place nor an area, so it takes no trip. Give it one, or set its "
                            f"counts to {ALL} to ask for every trip.")
     taken = np.flatnonzero(by_start | by_end)
-    return _Query(name, taken, by_start[taken], by_end[taken], _lines([*rows["shape"][rows["number"].isin(about)], *arrows]))
+    # A shape that two layers hold is drawn once.
+    shapes = dict.fromkeys([*rows["shape"][rows["number"].isin(about)], *arrows])
+    return _Query(name, taken, by_start[taken], by_end[taken], _lines(list(shapes)))
 
 
 def _joined(arrow, rows, places):
