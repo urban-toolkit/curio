@@ -88,5 +88,8 @@ class AutkDb {
     }
 }
 
-/** autk-db, as the stand-in. */
-export const autkDbOfMaps = { AutkDb, DEFAULT_WORKSPACE_CRS: WORKSPACE_CRS, DEFAULT_WORKSPACE_NAME: "autk" };
+/** autk-db, as the stand-in. A table that autk-db draws has a type, as each of these has. */
+export const autkDbOfMaps = {
+    AutkDb, DEFAULT_WORKSPACE_CRS: WORKSPACE_CRS, DEFAULT_WORKSPACE_NAME: "autk",
+    isRenderableTable: (table: { type?: string }) => table.type !== undefined,
+};

@@ -796,6 +796,22 @@
       }
     },
     {
+      "name": "maps that share a lens, and one whose lens starts at a box and is left out",
+      "document": {
+        "map": [
+          {
+            "id": "before", "workspace": "east", "lens": { "dataRef": "towers" },
+            "layerRefs": [{ "dataRef": "towers" }, { "dataRef": "lines", "isLens": true }]
+          },
+          { "id": "after", "workspace": "east", "lens": "before", "layerRefs": [{ "dataRef": "towers" }, { "dataRef": "lines", "isLens": true }] },
+          {
+            "id": "boxed", "workspace": "east", "lens": { "bbox": [-87.61, 41.87, -87.59, 41.89], "isSkip": true },
+            "layerRefs": [{ "dataRef": "lines", "title": "Streets", "isLens": true }]
+          }
+        ]
+      }
+    },
+    {
       "name": "plots whose axis opens a group of columns",
       "document": {
         "plot": [

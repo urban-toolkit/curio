@@ -9,7 +9,11 @@
     "linkSource": "Link source \"{source}\" is not the id (or the dataRef) of a plot of this specification.",
     "linkTarget": "Link target \"{target}\" is not the id of a map of this specification.",
     "linkLayer": "Link from \"{source}\": map \"{target}\" has no layer \"{layer}\".",
-    "linkTable": "Link from \"{source}\": map \"{target}\" draws no layer of the table \"{table}\"; name the layer."
+    "linkTable": "Link from \"{source}\": map \"{target}\" draws no layer of the table \"{table}\"; name the layer.",
+    "lensMap": "Map {map}: lens \"{id}\" is not the id of another map of this specification.",
+    "lensMissing": "Map {map}: lens \"{id}\" names a map that has no lens.",
+    "lensShared": "Map {map}: lens \"{id}\" names a map whose lens is that of \"{owner}\": name that one.",
+    "lensWorkspace": "Map {map}: lens \"{id}\" names a map of another workspace, and maps that share a lens read one."
   },
   "renamedKeys": [
     { "in": "compute[]", "key": "wglsFunction", "renamedTo": "wgslFunction" },
@@ -51,6 +55,11 @@
     "castersWithoutIds": "Shade pass \"{table}\": aggregation \"casters\" gives a row for each building: set objectIdProperty.",
     "windowNumbersTaken": "Windows pass \"{table}\": indexColumnName \"{column}\" is a column the windows have already: give their numbers another name.",
     "standOnTerrain": "Map {map}: camera.standAt needs a flat map, whose eye stands above z = 0: take terrain out.",
+    "lensPlaces": "Map {map}: lens starts at one place: set bbox or dataRef, not both.",
+    "lensNoPlace": "Map {map}: lens needs a place to start: set bbox or dataRef.",
+    "lensBox": "Map {map}: lens.bbox must be [west, south, east, north] in degrees, with west less than east and south less than north, not {bbox}.",
+    "layerInNoLens": "Layer \"{layer}\": isLens draws the layer in the lens of its map, which has none: give the map a lens.",
+    "layerAboveLens": "Layer \"{layer}\": the lens cuts what lies flat, and a layer of {type} stands up: take isLens out of it.",
     "labelsBesideGroup": "Plot \"{plot}\": axisLabels cannot be set beside a group of columns in axis, which titles its own.",
     "groupDomain": "Plot \"{plot}\": domain of the group of columns {group} must hold two numbers, [low, high], with low less than high, not {domain}."
   },
