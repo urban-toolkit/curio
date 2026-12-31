@@ -106,7 +106,7 @@ return ends
 
 - *The trips have no column ...*: set `trip`, `start` and `end` to the names the message lists.
 - *Two trips have the id ...*: name another column, or number the trips where they are loaded.
-- *... hold no longitude and latitude in degrees*: the columns hold meters, text or nothing. Turn them into degrees in the node that loads them.
+- *... hold no longitude from -180 to 180 and latitude from -90 to 90*: the columns hold meters or text. Turn them into degrees in the node that loads them.
 - *No trip has its start in any of the places*: most often the latitude is named first. Or the places are those of another city.
 - *An arrow of ... ends in no place*: draw it again from inside a place or a region to inside another, or name the two in `start_place` and `end_place`.
 - *A row of ... has neither a place nor an area*: give it one, or set its `counts` to `all`.

@@ -325,8 +325,8 @@ def _points(trips, columns):
     lon, lat = (pd.to_numeric(trips[name], errors="coerce").to_numpy(dtype=float, na_value=np.nan) for name in columns)
     there = (np.abs(lon) <= 180) & (np.abs(lat) <= 90)
     if not there.any() and trips[columns].notna().any(axis=None):
-        raise ValueError(f"The columns {columns[0]!r} and {columns[1]!r} hold no longitude and latitude in degrees, such as -46.64 and -23.54. "
-                         "Turn them into degrees where the trips are loaded, or name other columns in the node's widgets.")
+        raise ValueError(f"The columns {columns[0]!r} and {columns[1]!r} hold no longitude from -180 to 180 and latitude from -90 to 90. Turn "
+                         "them into degrees where the trips are loaded, or name other columns in the node's widgets.")
     points = np.full(len(trips), None)
     points[there] = shapely.points(lon[there], lat[there])
     return points

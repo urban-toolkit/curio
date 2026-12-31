@@ -564,7 +564,7 @@ def test_a_row_that_says_nothing_of_where_takes_no_trip(node, capsys):
     (_rough_trips, None, {"end": []}, "The end of a trip is two columns"),
     (lambda: _rough_trips().assign(corrida=3.0), None, {}, "Two trips have the id 3 in the column 'corrida'"),
     (_rough_trips, None, {"trip": "gorjeta"}, "Some trips have no id"),
-    (lambda: _rough_trips().assign(de_lon=331_000, de_lat=7_394_000), None, {}, "'de_lon' and 'de_lat' hold no longitude and latitude in degrees"),
+    (lambda: _rough_trips().assign(de_lon=331_000, de_lat=7_394_000), None, {}, "'de_lon' and 'de_lat' hold no longitude from -180 to 180"),
     (_rough_trips, lambda: {"places": _rough_area().set_crs(None, allow_override=True)}, {}, "The layer places has no coordinate system"),
     (_rough_trips, lambda: {"asked": _rough_questions().assign(counts="pickup")}, {}, "In the layer asked, counts says which end of a trip counts"),
     (_rough_trips, lambda: "places", {}, "The layers of shapes come as a dict of tables"),

@@ -2,12 +2,12 @@
   "sha256": {
     "README.md": "b11e615dc2a056bc7e1a7f104822a06c672fc79b36d6454754e12b812fa0ae8f",
     "manifest.json": "861c0324d00d92e21c3e10130348cb202355c062a72048e0687651bb777e2d31",
-    "skills/trips/SKILL.md": "db7a10d520d1d0ece5894c27987993bd7905e11429ad0e9624f4ed3bb463ef27",
+    "skills/trips/SKILL.md": "330d05cd945080719d9d3b2e76d15e54ea5838583a5887464d388f4bd1fdd71b",
     "skills/trips/evals/evals.json": "f9d8f7e33fab22dedd5133efebd01e93e92c277272e2a67ff24a01f74cfb4c9e",
     "skills/trips/evals/files/two-neighborhoods.json": "26f9c950d254f2c691221dbec1f86babe84e2803ae64b382fab2aec19e447fcd",
     "skills/trips/evals/truth.json": "78eb036cf6c2a2d1865022d7e6a669c839ebf9c6189e0b8be176864826e1ae68",
     "sources/SOURCE.json": "0c0a90d8dd21270aa3afc531fb66e0ff16ec814903c4a6c1e2c1d941d15e9c85",
     "sources/match-trips.py": "2fac01826c086095df0c999b0ff131bb128f95b13b0ca801e5f09da9523ba197",
-    "sources/match_trips.py": "2e30f3e10089bd702fc0f2dd30f181468c1e9f609d0de638b31a57f8f8ebb9c7"
+    "sources/match_trips.py": "db1ecc4f8ea876ed9f18438571cceace833f6ba6e8c0072dbabbaae218eae555"
   }
 }
