@@ -147,7 +147,7 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
 - **Designs side by side** puts the two towers against each other, number by number.
 - **Changes by row** lists each building and each piece of street that changes, the largest changes first. Trinity
   Commons loses the most view: it fills 0.21% of what the landmark sees, and 0.14% behind the slender tower. It still
-  shows in 11.5% of the looks, so only the pixels tell. Click a row, and its place lights up on both maps.
+  shows in 11.5% of the looks, so only the pixels tell. Click the row of a building, and it lights up on both maps.
 
 ## Step 6: Ask something else
 
