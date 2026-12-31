@@ -232,8 +232,9 @@ def test_a_point_drawn_in_a_new_layer_leaves_the_layer_the_map_calls_by_its_inpu
 def test_a_street_that_a_script_stored_in_meters_is_drawn_among_streets_in_degrees(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """The call names the zone of UTM, and the edit no system of its own. A map
-    handed those numbers as degrees stops, and draws no street at all."""
+    """The call names the zone of UTM, and the edit no system of its own. Read as
+    degrees, those numbers are no place: a run handed them on so, and a map drew
+    the street out of sight, or stopped."""
     from pyproj import Transformer
 
     into_utm = Transformer.from_crs("EPSG:4326", "EPSG:32616", always_xy=True)
