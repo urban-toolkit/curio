@@ -494,11 +494,9 @@ YEAR = {"period": "Whole year", "first_day": "2026-01-01", "start": "08:00", "le
 GROUND = {"measures": ["shade_minutes", "longest_shade_minutes", "shade_share"]}
 VIEW, WIDE = {"width": 760, "height": 640}, {"width": 620, "height": 360}
 
-#: id, title, goal, what it is, and its size on the canvas where it is not the default.
-NODES: list[tuple] = []
-
 
 def nodes() -> list[tuple]:
+    """Each node's id, title and goal, what it is, and its size on the canvas where it is not the default."""
     def shade_of(scenario: str) -> dict:
         return packaged(SHADE, "measure-shade", **GROUND)
 
