@@ -328,6 +328,20 @@ def close_node_menu(page) -> None:
     expect(node_menu(page)).to_have_count(0)
 
 
+def wait_for_tab_offered(page, node_id: str, tab: str, *, timeout: float = 10000) -> None:
+    """Wait until a person can go to *node_id*'s *tab* ("output"): a button of
+    its header, or a row of its menu where the header is too narrow for its
+    tabs. Every node is left at rest."""
+    node = node_locator(page, node_id)
+    if node.locator(".curio-node-tabs[hidden]").count():
+        row = open_node_menu(page, node_id).get_by_role("menuitem", name=f"Show {tab}", exact=True)
+        expect(row).to_be_visible(timeout=timeout)
+        close_node_menu(page)
+        leave_every_node(page)
+    else:
+        node.locator(f'.nav-link[data-rr-ui-event-key="{tab}"]').first.wait_for(state="visible", timeout=timeout)
+
+
 def node_menu_setting(page, node_id: str, row: str) -> bool | None:
     """Whether *row* ("Save output", "Pin to dashboard") is on in *node_id*'s
     menu; None when the menu has no such row."""

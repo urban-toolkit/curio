@@ -230,6 +230,7 @@ from .canvas_authoring import (  # noqa: F401
     open_node_menu,
     close_node_menu,
     choose_in_node_menu,
+    wait_for_tab_offered,
     node_menu_setting,
     expect_in_node_menu,
     set_in_node_menu,

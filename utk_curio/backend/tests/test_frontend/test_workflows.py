@@ -86,6 +86,7 @@ from .utils import (
     wait_for_node_settled,
     wait_for_node_still,
     wait_for_run_guard_released,
+    wait_for_tab_offered,
     watch_brush,
     ZOOMED_OUT,
     zoom_in_on,
@@ -1534,7 +1535,7 @@ class TestWorkflowCanvas:
                 output_tab = node_el.locator(
                     '.nav-link[data-rr-ui-event-key="output"]'
                 )
-                output_tab.first.wait_for(state="visible", timeout=10000)
+                wait_for_tab_offered(self.page, node.id, "output")
                 assert output_tab.count() >= 1, (
                     f"Grammar node {node.id} ({node.type}) is missing its "
                     f"output tab"
