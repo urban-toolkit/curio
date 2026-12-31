@@ -99,6 +99,10 @@ from .workflow_spec import NodeSpec, CODE_EDITOR_TYPES, parse_workflow
 _SMALLEST_NODE_JS = """() => window.__curio_reactFlow.getNodes()
     .reduce((least, node) => (node.width * node.height < least.width * least.height ? node : least)).id"""
 
+#: The names over charts and maps that run out of the window, on a canvas zoomed out.
+_NAMES_PAST_THE_WINDOW_JS = """() => [...document.querySelectorAll('[data-curio-caption-of]')]
+    .filter((el) => el.getBoundingClientRect().right > window.innerWidth).map((el) => el.textContent)"""
+
 """
 This test file is to test the loading of workflow files in the frontend.
 To watch the browser (see the menu open): run with --headed, e.g.
@@ -1691,6 +1695,9 @@ class TestWorkflowCanvas:
         # Each map that draws its image as map tiles has every one its view needs.
         assert _wait_for_map_tiles(self.page), "a map never got every map tile its view needs"
         self._save_screenshot(request)
+        # The frame fits the whole dataflow, zoomed out when it is large: no
+        # name over a chart or a map runs out of the window.
+        assert self.page.evaluate(_NAMES_PAST_THE_WINDOW_JS) == []
 
         # Each Vega-Lite chart shows whole in its node, nothing past the node's
         # right or bottom edge. A chart whose spec sets its own size keeps it,

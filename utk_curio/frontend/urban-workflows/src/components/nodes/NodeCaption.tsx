@@ -31,11 +31,13 @@ interface Place {
   /** Whether there is room for its words, or for its icon alone. */
   named: boolean;
   /** In the canvas's px: how much of it is free right over the card, and from the
-   *  card's left edge to the right of the name; how wide the card is; and how far
-   *  the dot on its top edge stands over it. */
+   *  card's left edge to the right of the name; how wide the card is; how far from
+   *  that edge the right-most node ends; and how far the dot on the card's top edge
+   *  stands over it. */
   over: number;
   wide: number;
   card: number;
+  edge: number;
   dot: number;
 }
 
@@ -59,7 +61,9 @@ function placeOf(state: ReactFlowState, id: string): Place {
     });
 
   let over = OPEN;
+  let edge = card;
   eachOther((at, right, bottom) => {
+    edge = Math.max(edge, right - left);
     if (at.y < top && at.x < left + card && right > left) over = Math.min(over, Math.max(0, top - bottom));
   });
   const place = (over - dot) * zoom >= WITH_ICON_PX ? "over" : (over + STRIP) * zoom >= LINE_PX ? "line" : null;
@@ -73,7 +77,7 @@ function placeOf(state: ReactFlowState, id: string): Place {
     if (at.x < left + card || bottom <= from || at.y - TOP_DOT - WITH_ICON_PX / zoom >= to) return;
     wide = Math.min(wide, Math.max(card, at.x - left - BESIDE));
   });
-  return { at: place, named: place !== "over" || wide * zoom >= NAMED_PX, over, wide, card, dot };
+  return { at: place, named: place !== "over" || wide * zoom >= NAMED_PX, over, wide, card, edge, dot };
 }
 
 /**
@@ -97,7 +101,7 @@ export function NodeCaption({
   const box = useRef<HTMLDivElement>(null);
   useSized(box);
   // A step of a zoom that changes none of it renders nothing.
-  const { at, named, over, wide, card, dot } = useStore((state) => placeOf(state, nodeId), samePlace);
+  const { at, named, over, wide, card, edge, dot } = useStore((state) => placeOf(state, nodeId), samePlace);
   const place = at ?? (renaming ? "line" : null);
 
   return (
@@ -110,6 +114,7 @@ export function NodeCaption({
         "--curio-caption-over": `${over}px`,
         "--curio-caption-wide": `${wide}px`,
         "--curio-caption-card": `${card}px`,
+        "--curio-caption-edge": `${edge}px`,
         "--curio-caption-dot": `${dot}px`,
       } as React.CSSProperties}
     >

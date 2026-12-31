@@ -891,6 +891,18 @@ describe("zoomed out", () => {
       expect(caption()!.style.getPropertyValue("--curio-caption-wide")).toBe(`${wide}px`);
     });
 
+    test.each([
+      ["alone on the canvas", [], 525],
+      ["with one to its right, wherever it stands", [beside(900, 5000)], 1425],
+      ["with one to its left", [beside(-900, 1000)], 525],
+      ["with one that is hidden", [beside(900, 1000, { hidden: true })], 525],
+    ])("a node %s knows where the right-most one ends, past which no name goes far", (_what, around, edge) => {
+      canvas = { around, zoom: 0.3 };
+      drawPicture();
+      expect(caption()!.style.getPropertyValue("--curio-caption-edge")).toBe(`${edge}px`);
+      expect(caption()!.style.getPropertyValue("--curio-caption-card")).toBe("525px");
+    });
+
     test("a card with no width for words, next to another, keeps its icon alone", () => {
       canvas = { around: [beside(530, 1000)], zoom: 0.08 };
       drawPicture();

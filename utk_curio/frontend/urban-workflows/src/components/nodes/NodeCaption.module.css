@@ -7,12 +7,18 @@
   --curio-caption-over: 0px;
   --curio-caption-wide: 0px;
   --curio-caption-card: 0px;
+  --curio-caption-edge: 0px;
   --curio-caption-dot: 0px;
   position: absolute;
   left: 0;
   box-sizing: border-box;
   width: max-content;
-  max-width: min(var(--curio-caption-wide), 26em);
+  /* As wide as its card at least. Past it, where the canvas is free, up to 26em, and
+     to 7em past the right-most node: a fit of the whole canvas leaves as much there. */
+  max-width: min(
+    var(--curio-caption-wide),
+    max(var(--curio-caption-card), min(26em, var(--curio-caption-edge) + 7em))
+  );
   display: flex;
   align-items: center;
   font-family: var(--curio-font-family);

@@ -58,6 +58,8 @@ SCREENSHOT_STEM = "canvas-levels"
 LOADER, CODE, CHART, NOTE, FOLDED = "levels-loader", "levels-code", "levels-chart", "levels-note", "levels-folded"
 #: A chart 80 px of the canvas under the other, as the examples stack theirs.
 BELOW = "levels-chart-below"
+#: A chart 1000 px wide, whose name is longer than a name goes past a card, and what it is besides.
+WIDE, WIDE_NAME = "levels-chart-wide", "How much shade each hour of the day has"
 #: Where a card's own strip ends, over its chart: its padding, its header and the gap under it.
 STRIP = 42
 #: A card's box in the canvas's own px, and the gap between two.
@@ -84,10 +86,11 @@ def _dataflow() -> dict:
         _node(BELOW, "curio.builtin/vis-vega", "The same hours", (2 * STEP, HEIGHT + 80), BARS),
         _node(NOTE, "curio.builtin/note", "Why mornings", (0, 450), "- The park closes at noon."),
         {**_node(FOLDED, "curio.builtin/python-computation", "Folded away", (STEP, 450), "return [1]\n"), "minimized": True},
+        _node(WIDE, "curio.builtin/vis-vega", WIDE_NAME, (STEP, 900), BARS),
     ]
     for node in nodes:
-        node.update(width=WIDTH, height=HEIGHT)
-    return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), _edge(CODE, CHART), _edge(CODE, BELOW)])
+        node.update(width=1000 if node["id"] == WIDE else WIDTH, height=HEIGHT)
+    return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), *(_edge(CODE, chart) for chart in (CHART, BELOW, WIDE))])
 
 
 def _enter(page, app_frontend, current_server, username: str) -> None:
@@ -134,9 +137,12 @@ _SHOWN_JS = """(id) => {
     const caption = document.querySelector(`[data-curio-caption-of="${id}"]`);
     const stand = caption || node.querySelector('[data-curio-node-summary]');
     const zoom = window.__curio_reactFlow.getViewport().zoom;
+    // What has no room beside a name wraps out of the sight of the box they share.
     const words = (kind) => {
         const el = stand && stand.querySelector(`[data-curio-summary-${kind}]`);
-        return seen(el) ? el.textContent.trim() : null;
+        if (!seen(el)) return null;
+        const [, top, , bottom] = box(el), [, from, , to] = box(el.parentElement);
+        return top < to - 2 && bottom > from + 2 ? el.textContent.trim() : null;
     };
     const name = stand && stand.querySelector('[data-curio-summary-name]');
     const card = node.querySelector('.curio-node-card');
@@ -200,7 +206,7 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     expect(page.locator("[data-curio-node-summary] [data-curio-node-mark]")).to_have_count(0)
 
     run_all_and_wait(page)
-    for node_id in (CHART, BELOW):
+    for node_id in (CHART, BELOW, WIDE):
         wait_for_node_done(page, node_id, node_type="vis-vega")
     park_pointer(page)
 
@@ -237,6 +243,11 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     assert page.evaluate(_TOP_DOT_UNDER_JS, BELOW), "the dot on the lower chart's top edge is drawn over its name"
     assert 20 <= page.evaluate(_CHIP_ICON_JS, FOLDED) <= 24
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="far-out", fit_reactflow=False)
+
+    # A name has its card's whole width, and says what the node is where that fits.
+    _at(page, 0.35, WIDE)
+    wide = _shown(page, WIDE)
+    assert (wide["name"], wide["type"], wide["whole"]) == (WIDE_NAME, "Vega-Lite", True), wide
 
     # A card of 71 by 47 px still has room for a name of two lines.
     _at(page, 0.135)
