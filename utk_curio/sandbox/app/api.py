@@ -312,7 +312,7 @@ def get_artifact():
     sandbox's isolation is on (``reads/geo_open.py``), and its envelope is
     the one that read writes (:func:`_envelope_read_in_a_child`); a geo
     table asked for by its first ``maxRows`` rows is read no further. With
-    ``withoutRows``, each table is its columns alone
+    ``withoutRows``, each table inside a dict or a list is its columns alone
     (:func:`~utk_curio.sandbox.util.parsers.without_rows`). A hosted instance whose isolated
     runner cannot start answers 503 ``runner-unavailable`` instead, as does
     any sandbox whose zygote exited and cannot start again.

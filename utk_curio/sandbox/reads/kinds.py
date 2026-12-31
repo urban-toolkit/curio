@@ -63,7 +63,7 @@ def artifact_envelope(values, options, folder):
     (``envelopes.with_stored_names``). A geo table read as its first rows
     (``reads.FirstRows``) is answered as ``/get`` answers a page of a
     table: ``preview``, ``previewRows`` and ``totalRows`` beside them. With
-    ``withoutRows``, each table is its columns alone
+    ``withoutRows``, each table inside a dict or a list is its columns alone
     (``parsers.without_rows``)."""
     from utk_curio.sandbox.reads import ENVELOPE_FILE, FirstRows, written_now
     from utk_curio.sandbox.util import envelopes

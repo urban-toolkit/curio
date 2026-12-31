@@ -1372,7 +1372,7 @@ def read_artifact_value(
     reads an input (``parsers.load_artifact``), for the account *account*
     and the accounts whose files it reads for it, *owners*, as the run that
     reads that input is made (``sandbox_client.sandbox_request``). Each
-    table it holds is its columns alone, with no rows. Raises
+    table inside a dict or a list is its columns alone, with no rows. Raises
     :class:`InputReadError` when the sandbox refuses it, or it holds more
     than :data:`INPUT_VALUE_MAX_BYTES`."""
     params = {"fileName": name, "sessionId": session_id, "withoutRows": 1}
