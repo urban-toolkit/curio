@@ -2092,11 +2092,11 @@
         ],
         "set": "set-towers",
         "context": [
+          "the-area",
+          "city-ground",
           "city-buildings",
           "city-layers",
-          "the-area",
-          "days-and-hours",
-          "city-ground"
+          "days-and-hours"
         ],
         "outcomes": [
           "study-area-shade",
@@ -2120,12 +2120,12 @@
         ],
         "set": "set-towers",
         "context": [
+          "the-area",
+          "city-ground",
           "city-buildings",
           "city-layers",
-          "the-area",
-          "days-and-hours",
-          "city-ground",
-          "study-area"
+          "study-area",
+          "days-and-hours"
         ],
         "outcomes": [
           "study-area-shade",
@@ -2148,11 +2148,11 @@
         ],
         "set": "set-towers",
         "context": [
+          "the-area",
+          "city-ground",
           "city-buildings",
           "city-layers",
-          "the-area",
-          "days-and-hours",
-          "city-ground"
+          "days-and-hours"
         ],
         "outcomes": [
           "study-area-shade",
