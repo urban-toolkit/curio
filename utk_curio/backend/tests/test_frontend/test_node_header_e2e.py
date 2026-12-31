@@ -176,6 +176,16 @@ def _same(one, other, px: float = 0.6) -> bool:
     return all(abs(a - b) <= px for a, b in zip(one, other))
 
 
+# Gives the page the styles a touch screen has, where nothing hovers: the rules
+# for a pointer that does no longer hold. Returns how many there were.
+_NOTHING_HOVERS_JS = """() => {
+    const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
+        .filter((rule) => rule instanceof CSSMediaRule && /\\(hover:\\s*hover\\)/.test(rule.conditionText));
+    for (const rule of rules) rule.media.mediaText = 'not all';
+    return rules.length;
+}"""
+
+
 def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
     app_frontend: "FrontendPage", current_server: str, page, capsys,
 ):
@@ -230,10 +240,7 @@ def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
         check(not pressed, f"hidden, {pressed} take a press")
 
     # A finger shows nothing before it lands: on a touch screen a hidden tab takes none either.
-    page.context.new_cdp_session(page).send("Emulation.setDeviceMetricsOverride", {
-        **page.viewport_size, "deviceScaleFactor": 1, "mobile": True,
-    })
-    assert page.evaluate("() => matchMedia('(hover: none)').matches"), "the page is on no touch screen"
+    assert page.evaluate(_NOTHING_HOVERS_JS), "the page has no rule for a pointer that hovers, and Node.css has one"
     for node_id in (PYTHON, CHART, PINNED):
         frame_node(page, node_id, zoom=1.0)
         park_pointer(page, bare=True)
