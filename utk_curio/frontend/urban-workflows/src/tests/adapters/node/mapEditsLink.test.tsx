@@ -453,15 +453,21 @@ test("on a map the node feeds but is not linked to, the edits show and a click s
   }
 });
 
-test("a layer the node makes is drawn on top of the map once it has features", async () => {
+test("a layer the node makes is drawn on top of the map once it has features, and under the layers in the map's lens", async () => {
   const centers = { name: "cooling_centers", geometry: "Point" as const };
   const tables = () => (grammarRuns[grammarRuns.length - 1]?.spec?.map?.layerRefs ?? []).map((ref: any) => ref.dataRef);
   await mountCanvas({ settings: { ...KEYED, newLayers: [centers] } }).playMap();
   expect(tables()).toEqual(["input_0"]);
   cleanup();
   const library = { op: "add" as const, layer: "cooling_centers", id: "c1", geometry: { type: "Point", coordinates: [0.5, 0.5] }, values: {} };
-  await mountCanvas({ settings: { ...KEYED, newLayers: [centers], edits: [library] } }).playMap();
+  const canvas = mountCanvas({ settings: { ...KEYED, newLayers: [centers], edits: [library] } });
+  await canvas.playMap();
   expect(tables()).toEqual(["input_0", "cooling_centers"]);
+  // A lens that starts at the layer drawn would open under it, and show nothing.
+  const inLens = { dataRef: "input_0", title: "in the lens", isLens: true };
+  const spec = { map: { lens: { dataRef: "cooling_centers" }, layerRefs: [{ dataRef: "input_0", isPick: true }, inLens, { dataRef: "input_0", title: "outlines" }] } };
+  await act(async () => { await canvas.playMapWith(JSON.stringify(spec)); });
+  expect(tables()).toEqual(["input_0", "cooling_centers", "input_0", "input_0"]);
 });
 
 test("Delete removes the picked features and Escape clears the pick, while the body, not a field, has the keys", async () => {

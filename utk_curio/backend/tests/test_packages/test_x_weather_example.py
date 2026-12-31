@@ -3,7 +3,7 @@
 The first tests read the file. Loading alone knows the variables, the schemes,
 the place and the dates: no other node names one, in its code or its settings,
 and each menu opens on a choice that is right for any runs. The two maps are
-one box twice, but for the scheme its menu opens on.
+one box twice, but for the scheme its menu opens on. The maps share one lens.
 
 The others run the dataflow's Python nodes as the sandbox runs them, in the
 order of its edges, on the runs Curio ships:
@@ -77,6 +77,17 @@ def test_the_two_maps_are_one_box_twice_but_for_the_scheme_they_open_on():
     (first,), (second,) = [box["scheme"]["metadata"]["widgets"] for box in boxes]
     assert (first["default"], second["default"]) == ("the first", "the second") and {**first, "default": "the second"} == second
     assert boxes[0]["scheme"]["content"] == boxes[1]["scheme"]["content"]
+
+
+def test_the_three_maps_share_one_lens_that_starts_at_the_region():
+    """In it, and nowhere else, each shows the second variable over a plain sheet. The tick leaves it out."""
+    for hidden in (True, False):
+        maps = json.loads(resolved("three-maps", {("three-maps", "hidden"): hidden}, [None] * len(WIRED["three-maps"]), "json", "autk-grammar"))["map"]
+        assert [(one["id"], one["lens"]) for one in maps] == [
+            ("map-1", {"dataRef": "area", "isSkip": hidden}), ("map-2", "map-1"), ("map-1-less-map-2", "map-1")]
+        inside = [[ref["dataRef"] for ref in one["layerRefs"] if ref.get("isLens")] for one in maps]
+        assert inside == [["sheet", f"input_{slot}"] for slot in (3, 4, 5)]
+        assert [WIRED["three-maps"][slot] for slot in (3, 4, 5)] == ["map-1-lens", "map-2-lens", "lens-difference"]
 
 
 def test_the_nodes_of_ensembles_have_no_widget_that_does_nothing():
@@ -175,6 +186,14 @@ def _at(table, hour=STORM, **where):
     for column, value in where.items():
         rows = rows[rows[column] == value]
     return rows
+
+
+def _in_the_region(run, raster):
+    """The values of a raster's first band in the cells whose middles lie in the region, where the lens opens."""
+    from rasterio.features import geometry_mask
+
+    area = run.of("drawn-region")["area"].to_crs(raster.crs)
+    return raster.read(1)[geometry_mask(area.geometry, raster.shape, raster.transform, invert=True)]
 
 
 def _by_scheme(run, column="value", hour=STORM, **how) -> dict:
@@ -283,19 +302,21 @@ def test_few_runs_see_much_rain(run, walkthrough):
 
 
 def test_the_lens_shows_the_k_index_the_walkthrough_gives(run, walkthrough):
-    """In the region alone, with no value where the ground is too high."""
+    """In every cell, with no value where the ground is too high. The walkthrough's numbers are those of the region, where the lens opens."""
     import numpy as np
 
     swapped = {("two-variables", "first"): "K-index", ("two-variables", "second"): "Rain"}
     shares = {scheme: round(share) for scheme, share in _by_scheme(run, settings=swapped).items()}
     assert shares == {"WSM6": 29, "Kessler": 94, "Goddard": 18, "Eta (Ferrier)": 13, "All": 38}
     assert "94% of the cells of Kessler's runs, and 13 to 29% of the other schemes'" in walkthrough
-    lens = run.of("map-2-lens").read(1)
-    assert np.isfinite(lens).sum() == 1061 and np.nanmax(lens) == 100
+    lens = run.of("map-2-lens")
+    here = _in_the_region(run, lens)
+    assert (lens.shape, here.size, np.isfinite(here).sum(), np.nanmax(here)) == ((57, 96), 1120, 1061, 100)
+    assert np.isfinite(lens.read(1)).sum() > 4 * 1061
     # With a condition, the lens counts the runs that reach the first variable's limit, which are fewer.
     given = run.of("map-2-lens", settings={**swapped, **_set(given=True)})
     assert given.descriptions[0].startswith("Rain: share that reaches 10 mm, of the runs whose condition reaches 35") and 0 < np.nanmin(given.read(2)[given.read(2) > 0]) < 40
-    both = [float(np.nanmean(run.of(f"{which}-lens", settings={**swapped, **_set(given=True)}).read(1))) for which in MAPS]
+    both = [float(np.nanmean(_in_the_region(run, run.of(f"{which}-lens", settings={**swapped, **_set(given=True)})))) for which in MAPS]
     assert [round(mean, 1) for mean in both] == [0.1, 8.2] and "In the region it is 8% on average for Kessler, and 0.1% for WSM6." in walkthrough
 
 
@@ -441,10 +462,10 @@ def test_another_ensemble_as_rough_as_a_real_one_runs_through_every_other_node(r
     # At t = 2, run 11 has 2, 3 and 4 of wind and run 13 has 6, 7 and 8: a half of them reach 4 in two cells, and both in the third. Runs 12 and 14 reach it everywhere.
     assert of("map-1-runs").read(1).tolist() == [[50, 50, 100]] * 2 and of("map-2-runs").read(1).tolist() == [[100, 100, 100]] * 2
     assert of("map-difference").read(1).tolist() == [[-50, -50, 0]] * 2
-    # In the region, the snow of run 11 is 1, then a gap, and that of run 13 is 21 and 22.
-    lens = of("map-1-lens").read()
-    assert np.isnan(lens[0][:, 0]).all() and lens[0][:, 1:].tolist() == [[50, 100]] * 2 and lens[1][:, 1:].tolist() == [[2, 1]] * 2
-    assert np.isnan(of("lens-difference").read(1)[:, 0]).all() and of("lens-difference").read(1)[:, 1:].tolist() == [[-50, 0]] * 2
+    # The snow of run 11 is 0 and 1, then a gap, and that of run 13 is 20, 21 and 22: a half reach 10, and then the one that is there.
+    share, runs = of("map-1-lens").read()
+    assert share.tolist() == [[50, 50, 100]] * 2 and runs.tolist() == [[2, 2, 1]] * 2
+    assert of("lens-difference").read(1).tolist() == [[-50, -50, 0]] * 2
 
     # Over the region, 3 of the 4 values of the first group reach the limit, all of the second's, and 9 of 10 of all five runs'.
     groups = of("by-scheme")
@@ -457,6 +478,8 @@ def test_another_ensemble_as_rough_as_a_real_one_runs_through_every_other_node(r
     edge = of("region-edge")
     assert edge["edge"].geometry.area.tolist()[0] == pytest.approx(4000 * 10, rel=0.01) and edge["edge"].geometry.isna().tolist() == [False, True]
     assert edge["area"].equals(given["region-and-borders"]["area"])
+    # The sheet covers the whole place.
+    assert edge["sheet"].geometry.geom_type.tolist() == ["Polygon"] and edge["sheet"].geometry.area.tolist() == [1500 * 1000]
 
     # A process whose schemes are texts, and each table as the sandbox keeps it: a column holds one kind of value.
     soil = _at(run.of("by-scheme", given=given, settings=_set(process="Soil", shows="Mean")), 12)

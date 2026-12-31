@@ -12,7 +12,7 @@
  * `whyDatabase` is the one rule for it.
  */
 import { listOf } from '../../contracts/autkGrammar';
-import { rowsAsGiven, tableKeyOf } from '../../utils/autkInput';
+import { lensPlacesAlone, rowsAsGiven, tableKeyOf } from '../../utils/autkInput';
 import { autkTableKey, autkWorkspaceOf } from './autkDataCompile';
 import { anyCorner, hasCorner } from './autkLayersInMemory';
 import { mapEntries, mapLayerRefs } from './autkViews';
@@ -99,7 +99,9 @@ export function whyDatabase(spec: any, onlyDraws: boolean, core: Core): string |
     if (unknown) return `only it knows ${unknown.coordinateFormat}, the system of ${tableKeyOf(unknown)}, where a map knows EPSG:4326`;
     const bare = sources.find((source) => !featuresOf(source).some(hasCorner));
     if (bare) return `no row of ${tableKeyOf(bare)} has a shape`;
-    const [first, ...later] = sources;
+    // Where a lens starts is read from its table's rows as given, so a cut there changes nothing.
+    const lensPlaces = lensPlacesAlone(spec);
+    const [first, ...later] = sources.filter((source) => !lensPlaces.has(tableKeyOf(source)));
     if (later.length === 0) return null;
     try {
         const cut = cutToFirst(first, later, core);
