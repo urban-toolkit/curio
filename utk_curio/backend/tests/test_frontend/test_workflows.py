@@ -1048,6 +1048,7 @@ class TestWorkflowCanvas:
 
             # if Pool node, wait for its data table to show
             if node.type == "DATA_POOL":
+                zoom_in_on(self.page, node.id)
                 data_table = node_el.locator("td.MuiTableCell-root")
                 # The pool shows data from an upstream node; for autk-grammar
                 # examples that data section parses city-scale PBFs server-side,
@@ -1342,6 +1343,7 @@ class TestWorkflowCanvas:
                     f'[id="grammarJsonEditor{node.id}"], '
                     f'[id="vega-editor_{node.id}"]'
                 )
+                zoom_in_on(self.page, node.id)
                 grammar_editor.first.wait_for(state="visible", timeout=15000)
                 assert grammar_editor.count() >= 1, (
                     f"Grammar node {node.id} ({node.type}) is missing its "

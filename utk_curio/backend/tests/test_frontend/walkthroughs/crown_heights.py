@@ -596,7 +596,13 @@ def _select(ctx: Ctx, node_id: str) -> None:
     pointer shows it."""
     page = ctx.page
     node = node_locator(page, node_id)
-    name = node.locator("[data-curio-node-title]")
+    # In its header, or zoomed out in its summary or over its map.
+    name = page.locator(", ".join((
+        f'.react-flow__node[data-id="{node_id}"] [data-curio-node-title]:visible',
+        f'.react-flow__node[data-id="{node_id}"] [data-curio-summary-name]:visible',
+        f'[data-curio-caption-of="{node_id}"] [data-curio-summary-name]:visible',
+    )))
+    expect(name).to_have_count(1)
     box = name.bounding_box()
     assert box, f"node {node_id} shows no name"
     at = {"x": min(8.0, box["width"] / 2), "y": box["height"] / 2}

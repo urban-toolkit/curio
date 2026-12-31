@@ -90,6 +90,8 @@ from .utils import (
     viewport_will_change,
     wait_for_node_done,
     watch_viewport_hint,
+    zoom_in_on,
+    ZOOMED_OUT,
 )
 
 if TYPE_CHECKING:
@@ -468,6 +470,7 @@ def test_the_editor_restores_saved_outputs_on_reload(
     # Without a Play: the producer's saved output reached the pool, the pool
     # rendered it, and the chart drew it.
     _chart_drew(page)
+    zoom_in_on(page, POOL)
     pool_table = node_locator(page, POOL).locator("table").first
     pool_table.wait_for(state="visible", timeout=45000)
     rows = pool_table.locator("tbody tr")
@@ -1852,6 +1855,9 @@ def _gpu_spec() -> dict:
 
 def _a_cell_reads(page, text: str, *, timeout: float = 120000) -> None:
     """A cell of the Data Pool's table reads *text*, whole."""
+    # On the canvas zoomed out; a dashboard's tiles are always whole.
+    if page.locator(ZOOMED_OUT).count():
+        zoom_in_on(page, POOL)
     table = node_locator(page, POOL).locator("table").first
     cell = table.locator("td").filter(has_text=re.compile(rf"^\s*{re.escape(text)}\s*$"))
     expect(cell.first).to_be_visible(timeout=timeout)

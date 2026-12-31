@@ -28,6 +28,7 @@ from ..utils import (
     wait_for_node_done,
     wait_for_run_all_to_end,
     watch_run_all,
+    zoom_in_on,
 )
 from .framework import Ctx, walkthrough
 from .steps import first_node_of_type, frame_until_on_top
@@ -267,6 +268,7 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
     play_node(page, node_id)
 
     fallback = compute.locator('[role="alert"]')
+    zoom_in_on(page, compute_id)
     fallback.first.wait_for(state="visible", timeout=45000)
     ctx.focus(fallback.first, hold=1800)
     ctx.say("It says what is missing, and what to do",
@@ -387,6 +389,7 @@ def run_all_survives_a_failed_node(ctx: Ctx) -> None:
     # run (#603): the map says which node it waits on.
     compute_id = first_node_of_type(AUTARK_EXAMPLE, "autk-grammar", containing='"compute"')
     compute = page.locator(f'.react-flow__node[data-id="{compute_id}"]')
+    zoom_in_on(page, compute_id)
     compute.locator('[role="alert"]').first.wait_for(state="visible", timeout=45000)
     expect(autark).to_contain_text("The node feeding this one", timeout=45000)
 
