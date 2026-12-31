@@ -600,6 +600,57 @@ def _restore_frame_from_parquet(frame, encoded_object_columns, geometry_col=None
 
     return frame
 
+class FirstRows:
+    """The first rows of a stored table, as a preview reads them
+    (:func:`stored_table`): *frame*, those rows; *total*, the rows the table
+    has; and *levels*, what the file of a plain table stores of its index
+    levels (:func:`stored_index_levels`), which a few rows cannot tell."""
+
+    def __init__(self, frame, total, levels=None):
+        self.frame = frame
+        self.total = total
+        self.levels = levels
+
+def stored_table(kind, source, encoded_object_columns, frame_metadata, rows=None):
+    """The table of *kind*, ``dataframe`` or ``geodataframe``, that the
+    Parquet file *source*, a path or a file object, keeps, with what the
+    store keeps beside it: *encoded_object_columns*, the columns the file
+    holds as JSON text (:func:`_restore_frame_from_parquet`), and
+    *frame_metadata*. The one read of a stored table, the server's
+    (``parsers.load_from_duckdb``) and that of a run's or a read's own
+    process (``child.rebuild_input``). A geo table is opened where
+    ``reads/geo_open.py`` allows it.
+
+    With *rows*, its first *rows* rows alone (:class:`FirstRows`), read from
+    the file and no further. An index level the file keeps as JSON text is
+    then decoded, or kept as its text, as its whole column in the file
+    decides (:func:`level_holds_labels`, which scans that column a batch at a
+    time), as a read of the whole table does: a dict past the first rows
+    keeps it as text."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    if kind == "geodataframe":
+        from utk_curio.sandbox.reads import geo_open
+
+        frame = geo_open.geoframe(source, rows=rows)
+        frame = _restore_frame_from_parquet(
+            frame, encoded_object_columns, geometry_col=active_geometry_name(frame),
+        )
+        restore_geo_table_metadata(frame, frame_metadata)
+        return frame if rows is None else FirstRows(frame, pq.read_metadata(source).num_rows)
+    if rows is None:
+        frame = _restore_frame_from_parquet(pd.read_parquet(source), encoded_object_columns, source=source)
+        return restore_table_metadata(frame, frame_metadata)
+    with pq.ParquetFile(source) as parquet_file:
+        schema, total = parquet_file.schema_arrow, parquet_file.metadata.num_rows
+        batches = [next(parquet_file.iter_batches(batch_size=rows))] if rows > 0 and total > 0 else []
+        frame = _restore_frame_from_parquet(
+            pa.Table.from_batches(batches, schema=schema).to_pandas(),
+            encoded_object_columns, source=schema, whole=parquet_file,
+        )
+    return FirstRows(restore_table_metadata(frame, frame_metadata), total, stored_index_levels(schema))
+
 # Suffix for the parquet object-column decode sidecar. Distinct from
 # ``file_meta``'s ``<file>.meta.json`` counts sidecar. They live next to the
 # same data file and must not clobber each other.
@@ -1566,10 +1617,9 @@ def level_holds_labels(parquet_file, column):
     that keeps an index level there as JSON text, holds index labels alone:
     what :func:`_decoded_level` decides of all its values, decided without
     holding them. The agents' first rows of a dataset
-    (``tabular_preview.first_parquet_rows``) and the JSON route's read of a stored
-    table's first rows (``parsers.load_tabular_preview_from_duckdb``) ask
-    this, and keep the level as its JSON text when it is False, as a reader
-    of the whole level does.
+    (``tabular_preview.first_parquet_rows``) and the read of a stored table's
+    first rows (:func:`stored_table`) ask this, and keep the level as its
+    JSON text when it is False, as a reader of the whole level does.
 
     The column is read a batch at a time, never whole. Only text that
     starts with ``{``, or starts with ``[`` and holds ``{``, after JSON's

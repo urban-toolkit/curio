@@ -14,7 +14,7 @@ jest.mock("../../services/api", () => ({
 
 import { normalizeWidgets, type WidgetDef } from "../../utils/widgets/widgetModel";
 import { datasetWidgetIds, pickedDropRefusal } from "../../utils/widgets/datasetWidgets";
-import { waitsForData, resolveReferences, withPickedValues } from "../../utils/references/codeReferences";
+import { menuChoices, waitsForData, resolveReferences, withPickedValues } from "../../utils/references/codeReferences";
 import { readInputValue } from "../../utils/references/inputScope";
 
 const CHOICES = {
@@ -80,6 +80,20 @@ describe("the value on the circle a widget is picked by", () => {
     mockFetchPreviewData.mockResolvedValue({ data: settings, dataType: "dict", filename: "art-settings" });
     await expect(readInputValue({ path: "art-settings", dataType: "dict" })).resolves.toEqual(settings);
     expect(mockFetchPreviewData).toHaveBeenCalledWith("art-settings");
+  });
+
+  test("a menu lists every text under a key of a dict, beside a table the preview cut", async () => {
+    const names = Array.from({ length: 5000 }, (_, i) => `name ${i}`);
+    mockFetchPreviewData.mockResolvedValue({
+      dataType: "dict",
+      data: {
+        trips: { dataType: "dataframe", data: { fare: [1, 2] }, preview: true, previewRows: 2, totalRows: 200_000 },
+        names: { dataType: "list", data: names.map((data) => ({ dataType: "str", data })) },
+      },
+    });
+    const value = await readInputValue({ path: "art-lists", dataType: "dict" });
+    const [menu] = normalizeWidgets([{ name: "place", type: "choice", default: "", options: { choicesFrom: "input_0.names" } }]);
+    expect(menuChoices(menu, { slot: 0, dataType: "dict", value })).toEqual({ choices: names, problem: null });
   });
 
   test("a text a Python node returned is read as the text", async () => {

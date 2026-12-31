@@ -148,8 +148,8 @@ class KeptSessionsTestCase(unittest.TestCase):
         step = new_session_id()
 
         self.assertEqual(parsers.load_artifact(made, session_id=step)["count"].tolist(), [3, 7, 5])
-        _preview, total = parsers.load_tabular_preview_from_duckdb(made, 2, session_id=step)
-        self.assertEqual(total, 3)
+        preview = parsers.load_artifact(made, session_id=step, rows=2)
+        self.assertEqual((preview.frame["count"].tolist(), preview.total), ([3, 7], 3))
         with TemporaryDirectory() as scratch:
             staged = staging.stage_input(made, scratch, session_id=step)
             self.assertEqual(staged["kind"], "dataframe")
@@ -165,7 +165,7 @@ class KeptSessionsTestCase(unittest.TestCase):
             with self.assertRaises(KeyError):
                 parsers.load_artifact(art_id, session_id=session)
             with self.assertRaises(KeyError):
-                parsers.load_tabular_preview_from_duckdb(art_id, 2, session_id=session)
+                parsers.load_artifact(art_id, session_id=session, rows=2)
             with TemporaryDirectory() as scratch, self.assertRaises(KeyError):
                 staging.stage_input(art_id, scratch, session_id=session)
 

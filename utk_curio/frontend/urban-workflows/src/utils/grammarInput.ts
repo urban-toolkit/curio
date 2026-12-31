@@ -512,7 +512,12 @@ export function framesFromPayload(value: any, opts: RasterOptions = {}): {
         : undefined;
       // The workspace a record of a table in another one than the default names.
       const workspace = isObject(record) && record.geojson ? autkWorkspaceOf(record) : undefined;
-      frames.push(frameOf("geodataframe", fc, null, null, { fromBundle: true, index, name, layerType, workspace }));
+      // A Python list's GeoDataFrame comes in its own envelope, which says how
+      // many rows it has when a preview cut it.
+      frames.push({
+        ...frameOf("geodataframe", fc, null, null, { fromBundle: true, index, name, layerType, workspace }),
+        ...previewCounts(item),
+      });
     });
     return { frames, refs, skipped };
   }

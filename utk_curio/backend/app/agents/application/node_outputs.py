@@ -29,9 +29,10 @@ MAX_BYTES = 512_000
 
 #: What :func:`first_rows` answers for an output past :data:`MAX_BYTES`.
 TOO_LARGE = "too-large"
-#: The types of the stored outputs a read takes whole, however many rows are
-#: asked for: a list, a dict and a bundle kept as one output.
-READ_WHOLE = ("list", "dict", "outputs")
+#: The types of the stored outputs a read may take whole, however many rows
+#: are asked for: a list and a dict, which a node's plain JSON is. Tables in
+#: one are read by their first rows, as those of a tuple are.
+READ_WHOLE = ("list", "dict")
 
 
 def output_names(ref: dict) -> list[str]:

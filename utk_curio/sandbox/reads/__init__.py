@@ -218,19 +218,11 @@ def artifact(art_id, *, session_id=None, saved_path=None, rows=None, saved_first
     """An input: the stored output *art_id*, read under *session_id*, or a
     dataflow's saved output from its own file, *saved_path*, which only the
     backend names (``parsers.load_artifact``): when the store does not have
-    it, or, with *saved_first*, before the store is asked. With *rows*, a geo
-    table is read as its first *rows* rows alone (:class:`FirstRows`)."""
+    it, or, with *saved_first*, before the store is asked. With *rows*, each
+    table in it, at any depth, is read as its first *rows* rows alone
+    (``codec.FirstRows``)."""
     item = {"artifact": str(art_id), "session": session_id, "saved": saved_path, "rows": rows}
     return {**item, "saved_first": True} if saved_first and saved_path else item
-
-
-class FirstRows:
-    """The first rows of a table a read was given (:func:`artifact`'s
-    *rows*): *frame*, those rows, and *total*, the rows the table has."""
-
-    def __init__(self, frame, total):
-        self.frame = frame
-        self.total = total
 
 
 def node_input(file_path, data_type, *, session_id=None, saved_paths=None) -> dict:
@@ -709,9 +701,9 @@ def run_in_a_child(read_request, folder) -> dict:
 
 def _rebuilt(spec, folder, accounts=()):
     """The value of the staged input *spec*: a staged file's path, or what
-    ``child.rebuild_input`` makes of an artifact or a node's input; a geo
-    table staged with ``rows`` as its first rows (:class:`FirstRows`), read
-    no further. A raster opens the files of *accounts*
+    ``child.rebuild_input`` makes of an artifact or a node's input, each
+    table staged with ``rows`` its first rows (``codec.FirstRows``), read no
+    further. A raster opens the files of *accounts*
     (``own_files.own_raster``)."""
     from utk_curio.sandbox.isolation.child import rebuild_input
     from utk_curio.sandbox.util import own_files
@@ -720,12 +712,6 @@ def _rebuilt(spec, folder, accounts=()):
         return own_files.own_raster(os.path.join(folder, spec["file"]), accounts, folder)
     if spec.get("kind") == HELD_FILE:
         return os.fdopen(spec["fd"], "rb")
-    if spec.get("rows") is not None:
-        import pyarrow.parquet as pq
-
-        with pq.ParquetFile(os.path.join(folder, spec["file"])) as parquet_file:
-            total = parquet_file.metadata.num_rows
-        return FirstRows(rebuild_input(spec, folder), total)
     return rebuild_input(spec, folder, accounts)
 
 
@@ -784,15 +770,12 @@ def _read_here(kind, inputs, options) -> ReadResult:
 
 def _loaded(item, folder, slot):
     """The value of the input *item*, the read's *slot*, read in this
-    process: an artifact as ``parsers.load_artifact`` reads it, a geo table
-    asked for by its first rows as those rows of the whole
-    (:class:`FirstRows`), a file as its path, bytes the read was handed as
-    the path of the file they are written to in *folder*
-    (:func:`_write_bytes_file`), and a node's input as an isolated run's
-    child rebuilds it."""
+    process: an artifact as ``parsers.load_artifact`` reads it, a file as its
+    path, bytes the read was handed as the path of the file they are written
+    to in *folder* (:func:`_write_bytes_file`), and a node's input as an
+    isolated run's child rebuilds it."""
     from utk_curio.sandbox.isolation import runner
     from utk_curio.sandbox.isolation.child import rebuild_input
-    from utk_curio.sandbox.util.codec import is_geospatial_frame
 
     if "bytes" in item:
         return os.path.join(folder, _write_bytes_file(item["bytes"], folder, slot))
@@ -803,10 +786,7 @@ def _loaded(item, folder, slot):
     if "fd" in item:
         return _held_value(item["fd"])
     if "artifact" in item:
-        value = _artifact_here(item)
-        if item.get("rows") is not None and is_geospatial_frame(value):
-            return FirstRows(value.head(item["rows"]), len(value))
-        return value
+        return _artifact_here(item)
     spec = runner._build_input_spec(
         item["node_input"], item["dataType"], folder, item.get("session"), item.get("saved_paths"),
     )
@@ -816,14 +796,16 @@ def _loaded(item, folder, slot):
 def _artifact_here(item):
     """The value of the artifact input *item* (:func:`artifact`), read in this
     process: the store's, or its saved output's from its own file, whichever
-    *item* asks for first when it has both."""
+    *item* asks for first when it has both, each table in it by its first
+    rows when *item* asks for them."""
     from utk_curio.sandbox.util.parsers import load_artifact, load_saved_output
 
+    rows = item.get("rows")
     if item.get("saved_first"):
         with contextlib.suppress(KeyError):  # not there: the store may have it
-            return load_saved_output(item["saved"], item["artifact"])
+            return load_saved_output(item["saved"], item["artifact"], rows=rows)
     saved = {item["artifact"]: {"path": item["saved"]}} if item.get("saved") else None
-    return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved)
+    return load_artifact(item["artifact"], session_id=item.get("session"), saved_paths=saved, rows=rows)
 
 
 def _write_bytes_file(data, folder, slot) -> str:
@@ -903,8 +885,8 @@ def _staged(inputs, folder):
     """``(specs, names)``: each input staged into *folder* as a node run's
     are, bytes the read was handed as the file they are written to
     (:func:`_write_bytes_file`), and the name of each stored raster by the
-    file staged for it. A geo table asked for by its first rows is staged
-    whole, and its spec says how many its child reads (:func:`_rebuilt`). A
+    file staged for it. A table asked for by its first rows is staged whole,
+    and its spec says how many its child reads (:func:`_by_first_rows`). A
     file named by its path that cannot be opened now, or whose folder or
     copy here cannot be made, refuses the read 503 ``runner-unavailable``
     (``staging.stage_dataset_paths``); one that is not there, or that cannot
@@ -929,9 +911,7 @@ def _staged(inputs, folder):
             specs.append({"kind": STAGED_FILE, "file": staged_files[slot]})
         elif "artifact" in item:
             spec = _staged_artifact(item, folder, slot, names)
-            if item.get("rows") is not None and spec.get("kind") == "geodataframe":
-                spec = {**spec, "rows": int(item["rows"])}
-            specs.append(spec)
+            specs.append(spec if item.get("rows") is None else _by_first_rows(spec, int(item["rows"])))
         elif "fd" in item:
             specs.append(_held_spec(inputs, index))
         else:
@@ -940,6 +920,19 @@ def _staged(inputs, folder):
                 names=names,
             ))
     return specs, names
+
+
+def _by_first_rows(spec, rows):
+    """*spec*, an artifact as it is staged, with *rows*, how many its child
+    reads (``child.rebuild_input``), on each table in it: on its own, or in a
+    tuple, a list or a dict, at any depth."""
+    if spec["kind"] in ("dataframe", "geodataframe"):
+        return {**spec, "rows": rows}
+    if spec["kind"] == "sequence":
+        return {**spec, "items": [_by_first_rows(item, rows) for item in spec["items"]]}
+    if spec["kind"] == "mapping":
+        return {**spec, "items": {key: _by_first_rows(item, rows) for key, item in spec["items"].items()}}
+    return spec
 
 
 def _staged_artifact(item, folder, slot, names):

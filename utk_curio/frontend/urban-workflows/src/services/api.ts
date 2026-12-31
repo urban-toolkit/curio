@@ -1,6 +1,7 @@
 import { getToken } from "../utils/authApi";
 import { backendUrl } from "../utils/backendUrl";
 import { pageDashboard, requestHeaders } from "../utils/requestHeaders";
+import { isEnvelope } from "../utils/sandboxEnvelope";
 import { embeddedArtifact, EmbeddedEnvelope, embeddedRaster, EmbeddedRaster } from "../standalone/dashboardPayload";
 import { dashboardReadUrl, dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
 import { noteDashboardOutput } from "./runs/dashboardMedia";
@@ -79,47 +80,52 @@ async function fetchArtifactAsArrow(
 /** What the preview endpoint sends back for a frame it had to cut down. */
 const PREVIEW_ROWS = 100;
 
+/** The first `PREVIEW_ROWS` of an embedded artifact, shaped like the preview
+ * endpoint's answer (`firstRowsOf`). */
+function previewOfEmbedded(fileName: string, envelope: EmbeddedEnvelope): any {
+    return { ...firstRowsOf(envelope), filename: fileName };
+}
+
 /**
- * The first `PREVIEW_ROWS` of an embedded artifact, shaped like the preview
- * endpoint's answer.
+ * *envelope* with each table in it cut as the sandbox cuts it for a preview:
+ * the table it is, or those a dict, a list or a tuple holds, at any depth.
  *
- * The sandbox previews by taking `raw.head(max_rows)` and then serialising, so
- * a dataframe comes back as its columns cut to length and a geodataframe as its
- * first features. Anything that is not a frame it sends whole, with no preview
- * keys at all, and so does this.
+ * A dataframe comes back as its columns cut to length and a geodataframe as its
+ * first features, and its own envelope says how many rows it has. Anything that
+ * is no table the sandbox sends whole, with no preview keys at all, and so does
+ * this: a number, a raster, a node's plain JSON.
  */
-function previewOfEmbedded(fileName: string, envelope: EmbeddedEnvelope) {
-    const body: any = { ...envelope, filename: fileName };
+function firstRowsOf(envelope: EmbeddedEnvelope): EmbeddedEnvelope {
     const data: any = envelope.data;
+    const cut = (total: number, rows: unknown): EmbeddedEnvelope =>
+        ({ ...envelope, data: rows, preview: true, previewRows: PREVIEW_ROWS, totalRows: total });
+    const within = (value: unknown) => (isEnvelope(value) ? firstRowsOf(value as EmbeddedEnvelope) : value);
 
     if (envelope.dataType === "geodataframe" && data && Array.isArray(data.features)) {
         const total = data.features.length;
-        if (total <= PREVIEW_ROWS) return body;
-        body.data = { ...data, features: data.features.slice(0, PREVIEW_ROWS) };
-        body.preview = true;
-        body.previewRows = PREVIEW_ROWS;
-        body.totalRows = total;
-        return body;
+        return total <= PREVIEW_ROWS ? envelope : cut(total, { ...data, features: data.features.slice(0, PREVIEW_ROWS) });
     }
 
     if (envelope.dataType === "dataframe" && data && typeof data === "object") {
         const columns = Object.keys(data);
         const first = columns.length ? data[columns[0]] : null;
-        if (!Array.isArray(first) || first.length <= PREVIEW_ROWS) return body;
-        const cut: Record<string, unknown> = {};
-        for (const name of columns) {
-            const column = data[name];
-            cut[name] = Array.isArray(column) ? column.slice(0, PREVIEW_ROWS) : column;
-        }
-        body.data = cut;
-        body.preview = true;
-        body.previewRows = PREVIEW_ROWS;
-        body.totalRows = first.length;
-        return body;
+        if (!Array.isArray(first) || first.length <= PREVIEW_ROWS) return envelope;
+        return cut(first.length, Object.fromEntries(columns.map((name) => [
+            name, Array.isArray(data[name]) ? data[name].slice(0, PREVIEW_ROWS) : data[name],
+        ])));
     }
 
-    // A dict, a list, a raster: the endpoint sends these whole.
-    return body;
+    if ((envelope.dataType === "list" || envelope.dataType === "outputs") && Array.isArray(data)) {
+        return { ...envelope, data: data.map(within) };
+    }
+
+    // A dict of tables has each of its values in an envelope; any other is the
+    // JSON it is.
+    if (envelope.dataType === "dict" && data && typeof data === "object" && Object.values(data).every(isEnvelope)) {
+        return { ...envelope, data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, within(value)])) };
+    }
+
+    return envelope;
 }
 
 export async function fetchData(fileName: string) {
