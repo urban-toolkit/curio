@@ -394,9 +394,11 @@ import shapely
 buildings, data, streets, own, reach = input_0, input_1, input_2, input_3, [!! reach !!]
 sky = pd.DataFrame([{{"kind": "{SKY_KIND}", "how": "mean"}}])
 measures = pd.concat([data["measures"], own["measures"], sky], ignore_index=True)
-# A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too.
+# A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too, or else
+# by its id.
 largest_first = buildings.assign(bulk=buildings.area * (buildings["height"] - buildings["min_height"])).sort_values("bulk", ascending=False)
 whole = largest_first.groupby("building_id", sort=False).agg(**{{"name": ("name", "first"), "value_Height (m)": ("height", "max")}})
+whole["name"] = whole["name"].fillna(whole.index.to_series())
 middle = buildings.groupby("building_id").geometry.apply(lambda pieces: shapely.centroid(shapely.geometrycollections(pieces.values))).loc[whole.index]
 near = middle.buffer(reach).union_all().envelope
 
@@ -416,8 +418,7 @@ for one in measures.itertuples():
 
 # The menu of the landmark: the tallest of them, each once.
 tallest = whole.sort_values("value_Height (m)", ascending=False).head(20)
-names = tallest["name"].fillna(tallest.index.to_series())
-names = names.where(~names.duplicated(keep=False), names + " (" + tallest.index + ")")
+names = tallest["name"].where(~tallest["name"].duplicated(keep=False), tallest["name"] + " (" + tallest.index + ")")
 whole["landmark"] = names
 buildings = buildings.drop(columns="name").merge(whole.reset_index(), on="building_id", how="left")
 around = streets[["piece_id", "name", "sky", "geometry"]]
@@ -663,14 +664,15 @@ BUILDING_MAP = {
 OPACITY = [{"name": "opacity", "type": "slider", "label": "How solid the buildings are", "default": 1, "options": {"min": 0.1, "max": 1, "step": 0.05}}]
 
 
-def best_first(title: str, key: str, columns: list[str], **more) -> dict:
-    """A table of the rows by their score, with every measure as it is."""
+def best_first(title: str, key: str, columns: list[str], *only: dict) -> dict:
+    """A table of the rows by their score, with every measure as it is, and without the average, which has no place among them."""
     return {"plot": {"dataRef": "input_0", "mark": "table", "title": title, "axis": [*columns, "score", {"startsWith": "value_"}], "columnFormats": {"score": ".3f"},
-                     "transform": {"preset": "sort", "options": {"column": "score", "direction": "desc"}}, **more, "events": ["click"], "selectFields": [key], **PLOT}}
+                     "filter": [{"attribute": key, "op": "!=", "value": "average"}, *only],
+                     "transform": {"preset": "sort", "options": {"column": "score", "direction": "desc"}}, "events": ["click"], "selectFields": [key], **PLOT}}
 
 
 NEIGHBORHOOD_TABLE = best_first("The neighborhoods, the best first", "area_id", ["rank", "name"])
-BUILDING_TABLE = best_first("The buildings of the neighborhood, the best first", "building_id", ["name"], filter=[{"attribute": "one_row", "op": "==", "value": 1}])
+BUILDING_TABLE = best_first("The buildings of the neighborhood, the best first", "building_id", ["name"], {"attribute": "one_row", "op": "==", "value": 1})
 
 DENSITY_MAP = {"map": {**STREET_MAP, "layerRefs": [
     {"dataRef": "city_surface"},
@@ -915,18 +917,19 @@ SCENARIOS = [
     ("wide", "Wide tower", "80 by 120 feet, with 220,000 square feet of floors.", "#3567c7"),
     ("slender", "Slender tower", "65 by 65 feet, with the same floors.", "#e86a3c"),
 ]
-#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie nearly
-#: twice as wide as high, as a window is: the question, the weights and the ranking, then the neighborhoods, then the buildings of
-#: one, each map over its plot and its table, then where one kind of point is and the tallest buildings. Below are the two designs,
-#: each in a frame of its own, 18 wide and 46 above it, beside what tells them apart. *Picked buildings* is not there: the towers
-#: stand in one neighborhood, and nobody can mark a lot of another on a dashboard.
+#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie twice as
+#: wide as high, as a window is, and none is larger than what it holds needs: the smaller they are together, the larger is their text.
+#: From the left: the question and the weights, the neighborhoods, the buildings of one, each map over its plot, its color and its
+#: table, and both rankings. Below are the two designs, each in a frame of its own, 18 wide and 46 above it, beside what tells them
+#: apart. *Density* and its map stay on the canvas. So does *Picked buildings*: the towers stand in one neighborhood, and nobody can
+#: mark a lot of another on a dashboard.
 LAYOUT = {
-    "the-question": (0, 0, 560, 260), "measure-weights": (0, 270, 560, 190), "measures-chart": (0, 470, 560, 350), "neighborhood-ranking": (0, 830, 560, 430),
-    "neighborhood-map": (570, 0, 1000, 980), "neighborhood-score": (570, 990, 280, 270), "neighborhood-table": (860, 990, 710, 270),
-    "building-map": (1580, 0, 1000, 980), "building-score": (1580, 990, 280, 270), "building-table": (1870, 990, 710, 270),
-    "point-density": (2590, 0, 310, 560), "density-map": (2910, 0, 610, 560), "landmarks": (2590, 570, 930, 690),
-    "wide-tower": (18, 1334, 330, 540), "wide-changes": (358, 1334, 760, 540), "slender-tower": (1174, 1334, 330, 540), "slender-changes": (1514, 1334, 760, 540),
-    "around-the-landmark": (2302, 1270, 380, 300), "designs-chart": (2692, 1270, 828, 300), "changes-by-row": (2302, 1580, 1218, 312),
+    "the-question": (0, 0, 470, 290), "measure-weights": (0, 300, 470, 190), "measures-chart": (0, 500, 470, 460),
+    "neighborhood-map": (480, 0, 950, 740), "neighborhood-score": (480, 750, 240, 210), "neighborhood-table": (730, 750, 700, 210),
+    "building-map": (1440, 0, 950, 740), "building-score": (1440, 750, 240, 210), "building-table": (1690, 750, 700, 210),
+    "neighborhood-ranking": (2400, 0, 560, 480), "landmarks": (2400, 490, 560, 470),
+    "wide-tower": (18, 1034, 290, 428), "wide-changes": (318, 1034, 560, 428), "slender-tower": (934, 1034, 290, 428), "slender-changes": (1234, 1034, 560, 428),
+    "around-the-landmark": (1822, 970, 300, 290), "designs-chart": (2132, 970, 828, 290), "changes-by-row": (1822, 1270, 1138, 210),
 }
 
 

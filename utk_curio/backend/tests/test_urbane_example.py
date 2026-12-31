@@ -97,7 +97,7 @@ def test_what_the_dashboard_carries_fits_its_page():
     from utk_curio.backend.app.projects.dashboard_payload import DEFAULT_PAYLOAD_LIMIT_BYTES, dashboard_source_node_ids
 
     weighs = {
-        **dict.fromkeys(("city-ground", "measure-weights", "design-changes"), 50_000), "point-density": 500_000,
+        **dict.fromkeys(("city-ground", "measure-weights", "design-changes"), 50_000),
         **dict.fromkeys(("neighborhood-measures", "neighborhood-score"), 350_000),
         # Its two menus read their lists on Building measures, and the map its streets.
         "building-measures": 3_500_000, "building-score": 3_000_000, **dict.fromkeys(("wide-impact", "slender-impact"), 4_100_000),

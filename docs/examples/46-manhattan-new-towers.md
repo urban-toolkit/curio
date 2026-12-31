@@ -145,7 +145,7 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
   measures themselves from the best score down.
 - **Ranking** orders the neighborhoods by their score, and **Landmarks** the tallest buildings by height. Click a bar, and
   its place lights up on the map and in the table.
-- **Density map** shows where the subway stations are, spread over a quarter mile.
+- **Density map**, on the canvas alone, shows where the subway stations are, spread over a quarter mile.
 - **Designs side by side** puts the two towers against each other, number by number.
 - **Changes by row** lists each building and each piece of street that changes, each tower's largest changes first.
   Trinity Commons loses the most view: it fills 0.21% of what the landmark sees, and 0.14% behind the slender tower. It
@@ -164,9 +164,9 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
 - **Your own points:** give **Own points** a CSV file, and say whether more of them is better. They become one more
   measure, in every view.
 
-On the dashboard, a visitor with no account can change the weights, the measure on each map, the kind of points in
-**Density**, the landmark and both towers. A new landmark or a new tower is measured in the visitor's own browser, which
-needs WebGPU for it. The neighborhood stays the one that the lot is in, since a visitor cannot mark another.
+On the dashboard, a visitor with no account can change the weights, the measure on each map, the landmark and both towers.
+A new landmark or a new tower is measured in the visitor's own browser, which needs WebGPU for it. The neighborhood stays
+the one that the lot is in, since a visitor cannot mark another.
 
 ## How it differs from the paper
 

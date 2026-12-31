@@ -17,8 +17,8 @@
         "dashboardPinned": true,
         "dashboardX": 0,
         "dashboardY": 0,
-        "dashboardWidth": 560,
-        "dashboardHeight": 260
+        "dashboardWidth": 470,
+        "dashboardHeight": 290
       },
       {
         "id": "city-ground",
@@ -223,8 +223,8 @@
         "title": "Weights",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 270,
-        "dashboardWidth": 560,
+        "dashboardY": 300,
+        "dashboardWidth": 470,
         "dashboardHeight": 190
       },
       {
@@ -244,9 +244,9 @@
         "title": "Measures",
         "dashboardPinned": true,
         "dashboardX": 0,
-        "dashboardY": 470,
-        "dashboardWidth": 560,
-        "dashboardHeight": 350
+        "dashboardY": 500,
+        "dashboardWidth": 470,
+        "dashboardHeight": 460
       },
       {
         "id": "neighborhood-score",
@@ -273,10 +273,10 @@
         },
         "title": "Neighborhood score",
         "dashboardPinned": true,
-        "dashboardX": 570,
-        "dashboardY": 990,
-        "dashboardWidth": 280,
-        "dashboardHeight": 270
+        "dashboardX": 480,
+        "dashboardY": 750,
+        "dashboardWidth": 240,
+        "dashboardHeight": 210
       },
       {
         "id": "neighborhood-map",
@@ -294,10 +294,10 @@
         },
         "title": "Neighborhood map",
         "dashboardPinned": true,
-        "dashboardX": 570,
+        "dashboardX": 480,
         "dashboardY": 0,
-        "dashboardWidth": 1000,
-        "dashboardHeight": 980
+        "dashboardWidth": 950,
+        "dashboardHeight": 740
       },
       {
         "id": "neighborhood-table",
@@ -306,7 +306,7 @@
         "y": 1720,
         "width": 620,
         "height": 420,
-        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"title\": \"The neighborhoods, the best first\",\n    \"axis\": [\n      \"rank\",\n      \"name\",\n      \"score\",\n      {\n        \"startsWith\": \"value_\"\n      }\n    ],\n    \"columnFormats\": {\n      \"score\": \".3f\"\n    },\n    \"transform\": {\n      \"preset\": \"sort\",\n      \"options\": {\n        \"column\": \"score\",\n        \"direction\": \"desc\"\n      }\n    },\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"area_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
+        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"title\": \"The neighborhoods, the best first\",\n    \"axis\": [\n      \"rank\",\n      \"name\",\n      \"score\",\n      {\n        \"startsWith\": \"value_\"\n      }\n    ],\n    \"columnFormats\": {\n      \"score\": \".3f\"\n    },\n    \"filter\": [\n      {\n        \"attribute\": \"area_id\",\n        \"op\": \"!=\",\n        \"value\": \"average\"\n      }\n    ],\n    \"transform\": {\n      \"preset\": \"sort\",\n      \"options\": {\n        \"column\": \"score\",\n        \"direction\": \"desc\"\n      }\n    },\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"area_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List the neighborhoods with what each has.",
@@ -315,10 +315,10 @@
         },
         "title": "Neighborhood table",
         "dashboardPinned": true,
-        "dashboardX": 860,
-        "dashboardY": 990,
-        "dashboardWidth": 710,
-        "dashboardHeight": 270
+        "dashboardX": 730,
+        "dashboardY": 750,
+        "dashboardWidth": 700,
+        "dashboardHeight": 210
       },
       {
         "id": "neighborhood-ranking",
@@ -336,10 +336,10 @@
         },
         "title": "Ranking",
         "dashboardPinned": true,
-        "dashboardX": 0,
-        "dashboardY": 830,
+        "dashboardX": 2400,
+        "dashboardY": 0,
         "dashboardWidth": 560,
-        "dashboardHeight": 430
+        "dashboardHeight": 480
       },
       {
         "id": "point-density",
@@ -393,12 +393,7 @@
             }
           ]
         },
-        "title": "Density",
-        "dashboardPinned": true,
-        "dashboardX": 2590,
-        "dashboardY": 0,
-        "dashboardWidth": 310,
-        "dashboardHeight": 560
+        "title": "Density"
       },
       {
         "id": "density-map",
@@ -414,12 +409,7 @@
         "metadata": {
           "keywords": []
         },
-        "title": "Density map",
-        "dashboardPinned": true,
-        "dashboardX": 2910,
-        "dashboardY": 0,
-        "dashboardWidth": 610,
-        "dashboardHeight": 560
+        "title": "Density map"
       },
       {
         "id": "picked-buildings",
@@ -452,7 +442,7 @@
         "type": "curio.builtin/python-computation",
         "x": 2088,
         "y": 1325,
-        "content": "import geopandas as gpd\nimport pandas as pd\nimport shapely\n\ndef scaled(values):\n    # From 0 for the least to 1 for the most of them.\n    least, most = values.min(), values.max()\n    return ((values - least) / (most - least)).fillna(0) if most > least else values * 0.0\n\n\n# What each building has around it: the points of each kind within reach of its middle, and the mean sky of the streets\n# whose middle is. A row is a piece of a building, and each has what its building has.\nbuildings, data, streets, own, reach = input_0, input_1, input_2, input_3, [!! reach !!]\nsky = pd.DataFrame([{\"kind\": \"Sky\", \"how\": \"mean\"}])\nmeasures = pd.concat([data[\"measures\"], own[\"measures\"], sky], ignore_index=True)\n# A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too.\nlargest_first = buildings.assign(bulk=buildings.area * (buildings[\"height\"] - buildings[\"min_height\"])).sort_values(\"bulk\", ascending=False)\nwhole = largest_first.groupby(\"building_id\", sort=False).agg(**{\"name\": (\"name\", \"first\"), \"value_Height (m)\": (\"height\", \"max\")})\nmiddle = buildings.groupby(\"building_id\").geometry.apply(lambda pieces: shapely.centroid(shapely.geometrycollections(pieces.values))).loc[whole.index]\nnear = middle.buffer(reach).union_all().envelope\n\npoints = pd.concat([layer.to_crs(buildings.crs).astype({\"kind\": str}) for layer in (data[\"points\"], own[\"points\"]) if len(layer)])\npoints = points[points.within(near)]\nstreets = streets.to_crs(buildings.crs)\nstreets = streets[streets.intersects(near)].assign(kind=\"Sky\", value=lambda rows: rows[\"sky\"])\nheld = pd.concat([points[[\"kind\", \"value\", \"geometry\"]], streets.set_geometry(streets.centroid)[[\"kind\", \"value\", \"geometry\"]]], ignore_index=True)\nat, which = shapely.STRtree(held.geometry.values).query(middle.values, predicate=\"dwithin\", distance=reach)\npairs = held[[\"kind\", \"value\"]].iloc[which].assign(building_id=whole.index[at])\n\nfor one in measures.itertuples():\n    groups = pairs.loc[pairs[\"kind\"] == one.kind].groupby(\"building_id\")[\"value\"]\n    found = whole.index.to_series().map(groups.size() if one.how == \"count\" else groups.agg(one.how)).astype(float)\n    whole[f\"value_{one.kind}\"] = found if one.how == \"mean\" else found.fillna(0)\n    whole[f\"measure_{one.kind}\"] = scaled(whole[f\"value_{one.kind}\"])\n\n# The menu of the landmark: the tallest of them, each once.\ntallest = whole.sort_values(\"value_Height (m)\", ascending=False).head(20)\nnames = tallest[\"name\"].fillna(tallest.index.to_series())\nnames = names.where(~names.duplicated(keep=False), names + \" (\" + tallest.index + \")\")\nwhole[\"landmark\"] = names\nbuildings = buildings.drop(columns=\"name\").merge(whole.reset_index(), on=\"building_id\", how=\"left\")\naround = streets[[\"piece_id\", \"name\", \"sky\", \"geometry\"]]\n# A line around the buildings goes first, since a map cuts what it draws to the box of its first layer: the streets end there.\nbox = shapely.box(*buildings.total_bounds).buffer(50).envelope\nedge = gpd.GeoDataFrame({\"name\": [\"The edge of the map\"]}, geometry=[box.boundary], crs=buildings.crs)\nedge.metadata, buildings.metadata, around.metadata = {\"layerType\": \"polylines\"}, {\"layerType\": \"buildings\"}, {\"layerType\": \"roads\"}\nreturn {\"edge\": edge, \"buildings\": buildings, \"streets\": around, \"kinds\": [\"The score\", *measures[\"kind\"]], \"tallest\": [\"The tallest of them\", *names]}\n",
+        "content": "import geopandas as gpd\nimport pandas as pd\nimport shapely\n\ndef scaled(values):\n    # From 0 for the least to 1 for the most of them.\n    least, most = values.min(), values.max()\n    return ((values - least) / (most - least)).fillna(0) if most > least else values * 0.0\n\n\n# What each building has around it: the points of each kind within reach of its middle, and the mean sky of the streets\n# whose middle is. A row is a piece of a building, and each has what its building has.\nbuildings, data, streets, own, reach = input_0, input_1, input_2, input_3, [!! reach !!]\nsky = pd.DataFrame([{\"kind\": \"Sky\", \"how\": \"mean\"}])\nmeasures = pd.concat([data[\"measures\"], own[\"measures\"], sky], ignore_index=True)\n# A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too, or else\n# by its id.\nlargest_first = buildings.assign(bulk=buildings.area * (buildings[\"height\"] - buildings[\"min_height\"])).sort_values(\"bulk\", ascending=False)\nwhole = largest_first.groupby(\"building_id\", sort=False).agg(**{\"name\": (\"name\", \"first\"), \"value_Height (m)\": (\"height\", \"max\")})\nwhole[\"name\"] = whole[\"name\"].fillna(whole.index.to_series())\nmiddle = buildings.groupby(\"building_id\").geometry.apply(lambda pieces: shapely.centroid(shapely.geometrycollections(pieces.values))).loc[whole.index]\nnear = middle.buffer(reach).union_all().envelope\n\npoints = pd.concat([layer.to_crs(buildings.crs).astype({\"kind\": str}) for layer in (data[\"points\"], own[\"points\"]) if len(layer)])\npoints = points[points.within(near)]\nstreets = streets.to_crs(buildings.crs)\nstreets = streets[streets.intersects(near)].assign(kind=\"Sky\", value=lambda rows: rows[\"sky\"])\nheld = pd.concat([points[[\"kind\", \"value\", \"geometry\"]], streets.set_geometry(streets.centroid)[[\"kind\", \"value\", \"geometry\"]]], ignore_index=True)\nat, which = shapely.STRtree(held.geometry.values).query(middle.values, predicate=\"dwithin\", distance=reach)\npairs = held[[\"kind\", \"value\"]].iloc[which].assign(building_id=whole.index[at])\n\nfor one in measures.itertuples():\n    groups = pairs.loc[pairs[\"kind\"] == one.kind].groupby(\"building_id\")[\"value\"]\n    found = whole.index.to_series().map(groups.size() if one.how == \"count\" else groups.agg(one.how)).astype(float)\n    whole[f\"value_{one.kind}\"] = found if one.how == \"mean\" else found.fillna(0)\n    whole[f\"measure_{one.kind}\"] = scaled(whole[f\"value_{one.kind}\"])\n\n# The menu of the landmark: the tallest of them, each once.\ntallest = whole.sort_values(\"value_Height (m)\", ascending=False).head(20)\nnames = tallest[\"name\"].where(~tallest[\"name\"].duplicated(keep=False), tallest[\"name\"] + \" (\" + tallest.index + \")\")\nwhole[\"landmark\"] = names\nbuildings = buildings.drop(columns=\"name\").merge(whole.reset_index(), on=\"building_id\", how=\"left\")\naround = streets[[\"piece_id\", \"name\", \"sky\", \"geometry\"]]\n# A line around the buildings goes first, since a map cuts what it draws to the box of its first layer: the streets end there.\nbox = shapely.box(*buildings.total_bounds).buffer(50).envelope\nedge = gpd.GeoDataFrame({\"name\": [\"The edge of the map\"]}, geometry=[box.boundary], crs=buildings.crs)\nedge.metadata, buildings.metadata, around.metadata = {\"layerType\": \"polylines\"}, {\"layerType\": \"buildings\"}, {\"layerType\": \"roads\"}\nreturn {\"edge\": edge, \"buildings\": buildings, \"streets\": around, \"kinds\": [\"The score\", *measures[\"kind\"]], \"tallest\": [\"The tallest of them\", *names]}\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Count what each building has around it.",
@@ -498,10 +488,10 @@
         },
         "title": "Building score",
         "dashboardPinned": true,
-        "dashboardX": 1580,
-        "dashboardY": 990,
-        "dashboardWidth": 280,
-        "dashboardHeight": 270
+        "dashboardX": 1440,
+        "dashboardY": 750,
+        "dashboardWidth": 240,
+        "dashboardHeight": 210
       },
       {
         "id": "building-map",
@@ -532,10 +522,10 @@
         },
         "title": "Building map",
         "dashboardPinned": true,
-        "dashboardX": 1580,
+        "dashboardX": 1440,
         "dashboardY": 0,
-        "dashboardWidth": 1000,
-        "dashboardHeight": 980
+        "dashboardWidth": 950,
+        "dashboardHeight": 740
       },
       {
         "id": "building-table",
@@ -544,7 +534,7 @@
         "y": 1674,
         "width": 620,
         "height": 420,
-        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"title\": \"The buildings of the neighborhood, the best first\",\n    \"axis\": [\n      \"name\",\n      \"score\",\n      {\n        \"startsWith\": \"value_\"\n      }\n    ],\n    \"columnFormats\": {\n      \"score\": \".3f\"\n    },\n    \"transform\": {\n      \"preset\": \"sort\",\n      \"options\": {\n        \"column\": \"score\",\n        \"direction\": \"desc\"\n      }\n    },\n    \"filter\": [\n      {\n        \"attribute\": \"one_row\",\n        \"op\": \"==\",\n        \"value\": 1\n      }\n    ],\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"building_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
+        "content": "{\n  \"plot\": {\n    \"dataRef\": \"input_0\",\n    \"mark\": \"table\",\n    \"title\": \"The buildings of the neighborhood, the best first\",\n    \"axis\": [\n      \"name\",\n      \"score\",\n      {\n        \"startsWith\": \"value_\"\n      }\n    ],\n    \"columnFormats\": {\n      \"score\": \".3f\"\n    },\n    \"filter\": [\n      {\n        \"attribute\": \"building_id\",\n        \"op\": \"!=\",\n        \"value\": \"average\"\n      },\n      {\n        \"attribute\": \"one_row\",\n        \"op\": \"==\",\n        \"value\": 1\n      }\n    ],\n    \"transform\": {\n      \"preset\": \"sort\",\n      \"options\": {\n        \"column\": \"score\",\n        \"direction\": \"desc\"\n      }\n    },\n    \"events\": [\n      \"click\"\n    ],\n    \"selectFields\": [\n      \"building_id\"\n    ],\n    \"markColor\": \"#c5ced6\",\n    \"highlightColor\": \"#1d4ed8\"\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "List the buildings with what each has around it.",
@@ -553,10 +543,10 @@
         },
         "title": "Building table",
         "dashboardPinned": true,
-        "dashboardX": 1870,
-        "dashboardY": 990,
-        "dashboardWidth": 710,
-        "dashboardHeight": 270
+        "dashboardX": 1690,
+        "dashboardY": 750,
+        "dashboardWidth": 700,
+        "dashboardHeight": 210
       },
       {
         "id": "landmarks",
@@ -574,10 +564,10 @@
         },
         "title": "Landmarks",
         "dashboardPinned": true,
-        "dashboardX": 2590,
-        "dashboardY": 570,
-        "dashboardWidth": 930,
-        "dashboardHeight": 690
+        "dashboardX": 2400,
+        "dashboardY": 490,
+        "dashboardWidth": 560,
+        "dashboardHeight": 470
       },
       {
         "id": "around-the-landmark",
@@ -614,10 +604,10 @@
         },
         "title": "Around the landmark",
         "dashboardPinned": true,
-        "dashboardX": 2302,
-        "dashboardY": 1270,
-        "dashboardWidth": 380,
-        "dashboardHeight": 300
+        "dashboardX": 1822,
+        "dashboardY": 970,
+        "dashboardWidth": 300,
+        "dashboardHeight": 290
       },
       {
         "id": "tower-site",
@@ -801,9 +791,9 @@
         "title": "Tower",
         "dashboardPinned": true,
         "dashboardX": 18,
-        "dashboardY": 1334,
-        "dashboardWidth": 330,
-        "dashboardHeight": 540
+        "dashboardY": 1034,
+        "dashboardWidth": 290,
+        "dashboardHeight": 428
       },
       {
         "id": "wide-impact",
@@ -835,10 +825,10 @@
         },
         "title": "What changes",
         "dashboardPinned": true,
-        "dashboardX": 358,
-        "dashboardY": 1334,
-        "dashboardWidth": 760,
-        "dashboardHeight": 540
+        "dashboardX": 318,
+        "dashboardY": 1034,
+        "dashboardWidth": 560,
+        "dashboardHeight": 428
       },
       {
         "id": "slender-tower",
@@ -952,10 +942,10 @@
         },
         "title": "Tower",
         "dashboardPinned": true,
-        "dashboardX": 1174,
-        "dashboardY": 1334,
-        "dashboardWidth": 330,
-        "dashboardHeight": 540
+        "dashboardX": 934,
+        "dashboardY": 1034,
+        "dashboardWidth": 290,
+        "dashboardHeight": 428
       },
       {
         "id": "slender-impact",
@@ -987,10 +977,10 @@
         },
         "title": "What changes",
         "dashboardPinned": true,
-        "dashboardX": 1514,
-        "dashboardY": 1334,
-        "dashboardWidth": 760,
-        "dashboardHeight": 540
+        "dashboardX": 1234,
+        "dashboardY": 1034,
+        "dashboardWidth": 560,
+        "dashboardHeight": 428
       },
       {
         "id": "design-changes",
@@ -1033,10 +1023,10 @@
         },
         "title": "Designs side by side",
         "dashboardPinned": true,
-        "dashboardX": 2692,
-        "dashboardY": 1270,
+        "dashboardX": 2132,
+        "dashboardY": 970,
         "dashboardWidth": 828,
-        "dashboardHeight": 300
+        "dashboardHeight": 290
       },
       {
         "id": "changes-by-row",
@@ -1054,10 +1044,10 @@
         },
         "title": "Changes by row",
         "dashboardPinned": true,
-        "dashboardX": 2302,
-        "dashboardY": 1580,
-        "dashboardWidth": 1218,
-        "dashboardHeight": 312
+        "dashboardX": 1822,
+        "dashboardY": 1270,
+        "dashboardWidth": 1138,
+        "dashboardHeight": 210
       }
     ],
     "edges": [

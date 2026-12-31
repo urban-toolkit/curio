@@ -39,7 +39,7 @@ from .test_autark_tile_selection_e2e import _sign_in
 from .test_autark_view_impact_e2e import _stored
 from .test_autark_shade_e2e import _rows as _properties
 from .test_dashboard_page_e2e import _runs_started, _serve_hosted, _steps_sent, _Visitor
-from .test_map_edits_e2e import _click_a_building, _commit, _lit
+from .test_map_edits_e2e import _SHOWN_JS, _commit, _lit, _map
 from .test_map_edits_e2e import _open as _open_layer
 from .test_map_tiles_e2e import _new_dataflow
 from .test_photo_tiles_map_e2e import RUN_MS, _open_and_run
@@ -51,6 +51,7 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     INTERACTION_VIEWPORT,
     KEEP_VEGA_VIEWS_INIT,
+    MapView,
     assert_autark_map_drawn,
     assert_in_view,
     assert_vega_canvas_rendered,
@@ -90,9 +91,6 @@ TOLD = {
 NEAR = {"Height (m)": 0.1, "Pieces of street that lose sky": 1, "Mean change of the sky over the streets (%)": 0.03}
 #: What a tower stands on: 24 by 37 m, or 20 by 20, of a building's own ground. A narrower one would make it too tall.
 WIDE_ENOUGH = 1600
-#: Where on **Existing** a building is tried, shares of the map's width and height: the blocks east and south of the landmark, which
-#: stands in the middle and is on a layer that nobody picks on.
-SPOTS = ((0.7, 0.55), (0.62, 0.63), (0.76, 0.62), (0.66, 0.7), (0.8, 0.52), (0.6, 0.74), (0.72, 0.42), (0.84, 0.6), (0.56, 0.78), (0.68, 0.8), (0.64, 0.36), (0.78, 0.7))
 WEIGHTS_LABEL = "Weights, in the order of Measures. Empty is equal"
 SHOWN_MS = 60_000
 
@@ -150,6 +148,20 @@ def _of_the_towers(page) -> dict[str, dict]:
         if row["what"] == "Design":
             told.setdefault(row["design"], {})[row["name"]] = row["after"]
     return told
+
+
+def _over(page, node_id: str, place, what: str) -> tuple[float, float]:
+    """The point of the page over *place*, a point in the city's meters, on a map that looks straight down, as one does while
+    its layer is edited. The map draws in World Mercator."""
+    from pyproj import Transformer
+
+    canvas = page.locator(_map(node_id)).bounding_box()
+    assert canvas, f"the map {node_id} is not on the page"
+    (view,) = page.evaluate("(id) => window.__curio_mapViews(id)", node_id)
+    shown = MapView.standing(view, canvas["width"], canvas["height"])
+    east, north = Transformer.from_crs(32618, 3395, always_xy=True).transform(place.x, place.y)
+    x, y = canvas["width"] / 2 + (east - shown.x) / shown.metres, canvas["height"] / 2 + (shown.y - north) / shown.metres
+    return assert_in_view(page, canvas["x"] + x, canvas["y"] + y, f"{what} on the map {node_id}")
 
 
 def _set(page, node_id: str, label: str, value: str) -> None:
@@ -274,27 +286,20 @@ class TestWhereToBuild:
 
         page, edit = workflow_page, node_locator(workflow_page, SITE_EDITOR)
         before = _of_the_towers(page)
-        stored = load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, SITE_EDITOR))["data"]["around"]
-        around = gpd.GeoDataFrame.from_features(stored["data"]["features"], crs=32618).dissolve("building_id")
-        wide_enough = set(around.index[around.area > WIDE_ENOUGH])
+        stored = load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, SITE_EDITOR))["data"]
+        around, landmark = (gpd.GeoDataFrame.from_features(stored[layer]["data"]["features"], crs=32618) for layer in ("around", "landmark"))
+        # The building nearest to the landmark that has room for either tower.
+        wide_enough = around.dissolve("building_id").loc[lambda whole: (whole.area > WIDE_ENOUGH) & (whole.index != LOT)]
+        picked = wide_enough.distance(landmark.union_all()).idxmin()
 
         frame_nodes(page, [SITE_EDITOR, EXISTING])
         dismiss_toasts(page)
         _open_layer(page, SITE_EDITOR, "edit", "around")
-        tried: list = []
-        for spot in SPOTS:
-            try:
-                _click_a_building(page, SITE_EDITOR, EXISTING, edit.get_by_test_id("interaction-selection"), spots=[spot])
-            except AssertionError:
-                # A street, or the landmark.
-                tried.append([])
-                continue
-            page.wait_for_timeout(500)
-            tried.append(sorted(set(_lit(page, EXISTING, "around", "building_id") or [])))
-            if len(tried[-1]) == 1 and tried[-1][0] in wide_enough:
-                break
-        assert len(tried[-1]) == 1 and tried[-1][0] in wide_enough, f"no building wide enough was picked: {tried}"
-        (picked,) = tried[-1]
+        x, y = _over(page, EXISTING, wide_enough.loc[picked, "geometry"].representative_point(), picked)
+        assert page.evaluate(_SHOWN_JS, [_map(EXISTING), x, y]), f"something covers {picked} on the map"
+        page.mouse.click(x, y)
+        expect(edit.get_by_test_id("interaction-selection")).to_be_visible(timeout=SHOWN_MS)
+        _wait_until(page, lambda: set(_lit(page, EXISTING, "around", "building_id") or []), {picked}, "the building clicked is lit")
         edit.get_by_test_id("interaction-field-design").fill("1")
         edit.get_by_test_id("interaction-form-submit").click()
         _commit(page, SITE_EDITOR, [SITE_EDITOR, "view-cameras", WIDE], [EXISTING, *CHANGED], below=len(_below(FLOW, SITE_EDITOR)))
@@ -318,7 +323,8 @@ class TestWhereToBuild:
         # Off the canvas first: it can still save on its way out.
         page.goto("about:blank")
         visitor = _Visitor(browser, city.backend)
-        visitor.page.set_viewport_size({"width": 2560, "height": 1440})
+        # The window of a full screen of 1920 by 1080, or near it.
+        visitor.page.set_viewport_size({"width": 1960, "height": 1080})
         visitor.page.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
             with street_tiles(visitor.page):
