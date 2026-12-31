@@ -30,6 +30,7 @@ USE_CASES = [
     "42-west-loop-sidewalk-review",
     "47-central-park-tower-shadows",
     "48-urban-pulse-city-rhythms",
+    "49-x-weather-heavy-rain",
     "52-downtown-brooklyn-lots",
 ]
 
