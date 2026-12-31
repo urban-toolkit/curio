@@ -16,6 +16,8 @@ history the dataflow has:
    version before. Its first Play saves it, and the message is still good.
 4. A chat with the agent on a node is lost with it, so deleting that node asks
    first, once for all that is selected.
+5. A chart draws its input by itself as its dataflow opens and as it comes back.
+   Nobody ran it, so its Provenance lists the plays alone.
 
 Run::
 
@@ -36,9 +38,11 @@ from .test_collaboration_doc_e2e import (  # noqa: F401 - room is a fixture
 )
 from .utils import (
     api_json,
+    assert_vega_canvas_rendered,
     dismiss_toasts,
     node_execution_timeout_ms,
     node_locator,
+    play_node,
     press_header_button,
     read_node_code,
     read_node_output_text,
@@ -52,6 +56,7 @@ from .utils import (
     upload_workflow,
     use_scripted_llm,
     wait_for_changes_kept,
+    wait_for_node_done,
 )
 from .walkthroughs.steps import (
     PROVENANCE_ITEM, PROVENANCE_PANEL, await_canvas_nodes, await_drawer_at_rest, await_provenance_history, canvas_graph,
@@ -63,7 +68,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 NODE_TYPE = "curio.builtin/python-computation"
-PARKS, TREES, JOIN = "undo-parks", "undo-trees", "undo-join"
+CHART_TYPE = "curio.builtin/vis-vega"
+PARKS, TREES, JOIN, CHART = "undo-parks", "undo-trees", "undo-join", "undo-chart"
 
 #: The join's code as a person types it, and once its first input is gone.
 TYPED = "a = [!! input_0 !!]\nb = [!! input_1 !!]\nprint(f'<<{a}|{b}>>')\nreturn a + b\n"
@@ -89,6 +95,19 @@ def _spec() -> dict:
                   node(JOIN, "Join", 700, 200, "return 0\n")],
         "edges": [edge(PARKS, "in"), edge(TREES, "in_1")],
     }}
+
+
+def _spec_of_a_chart() -> dict:
+    """A table of three parks' trees, and a chart of it that nobody has written:
+    it draws the starter Curio chooses for the table."""
+    spec = _spec()
+    flow = spec["dataflow"]
+    parks, _trees, join = flow["nodes"]
+    table = 'import pandas as pd\nreturn pd.DataFrame({"park": ["Union", "Skinner", "Sheridan"] * 4, "trees": range(12)})\n'
+    flow["nodes"] = [{**parks, "content": table},
+                     {**join, "id": CHART, "type": CHART_TYPE, "title": "Trees by park", "content": ""}]
+    flow["edges"] = [{**flow["edges"][0], "id": f"{PARKS}-{CHART}", "target": CHART}]
+    return spec
 
 
 def _message(page, words: str):
@@ -306,6 +325,53 @@ def test_a_dataflow_not_saved_yet_goes_back_to_the_version_before_the_delete(
     _waits(page, lambda: _inputs(page, JOIN), {PARKS: "in", TREES: "in_1"}, "the join's inputs in the saved dataflow")
     _waits(page, lambda: read_node_code(page, JOIN), TYPED, "the join's code in the saved dataflow")
     assert TREES in _executed(page), "the node that ran since lost its result"
+
+
+def test_a_chart_comes_back_drawn_and_lists_the_plays_alone(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    page.emulate_media(reduced_motion="reduce")
+    session = stub_login_and_enter_workflow(
+        page, frontend_url=app_frontend.base_url, backend_url=current_server,
+        name="Undone Delete", username="undo_delete_chart", project_name="Undone delete", project_spec=_spec_of_a_chart(),
+    )
+    require_owner_view(page)
+    project, token = session["project"]["id"], session["token"]
+
+    def runs() -> list[str]:
+        """When each of the chart's entries began, as its Provenance lists them."""
+        listed = api_json(f"{current_server}/api/projects/{project}/history/nodes/{CHART}", token)["entries"]
+        return [entry["startTime"][:19] for entry in listed]
+
+    def plays() -> None:
+        """Play the chart and wait for that run's entry, which is sent after any before it."""
+        pressed = page.evaluate("() => new Date().toISOString().slice(0, 19)")
+        play_node(page, CHART)
+        wait_for_node_done(page, CHART, node_type=CHART_TYPE)
+        assert_vega_canvas_rendered(page, CHART)
+        _waits(page, lambda: any(began >= pressed for began in runs()), True, "the play's entry in the chart's Provenance")
+
+    _back(page, PARKS, CHART)
+    plays()
+    played = runs()
+    assert len(played) == 1, played
+
+    # The chart draws itself as the dataflow opens.
+    page.goto(f"{app_frontend.base_url}/dataflow/{project}")
+    _back(page, PARKS, CHART)
+    assert_vega_canvas_rendered(page, CHART, timeout=90000)
+
+    # And as it comes back.
+    dismiss_toasts(page)
+    select_node(page, CHART)
+    page.keyboard.press("Delete")
+    _gone(page, CHART)
+    _undo(page, 'Deleted "Trees by park"')
+    _back(page, CHART)
+    assert_vega_canvas_rendered(page, CHART, timeout=60000)
+
+    plays()
+    assert runs()[:-1] == played, f"the chart lists runs nobody made: {runs()}, played at {played} and last"
 
 
 def test_deleting_a_node_whose_agent_has_a_chat_asks_once_for_all_that_is_selected(

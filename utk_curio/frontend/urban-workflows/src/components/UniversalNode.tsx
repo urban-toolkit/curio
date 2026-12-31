@@ -18,7 +18,7 @@ import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
 import { behaviorDataView } from "../utils/behaviorDataView";
 import { echoedCircles } from "../utils/selectionEcho";
-import { isRestoredInput } from "../utils/restoredInput";
+import { bringsNothingNew, isRestoredInput } from "../utils/restoredInput";
 import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
 import { useNodeState, type NodeOutput } from '../hook/useNodeState';
@@ -492,11 +492,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     const input = data.input;
     const values = widgetValues;
     const send = () => {
+      const onlyShown = bringsNothingNew(input, lastRenderedInputRef.current);
       lastRenderedInputRef.current = input;
       drawnValuesRef.current = values;
       const opensWith = opensWithRef.current;
       opensWithRef.current = undefined;
-      setOutputCallback({ code: "exec", content: "", ...(opensWith ? { opensWith } : {}) });
+      // Neither is a run of the node: the result it opens with, nor what brings nothing new.
+      setOutputCallback({ code: "exec", content: "", ...(opensWith ? { opensWith } : onlyShown ? { onlyShown } : {}) });
       sendCode(code);
     };
     if (!autarkRender) {
@@ -521,7 +523,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     // the node's written spec decides, not the buffer: the editor mounts on
     // `{}` and floats it into the buffer until Monaco loads and applies the
     // saved spec, and a restored input lands in that window (#711). An input
-    // a load brought to a node nobody has written finds nobody wiring either:
+    // a load brought to a node nobody has written finds nobody wiring either,
+    // nor does one of a node that came back as it had drawn (useLeftNodes):
     // the starter chosen from it is drawn as a written spec is (below). Canvas
     // only: a pinned tile always opens with its spec already loaded, and the
     // dashboard has no author to interrupt.
@@ -541,7 +544,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     // already holds, whichever of the node's inputs it comes back on. Rebuilding
     // the chart would throw its own selection away.
     if (echoedCircles(data.input, lastRenderedInputRef.current).length > 0) return;
-    const openedOnStarter = !!behavior.defaultValueIsStarter && isRestoredInput(data.input);
+    const cameBack = !!data.drewBefore && bringsNothingNew(data.input, undefined);
+    const openedOnStarter = !!behavior.defaultValueIsStarter && (isRestoredInput(data.input) || cameBack);
     if (starterFillInputRef.current === data.input && !openedOnStarter) return;
     if (lastRenderedInputRef.current === data.input) return;
     draw();

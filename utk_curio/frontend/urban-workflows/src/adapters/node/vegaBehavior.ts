@@ -138,12 +138,12 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
   // The spec last handed in, whether it reads `inputs`, how its editor writes
   // it again for new labels, and what it was drawn with.
   const appliedRef = useRef<{ spec: string; stacked: boolean; redraw?: GrammarRedraw; key: string } | null>(null);
-  const draw = async (spec: string, how?: typeof AS_A_RELABEL) => {
+  const draw = async (spec: string, how?: typeof AS_A_RELABEL | typeof AS_ONLY_SHOWN) => {
     try {
       // Compiled, an empty spec is refused with every row of the input in the message.
       if (isEmptySpecBuffer(spec)) throw new Error(emptyReasonMessage('no-spec'));
       const counts = await handleCompileGrammar(spec, how);
-      if (how) reportRedrawn(counts);
+      if (how === AS_A_RELABEL) reportRedrawn(counts);
       else reportDrawn(counts);
     } catch (error: any) {
       nodeState.setOutput({ code: 'error', content: error.message, outputType: '' });
@@ -154,7 +154,7 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
   const applyGrammar = async (spec: string, redraw?: GrammarRedraw) => {
     const stacked = specReadsInputs(spec);
     appliedRef.current = { spec, stacked, redraw, key: keyOf(stacked, spec) };
-    await draw(spec);
+    await draw(spec, nodeState.output?.onlyShown ? AS_ONLY_SHOWN : undefined);
   };
   /** The spec the applied chart would draw now: its chips written again with
    * the labels as they are, or as it was handed in when its editor cannot. */
@@ -216,6 +216,9 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
  * kept.
  */
 const AS_A_RELABEL = { recordsProvenance: false, forwardsInput: false, keepsSelection: true };
+/** How a chart draws an input that brings nothing new here (NodeOutput's
+ * `onlyShown`): as any other, with no run listed. */
+const AS_ONLY_SHOWN = { recordsProvenance: false };
 
 /** Whether the spec *text* reads the stacked dataset `inputs`; not when it is not JSON. */
 function specReadsInputs(text: string): boolean {

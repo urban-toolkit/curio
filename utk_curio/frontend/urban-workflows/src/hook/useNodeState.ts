@@ -33,6 +33,11 @@ export interface NodeOutput {
    */
   opensWith?: string;
   /**
+   * On `exec`: a chart or a map draws, by itself, an input that brings nothing
+   * new here (utils/restoredInput). It is no run of the node.
+   */
+  onlyShown?: boolean;
+  /**
    * On a map's outcome, on a dashboard: the outputs it read that name a
    * raster the dataflow no longer has, which the page asks to be made again
    * (useDashboardRun).
