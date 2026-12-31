@@ -171,15 +171,17 @@ class KeptWouldChange(HistoryError):
 
 class Touched:
     """What the doc's transactions since the last commit changed: the nodes
-    and connections added and removed, and the nodes whose code changed."""
+    and connections added and removed, the nodes a connection that changed
+    feeds, or fed, and the nodes whose code changed."""
 
-    __slots__ = ("nodes_added", "nodes_removed", "edges_added", "edges_removed", "contents")
+    __slots__ = ("nodes_added", "nodes_removed", "edges_added", "edges_removed", "fed", "contents")
 
     def __init__(self):
         self.nodes_added: set = set()
         self.nodes_removed: set = set()
         self.edges_added: set = set()
         self.edges_removed: set = set()
+        self.fed: set = set()
         self.contents: set = set()
 
     def node(self, key: str, action: str) -> None:
@@ -197,7 +199,12 @@ class Touched:
         else:
             self.contents.add(key)
 
-    def edge(self, key: str, action: str) -> None:
+    def edge(self, key: str, change: dict) -> None:
+        for value in (change.get("oldValue"), change.get("newValue")):
+            edge = doc_mapping.decode(value) if isinstance(value, str) else None
+            if isinstance(edge, dict) and isinstance(edge.get("target"), str):
+                self.fed.add(edge["target"])
+        action = change.get("action", "")
         if action == "add":
             if key in self.edges_removed:
                 self.edges_removed.discard(key)
@@ -271,7 +278,7 @@ def observe(entry) -> None:
         if touched is None:
             return
         for key, change in (getattr(event, "keys", None) or {}).items():
-            touched.edge(str(key), (change or {}).get("action", ""))
+            touched.edge(str(key), change or {})
 
     entry.watching = (nodes, edges, nodes.observe_deep(on_nodes), edges.observe(on_edges))
 
@@ -773,7 +780,7 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
     if point is not None:
         made = dict(point)
         made.setdefault("by", by)
-        notes = _edit_notes(entry, state, touched, before, made.get("what") or "") if made.get("kind") == EDIT else []
+        notes = _edit_notes(entry, state, touched.typed(), before, made.get("what") or "") if made.get("kind") == EDIT else []
         _add(entry, {**made, **_place(entry, change.start, change.end), **({"notes": notes} if notes else {})})
         return
     if isinstance(change.origin, Tab):
@@ -784,8 +791,9 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
         # The code it rewrote, as a deleted input renumbers the code that
         # names the inputs below it, is its own: an entry of each node's, on
         # its version. What was being typed there, or in a node it took out,
-        # came before it.
-        _close_each_before(entry, touched.typed() | touched.nodes_removed)
+        # came before it. What came with it for any other node was typed.
+        renamed = _renamed(entry, touched)
+        _close_each_before(entry, renamed | touched.nodes_removed)
         place = _place(entry, change.start, change.end)
         version = _put_back_by(entry, state, touched, by, change)
         if version is not None:
@@ -793,15 +801,17 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
                          **place})
             return
         what = _graph_label(touched)
-        notes = _edit_notes(entry, state, touched, before, what)
+        notes = _edit_notes(entry, state, renamed, before, what)
         made = _add(entry, {"kind": GRAPH, "what": what, "by": by, **place, **({"notes": notes} if notes else {})})
         if touched.nodes_removed and not touched.nodes_added:
             state.deleted = (made, frozenset(touched.nodes_removed))
+        for node in sorted(touched.typed() - renamed):
+            _typed(entry, change.origin, by, node, change, before.get(node))
         return
     if isinstance(change.origin, dataflow_docs.Actor) and change.origin.kind == dataflow_docs.AGENT:
         if not (touched.graph() or touched.typed()):
             return
-        notes = _edit_notes(entry, state, touched, before, "")
+        notes = _edit_notes(entry, state, touched.typed(), before, "")
         _add(entry, {"kind": AGENT, "what": "", "by": by, **_place(entry, change.start, change.end),
                      **({"notes": notes} if notes else {})})
         return
@@ -849,10 +859,35 @@ def _as_put_back(flow: dict) -> dict:
             "nodes": [without_selections(node) for node in flow.get("nodes") or []]}
 
 
-def _edit_notes(entry, state: _State, touched: Touched, before: dict[str, Optional[str]], label: str) -> list[dict]:
-    """An edit entry named *label* for each node whose code a change changed."""
+def _renamed(entry, touched: Touched) -> set:
+    """Of the nodes whose code a tab's change to the graph changed, those
+    whose names for their inputs it changed: the nodes the connections it
+    changed feed, or fed, and every node below them, whose names follow
+    (the page's ``followedNames.ts``). Code of any other node was typed and
+    came in the same transaction, as all a tab did offline does."""
+    typed = touched.typed()
+    if typed <= touched.fed:
+        return typed
+    feeds: dict = {}
+    edges = entry.doc.get("edges", type=Map)
+    for key in list(edges.keys()):
+        edge = doc_mapping.decode(edges[key])
+        if isinstance(edge, dict):
+            feeds.setdefault(edge.get("source"), []).append(edge.get("target"))
+    below = set(touched.fed)
+    walk = list(below)
+    while walk:
+        for target in feeds.get(walk.pop(), ()):
+            if target not in below:
+                below.add(target)
+                walk.append(target)
+    return typed & below
+
+
+def _edit_notes(entry, state: _State, nodes: Iterable[str], before: dict[str, Optional[str]], label: str) -> list[dict]:
+    """An edit entry named *label* for each of *nodes*, whose code a change changed."""
     notes = []
-    for node in sorted(touched.typed()):
+    for node in sorted(nodes):
         code = _code_in(entry.doc, node)
         notes.append({
             "id": state.next_note(), "node": node, "kind": _NOTE_EDIT,
@@ -1578,7 +1613,9 @@ def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[
     """Who typed into each of *node_ids*, since the point *point*, a line the
     node still holds: each person (``by``, as a point names them) whose
     typing in the node, or edit in its body, a point made since or under
-    way, added a line its code holds now. A typing's lines are the lines of
+    way, added a line its code holds now. So does their change to the graph
+    that renamed the inputs a line names, as a delete does: the line typed
+    before it reads otherwise since. A typing's lines are the lines of
     the code its records left that the code they found lacked, compared as
     text, blank lines left out: a point's, the code at its records' end and
     at their start; under way, at its last change's end and its first's
@@ -1625,7 +1662,7 @@ def typed_since(user_key: str, project_id: str, point: dict, node_ids: Iterable[
         span = (p["doc"], p.get("day") or "", p.get("start", 0), p.get("end", 0))
         if p.get("kind") == AGENT or by.get("kind") == dataflow_docs.AGENT:
             agents.append(span)
-        elif p.get("kind") in (TYPING, EDIT) and by.get("kind") == "person":
+        elif p.get("kind") in (TYPING, EDIT, GRAPH) and by.get("kind") == "person":
             for note in p.get("notes") or []:
                 if str(note.get("node")) in wanted and note.get("kind") == _NOTE_EDIT:
                     typings.append((str(note.get("node")), (rank[p["doc"]], span[1], span[3], order), by, span))

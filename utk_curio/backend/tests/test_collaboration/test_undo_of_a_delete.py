@@ -165,6 +165,39 @@ def test_someone_elses_typing_in_another_node_goes_on_past_a_delete(kept):
     assert _code_of(_dataflow_at(kept, made[1]["id"]), "chart") == "# goes on\n# bob\n{}"
 
 
+def test_the_names_a_delete_changed_further_below_are_its_own_too(kept):
+    """The nodes below a pool number the pool's inputs, so a delete above it
+    renumbers their code as well (``followedNames.ts``)."""
+    alice = _synced(kept, "alice")
+    count = len(_points(kept))
+    _deletes(alice, "loader", shaper=REWRITTEN, chart='{"data": {"name": "input_?"}}')
+    _pause(kept)
+
+    made = _points(kept)[count:]
+    assert [(p["kind"], p["what"]) for p in made] == [("graph", "Node deleted")], made
+    assert [(n["node"], n["label"]) for n in made[0]["notes"]] == [
+        ("chart", "Node deleted"), ("shaper", "Node deleted")]
+
+
+def test_code_typed_in_another_node_that_came_with_a_delete_is_an_edit_of_its_own(kept):
+    """All a tab did offline comes as one transaction. No connection the
+    delete took out fed the loader, so what alice typed there is no rewrite of
+    the delete's: it is her typing, under her name."""
+    alice = _synced(kept, "alice")
+    count = len(_points(kept))
+    before = alice.dataflow()
+    worked = copy.deepcopy(before)
+    next(n for n in worked["nodes"] if n["id"] == "loader")["content"] = "# offline\nx = 1\n"
+    alice.edit(_write(before, _without(worked, "chart")))
+    _pause(kept)
+
+    made = _points(kept)[count:]
+    assert [(p["kind"], p["what"]) for p in made] == [("graph", "Node deleted"), ("typing", "Alice edited")], made
+    assert "notes" not in made[0], made[0]
+    entry = _entries(kept, "loader")[-1]
+    assert (entry["label"], entry["code"], entry["before"]) == ("Alice edited", "# offline\nx = 1\n", "x = 1\n")
+
+
 # ---------------------------------------------------------------------------
 # Its Undo: the version before it, put back
 # ---------------------------------------------------------------------------
