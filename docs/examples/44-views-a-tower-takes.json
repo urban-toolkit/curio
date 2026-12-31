@@ -1,0 +1,411 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Building and energy"
+      ],
+      "complexity": [
+        "Intermediate"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "what-is-lost",
+        "type": "curio.builtin/note",
+        "x": 22,
+        "y": 1215,
+        "content": "**What does a new tower take from the windows around it?**\n\nThe tower, in violet, is 100 m high. Autark looks out of the 4,963 windows within 80 m of it, with the tower and without it.\n\n- **Class to show** chooses what the colors count. Rust is a loss, blue a gain.\n- Click a bar to light the windows of its building, or a window to find its bar.\n\nOn the canvas, draw another building in **Proposal**, or take one away, and run the steps below it.\n",
+        "goal": "Say what this part shows.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "What a new tower takes",
+        "width": 480,
+        "height": 400,
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 520,
+        "dashboardHeight": 330,
+        "dashboardPinned": true
+      },
+      {
+        "id": "city-extract",
+        "type": "curio.builtin/autk-grammar",
+        "x": 0,
+        "y": 355,
+        "content": "{\n  \"workspaces\": [\n    {\n      \"coordinateFormat\": \"EPSG:32618\",\n      \"precisionGrid\": 0.01\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/lower_mnt.osm.pbf\",\n      \"queryArea\": {\n        \"bbox\": [\n          -74.0194,\n          40.6988,\n          -73.99,\n          40.719\n        ]\n      },\n      \"outputTableName\": \"city\",\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"water\",\n          \"roads\"\n        ]\n      },\n      \"tagSets\": [\n        {\n          \"name\": \"trees\",\n          \"type\": \"points\",\n          \"tags\": [\n            {\n              \"key\": \"natural\",\n              \"value\": \"tree\"\n            }\n          ]\n        },\n        {\n          \"name\": \"sidewalks\",\n          \"type\": \"polylines\",\n          \"tags\": [\n            {\n              \"key\": \"footway\",\n              \"value\": \"sidewalk\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the tip of Manhattan up to Canal Street from OpenStreetMap, in meters: ground, water, streets, trees and sidewalks.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City"
+      },
+      {
+        "id": "extract-buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "x": 0,
+        "y": 785,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the area's buildings, a row for each piece, with one building_id for each building.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/lower_mnt.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": [],
+              "value": [
+                -74.0194,
+                40.6988,
+                -73.99,
+                40.719
+              ]
+            }
+          ]
+        },
+        "title": "Buildings of the area"
+      },
+      {
+        "id": "city-shapes",
+        "type": "curio.builtin/python-computation",
+        "x": 645,
+        "y": 570,
+        "content": "import geopandas as gpd\nimport pandas as pd\nimport shapely\n\n# Meters from the middle of a street to its edge, by kind, as Autark draws them.\nHALF = {\"motorway\": 10, \"motorway_link\": 3.5, \"trunk\": 8, \"trunk_link\": 3.5, \"primary\": 6, \"primary_link\": 3, \"secondary\": 5, \"secondary_link\": 2.5, \"tertiary\": 4,\n        \"tertiary_link\": 2, \"unclassified\": 3.5, \"residential\": 3.5, \"service\": 2.5, \"living_street\": 2.5, \"road\": 3.5, \"track\": 1.5, \"path\": 0.75}\nland, streets = [!! input_0:city_surface !!], [!! input_0:city_roads !!]\n\n\ndef mapped(name):\n    # A city can have no water, or no trees or sidewalks on its map. Its load then hands on no such table.\n    try:\n        return curio_layer(input_0, name)\n    except LookupError:\n        return land.iloc[:0]\n\n\nwater, walks, trees = mapped(\"city_water\"), mapped(\"city_sidewalks_polylines\"), mapped(\"city_trees_points\")\n\n\ndef table(shapes, **columns):\n    # To a centimeter, without the slivers that are nothing then.\n    made = gpd.GeoDataFrame(columns, geometry=shapely.set_precision(list(shapes), 0.01), crs=land.crs)\n    return made[made.area >= 0.1].reset_index(drop=True)\n\n\n# A height OpenStreetMap does not give is 6 m, as an Autark map draws it. A building has one building_id and one name.\npieces = input_1.to_crs(land.crs)\nbase = pieces[\"min_height\"].fillna(0)\nnamed = pieces.groupby(\"building_id\")[\"name\"].transform(\"first\").fillna(\"Building \" + pieces[\"building_id\"].str.split(\"/\").str[-1])\nbuildings = table(pieces.geometry, part_id=(pieces[\"osm_type\"] + \"/\" + pieces[\"osm_id\"].astype(str)).to_numpy(), building_id=pieces[\"building_id\"].to_numpy(),\n                  name=named.to_numpy(), height=pieces[\"height\"].fillna(base + 6).to_numpy(), min_height=base.to_numpy())\n\n# A crown is 7 m wide, from 3 m up to its mapped height, or 9 m.\ntall = pd.to_numeric(trees[\"height\"], errors=\"coerce\").fillna(9).clip(lower=4) if \"height\" in trees else pd.Series(9.0, trees.index)\ncrowns = table(shapely.buffer(trees.geometry.to_numpy(), 3.5, quad_segs=2), tree_id=[f\"t{i}\" for i in range(len(trees))], height=tall.to_numpy(), min_height=3.0)\n\n# A sidewalk is 3 m wide and lies on a road, and both lie on the rest.\nif \"tunnel\" in streets:\n    streets = streets[streets[\"tunnel\"].isna() | (streets[\"tunnel\"] == \"no\")]\narea = shapely.box(*pd.concat([land.geometry, water.geometry]).total_bounds)\nsidewalk = shapely.union_all(walks.buffer(1.5, cap_style=\"flat\").to_numpy())\nroad = shapely.union_all(streets.buffer(streets[\"highway\"].map(HALF).fillna(3.5), cap_style=\"flat\").to_numpy()).difference(sidewalk)\nwet = shapely.union_all(water.geometry.make_valid().to_numpy()).difference(shapely.union(sidewalk, road))\nparts = {\"water\": wet, \"road\": road, \"sidewalk\": sidewalk, \"surface\": area.difference(shapely.union_all([sidewalk, road, wet]))}\nrows = [(name, part) for name, shape in parts.items() for part in shapely.get_parts(shape.intersection(area)) if part.geom_type == \"Polygon\"]\nground = table([part for _, part in rows], **{\"class\": [name for name, _ in rows]})\n# What lies past the area, up to 2.6 km away, is told apart from the sky.\nwest, south, east, north = area.bounds\nbeyond = table([shapely.box(*sides) for sides in ((west - 2600, south - 2600, east + 2600, south), (west - 2600, north, east + 2600, north + 2600),\n                                                  (west - 2600, south, west, north), (east, south, east + 2600, north))], **{\"class\": [\"beyond\"] * 4})\n# The line around the city, which a map loads first: Autark cuts what comes after to it.\ncity = shapely.box(*pd.concat([ground.geometry, buildings.geometry, crowns.geometry]).total_bounds).buffer(1, join_style=\"mitre\")\nedge = gpd.GeoDataFrame({\"name\": [\"Edge of the city\"]}, geometry=[city.boundary], crs=land.crs)\n\nbuildings[\"class\"], crowns[\"class\"] = \"building\", \"tree\"\nfor made, kind in ((edge, \"polylines\"), (ground, \"surface\"), (beyond, \"surface\"), (buildings, \"buildings\"), (crowns, \"buildings\")):\n    made.metadata = {\"layerType\": kind}\nprint(len(buildings), \"pieces of\", buildings[\"building_id\"].nunique(), \"buildings,\", len(crowns), \"trees,\", ground[\"class\"].value_counts().to_dict())\nreturn {\"edge\": edge, \"ground\": ground, \"beyond\": beyond, \"buildings\": buildings, \"trees\": crowns}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Name each surface's class, and shape trees, sidewalks and roads, so that no piece of the ground overlaps another.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Buildings, trees and ground"
+      },
+      {
+        "id": "tower-proposal",
+        "type": "curio.builtin/edit-features",
+        "x": 1290,
+        "y": 636,
+        "content": "return curio_edit_features(input_0, [\n    {\"op\": \"add\", \"layer\": \"buildings\", \"id\": \"new-1\", \"geometry\": {\"type\": \"Polygon\", \"coordinates\": [[[584240, 4506840], [584285, 4506840], [584285, 4506885], [584240, 4506885], [584240, 4506840]]]}, \"crs\": \"EPSG:32618\", \"values\": {\"building_id\": \"new-1\", \"name\": \"New tower\", \"height\": 100, \"min_height\": 0, \"class\": \"building\"}},\n], key=\"part_id\", layer=\"buildings\", keys={\"trees\": \"tree_id\"}, crs=\"EPSG:32618\")\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the new building, or take one away, on the city map.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Proposal",
+        "width": 680,
+        "height": 460
+      },
+      {
+        "id": "proposal-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2090,
+        "y": 878,
+        "content": "{\n  \"map\": {\n    \"camera\": {\n      \"zoom\": 16,\n      \"pitch\": 58,\n      \"bearing\": 320\n    },\n    \"highlightColor\": \"#ff7f0e\",\n    \"showUi\": {\n      \"legend\": false\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0:edge !!]\",\n        \"title\": \"Edge of the city\",\n        \"isSkip\": true\n      },\n      {\n        \"dataRef\": \"[!! input_0:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_0:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ]\n      },\n      {\n        \"dataRef\": \"[!! input_0:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "The map on which the proposal is drawn.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City map",
+        "width": 700,
+        "height": 460
+      },
+      {
+        "id": "near-the-proposal",
+        "type": "curio.builtin/python-computation",
+        "x": 2178,
+        "y": 448,
+        "content": "import geopandas as gpd\nimport numpy as np\nimport shapely\n\n# The city as loaded, and as edited. What stands in one alone, or in another shape, height or base, is the proposal.\nbefore, after = [!! input_0:buildings !!], [!! input_1:buildings !!]\nkey = lambda rows: rows[\"part_id\"].astype(str) + \" \" + rows[\"height\"].astype(str) + \" \" + rows[\"min_height\"].astype(str) + \" \" + rows.geometry.to_wkb(hex=True)\nstays = key(before).isin(key(after))\nstands, removed, added = before[stays], before[~stays], after[~key(after).isin(key(before))]\nassert len(removed) + len(added), \"The proposal changes nothing. Draw a building on the city map, or take one away.\"\n# A building drawn with a shape and a height alone stands on the ground.\nadded = added.assign(**{\"class\": \"building\", \"min_height\": added[\"min_height\"].fillna(0)})\nsite = shapely.union_all([*removed.geometry, *added.geometry])\n# A building counts whole when any part of it is that near.\nnear = stands[stands[\"building_id\"].isin(stands.loc[stands.distance(site) <= [!! distance !!], \"building_id\"])]\nassert len(near), \"No other building stands within [!! distance !!] m of the proposal. Raise Within, or draw it nearer to one.\"\nprint(f\"{len(added)} new, {len(removed)} gone, {near['building_id'].nunique()} buildings within [!! distance !!] m\")\ncity = {\"ground\": [!! input_0:ground !!], \"beyond\": [!! input_0:beyond !!], \"trees\": [!! input_0:trees !!]}\nfor name, rows in {\"buildings\": stands, \"near\": near, \"removed\": removed, \"added\": added}.items():\n    city[name] = rows.reset_index(drop=True)\n    city[name].metadata = {\"layerType\": \"buildings\"}\n# Where the map of the losses opens: from the east, 38 degrees above the site, far enough to hold the buildings around it.\nwest, south, east, north = near.total_bounds\nfar, down, way = 1.6 * max(east - west, north - south), np.radians(38), np.radians(260)\neye = shapely.Point(site.centroid.x - far * np.cos(down) * np.sin(way), site.centroid.y - far * np.cos(down) * np.cos(way), 30 + far * np.sin(down))\ncity[\"eye\"] = gpd.GeoDataFrame({\"bearing\": [260.0], \"pitch\": [-38.0]}, geometry=[eye], crs=stands.crs)\nreturn city\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Tell what the proposal adds and takes away, and take the buildings near it.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "distance",
+              "type": "number",
+              "label": "Within",
+              "default": 80,
+              "options": {
+                "step": 10,
+                "min": 10,
+                "max": 1000,
+                "units": "m"
+              }
+            }
+          ]
+        },
+        "title": "Around the proposal"
+      },
+      {
+        "id": "windows-around",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2910,
+        "y": 350,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"windows\",\n      \"dataRef\": \"[!! input_0:near !!]\",\n      \"rowHeight\": 3.5,\n      \"columns\": [\n        \"building_id\",\n        \"name\"\n      ],\n      \"outputTableName\": \"windows\"\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Place windows on their walls, in rows of about 3.5 m.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Windows"
+      },
+      {
+        "id": "view-impact",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3555,
+        "y": 350,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"impact\",\n      \"outputTableName\": \"change\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_1:buildings !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"trees\",\n          \"dataRef\": \"[!! input_1:trees !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"ground\",\n          \"dataRef\": \"[!! input_1:ground !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"beyond\",\n          \"dataRef\": \"[!! input_1:beyond !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"removed\",\n          \"dataRef\": \"[!! input_1:removed !!]\",\n          \"afterRef\": null,\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"added\",\n          \"dataRef\": null,\n          \"afterRef\": \"[!! input_1:added !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"[!! input_0:windows !!]\",\n        \"direction\": {\n          \"vector\": \"normal\",\n          \"turns\": [\n            -30,\n            0,\n            30\n          ]\n        }\n      },\n      \"camera\": {\n        \"fov\": 35,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 2500\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"by\": \"class\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      },\n      \"limit\": {\n        \"classes\": 1\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Look out of each window in both cities, and measure what changes.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "View impact"
+      },
+      {
+        "id": "loss-by-class",
+        "type": "curio.builtin/python-computation",
+        "x": 4200,
+        "y": 135,
+        "content": "import pandas as pd\n\nchange = [!! input_0:change !!]\nrows = pd.DataFrame(change.drop(columns=\"geometry\")).melt([\"building_id\", \"name\"], [c for c in change if c.startswith(\"result_\")], \"class\", \"result\")\nrows[\"class\"] = rows[\"class\"].str.removeprefix(\"result_\")\nlost = rows[rows[\"result\"] == \"loss\"].groupby([\"building_id\", \"name\", \"class\"]).size().rename(\"windows\").reset_index()\nlost[\"total\"] = lost.groupby(\"building_id\")[\"windows\"].transform(\"sum\")\n# The chart has a bar for each name, so buildings of one name get their number too.\ntwice = lost.groupby(\"name\")[\"building_id\"].transform(\"nunique\") > 1\nlost.loc[twice, \"name\"] += \" (\" + lost[\"building_id\"].str.split(\"/\").str[-1] + \")\"\nreturn lost.sort_values([\"total\", \"building_id\", \"windows\"], ascending=[False, True, False], ignore_index=True)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count, for each building and class, the windows that lose more than one point.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Loss of each building"
+      },
+      {
+        "id": "window-changes",
+        "type": "curio.builtin/python-computation",
+        "x": 4200,
+        "y": 565,
+        "content": "change = [!! input_0:change !!]\n# Five numbers name the wall a window stands on. The map draws a roof over walls it knows from corner to corner.\nwall = [\"sourceFeatureIndex\", \"geometryIndex\", \"polygonIndex\", \"ringIndex\", \"edgeIndex\"]\nreturn change[[\"windowId\", \"building_id\", *wall, \"center\", \"normal\", \"width\", \"height\", *(c for c in change if c.startswith(\"change_\")), \"geometry\"]].round(2)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep of each window what the map draws: its building, its wall, its size and its changes.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Change at each window"
+      },
+      {
+        "id": "lost-views",
+        "type": "curio.builtin/autk-grammar",
+        "x": 4845,
+        "y": 540,
+        "content": "{\n  \"map\": {\n    \"camera\": {\n      \"standAt\": {\n        \"dataRef\": \"[!! input_1:eye !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      }\n    },\n    \"highlightColor\": \"#ff7f0e\",\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1:ground !!]\",\n        \"title\": \"Ground\",\n        \"layerType\": \"surface\",\n        \"getFnv\": \"class\",\n        \"getFnvType\": \"categorical\",\n        \"colorMapDomain\": [\n          \"surface\",\n          \"road\",\n          \"sidewalk\",\n          \"water\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#dfe3cf\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#4a90c2\"\n        ],\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:buildings !!]\",\n        \"title\": \"Buildings\",\n        \"color\": \"#b9b1a5\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:trees !!]\",\n        \"title\": \"Trees\",\n        \"color\": \"#4f9d5d\"\n      },\n      {\n        \"dataRef\": \"[!! input_1:added !!]\",\n        \"title\": \"Proposal\",\n        \"color\": \"#7b61b3\"\n      },\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"layerType\": \"windows\",\n        \"replaces\": \"building_id\",\n        \"title\": \"Change of [!! shown !!] (points)\",\n        \"isPick\": true,\n        \"selectFields\": [\n          \"building_id\"\n        ],\n        \"getFnv\": \"change_[!! shown !!]\",\n        \"getFnvType\": \"quantitative\",\n        \"colorMapInterpolator\": \"interpolateRdBu\",\n        \"colorMapRange\": [!! scale !!],\n        \"legend\": true\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Color each window by how much of a class it loses, in rust, or gains, in blue.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "shown",
+              "type": "choice",
+              "label": "Class to show",
+              "default": "sky",
+              "options": {
+                "choices": [
+                  "building",
+                  "tree",
+                  "water",
+                  "road",
+                  "sidewalk",
+                  "surface",
+                  "beyond",
+                  "sky"
+                ]
+              }
+            },
+            {
+              "name": "scale",
+              "type": "range",
+              "label": "Colors, from and to (points)",
+              "default": [
+                -20,
+                20
+              ]
+            }
+          ]
+        },
+        "title": "What windows lose",
+        "width": 860,
+        "height": 560,
+        "dashboardX": 530,
+        "dashboardY": 0,
+        "dashboardWidth": 1100,
+        "dashboardHeight": 840,
+        "dashboardPinned": true
+      },
+      {
+        "id": "loss-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 4965,
+        "y": 0,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The buildings with the most windows that lose a view, by what they lose. A click lights a building's windows on the map.\",\n  \"params\": [\n    {\n      \"name\": \"pick\",\n      \"select\": {\n        \"type\": \"point\",\n        \"fields\": [\n          \"building_id\"\n        ]\n      }\n    }\n  ],\n  \"transform\": [\n    {\n      \"window\": [\n        {\n          \"op\": \"dense_rank\",\n          \"as\": \"rank\"\n        }\n      ],\n      \"sort\": [\n        {\n          \"field\": \"total\",\n          \"order\": \"descending\"\n        },\n        {\n          \"field\": \"building_id\"\n        }\n      ]\n    },\n    {\n      \"filter\": \"datum.rank <= 15\"\n    }\n  ],\n  \"mark\": {\n    \"type\": \"bar\",\n    \"cursor\": \"pointer\"\n  },\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"name\",\n      \"type\": \"nominal\",\n      \"sort\": {\n        \"field\": \"total\",\n        \"op\": \"max\",\n        \"order\": \"descending\"\n      },\n      \"title\": null,\n      \"axis\": {\n        \"labelLimit\": 180\n      }\n    },\n    \"x\": {\n      \"field\": \"windows\",\n      \"type\": \"quantitative\",\n      \"title\": \"Windows that lose over one point, by class\"\n    },\n    \"color\": {\n      \"field\": \"class\",\n      \"type\": \"nominal\",\n      \"title\": null,\n      \"scale\": {\n        \"domain\": [\n          \"building\",\n          \"tree\",\n          \"water\",\n          \"road\",\n          \"sidewalk\",\n          \"surface\",\n          \"beyond\",\n          \"sky\"\n        ],\n        \"range\": [\n          \"#b9b1a5\",\n          \"#4f9d5d\",\n          \"#4a90c2\",\n          \"#77777f\",\n          \"#c9a66b\",\n          \"#dfe3cf\",\n          \"#eef0f3\",\n          \"#a9d3ee\"\n        ]\n      },\n      \"legend\": {\n        \"orient\": \"top\",\n        \"columns\": 4\n      }\n    },\n    \"opacity\": {\n      \"condition\": [\n        {\n          \"param\": \"pick\",\n          \"empty\": false,\n          \"value\": 1\n        },\n        {\n          \"test\": \"datum.interacted === '1'\",\n          \"value\": 1\n        }\n      ],\n      \"value\": 0.75\n    },\n    \"tooltip\": [\n      {\n        \"field\": \"name\",\n        \"title\": \"Building\"\n      },\n      {\n        \"field\": \"class\",\n        \"title\": \"Class\"\n      },\n      {\n        \"field\": \"windows\",\n        \"title\": \"Windows\"\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Compare the buildings by how many of their windows lose a view.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Loss by building",
+        "width": 620,
+        "height": 460,
+        "dashboardX": 0,
+        "dashboardY": 340,
+        "dashboardWidth": 520,
+        "dashboardHeight": 500,
+        "dashboardPinned": true
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-city-extractout-city-shapesin",
+        "source": "city-extract",
+        "sourceHandle": "out",
+        "target": "city-shapes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-extract-buildingsout-city-shapesin_1",
+        "source": "extract-buildings",
+        "sourceHandle": "out",
+        "target": "city-shapes",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-shapesout-tower-proposalin",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "tower-proposal",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-tower-proposalout-proposal-mapin",
+        "source": "tower-proposal",
+        "sourceHandle": "out",
+        "target": "proposal-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-shapesout-near-the-proposalin",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "near-the-proposal",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-tower-proposalout-near-the-proposalin_1",
+        "source": "tower-proposal",
+        "sourceHandle": "out",
+        "target": "near-the-proposal",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-near-the-proposalout-windows-aroundin",
+        "source": "near-the-proposal",
+        "sourceHandle": "out",
+        "target": "windows-around",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-windows-aroundout-view-impactin",
+        "source": "windows-around",
+        "sourceHandle": "out",
+        "target": "view-impact",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-near-the-proposalout-view-impactin_1",
+        "source": "near-the-proposal",
+        "sourceHandle": "out",
+        "target": "view-impact",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-view-impactout-loss-by-classin",
+        "source": "view-impact",
+        "sourceHandle": "out",
+        "target": "loss-by-class",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-view-impactout-window-changesin",
+        "source": "view-impact",
+        "sourceHandle": "out",
+        "target": "window-changes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-window-changesout-lost-viewsin",
+        "source": "window-changes",
+        "sourceHandle": "out",
+        "target": "lost-views",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-near-the-proposalout-lost-viewsin_1",
+        "source": "near-the-proposal",
+        "sourceHandle": "out",
+        "target": "lost-views",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-loss-by-classout-loss-chartin",
+        "source": "loss-by-class",
+        "sourceHandle": "out",
+        "target": "loss-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-tower-proposalin/out-proposal-mapin/out",
+        "type": "Interaction",
+        "source": "tower-proposal",
+        "sourceHandle": "in/out",
+        "target": "proposal-map",
+        "targetHandle": "in/out"
+      },
+      {
+        "id": "reactflow__edge-lost-viewsin/out-loss-chartin/out",
+        "type": "Interaction",
+        "source": "lost-views",
+        "sourceHandle": "in/out",
+        "target": "loss-chart",
+        "targetHandle": "in/out"
+      }
+    ],
+    "name": "What a new tower takes",
+    "description": "What does a new tower take from the windows around it? A building drawn on the map stands in one city and not in the other, and one compute pass of an Autark node looks out of each window near it in both. It says how much more or less of the view is sky, water, trees or anything else. A map colors the windows by what they lose, and a chart counts them for each building, linked to the map. Another building is drawn, or one taken away, on the city map. The map, its settings and the chart are pinned to the dashboard.",
+    "task": "Measure what a new tower takes from the windows around it.",
+    "timestamp": 0,
+    "provenance_id": "views-a-tower-takes",
+    "packages": [
+      "curio.openstreetmap@1"
+    ],
+    "datasets": []
+  }
+}

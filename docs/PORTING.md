@@ -28,6 +28,8 @@ It does not have to look like the original, redraw the paper's figures or repeat
 
 Many papers are two of these. Port one at a time, the model or the method first.
 
+A network that learns each place anew is a method, not a trained model. Its training is a node type, and the authors' weights serve the comparison alone.
+
 *Tile2Net:* the model came first, as a package. The review of its map came on top of it.
 
 ## 2. Write one page before any code
@@ -44,7 +46,7 @@ Most of a port is new nodes, of types that Curio has. A new node type is the exc
 ```md
 # Port: <title>, <venue>, <year>, <DOI>
 
-The question the dataflow answers:
+The question each dataflow answers:
 Kind of paper:
 The original it is compared with: <the paper, its first code, or a later version>
 Code: <repository and commit>
@@ -71,6 +73,11 @@ Data: <address and size>
 | Node type | What it takes and gives | Why a new node of a type Curio has will not do |
 |---|---|---|
 
+## What Curio lacks
+
+| Feature | What it must take and give here |
+|---|---|
+
 ## How the nodes connect
 
 <node> -> <node> -> <node>
@@ -82,7 +89,7 @@ Data: <address and size>
 
 The run to compare with: <input, settings, output, how close>
 Area and size of the dataflow:
-Time and memory of one run at that size:
+Time and memory of one run at that size: <measured, or how you will measure them before the build>
 ```
 
 What **New** says:
@@ -100,16 +107,19 @@ What **New** says:
 
 How to map:
 
-- **Read the code, not only the paper.** A percentile that sets a color is a step. A check box, a legend and a hover text are controls. Each gets a row.
+- **Read the code, not only the paper.** A percentile that sets a color is a step. A check box, a legend and a hover text are controls. Each gets a row. So does each promise of the abstract, even one that the code keeps nowhere.
 - **Loading, computing and drawing are separate nodes.** Only loading knows the city ([section 5](#keep-loading-computing-and-drawing-apart)).
 - **One view is one node.** A step that several nodes read is a node of its own. Computing steps that nobody would look between can share a node.
 - **A setting is a widget** on the node that reads it. When several nodes read it, it is a widget of one small Python Computation node that hands it on.
 - **A selection that highlights is an interaction edge** between two views. Plots that light each other are nodes of their own, since plots inside one Autark node do not. Panes of one Vega-Lite chart can share a brush, so they are one node.
 - **A chart can show what is picked in another view with no run:** it keeps the rows whose `interacted` is 1 ([Linking charts](USAGE.md#linking-charts)). Its table needs every column that a brush names.
-- **A selection that sets what is computed is a selection tag,** and the person then runs the steps below it: a pick starts no run. A changed widget on a dashboard does.
+- **A selection that sets what is computed is a selection tag,** and the person then runs the steps below it: a pick starts no run. A changed widget on a dashboard does. A brush that means a range is a tag too: it hands on the rows, and the code takes the range from them.
+- **A pick that moves a map is a selection tag in its `camera`,** which then [stands at the picked row](USAGE.md#the-maps-camera).
 - **Such a pick needs a view that keeps it:** a Vega-Lite chart with a point selection, whose clicks come back after a run, or a map that neither its results nor a Map Editor redraws. An Autark view forgets its pick each time it draws, unless the pick is [map tiles](USAGE.md#select-tiles-on-a-map). A default in the code covers the first opening and nothing more.
 - **A Map Editor edits on an Autark map right below it,** one that the results of the edit do not feed.
 - **What differs between two cases is a scenario.** A scenario for another city changes loading nodes alone.
+- **A pass of an Autark node runs on the graphics card of whoever runs the dataflow,** a guest or a dashboard's visitor among them, and another card gives slightly other numbers. Do a long one once and keep its result as a dataset. The dataflow that made it goes beside yours, among the test dataflows.
+- **Check each line between two nodes against what the second one reads,** before the page is agreed. A chart takes no dict, and when two inputs bring a table of one name, the name means the first input's.
 - **The page around the views is left out:** panels, tabs, loading screens, phone layouts, and the state in the address. The canvas, the dashboard, the node's status and the saved dataflow do that.
 
 Before you fill it in:
@@ -129,6 +139,7 @@ Before you fill it in:
 | Data | Who publishes it, and its address | The dataset's or the source's manifest |
 | Data made from other data, such as meshes or map images | What it was made from, and the script that made it | The same manifest |
 
+- One repository can hold several trained networks and sets of data. Take the files that its running system loads, and run them once: the numbers that the paper prints may belong to others.
 - For photos and videos of people, say on the page what was blurred.
 - Put no key in code, a notebook or a file. A dataflow that ships needs none.
 
@@ -142,6 +153,7 @@ Before you fill it in:
 4. Then mend a mistake you found, with a test of its own. List it in the module's docstring and in the walkthrough. A quirk you keep gets a test too.
 5. Work out one case by hand and keep it as a test: a tower of 100 m under a sun at 45 degrees casts a shadow of 100 m.
 6. Measure in metres. Lengths, areas and shadows need a projected coordinate system of the area, such as its UTM zone. A web map's own units stretch the ground away from the equator, by about a third in Chicago. An Autark node that loads hands its tables on in the system its [workspace](USAGE.md#workspaces) names as `coordinateFormat`, and an Autark node that only computes measures in it. One that also draws a map measures in its own workspace, which is stretched unless it says otherwise, so compute in a node of its own.
+7. Cut the ground into pieces that do not overlap before a pass counts what is seen of it. With sidewalks, parks and water drawn over the land, parks came out as 4.7% of a view where 7.2% was right.
 
 *Tile2Net:* on three windows of a photo, the port's classes are the original's, pixel for pixel ([#1809](https://github.com/urban-toolkit/curio/pull/1809)). The original drops the third of three joined lines, and a test holds that. It also ends a connection on a sidewalk without giving the sidewalk a corner there. The port adds the corner, and a test holds that too. Both are in [`test_tile2net_package.py`](../utk_curio/backend/tests/test_packages/test_tile2net_package.py).
 
@@ -176,8 +188,9 @@ The method's functions keep their names and their arithmetic. What changes is ho
 - **Loading hands on general tables.** It renames the source's columns, turns codes into names and units into metric ones, puts times on the local clock, and fills or drops what the source lacks. Your page lists what it hands on, and computing reads nothing else.
 - **What computing needs of the place, it works out from the data,** such as the area's metric system from the layer's extent. What the data cannot say is a widget's value, such as the two ends of a trip.
 - **A menu can name a city too.** The options you type for a Choice or a Checkbox group and the ends of a Slider are fixed, so a typed menu of one city's districts belongs to a loading node. A computing node takes a Choice that [lists what another node hands on](USAGE.md#choices-that-follow-the-data), a click through a selection tag, a rank, or years counted back from the last one in the data.
+- **A map's camera can name a city too,** by its `center`. Without one, the map opens on its layers. To look at one building from one side, let a node work out an eye from the data, and let the map [stand there](USAGE.md#the-maps-camera).
 - **A node type does one job.** A type that reads a format and also derives a measure from it is two.
-- **To check it,** put another city's data in the loading nodes. No code of any other node changes, and no setting but a place that one asks for. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
+- **To check it,** put another city's data in the loading nodes. No code of any other node changes, and no setting but a place that one asks for. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another. Make it small as well: a method can lean on how much data the first city has.
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
 
@@ -186,6 +199,8 @@ The method's functions keep their names and their arithmetic. What changes is ho
 *Urban Pulse:* in [48](examples/48-urban-pulse-city-rhythms.md), each of two cities is a scenario of eight nodes, and their two Data Loading nodes alone differ. A third city is a copy with those two changed.
 
 *Urban Chronicles:* in [52](examples/52-downtown-brooklyn-lots.md), the two Data Loading nodes alone name New York. Its years are counted back from the last one, and a block is a click or a rank. [`test_downtown_brooklyn_lots.py`](../utk_curio/backend/tests/test_downtown_brooklyn_lots.py) makes the check: it puts a made-up city in the south of Brazil in those two nodes, with other years and another money, and runs every other node as it is.
+
+*Neural view field:* [43](examples/43-view-field-lower-manhattan.md), [44](examples/44-views-a-tower-takes.md) and the dataflow that measured 43's views begin with the same loading nodes. [`test_view_field_examples.py`](../utk_curio/backend/tests/test_packages/test_view_field_examples.py) puts a made-up quarter of a town in Chile there, and the real blocks around Praça da República in São Paulo. They found four faults that Manhattan had hidden: a training that came to nothing on 4,000 views, a map with nowhere to stand when no building is near, a step that stopped where the map has no water or no trees, and a building with two names.
 
 *x-weather:* in [49](examples/49-x-weather-heavy-rain.md), the menus list the schemes, the limits and the times of whatever runs are loaded. Each opens on a text of its own at the head of its list, such as "the first" or "the usual one", so no setting names anything of this storm. [`test_x_weather_example.py`](../utk_curio/backend/tests/test_packages/test_x_weather_example.py) puts five made-up runs over some hills in Nepal in the three loading nodes.
 
@@ -218,6 +233,8 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 - **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
 - **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row. Then count what the picture shows, not what the chart holds: a brush over nine places once drew six.
+- **Draw a plot of many rows before you settle on it.** In [43](examples/43-view-field-lower-manhattan.md), 6,000 lines in parallel coordinates were one solid block. A thousand of them, drawn at random, show the shape.
+- **Look at the edge of the data.** What lies past it counts as the background, such as sky. In 43 that was 7% of all that is seen, so it has a class of its own.
 - **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. The frame goes around all of a scenario's tiles, so keep them together, with no other tile between. A tile under 200 by 150 opens at 525 by 350, over its neighbors. The page fits every tile into the window, so lay them out wider than high.
 - **Keep large data off the page.** A menu that lists its choices from a node takes that node's output to the dashboard's page, which holds at most 25 MB. In [49](examples/49-x-weather-heavy-rain.md) a small node lists the choices, so no menu reads the 30 MB of runs.
 - **Say again what a layer is** when a Python node makes a new table of it: `table.metadata = {"layerType": "buildings"}`. An `assign` or a `merge` drops it, and a map then draws the buildings flat.
@@ -267,7 +284,7 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 
 ## 9. Choose the data and the size together
 
-- **Take data anyone can load,** in this order: a dataset the Data Catalog has, a source the Discovery Catalog has, an OpenStreetMap extract built with [`build_example_pbfs.py`](../scripts/build_example_pbfs.py), a new source.
+- **Take data anyone can load,** in this order: a dataset the Data Catalog has, a source the Discovery Catalog has, an OpenStreetMap extract, one of those in [`docs/examples/data/`](examples/data/) or a new one built with [`build_example_pbfs.py`](../scripts/build_example_pbfs.py), a new source.
 - **Open with the data in place.** Big files are read where they are. The part that your dataflow's own run reads comes with Curio, and `downloadOnFirstUse` in the manifest keeps it out of the pip package.
 - **Size has two ends:** the smallest area on which the method still says something, and the largest that fits a run. Try the area next to yours too. If the answer changes, the walkthrough says so.
 - **Time a run before you settle.** A hosted Curio stops a node after 5 minutes unless its operator sets another limit (`--exec-timeout`), and a dashboard carries at most 25 MB of data, the inputs of a code node pinned for its controls not among them. Stay under three quarters of that time, since a busy server is slower.
@@ -276,12 +293,14 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 
 ## 10. Prove it
 
-- **Against the original.** Run the original once on a small input. Commit the input, its output, and the script that made them, which names the original's commit and environment. A test runs your code on that input and states how close it must come, as [`test_scout_routing.py`](../utk_curio/backend/tests/test_packages/test_scout_routing.py) and [`test_scout_shadow.py`](../utk_curio/backend/tests/test_packages/test_scout_shadow.py) do. If its data is too large to commit, record the run on made-up input of the same form. If the original does not run, compare with a number the paper prints or a case worked out by hand, and say so on the page.
+- **Against the original.** Run the original once on a small input. Commit the input, its output, and the script that made them, which names the original's commit and environment. A test runs your code on that input and states how close it must come, as [`test_scout_routing.py`](../utk_curio/backend/tests/test_packages/test_scout_routing.py) and [`test_scout_shadow.py`](../utk_curio/backend/tests/test_packages/test_scout_shadow.py) do. If its data is too large to commit, record the run on made-up input of the same form. If the original does not run, compare with a number the paper prints or a case worked out by hand, and say so on the page. A printed number that will not come out again is most often in other units, or averaged another way: try those on the paper's own files first.
 - **Against an exact answer, with nothing approximated.** When a setting trades exactness for time, turn it off for this comparison, then say what it costs. In [47](examples/47-central-park-tower-shadows.md), the default moves a spot by 3 minutes a day. Without it, the graphics card and exact rays give the same minutes.
+- **For a method that learns,** hold out what people will ask about, such as whole places, and set the simplest answer beside it, such as the mean of the nearest known ones. A search through what it learned ends where it is too hopeful, so let an exact step check each find, and say how many it confirms.
 - **For a way to draw,** compare what lies behind the marks, not the picture: the value of each piece, and the place and length of each mark.
 - **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged. Add a few real blocks of a dense city, which are rougher than what one makes up.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
-- **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are.
+- **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are. What a node trains is another network on each machine, so no saved picture can hang on it: the browser tests put one recorded training in its place ([`stand_ins.py`](../utk_curio/backend/tests/test_frontend/utils/stand_ins.py)).
+- **What ships comes out of Curio.** When a step's result ships as a dataset, take the table from a run of its dataflow, never from a script that does nearly the same. A test then makes it again and sets both side by side. Ours came from a script at first, which read the map almost as Curio does. It kept 60 trees too many, and 6 views in 100 were off by more than a point.
 - **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.
 - **As other people.** Run it in a new account, open it as a guest, and open its dashboard without signing in. Every number in the walkthrough comes from such a run, and a test holds the numbers.
 

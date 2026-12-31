@@ -338,3 +338,63 @@ def test_an_accounts_copy_follows_a_plant_and_its_removal_and_no_other_accounts_
     assert held(alice) == TEXT.encode("utf-8"), "the copy changes with the account's requests alone"
     assert alice_asks() == own
     assert held(bob) == own
+
+
+# ---------------------------------------------------------------------------
+# ``/api/testing/package-sources``: a node package's sources alone
+# ---------------------------------------------------------------------------
+
+NODES = "curio.view-field@1"
+LEARNING = "sources/view_field/learning.py"
+
+
+def _sources(client, **body):
+    return client.post("/api/testing/package-sources", data=json.dumps({"dirName": NODES, **body}),
+                       headers={"Content-Type": "application/json"})
+
+
+@pytest.fixture()
+def nodes(catalog) -> Path:
+    """The folder of a node package in that catalog."""
+    return Path(shutil.copytree(REPO / "packages" / NODES, catalog / NODES, ignore=shutil.ignore_patterns("__pycache__")))
+
+
+def test_a_node_packages_source_gets_the_plants_text_and_its_own_back_with_the_removal(client, nodes):
+    """Its integrity follows it both ways. A plant after one a killed run left
+    gives the package back as it was too."""
+    from utk_curio.backend.app.packages.repositories.archive import integrity_mismatch
+
+    before = _tree(nodes)
+    shipped = _sources(client, action="remove").get_json()["package"]
+    for text in (TEXT, "# another\n"):
+        planted = _sources(client, action="plant", sources={LEARNING: text})
+
+        assert (planted.status_code, planted.get_json()) == (200, {"planted": NODES, "sources": [LEARNING]})
+        now = _tree(nodes)
+        assert now[LEARNING] == text.encode("utf-8") and integrity_mismatch(nodes) is None
+        assert {rel for rel in before if now[rel] != before[rel]} == {LEARNING, "integrity.json"}
+
+    removed = _sources(client, action="remove")
+
+    assert removed.get_json() == {"dirName": NODES, "package": shipped}
+    assert _tree(nodes) == before
+
+
+@pytest.mark.parametrize("body, status, said", [
+    ({"action": "swap"}, 400, "action must be"),
+    ({"action": "plant"}, 400, "sources must map paths"),
+    ({"action": "plant", "sources": {}}, 400, "a text or more"),
+    ({"action": "plant", "sources": {"manifest.json": TEXT}}, 400, "manifest.json"),
+    ({"action": "plant", "sources": {"sources/view_field/not_there.py": TEXT}}, 400, "not_there.py"),
+    ({"action": "plant", "sources": {LEARNING: 1}}, 400, LEARNING),
+    ({"action": "plant", "dirName": "../curio.view-field@1", "sources": {LEARNING: TEXT}}, 400, "not a package"),
+    ({"action": "plant", "dirName": "curio.nothing@1", "sources": {LEARNING: TEXT}}, 404, "no package curio.nothing@1"),
+    ({"action": "plant", "dirName": SAM3, "sources": {"sources/track-objects.py": TEXT}}, 400, "by fetched-weights"),
+])
+def test_a_plant_of_sources_that_names_no_source_of_a_node_package_writes_nothing(body, status, said, client, nodes, catalog):
+    before = _tree(catalog)
+
+    refused = _sources(client, **body)
+
+    assert refused.status_code == status and said in refused.get_json()["error"], refused.get_json()
+    assert _tree(catalog) == before

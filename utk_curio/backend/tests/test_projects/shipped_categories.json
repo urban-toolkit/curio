@@ -479,6 +479,35 @@
       "Rasters"
     ]
   },
+  "43-view-field-lower-manhattan": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "PyTorch",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "44-views-a-tower-takes": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
   "47-central-park-tower-shadows": {
     "tags": [
       "Autark",
@@ -856,6 +885,20 @@
       "GPU compute"
     ],
     "data_type": [
+      "Geometries",
+      "OpenStreetMap"
+    ]
+  },
+  "dataflows/views-of-a-city": {
+    "tags": [
+      "Autark",
+      "GeoPandas",
+      "Pandas",
+      "PyTorch",
+      "GPU compute"
+    ],
+    "data_type": [
+      "Tables",
       "Geometries",
       "OpenStreetMap"
     ]

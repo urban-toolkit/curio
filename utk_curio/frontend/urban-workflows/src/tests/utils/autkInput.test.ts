@@ -332,6 +332,25 @@ describe("autkSourcesFrom", () => {
       // So does a single one that a node after the Map Editor hands on alone.
       expect(loaded(single)).toEqual(["input_1", "input_0"]);
     });
+
+    test("the table only a lens starts at goes last, where it cuts none of those the map draws", () => {
+      const inputs = [0, 1, 2].map((circle) => frame({ fromBundle: true, index: circle, circle, ...(circle === 0 ? { name: "region" } : {}) }));
+      const loaded = (map: object, frames = inputs) => tablesToLoad(autkSourcesFrom(read(...frames), { map }).sources, { map }).map((table) => table.outputTableName);
+      const layerRefs = [{ dataRef: "input_1" }, { dataRef: "input_2", isLens: true }];
+      for (const dataRef of ["region", "input_0"]) {
+        expect(loaded({ lens: { dataRef }, layerRefs })).toEqual(["input_1", "input_2", dataRef]);
+        expect(loaded({ lens: { dataRef, isSkip: true }, layerRefs })).toEqual(["input_1", "input_2", dataRef]);
+        // Drawn too, it goes where it goes without the lens.
+        expect(loaded({ lens: { dataRef }, layerRefs: [{ dataRef }, ...layerRefs] })).toEqual(loaded({ layerRefs: [{ dataRef }, ...layerRefs] }));
+      }
+      // The area of an OpenStreetMap load goes first for the load's own layers, and not for a lens that starts at it.
+      const surface = frame({ fromBundle: true, index: 3, circle: 3, name: "osm_surface", layerType: "surface" });
+      const roads = frame({ fromBundle: true, index: 4, circle: 3, name: "osm_roads", layerType: "roads" });
+      const lens = { dataRef: "osm_surface" };
+      expect(loaded({ lens, layerRefs }, [...inputs, surface, roads])).toEqual(["input_1", "input_2", "osm_surface"]);
+      expect(loaded({ lens, layerRefs: [...layerRefs, { dataRef: "osm_roads" }] }, [...inputs, surface, roads]))
+        .toEqual(["osm_surface", "input_1", "input_2", "osm_roads"]);
+    });
   });
 
   test("a buildings table gets heights autk-map can read, one feature per row", () => {

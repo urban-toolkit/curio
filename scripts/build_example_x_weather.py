@@ -12,7 +12,7 @@ Janeiro, by each scheme of the model?
   ``packages/curio.ensembles@1``. They take their settings from other nodes, so
   they have no widget of their own here.
 - Two maps are two scenarios, each with a menu for its scheme. A third map and
-  every chart read both.
+  every chart read both. The three maps share one lens, which people drag.
 
     python scripts/build_example_x_weather.py
 
@@ -92,8 +92,11 @@ metres = extent.estimate_utm_crs()
 west, _, east, _ = extent.to_crs(metres).total_bounds
 edge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)
 
+# The whole place as one plain sheet, which lies under the second variable in the lens: a cell with no value is gray there.
+sheet = extent.set_geometry(extent.envelope)
+
 # The line around the place stays first: a map cuts what follows to its box.
-return {"extent": extent, "borders": input_0["borders"], "area": area, "edge": area.set_geometry(edge)}
+return {"extent": extent, "borders": input_0["borders"], "area": area, "edge": area.set_geometry(edge), "sheet": sheet}
 """
 
 CHOICES_CODE = """\
@@ -196,11 +199,11 @@ return ensemble_map(
 LENS_CODE = """\
 from ensembles import ensemble_map
 
-# As in Map of the scheme, for the second variable, in the drawn region alone, which is input_4. With a limit in "given",
-# only the runs in which the first variable reaches it count, cell by cell.
+# As in Map of the scheme, for the second variable, which the lens shows. With a limit in "given", only the runs in which the
+# first variable reaches it count, cell by cell.
 given = input_1["second"]["given"]
 return ensemble_map(
-    runs=input_0["second"], table=input_0["runs"], variables=input_0["variables"], area=input_4["area"],
+    runs=input_0["second"], table=input_0["runs"], variables=input_0["variables"],
     condition=None if given is None else input_0["first"], condition_limit=given,
     output_file=curio_output_file,
     group_by=input_1["process"], group=input_2["scheme"], time=input_3["time"],
@@ -255,7 +258,7 @@ These are 160 runs of one model, each with another mix of its schemes.
 - **Scheme** picks the runs of map 1 and of map 2. The third map is their difference.
 - **Time** sets the hour of the maps and the charts.
 - **Settings** compares the runs by another process, or with another measure or limit.
-- Untick **Hide the lens** in **Maps** to see a second variable inside the region.
+- Untick **Hide the lens** in **Maps** to see a second variable inside a frame. Drag it to look elsewhere.
 
 A share counts runs, or cells. It is not the chance of rain.
 """
@@ -361,7 +364,7 @@ SHOWN_SPEC = {
         words("'Map 1 less map 2, in ' + (datum.unit === '%' ? 'points' : datum.unit)", "2 * width / 3", 0, 0, fontSize=14, fontWeight=600),
         words(f"datum.title + ', ' + {when('datum.time', DAY)}", 0, 34, 2, fontSize=14, fontWeight=600),
         words("datum.variable + ', ' + datum.means + ': ' + datum.says + ' in each cell.'", 0, 58, 0),
-        words("'Inside the lens, the outlined region: ' + datum.lens_variable + ', ' + datum.lens_says"
+        words("'Inside the lens: ' + datum.lens_variable + ', ' + datum.lens_says"
               " + (datum.lens_given ? ', of those that reach ' + datum.lens_given + ' of ' + datum.variable + ' there.' : '.')", 0, 77, 0, color=MUTED),
     ],
 }
@@ -533,15 +536,17 @@ BORDERS = {"dataRef": "borders", "title": "Borders", "color": "#7a7a7a", "stroke
 EDGE = {"dataRef": "edge", "title": "Region", "color": INK, "stroke": False}
 
 
-def one_map(title: str, values: int, lens: int, colors: dict, lens_colors: dict) -> dict:
-    """One of the three maps: the first variable, and over it, in the region, a gray sheet with the second. A cell with no value shows the sheet."""
+def one_map(map_id: str, title: str, lens: dict | str, values: int, in_lens: int, colors: dict, lens_colors: dict) -> dict:
+    """One of the three maps: the first variable, and in the lens a gray sheet with the second one over it. A cell with no value shows the sheet."""
     return {
+        "id": map_id,
+        "lens": lens,
         "basemap": {"source": "osmLight"},
         "layerRefs": [
-            {"dataRef": f"[!! input_{values} !!]", "title": title, "getFnv": "band_1", **colors, "transferFunction": ZERO_IS_CLEAR, "legend": "[!! hidden !!]"},
-            {"dataRef": "area", "title": "No value in the lens", "color": "#b5b5b5", "stroke": False, "isSkip": "[!! hidden !!]"},
-            {"dataRef": f"[!! input_{lens} !!]", "title": f"Lens on {title.lower()}", "getFnv": "band_1", **lens_colors,
-             "transferFunction": {"opacityMin": 1, "opacityMax": 1}, "isSkip": "[!! hidden !!]"},
+            {"dataRef": f"[!! input_{values} !!]", "title": title, "getFnv": "band_1", **colors, "transferFunction": ZERO_IS_CLEAR},
+            {"dataRef": "sheet", "title": "No value in the lens", "color": "#b5b5b5", "stroke": False, "isLens": True},
+            {"dataRef": f"[!! input_{in_lens} !!]", "title": f"Lens on {title.lower()}", "getFnv": "band_1", **lens_colors,
+             "transferFunction": {"opacityMin": 1, "opacityMax": 1}, "isLens": True},
             EXTENT, BORDERS, EDGE,
         ],
     }
@@ -550,9 +555,15 @@ def one_map(title: str, values: int, lens: int, colors: dict, lens_colors: dict)
 MEASURE = {"colorMapInterpolator": "interpolate[!! colors !!]", "colorMapRange": "[!! scale !!]"}
 LENS_MEASURE = {"colorMapInterpolator": "interpolate[!! lens_colors !!]", "colorMapRange": "[!! lens_scale !!]"}
 CHANGE, LENS_CHANGE = ({"colorMapInterpolator": scheme, "colorMapCenter": 0} for scheme in ("interpolatePRGn", "interpolateBrBG"))
+#: One lens for the three maps: it starts at the drawn region, and people drag it from there.
+LENS = {"dataRef": "area", "isSkip": "[!! hidden !!]"}
 MAPS_SPEC = {
     "layout": {"type": "horizontal", "gap": 10},
-    "map": [one_map("Map 1", 0, 3, MEASURE, LENS_MEASURE), one_map("Map 2", 1, 4, MEASURE, LENS_MEASURE), one_map("Map 1 less map 2", 2, 5, CHANGE, LENS_CHANGE)],
+    "map": [
+        one_map("map-1", "Map 1", LENS, 0, 3, MEASURE, LENS_MEASURE),
+        one_map("map-2", "Map 2", "map-1", 1, 4, MEASURE, LENS_MEASURE),
+        one_map("map-1-less-map-2", "Map 1 less map 2", "map-1", 2, 5, CHANGE, LENS_CHANGE),
+    ],
 }
 LINES_WIDGETS = [tick("bands", "Bands of twice the spread, for a mean or a quantile", True), tick("usual", "Keep the usual range of the values in view")]
 RUNS_WIDGETS = [menu("colors", "Colors", "blues", ["blues", "purples", "greens", "greys", "viridis"])]
@@ -591,7 +602,7 @@ def scheme_nodes(which: str, place: str) -> list[tuple]:
     return [
         (f"{which}-scheme", PYTHON, "Scheme", "Choose the scheme that this map shows.", SCHEME_CODE, {"widgets": [menu("scheme", "Scheme", place, at="input_0.schemes")]}),
         (f"{which}-runs", ENSEMBLE_MAP, "Map of the scheme", "Measure the first variable over the runs with this scheme, in each cell.", MAP_CODE, {}),
-        (f"{which}-lens", ENSEMBLE_MAP, "Inside the lens", "Measure the second variable over the same runs, in the drawn region.", LENS_CODE, {}),
+        (f"{which}-lens", ENSEMBLE_MAP, "Inside the lens", "Measure the second variable over the same runs, for the lens.", LENS_CODE, {}),
     ]
 
 
@@ -610,13 +621,13 @@ def shared_nodes() -> list[tuple]:
         ("region-and-borders", LOADING, "Places", "Load the region to study and the borders of the municipalities.", PLACES_CODE, {}),
         ("drawn-region", EDITOR, "Drawn region", "Keep the region to study, which people redraw on the map.", REGION_CODE, {}),
         ("region-map", AUTARK, "Region map", "Draw the region and the borders, to edit the region on.", document(REGION_SPEC), {}),
-        ("region-edge", PYTHON, "Region's edge", "Take the edge of the region as a thin area, for the maps.", EDGE_CODE, {}),
+        ("region-edge", PYTHON, "Edge and sheet", "Take the edge of the region as a thin area, and a plain sheet for the lens.", EDGE_CODE, {}),
         ("menu-choices", PYTHON, "Choices", "List what there is to choose from in the runs, for the menus.", CHOICES_CODE, {}),
         ("measure-settings", PYTHON, "Settings", "Choose the process to compare the runs by, the measure and the limits.", SETTINGS_CODE, {"widgets": SETTINGS_WIDGETS}),
         ("chosen-time", PYTHON, "Time", "Choose the time that the maps and the charts show.", TIME_CODE, {"widgets": [menu("time", "Time", "the storm", at="input_0.times")]}),
         ("map-difference", CALCULATOR, "Difference", "Subtract map 2 from map 1.", DIFFERENCE_CODE, {}),
-        ("lens-difference", CALCULATOR, "Lens difference", "Subtract map 2 from map 1 inside the lens.", DIFFERENCE_CODE, {}),
-        ("three-maps", AUTARK, "Maps", "Draw map 1, map 2 and their difference, with the second variable inside the lens.", document(MAPS_SPEC), {"widgets": MAPS_WIDGETS}),
+        ("lens-difference", CALCULATOR, "Lens difference", "Subtract map 2 from map 1, for the lens.", DIFFERENCE_CODE, {}),
+        ("three-maps", AUTARK, "Maps", "Draw map 1, map 2 and their difference, with the second variable in one lens.", document(MAPS_SPEC), {"widgets": MAPS_WIDGETS}),
         ("runs-and-schemes", OVER_TIME, "Runs and schemes", "Measure the first variable over the region at every time, by run, by scheme and by interval.", OVER_TIME_CODE, {}),
         ("by-run", PYTHON, "By run", "Take the table by run for its chart.", BY_RUN_CODE, {}),
         ("by-scheme", PYTHON, "By scheme", "Take the table by scheme for its charts.", BY_SCHEME_CODE, {}),
@@ -636,7 +647,6 @@ EDGES = [
     *(edge for which in MAPS for edge in (
         ("measure-settings", f"{which}-scheme"),
         *((source, f"{which}-{step}") for step in ("runs", "lens") for source in ("runs-2011", "measure-settings", f"{which}-scheme", "chosen-time")),
-        ("drawn-region", f"{which}-lens"),
     )),
     *((f"{which}-runs", "map-difference") for which in MAPS), *((f"{which}-lens", "lens-difference") for which in MAPS),
     ("map-1-runs", "three-maps"), ("map-2-runs", "three-maps"), ("map-difference", "three-maps"),
@@ -699,9 +709,9 @@ def build() -> dict:
         "description": (
             "How likely was the heavy rain of the night of 11 January 2011 in the mountains of Rio de Janeiro, by each scheme of the weather model? x-weather "
             "compares 160 runs of one model, each with another mix of its schemes. Two maps show the share of the runs of two schemes that reach a limit of rain "
-            "in each cell, and a third their difference. A lens shows a second variable, the K-index, inside a region drawn on the map. Over that region, a "
-            "matrix shows every run at every time, a line each scheme over time, and bars how the rain is spread. Menus change the process, the schemes, the "
-            "measure, the limits, the time and the variables. The maps, the charts and their menus are pinned to the dashboard."
+            "in each cell, and a third their difference. A lens that people drag over the maps shows a second variable, the K-index. Over a region drawn on "
+            "the map, a matrix shows every run at every time, a line each scheme over time, and bars how the rain is spread. Menus change the process, the "
+            "schemes, the measure, the limits, the time and the variables. The maps, the charts and their menus are pinned to the dashboard."
         ),
         "task": "Compare how many runs of a weather model reach a limit, by each scheme of the model.",
         "timestamp": 0, "provenance_id": "x-weather-heavy-rain",

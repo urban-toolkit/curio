@@ -13,6 +13,11 @@ one on a page of its own does as well (:func:`stand_ins_in_place`):
   (:func:`fetched_weights_planted`) and taken out after, once the package is
   the one it was and the Model Catalog says the weights download on first use
   again, so no later test sees the plant;
+- what a node learns, which comes out as good on every machine and never the
+  same on two (View Field's training, ``NODE_STAND_INS``): one recorded
+  training, handed on by the package's module that learns, planted through
+  ``/api/testing/package-sources`` (:func:`package_sources_planted`) and taken
+  out after, once the package is the one it was;
 - the map tiles of an aerial photo, which its service gives: those its nodes
   read (:func:`tiles_read`), each cut from a recorded one, put where a run finds
   those Curio has downloaded through ``/api/testing/source-tiles``
@@ -38,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.error import HTTPError
 
-from utk_curio.backend.tests._support import tile2net_answers, tiny_sam3
+from utk_curio.backend.tests._support import tile2net_answers, tiny_sam3, view_field_training
 from utk_curio.common.tile_grid import Tile
 
 from .db_stubs import api_json
@@ -65,6 +70,9 @@ STAND_INS = {
     "model.curio.sam3@1": StandIn(tiny_sam3.checkpoint_files),
     "model.curio.tile2net@1": StandIn(tile2net_answers.files, tile2net_answers.sources),
 }
+#: The node packages of which a node learns, each with the texts of its modules
+#: that hand on one recorded training in the place of the loop that learns.
+NODE_STAND_INS = {"curio.view-field@1": view_field_training.sources}
 #: How long a plant, a few tens of megabytes in base64, may take to answer.
 PLANT_TIMEOUT_S = 180.0
 #: How long the account's copy of a bucket collection's files may take.
@@ -135,6 +143,28 @@ def fetched_weights_planted(backend_url: str, token: str, dir_names: Iterable[st
             if not _downloads_on_first_use(backend_url, token, dir_name):
                 left.append(f"the Model Catalog still says the weights of {dir_name} are here")
         assert not left, f"once the stand-ins are out, {', and '.join(left)}"
+
+
+@contextlib.contextmanager
+def package_sources_planted(backend_url: str, dir_names: Iterable[str]) -> Iterator[None]:
+    """Each package of *dir_names* with its modules of :data:`NODE_STAND_INS`
+    planted, and taken out afterwards whatever happened. The removal must leave
+    the package that was there before the plant, so a later test runs the
+    package's own."""
+    def taken_out(dir_name: str) -> str:
+        return _testing_post(backend_url, "package-sources", {"action": "remove", "dirName": dir_name}, timeout=PLANT_TIMEOUT_S)["package"]
+
+    planted = {}
+    try:
+        for dir_name in dir_names:
+            planted[dir_name] = taken_out(dir_name)
+            asked = {"action": "plant", "dirName": dir_name, "sources": NODE_STAND_INS[dir_name]()}
+            answer = _testing_post(backend_url, "package-sources", asked, timeout=PLANT_TIMEOUT_S)
+            assert answer.get("planted") == dir_name, answer
+        yield
+    finally:
+        left = [dir_name for dir_name, package in planted.items() if taken_out(dir_name) != package]
+        assert not left, f"once the stand-ins are out, {', '.join(left)} is not the package it was"
 
 
 def _committed_datasets(spec: dict) -> list:
@@ -233,13 +263,16 @@ def photo_tiles_planted(backend_url: str, source: str, resource: str, tiles: Ite
 @contextlib.contextmanager
 def stand_ins_in_place(page, backend_url: str, token: str, spec: dict) -> Iterator[None]:
     """What *spec*, a shipped dataflow's JSON, reads that CI lacks, put in place
-    for one block: the stand-ins of its model packages, of the photo it
+    for one block: the stand-ins of its model packages and of what its nodes
+    learn, of the photo it
     declares the tiles its nodes read and, in *page*, its service, and there
     too the street map under its maps. Enter it before *page*, signed in as
     *token*, opens the dataflow. Each is taken out as the block ends, whatever
     became of the others."""
+    declared = (spec.get("dataflow") or {}).get("packages") or []
     with contextlib.ExitStack() as held:
         held.enter_context(fetched_weights_planted(backend_url, token, declared_stand_ins(spec)))
+        held.enter_context(package_sources_planted(backend_url, [name for name in declared if name in NODE_STAND_INS]))
         if (photo := declared_photo(spec)) is not None:
             named = photo[1].dir_name, photo[2].id
             if tiles := tiles_read(spec):

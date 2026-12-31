@@ -39,10 +39,11 @@ BLOCKS = {"Bronx": ["12", "174"], "Queens": ["7"]}
 GONE = 'Block: "174" is not in the list of Blocks now. Pick another.'
 
 
-def _menu(name: str, pick: str) -> dict:
-    """The widgets of a node with one menu, of the list on its first circle."""
+def _menu(name: str, pick: str, source="input_0") -> dict:
+    """The widgets of a node with one menu, of the list on its first circle, or
+    of the one under a key there."""
     return {"widgets": [{"name": name, "type": "choice", "label": name.title(), "default": "", "value": pick,
-                         "options": {"choicesFrom": "input_0"}}]}
+                         "options": {"choicesFrom": source}}]}
 
 
 def _block(pick: str) -> dict:
@@ -150,6 +151,22 @@ def test_a_pick_that_is_gone_stops_its_node_and_the_old_list_brings_its_result_b
     _resave(client, alice, project_id, *_dataflow())
     assert _outputs(_run(client, alice, project_id)) == made
     assert _nodes_run(sandbox)[5:] == [], "the picks used before were computed again"
+
+
+def test_a_list_is_read_beside_a_table_of_any_size(client, people, sandbox):
+    """A node that hands on a table hands on a list for a menu beside it. The
+    read of that list takes the table's columns and none of its rows, here 2 MB
+    of text, four times what a menu reads at most."""
+    code = f"import pandas as pd\nrows = pd.DataFrame({{'text': ['x' * 100] * 20_000}})\nreturn {{'rows': rows, 'names': {list(BLOCKS)!r}}}"
+    nodes = [
+        _node("boroughs", code, title="Boroughs"),
+        _node("blocks", f"return {BLOCKS!r}[[!! borough !!]], len(input_0['rows'])", title="Blocks",
+              metadata=_menu("borough", "Bronx", "input_0.names")),
+    ]
+
+    project_id, made = _ran(client, people, (nodes, [_edge("boroughs", "blocks")]))
+
+    assert _value(client, people.tokens["alice"], project_id, made["blocks"]) == [["12", "174"], 20_000]
 
 
 def test_a_dataflow_opens_with_its_results_and_no_list_is_read_for_it(client, people, sandbox):

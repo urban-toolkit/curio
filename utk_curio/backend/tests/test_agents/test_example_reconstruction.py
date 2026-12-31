@@ -236,6 +236,14 @@ class TestReachability:
             # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
             # out, and the export's file name and part.
             "42-west-loop-sidewalk-review",
+            # The extract and its box, the passes and the seed of the training,
+            # what each view shows, and the settings of the search.
+            "43-view-field-lower-manhattan",
+            # The same extract, how far around the tower to look, and what its
+            # map shows.
+            "44-views-a-tower-takes",
+            # Where Sample Views looks from, and the export's file name and part.
+            "views-of-a-city",
             # The days and the hours, what each Shade node measures and how, the
             # blocks of a tower, what the maps show, the scenarios to compare and
             # the weight of each month.

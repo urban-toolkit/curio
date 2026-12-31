@@ -10,6 +10,7 @@ import pytest
 
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application.turns import examples
+from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
 from utk_curio.backend.app.agents.application.tools import ToolContract
 from utk_curio.backend.tests._support.agent_routes import _auth
@@ -1010,12 +1011,17 @@ class TestExamplesRead:
         # No saved spec: nothing is left out, and that is no error.
         status, text = self._read()
         assert status == "ok"
+        assert len(text) <= tools.TOOL_RESULT_MAX_CHARS, "the list is cut: say less of each example in examples.md, or list less of each line"
         rows = json.loads(text)["examples"]
         used = self._used()
         assert rows and [row["key"] for row in rows] == list(used)
         for row in rows:
             entry = used[row["key"]].entry
-            assert row == {"key": row["key"], "title": entry.title, "line": entry.text}
+            assert row == {"key": row["key"], "title": entry.title, "line": labels.fit(entry.text, examples.LISTED_LINE_CHARS)}
+        # A long line by its start, and the example read by its key has all of it.
+        long = max(used.values(), key=lambda example: len(example.entry.text))
+        assert len(long.entry.text) > examples.LISTED_LINE_CHARS
+        assert long.entry.text in self._read({"key": long.key})[1]
         # A "Not used" dataflow is no worked example.
         assert "dataflows/widget" not in used
         assert self._read({"key": "  "}) == (status, text)
