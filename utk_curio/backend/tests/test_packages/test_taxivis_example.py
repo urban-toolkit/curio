@@ -678,7 +678,7 @@ def _walkthrough() -> str:
 
 def test_the_walkthrough_draws_every_node_and_prints_the_code_of_match_trips():
     said = EXAMPLE.with_suffix(".md").read_text(encoding="utf-8")
-    assert sorted(re.findall(r"\[([a-z-]+) · ", said)) == sorted(set(NODES) - {"taxi-note"})
+    assert sorted(re.findall(r"\[([a-z-]+) · ", said)) == sorted(NODES)
     assert f"```python\n{NODES['matched-trips']['content'].strip()}\n```" in said
 
 
