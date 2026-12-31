@@ -34,6 +34,7 @@ function renderHeader(packageId: string, compact = false) {
     <PackagePaletteProvider>
       <PackageMetaHeader
         pkg={pkg(packageId)}
+        nodeType={`${packageId}/node@1`}
         category={"computation" as NodeCategory}
         suggestionActive={false}
         compact={compact}

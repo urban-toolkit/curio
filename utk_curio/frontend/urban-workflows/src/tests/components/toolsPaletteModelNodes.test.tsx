@@ -46,6 +46,7 @@ jest.mock("../../providers/UserProvider", () => ({
 }));
 
 import ToolsMenu from "../../components/menus/nodes/ToolsMenu";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 
 describe("the tool rail's Node Catalog palette", () => {
     beforeEach(() => {
@@ -53,7 +54,7 @@ describe("the tool rail's Node Catalog palette", () => {
     });
 
     test("lists a node package's nodes and no model package's", () => {
-        render(<ToolsMenu />);
+        render(<ToolsMenu />, { wrapper: PackagePaletteProvider });
         expect(mockPaletteTypes.length).toBeGreaterThan(0);
         for (const listed of mockPaletteTypes) {
             expect(listed).toEqual(["curio.rasterization/rasterize-buildings@1"]);
