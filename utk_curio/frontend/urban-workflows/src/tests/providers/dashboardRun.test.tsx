@@ -4,7 +4,8 @@
  *
  * - the values sent are every control the pinned tiles show, but a read-only kind;
  * - on open, a tile with no saved output runs the nodes before it, and a page
- *   whose tiles all have theirs asks nothing;
+ *   whose tiles all have theirs asks nothing, one that lacks what only a code
+ *   node's controls are fed among them;
  * - each step reaches its node as a canvas run's does (useStepOutcomes),
  *   restored as a load restores an output, and its artifacts are read on the
  *   dashboard's own routes with the run's token;
@@ -28,6 +29,7 @@
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
 
+import { NodeType } from "../../constants";
 import { dashboardRunRead, forgetDashboardRunFiles } from "../../services/runs/dashboardRunFiles";
 import { askedOfPage, askedQuietly, keepPageResult } from "../../services/runs/dashboardRunSteps";
 import { useDashboardRun } from "../../providers/flow/useDashboardRun";
@@ -130,6 +132,16 @@ describe("on open", () => {
         expect(mockStart).toHaveBeenCalledWith("dash-1", { param: { period: "Date" } });
         expect(followed()).toMatchObject({ projectId: "dash-1", runId: "r1", token: "t1" });
         expect(hook.result.current.active).toBe(true);
+    });
+
+    test("a page without what only a code node's controls are fed asks nothing", async () => {
+        const python = (id: string, data: object) => ({ id, type: NodeType.PYTHON_COMPUTATION, data: { nodeId: id, ...data } });
+        const { hook } = setUp({
+            extra: [python("city", {}), python("pick", { dashboardPinned: true, widgets: [{ ...day }] })],
+            edges: [...EDGES, { id: "city-pick", source: "city", target: "pick", targetHandle: "in" }],
+        });
+        await act(async () => { hook.result.current.opened("dash-1"); });
+        expect(mockStart).not.toHaveBeenCalled();
     });
 });
 
@@ -974,6 +986,8 @@ describe("a raster that is gone, which an Autark node handed on by its name", ()
         ["is not asked for with a chart of the same rows beside the map, which keeps them", node("rows", { dashboardPinned: true }), [], 0],
         ["nor with a table of them, which tells the page nothing", node("rows", { dashboardPinned: true }), undefined, 0],
         ["is asked for once a second map of it was told so too", map("rows"), ["saved-flood"], 1],
+        ["and with a code node's controls beside the map, which draw none of it",
+            { ...node("rows", { dashboardPinned: true, widgets: [{ ...day }] }), type: NodeType.PYTHON_COMPUTATION }, undefined, 1],
     ])("%s", async (_what, tile, told, starts) => {
         const page = await open({ beside: [tile] });
         mockStart.mockResolvedValue(STARTED);

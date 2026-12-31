@@ -59,19 +59,19 @@ def should_save_output_on_run(
 
 def saved_source_node_ids(spec: object, packages=None) -> set[str]:
     """Every node whose output a save or a run records whatever its own Save
-    toggle says: what a pinned dashboard tile reads, and what stands for each
-    scenario's boundary and shared outcomes (``scenario_source_node_ids``).
-    The twin of ``savedSourceNodeIds``.
+    toggle says: what reaches a pinned node (``pinned_source_node_ids``), and
+    what stands for each scenario's boundary and shared outcomes
+    (``scenario_source_node_ids``). The twin of ``savedSourceNodeIds``.
     *packages* (a ``TemplateGrammars``) reads the manifests,
     ``TemplateGrammars.for_account()`` when None."""
-    from utk_curio.backend.app.projects.dashboard_payload import dashboard_source_node_ids
+    from utk_curio.backend.app.projects.dashboard_payload import pinned_source_node_ids
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
     from utk_curio.backend.app.scenario_catalog.domain.parts import scenario_source_node_ids
 
     if not isinstance(spec, dict):
         return set()
     packages = packages or TemplateGrammars.for_account()
-    return set(dashboard_source_node_ids(spec, packages)) | scenario_source_node_ids(spec, packages)
+    return pinned_source_node_ids(spec, packages) | scenario_source_node_ids(spec, packages)
 
 
 def records_output_on_save(

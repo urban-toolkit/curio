@@ -39,7 +39,9 @@ Two separate things go into the page and they come from different places:
 Only the outputs a tile actually needs are embedded. A dataflow saved under
 ``--save-node-outputs`` has an output for every node, and a dashboard has no
 business shipping rows from nodes it does not show: that is somebody's data
-riding along in a page they hand out by link.
+riding along in a page they hand out by link. The inputs of a code node pinned
+for its controls are saved, since a run a visitor starts goes on from them, and
+are not here, but for one a menu lists its choices from.
 
 The size limit is a refusal, not a fallback. A dashboard over budget fails to
 build and names the tiles responsible, because the alternative is a page that
@@ -78,6 +80,13 @@ _PASS_THROUGH_TYPES = frozenset({
 #: The Autark node, a pass-through only when its document only draws its input.
 _AUTK_GRAMMAR_BEHAVIORS = frozenset({"autk-grammar"})
 _AUTK_GRAMMAR_TYPES = frozenset({"curio.builtin/autk-grammar"})
+
+#: The nodes that run code, on the server every one of them.
+_CODE_BEHAVIORS = frozenset({"code"})
+_CODE_TYPES = frozenset({
+    "curio.builtin/data-loading", "curio.builtin/python-computation", "curio.builtin/js-computation",
+    "curio.builtin/spatial-join",
+})
 
 #: How much embedded data a single dashboard may carry, measured as the UTF-8
 #: length of the serialised envelopes. Chosen to stay well inside what a browser
@@ -303,21 +312,74 @@ def passes_through(node: dict, packages: Optional["TemplateGrammars"] = None) ->
     return False
 
 
+def _pinned_node_ids(spec: dict) -> List[str]:
+    nodes = ((spec or {}).get("dataflow") or {}).get("nodes") or []
+    return [node["id"] for node in nodes if node.get("id") and is_pinned(node)]
+
+
 def dashboard_source_node_ids(spec: dict, packages: Optional["TemplateGrammars"] = None) -> Set[str]:
-    """Node ids whose saved output a pinned tile needs in order to draw: the
-    producers feeding every pinned node (:func:`producers_feeding`).
+    """Node ids whose saved output a pinned tile needs in order to draw, which
+    the page holds: those of every tile (:func:`tile_source_node_ids`).
     *packages* reads the manifests (``TemplateGrammars.for_account()`` when
     None).
     """
-    nodes = ((spec or {}).get("dataflow") or {}).get("nodes") or []
-    pinned = [node["id"] for node in nodes if node.get("id") and is_pinned(node)]
-    return producers_feeding(spec, pinned, packages)
+    return tile_source_node_ids(spec, _pinned_node_ids(spec), packages)
+
+
+def pinned_source_node_ids(spec: dict, packages: Optional["TemplateGrammars"] = None) -> Set[str]:
+    """Node ids whose output is saved because of a pin: the producers feeding
+    every pinned node (:func:`producers_feeding`). Those that feed a code
+    node's controls alone are here too: a run that a visitor's change of a
+    control starts goes on from them, on the server."""
+    return producers_feeding(spec, _pinned_node_ids(spec), packages)
+
+
+def _circles_a_tile_reads(node: dict, packages: "TemplateGrammars") -> Optional[Set[int]]:
+    """The circles whose input the tile of a pinned *node* reads, or None for
+    a tile that reads each of them. A code node with widgets shows them in
+    place of its code (``NodeEditor``) and runs on the server, so its tile
+    reads only what its menus and its picked datasets name
+    (``code_references.picked_slots``). ``circlesATileReads`` in
+    ``utils/dashboardLayout.ts`` is the canvas's twin."""
+    from utk_curio.backend.app.execution.code_references import normalize_widgets, picked_slots
+    from utk_curio.backend.app.projects.template_grammars import declares_behavior
+
+    metadata = node.get("metadata")
+    widgets = normalize_widgets(metadata.get("widgets") if isinstance(metadata, dict) else None)
+    if not widgets or not declares_behavior(node.get("type"), _CODE_BEHAVIORS, _CODE_TYPES, packages):
+        return None
+    return set(picked_slots(widgets))
+
+
+def tile_source_node_ids(spec: dict, node_ids: Iterable[str],
+                         packages: Optional["TemplateGrammars"] = None) -> Set[str]:
+    """Node ids whose output the tiles of the pinned nodes *node_ids* need in
+    order to draw: the producers feeding them (:func:`producers_feeding`), on
+    the circles each tile reads (:func:`_circles_a_tile_reads`). Twin:
+    ``tileSourceNodeIds`` in ``utils/dashboardLayout.ts``."""
+    from utk_curio.backend.app.execution.run_plan import is_interaction_edge
+    from utk_curio.backend.app.execution.workflow_spec import input_slot
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    packages = packages or TemplateGrammars.for_account()
+    dataflow = (spec or {}).get("dataflow") or {}
+    tiles = set(node_ids)
+    circles = {
+        node["id"]: _circles_a_tile_reads(node, packages)
+        for node in dataflow.get("nodes") or [] if node.get("id") in tiles
+    }
+
+    def is_read(edge: dict) -> bool:
+        read = circles.get(edge.get("target"))
+        return read is None or (input_slot(edge) in read and not is_interaction_edge(edge))
+
+    edges = [edge for edge in dataflow.get("edges") or [] if is_read(edge)]
+    return producers_feeding({"dataflow": {**dataflow, "edges": edges}}, tiles, packages)
 
 
 def producers_feeding(spec: dict, node_ids: Iterable[str],
                       packages: Optional["TemplateGrammars"] = None) -> Set[str]:
-    """Node ids whose output the nodes *node_ids* of *spec* draw: one tile's
-    sources, or every tile's.
+    """Node ids whose output reaches the nodes *node_ids* of *spec*.
 
     Walks upward from each of *node_ids* through the nodes that pass what
     reaches them through (:func:`passes_through`) and stops at the first node

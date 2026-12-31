@@ -21,7 +21,7 @@ It does not have to look like the original, redraw the paper's figures or repeat
 | A trained model | A model package: where the weights are, the code around them, and one or two node types | [Tile2Net](../packages/model.curio.tile2net@1/), [Deep Umbra](../packages/model.scout.deep-umbra@1/) |
 | A method: an index, a simulation, a statistic | A package with a node type or more, or a few Python Computation nodes when it is short | [Weather Analysis](../packages/curio.weather@1/), [rail crossings](examples/32-sage-idot-rail-crossings.md), [places with the same rhythm](examples/48-urban-pulse-city-rhythms.md) |
 | A system with screens of its own | The questions it answers, as dataflows of Curio's nodes | [A review of a sidewalk map](examples/42-west-loop-sidewalk-review.md) |
-| A system that Autark has rebuilt | The same, started from Autark's files ([section 8](#8-when-autark-has-the-paper-already)) | [Niterói's warming roads](examples/08-autark-spatial-join-regression.md) |
+| A system that Autark has rebuilt | The same, started from Autark's files ([section 8](#8-when-autark-has-the-paper-already)) | [Niterói's warming roads](examples/08-autark-spatial-join-regression.md), [the shade of seven towers](examples/47-central-park-tower-shadows.md) |
 | A way to draw | An option of Autark's grammar. A whole family of marks is a library of its own beside Autark, used through the grammar | |
 | A dataset | A source of the Discovery Catalog, or a dataset of the Data Catalog | [SideSeeing's source](../discovery/source.sideseeing.street-captures@1/) |
 | A survey, a user study, a framework | Nothing by itself. An analysis inside it can be a port of its own | |
@@ -155,7 +155,7 @@ The method's functions keep their names and their arithmetic. What changes is ho
 | Input in the form the authors stored it | Input in the form the method reads | The model reads map tiles, so the node takes map tiles |
 | A place in its code, its name or its package | The place comes with the data, and the package is named for what it does | Tiles picked on a map, in 41 |
 | One script, or commands with options | A node type for each step that others should run, with widgets for what a user sets | Two node types, Extract Sidewalks and Screen Tiles, with three widgets |
-| Reads and writes files | Takes tables and rasters, and returns them, each under its key. What a chart reads is a table or a tuple of tables, since a chart takes no dict | `pedestrian_network`, `classes`, `coverage` and five more |
+| Reads and writes files | Takes tables and rasters, and returns them, each under its key. What a chart reads is a table or a tuple of tables, since a chart takes no dict and no raster: a step that gives both is two nodes | `pedestrian_network`, `classes`, `coverage` and five more |
 | Rows known by their order | An id made from the row's own content | `segment_id`, from the line's shape |
 | Output made for a figure | Output the next node can use: shapes a map draws, lines that share corners, ids that never repeat | A route can turn wherever two lines meet |
 | The paper's terms | The same terms, as columns and choices | A judgment is **Mapping issue**, **Unclear** or **Looks right** |
@@ -180,6 +180,8 @@ The method's functions keep their names and their arithmetic. What changes is ho
 - **To check it,** put another city's data in the loading nodes. No code and no setting of any other node changes. Make that data as rough as a city's: whole numbers for names, a place with no shape, an amount nobody gave, a column with nothing in it, years that do not follow one another.
 
 *Tile2Net:* Extract Sidewalks works on the map tiles of any photo. In 41, a Data Loading node names the photo, and the place is picked on a map. 42 still has its box in the code of its two model nodes. It belongs in one loading node.
+
+*Shadow Accrual Maps:* in [47](examples/47-central-park-tower-shadows.md), what a person draws on a city's map counts as loading: the area to study, and the towers that each scenario takes out or draws again. The clock comes with the area, in a column that Sun Steps reads.
 
 *Urban Pulse:* in [48](examples/48-urban-pulse-city-rhythms.md), each of two cities is a scenario of eight nodes, and their two Data Loading nodes alone differ. A third city is a copy with those two changed.
 
@@ -214,7 +216,8 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 
 - **Look at how its values are spread** before you choose a color scale. In [48](examples/48-urban-pulse-city-rhythms.md), half of the places with photos lie under 0.03 of the greatest value, so a scale up to the greatest drew an empty map.
 - **Try it with the most a person can pick.** A region drawn over half a city gave one chart 23 rows of names, one over the other. More than four now share a row. Then count what the picture shows, not what the chart holds: a brush over nine places once drew six.
-- **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. A tile under 200 by 150 opens at 525 by 350, over its neighbors.
+- **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. The frame goes around all of a scenario's tiles, so keep them together, with no other tile between. A tile under 200 by 150 opens at 525 by 350, over its neighbors. The page fits every tile into the window, so lay them out wider than high.
+- **Say again what a layer is** when a Python node makes a new table of it: `table.metadata = {"layerType": "buildings"}`. An `assign` or a `merge` drops it, and a map then draws the buildings flat.
 - **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
@@ -255,6 +258,8 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 
 [Example 08](examples/08-autark-spatial-join-regression.md) is Autark's Niterói page as a dataflow. Its data section loads the roads, its regression is a compute pass, and its map and its scatter plot are two nodes linked by an interaction edge. The one step the grammar cannot express, averaging a raster around each road, is a JavaScript node. It needed no new node type.
 
+[Example 47](examples/47-central-park-tower-shadows.md) is Autark's page of Shadow Accrual Maps as a dataflow. Its one screen with three modes became maps side by side with one `camera`, and its proposal became scenarios. The analysis in the page's own files became a package, [Shade](../packages/curio.shade@1/README.md), since other dataflows needed it too. The page never calls the two methods that give the paper its name, so the port leaves them out, and its walkthrough says so.
+
 [Example 52](examples/52-downtown-brooklyn-lots.md) is Autark's Urban Chronicles as a dataflow, on two of its neighborhoods. The rule that links lots from one year to the next is Autark's own. It became one node type, Link Lots Across Years, in a package named for the job. A test compares it with Autark's run, link by link, and the walkthrough credits Autark. What a filter counts is the paper's: Autark hides a block with no lot that passes, while the paper and its first code add up the lots that pass.
 
 ## 9. Choose the data and the size together
@@ -262,15 +267,16 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 - **Take data anyone can load,** in this order: a dataset the Data Catalog has, a source the Discovery Catalog has, an OpenStreetMap extract built with [`build_example_pbfs.py`](../scripts/build_example_pbfs.py), a new source.
 - **Open with the data in place.** Big files are read where they are. The part that your dataflow's own run reads comes with Curio, and `downloadOnFirstUse` in the manifest keeps it out of the pip package.
 - **Size has two ends:** the smallest area on which the method still says something, and the largest that fits a run. Try the area next to yours too. If the answer changes, the walkthrough says so.
-- **Time a run before you settle.** A hosted Curio stops a node after 5 minutes unless its operator sets another limit (`--exec-timeout`), and a dashboard carries at most 25 MB of data. Stay under three quarters of that time, since a busy server is slower.
+- **Time a run before you settle.** A hosted Curio stops a node after 5 minutes unless its operator sets another limit (`--exec-timeout`), and a dashboard carries at most 25 MB of data, the inputs of a code node pinned for its controls not among them. Stay under three quarters of that time, since a busy server is slower.
 
 *Tile2Net:* maps stream Cook County's photo, and the 1,216 tiles that 41 and 42 read come with Curio. Screen Tiles flags nothing in 400 tiles, and 140 of them in 960. Those 960 take about a minute on a GPU and ten minutes on a CPU, so the walkthrough says that it needs a GPU.
 
 ## 10. Prove it
 
 - **Against the original.** Run the original once on a small input. Commit the input, its output, and the script that made them, which names the original's commit and environment. A test runs your code on that input and states how close it must come, as [`test_scout_routing.py`](../utk_curio/backend/tests/test_packages/test_scout_routing.py) and [`test_scout_shadow.py`](../utk_curio/backend/tests/test_packages/test_scout_shadow.py) do. If its data is too large to commit, record the run on made-up input of the same form. If the original does not run, compare with a number the paper prints or a case worked out by hand, and say so on the page.
+- **Against an exact answer, with nothing approximated.** When a setting trades exactness for time, turn it off for this comparison, then say what it costs. In [47](examples/47-central-park-tower-shadows.md), the default moves a spot by 3 minutes a day. Without it, the graphics card and exact rays give the same minutes.
 - **For a way to draw,** compare what lies behind the marks, not the picture: the value of each piece, and the place and length of each mark.
-- **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged.
+- **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged. Add a few real blocks of a dense city, which are rougher than what one makes up.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
 - **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are.
 - **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.
