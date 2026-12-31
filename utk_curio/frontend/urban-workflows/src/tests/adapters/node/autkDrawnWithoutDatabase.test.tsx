@@ -202,6 +202,21 @@ describe("a document that only draws its input", () => {
         expect(mockMade).toEqual([]);
     });
 
+    test("opens its map's lens at a box in degrees, and at the extent of a table", async () => {
+        const inLens = { map: { layerRefs: [{ dataRef: "input_0", isLens: true }] } };
+        const at = (lens: object) => ({ map: { ...inLens.map, lens } });
+        // The box around the three streets with a shape.
+        const [west, south, east, north] = [-87.66, 41.841, -87.64, 41.844];
+        const node = mount(FROM_STREETS, at({ bbox: [west, south, east, north] }));
+        await node.play();
+        await node.run(at({ dataRef: "input_0" }));
+        expect(node.lastOutput()).toEqual(DREW);
+        const box = [...inWorkspace(west, south), ...inWorkspace(east, north)].map((edge) => expect.closeTo(edge, 1));
+        expect(mapsMade.map(({ lens }) => lens)).toEqual([box, box]);
+        expect(mapsMade[0].layerManager.layers[0].layerRenderInfo.isLens).toBe(true);
+        expect(mockMade).toEqual([]);
+    });
+
     test("plots its rows in their order", async () => {
         const node = mount(FROM_LOTS, {
             plot: { dataRef: "input_0", mark: "bar", axis: ["id", "@transform"], transform: { preset: "binning-1d", options: { bins: 2 } } },
