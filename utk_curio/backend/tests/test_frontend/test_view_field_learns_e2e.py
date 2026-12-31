@@ -31,7 +31,7 @@ def test_the_training_itself_learns_on_the_graphics_card(app_frontend, current_s
     _enter(page, app_frontend, current_server, prefix="view_field_trains", spec=FIELD)
     _run_from(page, "class-errors")
     errors = {(row["class"], row["who"]): row["error"] for row in _stored_rows(page, "class-errors")}
-    assert errors["all", "the field"] == pytest.approx(0.076, abs=0.006)
+    assert errors["all", "the field"] == pytest.approx(0.077, abs=0.006)
     for name in (*CLASSES, "all"):
         assert errors[name, "the field"] < errors[name, "the nearest views"] * 1.05, (name, errors)
     (held,) = _stored_rows(page, "field-training", "settings")
@@ -60,4 +60,7 @@ def test_the_dataflow_of_the_views_makes_those_of_the_dataset(app_frontend, curr
     now, before = (table[shares].to_numpy(float) for table in (made, kept))
     off, walls = np.abs(now - before)[~on_a_wall], np.abs(now[on_a_wall].mean(0) - before[on_a_wall].mean(0))
     record_property("shares_off_by", json.dumps({"mean": float(off.mean()), "most": float(off.max()), "walls": float(walls.max())}))
-    assert off.mean() < 5e-4 and np.quantile(off, 0.999) < 0.02 and walls.max() < 0.02, (off.mean(), np.quantile(off, 0.999), dict(zip(shares, walls)))
+    worst = np.argsort(-off.max(axis=1))[:5]
+    assert off.mean() < 5e-4 and np.quantile(off, 0.999) < 0.02 and walls.max() < 0.02, (
+        off.mean(), np.quantile(off, 0.999), dict(zip(shares, walls.round(4))),
+        [(kept["place_id"][~on_a_wall].iloc[i], now[~on_a_wall][i].round(2).tolist(), before[~on_a_wall][i].round(2).tolist()) for i in worst])

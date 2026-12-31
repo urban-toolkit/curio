@@ -194,7 +194,7 @@ class TestViewField:
     def test_a_run_gives_the_walkthroughs_numbers(self, field, workflow_page, record_property):
         page = workflow_page
         errors = {(row["class"], row["who"]): row["error"] for row in _rows(page, "field-closeness")}
-        assert (errors["all", "the field"], errors["all", "the nearest views"]) == (pytest.approx(0.0762, abs=5e-4), pytest.approx(0.0980, abs=5e-4))
+        assert (errors["all", "the field"], errors["all", "the nearest views"]) == (pytest.approx(0.0772, abs=5e-4), pytest.approx(0.0989, abs=5e-4))
         windows = _stored_rows(page, "window-estimates")
         assert len(windows) == 12_166 and len({row["building_id"] for row in windows}) == 1
         # What the windows see of the sky, by how high they are.

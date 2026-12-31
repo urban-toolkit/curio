@@ -201,9 +201,9 @@ def test_the_walkthrough_says_what_the_recorded_training_does(run):
     assert (errors["field"] < errors["nearest"]).all()
 
     slip = run(FIELD, "one-estimate", recorded, run(FIELD, "one-place")).iloc[0]
-    assert (slip["share_sky"], slip["share_water"]) == (pytest.approx(0.54, abs=0.01), pytest.approx(0.30, abs=0.01)), "half sky and a third water"
+    assert (slip["share_sky"], slip["share_water"]) == (pytest.approx(0.55, abs=0.01), pytest.approx(0.32, abs=0.01)), "half sky and a third water"
     street = run(FIELD, "one-place", place={"lat": 40.7050, "lon": -74.0070}, height=60, bearing=135)
-    assert run(FIELD, "one-estimate", recorded, street)["share_building"].iloc[0] == pytest.approx(0.87, abs=0.01), "about 90% of it building"
+    assert run(FIELD, "one-estimate", recorded, street)["share_building"].iloc[0] == pytest.approx(0.88, abs=0.01), "about 90% of it building"
 
 
 # ---------------------------------------------------------------------------

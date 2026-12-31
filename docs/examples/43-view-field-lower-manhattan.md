@@ -153,9 +153,9 @@ return curio_load_data("data.curio.lower-manhattan-views")
 ```
 
 **Train View Field** holds a tenth of the places out and learns the others: 66,677 looks, 20 times over. **How
-close the field comes** shows how far off a share is at the places it never saw. Over all classes it is 7.6
-points. The mean of the ten nearest looks, the simplest answer one could give, is off by 9.8. Buildings are the
-hardest, at 14.2 points, and sidewalks and water the easiest.
+close the field comes** shows how far off a share is at the places it never saw. Over all classes it is 7.7
+points. The mean of the ten nearest looks, the simplest answer one could give, is off by 9.9. Buildings are the
+hardest, at 14.5 points, and sidewalks and water the easiest.
 
 `index-formulas` works out six indices of each view from its shares, by the formulas of the paper's interface.
 Each line of its **Indices** is a name and a formula, and you can add your own:
