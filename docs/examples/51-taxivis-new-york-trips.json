@@ -19,7 +19,7 @@
         "y": 896,
         "width": 350,
         "height": 262,
-        "content": "**For every 100 trips that end in a place, how many start there?** Under 100, taxis bring more people than they take away.\n\n- **Ask about** another place.\n- **Which trips**: pick days, hours or amounts.\n- Drag in **What trips are like** to light those trips on the maps.\n- Gray on **Place map**: too few, or not asked for.\n",
+        "content": "**For every 100 trips that end in a place, how many start there?** Under 100, taxis bring more people than they take away.\n\n- **Ask about** another place.\n- **Which trips**: pick days, hours or amounts.\n- Drag in **What trips are like** to light those trips on the maps.\n- Gray places: too few trips to say.\n",
         "goal": "Say what the dataflow asks and how to use it.",
         "metadata": {
           "keywords": []

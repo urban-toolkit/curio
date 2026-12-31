@@ -160,9 +160,13 @@ EXPECTED_EMPTY = {
 #: SCOUT's four zoom-16 tiles, like the shadow map on the same grid, but its
 #: ground cells are 0 m, which its layer's transfer function draws clear, so
 #: only the buildings show: about 54% of the map's height, 9% before the map
-#: opened framed (CI run 37559438022).
+#: opened framed (CI run 37559438022). Example 51's two maps of trip ends are
+#: framed on the whole city, the outer parts of which hold few trips and draw
+#: in the palest yellow or not at all: what shows is 61% of the map's width (CI
+#: run 53025707280). Their cameras then stand over what is asked about.
 FRAMED_DRAWING_SPAN = {
     "ebac4811-abcc-50fe-a61a-cc9c9ac8c011": 0.5,
+    "end-maps": 0.5,
 }
 
 

@@ -1091,7 +1091,7 @@ GUIDE = """\
 - **Ask about** another place.
 - **Which trips**: pick days, hours or amounts.
 - Drag in **What trips are like** to light those trips on the maps.
-- Gray on **Place map**: too few, or not asked for.
+- Gray places: too few trips to say.
 """
 
 #: The widgets that stand for a whole value of a document, written without quotes.
