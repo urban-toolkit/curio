@@ -66,11 +66,18 @@ PLACES_CODE = """\
 import geopandas as gpd
 from shapely.geometry import box
 
-# The region to study, that of the paper's Figure 5, and the borders of the municipalities where the runs are.
+# The region to study, that of the paper's Figure 5.
 area = gpd.GeoDataFrame({"name": ["around Nova Friburgo"]}, geometry=[box(-42.7425, -22.4544, -42.3541, -22.2029)], crs=4326)
+
+# The borders of the municipalities where the runs are, as thin areas, 300 m wide.
+frame = box(-43.0726, -22.58, -42.1405, -22.068)
 places = curio_load_data("data.ibge.rio-de-janeiro-municipalities")
-borders = places[["name", "geometry"]].set_geometry(places.boundary).clip(box(-43.0726, -22.58, -42.1405, -22.068))
-return {"borders": borders, "area": area}
+lines = gpd.GeoDataFrame({"name": places["name"]}, geometry=places.boundary, crs=places.crs).clip(frame)
+borders = lines.set_geometry(lines.to_crs(lines.estimate_utm_crs()).simplify(50).buffer(150, resolution=1).to_crs(4326))
+
+# A line around it all comes first: a map cuts what follows to its box.
+extent = gpd.GeoDataFrame({"name": ["extent"]}, geometry=[frame.buffer(0.01, join_style="mitre").boundary], crs=4326)
+return {"extent": extent, "borders": borders, "area": area}
 """
 
 REGION_CODE = """\
@@ -79,9 +86,12 @@ return curio_edit_features(input_0, [
 """
 
 EDGE_CODE = """\
-# The edge of the drawn region as a line, for the maps: an outline fades with its area.
-area = input_0["area"]
-return {"borders": input_0["borders"], "area": area, "edge": area.set_geometry(area.boundary)}
+# The edge of the drawn region as a thin area, for the maps, since an outline fades with its area. Its width is a share of the place's.
+area, extent = input_0["area"], input_0["extent"]
+metres = extent.estimate_utm_crs()
+west, _, east, _ = extent.to_crs(metres).total_bounds
+edge = area.to_crs(metres).boundary.buffer((east - west) / 300).to_crs(area.crs)
+return {"borders": input_0["borders"], "area": area, "edge": area.set_geometry(edge)}
 """
 
 CHOICES_CODE = """\
@@ -426,7 +436,7 @@ LINES_SPEC = {
         {**words("datum.variable + ' over the region: ' + datum.says + (datum.unit === '%' ? ', in %' : ', in ' + datum.unit)", y=-38),
          "encoding": {"x": {"value": 0}, "y": {"value": -38}, "text": {"field": "text"}, "color": {"value": INK}, "opacity": {"value": 1}}},
         {"params": [{"name": "on", "select": {"type": "point", "fields": ["called"], "toggle": "true"}, "bind": "legend"}],
-         "mark": {"type": "line", "strokeWidth": 2.2, "point": {"size": 26, "filled": True}},
+         "mark": {"type": "line", "strokeWidth": 2.2, "strokeJoin": "round", "point": {"size": 26, "filled": True}},
          "encoding": {
              "y": {"field": "value", "type": "quantitative", "title": None, "scale": {"zero": False}, "axis": {"gridColor": "#e7e7e7", "labelColor": MUTED, "domain": False, "ticks": False, "tickCount": 5, "format": "~g"}},
              "tooltip": [{"field": "called", "title": "Scheme"}, {"field": "time", "type": "temporal", "title": "Local time", "format": DAY}, {"field": "value", "title": "Value", "format": ".1f"},
@@ -510,8 +520,8 @@ BARS_SPEC = {
 }
 #: Cells of 0 are clear, where no run reaches the limit or the two maps agree, and all others let a little of the streets through.
 ZERO_IS_CLEAR = {"mode": "far-zero", "opacityMin": 0, "opacityMax": 0.85, "gamma": 0.0001}
-BORDERS = {"dataRef": "borders", "title": "Municipalities", "color": "#7a7a7a", "width": 250}
-EDGE = {"dataRef": "edge", "title": "Region", "color": INK, "width": 700}
+BORDERS = {"dataRef": "borders", "title": "Borders", "color": "#7a7a7a", "stroke": False}
+EDGE = {"dataRef": "edge", "title": "Region", "color": INK, "stroke": False}
 
 
 def one_map(title: str, values: int, lens: int, colors: dict, lens_colors: dict) -> dict:
@@ -544,7 +554,7 @@ MAPS_WIDGETS = [
 ]
 REGION_SPEC = {"map": {
     "basemap": {"source": "osmLight"},
-    "layerRefs": [BORDERS, {"dataRef": "area", "title": "Region", "color": "#f47230", "opacity": 0.45, "stroke": INK, "isPick": True}],
+    "layerRefs": [{"dataRef": "extent", "title": "Extent", "isSkip": True}, BORDERS, {"dataRef": "area", "title": "Region", "color": "#f47230", "opacity": 0.45, "stroke": INK, "isPick": True}],
 }}
 #: A widget that stands for a whole value is written without quotes, so a list or a tick stays one.
 ALONE = ("scale", "lens_scale", "hidden", "bands", "usual")
@@ -590,7 +600,7 @@ def shared_nodes() -> list[tuple]:
         ("region-and-borders", LOADING, "Places", "Load the region to study and the borders of the municipalities.", PLACES_CODE, {}),
         ("drawn-region", EDITOR, "Drawn region", "Keep the region to study, which people redraw on the map.", REGION_CODE, {}),
         ("region-map", AUTARK, "Region map", "Draw the region and the borders, to edit the region on.", document(REGION_SPEC), {}),
-        ("region-edge", PYTHON, "Region's edge", "Take the edge of the region as a line, for the maps.", EDGE_CODE, {}),
+        ("region-edge", PYTHON, "Region's edge", "Take the edge of the region as a thin area, for the maps.", EDGE_CODE, {}),
         ("menu-choices", PYTHON, "Choices", "List what there is to choose from in the runs, for the menus.", CHOICES_CODE, {}),
         ("measure-settings", PYTHON, "Settings", "Choose the process to compare the runs by, the measure and the limits.", SETTINGS_CODE, {"widgets": SETTINGS_WIDGETS}),
         ("chosen-time", PYTHON, "Time", "Choose the time that the maps and the charts show.", TIME_CODE, {"widgets": [menu("time", "Time", "the storm", at="input_0.times")]}),
@@ -666,7 +676,7 @@ def build() -> dict:
     scenarios = [{
         "id": f"s-{which}", "name": one["name"], "color": one["color"], "description": f"The runs of the scheme that {one['name'].lower()} shows.",
         "nodes": [node[0] for node in scheme_nodes(which, one["place"])], "set": "set-schemes",
-        "context": ["runs-2011", "measure-settings", "chosen-time", "drawn-region"],
+        "context": ["two-variables", "runs-2011", "region-and-borders", "drawn-region", "menu-choices", "measure-settings", "chosen-time"],
         "outcomes": ["map-difference", "lens-difference", "three-maps", "shown-now", "run-matrices", "time-values", "interval-bars"],
     } for which, one in MAPS.items()]
     return {"dataflow": {

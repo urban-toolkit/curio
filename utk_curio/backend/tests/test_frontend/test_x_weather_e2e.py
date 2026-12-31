@@ -13,7 +13,8 @@ one model side by side. Here a person does what its walkthrough says:
   region alone changes color on the maps, with no run. Then picks another time,
   another process, and a scheme by its name, from a menu that lists what the
   runs hold. Back at the first process, the menu says that the name is gone;
-- runs it as a hosted guest, in a copy of their own.
+- runs it as a hosted guest, in a copy of their own, on a clock five hours from the
+  storm's, which changes no hour.
 
 The scenes share one dataflow of one account, run once. The numbers are held by
 ``test_packages/test_x_weather_example.py``. The street map under the maps is
@@ -282,7 +283,7 @@ def test_a_hosted_guest_runs_every_node_in_a_copy_of_their_own(app_frontend, cur
     flow = SPEC["dataflow"]
     guest = api_json(f"{current_server}/api/auth/signin/guest", "", method="POST", payload={})["user"]["username"]
     example = api_json(f"{current_server}/api/testing/stub-project", "", method="POST", payload={"username": guest, "name": flow["name"], "spec": SPEC})["id"]
-    context = browser.new_context(viewport=INTERACTION_VIEWPORT)
+    context = browser.new_context(viewport=INTERACTION_VIEWPORT, timezone_id="Asia/Kolkata")
     try:
         sent, page = _Sent(context), context.new_page()
         page.add_init_script(KEEP_VEGA_VIEWS_INIT)
@@ -294,6 +295,7 @@ def test_a_hosted_guest_runs_every_node_in_a_copy_of_their_own(app_frontend, cur
                 wait_for_node_done(page, each, timeout_ms=RUN_MS)
             _drew(page)
             _until(page, lambda: _table(page), TABLE, "the table lists every scheme at the storm")
+            assert _says(page)[3] == "The storm in the mountains of Rio de Janeiro, Wed 12 Jan 2011, 01:00"
         assert set(computed) <= set(sent.played), f"the guest's page sent no run of {sorted(set(computed) - set(sent.played))}"
         assert not sent.followed, f"the guest's Run All followed a run on the server: {sent.followed[:5]}"
     finally:

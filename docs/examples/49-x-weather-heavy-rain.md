@@ -29,7 +29,7 @@ flowchart LR
   P[region-and-borders · Data Loading<br/>the region and the municipalities] --> E[drawn-region · Map Editor<br/>the region, to redraw]
   E --> RM[region-map · autk-grammar<br/>where the region is drawn]
   E <-.-> RM
-  E --> L[region-edge · Python<br/>the region's edge as a line]
+  E --> L[region-edge · Python<br/>the region's edge, to draw]
   R --> C[menu-choices · Python<br/>what there is to choose from]
   C --> S[measure-settings · Python<br/>the process, the measure, the limits]
   C --> T[chosen-time · Python<br/>the time to show]
@@ -84,7 +84,7 @@ The dotted edge is an interaction edge: it carries what a person picks on the ma
    with WSM6, map 2 those with Kessler, and the third map is map 1 less map 2. A cell where no run reaches the
    limit is clear: 91% of them for WSM6, and 9% for Kessler, where the share goes up to 30%.
 3. **Runs by time** shows why. Each column is a run and each row a time, and a cell's color is the share of the
-   region with 10 mm or more. Kessler has a few dark columns, and not many pale ones.
+   region with 10 mm or more. Around 1:00 Kessler has a few dark columns among many pale ones.
 4. **Schemes over time** has a line for each scheme, over all the cells of its runs. Kessler's is highest at
    22:00 on 11 January, at 8.2%, and WSM6's only at 16:00 the next day, at 8.6%. Click a name in the legend to see
    that line alone, and again to see all.
@@ -94,9 +94,10 @@ The dotted edge is an interaction edge: it carries what a person picks on the ma
 7. Untick **Hide the lens** in **Maps**. Inside the region, the maps now show the share of the runs whose K-index
    reaches 35 °C: 94% of the cells of Kessler's runs, and 13 to 29% of the other schemes'. A gray cell has no
    value: the ground is too high there for the K-index.
-8. With **Count inside the lens only the runs that reach the first limit**, in **Settings**, the lens answers a
-   question about both variables. Set **Maps and charts** to K-index and **Inside the lens** to Rain, and it shows
-   how many of the runs with a high K-index also have the rain.
+8. The lens can also answer a question about both variables: of the runs with a high K-index, how many have the
+   rain? In **Variables**, set **Maps and charts** to K-index and **Inside the lens** to Rain. In **Settings**, tick
+   **Count inside the lens only the runs that reach the first limit**. In **Maps**, set the first scale to 0 to 100
+   and the lens's to 0 to 30. In the region it is 8% on average for Kessler, and 0.1% for WSM6.
 
 To ask about another place, change the region on the canvas. In **Drawn region**, pick the layer `area`, choose
 **Remove** and click the region on the map, or choose **Add** and draw another. Then click **Commit edits**. With
@@ -129,7 +130,8 @@ return {
 }
 ```
 
-`region-and-borders` hands on the region of the paper's Figure 5, around Nova Friburgo, and the borders.
+`region-and-borders` hands on the region of the paper's Figure 5, around Nova Friburgo, and the borders, as thin
+areas.
 
 ## Step 2: Choose what to show (`menu-choices`, `measure-settings`, `chosen-time`, `map-1-scheme`)
 
@@ -223,7 +225,6 @@ Change the three loading nodes, and none of the others.
 1. *Runs of 2011* hands on `first` and `second`, a raster each, with a band for each run and time, tagged `run` and
    `time`; `runs`, a table with a row for each run and a column for each thing the runs differ in; `variables`, with
    a row for each of the two variables; and `event`, with the hour to open on and a title.
-2. *Places* hands on `area`, the region, and `borders`, lines to find one's way by.
+2. *Places* hands on `extent`, a line around the place, `borders`, thin areas to find one's way by, and `area`, the
+   region.
 3. *Variables* names the variables in its two menus.
-
-When your grid is much smaller or larger than this one, change the width of the lines in *Maps*, which is in meters.

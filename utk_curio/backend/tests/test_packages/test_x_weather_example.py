@@ -291,6 +291,8 @@ def test_the_lens_shows_the_k_index_the_walkthrough_gives(run, walkthrough):
     # With a condition, the lens counts the runs that reach the first variable's limit, which are fewer.
     given = run.of("map-2-lens", settings={**swapped, **_set(given=True)})
     assert given.descriptions[0].startswith("Rain: share that reaches 10 mm, of the runs whose condition reaches 35") and 0 < np.nanmin(given.read(2)[given.read(2) > 0]) < 40
+    both = [float(np.nanmean(run.of(f"{which}-lens", settings={**swapped, **_set(given=True)}).read(1))) for which in MAPS]
+    assert [round(mean, 1) for mean in both] == [0.1, 8.2] and "In the region it is 8% on average for Kessler, and 0.1% for WSM6." in walkthrough
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +377,7 @@ def _another_place(folder: Path) -> dict:
     import pandas as pd
     import rasterio
     from rasterio.transform import from_origin
-    from shapely.geometry import LineString, box
+    from shapely.geometry import box
 
     times = [f"2019-02-{day}T{hour}:45:00+05:45" for day, hour in (("10", "05"), ("10", "11"), ("10", "17"), ("10", "23"))]
     east, north = 600_000, 3_100_000
@@ -400,7 +402,8 @@ def _another_place(folder: Path) -> dict:
             "event": pd.DataFrame({"time": [pd.Timestamp("2019-02-10 16:10")], "title": ["The night of the wind"]}),
         },
         "region-and-borders": {
-            "borders": gpd.GeoDataFrame({"name": [7]}, geometry=[LineString([(east, north - 500), (east + 1500, north - 500)])], crs=32645),
+            "extent": gpd.GeoDataFrame({"name": ["all"]}, geometry=[box(east, north - 1000, east + 1500, north).boundary], crs=32645),
+            "borders": gpd.GeoDataFrame({"name": [7]}, geometry=[box(east, north - 502, east + 1500, north - 498)], crs=32645),
             # The two columns of cells to the east.
             "area": gpd.GeoDataFrame({"name": ["ridge", "no shape"]}, geometry=[box(east + 500, north - 1000, east + 1500, north), None], crs=32645),
         },
@@ -436,9 +439,10 @@ def test_another_ensemble_as_rough_as_a_real_one_runs_through_every_other_node(r
     assert len(of("by-run")) == 5 * 4 and set(of("by-interval")["interval"]) == {"under 4", "4 to 8", "8 or more"}
     assert [of(f"{which}-scheme")["scheme"].tolist() for which in MAPS] == [["1"], ["2"]]
 
-    # The edge follows the region, and a row with no shape has none.
+    # The edge follows the region, 4 km around, as wide as the place asks: 5 m on each side for 1.5 km. A row with no shape has none.
     edge = of("region-edge")
-    assert edge["edge"].geometry.length.tolist()[:1] == [4000] and edge["area"].equals(given["region-and-borders"]["area"])
+    assert edge["edge"].geometry.area.tolist()[0] == pytest.approx(4000 * 10, rel=0.01) and edge["edge"].geometry.isna().tolist() == [False, True]
+    assert edge["area"].equals(given["region-and-borders"]["area"])
 
     # A process whose schemes are texts, and each table as the sandbox keeps it: a column holds one kind of value.
     soil = _at(run.of("by-scheme", given=given, settings=_set(process="Soil", shows="Mean")), 12)
