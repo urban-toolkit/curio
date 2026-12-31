@@ -112,7 +112,7 @@ export interface FunctionTemplatePayload {
     engine: "python";
     editor: "code";
     behavior: string;
-    iconRef: string;
+    iconRef?: string;
     description: string;
     hasCode: boolean;
     hasWidgets: boolean;

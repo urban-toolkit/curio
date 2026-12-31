@@ -43,11 +43,11 @@ const OF_A_DOCUMENT = ["grammarId", "bidirectional", "starterIsContent", "view"]
 
 /**
  * What a copy does not take from its node: its id and its label, which it gets
- * as it is saved, how the palette shows the node, what its dataflows are filed
- * under, and the backend of its package.
+ * as it is saved, its place in the palette, what its dataflows are filed under,
+ * and the backend of its package.
  */
 const NOT_COPIED = [
-  "id", "label", "icon", "iconRef", "badge", "paletteOrder", "dataflowCategories", "backendHandler",
+  "id", "label", "icon", "badge", "paletteOrder", "dataflowCategories", "backendHandler",
 ];
 
 /** Every node Curio ships: its type, its package's manifest and its template. */
@@ -241,7 +241,10 @@ describe("a node saved into a package that holds another", () => {
     expect(sent.saved).toBe("data-loading");
     const [note, ...others] = sent.manifest.templates;
     expect(others).toEqual([]);
-    expect(note).toMatchObject({ id: "data-loading", label: "stops", behavior: "note", source: "sources/data-loading.md" });
+    expect(note).toMatchObject({
+      id: "data-loading", label: "stops", behavior: "note", source: "sources/data-loading.md",
+      iconRef: shippedManifest("curio.builtin@1").templates.find(({ id }: any) => id === "note").iconRef,
+    });
     expect(note).not.toHaveProperty("loadsDataset");
     expect(sent.sources).toEqual({ "data-loading": { filename: "data-loading.md", code: "# Stops" } });
   });

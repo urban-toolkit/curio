@@ -19,10 +19,6 @@ import { paletteDescriptorBootstrapKey } from "./registryBootstrap";
 import { TOOLS_PALETTE_DROPDOWN_ATTR, TOOLS_PALETTE_PANEL_ATTR } from "../toolsPaletteDismiss";
 import packageStyles from "./ToolsMenuPackagePalette.module.css";
 
-function escapeCssAttrToken(coord: string): string {
-    return typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(coord) : coord;
-}
-
 export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
     groups,
     open,
@@ -32,15 +28,9 @@ export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
     open: boolean;
     setOpen: (open: boolean) => void;
 }) {
-    const packagePaletteScrollRef = useRef<HTMLDivElement>(null);
     const { openNodeCatalogDrawer } = useNodeCatalogDrawer();
     const { showToast } = useToastContext();
-    const {
-        activePackageKey,
-        setActivePackageKey,
-        paletteDockRevealCoord,
-        setPaletteDockRevealCoord,
-    } = usePackagePalette();
+    const { activePackageKey, setActivePackageKey } = usePackagePalette();
 
     const [forkManualPickByRoot, setForkManualPickByRoot] = useState<Record<string, string>>({});
     const [paletteCatalogSnapshot, setPaletteCatalogSnapshot] = useState<{
@@ -56,13 +46,6 @@ export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
         [groups],
     );
 
-    const prevPaletteOpenRef = useRef(false);
-    useEffect(() => {
-        if (prevPaletteOpenRef.current && !open) {
-            setPaletteDockRevealCoord(null);
-        }
-        prevPaletteOpenRef.current = open;
-    }, [open, setPaletteDockRevealCoord]);
     const toggle = useCallback(() => setOpen(!open), [open, setOpen]);
 
     const packageRegistryBootstrapKey = useSyncExternalStore(
@@ -105,48 +88,6 @@ export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
             cancelled = true;
         };
     }, [open, showToast, packageRegistryBootstrapKey]);
-
-    useEffect(() => {
-        if (paletteDockRevealCoord?.trim()) setOpen(true);
-    }, [paletteDockRevealCoord, setOpen]);
-
-    useEffect(() => {
-        const coord = paletteDockRevealCoord?.trim();
-        if (!open || !coord) return undefined;
-
-        const scrollEl = packagePaletteScrollRef.current;
-        let cancelled = false;
-        let attempts = 0;
-        const maxAttempts = 48;
-
-        const tryReveal = (): void => {
-            if (cancelled || !scrollEl) return;
-            const sel = `:scope > [data-package-palette-coords~="${escapeCssAttrToken(coord)}"]`;
-            const anchor = scrollEl.querySelector<HTMLElement>(sel);
-            attempts++;
-            if (!anchor?.isConnected || !scrollEl.contains(anchor)) {
-                if (attempts < maxAttempts) requestAnimationFrame(tryReveal);
-                else setPaletteDockRevealCoord(null);
-                return;
-            }
-            anchor.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" });
-            const details = anchor.querySelector("details");
-            if (details) details.open = true;
-            setPaletteDockRevealCoord(null);
-        };
-
-        const id = window.requestAnimationFrame(tryReveal);
-        return () => {
-            cancelled = true;
-            window.cancelAnimationFrame(id);
-        };
-    }, [
-        open,
-        packageRegistryBootstrapKey,
-        paletteDockRevealCoord,
-        paletteRows,
-        setPaletteDockRevealCoord,
-    ]);
 
     const onPublishToCatalog = useCallback(
         async (dirName: string) => {
@@ -225,7 +166,7 @@ export const PackagesPaletteDropdown = memo(function PackagesPaletteDropdown({
                     <div className={packageStyles.packagePaletteToolbar}>
                         <div className={packageStyles.packagePalettePanelTitle}>NODE PACKAGES</div>
                     </div>
-                    <div ref={packagePaletteScrollRef} className={packageStyles.packagePaletteScroll}>
+                    <div className={packageStyles.packagePaletteScroll}>
                         {paletteRows.map((row) =>
                             row.kind === "singleton" ? (
                                 <div
