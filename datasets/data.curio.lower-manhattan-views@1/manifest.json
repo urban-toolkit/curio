@@ -1,0 +1,38 @@
+{
+  "id": "data.curio.lower-manhattan-views",
+  "name": "Views of Lower Manhattan",
+  "version": "1.0.0",
+  "format": "parquet",
+  "description": "What is seen from 22,701 places of Lower Manhattan, from its tip up to Canal Street, in 74,020 looks. A row for each look: its place as a point in EPSG:32618, whose third coordinate is the eye's height in metres; bearing, in degrees clockwise from north; pitch, in degrees above the horizon; and how much of the view each class fills, from 0 to 1: share_building, share_tree, share_water, share_road, share_sidewalk, share_surface (the rest of the ground), share_beyond (what lies past the area) and share_sky. view_id names the look, and place_id the place: p in the open, at ten heights from 1.7 to 541 m, w a window on a wall, s the street. Each look is through a square lens of 35 degrees, drawn from OpenStreetMap's buildings, trees, streets and water as docs/examples/data/lower_mnt.osm.pbf has them. Made in Curio by the dataflow docs/examples/dataflows/views-of-a-city.json, which makes the same for any city.",
+  "publisher": "Curio",
+  "license": "ODbL-1.0 (OpenStreetMap)",
+  "tags": [
+    "new-york",
+    "manhattan",
+    "views",
+    "visibility",
+    "openstreetmap",
+    "parquet"
+  ],
+  "dataFile": "data/views.parquet",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "Curio, from OpenStreetMap",
+  "rowCount": 74020,
+  "featureCount": null,
+  "schema": null,
+  "createdAt": "2026-12-31T00:00:00Z",
+  "updatedAt": "2026-12-31T00:00:00Z",
+  "sourceUpdatedAt": null,
+  "sourceEncoding": null,
+  "groupId": null,
+  "layerName": null,
+  "producerNodeId": null,
+  "producerNodeType": null,
+  "producerDataflowId": null,
+  "producerDataflowName": null,
+  "upstreamInputs": null,
+  "discoverySource": null,
+  "collection": null
+}

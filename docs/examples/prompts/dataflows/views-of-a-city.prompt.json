@@ -1,0 +1,191 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "views-of-a-city",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/dataflows/views-of-a-city.json",
+    "sha256": "eef4cc436f9bb22f217ee25650356b65f7b9ada7ea1f5a9bb661cba79a74a4a8",
+    "walkthrough": null
+  },
+  "prompt": "What can be seen from thousands of places of a city? Measure it for Lower Manhattan, from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf, as a table that a network can learn from. Load the ground, water, streets, sidewalks and trees with Autark, in UTM zone 18N, and the buildings one by one, and make ground whose pieces do not overlap, each with the class it is seen as. Then choose where to look from: places in the open at several heights, points on the walls, and more from where people stand in the street, in random directions. The steps that load those buildings and choose those places are not part of the standard node set, so whatever provides them needs installing first. Let Autark draw each view on the graphics card, through a lens of 35 degrees, and count what share of it is building, tree, water, road, sidewalk, other ground, past the data or sky. Give each share a column of its own, and hand the table on as a file.",
+  "context": null,
+  "required": {
+    "datasets": [],
+    "packages": [
+      "curio.openstreetmap@1",
+      "curio.view-field@1"
+    ],
+    "paths": [
+      "docs/examples/data/lower_mnt.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "export1",
+        "type": "curio.builtin/data-export",
+        "role": "export",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.view-field/sample-views",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "export1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization2",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [],
+      "paths": [
+        "docs/examples/data/lower_mnt.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "ground"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "place"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "share"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "Autark's views need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-31",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the OpenStreetMap extract appears only as its path."
+  },
+  "notes": "How the views that example 43 learns from are made. The first two nodes alone know the city. Sample Views chooses where to look from, a render pass of an Autark node counts what each view shows, and a Python node names the shares as Train View Field reads them."
+}
