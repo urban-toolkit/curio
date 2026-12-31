@@ -74,6 +74,8 @@ that came meanwhile undid the plan again, a second version.
 """
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from utk_curio.backend.tests._support.agent_routes import _auth
@@ -301,6 +303,27 @@ def _replaces(tab, node_id: str, text: str) -> None:
     tab.set_presence({"editing": None})
 
 
+def _deletes(tab, node_id: str, renumbered: dict) -> None:
+    """The tab's person deletes *node_id*, as the canvas writes a delete: in
+    one change, it goes with its connections, and each node *renumbered*
+    names holds that code, its inputs renumbered."""
+
+    def change(doc):
+        from utk_curio.backend.app.collaboration import doc_mapping
+
+        was = doc_mapping.doc_to_dataflow(doc)
+        now = copy.deepcopy(was)
+        now["nodes"] = [node for node in now["nodes"] if node["id"] != node_id]
+        now["edges"] = [edge for edge in now["edges"] if node_id not in (edge["source"], edge["target"])]
+        for node in now["nodes"]:
+            if node["id"] in renumbered:
+                node["content"] = renumbered[node["id"]]
+        assert doc_mapping.apply_dataflow(doc, was, now) == [], "the doc kept code the delete renumbered"
+
+    acks = tab.edit(change)
+    assert all(ack["ok"] for ack in acks), acks
+
+
 def _erased(node_id: str, text: str):
     """A tab's change that deletes the first *text* in *node_id*'s code."""
 
@@ -463,6 +486,32 @@ def test_undo_asks_first_when_only_the_asker_typed(app, client, db, user_and_tok
     typed = _asked_and_nothing_changed(client, alice, token, project, att, card, asked)
     assert typed == [{"nodeId": ids["Count"], "name": "Count", "by": [{"account": str(alice.id), "name": "Alice"}]}]
     assert _as_it_is(alice, project) == held
+
+
+def test_undo_asks_first_when_a_delete_renumbered_the_line_someone_typed(
+    app, client, db, user_and_token, tmp_curio, monkeypatch,
+):
+    """ana typed a line into Count that names its input, then deleted Parks,
+    which fed it: the delete renumbered the input in her line, so Count holds
+    it as the delete wrote it, not as she typed it. It is hers all the same,
+    and alice's Undo of the plan asks first, naming Count and ana."""
+    alice, token = user_and_token
+    project, att, card, _before, ids = _landed(client, alice, token, monkeypatch)
+    ana = _ana(db, alice, project)
+    anas_tab = _tab(app, ANA, project)
+    _types(anas_tab, ids["Count"], "parks = [!! input_0 !!]\n")
+    held = _code(anas_tab.dataflow(), ids["Count"])
+    _deletes(anas_tab, ids["Parks"], {ids["Count"]: held.replace("input_0", "input_?")})
+    held = _as_it_is(alice, project)
+
+    asked = _asks(client, token, project, att, card["changeId"])
+
+    typed = _asked_and_nothing_changed(client, alice, token, project, att, card, asked)
+    assert typed == [{"nodeId": ids["Count"], "name": "Count", "by": [{"account": str(ana.id), "name": "Ana"}]}]
+    assert _as_it_is(alice, project) == held
+    flow = _saved(client, token, project)
+    assert _code(flow, ids["Count"]).startswith("parks = [!! input_? !!]\n")
+    assert ids["Parks"] not in _by_id(flow)
 
 
 def test_undo_anyway_takes_the_plan_away_and_the_version_before_it_holds_what_was_typed(

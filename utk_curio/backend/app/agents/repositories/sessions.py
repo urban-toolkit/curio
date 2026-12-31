@@ -38,6 +38,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from utk_curio.backend.app.agents.domain import networks
 from utk_curio.backend.app.agents.domain import package_tools
@@ -131,6 +132,13 @@ def _clears_of(data: dict) -> int:
 def read_turns(user_key: str, project_id: str, session_id: str) -> list[dict]:
     """The session's turns, oldest first. Missing/corrupt file → empty list."""
     return _turns_of(_read(_session_path(user_key, project_id, session_id)))
+
+
+def holds_turns(user_key: str, project_id: str, session_id: Optional[str]) -> bool:
+    """Whether the session's chat holds any turn; none does without a session."""
+    if not (isinstance(session_id, str) and SESSION_ID_RE.match(session_id)):
+        return False
+    return bool(read_turns(user_key, project_id, session_id))
 
 
 def read_session(user_key: str, project_id: str, session_id: str) -> tuple[list[dict], int]:
