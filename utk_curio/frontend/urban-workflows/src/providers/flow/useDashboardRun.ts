@@ -9,7 +9,10 @@
 // canvas run's does (useStepOutcomes), restored as a load restores an output,
 // and its artifacts are read through the dashboard's own routes
 // (dashboardRunFiles). A node a later change no longer reaches gets its saved
-// output back, and so does every node when the values are the saved ones.
+// output back, and so does every node when the values are the saved ones. A run
+// brings the result of every step that differs from the saved dataflow, those
+// this change left as they were too: only a new one is handed on, so a chart
+// or a map none of whose inputs changed stays as it is.
 //
 // A step only a browser runs (an Autark compute node, or an Autark map or plot
 // that also loads data or runs a pass) is the page's. The run ends asking for
@@ -142,6 +145,8 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     // The nodes that show what a viewer's run made of them, on the server or on
     // this page: an output, or why there is none.
     const changedRef = useRef(new Set<string>());
+    // Those of them that show no output: it failed, was left out, or never ended.
+    const withoutRef = useRef(new Set<string>());
     // What each tile that draws told last (`drawn`).
     const drawnRef = useRef(new Map<string, string[] | null>());
     // The saved outputs the page asked for again, their raster gone, each with
@@ -149,16 +154,27 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     const askedRef = useRef(new Map<string, string | null>());
     const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+    /**
+     * Show a result on its node, passed downstream as a load restores an
+     * output, the dataflow unchanged. Not passed on when the nodes below hold
+     * that very output, unless it was made *again* under its name.
+     */
+    const show = (nodeId: string, change: Extract<NodeChange, { kind: "result" }>, again = false) => {
+        const name = sandboxArtifactId(change.reply?.output);
+        const held = outputsRef.current.find((output) => output.nodeId === nodeId);
+        const heldBelow = !again && !!name && !withoutRef.current.has(nodeId) && sandboxArtifactId(held?.output) === name;
+        if (name) withoutRef.current.delete(nodeId);
+        else withoutRef.current.add(nodeId);
+        outcomes.showResult(nodeId, change, heldBelow ? { live: false, handsOn: false } : { live: false });
+    };
+
     /** Put each node's saved output back, as the page opened with it. */
     const restoreSaved = (nodeIds: Iterable<string>) => {
         for (const nodeId of nodeIds) {
             const saved = savedRef.current?.outputs.get(nodeId);
             changedRef.current.delete(nodeId);
             if (!saved) continue;
-            outcomes.showResult(nodeId, {
-                kind: "result",
-                reply: { stdout: [], stderr: "", output: saved.output },
-            }, { live: false });
+            show(nodeId, { kind: "result", reply: { stdout: [], stderr: "", output: saved.output } });
         }
     };
 
@@ -184,13 +200,12 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         if (run.applied.has(nodeId)) return;
         run.applied.add(nodeId);
         if (change.kind === "result") {
-            // As a load restores an output: passed downstream, the dataflow unchanged.
-            outcomes.showResult(nodeId, change, { live: false });
-        } else if (change.kind === "skipped") {
-            outcomes.showSkipped(nodeId, change.reason);
-        } else {
-            outcomes.showOnNode(nodeId, { code: "error", content: STOPPED_MESSAGE });
+            show(nodeId, change, run.by === "raster");
+            return;
         }
+        withoutRef.current.add(nodeId);
+        if (change.kind === "skipped") outcomes.showSkipped(nodeId, change.reason);
+        else outcomes.showOnNode(nodeId, { code: "error", content: STOPPED_MESSAGE });
     };
 
     const end = (run: FollowedDashboardRun) => {
@@ -198,6 +213,8 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         run.done = true;
         run.controller.abort();
         if (followedRef.current === run) followedRef.current = null;
+        // A node still running as its run ended shows no result.
+        for (const nodeId of run.started) if (!run.applied.has(nodeId)) withoutRef.current.add(nodeId);
         // An output its node still shows is one the run could not make again. A
         // map hands on what it read, so it can name the old one until it draws.
         for (const { nodeId, output } of outputsRef.current) {
@@ -242,7 +259,10 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
                 ? `"${stepName(failed[0])}" ran, but its result could not be kept. Change a control to run it again.`
                 : `"${stepName(failed[0])}" could not run in this browser.`;
         for (const nodeId of run.waiting) outcomes.showSkipped(nodeId, `No data yet: ${why}`);
-        for (const nodeId of [...failed, ...run.waiting]) changedRef.current.add(nodeId);
+        for (const nodeId of [...failed, ...run.waiting]) {
+            changedRef.current.add(nodeId);
+            withoutRef.current.add(nodeId);
+        }
         setStopped(why);
     };
 
