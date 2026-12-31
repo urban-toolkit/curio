@@ -304,6 +304,9 @@ MATCH, MATCH_CODE, MATCH_WIDGETS = match_trips()
 GOING, COMING = "where trips from the place asked about go (%)", "where trips to the place asked about come from (%)"
 MEASURES = [GOING, COMING, "trips that start", "trips that end", "fare a km", "tip a trip", "minutes a trip"]
 BALANCE = "starts for every 100 ends"
+#: The same as a share of the trips that start or end in a place, which a map colors: half as many starts as ends and twice as many
+#: then lie as far from 50 on either side.
+START_SHARE = "of its trips, start there (%)"
 BY_PLACE = f"""\
 import pandas as pd
 
@@ -320,9 +323,10 @@ starting, ending = trips.groupby("start_place"), trips.groupby("end_place")
 starts, ends = (count.size().reindex(places.index).fillna(0) for count in (starting, ending))
 places["trips that start"] = (starts / share).round()
 places["trips that end"] = (ends / share).round()
-# With fewer than 50 ends in the file, there are too few trips to say. The map colors those as if in balance, under a gray.
+# With fewer than 50 ends in the file, there are too few trips to say. The map colors those as if in balance, under a gray. It
+# colors by the starts among all the trips of a place: 50 when as many start as end, and as far from it either way.
 places["{BALANCE}"] = (100 * starts / ends.where(ends >= 50)).round(2)
-places["color"] = places["{BALANCE}"].fillna(100)
+places["{START_SHARE}"] = (100 * starts / (starts + ends).where(ends >= 50)).round(2).fillna(50)
 # Of the trips that start there: all fares over all kilometres, of those with both on record, and two means.
 both = trips[trips["fare"].notna() & trips["distance"].notna()].groupby("start_place")[["fare", "distance"]].sum()
 places["fare a km"] = (both["fare"] / both["distance"].where(both["distance"] > 0)).round(2)
@@ -601,7 +605,7 @@ def place_map(view: str, layer: dict, outlines: dict) -> dict:
 PLACE_MAPS = {
     "layout": SIDE_BY_SIDE_MAPS,
     "map": [
-        place_map("balance", {"title": "Trips that start for every 100 that end", "getFnv": "color", "colorMapInterpolator": "interpolateRdBu", "colorMapRange": [0, 200], "legend": True}, BY_QUERY),
+        place_map("balance", {"title": "Its trips that start there (%). 50: as many end there", "getFnv": START_SHARE, "colorMapInterpolator": "interpolateRdBu", "colorMapRange": [0, 100], "legend": True}, BY_QUERY),
         # A measure can have no number at all, such as the tips of a city that records none. Autark then draws the layer in its
         # own color, and refuses one that has the legend. A map shows the legend of its last layer colored by value, so this
         # layer is the only one, and the outlines are in one color.
@@ -1122,7 +1126,7 @@ NODES = [
     ("asked-about", PYTHON, "Ask about", "Ask about one more place, or about the trips from it to another.", ASK_ABOUT, ASK_ABOUT_WIDGETS),
     ("matched-trips", MATCH, "Trips of each query", "Find the trips that each query takes, by where they start and end.", MATCH_CODE, MATCH_WIDGETS),
     ("counts-by-place", PYTHON, "By place", "Count the trips that start and that end in each place, and work out its measures.", BY_PLACE, []),
-    ("place-maps", AUTARK, "Place map", "Color the places by how many trips start there for every 100 that end, and by a measure of your choice.", document(PLACE_MAPS), [menu("measure", "Second map", MEASURES[0], MEASURES)]),
+    ("place-maps", AUTARK, "Place map", "Color the places by how many of their trips start there, and by a measure of your choice.", document(PLACE_MAPS), [menu("measure", "Second map", MEASURES[0], MEASURES)]),
     ("places-compared", VEGA_LITE, "Places compared", "Rank the places by how many trips start there for every 100 that end, or by their trips.", document(PLACES_COMPARED), [menu("order", "First, the places with", ORDERS[0], ORDERS)]),
     ("counts-by-time", PYTHON, "By time", "Add up the trips of each query and their amounts, hour by hour.", BY_TIME, []),
     ("hours-of-the-day", VEGA_LITE, "By hour of the day", "Show the trips that start in each query's places beside those that end there.", document(BY_HOUR), []),

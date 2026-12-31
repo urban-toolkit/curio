@@ -140,9 +140,11 @@ there:
 In Midtown the balance turns over within a day: taxis bring people in the morning and take them away at night. In Harlem
 they bring more people than they take in every hour of the day. It comes closest at 7:00, with 90.
 
-**Place map** asks the same of all 132 neighborhoods. On the left, red is under 100 and blue is over it. Gray is a place
-with fewer than 50 ends in the file, too few to say. The airports lead the blue ones: 246 trips start at JFK Airport for
-every 100 that end there, and 162 at LaGuardia. On the right, the darkest places are where the trips of the place asked
+**Place map** asks the same of all 132 neighborhoods. The left map shows how many of the trips of a place start there. At
+50% as many start as end. Red is under it and blue is over it, and a place with half as many starts as ends is as red as
+one with twice as many is blue. Harlem and East Harlem have 31%, which is 45 starts for every 100 ends. Gray is a place
+with fewer than 50 ends in the file, too few to say. The airports lead the blue ones: JFK Airport has 71%, or 246 starts
+for every 100 ends, and LaGuardia 62%, or 162. On the right, the darkest places are where the trips of the place asked
 about go: 15.9% of those from Harlem and East Harlem stay in Harlem, 14.8% go to the Upper East Side and 11.3% to the
 Upper West Side. Its menu has six other measures. The whole map is gray where the measure you choose has no number.
 

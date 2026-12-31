@@ -36,6 +36,8 @@ CHOICES = {(name, widget["name"]): widget["options"]["choices"] for name, node i
 AMOUNTS = CHOICES["amount-panes", "amount"]
 #: Of the trips from the place asked about, the share that goes to each place, and of those to it, the share that comes from there.
 GOING, COMING = CHOICES["place-maps", "measure"][:2]
+#: The share that the left one of *Place map* colors by.
+START_SHARE = "of its trips, start there (%)"
 #: What the small maps can show: where the trips from the place asked about go, and where those to it come from.
 SHOWS = CHOICES["small-maps", "show"]
 #: The nodes that work out what the views draw.
@@ -195,7 +197,12 @@ def test_the_places_with_the_fewest_starts_for_their_ends(run):
         starts, ends = ((trips[end] == row["place"]).sum() for end in ("start_place", "end_place"))
         assert (row["trips that start"], row["trips that end"], row["starts for every 100 ends"]) == (100 * starts, 100 * ends, round(100 * starts / ends, 2))
     # Too few trips say nothing: that place has no number, and the map draws it under a gray.
-    assert (len(places), len(known), len(few)) == (132, 60, 72) and (places.loc[places["starts for every 100 ends"].isna(), "color"] == 100).all()
+    assert (len(places), len(known), len(few)) == (132, 60, 72) and (places.loc[places["starts for every 100 ends"].isna(), START_SHARE] == 50).all()
+    # The map's share says the same of each place: 50 is as many starts as ends, and twice as many lies as far from it as half.
+    ratio = known["starts for every 100 ends"] / 100
+    assert ((known[START_SHARE] - 100 * ratio / (1 + ratio)).abs() < 0.02).all()
+    share = known.set_index("place")[START_SHARE].round()
+    assert share[["Bushwick", "Midtown", "LaGuardia Airport", "JFK Airport"]].tolist() == [8, 51, 62, 71]
     assert known["trips that end"].min() >= 5_000 > places.loc[places["starts for every 100 ends"].isna(), "trips that end"].max()
 
 
@@ -474,7 +481,7 @@ def test_the_second_map_is_gray_where_its_measure_has_no_number():
     (layer,) = [layer for layer in measure["layerRefs"] if layer.get("getFnv") == "a measure"]
     assert layer["color"] and layer["isColorMap"] is True and "legend" not in layer
     assert [layer["title"] for layer in measure["layerRefs"] if "getFnv" in layer] == ["a measure"]
-    assert [layer["getFnv"] for layer in balance["layerRefs"] if layer.get("legend")] == ["color"]
+    assert [layer["getFnv"] for layer in balance["layerRefs"] if layer.get("legend")] == [START_SHARE]
 
 
 def test_trips_under_way_are_counted_in_each_hour_of_the_window(run):
@@ -719,7 +726,8 @@ def _told(run) -> list[str]:
         *(f"| {name} | {held['start there'].sum():,.0f} | {held['end there'].sum():,.0f} | {ratio(held)} | {of[name]['morning']} | {of[name]['day']} | {of[name]['night']} |"
           for name, held in by_query.items()),
         f"In Harlem they bring more people than they take in every hour of the day. It comes closest at {closest.idxmax()}:00, with {closest.max():.0f}.",
-        f"{balance['JFK Airport']:.0f} trips start at JFK Airport for every 100 that end there, and {balance['LaGuardia Airport']:.0f} at LaGuardia.",
+        f"Harlem and East Harlem have {100 * harlem['start there'].sum() / (harlem['start there'].sum() + harlem['end there'].sum()):.0f}%, which is {ratio(harlem)} starts for every 100 ends.",
+        f"JFK Airport has {places[START_SHARE]['JFK Airport']:.0f}%, or {balance['JFK Airport']:.0f} starts for every 100 ends, and LaGuardia {places[START_SHARE]['LaGuardia Airport']:.0f}%, or {balance['LaGuardia Airport']:.0f}.",
         "{:.1f}% of those from Harlem and East Harlem stay in Harlem, {:.1f}% go to the Upper East Side and {:.1f}% to the Upper West Side.".format(
             *places[GOING].nlargest(3)[["Harlem", "Upper East Side", "Upper West Side"]]),
         f"cells of {run.of('trip-ends')['density'].res[0]:.0f} metres",
@@ -790,13 +798,13 @@ def _rough_city() -> dict:
 def test_a_rough_city_comes_out_as_worked_out_by_hand(run):
     given = _rough_city()
     places, few, outlines = run.of("counts-by-place", given=given)
-    measures = ["trips that start", "trips that end", "starts for every 100 ends", "color", GOING, COMING, "fare a km", "minutes a trip"]
+    measures = ["trips that start", "trips that end", "starts for every 100 ends", START_SHARE, GOING, COMING, "fare a km", "minutes a trip"]
     by_place = places.set_index("place")[measures].astype(object).where(places.set_index("place")[measures].notna(), None)
     # 32 trips of the file start in 11 and 62 end there. 30 end in 12, which is too few to say. The fare of the trip whose
     # distance nobody knows is in no kilometre's: 605 reais over 121 km.
     assert by_place.to_dict("index") == {
-        11: dict(zip(measures, (64, 124, 51.61, 51.61, 3.1, 1.6, 5.0, 15.5))), 12: dict(zip(measures, (120, 60, None, 100, 93.8, 96.8, 6.0, 10.0))),
-        13: dict(zip(measures, (0, 0, None, 100, 0, 0, None, None))), 14: dict(zip(measures, (0, 0, None, 100, 0, 0, None, None)))}
+        11: dict(zip(measures, (64, 124, 51.61, 34.04, 3.1, 1.6, 5.0, 15.5))), 12: dict(zip(measures, (120, 60, None, 50, 93.8, 96.8, 6.0, 10.0))),
+        13: dict(zip(measures, (0, 0, None, 50, 0, 0, None, None))), 14: dict(zip(measures, (0, 0, None, 50, 0, 0, None, None)))}
     assert places["tip a trip"].isna().all() and len(few) == 3 and outlines["query"].tolist() == ["centro"]
 
     hours, series, queries = run.of("counts-by-time", given=given)
