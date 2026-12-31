@@ -635,7 +635,8 @@ def build() -> dict:
         "packages": [f"{PROPOSALS}@1", f"{OPENSTREETMAP}@1", f"{SHADE}@1"],
         "datasets": [],
         "scenarios": [
-            {"id": f"s-{key}", "name": name, "color": color, "description": about, "nodes": held, "set": "set-towers", "context": context, "outcomes": outcomes}
+            {"id": f"s-{key}", "name": name, "color": color, "description": about, "nodes": held, "set": "set-towers",
+             "context": [node["id"] for node in made_nodes if node["id"] in context], "outcomes": outcomes}
             for (key, name, about, held, context, outcomes), color in zip(SCENARIOS, PALETTE)
         ],
         "scenarioSets": [{"id": "set-towers", "name": "The seven towers"}],
