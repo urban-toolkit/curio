@@ -587,15 +587,17 @@ SCENARIOS = [
     ("half", "Half as tall", "The seven towers half as tall, each on the ground its floor area then takes.",
      ["half-proposal", "half-city", "half-tower", "half-shade"], [*SHARED, "city-ground"], COMPARED),
 ]
-#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie wider
-#: than high, each map under its own controls. It draws a frame around the two tiles of "As built", 18 wide and 46 above them. The two
-#: maps of the proposed cities stay on the canvas: each draws a whole city, 22 MB together, of the 25 MB that a page may carry.
+#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie twice as
+#: wide as high, as a window is, and none is larger than what it holds needs: the smaller they are together, the larger is their text.
+#: From the left: the city as built, what the towers add, who casts the shade, and the year by its months. The page draws a frame
+#: around the two tiles of "As built", 18 wide and 46 above them. The two maps of the proposed cities stay on the canvas: each draws a
+#: whole city, 22 MB together, of the 25 MB that a page may carry.
 LAYOUT = {
-    "the-question": (0, 0, 480, 440), "days-and-hours": (490, 0, 410, 440), "totals-table": (940, 0, 1810, 440),
-    "what-to-show": (18, 500, 864, 190), "shade-map": (18, 700, 864, 560),
-    "change-in-shade": (940, 450, 445, 190), "what-changed": (1395, 450, 445, 190), "change-map": (940, 650, 900, 610),
-    "casters-map": (1850, 450, 900, 810), "top-buildings": (1850, 1270, 900, 520),
-    "month-weights": (0, 1290, 900, 150), "weighted-shade": (0, 1450, 445, 340), "shade-by-month": (455, 1450, 445, 340), "score-map": (940, 1270, 900, 520),
+    "the-question": (0, 0, 480, 360), "days-and-hours": (490, 0, 300, 360), "totals-table": (830, 0, 1290, 360),
+    "what-to-show": (18, 420, 754, 170), "shade-map": (18, 600, 754, 672),
+    "change-in-shade": (830, 370, 315, 190), "what-changed": (1155, 370, 315, 190), "change-map": (830, 570, 640, 720),
+    "casters-map": (1480, 370, 640, 600), "top-buildings": (1480, 980, 640, 310),
+    "month-weights": (2130, 0, 560, 150), "shade-by-month": (2130, 160, 560, 330), "weighted-shade": (2130, 500, 560, 330), "score-map": (2130, 840, 560, 450),
 }
 
 
