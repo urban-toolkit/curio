@@ -16,6 +16,9 @@ its walkthrough says:
 - opens the dashboard as a visitor, with no sign-in: asks about another place, then for the nights on top of it, then shows
   another amount and drags over it, for which no node is computed again, and then asks for a range that no trip has, which
   empties the views and stops none of them;
+- as a visitor asks about the trips that end in a place alone, then for a tip, for one day and for the places with the most trips:
+  no view says that no trip starts there, no amount reads as thousandths, one day is a dot, and a place with too few trips has
+  its row;
 - runs it as a hosted guest, in a copy of their own.
 
 The scenes share one dataflow of one account, run once. The numbers are held by ``test_packages/test_taxivis_example.py``.
@@ -128,6 +131,17 @@ _TEXTS_JS = """(id) => {
     };
     if (view) visit(view.scenegraph().root);
     return texts;
+}"""
+#: How many round dots a chart shows. The squares beside the queries' names are none.
+_DOTS_JS = """(id) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    let dots = 0;
+    const visit = (mark) => {
+        if (mark.marktype === "symbol") dots += (mark.items || []).filter((item) => (item.shape || "circle") === "circle" && item.opacity !== 0).length;
+        if (mark.marktype === "group") for (const group of mark.items || []) (group.items || []).forEach(visit);
+    };
+    if (view) visit(view.scenegraph().root);
+    return dots;
 }"""
 #: The tiles of a dashboard that hold more than they can show, and scroll. A map's own frame does by a few pixels.
 _SCROLLING_JS = """() => [...document.querySelectorAll(".react-flow__node[data-id]")].filter((tile) => [...tile.querySelectorAll("*")].some(
@@ -460,6 +474,63 @@ class TestTaxiVis:
                     visitor.page, lambda: [_drawn(visitor.page, ENDS, table) or 0 for table in ("queries", "starts", "ends")], [5, 0, 0], "the outlines and no dot"))
                 visitor.waits_for("no failure", lambda: expect(visitor.page.get_by_text("failed", exact=False)).to_have_count(0))
                 save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard-no-trip", sweep_toasts=True)
+                assert not visitor.page_errors, visitor.story()
+        finally:
+            visitor.close()
+
+    def test_a_visitor_sees_no_number_for_what_is_not_asked_and_each_value_that_there_is(
+        self, opened, workflow_page, workflow_frontend, current_server, browser, monkeypatch,
+    ):
+        page, project = workflow_page, opened["project"]["id"]
+        if page.url != "about:blank":
+            save_dataflow(page)
+            page.goto("about:blank")
+        visitor = _Visitor(browser, current_server)
+        visitor.page.set_viewport_size({"width": 1920, "height": 970})
+        visitor.page.add_init_script(KEEP_VEGA_VIEWS_INIT)
+
+        def pick(node: str, widget: str, value: str) -> None:
+            node_locator(visitor.page, node).locator(f'[data-widget-row="{widget}"]').get_by_role("combobox").first.select_option(value)
+
+        def until(what: str, read, expected=True) -> None:
+            visitor.waits_for(what, lambda: _until(visitor.page, read, expected, what))
+
+        def says(chart: str, text: str) -> None:
+            until(f"{chart} says {text}", lambda: _says(visitor.page, chart, text))
+
+        try:
+            with street_tiles(visitor.page):
+                visitor.opens(_serve_hosted(workflow_frontend, current_server, monkeypatch), project)
+                until("the owner's run", lambda: _queries(visitor.page), GROUPS)
+                visitor.waits_for("every view", lambda: _drew(visitor.page, (PLACES, ENDS)))
+                second = node_locator(visitor.page, PLACES).locator('[data-curio-autk-pane="map-1"] [id^="autkMapLegend"]')
+                expect(second).to_contain_text("where trips from the place asked about go (%)")
+
+                # By its ends alone. The second map then has no number to color by: it is gray, with no legend, and nothing fails.
+                pick(ASK, "end", "end there")
+                says(HOURS, "only its ends are asked for")
+                says(SMALL, "To Harlem, East Harlem: only the trips that end there are asked for. Under Show, choose where its trips come from")
+                texts = visitor.page.evaluate(_TEXTS_JS, HOURS) + visitor.page.evaluate(_TEXTS_JS, SMALL)
+                assert "201,000 end" in texts and not {"0 start, 201,000 end", "0 for every 100 that end", "0 trips"} & set(texts), texts
+                until("the outline of the fifth query", lambda: _drawn(visitor.page, PLACES, "input_1_2"), 5)
+                visitor.waits_for("the gray map", lambda: assert_autark_map_drawn(visitor.page, PLACES, view=1, timeout=SHOWN_MS))
+                visitor.waits_for("no legend of no number", lambda: expect(second).to_be_hidden())
+
+                pick(DAYS, "show", "tip a trip")
+                says(DAYS, "Tip a trip in each day")
+                labels = visitor.page.evaluate(_TEXTS_JS, DAYS)
+                assert "0.5" in labels and "500m" not in labels, labels
+
+                # The first day alone: a value for each query and end that is asked for. A line does not show one.
+                assert visitor.page.evaluate(_DOTS_JS, DAYS) == 0
+                pick(WHICH, "span", "a day")
+                says(HOURS, "Trips by the hour they start, 1 January 2013")
+                until("a dot for each value", lambda: visitor.page.evaluate(_DOTS_JS, DAYS), 9)
+
+                pick(RANKED, "order", "the most trips")
+                says(RANKED, "The places with the most trips")
+                says(RANKED, "too few")
+                visitor.waits_for("no failure", lambda: expect(visitor.page.get_by_text("failed", exact=False)).to_have_count(0))
                 assert not visitor.page_errors, visitor.story()
         finally:
             visitor.close()
