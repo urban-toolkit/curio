@@ -17,6 +17,7 @@ import json
 
 import pytest
 
+from utk_curio.backend.app.execution.node_exec import INPUT_VALUE_MAX_BYTES
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_execution.test_runner import in_process_sandbox  # noqa: F401 - a fixture
 from utk_curio.backend.tests.test_runs.test_copies_bring_results import _copy
@@ -208,8 +209,10 @@ def test_a_page_is_sent_every_text_of_a_long_list(client, people, sandbox):
 
 
 def test_a_list_beside_a_large_table_of_one_dict_is_read_without_the_tables_rows(client, people, sandbox):
-    """More rows than a run may read for a menu stand under another key. The node's own code gets them all."""
-    city = ('import pandas as pd\nlots = pd.DataFrame({"lot": [f"lot {n:06d} of the city" for n in range(20_000)]})\n'
+    """The table under another key is twice as large as what a run may read for a menu, at 25 bytes a row. The node's own
+    code gets all of it."""
+    rows = 2 * INPUT_VALUE_MAX_BYTES // 25
+    city = (f'import pandas as pd\nlots = pd.DataFrame({{"lot": [f"lot {{n:06d}} of the city" for n in range({rows})]}})\n'
             'return {"names": ["Bronx", "Queens"], "lots": lots}')
     menu = _menu("borough", "Queens")
     menu["widgets"][0]["options"]["choicesFrom"] = "input_0.names"
@@ -217,7 +220,7 @@ def test_a_list_beside_a_large_table_of_one_dict_is_read_without_the_tables_rows
 
     project_id, made = _ran(client, people, ([_node("city", city), picked], [_edge("city", "picked")]))
 
-    assert _value(client, people.tokens["alice"], project_id, made["picked"]) == "Queens, 20,000 lots"
+    assert _value(client, people.tokens["alice"], project_id, made["picked"]) == f"Queens, {rows:,} lots"
 
 
 def test_a_visitor_changes_the_first_menu_and_then_the_second(client, people, sandbox):
