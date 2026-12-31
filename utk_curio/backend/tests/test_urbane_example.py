@@ -80,7 +80,7 @@ def test_each_menu_lists_what_the_node_above_it_hands_on():
              for widget in (node.get("metadata") or {}).get("widgets") or [] if "choicesFrom" in (widget.get("options") or {})}
     assert menus == {
         ("neighborhood-score", "shown"): "input_0.kinds", ("building-score", "shown"): "input_0.kinds", ("point-density", "kind"): "input_2.point_kinds",
-        ("picked-buildings", "neighborhood"): "input_2.names", ("around-the-landmark", "landmark"): "input_1.tallest",
+        ("picked-buildings", "neighborhood"): "input_1.names", ("around-the-landmark", "landmark"): "input_1.tallest",
     }
     returned = {}
     for (node_id, _name), source in menus.items():
@@ -111,7 +111,20 @@ def test_each_map_loads_first_a_layer_around_all_it_draws():
     """A map cuts its layers to the box of the first one, and a building on a pier can stand past the streets."""
     first = {node_id: document["map"]["layerRefs"][0]["dataRef"] for node_id, node in NODES.items()
              if node["type"] == "curio.builtin/autk-grammar" and "map" in (document := json.loads(re.sub(r": \[!! \w+ !!\]", ": 0", node["content"])))}
-    assert first == {**dict.fromkeys(("neighborhood-map", "density-map"), "city_surface"), **dict.fromkeys(("building-map", "existing", "wide-changes", "slender-changes"), "edge")}
+    assert first == {**dict.fromkeys(("neighborhood-map", "density-map"), "city_surface"), **dict.fromkeys(("building-map", "existing"), "edge"), **dict.fromkeys(("wide-changes", "slender-changes"), "around_the_site")}
+
+
+def test_new_weights_and_another_color_measure_no_tower_again():
+    """The views and the sky are measured by the graphics card of whoever asks, a visitor of the dashboard too. So what
+    follows the weights, or the measure on a map, is drawn and nothing more."""
+    below = {node_id: {edge["target"] for edge in FLOW["edges"] if edge["source"] == node_id and edge.get("type") != "Interaction"} for node_id in NODES}
+    follow, reached = ["measure-weights", "neighborhood-score", "building-score", "point-density"], set()
+    while follow:
+        new = below[follow.pop()] - reached
+        reached |= new
+        follow += new
+    assert reached == {"neighborhood-score", "building-score", "measures-chart", "neighborhood-map", "neighborhood-table", "neighborhood-ranking", "density-map", "building-map", "building-table", "landmarks"}
+    assert {"wide-impact", "slender-impact"} <= below["view-cameras"] & below["tower-site"]
 
 
 # ---------------------------------------------------------------------------
@@ -280,7 +293,7 @@ def test_another_citys_neighborhoods_go_through_the_same_nodes():
     for area in (west, east):
         across = streets.to_crs(made["areas"].crs).intersects(area["geometry"])
         assert area["value_Sky"] == pytest.approx(streets["sky"][across.values].mean())
-    assert made["names"] == ["The first in the ranking", "East", "West"] and made["point_kinds"] == ["Cafes", "Crashes", "Rents", "Seats"]
+    assert made["names"] == ["East", "West"] and made["point_kinds"] == ["Cafes", "Crashes", "Rents", "Seats"]
     each = run(NODES["neighborhood-measures"], sao_paulo()["data"], streets, no_points_of_ones_own())["areas"]
     assert each["value_Cafes"].tolist() == pytest.approx([4 / (each.area[0] / 1e6), 1 / (each.area[1] / 1e6)]) and each["value_Rents"].tolist() == [70, 90]
 
@@ -312,19 +325,18 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
     held, (x, y) = sao_paulo(), sao_paulo()["middle"]
     streets, _cameras = its_streets()
     made = run(NODES["neighborhood-measures"], held["data"], streets, no_points_of_ones_own())
-    scored = run(NODES["neighborhood-score"], made, run(NODES["measure-weights"], made, weights=[0.5, 0, -0.5, 0, 0]))
     city = run(NODES["buildings-and-ground"], held["city"], held["buildings"])
-    # The first in the ranking is a neighborhood, West here, and never the average on the ranking's first line.
-    first = run(NODES["picked-buildings"], city, scored, made, neighborhood="The first in the ranking")
-    assert first.equals(run(NODES["picked-buildings"], city, scored, made, neighborhood="West")) and first["building_id"].nunique() == 717
+    # The buildings that reach into West, each whole, and those across its border are East's too.
+    first, other = (run(NODES["picked-buildings"], city, made, neighborhood=name) for name in ("West", "East"))
+    assert first["building_id"].nunique() == 717 and set(first["building_id"]) | set(other["building_id"]) == set(city["buildings"]["building_id"])
 
     near = run(NODES["building-measures"], first, held["data"], streets, no_points_of_ones_own(), reach=100)
-    assert next(iter(near)) == "edge" and _goes_around(near["edge"], near["buildings"], near["streets"])
+    assert next(iter(near)) == "edge" and _goes_around(near["edge"], near["buildings"])
     buildings = near["buildings"].drop_duplicates("building_id").set_index("building_id")
     italia = buildings.loc[ITALIA]
     assert [italia[f"value_{kind}"] for kind in ("Cafes", "Crashes", "Rents", "Seats")] == [3, 2, 50, 12]
     # The restaurant on its roof has a name too, and the building goes by its own.
-    assert (italia["name"], italia["top"]) == ("Edifício Itália", 168) and near["tallest"][:3] == ["The tallest of them", "Edifício Itália", "Edifício Copan"]
+    assert (italia["name"], italia["value_Height (m)"]) == ("Edifício Itália", 168) and near["tallest"][:3] == ["The tallest of them", "Edifício Itália", "Edifício Copan"]
     places = np.array([(x + dx, y + dy) for kind, _value, dx, dy in AROUND_ITALIA if kind == "Cafes"])
     for key, pieces in first.groupby("building_id"):
         middle = shapely.centroid(shapely.geometrycollections(pieces.geometry.values))
@@ -333,6 +345,8 @@ def test_every_building_of_a_dense_area_gets_what_is_around_it():
     weights = run(NODES["measure-weights"], made)
     rows = run(NODES["building-score"], near, weights)
     assert rows["name"].iloc[0] == "Average" and len(rows) == len(first) + 1 and rows["one_row"].sum() == len(buildings) + 1
+    # A person reads four digits of a measure, and the score is added up from all of them.
+    assert {len(f"{value:g}".strip("-0.").replace(".", "")) <= 4 for column in rows if column.startswith("value_") for value in rows[column].dropna()} == {True}
     signs = {"Cafes": 1, "Crashes": -1, "Rents": -1, "Sky": 1}
     by_hand = sum(0.25 * (buildings[f"measure_{kind}"] if sign > 0 else 1 - buildings[f"measure_{kind}"]) for kind, sign in signs.items())
     assert rows.iloc[1:].drop_duplicates("building_id").set_index("building_id")["score"].loc[by_hand.index].tolist() == pytest.approx(by_hand.tolist())
@@ -365,6 +379,9 @@ def test_a_tower_in_another_city_stands_on_the_building_one_picks():
     assert [round(point.z, 1) for point in looks["eyes"].geometry] == [16.8, 159.6]
     assert np.hypot(*(np.array(looks["eyes"].geometry.iloc[0].coords[0][:2]) - held["middle"])) < 5
     copan = marked["around"].loc[marked["around"]["building_id"] == COPAN].union_all()
+    # The maps of what changes look at the site, and lose nothing around it.
+    assert next(iter(looks)) == "around_the_site" and _goes_around(looks["around_the_site"], marked["around"], marked["landmark"])
+    assert looks["around_the_site"].union_all().centroid.distance(copan.centroid) < 1e-6
     assert len(looks["places"]) and looks["places"].distance(copan).max() <= 60 and set(looks["pieces"]["piece_id"]) == set(looks["places"]["piece_id"])
 
 

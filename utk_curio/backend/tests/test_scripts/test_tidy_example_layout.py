@@ -240,6 +240,41 @@ def test_no_two_scenario_boxes_of_a_numbered_example_overlap():
     assert with_boxes == ["06-back-bay-road-sunlight.json", "46-manhattan-new-towers.json", "47-central-park-tower-shadows.json", "48-urban-pulse-city-rhythms.json"], with_boxes
 
 
+def test_the_frame_of_what_scenarios_share_covers_no_other_node_of_a_numbered_example():
+    """The app draws a frame with a label around the nodes of a set's context as
+    well, and a node under it reads as shared. In example 46 a chart and a table
+    stand in the column where that frame begins."""
+    import glob
+
+    tidy = _tidy_module()
+    templates = tidy._template_index()
+    pad, header_room = _frame_room()
+    shared_by = {}
+    for path in sorted(glob.glob(os.path.join(EXAMPLES, "[0-9][0-9]-*.json"))):
+        with open(path, encoding="utf-8") as fh:
+            dataflow = json.load(fh)["dataflow"]
+        scenarios = dataflow.get("scenarios") or []
+        boxes = {}
+        for node in dataflow["nodes"]:
+            width, height = tidy.resolve_size(node, templates)
+            boxes[node["id"]] = (node["x"], node["y"], node["x"] + width, node["y"] + height)
+        in_a_box = {node_id for scenario in scenarios for node_id in scenario.get("nodes") or []}
+        contexts: dict = {}
+        for scenario in scenarios:
+            contexts.setdefault(scenario.get("set") or scenario["id"], set()).update(scenario.get("context") or [])
+        for shared in filter(None, contexts.values()):
+            held = [boxes[node_id] for node_id in shared]
+            left, top = min(box[0] for box in held) - pad, min(box[1] for box in held) - header_room
+            right, bottom = max(box[2] for box in held) + pad, max(box[3] for box in held) + pad
+            covered = [
+                node_id for node_id, box in boxes.items()
+                if node_id not in shared | in_a_box and box[0] < right and box[2] > left and box[1] < bottom and box[3] > top
+            ]
+            assert covered == [], f"{os.path.basename(path)}: the frame around {sorted(shared)} covers {covered}"
+            shared_by[os.path.basename(path)[:2]] = len(shared)
+    assert shared_by == {"06": 3, "46": 2, "47": 6, "48": 1}
+
+
 # ---------------------------------------------------------------------------
 # Check vs write
 # ---------------------------------------------------------------------------

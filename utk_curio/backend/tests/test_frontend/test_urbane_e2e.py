@@ -90,8 +90,9 @@ TOLD = {
 NEAR = {"Height (m)": 0.1, "Pieces of street that lose sky": 1, "Mean change of the sky over the streets (%)": 0.03}
 #: What a tower stands on: 24 by 37 m, or 20 by 20, of a building's own ground. A narrower one would make it too tall.
 WIDE_ENOUGH = 1600
-#: Where on **Existing** a building is tried, shares of the map's width and height, about the lot.
-SPOTS = ((0.5, 0.62), (0.56, 0.6), (0.44, 0.6), (0.6, 0.66), (0.4, 0.66), (0.5, 0.7), (0.62, 0.54), (0.38, 0.54), (0.56, 0.72), (0.44, 0.72), (0.68, 0.6), (0.32, 0.6))
+#: Where on **Existing** a building is tried, shares of the map's width and height: the blocks east and south of the landmark, which
+#: stands in the middle and is on a layer that nobody picks on.
+SPOTS = ((0.7, 0.55), (0.62, 0.63), (0.76, 0.62), (0.66, 0.7), (0.8, 0.52), (0.6, 0.74), (0.72, 0.42), (0.84, 0.6), (0.56, 0.78), (0.68, 0.8), (0.64, 0.36), (0.78, 0.7))
 WEIGHTS_LABEL = "Weights, in the order of Measures. Empty is equal"
 SHOWN_MS = 60_000
 
@@ -181,7 +182,8 @@ class TestWhereToBuild:
         cells = page.evaluate(_CELLS_JS, BY_ROW)
         trinity = {cells_of[0]: cells_of for cells_of in cells if cells_of[2] == "Trinity Commons"}
         assert set(trinity) == {"Wide", "Slender"}, cells[:20]
-        before, after, _change, looks_before, looks_after = (float(cell) for cell in trinity["Slender"][3:])
+        # A number below 0 has a minus sign there, and no hyphen.
+        before, after, _change, looks_before, looks_after = (float(cell.replace("\u2212", "-")) for cell in trinity["Slender"][3:])
         assert (before, after) == (pytest.approx(0.214, abs=0.003), pytest.approx(0.136, abs=0.003)) and looks_before == looks_after == pytest.approx(11.5, abs=0.4)
 
     def test_a_bar_and_a_row_light_their_places(self, city: _Example, workflow_page):
@@ -210,7 +212,8 @@ class TestWhereToBuild:
         dismiss_toasts(page)
         axis = page.locator(f'.react-flow__node[data-id="{NEIGHBORHOODS}"] g.autk-pcoords-axis[autkBrushId="measure_Subway"] rect.overlay').bounding_box()
         assert axis, "the plot has no axis of the subway to drag along"
-        x, low, high = axis["x"] + axis["width"] / 2, axis["y"] + axis["height"] / 2, axis["y"] + 1
+        # Past the end of the axis, so that the neighborhood with the most stations, at its very top, is in too.
+        x, low, high = axis["x"] + axis["width"] / 2, axis["y"] + axis["height"] / 2, axis["y"] - 12
         page.mouse.move(x, low)
         page.mouse.down()
         page.mouse.move(x, high, steps=8)
@@ -280,13 +283,18 @@ class TestWhereToBuild:
         _open_layer(page, SITE_EDITOR, "edit", "around")
         tried: list = []
         for spot in SPOTS:
-            _click_a_building(page, SITE_EDITOR, EXISTING, edit.get_by_test_id("interaction-selection"), spots=[spot])
+            try:
+                _click_a_building(page, SITE_EDITOR, EXISTING, edit.get_by_test_id("interaction-selection"), spots=[spot])
+            except AssertionError:
+                # A street, or the landmark.
+                tried.append([])
+                continue
             page.wait_for_timeout(500)
             tried.append(sorted(set(_lit(page, EXISTING, "around", "building_id") or [])))
             if len(tried[-1]) == 1 and tried[-1][0] in wide_enough:
                 break
+        assert len(tried[-1]) == 1 and tried[-1][0] in wide_enough, f"no building wide enough was picked: {tried}"
         (picked,) = tried[-1]
-        assert picked in wide_enough, f"no building wide enough was picked: {tried}"
         edit.get_by_test_id("interaction-field-design").fill("1")
         edit.get_by_test_id("interaction-form-submit").click()
         _commit(page, SITE_EDITOR, [SITE_EDITOR, "view-cameras", WIDE], [EXISTING, *CHANGED], below=len(_below(FLOW, SITE_EDITOR)))
@@ -310,7 +318,7 @@ class TestWhereToBuild:
         # Off the canvas first: it can still save on its way out.
         page.goto("about:blank")
         visitor = _Visitor(browser, city.backend)
-        visitor.page.set_viewport_size({"width": 1960, "height": 1360})
+        visitor.page.set_viewport_size({"width": 2560, "height": 1440})
         visitor.page.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
             with street_tiles(visitor.page):
@@ -362,6 +370,9 @@ rows = rows.set_crs(32618, allow_override=True)
 
 def layer(name, kind):
     held = rows[rows["layer"] == name].drop(columns="layer").dropna(axis=1, how="all").reset_index(drop=True)
+    if kind == "buildings":
+        # The page leaves a piece with no height flat, where a pass of Curio's stands it 6 m tall.
+        held = held[held["height"] > held["min_height"]].reset_index(drop=True)
     held.metadata = {{"layerType": kind}}
     return held
 
@@ -403,7 +414,7 @@ def _the_original_through_this_impact(dataset: str) -> dict:
     nodes += [{**NODES["wide-impact"], "id": f"{design}-impact", "title": design, "x": 1400, "y": 500 * at, "saveOutputDataset": True}
               for at, design in enumerate(DESIGNS)]
     edges = [{"id": f"{source}-{design}-{circle}", "source": source, "sourceHandle": "out", "target": f"{design}-impact", "targetHandle": circle}
-             for design in DESIGNS for source, circle in (("scene", "in"), (f"{design}-built", "in_1"), ("views-from", "in_2"))]
+             for design in DESIGNS for source, circle in (("views-from", "in"), (f"{design}-built", "in_1"), ("scene", "in_2"))]
     name = "The original's four designs"
     return {"name": name, "dataflow": {"name": name, "task": "", "description": "", "packages": [], "datasets": [], "nodes": nodes, "edges": edges}}
 

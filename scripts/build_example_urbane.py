@@ -226,7 +226,7 @@ OWN_WIDGETS = [
 # Example 46: measuring and scoring
 # ---------------------------------------------------------------------------
 
-FIRST, SCORE, SKY_KIND = "The first in the ranking", "The score", "Sky"
+SCORE, SKY_KIND = "The score", "Sky"
 
 #: What both nodes that measure do last: each measure under two columns, as it is and from 0 to 1 over the rows shown.
 SCALED = """\
@@ -262,7 +262,7 @@ for one in measures.itertuples():
     areas[f"measure_{{one.kind}}"] = scaled(areas[f"value_{{one.kind}}"])
 kinds = measures["kind"].tolist()
 return {{
-    "areas": areas, "measures": measures, "names": ["{FIRST}", *sorted(areas["name"])],
+    "areas": areas, "measures": measures, "names": [*sorted(areas["name"])],
     "kinds": ["{SCORE}", *kinds], "point_kinds": [kind for kind in kinds if kind != "{SKY_KIND}"],
 }}
 """
@@ -300,6 +300,12 @@ for one in measures.itertuples():
 rows = rows.drop(columns=[f"measure_{one.kind}" for one in measures.itertuples() if not one.in_plots])
 rows["shown"] = rows["score"] if shown == "The score" else rows[f"value_{shown}"]
 """
+#: What both hand on: four digits of each measure, which are enough to read it by.
+SHORT = """\
+read = ["shown", *(column for column in scored if column.startswith("value_"))]
+scored[read] = scored[read].map(lambda value: float(f"{value:.4g}"))
+return scored
+"""
 
 NEIGHBORHOOD_SCORE = f"""\
 import pandas as pd
@@ -315,8 +321,9 @@ rows.insert(2, "rank", range(1, len(rows) + 1))
 # the map beside it light each other by counting the rows that have one.
 speck = rows.union_all().centroid.buffer(0.5)
 average = rows.drop(columns=["rank", "geometry"]).mean(numeric_only=True).to_frame().T.assign(name="Average", area_id="average", geometry=[speck])
-return pd.concat([rows.iloc[:0], average, rows], ignore_index=True)[rows.columns].set_crs(rows.crs)
-"""
+scored = pd.concat([rows.iloc[:0], average, rows], ignore_index=True)[rows.columns].set_crs(rows.crs)
+# Four digits of each measure are enough to read it by.
+{SHORT}"""
 
 
 def shown_widget(source: str) -> list[dict]:
@@ -365,13 +372,13 @@ DENSITY_WIDGETS = [
     {"name": "pins", "type": "number", "label": "Pins, when there are at most", "default": 3000, "options": {"min": 0}},
 ]
 
-PICKED_BUILDINGS = f"""\
+PICKED_BUILDINGS = """\
 # The buildings of one neighborhood, each with all its pieces.
-buildings, areas, picked = [!! input_0:buildings !!], input_1, [!! neighborhood !!]
-area = areas[areas["rank"] == 1] if picked == "{FIRST}" else areas[areas["name"] == picked]
+buildings, areas, picked = [!! input_0:buildings !!], input_1["areas"], [!! neighborhood !!]
+area = areas[areas["name"] == picked]
 held = buildings.loc[buildings.intersects(area.to_crs(buildings.crs).union_all()), "building_id"].unique()
 buildings = buildings[buildings["building_id"].isin(held)]
-print(f"{{area['name'].iloc[0]}}: {{len(held):,}} buildings in {{len(buildings):,}} pieces.")
+print(f"{picked}: {len(held):,} buildings in {len(buildings):,} pieces.")
 return buildings
 """
 
@@ -389,7 +396,7 @@ sky = pd.DataFrame([{{"kind": "{SKY_KIND}", "how": "mean"}}])
 measures = pd.concat([data["measures"], own["measures"], sky], ignore_index=True)
 # A building goes by the name of its largest piece that has one, since a restaurant on its roof can have a name too.
 largest_first = buildings.assign(bulk=buildings.area * (buildings["height"] - buildings["min_height"])).sort_values("bulk", ascending=False)
-whole = largest_first.groupby("building_id", sort=False).agg(name=("name", "first"), top=("height", "max"))
+whole = largest_first.groupby("building_id", sort=False).agg(**{{"name": ("name", "first"), "value_Height (m)": ("height", "max")}})
 middle = buildings.groupby("building_id").geometry.apply(lambda pieces: shapely.centroid(shapely.geometrycollections(pieces.values))).loc[whole.index]
 near = middle.buffer(reach).union_all().envelope
 
@@ -408,14 +415,14 @@ for one in measures.itertuples():
     whole[f"measure_{{one.kind}}"] = scaled(whole[f"value_{{one.kind}}"])
 
 # The menu of the landmark: the tallest of them, each once.
-tallest = whole.sort_values("top", ascending=False).head(20)
+tallest = whole.sort_values("value_Height (m)", ascending=False).head(20)
 names = tallest["name"].fillna(tallest.index.to_series())
 names = names.where(~names.duplicated(keep=False), names + " (" + tallest.index + ")")
 whole["landmark"] = names
 buildings = buildings.drop(columns="name").merge(whole.reset_index(), on="building_id", how="left")
 around = streets[["piece_id", "name", "sky", "geometry"]]
-# A line around them all, which goes first, since a map cuts what it draws to the box of its first layer.
-box = shapely.box(*pd.concat([buildings.geometry, around.geometry]).total_bounds).buffer(10).envelope
+# A line around the buildings goes first, since a map cuts what it draws to the box of its first layer: the streets end there.
+box = shapely.box(*buildings.total_bounds).buffer(50).envelope
 edge = gpd.GeoDataFrame({{"name": ["The edge of the map"]}}, geometry=[box.boundary], crs=buildings.crs)
 edge.metadata, buildings.metadata, around.metadata = {{"layerType": "polylines"}}, {{"layerType": "buildings"}}, {{"layerType": "roads"}}
 return {{"edge": edge, "buildings": buildings, "streets": around, "kinds": ["{SCORE}", *measures["kind"]], "tallest": ["The tallest of them", *names]}}
@@ -438,8 +445,8 @@ speck = {{"geometry": [one_each.union_all().centroid.buffer(0.1)], "height": 0.1
 average = one_each.drop(columns=["one_row", "geometry", "height", "min_height"]).mean(numeric_only=True).to_frame().T.assign(name="Average", building_id="average", one_row=1, **speck)
 scored = pd.concat([rows.iloc[:0], average, rows], ignore_index=True)[rows.columns].set_crs(rows.crs)
 scored.metadata = {{"layerType": "buildings"}}
-return scored
-"""
+# Four digits of each measure are enough to read it by.
+{SHORT}"""
 
 AROUND = """\
 import geopandas as gpd
@@ -448,7 +455,7 @@ import shapely
 # The landmark, and the buildings that stand within reach of it: what can be seen from it. One of them can be marked as
 # the site of a design, with a 1 under design.
 buildings, measured, picked, reach = [!! input_0:buildings !!], input_1["buildings"], [!! landmark !!], [!! reach !!]
-tall = measured.dropna(subset=["landmark"]).sort_values("top", ascending=False)
+tall = measured.dropna(subset=["landmark"]).sort_values("value_Height (m)", ascending=False)
 landmark_id = tall["building_id"].iloc[0] if picked == "The tallest of them" else tall.loc[tall["landmark"] == picked, "building_id"].iloc[0]
 landmark = buildings[buildings["building_id"] == landmark_id]
 near = buildings.loc[buildings.dwithin(landmark.union_all(), reach), "building_id"].unique()
@@ -472,6 +479,7 @@ AROUND_WIDGETS = [
 CAMERAS = """\
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 
 # Where to look from. From the landmark: up the middle of its largest piece, by volume, at 10% to 95% of the height from the
 # ground to its top. From the streets near the site: 1.5 m above the middle of each piece of street, straight up.
@@ -489,10 +497,16 @@ if site.empty:
 at = streets.interpolate(0.5, normalized=True)
 close = at.dwithin(site.union_all(), near)
 pieces, at = streets[close], at[close]
+# A line around all that the maps of what changes draw, with the site in its middle, where they look. It goes first, since a
+# map cuts what it draws to the box of its first layer.
+west, south, east, north = pd.concat([around.geometry, landmark.geometry]).total_bounds
+center = site.union_all().centroid
+box = center.buffer(150 + max(center.x - west, east - center.x, center.y - south, north - center.y)).envelope
+edge = gpd.GeoDataFrame({"name": ["The edge of the map"]}, geometry=[box.boundary], crs=around.crs)
 on_the_street = pieces[["piece_id", "name"]].set_geometry(gpd.points_from_xy(at.x, at.y, [1.5] * len(at)), crs=around.crs)
 print(f"{eyes} heights up {largest['name'] or 'the landmark'}, from {heights[0]:.0f} to {heights[-1]:.0f} m, and {len(pieces)} pieces of street within {near} m of the site.")
-from_landmark.metadata, on_the_street.metadata, pieces.metadata = {"layerType": "points"}, {"layerType": "points"}, {"layerType": "roads"}
-return {"eyes": from_landmark, "places": on_the_street, "pieces": pieces}
+edge.metadata, from_landmark.metadata, on_the_street.metadata, pieces.metadata = {"layerType": "polylines"}, {"layerType": "points"}, {"layerType": "points"}, {"layerType": "roads"}
+return {"around_the_site": edge, "eyes": from_landmark, "places": on_the_street, "pieces": pieces}
 """
 CAMERA_WIDGETS = [
     {"name": "eyes", "type": "number", "label": "Heights up the landmark", "default": 8, "options": {"min": 1, "max": 50, "step": 1}},
@@ -563,8 +577,10 @@ import geopandas as gpd
 import pandas as pd
 
 # What each design changes, the largest changes first, and each design in a few numbers. All are percents: of what the
-# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in.
+# landmark sees, and of the sky over a street. Beside a building's part of the view is the share of the looks it shows in,
+# as a text, since a street has none.
 names, rows, totals = [!! names !!], [], []
+looks = lambda shares: (shares * 100).map("{:.1f}".format)
 if len(names) != 2:
     raise ValueError(f"Name the two designs, in the order of the circles. There are {len(names)} names.")
 for design, given in zip(names, (input_0, input_1)):
@@ -575,11 +591,11 @@ for design, given in zip(names, (input_0, input_1)):
     changed = once[once["shown"] != "Other buildings"]
     seen = changed[changed["before_pixels"] > 0]
     rows.append(gpd.GeoDataFrame({"design": design, "what": "Building", "name": changed["name"].fillna(changed["building_id"]), "before": changed["before_pixels"] * 100,
-                                  "after": changed["after_pixels"] * 100, "change": changed["change_pixels"], "looks_before": changed["before_looks"] * 100,
-                                  "looks_after": changed["after_looks"] * 100, "place_id": changed["place_id"]}, geometry=changed.geometry, crs=changed.crs))
+                                  "after": changed["after_pixels"] * 100, "change": changed["change_pixels"], "looks before": looks(changed["before_looks"]),
+                                  "looks after": looks(changed["after_looks"]), "place_id": changed["place_id"]}, geometry=changed.geometry, crs=changed.crs))
     moved = streets[streets["shown"] != "Under 1 point"]
     rows.append(gpd.GeoDataFrame({"design": design, "what": "Street", "name": moved["name"].fillna("A street with no name"), "before": moved["before_sky"] * 100,
-                                  "after": moved["after_sky"] * 100, "change": moved["change_sky"], "place_id": moved["place_id"]}, geometry=moved.geometry, crs=moved.crs))
+                                  "after": moved["after_sky"] * 100, "change": moved["change_sky"], "looks before": "", "looks after": "", "place_id": moved["place_id"]}, geometry=moved.geometry, crs=moved.crs))
     under = streets[streets["before_sky"] > 0]
     totals += [
         (design, "Height (m)", new["design_height"].max()), (design, "Floor area (m2)", new["design_floor_area"].max()),
@@ -608,6 +624,8 @@ STREET_MAP = {"style": "light", "basemap": {"source": "osmLight"}, "highlightCol
 #: A page has one color for the marks of all its Autark plots, and one for those that are lit.
 PLOT = {"markColor": PLAIN, "highlightColor": LIT}
 TILTED, CLOSE = {"pitch": 45}, {"pitch": 45, "zoom": 15}
+#: The maps of what changes are seen from the southwest, where the new building does not hide behind what loses view.
+ACROSS = {"pitch": 40, "zoom": 15.5, "bearing": 60}
 #: What a map loads first and does not show: the line around all that it draws.
 EDGE = {"dataRef": "edge", "title": "The edge of the map", "isSkip": True}
 
@@ -618,12 +636,12 @@ def streets_by_sky(source: str, width: int) -> dict:
 
 #: The plot opens with its first row lit, the average. An axis runs from the least to the most of its measure.
 def measures_plot(source: str, key: str, what: str) -> dict:
-    return {"id": "measures", "dataRef": source, "title": f"Each line is a {what}, blue the average", "mark": "parallel-coordinates", "tickFormats": [".1f", ".1f"], "axis": [{"startsWith": "measure_", "domain": [0, 1]}], "selection": [0], "events": ["brushY"],
+    return {"id": "measures", "dataRef": source, "title": f"Each line is a {what}, blue the average", "mark": "parallel-coordinates", "tickFormats": [".1f", ".1f"], "margins": {"left": 40, "right": 30, "top": 64, "bottom": 20}, "axis": [{"startsWith": "measure_", "domain": [0, 1]}], "selection": [0], "events": ["brushY"],
             "selectFields": [key], **PLOT}
 
 
 NEIGHBORHOOD_MAP = {
-    "layout": {"type": "horizontal", "gap": 10},
+    "layout": {"type": "vertical", "gap": 10},
     "map": {"id": "map", **STREET_MAP, "layerRefs": [
         {"dataRef": "city_surface"},
         {"dataRef": "input_1", "title": "What the map is colored by: see Neighborhood score", "getFnv": "shown", "getFnvType": "quantitative", "colorMapInterpolator": "interpolateYlGnBu",
@@ -633,9 +651,9 @@ NEIGHBORHOOD_MAP = {
     "links": [{"source": "measures", "target": "map"}],
 }
 BUILDING_MAP = {
-    "layout": {"type": "horizontal", "gap": 10},
+    "layout": {"type": "vertical", "gap": 10},
     "map": {"id": "map", **STREET_MAP, "camera": TILTED, "layerRefs": [
-        EDGE, streets_by_sky("streets", 12),
+        EDGE, streets_by_sky("streets", 6),
         {"dataRef": "input_1", "title": "What the map is colored by: see Building score", "layerType": "buildings", "getFnv": "shown", "getFnvType": "quantitative",
          "colorMapInterpolator": "interpolateYlGnBu", "opacity": "[!! opacity !!]", "legend": True, "isPick": True, "selectFields": ["building_id"]},
     ]},
@@ -645,12 +663,14 @@ BUILDING_MAP = {
 OPACITY = [{"name": "opacity", "type": "slider", "label": "How solid the buildings are", "default": 1, "options": {"min": 0.1, "max": 1, "step": 0.05}}]
 
 
-def table(source: str, key: str, columns: list[str], prefix: str, only: dict | None = None) -> dict:
-    return {"plot": {"dataRef": source, "mark": "table", "axis": [*columns, {"startsWith": prefix}], **({"filter": [only]} if only else {}), "events": ["click"], "selectFields": [key], **PLOT}}
+def best_first(title: str, key: str, columns: list[str], **more) -> dict:
+    """A table of the rows by their score, with every measure as it is."""
+    return {"plot": {"dataRef": "input_0", "mark": "table", "title": title, "axis": [*columns, "score", {"startsWith": "value_"}], "columnFormats": {"score": ".3f"},
+                     "transform": {"preset": "sort", "options": {"column": "score", "direction": "desc"}}, **more, "events": ["click"], "selectFields": [key], **PLOT}}
 
 
-NEIGHBORHOOD_TABLE = table("input_0", "area_id", ["rank", "name", "score"], "value_")
-BUILDING_TABLE = table("input_0", "building_id", ["name", "top", "score"], "value_", {"attribute": "one_row", "op": "==", "value": 1})
+NEIGHBORHOOD_TABLE = best_first("The neighborhoods, the best first", "area_id", ["rank", "name"])
+BUILDING_TABLE = best_first("The buildings of the neighborhood, the best first", "building_id", ["name"], filter=[{"attribute": "one_row", "op": "==", "value": 1}])
 
 DENSITY_MAP = {"map": {**STREET_MAP, "layerRefs": [
     {"dataRef": "city_surface"},
@@ -667,17 +687,17 @@ def by_class(source: str, title: str, colors: dict, **more) -> dict:
     return {"dataRef": source, "title": title, "getFnv": "shown", "getFnvType": "categorical", "colorMapDomain": list(colors), "colorMapCategoryColors": list(colors.values()), **more}
 
 
-WHAT_CHANGES = {"map": {**STREET_MAP, "camera": CLOSE, "layerRefs": [
-    EDGE, {"dataRef": "ground"},
+WHAT_CHANGES = {"map": {**STREET_MAP, "camera": ACROSS, "layerRefs": [
+    {**EDGE, "dataRef": "around_the_site"}, {"dataRef": "ground"},
     by_class("streets", "Sky over the streets", SKY_SEEN, width=10),
     {"dataRef": "landmark", "title": "The landmark", "color": "#0f766e"},
     by_class("buildings", "The view from the landmark", SEEN, legend=True, isPick=True, selectFields=["place_id"]),
 ]}}
 
 CHANGES_BY_ROW = {"plot": {
-    "dataRef": "input_0", "mark": "table", "axis": ["design", "what", "name", "before", "after", "change", "looks_before", "looks_after"],
+    "dataRef": "input_0", "mark": "table", "title": "What each tower changes, in percent", "axis": ["design", "what", "name", "before", "after", "change", "looks before", "looks after"],
     "filter": [{"attribute": "what", "op": "!=", "value": "Design"}],
-    "columnFormats": {"before": ".3f", "after": ".3f", "change": "+.3f", "looks_before": ".1f", "looks_after": ".1f"}, "events": ["click"], "selectFields": ["place_id"], **PLOT,
+    "columnFormats": {"before": ".3f", "after": ".3f", "change": "+.3f"}, "events": ["click"], "selectFields": ["place_id"], **PLOT,
 }}
 
 
@@ -693,18 +713,18 @@ def bar_picked(key: str) -> dict:
 MEASURES = chart_of(
     "What is measured, and how much it counts",
     transform=[{"calculate": "datum.weight > 0 ? 'More is better' : datum.weight < 0 ? 'Less is better' : 'Shown, not scored'", "as": "way"}],
-    encoding={"y": {"field": "label", "type": "nominal", "sort": {"field": "order", "op": "min"}, "title": None, "axis": {"labelLimit": 300, "ticks": False, "domain": False}}},
     layer=[
         {
             "mark": {"type": "bar"},
             "encoding": {
+                "y": {"field": "label", "type": "nominal", "sort": {"field": "order", "op": "min"}, "title": None, "axis": {"labelLimit": 300, "ticks": False, "domain": False}},
                 "x": {"field": "weight", "type": "quantitative", "title": "Weight in the score, below 0 where less is better"},
                 "color": {"field": "way", "type": "nominal", "title": None, "legend": {"orient": "bottom"}, "scale": {"domain": ["More is better", "Less is better", "Shown, not scored"], "range": [BLUE, RED, GRAY]}},
                 "tooltip": [{"field": "label", "title": "Measure"}, {"field": "unit", "title": "Unit"}, {"field": "how", "title": "Each place gets their"},
                             {"field": "weight", "type": "quantitative", "title": "Weight", "format": ".3f"}],
             },
         },
-        {"mark": {"type": "rule", "color": "#6b7280"}, "encoding": {"x": {"datum": 0}, "y": None}},
+        {"mark": {"type": "rule", "color": "#6b7280"}, "encoding": {"x": {"datum": 0}}},
     ],
 )
 
@@ -729,10 +749,10 @@ LANDMARKS = chart_of(
     mark={"type": "bar", "cursor": "pointer"},
     encoding={
         "y": {"field": "landmark", "type": "nominal", "sort": "-x", "title": None, "axis": {"labelLimit": 210, "ticks": False, "domain": False}},
-        "x": {"field": "top", "type": "quantitative", "title": "Height (m)"},
+        "x": {"field": "value_Height (m)", "type": "quantitative", "title": "Height (m)"},
         "color": {"value": "#64748b"},
         **bar_picked("building_id"),
-        "tooltip": [{"field": "landmark", "title": "Building"}, {"field": "top", "type": "quantitative", "title": "Height (m)", "format": ".0f"}, {"field": "score", "type": "quantitative", "title": "Score", "format": ".3f"}],
+        "tooltip": [{"field": "landmark", "title": "Building"}, {"field": "value_Height (m)", "type": "quantitative", "title": "Height (m)", "format": ".0f"}, {"field": "score", "type": "quantitative", "title": "Score", "format": ".3f"}],
     },
 )
 
@@ -762,7 +782,7 @@ QUESTION = """\
 ## Where would a new tower go in Manhattan, and what would it take from the city?
 
 - **Weights** says how much each measure counts. Its order is that of **Measures**, and below 0 less is better.
-- **Picked buildings** opens the neighborhood you name, or the first in the ranking.
+- **Picked buildings** opens a neighborhood by its name.
 - **Around the landmark** picks what the views are of. **Site** marks where the new building stands.
 - **Tower** shapes each design. Both have the same floor area, so that the two can be compared.
 """
@@ -817,8 +837,8 @@ def tower(shape: dict) -> dict:
     return packaged(PROPOSALS, "stack-blocks", layers={"input_0": "around"}, **shape)
 
 
-NEIGHBORHOODS = [{"name": "neighborhood", "type": "choice", "label": "Neighborhood", "default": FIRST, "options": {"choicesFrom": "input_2.names"}}]
-PAIR, WIDE, EDITED = {"width": 1480, "height": 620}, {"width": 620, "height": 420}, {"width": 640, "height": 560}
+NEIGHBORHOODS = [{"name": "neighborhood", "type": "choice", "label": "Neighborhood", "default": "", "options": {"choicesFrom": "input_1.names"}}]
+PAIR, WIDE, EDITED = {"width": 1000, "height": 1000}, {"width": 620, "height": 420}, {"width": 640, "height": 560}
 VIEW = {"width": 760, "height": 640}
 
 
@@ -875,13 +895,13 @@ EDGES = [
     *((source, "neighborhood-score") for source in ("neighborhood-measures", "measure-weights")),
     *((source, "neighborhood-map") for source in ("city-ground", "neighborhood-score")), ("neighborhood-score", "neighborhood-table"), ("neighborhood-score", "neighborhood-ranking"),
     *((source, "point-density") for source in ("indicators", "own-points", "neighborhood-measures")), *((source, "density-map") for source in ("city-ground", "point-density")),
-    *((source, "picked-buildings") for source in ("buildings-and-ground", "neighborhood-score", "neighborhood-measures")),
+    *((source, "picked-buildings") for source in ("buildings-and-ground", "neighborhood-measures")),
     *((source, "building-measures") for source in ("picked-buildings", "indicators", "street-sky", "own-points")),
     *((source, "building-score") for source in ("building-measures", "measure-weights")),
     *((source, "building-map") for source in ("building-measures", "building-score")), ("building-score", "building-table"), ("building-score", "landmarks"),
     *((source, "around-the-landmark") for source in ("buildings-and-ground", "building-measures")),
     ("around-the-landmark", "tower-site"), ("tower-site", "existing"), *((source, "view-cameras") for source in ("tower-site", "street-sky")),
-    *(pair for name in ("wide", "slender") for pair in (("tower-site", f"{name}-tower"), ("tower-site", f"{name}-impact"), (f"{name}-tower", f"{name}-impact"), ("view-cameras", f"{name}-impact"), (f"{name}-impact", f"{name}-changes"))),
+    *(pair for name in ("wide", "slender") for pair in (("tower-site", f"{name}-tower"), ("view-cameras", f"{name}-impact"), (f"{name}-tower", f"{name}-impact"), ("tower-site", f"{name}-impact"), (f"{name}-impact", f"{name}-changes"))),
     ("wide-impact", "design-changes"), ("slender-impact", "design-changes"), ("design-changes", "designs-chart"), ("design-changes", "changes-by-row"),
 ]
 #: The views that light each other, and the Map Editor with the map it edits on.
@@ -895,18 +915,18 @@ SCENARIOS = [
     ("wide", "Wide tower", "80 by 120 feet, with 220,000 square feet of floors.", "#3567c7"),
     ("slender", "Slender tower", "65 by 65 feet, with the same floors.", "#e86a3c"),
 ]
-#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie wider
-#: than high: neighborhoods, then their buildings, each map under its own controls, and the two designs below, each in a frame of its
-#: own, 18 wide and 46 above it. *Picked buildings* is not there: the towers stand in one neighborhood, and nobody can mark a lot of
-#: another on a dashboard.
+#: The dashboard: where each pinned node stands, x, y, width and height. The page fits them all into the window, so they lie nearly
+#: twice as wide as high, as a window is: the question, the weights and the ranking, then the neighborhoods, then the buildings of
+#: one, each map over its plot and its table, then where one kind of point is and the tallest buildings. Below are the two designs,
+#: each in a frame of its own, 18 wide and 46 above it, beside what tells them apart. *Picked buildings* is not there: the towers
+#: stand in one neighborhood, and nobody can mark a lot of another on a dashboard.
 LAYOUT = {
-    "the-question": (0, 0, 560, 340), "measure-weights": (0, 350, 560, 190), "measures-chart": (0, 550, 560, 430),
-    "neighborhood-score": (570, 0, 1170, 150), "neighborhood-map": (570, 160, 1170, 550), "neighborhood-table": (570, 720, 1170, 260),
-    "building-score": (1750, 0, 1170, 150), "building-map": (1750, 160, 1170, 550), "building-table": (1750, 720, 1170, 260),
-    "neighborhood-ranking": (0, 990, 560, 510), "point-density": (570, 990, 380, 510), "density-map": (960, 990, 780, 510),
-    "landmarks": (1750, 990, 580, 510), "around-the-landmark": (2340, 990, 580, 190), "designs-chart": (2340, 1190, 580, 310),
-    "wide-tower": (18, 1564, 330, 520), "wide-changes": (358, 1564, 596, 520), "slender-tower": (1008, 1564, 330, 520), "slender-changes": (1348, 1564, 596, 520),
-    "changes-by-row": (1980, 1510, 940, 574),
+    "the-question": (0, 0, 560, 260), "measure-weights": (0, 270, 560, 190), "measures-chart": (0, 470, 560, 350), "neighborhood-ranking": (0, 830, 560, 430),
+    "neighborhood-map": (570, 0, 1000, 980), "neighborhood-score": (570, 990, 280, 270), "neighborhood-table": (860, 990, 710, 270),
+    "building-map": (1580, 0, 1000, 980), "building-score": (1580, 990, 280, 270), "building-table": (1870, 990, 710, 270),
+    "point-density": (2590, 0, 310, 560), "density-map": (2910, 0, 610, 560), "landmarks": (2590, 570, 930, 690),
+    "wide-tower": (18, 1334, 330, 540), "wide-changes": (358, 1334, 760, 540), "slender-tower": (1174, 1334, 330, 540), "slender-changes": (1514, 1334, 760, 540),
+    "around-the-landmark": (2302, 1270, 380, 300), "designs-chart": (2692, 1270, 828, 300), "changes-by-row": (2302, 1580, 1218, 312),
 }
 
 

@@ -54,7 +54,7 @@ flowchart LR
   end
   subgraph Buildings of one neighborhood
     G --> P[Picked buildings · Python]
-    R --> P
+    M --> P
     P --> BM[Building measures · Python] --> BS[Building score · Python]
     W --> BS
     BS --> BP[Building map · autk-grammar]
@@ -133,22 +133,23 @@ Editor, marks the lot. Each scenario then has the same three nodes:
 - **Impact** draws the city as it is and with the tower, and counts pixels in both. From the landmark it looks out at eight
   heights in 36 directions, and counts how much of all it sees each building fills. From 211 pieces of street within 300 m
   of the lot it looks straight up, and counts the sky.
-- **What changes** draws what loses in red and what gains in blue. The new building is yellow and the landmark green.
+- **What changes** draws what loses in red and what gains in blue. The new building is yellow and the landmark green, and
+  the map opens on the lot.
 
 ## Step 5: Read the views
 
 Run the dataflow with **Run All**, and open its dashboard from **Share → Open dashboard**.
 
-- **Neighborhood map** and **Building map** each stand beside a plot with an axis for each measure and a line for each
+- **Neighborhood map** and **Building map** each stand above a plot with an axis for each measure and a line for each
   place, the average in blue. Drag along an axis, and its places light up on the map and in the table, which lists the
-  same numbers.
+  measures themselves from the best score down.
 - **Ranking** orders the neighborhoods by their score, and **Landmarks** the tallest buildings by height. Click a bar, and
   its place lights up on the map and in the table.
 - **Density map** shows where the subway stations are, spread over a quarter mile.
 - **Designs side by side** puts the two towers against each other, number by number.
-- **Changes by row** lists each building and each piece of street that changes, the largest changes first. Trinity
-  Commons loses the most view: it fills 0.21% of what the landmark sees, and 0.14% behind the slender tower. It still
-  shows in 11.5% of the looks, so only the pixels tell. Click the row of a building, and it lights up on both maps.
+- **Changes by row** lists each building and each piece of street that changes, each tower's largest changes first.
+  Trinity Commons loses the most view: it fills 0.21% of what the landmark sees, and 0.14% behind the slender tower. It
+  still shows in 11.5% of the looks, so only the pixels tell. Click the row of a building, and it lights up on both maps.
 
 ## Step 6: Ask something else
 

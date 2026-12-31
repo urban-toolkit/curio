@@ -29,7 +29,9 @@ reformatted as a side effect (exit 2).
 A dataflow with scenario boxes gets one more promise: the frame the app draws
 around each box's members covers no other box. Each box takes a band of its
 own, top to bottom in the order the dataflow lists the boxes, and the nodes in
-no box keep their places in the flow around them (``_place_in_bands``). A
+no box keep their places in the flow around them (``_place_in_bands``). Where
+one of those would lie in the frame around what the scenarios share, what they
+share is placed first, and that frame covers no other node either. A
 dataflow without boxes is laid out exactly as before, but for one with several
 notes: each note names the nodes after it in the file, up to the next note, and
 heads a row of them, in the order of the file (``_note_bands``).
@@ -478,7 +480,42 @@ def _is_note(node: dict) -> bool:
     return unversioned_node_type(node.get("type") or "") == "curio.builtin/note"
 
 
-def _place_in_bands(bands, slots, ranking, size, x, y, v_gutter):
+def _shared_groups(dataflow: dict, known: set[str], boxed: set[str]) -> list[list[str]]:
+    """What the scenarios of each set share: the nodes of their ``context`` that
+    stand in no box, a group for each set."""
+    groups: dict[str, list[str]] = {}
+    for scenario in dataflow.get("scenarios") or []:
+        if not isinstance(scenario, dict):
+            continue
+        group = groups.setdefault(str(scenario.get("set") or scenario.get("id")), [])
+        group += [
+            node for node in scenario.get("context") or []
+            if isinstance(node, str) and node in known and node not in boxed and node not in group
+        ]
+    return [group for group in groups.values() if group]
+
+
+def _frame_around(nodes, size, x, y) -> tuple[float, float, float, float]:
+    """The frame the app draws around *nodes*: left, top, right and bottom."""
+    return (
+        min(x[node] for node in nodes) - FRAME_PAD,
+        min(y[node] for node in nodes) - FRAME_HEADER_ROOM,
+        max(x[node] + size[node][0] for node in nodes) + FRAME_PAD,
+        max(y[node] + size[node][1] for node in nodes) + FRAME_PAD,
+    )
+
+
+def _covers_another(group, boxed: set[str], size, x, y) -> bool:
+    """Whether a node that is neither in *group* nor in a box lies in the frame
+    around *group*."""
+    left, top, right, bottom = _frame_around(group, size, x, y)
+    return any(
+        x[node] < right and left < x[node] + size[node][0] and y[node] < bottom and top < y[node] + size[node][1]
+        for node in size if node not in group and node not in boxed
+    )
+
+
+def _place_in_bands(bands, slots, ranking, size, x, y, v_gutter, shared=()):
     """Give each scenario box a band of its own, so the frames the app draws
     around their members never cover one another.
 
@@ -492,7 +529,8 @@ def _place_in_bands(bands, slots, ranking, size, x, y, v_gutter):
     it is wired to (the mean of their centres, once one of them is placed),
     then moves to the nearest place that clears every frame across its column
     and every node beside it by a gutter. A node wired to nothing placed goes
-    to the top.
+    to the top. The nodes of each group in *shared* are placed before the others,
+    which then clear the frame around the group too.
     """
     band_of = {node: index for index, members in enumerate(bands) for node in members}
     frames = []
@@ -535,22 +573,27 @@ def _place_in_bands(bands, slots, ranking, size, x, y, v_gutter):
                 return candidate
         return want
 
-    pending = [node for slot in slots for node in slot if node not in band_of]
-    while pending:
-        progress = False
-        for node in list(pending):
-            anchors = [other for other in neighbours[node] if other in placed]
-            if not anchors:
-                continue
-            centre = sum(y[other] + size[other][1] / 2 for other in anchors) / len(anchors)
-            y[node] = clear(node, centre - size[node][1] / 2)
-            placed.add(node)
-            pending.remove(node)
-            progress = True
-        if not progress:
-            node = pending.pop(0)
-            y[node] = clear(node, 0.0)
-            placed.add(node)
+    def place(pending):
+        while pending:
+            progress = False
+            for node in list(pending):
+                anchors = [other for other in neighbours[node] if other in placed]
+                if not anchors:
+                    continue
+                centre = sum(y[other] + size[other][1] / 2 for other in anchors) / len(anchors)
+                y[node] = clear(node, centre - size[node][1] / 2)
+                placed.add(node)
+                pending.remove(node)
+                progress = True
+            if not progress:
+                node = pending.pop(0)
+                y[node] = clear(node, 0.0)
+                placed.add(node)
+
+    for group in shared:
+        place([node for slot in slots for node in slot if node in group])
+        frames.append(_frame_around(group, size, x, y))
+    place([node for slot in slots for node in slot if node not in placed])
 
 
 def tidy_layout(dataflow: dict, templates: dict[str, dict], *,
@@ -612,6 +655,10 @@ def tidy_layout(dataflow: dict, templates: dict[str, dict], *,
 
     if bands:
         _place_in_bands(bands, slots, acyclic, size, x, y, v_gutter)
+        boxed = {node for members in bands for node in members}
+        shared = _shared_groups(dataflow, known, boxed)
+        if any(_covers_another(group, boxed, size, x, y) for group in shared):
+            _place_in_bands(bands, slots, acyclic, size, x, y, v_gutter, shared)
     else:
         _align_columns(slots, slot_of, acyclic, size, x, y)
 
