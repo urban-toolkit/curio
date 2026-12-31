@@ -74,8 +74,8 @@ def test_the_two_maps_are_one_box_twice_but_for_the_scheme_they_open_on():
     same = ("type", "title", "goal", "content", "metadata")
     for step in ("runs", "lens"):
         assert [{key: box[step][key] for key in same} for box in boxes][0] == {key: boxes[1][step][key] for key in same}
-    menus = [box["scheme"]["metadata"]["widgets"] for box in boxes]
-    assert [menu.pop("default") for (menu,) in menus] == ["the first", "the second"] and menus[0] == menus[1]
+    (first,), (second,) = [box["scheme"]["metadata"]["widgets"] for box in boxes]
+    assert (first["default"], second["default"]) == ("the first", "the second") and {**first, "default": "the second"} == second
     assert boxes[0]["scheme"]["content"] == boxes[1]["scheme"]["content"]
 
 
@@ -336,7 +336,7 @@ def test_a_scheme_has_one_number_in_every_chart(run):
     """By which its color is told, whichever schemes a chart shows. All the runs together have 0."""
     numbers = [dict(zip(table["group"], table["number"])) for table in map(run.of, ("by-run", "by-scheme", "by-interval"))]
     assert numbers[0] == {"WSM6": 1, "Kessler": 2, "Goddard": 3, "Eta (Ferrier)": 4}
-    assert numbers[1] == {**numbers[0], "All": 0} and numbers[0].items() < numbers[2].items()
+    assert numbers[1] == {**numbers[0], "All": 0} and numbers[2] == numbers[0]
     assert [run.of(f"{which}-scheme")["number"].tolist() for which in MAPS] == [[1], [2]]
 
 

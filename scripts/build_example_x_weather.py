@@ -412,15 +412,17 @@ RUNS_SPEC = {
     ],
 }
 
+#: The lines' layer alone has the legend: one that several layers share takes no click.
+LINE_COLOR = {"field": "called", "type": "nominal", "title": None, "sort": {"field": "number", "op": "min"}, "scale": {"range": [INK, *SCHEMES]}, "legend": None}
 LINES_SPEC = {
     "$schema": SCHEMA,
     "description": "The value of each scheme at every time, over all the cells of its runs in the region, with that of all the runs in black.",
     "params": [{"name": "bands", "value": "[!! bands !!]"}, {"name": "usual", "value": "[!! usual !!]"}],
     "transform": [{"calculate": "datum.number ? datum.group : 'All the runs'", "as": "called"}],
+    "resolve": {"legend": {"color": "independent"}},
     "encoding": {
         "x": {"field": "time", "type": "temporal", "title": None, "axis": {"format": "%d %b, %H:%M", "grid": False, "tickCount": 6, "labelColor": MUTED, "domainColor": RULE, "tickColor": RULE}},
-        "color": {"field": "called", "type": "nominal", "title": None, "sort": {"field": "number", "op": "min"}, "scale": {"range": [INK, *SCHEMES]},
-                  "legend": {"orient": "bottom", "symbolType": "stroke", "symbolStrokeWidth": 3, "labelFontSize": 12, "labelLimit": 220}},
+        "color": LINE_COLOR,
         "opacity": {"condition": {"param": "on", "value": 1}, "value": 0.08},
     },
     "layer": [
@@ -438,6 +440,7 @@ LINES_SPEC = {
         {"params": [{"name": "on", "select": {"type": "point", "fields": ["called"], "toggle": "true"}, "bind": "legend"}],
          "mark": {"type": "line", "strokeWidth": 2.2, "strokeJoin": "round", "point": {"size": 26, "filled": True}},
          "encoding": {
+             "color": {**LINE_COLOR, "legend": {"orient": "bottom", "symbolType": "stroke", "symbolStrokeWidth": 3, "labelFontSize": 12, "labelLimit": 220}},
              "y": {"field": "value", "type": "quantitative", "title": None, "scale": {"zero": False}, "axis": {"gridColor": "#e7e7e7", "labelColor": MUTED, "domain": False, "ticks": False, "tickCount": 5, "format": "~g"}},
              "tooltip": [{"field": "called", "title": "Scheme"}, {"field": "time", "type": "temporal", "title": "Local time", "format": DAY}, {"field": "value", "title": "Value", "format": ".1f"},
                          {"field": "measure", "title": "Measure"}, {"field": "unit", "title": "Unit"}, {"field": "runs_reached", "title": "Runs that reach the limit"}]}},
@@ -479,6 +482,7 @@ VALUES_SPEC = {
     ],
 }
 
+INTERVAL = {"field": "interval", "type": "nominal", "title": None, "sort": {"field": "from_order", "op": "min", "order": "descending"}, "axis": {"domain": False, "ticks": False, "labelPadding": 4, "labelFontSize": 12}}
 BARS_SPEC = {
     "$schema": SCHEMA,
     "description": "The share of each interval of values, over all the cells of a scheme's runs in the region: map 1's scheme to the left and map 2's to the right, before, at and after the chosen time.",
@@ -503,16 +507,13 @@ BARS_SPEC = {
             "spacing": 18,
             "spec": {
                 "width": 270, "height": {"step": 21}, "view": {"stroke": None},
-                "encoding": {
-                    "x": {"field": "length", "type": "quantitative", "scale": {"domain": [-135, 135]}, "axis": None},
-                    "y": {"field": "interval", "type": "nominal", "title": None, "sort": {"field": "from_order", "op": "min", "order": "descending"}, "axis": {"domain": False, "ticks": False, "labelPadding": 4, "labelFontSize": 12}},
-                },
+                "encoding": {"x": {"field": "length", "type": "quantitative", "scale": {"domain": [-135, 135]}, "axis": None}},
                 "layer": [
                     {"mark": {"type": "bar", "height": {"band": 0.72}, "cornerRadiusEnd": 3},
-                     "encoding": {"color": SCHEME_COLOR, "tooltip": [{"field": "group", "title": "Scheme"}, {"field": "interval", "title": "Interval"}, {"field": "unit", "title": ""}, {"field": "share", "title": "Share of the cells, %", "format": ".1f"}]}},
+                     "encoding": {"y": INTERVAL, "color": SCHEME_COLOR, "tooltip": [{"field": "group", "title": "Scheme"}, {"field": "interval", "title": "Interval"}, {"field": "unit", "title": ""}, {"field": "share", "title": "Share of the cells, %", "format": ".1f"}]}},
                     {"transform": [{"calculate": "format(datum.share, '.1f') + '%'", "as": "text"}],
-                     "mark": {"type": "text", "align": {"expr": "datum.side === 'on_1' ? 'right' : 'left'"}, "dx": {"expr": "datum.side === 'on_1' ? -5 : 5"}, "fontSize": 11, "color": INK}, "encoding": {"text": {"field": "text"}}},
-                    {"mark": {"type": "rule", "color": RULE}, "encoding": {"x": {"datum": 0}, "y": None}},
+                     "mark": {"type": "text", "align": {"expr": "datum.side === 'on_1' ? 'right' : 'left'"}, "dx": {"expr": "datum.side === 'on_1' ? -5 : 5"}, "fontSize": 11, "color": INK}, "encoding": {"y": INTERVAL, "text": {"field": "text"}}},
+                    {"mark": {"type": "rule", "color": RULE}, "encoding": {"x": {"datum": 0}}},
                 ],
             },
         },
@@ -653,7 +654,7 @@ TILES = {
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),
         CALCULATOR: (570, 260), ENSEMBLE_MAP: (570, 330), OVER_TIME: (570, 330)}
 SIZES = {
-    "runs-guide": (570, 480), "measure-settings": (570, 620), "three-maps": (1240, 760), "region-map": (700, 520),
+    "runs-guide": (570, 480), "measure-settings": (570, 620), "three-maps": (1240, 500), "region-map": (700, 520),
     "shown-now": (1100, 230), "run-matrices": (1180, 490), "scheme-lines": (760, 500), "time-values": (640, 330), "interval-bars": (1060, 390),
 }
 

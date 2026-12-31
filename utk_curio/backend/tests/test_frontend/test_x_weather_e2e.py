@@ -99,10 +99,10 @@ def _texts(page, chart: str) -> list[dict]:
 
 
 def _table(page) -> list[list[str]]:
-    """The rows of Values at this time, below its headings."""
+    """The rows of Values at this time, below its headings, which are lines of text of their own."""
     rows: dict[int, list[str]] = {}
     for mark in _texts(page, VALUES):
-        if "row" in mark["datum"]:
+        if "line" not in mark["datum"]:
             rows.setdefault(mark["datum"]["row"], []).append(mark["datum"]["text"])
     return [rows[row] for row in sorted(rows)]
 
@@ -177,7 +177,7 @@ class TestHeavyRain:
         assert _says(page)[:4] == ["Map 1: WSM6, 40 runs", "Map 2: Kessler, 40 runs", "Map 1 less map 2, in points", "The storm in the mountains of Rio de Janeiro, Wed 12 Jan 2011, 01:00"]
         for view, (title, scale) in enumerate(OPENS_ON):
             assert_map_legend(page, autark_view_element(MAPS, view), title, scale)
-        _wait_for_drawn(page, {REGION_MAP: {"borders": 21, "area": 1}}, "once the example ran")
+        _wait_for_drawn(page, {REGION_MAP: {"extent": 1, "borders": 21, "area": 1}}, "once the example ran")
         for each in (MAPS, REGION_MAP, *CHARTS):
             save_node_closeup(page, STEM, each, test_name=f"opens-{each}", still=True, sweep_toasts=True)
 
@@ -209,7 +209,7 @@ class TestHeavyRain:
         form = edit.get_by_test_id("interaction-property-form")
         if form.count():
             form.get_by_test_id("interaction-form-submit").click()
-        _wait_for_drawn(page, {REGION_MAP: {"borders": 21, "area": 2}}, "with a region drawn")
+        _wait_for_drawn(page, {REGION_MAP: {"extent": 1, "borders": 21, "area": 2}}, "with a region drawn")
         _commit(page, editor, [editor, "by-scheme"], [MAPS], below=14)
         assert _cells(page) > 1120 + 100, f"the charts count {_cells(page)} cells, and no drawn region"
 
