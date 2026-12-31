@@ -190,11 +190,11 @@ def _parsed(text, classes):
     """A formula as Python reads it, or an error that says what one may hold."""
     try:
         tree = ast.parse(text, mode="eval").body
-        if any(isinstance(part, ast.Name) for part in ast.walk(tree)):
-            return tree
     except SyntaxError:
-        pass
-    raise ValueError(f"{text!r} is no formula of these classes: {', '.join(classes)}.")
+        tree = None
+    if tree is None or not any(isinstance(part, ast.Name) for part in ast.walk(tree)):
+        raise ValueError(f"{text!r} is no formula of these classes: {', '.join(classes)}.")
+    return tree
 
 
 def _formula(text, classes):
