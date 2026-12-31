@@ -168,6 +168,8 @@ On the dashboard, a visitor with no account can change the weights, the measure 
 A new landmark or a new tower is measured in the visitor's own browser, which needs WebGPU for it. The neighborhood stays
 the one that the lot is in, since a visitor cannot mark another.
 
+What a tower takes from the windows around it, one by one, is the question of [example 44](44-views-a-tower-takes.md).
+
 ## How it differs from the paper
 
 | In the paper | Here |
