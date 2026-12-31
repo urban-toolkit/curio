@@ -443,7 +443,7 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 47, [p.name for p in curated]
+        assert len(curated) == 48, [p.name for p in curated]
         assert len(legacy) == 34, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
@@ -496,6 +496,7 @@ class TestTheShippedCorpus:
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
+            "51-taxivis-new-york-trips",
             "52-downtown-brooklyn-lots",
             "54-lunchtime-sun",
             "autark-grammar-wgsl-pass",
@@ -570,6 +571,7 @@ class TestTheShippedCorpus:
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
+            "51-taxivis-new-york-trips",
             "52-downtown-brooklyn-lots",
             "54-lunchtime-sun",
             "chicago-loop-shadow-towers",

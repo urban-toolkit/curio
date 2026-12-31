@@ -520,6 +520,19 @@
       "Rasters"
     ]
   },
+  "51-taxivis-new-york-trips": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "Rasters"
+    ]
+  },
   "52-downtown-brooklyn-lots": {
     "tags": [
       "Autark",

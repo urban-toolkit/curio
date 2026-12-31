@@ -107,6 +107,9 @@ return matches.groupby("query", as_index=False)[["starts_here", "ends_here"]].su
 Of the sample's trips, 546 start in Harlem and 1,285 end there. In Midtown they
 are 24,330 and 23,636.
 
+[Example 51](../../docs/examples/51-taxivis-new-york-trips.md) asks which places taxis bring more
+people to than they take away, with maps, charts and a dashboard.
+
 ## What it does not say
 
 - An end that lies in two places belongs to the first of them, in the order of
