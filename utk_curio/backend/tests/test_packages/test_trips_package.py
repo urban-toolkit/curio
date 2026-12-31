@@ -539,6 +539,9 @@ def test_a_query_says_which_end_it_asks_about(node):
     assert dict(zip(out["queries"]["query"], out["queries"]["counts"])) == {
         "from 11": "start", "at 11": "either", "11 to 12": "either", "to nowhere": "either", "drawn": "end", "from 13": "start", "14": "either", "each its own": "either"}
     assert node(_rough_trips(), None, **ROUGH)["queries"]["counts"].tolist() == ["either"]
+    # A line with the name of a place is that place, such as a street, and no arrow.
+    street = asked.iloc[[2]].assign(query="from the street", place="Rua", counts="start")
+    assert node(_rough_trips(), street, **ROUGH)["queries"]["counts"].tolist() == ["start"]
 
 
 def test_a_place_or_a_region_with_the_name_of_one_end_goes_there_or_comes_from_it(node):

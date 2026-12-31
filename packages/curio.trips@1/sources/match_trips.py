@@ -359,11 +359,13 @@ def _taken(name, asked, rows, places, starts, ends, said):
     by_start, by_end = np.zeros((2, len(starts.place)), bool)
     about, arrows, names = [], [], list(places.numbers)
     # The one end that every row asks about. An arrow asks about both.
-    counts = {row.counts if not (row.start_place or row.end_place) and row.counts in (START, END) and shapely.get_dimensions(row.shape) != 1 else EITHER for row in asked.itertuples()}
+    counts = set()
     for row in asked.itertuples():
+        arrow = row.start_place or row.end_place or (row.number < 0 and shapely.get_dimensions(row.shape) == 1)
+        counts.add(EITHER if arrow or row.counts == ALL else row.counts)
         if row.counts == ALL:
             by_start[:] = by_end[:] = True
-        elif row.start_place or row.end_place or (row.number < 0 and shapely.get_dimensions(row.shape) == 1):
+        elif arrow:
             one, other = _joined(row, rows, places)
             if one is None or other is None:
                 lost = [f"{does} in {f'{called}, which is no place here' if called else 'no place'}" for does, called, number in
