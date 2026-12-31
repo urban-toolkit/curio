@@ -219,6 +219,11 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 - **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. The frame goes around all of a scenario's tiles, so keep them together, with no other tile between. A tile under 200 by 150 opens at 525 by 350, over its neighbors. The page fits every tile into the window, so lay them out wider than high.
 - **Say again what a layer is** when a Python node makes a new table of it: `table.metadata = {"layerType": "buildings"}`. An `assign` or a `merge` drops it, and a map then draws the buildings flat.
 - **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
+- **A brush tells the name of a column and a range.** So a menu of amounts lists the columns by their own names, such as `fare a km`, and every table to light holds the same ones.
+- **Put the small table first.** A linked chart marks each row of its first table at every move of a brush: 12 ms for the 6,000 dots of [51](examples/51-taxivis-new-york-trips.md), and 89 ms for the 104,000 trips behind its bars.
+- **Lay nothing but what is lit over a heat map.** Faint dots tinted one, and two maps on one scale no longer matched. In 51 the dots wait in the map's own menu (`isSkip`), and a brush lights a layer whose `opacity` is 0.
+- **A map opens on all that its layers hold.** To open nearer, let a Python node write a row over the middle of what counts, as high as shows it, and stand the camera there, looking down (`standAt`).
+- **Round once, where the number is shown.** 10.49 kept as 10.5 in a table read 11 in the chart.
 
 **Agents can use what you bring.** They look at these views, select in them and try their controls with no work of yours. A package adds a [skill](EXTENDING.md#9-writing-a-skill) that says how to wire its nodes, how to read what they return, and how to do a job the paper gave to a person or a model.
 
@@ -262,6 +267,8 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 
 [Example 52](examples/52-downtown-brooklyn-lots.md) is Autark's Urban Chronicles as a dataflow, on two of its neighborhoods. The rule that links lots from one year to the next is Autark's own. It became one node type, Link Lots Across Years, in a package named for the job. A test compares it with Autark's run, link by link, and the walkthrough credits Autark. What a filter counts is the paper's: Autark hides a block with no lot that passes, while the paper and its first code add up the lots that pass.
 
+[Example 51](examples/51-taxivis-new-york-trips.md) is Autark's TaxiVis as a dataflow. On its page a person asks by drawing on the map. Here a Map Editor draws, and a menu lists every place too, since a visitor of a dashboard cannot draw. The rule that finds a query's trips became one node type, Match Trips, which a test holds to 84 answers recorded from Autark's own code.
+
 ## 9. Choose the data and the size together
 
 - **Take data anyone can load,** in this order: a dataset the Data Catalog has, a source the Discovery Catalog has, an OpenStreetMap extract built with [`build_example_pbfs.py`](../scripts/build_example_pbfs.py), a new source.
@@ -279,7 +286,7 @@ Your package also [defines a tool](EXTENDING.md#10-defining-a-tool), when an age
 - **In another place.** A test runs the package on a small made-up area in another part of the world, with its code and settings unchanged. Add a few real blocks of a dense city, which are rougher than what one makes up.
 - **Offline.** No test downloads anything. In tests, a tiny model with the same layers stands in for a large one, or its recorded answers do.
 - **Twice on one machine.** Two runs give the same rows with the same ids. If another machine gives others, the walkthrough says how far apart they are.
-- **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show.
+- **In a browser.** A test does what the walkthrough tells the reader to do, and checks what the views then show. It checks for what came, not for what went: a map that is being drawn again shows neither the old picture nor the new one, and a place can still be lit from the step before.
 - **As other people.** Run it in a new account, open it as a guest, and open its dashboard without signing in. Every number in the walkthrough comes from such a run, and a test holds the numbers.
 
 *Tile2Net:* a tiny network stands in for the trained one in the package's tests, and its recorded answers in the tests of 41 and 42. On another GPU, Screen Tiles flagged 114 tiles and not 140, 108 of them the same, and the walkthrough says so.
