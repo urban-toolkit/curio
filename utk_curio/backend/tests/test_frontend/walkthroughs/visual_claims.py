@@ -7,7 +7,14 @@ import re
 
 from playwright.sync_api import expect
 
-from ..utils import require_owner_view, wait_for_changes_kept, wait_for_projects_page
+from ..utils import (
+    choose_in_node_menu,
+    close_node_menu,
+    open_node_menu,
+    require_owner_view,
+    wait_for_changes_kept,
+    wait_for_projects_page,
+)
 from .framework import Ctx, walkthrough
 
 
@@ -67,18 +74,12 @@ def _add_builtin_node(ctx: Ctx, tile_id: str, at):
     example="01-vega-lite-chained-transforms.json",
 )
 def node_settings_reads_plainly(ctx: Ctx) -> None:
-    from ..utils import activate_header_icon
-
     page = ctx.page
 
     ctx.say("Node settings", "The capability boxes used to read hasCode.")
     node = _canvas_node(ctx)
     node.scroll_into_view_if_needed()
-    cog = node.locator('button[aria-label^="Node settings for"]')
-    cog.wait_for(state="visible", timeout=20000)
-    # The gear activates on pointerdown/pointerup and swallows the native
-    # click (useHeaderIconDragClick), so a plain click does nothing.
-    activate_header_icon(cog)
+    choose_in_node_menu(page, node.get_attribute("data-id"), "Node settings")
     # The dialog's heading, exactly: the canvas title is the scene's dataflow
     # name, "Node settings say what they mean", a heading too.
     expect(page.get_by_role("heading", name="Node settings", exact=True)).to_be_visible(timeout=15000)
@@ -108,14 +109,15 @@ def node_settings_reads_plainly(ctx: Ctx) -> None:
 @walkthrough(
     slug="package-pill-only-on-package-nodes",
     refs=[218],
-    title="The PACKAGE pill only where it leads somewhere",
+    title="A node's header says what the node is",
     premise="Look at the header of a built-in node.",
     note="Every palette node comes from a package now, curio.builtin "
-         "included, so source === 'package' was true for all of them and the "
-         "pill rendered everywhere. Its whole effect is to reveal its package "
-         "in the Packages palette, which lists third-party packages only - so "
-         "on a built-in it was a control for an action that could not happen.",
-    tests=["src/tests/components/packageMetaHeader.test.tsx"],
+         "included, so source === 'package' was true for all of them and a "
+         "PACKAGE pill rendered everywhere, on a built-in a control for an "
+         "action that could not happen. The header now says what the node is "
+         "under its name, with its icon, and its menu shows where it comes from.",
+    tests=["src/tests/components/nodeHeaderAndMenu.test.tsx",
+           "src/tests/components/nodeShownInItsPalette.test.tsx"],
     # Exactly one element: the scene opens on an example with six nodes and
     # ``_capture_element`` is strict about its selector.
     clip_selector=".react-flow__node >> nth=0",
@@ -133,17 +135,22 @@ def package_pill_only_on_package_nodes(ctx: Ctx) -> None:
     node.scroll_into_view_if_needed()
     ctx.focus(node, hold=1000)
 
-    # The category chip stays - it is informational. Only the button goes.
+    # Its icon and its line are informational. No button leads nowhere.
+    expect(node.locator("[data-curio-node-icon]")).to_be_visible()
+    expect(node.locator("[data-curio-node-type]")).not_to_be_empty()
     expect(
         node.get_by_role("button", name=re.compile("Open package .* in Packages palette"))
     ).to_have_count(0)
-    # And the controls that shared its gate survive, which is the trap: the
-    # one-line version of this fix takes renaming and the cog with it.
-    expect(node.locator('button[aria-label^="Node settings for"]')).to_be_visible()
+    # And what shared the pill's gate survives, which is the trap: the one-line
+    # version of that fix takes renaming and the settings with it.
+    menu = open_node_menu(ctx.page, node.get_attribute("data-id"))
+    for row in ("Rename", "Node settings", "Show in Built-in nodes"):
+        expect(menu.get_by_role("menuitem", name=row, exact=True)).to_be_visible()
+    close_node_menu(ctx.page)
 
     ctx.capture("builtin-header")
-    ctx.say("No pill, and the cog still there",
-            "Renaming and settings shared the pill's old gate.")
+    ctx.say("Its icon, its type, and no pill",
+            "Renaming, settings and where it comes from are in its menu.")
 
 
 @walkthrough(
@@ -206,20 +213,12 @@ def empty_nodes_say_why(ctx: Ctx) -> None:
     example="01-vega-lite-chained-transforms.json",
 )
 def spatial_join_explains_itself(ctx: Ctx) -> None:
-    from ..utils import activate_header_icon
-
     page = ctx.page
 
     ctx.say("Spatial Join", "What goes in each handle was not stated anywhere.")
     node = _add_builtin_node(ctx, "#tile-spatial-join", (300, 220))
     node.scroll_into_view_if_needed()
-    # The node gained a body and a header band in #262 (it was icon-only), so
-    # the info button is the header's; hovering is harmless either way.
-    node.hover()
-    ctx.beat(400)
-    info = node.locator('button[data-tooltip^="About"]')
-    info.wait_for(state="visible", timeout=20000)
-    activate_header_icon(info)
+    choose_in_node_menu(page, node.get_attribute("data-id"), "About Spatial Join")
 
     expect(page.get_by_role("heading", name="Description")).to_be_visible(timeout=15000)
     ctx.beat(600)

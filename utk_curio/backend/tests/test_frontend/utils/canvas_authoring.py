@@ -286,34 +286,95 @@ def node_locator(page, node_id: str):
     return page.locator(f'.react-flow__node[data-id="{node_id}"]')
 
 
-def enable_save_output(page, node_id: str) -> None:
-    """Turn on one node's save-output toggle, so running it leaves a dataset.
+#: The mark a node's header has while the node is on the dashboard.
+NODE_PINNED = '[data-tooltip="Pinned to the dashboard"]'
 
-    The database-icon switch beside the play button, and it is **off by
-    default** (``CURIO_DEFAULT_SAVE_NODE_OUTPUT``, documented in
+
+def node_menu(page):
+    """The node menu that is open: on the page, and one at a time."""
+    return page.get_by_role("menu", name="Node menu", exact=True)
+
+
+def open_node_menu(page, node_id: str):
+    """Open *node_id*'s menu from "..." in its header, and return it.
+
+    What its header holds as buttons is there in words too, and the rest only
+    there: Rename, Node settings, About, Show in Node Catalog, Provenance, Save
+    output and Pin to dashboard. A folded node has no header: its menu opens by
+    a right-click on its chip."""
+    node = node_locator(page, node_id)
+    chip = node.locator(".curio-node-chip")
+    opener = node.get_by_role("button", name="Node menu", exact=True)
+    if chip.count() and not opener.count():
+        chip.click(button="right")
+    else:
+        activate_header_icon(opener.first)
+    menu = node_menu(page)
+    expect(menu).to_be_visible(timeout=15000)
+    return menu
+
+
+def choose_in_node_menu(page, node_id: str, row: str) -> None:
+    """Open *node_id*'s menu and choose *row*, by its words."""
+    menu = open_node_menu(page, node_id)
+    menu.get_by_role("menuitem", name=row, exact=True).click()
+    expect(menu).to_have_count(0)
+
+
+def close_node_menu(page) -> None:
+    """Close the node menu that is open, and choose nothing in it."""
+    page.keyboard.press("Escape")
+    expect(node_menu(page)).to_have_count(0)
+
+
+def node_menu_setting(page, node_id: str, row: str) -> bool | None:
+    """Whether *row* ("Save output", "Pin to dashboard") is on in *node_id*'s
+    menu; None when the menu has no such row."""
+    setting = open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name=row, exact=True)
+    state = setting.get_attribute("aria-checked") if setting.count() else None
+    close_node_menu(page)
+    return None if state is None else state == "true"
+
+
+def expect_in_node_menu(page, node_id: str, row: str, on: bool, *, timeout: float = 15000) -> None:
+    """Wait until *node_id*'s menu says *row* is on, or off."""
+    setting = open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name=row, exact=True)
+    expect(setting).to_have_attribute("aria-checked", "true" if on else "false", timeout=timeout)
+    close_node_menu(page)
+
+
+def set_in_node_menu(page, node_id: str, row: str, on: bool = True) -> None:
+    """Turn *row* ("Save output", "Pin to dashboard") on or off in *node_id*'s
+    menu, unless it is so already, and check that the menu says so."""
+    if node_menu_setting(page, node_id, row) is not on:
+        open_node_menu(page, node_id).get_by_role("menuitemcheckbox", name=row, exact=True).click()
+        expect(node_menu(page)).to_have_count(0)
+    expect_in_node_menu(page, node_id, row, on)
+
+
+def pin_node(page, node_id: str, on: bool = True) -> None:
+    """Pin *node_id* to the dashboard, or unpin it, as its header then shows."""
+    set_in_node_menu(page, node_id, "Pin to dashboard", on)
+    expect(node_locator(page, node_id).locator(NODE_PINNED)).to_have_count(1 if on else 0, timeout=10000)
+
+
+def enable_save_output(page, node_id: str) -> None:
+    """Turn on one node's Save output, so running it leaves a dataset.
+
+    It is in the node's menu, and **off by default**
+    (``CURIO_DEFAULT_SAVE_NODE_OUTPUT``, documented in
     ``docs/DATA-CATALOG.md``). With it off a run's output stays in the store
     under ``.curio/data/artifacts/`` and goes no further: ``node_exec.py`` gates
     the auto-install on ``save_output_dataset``, so no
     ``computed.<dataflow>.<node>@1`` is ever installed into the account store.
 
     A test that runs a producing node and then looks for its dataset in a
-    catalog therefore has to flip this first. Three catalog tests did not, and
+    catalog therefore has to turn it on first. Three catalog tests did not, and
     passed anyway for years because the per-user store outlived ``reset-db`` and
     held 37 ``computed.*`` rows from earlier runs - a ``computed.``-prefixed
     card was always there to find, just never this test's.
-
-    Clicks the label rather than the input: the checkbox is visually hidden by
-    ``SaveOutputToggle.module.css``, so ``check()`` fails actionability. Scoped
-    inside the node because the id is built from Curio's ``data.nodeId``, which
-    a caller holding React Flow's ``data-id`` cannot assume it has.
     """
-    node = node_locator(page, node_id)
-    box = node.locator('input[id^="save-output-"]').first
-    box.wait_for(state="attached", timeout=15000)
-    if box.is_checked():
-        return
-    node.locator('label:has(input[id^="save-output-"])').first.click()
-    expect(box).to_be_checked(timeout=10000)
+    set_in_node_menu(page, node_id, "Save output")
 
 
 def _api_path(response) -> str:
@@ -1271,15 +1332,15 @@ _OUTPUT_ARTIFACT_JS = """(id) => {
 
 
 def activate_header_icon(locator) -> None:
-    """Press one of a node header's icon buttons (the pencil, the settings cog).
+    """Press one of a node header's buttons (the pencil, Minimize, the bin).
 
     Two reasons a normal click does not work here. The buttons activate on
-    ``pointerdown`` + ``pointerup`` and deliberately swallow the native click
-    (``useHeaderIconDragClick``, so that press-and-drag still moves the node),
-    and app chrome overlaps the header band at the top of the canvas, which means
-    a real click at the button's centre is delivered to the overlay instead.
-    Dispatching the two pointer events skips hit-testing entirely, the same way
-    the play button's ``dispatch_event("click")`` does.
+    ``pointerdown`` + ``pointerup`` and take no press while hidden, which a
+    click checks before it moves the pointer that shows them; and app chrome
+    overlaps the header band at the top of the canvas, which means a real click
+    at the button's centre is delivered to the overlay instead. Dispatching the
+    two pointer events skips hit-testing entirely, the same way the play
+    button's ``dispatch_event("click")`` does.
 
     The drag threshold is satisfied for free: a dispatched event carries
     ``clientX``/``clientY`` of 0, so down and up read as the same point.
@@ -1297,87 +1358,82 @@ _SELECT_TRY_MS = 5000
 _ELEMENT_NAME_JS = """(el) => el.tagName.toLowerCase() + (typeof el.className === 'string'
     ? el.className.split(' ').filter(Boolean).map((c) => '.' + c).join('') : '')"""
 
-# Where a press on node *id* selects it: the middle of the longest stretch of
-# its header's middle line where the page shows the header itself, clear of
-# what the header holds (Play, the title, which a click opens for editing, the
-# pills, the run status, and the tools, which act on a press). Read from the
-# header as the page draws it now, at whatever zoom: the point on the page and
-# its offset from the header's corner, or why there is none.
-_BARE_HEADER_POINT_JS = """(id) => {
+# Where a press on node *id* selects it: the start of its name, which the tools
+# never cover as they show. Read from the header as the page draws it now, at
+# whatever zoom: the point on the page, its offset from the name's corner, or why
+# there is none.
+_NAME_POINT_JS = """(id) => {
     const name = """ + _ELEMENT_NAME_JS + """;
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
     if (!node) return {why: 'it is not on the canvas'};
-    const header = node.querySelector('.curio-node-header');
-    if (!header) return {why: 'it draws no header'};
-    const box = header.getBoundingClientRect();
+    const title = [...node.querySelectorAll('[data-curio-node-title]')].find((el) => el.getClientRects().length > 0);
+    if (!title) return {why: 'it shows no name'};
+    const box = title.getBoundingClientRect();
+    const x = box.left + Math.min(4, box.width / 2);
     const y = box.top + box.height / 2;
-    const from = Math.max(Math.ceil(box.left), 0);
-    const to = Math.min(Math.floor(box.right), window.innerWidth);
-    if (box.height <= 0 || y < 0 || y >= window.innerHeight || to <= from) {
-        return {why: `its header is outside the window, at (${Math.round(box.left)}, ${Math.round(box.top)})`};
+    if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) {
+        return {why: `its name is outside the window, at (${Math.round(box.left)}, ${Math.round(box.top)})`};
     }
-    const covers = new Set();
-    let best = null;
-    let start = null;
-    for (let x = from; x <= to; x += 1) {
-        const hit = x < to ? document.elementFromPoint(x, y) : null;
-        if (hit === header) {
-            if (start === null) start = x;
-            continue;
-        }
-        if (hit && !header.contains(hit)) covers.add(name(hit));
-        if (start !== null && (!best || x - start > best.to - best.from)) best = {from: start, to: x};
-        start = null;
-    }
-    if (!best || best.to - best.from < 3) {
-        return {why: covers.size
-            ? `its header's middle line is under ${[...covers].join(', ')}`
-            : 'what its header holds leaves no bare stretch on it'};
-    }
-    const x = (best.from + best.to - 1) / 2;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !title.contains(hit)) return {why: `its name is under ${hit ? name(hit) : 'nothing on the page'}`};
     return {point: [x, y], offset: {x: x - box.left, y: y - box.top}};
 }"""
 
 # Arms a check of every press of the mouse until it is disarmed: a press reaches
-# the page only where it lands on node *id*'s bare header, and anywhere else it
-# is stopped before the page sees it. Playwright's own check of a click takes
-# any point of the node, the `role="button"` element it checks the header's
-# click against, so a view that moves between the read of the point and the
-# press (the canvas's own fit, landing late) could otherwise turn the click into
-# a press on the title, which opens it for editing, on a tool, which acts, or in
-# the editor. With the check that costs a try. Disarming returns where the last
-# press landed, or null when none did.
-_ARM_HEADER_PRESS_JS = """(id) => {
+# the page only where it lands on node *id*'s name, and anywhere else it is
+# stopped before the page sees it. Playwright's own check of a click takes any
+# point of the node, the `role="button"` element it checks the click against, so
+# a view that moves between the read of the point and the press (the canvas's
+# own fit, landing late) could otherwise turn the click into a press on a tool,
+# which acts, or in the editor. With the check that costs a try. Disarming
+# returns where the last press landed, or null when none did.
+_ARM_NAME_PRESS_JS = """(id) => {
     const name = """ + _ELEMENT_NAME_JS + """;
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
-    const header = node && node.querySelector('.curio-node-header');
     const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
     let press = null;
     const check = (event) => {
         if (!event.isTrusted) return;
         if (event.type === 'pointerdown' || press === null) {
-            press = {bare: !!header && event.target === header, landed: name(event.target)};
+            press = {onName: !!node && node.contains(event.target)
+                && !!event.target.closest('[data-curio-node-title]'), landed: name(event.target)};
         }
-        if (!press.bare) {
+        if (!press.onName) {
             event.preventDefault();
             event.stopImmediatePropagation();
         }
     };
-    if (window.__curioTestDisarmHeaderPress) window.__curioTestDisarmHeaderPress();
+    if (window.__curioTestDisarmNamePress) window.__curioTestDisarmNamePress();
     types.forEach((type) => window.addEventListener(type, check, true));
-    window.__curioTestDisarmHeaderPress = () => {
+    window.__curioTestDisarmNamePress = () => {
         types.forEach((type) => window.removeEventListener(type, check, true));
-        delete window.__curioTestDisarmHeaderPress;
+        delete window.__curioTestDisarmNamePress;
         return press;
     };
 }"""
 
-_DISARM_HEADER_PRESS_JS = (
-    "() => window.__curioTestDisarmHeaderPress ? window.__curioTestDisarmHeaderPress() : null"
+_DISARM_NAME_PRESS_JS = (
+    "() => window.__curioTestDisarmNamePress ? window.__curioTestDisarmNamePress() : null"
 )
 
 #: Whether node *id* is selected.
 _NODE_SELECTED_JS = "(id) => !!document.querySelector(`.react-flow__node[data-id=\"${id}\"].selected`)"
+
+
+def point_at_node(page, node_id: str) -> None:
+    """Rest the mouse on *node_id*'s name: its tools show, and none is under
+    the pointer."""
+    settled_viewport(page)
+    spot = page.evaluate(_NAME_POINT_JS, node_id)
+    assert "point" in spot, f"the pointer cannot rest on node {node_id}: {spot['why']}"
+    page.mouse.move(*spot["point"])
+
+
+def press_header_button(page, node_id: str, name: str) -> None:
+    """Press *name* ("Delete node", "Minimize"), a button of *node_id*'s header,
+    as a person does: with the mouse, which shows it first."""
+    point_at_node(page, node_id)
+    node_locator(page, node_id).get_by_role("button", name=name, exact=True).click()
 
 
 def _what_the_click_met(error: Exception) -> str:
@@ -1387,76 +1443,60 @@ def _what_the_click_met(error: Exception) -> str:
     return met[-1] if met else lines[0] if lines else "no call log"
 
 
-def _click_the_bare_header(page, node_id: str, header, offset: dict) -> str | None:
-    """One try of :func:`select_node`: None once a press on the bare header
-    selected the node, else what the try met."""
-    page.evaluate(_ARM_HEADER_PRESS_JS, node_id)
+def _click_the_name(page, node_id: str, offset: dict) -> str | None:
+    """One try of :func:`select_node`: None once a press on the name selected
+    the node, else what the try met."""
+    name = node_locator(page, node_id).locator("[data-curio-node-title]:visible").first
+    page.evaluate(_ARM_NAME_PRESS_JS, node_id)
     try:
-        header.click(position=offset, timeout=_SELECT_TRY_MS)
+        name.click(position=offset, timeout=_SELECT_TRY_MS)
         met = None
     except PlaywrightTimeoutError as error:
         met = f"a click timed out: {_what_the_click_met(error)}"
     finally:
-        press = page.evaluate(_DISARM_HEADER_PRESS_JS)
+        press = page.evaluate(_DISARM_NAME_PRESS_JS)
     if met is not None:
         return met
     if press is None:
         return "a click pressed nothing on the page"
-    if not press["bare"]:
-        return f"a press landed on {press['landed']}, not on the bare header, and was stopped"
+    if not press["onName"]:
+        return f"a press landed on {press['landed']}, not on the name, and was stopped"
     try:
         page.wait_for_function(_NODE_SELECTED_JS, arg=node_id, polling=100, timeout=_SELECT_TRY_MS)
     except PlaywrightTimeoutError:
-        return "a press on its bare header left it unselected"
+        return "a press on its name left it unselected"
     return None
 
 
 def select_node(page, node_id: str, *, timeout: float = 30000) -> None:
-    """Select *node_id* as a person does: a click on its header where the
-    header is bare.
+    """Select *node_id* as a person does: a click on its name, which does
+    nothing else.
 
-    The point is read from the header as the page draws it then, at whatever
-    zoom the canvas shows (``_BARE_HEADER_POINT_JS``): the middle of the
-    longest stretch of its middle line clear of Play, the title, the pills, the
-    run status and the tools. A point at a fixed offset from the node's corner,
-    chosen at 100% zoom, falls off the node once a fit zooms the canvas out,
-    and the canvas's own fit of a dataflow it opens can land after a test
-    framed a node: on a loaded CI runner it framed the whole dataflow after
+    Each try waits for the view to land (``settled_viewport``) and reads where
+    the name starts from the header as the page draws it then
+    (``_NAME_POINT_JS``). A point at a fixed offset from the node's corner,
+    chosen at 100% zoom, falls off the node once a fit zooms the canvas out, and
+    the canvas's own fit of a dataflow it opens can land after a test framed a
+    node: on a loaded CI runner it framed the whole dataflow after
     ``frame_nodes`` had framed a loader, and a click 300 px into the loader,
-    then drawn about 250 px wide, met the pane for 30 s (run 50692426653).
-
-    Each try waits for the view to land (``settled_viewport``), rests the
-    pointer on the header, whose tools then show and, in a narrow header, step
-    back into its row, reads the point again and clicks it. A press that lands
-    anywhere but the bare header, the view having moved since the read, is
-    stopped before the page sees it (``_ARM_HEADER_PRESS_JS``), and the next
-    try reads the point anew. Fails, naming what each try met, when no press
-    selects the node within *timeout* ms: the node is not drawn, its header
-    has no bare stretch in the window, or a press there does not select it.
+    then drawn about 250 px wide, met the pane for 30 s (run 50692426653). A
+    press that lands anywhere but on the name, the view having moved since the
+    read, is stopped before the page sees it (``_ARM_NAME_PRESS_JS``), and the
+    next try reads the point anew. Fails, naming what each try met, when no
+    press selects the node within *timeout* ms.
     """
-    node = node_locator(page, node_id)
-    header = node.locator(".curio-node-header").first
     deadline = time.monotonic() + timeout / 1000
     met: list[str] = []
     while True:
         settled_viewport(page)
-        spot = page.evaluate(_BARE_HEADER_POINT_JS, node_id)
-        if "point" in spot:
-            page.mouse.move(*spot["point"])
-            spot = page.evaluate(_BARE_HEADER_POINT_JS, node_id)
-        if "point" in spot:
-            missed = _click_the_bare_header(page, node_id, header, spot["offset"])
-            if missed is None:
-                assert node.get_by_role("textbox", name="Node title").count() == 0, (
-                    f"the click on node {node_id}'s header opened its title for editing"
-                )
-                return
-            met.append(missed)
-        else:
-            met.append(spot["why"])
+        spot = page.evaluate(_NAME_POINT_JS, node_id)
+        missed = _click_the_name(page, node_id, spot["offset"]) if "offset" in spot else spot["why"]
+        if missed is None:
+            return
+        met.append(missed)
         if time.monotonic() >= deadline:
             raise AssertionError(
-                f"no click on node {node_id}'s header selected it within {timeout / 1000:.0f} s: "
+                f"no click on node {node_id}'s name selected it within {timeout / 1000:.0f} s: "
                 + "; ".join(dict.fromkeys(met))
             )
         page.wait_for_timeout(250)

@@ -41,6 +41,7 @@ from playwright.sync_api import expect
 
 from .utils import (
     api_json,
+    choose_in_node_menu,
     dismiss_toasts,
     frame_nodes,
     no_tooltip,
@@ -147,7 +148,7 @@ def _run(page, code: str) -> None:
 
 
 def _open_runs(page):
-    node_locator(page, NODE).locator('.nav-link[data-rr-ui-event-key="provenance"]').first.click()
+    choose_in_node_menu(page, NODE, "Provenance")
     expect(page.get_by_role("dialog", name="Node provenance")).to_be_visible(timeout=20000)
     await_drawer_at_rest(page)
     return page.locator(PROVENANCE_PANEL)

@@ -592,17 +592,16 @@ def _shift_drag_around(ctx: Ctx, node_ids: list[str]) -> None:
 
 
 def _select(ctx: Ctx, node_id: str) -> None:
-    """Click a node's header strip, so it is the canvas's selection. The point
-    is (300, 8) at zoom 1, scaled to the zoom the canvas shows just before the
-    click, which the clip's pointer shows too."""
+    """Click a node's name, so it is the canvas's selection, where the clip's
+    pointer shows it."""
     page = ctx.page
     node = node_locator(page, node_id)
-    box = node.bounding_box()
-    assert box, f"node {node_id} has no layout box"
-    zoom = page.evaluate("() => window.__curio_reactFlow.getViewport().zoom")
-    at = {"x": 300 * zoom, "y": max(4.0, 8 * zoom)}
+    name = node.locator("[data-curio-node-title]")
+    box = name.bounding_box()
+    assert box, f"node {node_id} shows no name"
+    at = {"x": min(8.0, box["width"] / 2), "y": box["height"] / 2}
     ctx.point_at(box["x"] + at["x"], box["y"] + at["y"], hold=400)
-    node.click(position=at)
+    name.click(position=at)
     page.wait_for_function(
         "id => !!document.querySelector(`.react-flow__node[data-id='${id}'].selected`)", arg=node_id, timeout=10000,
     )

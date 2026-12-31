@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import clsx from "clsx";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import { answerEscape } from "../ModalShell";
 import menuStyles from "../menus/darkMenu.module.css";
 
 /** Space kept between a menu and the window's edges. */
@@ -112,7 +113,9 @@ export const CardContextMenu: React.FC<CardContextMenuProps> = ({
       onDismiss();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onDismiss();
+      if (e.key !== "Escape") return;
+      answerEscape(e);
+      onDismiss();
     };
     document.addEventListener("click", dismiss);
     // On the way down: React Flow's pane stops presses and wheels from bubbling.
@@ -156,10 +159,10 @@ export const CardContextMenu: React.FC<CardContextMenuProps> = ({
     if (to !== undefined) {
       e.preventDefault();
       all[to]?.focus({ preventScroll: false });
-    } else if (e.key === "Escape" || e.key === "Tab") {
+    } else if (e.key === "Tab" || e.key === "Escape") {
       e.preventDefault();
       // The menu's alone: a drawer under it stays open.
-      e.stopPropagation();
+      if (e.key === "Escape") answerEscape(e.nativeEvent);
       onDismiss();
     }
   };

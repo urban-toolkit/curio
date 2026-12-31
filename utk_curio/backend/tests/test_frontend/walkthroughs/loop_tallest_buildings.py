@@ -41,6 +41,7 @@ from playwright.sync_api import expect
 
 from ..utils import (
     KEEP_VEGA_VIEWS_INIT,
+    NODE_PINNED,
     api_json,
     assert_autark_map_drawn,
     assert_vega_canvas_rendered,
@@ -95,8 +96,6 @@ TRIED = (230, 0)
 SET_TO = 200
 #: The group an agent's selection shows in, below its view.
 BADGE = "Agent's selection"
-#: A pinned node's header offers to unpin it.
-PINNED = '[data-tooltip="Unpin from dashboard"]'
 #: Where a tile stands on the dashboard, which a node keeps unpinned.
 PLACE = ("dashboardX", "dashboardY", "dashboardWidth", "dashboardHeight")
 
@@ -637,7 +636,7 @@ def loop_tallest_pins_and_tries(ctx: Ctx) -> None:
     _reload(page)
     _run(page)
     for node_id in tiles:
-        expect(node_locator(page, node_id).locator(PINNED)).to_have_count(0)
+        expect(node_locator(page, node_id).locator(NODE_PINNED)).to_have_count(0)
     _frame_all(ctx)
 
     ctx.mark("clip", "start")
@@ -648,7 +647,7 @@ def loop_tallest_pins_and_tries(ctx: Ctx) -> None:
     expect(card.get_by_text(re.compile(r"^Pinned "))).to_be_visible(timeout=10000)
     expect(panel.get_by_text(PIN_REPLY)).to_be_visible(timeout=60000)
     for node_id in tiles:
-        expect(node_locator(page, node_id).locator(PINNED)).to_have_count(1, timeout=30000)
+        expect(node_locator(page, node_id).locator(NODE_PINNED)).to_have_count(1, timeout=30000)
     # The asker's tab saves the output the pinned tiles draw, which the
     # dashboard opens on.
     ctx.mark("cut", "start")

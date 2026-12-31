@@ -65,7 +65,6 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     VIEWPORT_SETTLE_WAIT_MS,
     _wait_for_no_node_running,
-    activate_header_icon,
     api_json,
     assert_autark_map_drawn,
     assert_vega_canvas_rendered,
@@ -75,6 +74,7 @@ from .utils import (
     lose_from_the_common_store,
     node_locator,
     park_pointer,
+    pin_node,
     play_node,
     read_node_code,
     require_owner_view,
@@ -183,12 +183,6 @@ def _run_the_chart(page) -> None:
     assert_vega_canvas_rendered(page, CHART, timeout=60000)
 
 
-def _pin(page, node_id: str) -> None:
-    node = node_locator(page, node_id)
-    activate_header_icon(node.locator('[data-tooltip="Pin to dashboard"]').first)
-    expect(node.locator('[data-tooltip="Unpin from dashboard"]')).to_have_count(1, timeout=10000)
-
-
 def _save(page) -> None:
     """Save through the status icon and wait until the dataflow is on disk."""
     page.locator("[data-curio-save-state]").first.click(force=True)
@@ -203,7 +197,7 @@ def _pinned_and_saved(page, app_frontend, current_server, *, prefix: str, spec: 
     """The common starting point: the chart ran, is pinned, and is saved."""
     session = _enter(page, app_frontend, current_server, prefix=prefix, spec=spec)
     _run_the_chart(page)
-    _pin(page, CHART)
+    pin_node(page, CHART)
     _save(page)
     return session
 
@@ -277,7 +271,7 @@ def test_the_owner_opens_a_dashboard_that_draws_without_a_run(
 
     # A page, not the canvas.
     assert page.locator("#tools-menu").count() == 0, "the editor's palette is on the dashboard"
-    assert page.get_by_role("button", name="Pin to dashboard").count() == 0
+    assert page.get_by_role("button", name="Node menu").count() == 0
     assert page.get_by_test_id("edit-layout-btn").is_visible()
     # Every node is loaded, pinned or not: the pool behind the chart has to run.
     count = page.evaluate("() => window.__curio_reactFlow.getNodes().length")
@@ -570,7 +564,7 @@ def test_a_visitor_with_no_account_sees_the_photos_a_pinned_simple_view_shows(
     wait_for_node_done(page, PHOTOS, timeout_ms=180000)
     # The owner sees them on the canvas, as before.
     page.wait_for_function(_CARD_PHOTOS_DREW_JS, arg=[PHOTO_VIEW, 3], timeout=60000)
-    _pin(page, PHOTO_VIEW)
+    pin_node(page, PHOTO_VIEW)
     _save(page)
     project_id = session["project"]["id"]
     # Off the canvas: it can still save on its way out.
@@ -1167,7 +1161,7 @@ def test_a_tile_with_no_saved_output_runs_the_nodes_before_it_when_the_page_open
     session = _enter(page, app_frontend, current_server, prefix="dash_unrun")
     project_id = session["project"]["id"]
     node_locator(page, CHART).wait_for(state="visible", timeout=45000)
-    _pin(page, CHART)
+    pin_node(page, CHART)
     _save(page)
     page.goto("about:blank")
     before = _project(current_server, session["token"], project_id)
@@ -1336,8 +1330,8 @@ def test_tiles_below_a_step_that_fails_name_it_with_no_node_to_open(
     session = _enter(page, app_frontend, current_server, prefix="dash_failing", spec=spec)
     project_id = session["project"]["id"]
     node_locator(page, CHART).wait_for(state="visible", timeout=45000)
-    _pin(page, POOL)
-    _pin(page, CHART)
+    pin_node(page, POOL)
+    pin_node(page, CHART)
     _save(page)
     page.goto("about:blank")
     hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
@@ -1803,7 +1797,7 @@ def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
     _pool_shows(page, 3, timeout=120000)
     _a_cell_reads(page, "14")
     # Pinning is what saves the output the table reads.
-    _pin(page, POOL)
+    pin_node(page, POOL)
     _save(page)
     project_id = session["project"]["id"]
     # Off the canvas first: it can still save on its way out.
@@ -1975,7 +1969,7 @@ def test_a_run_goes_through_a_map_that_nobody_has_written_and_leaves_the_page_no
     session = _enter(page, app_frontend, current_server, prefix="dash_unwritten", spec=spec)
     project_id = session["project"]["id"]
     node_locator(page, POOL).wait_for(state="visible", timeout=45000)
-    _pin(page, POOL)
+    pin_node(page, POOL)
     _save(page)
     page.goto("about:blank")
     before = _project(current_server, session["token"], project_id)
@@ -2394,7 +2388,7 @@ def _autark_tile_pinned_and_saved(page, app_frontend: "FrontendPage", current_se
     project_id = session["project"]["id"]
 
     run_all_and_wait(page, timeout_ms=300000)
-    _pin(page, AUTARK_MAP)
+    pin_node(page, AUTARK_MAP)
     _save(page)
     return project_id
 
@@ -2509,7 +2503,7 @@ def test_a_visitor_sees_the_map_of_a_table_whose_row_labels_repeat(
     require_webgpu(page)
     run_all_and_wait(page, timeout_ms=180000)
     assert_autark_map_drawn(page, CELLS_MAP)
-    _pin(page, CELLS_MAP)
+    pin_node(page, CELLS_MAP)
     _save(page)
 
     visitor_ctx = browser.new_context()

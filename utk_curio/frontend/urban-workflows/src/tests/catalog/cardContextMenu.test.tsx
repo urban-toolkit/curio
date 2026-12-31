@@ -21,6 +21,7 @@ import "@testing-library/jest-dom";
 import { faGear } from "@fortawesome/free-solid-svg-icons";
 
 import { CardContextMenu } from "../../components/catalog/CardContextMenu";
+import { escapeAnswered } from "../../components/ModalShell";
 
 const SRC = path.resolve(__dirname, "../..");
 const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), "utf8");
@@ -308,6 +309,17 @@ describe("the keyboard in a menu", () => {
     await userEvent.keyboard(key);
     expect(screen.queryByRole("menu")).toBeNull();
     expect(card).toHaveFocus();
+  });
+
+  test("Escape is the menu's alone: whatever closes on it under the menu leaves it", async () => {
+    const answered: boolean[] = [];
+    const listen = (event: KeyboardEvent) => answered.push(escapeAnswered(event));
+    window.addEventListener("keydown", listen);
+    openOver();
+    await userEvent.keyboard("{Escape}");
+    window.removeEventListener("keydown", listen);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(answered).toEqual([true]);
   });
 
   test("Enter chooses the row, and the focus goes back where it was", async () => {

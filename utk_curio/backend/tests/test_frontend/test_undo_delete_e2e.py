@@ -39,6 +39,7 @@ from .utils import (
     dismiss_toasts,
     node_execution_timeout_ms,
     node_locator,
+    press_header_button,
     read_node_code,
     read_node_output_text,
     require_owner_view,
@@ -236,7 +237,7 @@ def test_undo_reaches_the_other_tab_and_the_other_persons_next_change_ends_it(ro
 
     def deletes() -> None:
         node_locator(owner, SPEC_NODE).hover()
-        node_locator(owner, SPEC_NODE).locator('[data-tooltip*="Delete node" i]').first.click()
+        press_header_button(owner, SPEC_NODE, "Delete node")
         _gone(owner, SPEC_NODE)
         _message(owner, "Deleted").wait_for(state="visible", timeout=10000)
         _gone(editor, SPEC_NODE)
@@ -281,7 +282,7 @@ def test_a_dataflow_not_saved_yet_goes_back_to_the_version_before_the_delete(
 
     version = current_version()
     node_locator(page, PARKS).hover()
-    node_locator(page, PARKS).locator('[data-tooltip*="Delete node" i]').first.click()
+    press_header_button(page, PARKS, "Delete node")
     _gone(page, PARKS)
     _waits(page, lambda: read_node_code(page, JOIN), RENUMBERED, "the join's code once its first input is gone")
     _undo(page, 'Deleted "Parks"')
@@ -358,7 +359,6 @@ def test_deleting_a_node_whose_agent_has_a_chat_asks_once_for_all_that_is_select
     _waits(page, lambda: _inputs(page, JOIN), {PARKS: "in", TREES: "in_1"}, "the join's inputs")
 
     # The chat is gone, as said: the node goes at once now.
-    node_locator(page, TREES).hover()
-    node_locator(page, TREES).locator('[data-tooltip*="Delete node" i]').first.click()
+    press_header_button(page, TREES, "Delete node")
     _gone(page, TREES)
     assert page.get_by_role("dialog").count() == 0

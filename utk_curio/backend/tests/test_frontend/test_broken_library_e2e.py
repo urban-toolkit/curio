@@ -45,6 +45,7 @@ from playwright.sync_api import expect
 
 from .utils import (
     api_json,
+    choose_in_node_menu,
     require_owner_view,
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
@@ -802,7 +803,7 @@ def test_saving_a_node_as_a_package_reports_the_library_its_code_imports(
     _wait_for_reactflow_ready(page)
     node.scroll_into_view_if_needed()
 
-    node.get_by_role("button", name=re.compile(r"^Node settings for ")).click()
+    choose_in_node_menu(page, SAVE_AS_NODE_ID, "Node settings")
     page.get_by_role("button", name="Save as package node…").click()
 
     modal = page.get_by_role(

@@ -86,15 +86,14 @@ _WHAT_IS_AT_JS = """([[x, y], root, id]) => {
     };
 }"""
 
-# A point on the node's header strip, where a click selects the node: a
-# fraction of its width in, clear of the icon buttons at its right end, and
-# halfway down it. Everything under the header is the code editor, which
-# keeps a click to itself. Null until the header is drawn.
+# Where the node's name starts, in its header, where a click selects the node.
+# Everything under the header is the code editor, which keeps a click to itself.
+# Null until the header is drawn.
 _HEADER_POINT_JS = """(id) => {
-    const header = document.querySelector(`[id="${id}resizable"] > .curio-node-header`);
-    const box = header && header.getBoundingClientRect();
+    const name = document.querySelector(`[id="${id}resizable"] > .curio-node-header [data-curio-node-title]`);
+    const box = name && name.getBoundingClientRect();
     if (!box || box.width === 0) return null;
-    return {x: box.left + box.width * 0.4, y: box.top + box.height / 2};
+    return {x: box.left + Math.min(4, box.width / 2), y: box.top + box.height / 2};
 }"""
 
 _VIEWPORT_JS = """() => ({

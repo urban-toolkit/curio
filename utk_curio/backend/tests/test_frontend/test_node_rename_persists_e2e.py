@@ -28,6 +28,7 @@ import pytest
 from .utils import (
     activate_header_icon,
     dismiss_toasts,
+    pin_node,
     require_owner_view,
     save_dataflow,
     stub_login_and_enter_workflow,
@@ -72,20 +73,20 @@ def _node(page, node_id: str):
 
 
 def _header_title(page, node_id: str, name: str):
-    """The node's header title, once it reads *name*."""
+    """The pencil of the node's title, once the title reads *name*."""
     return _node(page, node_id).locator(f'button[aria-label="Edit node title: {name}"]')
 
 
 def _rename(page, node_id: str, name: str) -> None:
-    """Rename a node from its header, as a user does: its title, then Enter."""
+    """Rename a node from its header, as a user does: the pencil, then Enter."""
     node = _node(page, node_id)
     node.wait_for(state="visible", timeout=45000)
     node.scroll_into_view_if_needed()
     # The header's controls swallow the native click so press-and-drag still
     # moves the node; activate_header_icon dispatches the pointer pair instead.
     activate_header_icon(node.locator('button[aria-label^="Edit node title:"]'))
-    # Not get_by_label("Node title"): that substring-matches the title button's
-    # own "Edit node title: ..." label as well.
+    # Not get_by_label("Node title"): that substring-matches the pencil's own
+    # "Edit node title: ..." label as well.
     field = node.locator('input[aria-label="Node title"]')
     field.fill(name)
     field.press("Enter")
@@ -211,9 +212,7 @@ def test_a_renamed_node_survives_a_dashboard_layout_save(
     )
 
     # Pin the renamed node and save, so the dashboard has it as a tile.
-    node = _node(page, node_id)
-    activate_header_icon(node.locator('[data-tooltip="Pin to dashboard"]').first)
-    expect(node.locator('[data-tooltip="Unpin from dashboard"]')).to_have_count(1, timeout=10000)
+    pin_node(page, node_id)
     save_dataflow(page)
 
     # Onto the dashboard, move the tile, and save the layout.

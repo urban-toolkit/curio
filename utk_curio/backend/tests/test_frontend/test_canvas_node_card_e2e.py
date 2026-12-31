@@ -1,21 +1,23 @@
 """Playwright E2E: a canvas node is drawn as a notebook cell is.
 
-A node on the canvas is a card: Play first in its header, then its title, its
-pills and its run status, then its tools (the editor's tabs, Save output, info,
-pin, minimize and delete), which show only while the pointer is over
-the node or the node is selected. There is no row under the body: the body
-reaches the node's bottom edge. The canvas keeps what a cell lacks: the node
-still resizes and still minimizes.
+A node on the canvas is a card: Play first in its header, then its icon, its
+title over its type, its pills and its run status, then its tools (the editor's
+tabs, minimize, its menu and delete), which show only while the pointer is over
+the node or the node is selected, in place of the status. There is no row under
+the body: the body reaches the node's bottom edge. The canvas keeps what a cell
+lacks: the node still resizes and still minimizes. Where each part stands as the
+pointer arrives, and the menu itself, are test_node_header_e2e.py's.
 
 What each test pins:
 
-* Play, the title and the status are in the header, in that order, with the
-  tools after them; nothing runs under the body, which fills the node;
+* Play, the icon, the title and the status are in the header, in that order,
+  with the tools after them; nothing runs under the body, which fills the node;
 * the tools are out of sight (opacity 0) until the pointer is over the node or
   the node is selected;
-* Delete node is the last tool, with Minimize right before it; on a read-only
-  canvas, which has no Delete node, Minimize is the last tool;
-* the Code pill, now in the header, still switches the node's tabs;
+* Delete node is the last tool, with the node's menu right before it, after
+  Minimize; on a read-only canvas, which has no Delete node, the menu is the
+  last tool, with no Rename and no Delete node in it;
+* the tabs, now in the header, still switch the node's panes;
 * the resize handle still resizes the node and saves its size, and Minimize
   (among the tools) still folds the node into its chip, which a click opens
   again at the same size;
@@ -51,9 +53,12 @@ from playwright.sync_api import expect
 from .utils import (
     activate_header_icon,
     assert_vega_canvas_rendered,
+    choose_in_node_menu,
+    close_node_menu,
     dismiss_toasts,
     frame_nodes,
     node_locator,
+    open_node_menu,
     play_node,
     require_owner_view,
     save_workflow_test_screenshot,
@@ -73,8 +78,10 @@ PRODUCER = "card-producer"
 CHART = "card-chart"
 NODES = [PRODUCER, CHART]
 
-#: The kinds' titles, as the Node Catalog names them.
+#: The kinds' titles, as the Node Catalog names them, and what each says of
+#: where it comes from, never renamed and Curio's own: its category.
 TITLES = {PRODUCER: "Data Loading", CHART: "Vega-Lite"}
+TYPES = {PRODUCER: "Data", CHART: "Viz"}
 #: The class of the tab pill that is switched on.
 ACTIVE = re.compile(r"\bactive\b")
 
@@ -145,9 +152,9 @@ def _enter(page, app_frontend, current_server, *, prefix: str) -> dict:
     return session
 
 
-#: A node's header as the page draws it: its children in order (Play, the title,
-#: the status, the tools), and whether anything of the run controls sits
-#: outside it. Null when the node has no card header.
+#: A node's header as the page draws it: its children in order (Play, the icon,
+#: the title over the type, the status, the tools), and whether anything of the
+#: run controls sits outside it. Null when the node has no card header.
 _HEADER_JS = """(id) => {
     const box = document.getElementById(`${id}resizable`);
     const header = box && box.querySelector(':scope > .curio-node-header');
@@ -156,9 +163,15 @@ _HEADER_JS = """(id) => {
     const plays = Array.from(box.querySelectorAll('svg.fa-circle-play'));
     const tools = header.querySelector(':scope > .curio-node-tools');
     const status = kids.find((k) => /^(Done|Error)$/.test((k.textContent || '').trim()));
+    const said = (selector) => {
+        const el = kids[2] && kids[2].querySelector(selector);
+        return el ? (el.textContent || '').trim() : '';
+    };
     return {
-        first: kids[0] ? kids[0].matches('svg.fa-circle-play') : false,
-        title: kids[1] ? (kids[1].textContent || '').trim() : '',
+        first: !!kids[0] && !!kids[0].querySelector('svg.fa-circle-play'),
+        icon: !!kids[1] && kids[1].matches('[data-curio-node-icon]') && !!kids[1].querySelector('svg'),
+        title: said('[data-curio-node-title]'),
+        type: said('[data-curio-node-type]'),
         last: kids.length ? kids[kids.length - 1] === tools : false,
         status: status ? status.textContent.trim() : null,
         statusBeforeTools: !!status && !!tools
@@ -189,25 +202,26 @@ _TOOLS_OPACITY_JS = """(id) => {
 }"""
 
 #: A node's tools in the order they sit: the titles of their buttons, the
-#: title of the group's last child, and how many Delete node buttons the node
-#: has. Null when the node has no tools.
+#: title of the one the group ends with, and how many Delete node buttons the
+#: node has. Null when the node has no tools.
 _TOOLS_ORDER_JS = """(id) => {
     const box = document.getElementById(`${id}resizable`);
     const tools = box && box.querySelector(':scope > .curio-node-header > .curio-node-tools');
     if (!tools) return null;
+    const buttons = Array.from(tools.querySelectorAll('button'));
     const last = tools.lastElementChild;
+    const lastButton = last && buttons.reverse().find((b) => last.contains(b));
     return {
-        titles: Array.from(tools.querySelectorAll('button')).map((b) => b.getAttribute('data-tooltip') || ''),
-        last: last ? (last.getAttribute('data-tooltip') || last.tagName.toLowerCase()) : null,
+        titles: buttons.reverse().map((b) => b.getAttribute('data-tooltip') || ''),
+        last: lastButton ? lastButton.getAttribute('data-tooltip') : last && last.tagName.toLowerCase(),
         deletes: box.querySelectorAll('[data-tooltip="Delete node"]').length,
     };
 }"""
 
 
-#: The empty stretch of a node's header, between its pills and its status or
-#: tools: where a click selects the node and does nothing else (the title of a
-#: package node is a button that edits it, and the hidden tools still take a
-#: click). Null when there is no such stretch.
+#: The empty stretch of a node's header, between its title and its status or
+#: tools: where a click selects the node and does nothing else. Null when there
+#: is no such stretch.
 _HEADER_GAP_JS = """(id) => {
     const header = document.querySelector(`[id="${id}resizable"] > .curio-node-header`);
     if (!header) return null;
@@ -453,7 +467,10 @@ def test_play_the_title_and_the_status_are_in_the_header_with_no_bottom_row(
 
     for node_id in NODES:
         header = _wait_for_header(page, node_id)
-        assert header["title"] == TITLES[node_id], f"{node_id}'s title is not right after Play: {header}"
+        assert header["icon"], f"{node_id}'s icon is not right after Play: {header}"
+        assert (header["title"], header["type"]) == (TITLES[node_id], TYPES[node_id]), (
+            f"{node_id}'s title over its type is not right after its icon: {header}"
+        )
         assert header["last"], f"{node_id}'s header does not end with its tools: {header}"
         assert header["playsInNode"] == 1 and header["playsInHeader"] == 1, (
             f"{node_id} has a Play outside its header: {header}"
@@ -531,14 +548,14 @@ def test_the_tools_show_only_under_the_pointer_or_on_a_selected_node(
 
 
 @pytest.mark.accounts
-def test_delete_node_is_the_last_tool_with_minimize_before_it(
+def test_delete_node_is_the_last_tool_with_the_menu_and_minimize_before_it(
     app_frontend: "FrontendPage", current_server, page,
 ):
     _enter(page, app_frontend, current_server, prefix="card_order")
 
     for node_id in NODES:
         _wait_for_header(page, node_id)
-        tools = _wait_tools_end_with(page, node_id, ["Minimize", "Delete node"], "the owner's canvas")
+        tools = _wait_tools_end_with(page, node_id, ["Minimize", "Node menu", "Delete node"], "the owner's canvas")
         assert tools["deletes"] == 1, f"{node_id} should have one Delete node button: {tools}"
 
 
@@ -569,7 +586,7 @@ def test_the_pills_in_the_header_still_switch_tabs(
 
 
 @pytest.mark.accounts
-def test_the_provenance_button_opens_the_nodes_runs_in_the_drawer(
+def test_provenance_in_the_menu_opens_the_nodes_runs_in_the_drawer(
     app_frontend: "FrontendPage", current_server, page,
 ):
     _enter(page, app_frontend, current_server, prefix="card_runs")
@@ -579,19 +596,16 @@ def test_the_provenance_button_opens_the_nodes_runs_in_the_drawer(
 
     header = _header(page, PRODUCER)
     code_pill = header.locator('.nav-link[data-rr-ui-event-key="code"]')
-    provenance = header.locator('.nav-link[data-rr-ui-event-key="provenance"]')
-    expect(provenance).to_have_count(1)
     code_pill.click()
     editor = node_locator(page, PRODUCER).locator(".monaco-editor").first
     expect(editor).to_be_visible(timeout=30000)
 
-    provenance.click()
+    choose_in_node_menu(page, PRODUCER, "Provenance")
     drawer = page.get_by_role("dialog", name="Node provenance")
     expect(drawer).to_be_visible(timeout=20000)
     expect(drawer.get_by_text(f"Runs of {TITLES[PRODUCER]}", exact=True)).to_be_visible()
     expect(drawer.locator("[data-provenance-item]")).to_have_count(1, timeout=20000)
     # Not a tab: the node keeps showing its code beside the drawer.
-    expect(provenance).not_to_have_class(ACTIVE)
     expect(code_pill).to_have_class(ACTIVE)
     expect(editor).to_be_visible()
 
@@ -635,7 +649,7 @@ def test_the_node_still_resizes_and_minimizes(
             f"the node did not keep its new size {after}: stored {_stored_size(page, PRODUCER)}"
         ) from None
 
-    # Minimize, among the tools that show under the pointer. Header icons act
+    # Minimize, among the tools that show under the pointer. Header buttons act
     # on the pointer pair, which activate_header_icon sends.
     _point_at(page, PRODUCER)
     _wait_tools(page, PRODUCER, 1, "under the pointer")
@@ -804,15 +818,19 @@ def test_on_a_read_only_canvas_a_double_click_inside_the_editor_leaves_the_view(
     _double_click_the_editor_keeps_the_view(page, "a read-only canvas")
 
 
-def test_on_a_read_only_canvas_minimize_is_the_last_tool(
+def test_on_a_read_only_canvas_the_menu_is_the_last_tool_and_neither_renames_nor_deletes(
     app_frontend: "FrontendPage", current_server, page,
 ):
     _enter_read_only(page, app_frontend, current_server, prefix="card_ro_order")
 
     for node_id in NODES:
         _wait_for_header(page, node_id)
-        tools = _wait_tools_end_with(page, node_id, ["Minimize"], "a read-only canvas")
+        tools = _wait_tools_end_with(page, node_id, ["Minimize", "Node menu"], "a read-only canvas")
         assert tools["deletes"] == 0, f"{node_id} has a Delete node button on a read-only canvas: {tools}"
+        rows = open_node_menu(page, node_id).get_by_role("menuitem").all_inner_texts()
+        assert f"About {TITLES[node_id]}" in rows, f"{node_id}'s menu on a read-only canvas: {rows}"
+        assert not {"Rename", "Delete node"} & set(rows), f"{node_id}'s menu on a read-only canvas: {rows}"
+        close_node_menu(page)
 
 
 def test_on_a_read_only_canvas_no_node_title_can_be_renamed(
