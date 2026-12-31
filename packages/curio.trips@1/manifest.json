@@ -1,0 +1,105 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-11-16T00:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "geopandas": ">=1.1.3",
+      "numpy": "",
+      "pandas": ">=3.0.2",
+      "shapely": ">=2.1"
+    }
+  },
+  "description": "Asks for trips by their two ends: which taxi rides, bike trips or flights start in a place, end in it, or go from one place to another. A place can be a neighborhood, a station or a region drawn on a map, and several can be one query. The rule is that of TaxiVis, as Autark rebuilt it.",
+  "id": "curio.trips",
+  "license": "MIT",
+  "name": "Trips",
+  "permissions": [],
+  "publisher": "Curio",
+  "readOnly": true,
+  "templates": [
+    {
+      "category": "computation",
+      "dataflowCategories": {
+        "tags": [
+          "GeoPandas",
+          "Pandas"
+        ],
+        "dataTypes": [
+          "Tables",
+          "Geometries"
+        ]
+      },
+      "description": "Finds the trips that each query takes, by where they start and where they end. Its first input is a table with a row for each trip, and its widgets name the columns with the trip's id, its start and its end: a longitude and a latitude, or the name of a place. Its second input is layers of shapes. An area with a place names somewhere that ends can lie in, a row with a query asks for the trips with an end in it, a line with a query for those from its start to its end, and rows with the same query ask together. counts says which end has to lie there. Returns trips, each with its start_place and end_place; matches, a row for each trip that a query takes, with starts_here and ends_here; and queries, a row for each query, with its number, its outline and how many trips it takes.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": true,
+      "icon": null,
+      "iconRef": "fa-solid:route",
+      "id": "match-trips",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "DATAFRAME",
+            "GEODATAFRAME"
+          ]
+        },
+        {
+          "cardinality": "1",
+          "types": [
+            "JSON",
+            "GEODATAFRAME",
+            "DATAFRAME",
+            "LIST"
+          ]
+        }
+      ],
+      "label": "Match Trips",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": [
+            "JSON"
+          ]
+        }
+      ],
+      "source": "sources/match-trips.py",
+      "widgets": [
+        {
+          "name": "trip",
+          "type": "text",
+          "label": "Trip: the column with its id",
+          "default": "trip"
+        },
+        {
+          "name": "start",
+          "type": "text-list",
+          "label": "Start: its longitude and latitude, or its place",
+          "default": [
+            "start_lon",
+            "start_lat"
+          ]
+        },
+        {
+          "name": "end",
+          "type": "text-list",
+          "label": "End: its longitude and latitude, or its place",
+          "default": [
+            "end_lon",
+            "end_lat"
+          ]
+        }
+      ]
+    }
+  ],
+  "version": "1.0.0"
+}

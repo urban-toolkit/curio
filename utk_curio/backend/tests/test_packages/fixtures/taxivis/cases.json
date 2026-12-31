@@ -1,0 +1,98 @@
+{
+  "windows": {
+    "8 January": {"from": "2013-01-08T00:00", "to": "2013-01-09T00:00"},
+    "the week of 6 January": {"from": "2013-01-06T00:00", "to": "2013-01-13T00:00"},
+    "January": {"from": "2013-01-01T00:00", "to": "2013-02-01T00:00"},
+    "weekday rush hours": {"from": "2013-01-01T00:00", "to": "2013-02-01T00:00", "days": [1, 2, 3, 4, 5], "hours": [7, 8, 9, 16, 17, 18]},
+    "nights": {"from": "2013-01-01T00:00", "to": "2013-02-01T00:00", "hours": [22, 23, 0, 1, 2, 3, 4]}
+  },
+  "regions": {
+    "Penn Station": [[-73.9965, 40.7485], [-73.9905, 40.7485], [-73.9905, 40.7525], [-73.9965, 40.7525], [-73.9965, 40.7485]],
+    "Grand Central": [[-73.98, 40.7505], [-73.9745, 40.7505], [-73.9745, 40.755], [-73.98, 40.755], [-73.98, 40.7505]],
+    "Lower Manhattan": [[-74.019, 40.7], [-73.998, 40.706], [-73.975, 40.711], [-73.972, 40.726], [-73.985, 40.7365], [-74.011, 40.7425], [-74.019, 40.7]]
+  },
+  "inside": {
+    "Harlem": [-73.9414, 40.8155],
+    "Midtown": [-73.9766, 40.7616],
+    "Gramercy": [-73.9822, 40.739],
+    "Garment District": [-73.9887, 40.7511],
+    "LGA": [-73.8749, 40.778],
+    "JFK": [-73.7823, 40.6441],
+    "Lower Manhattan": [-74.0, 40.72]
+  },
+  "cases": [
+    {
+      "name": "four groups, picked up",
+      "about": "The paper's Figure 8, left: four queries, two of them of several neighborhoods",
+      "windows": ["8 January", "the week of 6 January", "January", "weekday rush hours", "nights"],
+      "queries": [
+        {"places": ["Harlem", "East Harlem"], "role": "pickup"},
+        {"places": ["Midtown"], "role": "pickup"},
+        {"places": ["Upper East Side"], "role": "pickup"},
+        {"places": ["East Village", "West Village", "Greenwich Village"], "role": "pickup"}
+      ]
+    },
+    {
+      "name": "four groups, dropped off",
+      "about": "The paper's Figure 8, right",
+      "windows": ["8 January", "the week of 6 January", "January", "weekday rush hours", "nights"],
+      "queries": [
+        {"places": ["Harlem", "East Harlem"], "role": "dropoff"},
+        {"places": ["Midtown"], "role": "dropoff"},
+        {"places": ["Upper East Side"], "role": "dropoff"},
+        {"places": ["East Village", "West Village", "Greenwich Village"], "role": "dropoff"}
+      ]
+    },
+    {
+      "name": "four groups, either end",
+      "about": "The same places, with Pickups and Dropoffs both on",
+      "windows": ["8 January", "January", "weekday rush hours"],
+      "queries": [
+        {"places": ["Harlem", "East Harlem"], "role": "both"},
+        {"places": ["Midtown"], "role": "both"},
+        {"places": ["Upper East Side"], "role": "both"},
+        {"places": ["East Village", "West Village", "Greenwich Village"], "role": "both"}
+      ]
+    },
+    {
+      "name": "drawn regions",
+      "about": "One region by each end, and two regions in one query, as the paper's Figure 10 groups the stations",
+      "windows": ["8 January", "January", "weekday rush hours"],
+      "queries": [
+        {"draw": ["Lower Manhattan"], "role": "pickup"},
+        {"draw": ["Lower Manhattan"], "role": "dropoff"},
+        {"draw": ["Lower Manhattan"], "role": "both"},
+        {"draw": ["Penn Station", "Grand Central"], "role": "pickup"}
+      ]
+    },
+    {
+      "name": "arrows",
+      "about": "Between two neighborhoods, from a drawn region to an airport as in the paper's Figure 1, two arrows in one query, and a neighborhood with an arrow as in its Figure 4",
+      "windows": ["8 January", "January", "weekday rush hours"],
+      "queries": [
+        {"draw": ["Lower Manhattan"], "role": "pickup"},
+        {"arrows": [["Midtown", "Harlem"]]},
+        {"arrows": [["Harlem", "Midtown"]]},
+        {"arrows": [["Lower Manhattan", "JFK"]]},
+        {"arrows": [["Lower Manhattan", "LGA"], ["Lower Manhattan", "JFK"]]},
+        {"places": ["Harlem"], "role": "pickup", "arrows": [["Gramercy", "Garment District"]]}
+      ]
+    },
+    {
+      "name": "fare a mile by hour",
+      "about": "The time series shows the hourly mean of an amount in place of the count, as in the paper's Figure 9",
+      "windows": ["the week of 6 January"],
+      "measure": "fare_per_mile",
+      "queries": [
+        {"places": ["Harlem", "East Harlem"], "role": "pickup"},
+        {"places": ["Midtown"], "role": "pickup"}
+      ]
+    },
+    {
+      "name": "all trips",
+      "about": "No query: every trip in the window",
+      "windows": ["8 January", "January", "weekday rush hours"],
+      "queries": []
+    }
+  ]
+}
