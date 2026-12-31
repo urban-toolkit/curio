@@ -100,8 +100,8 @@ def _until(count, draw, width, none):
 
 def _out_of_walls(shapes, low, high, count, rng):
     """Random looks out of walls that face the open, the larger the wall the more. A wall against another building has no
-    window: a metre in front of it, the next one stands."""
-    shapes, sides = shapely.orient_polygons(shapes), [np.empty((0, 7))]
+    window: a metre in front of it, the next one stands. The walls count in one order wherever an outline starts."""
+    shapes, sides = shapely.orient_polygons(shapely.normalize(shapes)), [np.empty((0, 7))]
     for shape, foot, roof in zip(shapes, low, high):
         for polygon in shapely.get_parts(shape):
             for ring in (polygon.exterior, *polygon.interiors):

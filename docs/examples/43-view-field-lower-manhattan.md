@@ -242,7 +242,9 @@ These are findings of this port, not the paper's.
 - **It learns this area alone.** Asked about a place outside the views it read, or higher up, it says that it knows
   nothing there. Another city needs a training of its own.
 - **Another machine learns another network,** as good and not the same. So the numbers of the search differ a
-  little from those here, and the places found are others.
+  little from those here, and the places found are others. The same network finds others there too, since a search
+  starts from random spots, which one corner more in an outline moves. Made again, the 64,020 looks in the open and
+  from the street are the same on every machine we tried, and the 10,000 out of walls are another draw.
 - **OpenStreetMap is the city it sees.** 162 of the 5,086 pieces have no height and count as 6 m, few trees have a
   height or a width, and there are no hills.
 
