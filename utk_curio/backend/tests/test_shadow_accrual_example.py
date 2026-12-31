@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import re
 
 import pytest
@@ -193,6 +194,11 @@ def _shade(tmp_path, name: str, minutes, **more):
     return _ground(tmp_path, name, {"shade_minutes": minutes, "longest_shade_minutes": minutes / 2, "shade_share": minutes / 480}, **more)
 
 
+def _cells(raster) -> list[list]:
+    """The first band of a raster in whole numbers, None in a cell with no value."""
+    return [[None if math.isnan(value) else round(float(value)) for value in row] for row in raster.read(1)]
+
+
 def _parks():
     """Two study areas, of two and one cells, in degrees, one of them named by a number."""
     import geopandas as gpd
@@ -237,7 +243,7 @@ def test_a_change_counts_each_area_and_the_cells_that_both_scenarios_leave_open(
     ]
     raster = change["shade"]
     assert raster.descriptions == ("shade_minutes", "longest_shade_minutes", "shade_share")
-    assert [[None if value != value else round(float(value)) for value in row] for row in raster.read(1)] == [[48, 96, 0], [0, None, 0]]
+    assert _cells(raster) == [[48, 96, 0], [0, None, 0]]
     assert round(float(raster.read(2)[0, 1])) == 48
 
     # Two others by their numbers, where shade goes as well as comes.
@@ -266,7 +272,7 @@ def test_areas_drawn_by_hand_are_told_apart_by_their_names(sao_paulo):
     from shapely.geometry import box
 
     def told(*areas):
-        (x, y), shapes = HERE, {}
+        x, y = HERE
         shapes = [box(x + left, y + low, x + right, y + high) for _name, left, low, right, high in areas]
         drawn = gpd.GeoDataFrame({"name": [name for name, *_ in areas]}, geometry=shapes, crs=ZONE)
         table = run("study-area-shade", drawn, *sao_paulo.values())
@@ -293,7 +299,7 @@ def test_what_a_map_shows_is_one_measure_on_the_ground_and_on_the_buildings(sao_
     buildings = gpd.GeoDataFrame({"building_id": ["a"], "shade_minutes": [300.0], "longest_shade_minutes": [90.0], "minutes": [15]}, geometry=[box(0, 0, 1, 1)], crs=ZONE)
     shown = run("what-to-show", sao_paulo["As built"], buildings, measure="Continuous", least=45)
     assert shown["ground"].descriptions == ("minutes",)
-    assert [[None if value != value else round(float(value)) for value in row] for row in shown["ground"].read(1)] == [[None, 72, 240], [120, 48, 48]]
+    assert _cells(shown["ground"]) == [[None, 72, 240], [120, 48, 48]]
     assert shown["buildings"]["minutes"].tolist() == [90] and shown["buildings"].metadata == {"layerType": "buildings"}
     assert run("what-to-show", sao_paulo["As built"], buildings)["buildings"]["minutes"].tolist() == [300]
 
@@ -302,7 +308,7 @@ def test_what_a_map_shows_is_one_measure_on_the_ground_and_on_the_buildings(sao_
     change = run("change-in-shade", areas, *sao_paulo.values(), before=2, after=3)
     shown = run("what-changed", change, least=40)
     assert list(shown) == ["ground"]
-    assert [[None if value != value else round(float(value)) for value in row] for row in shown["ground"].read(1)] == [[None, -96, None], [-40, None, None]]
+    assert _cells(shown["ground"]) == [[None, -96, None], [-40, None, None]]
 
 
 def test_the_months_are_added_up_and_weighed(tmp_path):
@@ -323,7 +329,7 @@ def test_the_months_are_added_up_and_weighed(tmp_path):
     assert score.descriptions == ("score",)
     whole = sum(share[month] * weight for month, weight in zip(range(1, 13), weights["weight"]))
     assert [round(float(value), 4) for value in score.read(1)[0]][::2] == [round(whole, 4), round(whole / 2, 4)]
-    assert score.read(1)[0, 1] != score.read(1)[0, 1], "a cell under a building has no score"
+    assert math.isnan(score.read(1)[0, 1]), "a cell under a building has no score"
 
 
 def test_weights_are_twelve_and_end_at_one():
