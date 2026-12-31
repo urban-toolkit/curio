@@ -2,8 +2,8 @@
 
 A node's data section loads a gray ``ground`` of the Chicago Loop, 2,000 by
 1,200 metres, and a red sheet ``wet`` over all of it, and another's a ``region``
-in its west, which reaches 100 metres past it. They hand them on to a node of
-two maps side by side, which draw the ground and, in their lens alone, the
+in its south-west, which reaches 100 metres past it. They hand them on to a node
+of two maps side by side, which draw the ground and, in their lens alone, the
 sheet. The first map's lens starts at the region, and the second shares it.
 
 The region is on the node's first circle. autk-db cuts every table to the first
@@ -47,7 +47,7 @@ PLACES, LOADER, MAPS = "lens-region", "lens-tables", "lens-maps"
 GRAY, RED = (128, 128, 128), (200, 0, 0)
 #: The ground's width and height, and the region and the box in degrees the lens starts at, in metres from its south-west corner.
 WIDE, HIGH = 2000, 1200
-REGION, IN_DEGREES = (-100, 300, 400, 700), (1250, 250, 1750, 950)
+REGION, IN_DEGREES = (200, -100, 700, 300), (1250, 250, 1750, 950)
 BBOX = [-87.619427, 41.824666, -87.614935, 41.829370]
 #: How far, in metres, the lens may be from where the pointer dropped it: a map draws the ground at about 5 metres a pixel.
 NEAR = 25
@@ -156,14 +156,14 @@ def test_one_lens_moves_on_both_maps_and_stays_where_a_person_left_it(app_fronte
     assert lens["layers"] == ["wet"], lens
     _assert_red_in_the_lens_alone(page, lens, "at the region")
 
-    # By its inside, on the map that shares it, 900 m east and 200 m north. Then by its north-east corner, on the other.
+    # By its inside, on the map that shares it, 900 m east and 600 m north. Then by its north-east corner, on the other.
     placed = lambda: (page.evaluate("(id) => window.__curio_mapViews(id)", MAPS), node_locator(page, MAPS).bounding_box())  # noqa: E731
     before = placed()
-    _drag(page, 1, lens, (150, 500), (1050, 700))
-    lens = _lens_at(page, (800, 500, 1300, 900), "dragged on the second map")
+    _drag(page, 1, lens, (450, 100), (1350, 700))
+    lens = _lens_at(page, (1100, 500, 1600, 900), "dragged on the second map")
     _assert_red_in_the_lens_alone(page, lens, "dragged")
-    _drag(page, 0, lens, (1300, 900), (1500, 1100))
-    left = (800, 500, 1500, 1100)
+    _drag(page, 0, lens, (1600, 900), (1800, 1100))
+    left = (1100, 500, 1800, 1100)
     lens = _lens_at(page, left, "a corner dragged on the first map")
     _assert_red_in_the_lens_alone(page, lens, "resized")
     assert placed() == before, "dragging the lens moved a map's view, or the node"

@@ -168,7 +168,8 @@ test('says when the place a lens starts at has no rows or no shapes, or cannot b
   expect(node.lastOutput()).toEqual({ code: 'success', content: 'The map has no lens: region, where it starts, has no rows.' });
   expect(grammarRuns[0].spec.map.lens).toEqual({ dataRef: 'region', isSkip: true });
 
-  feed({ rain: [square(0)], humidity: [square(0)], region: [{ ...square(0), geometry: null }] });
+  // An empty shape, as an overlay that finds nothing gives.
+  feed({ rain: [square(0)], humidity: [square(0)], region: [{ ...square(0), geometry: { type: 'Polygon', coordinates: [] } }] });
   const bare = mount('lens-of-no-shapes');
   await bare.run(withLens());
   expect(bare.lastOutput().content).toBe('The map has no lens: region, where it starts, has no row with a shape.');
