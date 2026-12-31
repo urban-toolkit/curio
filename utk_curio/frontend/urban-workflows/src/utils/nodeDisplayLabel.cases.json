@@ -47,8 +47,8 @@
     },
     {
       "name": "no template: a package type in words, without its version",
-      "nodeType": "ai.utk.uhvi/uhvi-zonal-stats@12",
-      "label": "Uhvi Zonal Stats"
+      "nodeType": "test.heat-tools/heat-zonal-stats@12",
+      "label": "Heat Zonal Stats"
     },
     {
       "name": "no template: an unversioned type in words",

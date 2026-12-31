@@ -1,22 +1,24 @@
-"""Playwright E2E for #154: the UHVI package must be installable from the catalog.
+"""Playwright E2E for #154: a catalog package that declares libraries the
+built-in package declares too must be installable from the catalog.
 
-``ai.utk.uhvi@1`` declared ``geopandas ^0.14`` (i.e. ``<1.0.0``) while the
+A shipped package declared ``geopandas ^0.14`` (i.e. ``<1.0.0``) while the
 mandatory ``curio.builtin@1`` declares ``>=1.1.3``. Disjoint, so the resolver
 correctly reported a conflict and the Install button stayed disabled - and it
 could never be resolved, because builtin is ``readOnly`` and refuses to
 uninstall. The dialog's only advice ("uninstall one of the conflicting
-packages") was impossible to follow, and the package ``docs/NODE-CATALOG.md``
-advertises as the one to install to see the packaging flow was unreachable.
+packages") was impossible to follow.
 
 The resolver was right; the manifest was wrong. Unit coverage of that lives in
 ``test_packages/test_resolver.py`` and ``test_packages/test_shipped_catalog.py``.
 What only a browser can show is the part the user actually hit: the dialog's
 conflict banner and its disabled button. So this asserts on those, then lets the
-install round-trip complete.
+install round-trip complete. The package is ``test.heat-tools@1``, planted in the
+catalog for the test: its geopandas, numpy and rasterio floors are lower than the
+built-in package's, whose libraries the stack holds, so pip downloads nothing.
 
 Run::
 
-    CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_uhvi_install_e2e.py -v
+    CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_optional_package_install_e2e.py -v
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from playwright.sync_api import expect
 import pytest
 
 from .utils import (
+    catalog_test_package,
     dismiss_toasts,
     save_workflow_test_screenshot,
     require_owner_view,
@@ -39,8 +42,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.accounts
 
-PKG_DIR = "ai.utk.uhvi@1"
-PKG_NAME = "Urban Heat Vulnerability Index"
+PKG_DIR = "test.heat-tools@1"
 DRAWER_ROOT = '[data-curio-node-catalog-drawer="true"]'
 
 
@@ -48,11 +50,11 @@ def _one_node_spec() -> dict:
     """A single node, so ``_wait_for_reactflow_ready`` has something to fit."""
     return {
         "dataflow": {
-            "name": "UhviInstallBaseline",
+            "name": "OptionalInstallBaseline",
             "task": "",
             "nodes": [
                 {
-                    "id": "uhvi-baseline-node",
+                    "id": "optional-baseline-node",
                     "type": "curio.builtin/python-computation",
                     "x": 420,
                     "y": 300,
@@ -78,10 +80,17 @@ def _drawer(page):
     return dialog
 
 
-def test_the_uhvi_package_installs_without_a_geopandas_conflict(
+@pytest.fixture()
+def heat_tools_in_catalog(current_server):
+    with catalog_test_package(current_server, PKG_DIR):
+        yield PKG_DIR
+
+
+def test_an_optional_package_installs_without_a_geopandas_conflict(
     app_frontend: "FrontendPage",
     current_server: str,
     page,
+    heat_tools_in_catalog,
 ):
     # Drawers slide via translate3d, so reduced motion is what makes
     # `to_be_visible` a real gate rather than a race.
@@ -90,9 +99,9 @@ def test_the_uhvi_package_installs_without_a_geopandas_conflict(
         page,
         frontend_url=app_frontend.base_url,
         backend_url=current_server,
-        name="UHVI Installer",
-        username="uhvi_installer",
-        project_name="UHVI Install",
+        name="Package Installer",
+        username="package_installer",
+        project_name="Package Install",
         project_spec=_one_node_spec(),
     )
     require_owner_view(page)
@@ -130,7 +139,7 @@ def test_the_uhvi_package_installs_without_a_geopandas_conflict(
 
     dialog_text = install_dialog.inner_text()
     assert "Dependency conflicts" not in dialog_text, (
-        "the install dialog still reports dependency conflicts, so UHVI cannot be "
+        "the install dialog still reports dependency conflicts, so the package cannot be "
         "added alongside the mandatory built-in package (#154):\n" + dialog_text
     )
 
@@ -146,8 +155,8 @@ def test_the_uhvi_package_installs_without_a_geopandas_conflict(
     # Baseline captured with the dialog open and the button live - the state the
     # issue was filed about, and the one no locator assertion can show.
     save_workflow_test_screenshot(
-        page, "uhvi-install",
-        test_name="test_the_uhvi_package_installs_without_a_geopandas_conflict",
+        page, "optional-package-install",
+        test_name="test_an_optional_package_installs_without_a_geopandas_conflict",
     )
 
     # 3. And it actually installs.

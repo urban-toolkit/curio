@@ -1,15 +1,16 @@
 # `curio.rasterization@1`: Rasterization
 
-SCOUT's raster nodes in Curio, ported from
-[SCOUT](https://github.com/urban-toolkit/scout). The **Raster Calculator** runs
-one operation over rasters on one grid, cell by cell or a raster's statistics.
-**Rasterize Buildings** is SCOUT's building rasterizer ("OSM vector to raster",
-`backend/compute/raster_conversion`): it draws each building's height into map
-tiles and joins the tiles into one raster, which an Autark map draws and SCOUT's
-Deep Umbra shadow model reads.
+Raster nodes: two of SCOUT's, ported from
+[SCOUT](https://github.com/urban-toolkit/scout), and one of Curio's. The
+**Raster Calculator** runs one operation over rasters on one grid, cell by cell
+or a raster's statistics. **Rasterize Buildings** is SCOUT's building rasterizer
+("OSM vector to raster", `backend/compute/raster_conversion`): it draws each
+building's height into map tiles and joins the tiles into one raster, which an
+Autark map draws and SCOUT's Deep Umbra shadow model reads. **Zonal Mean** gives
+each polygon of a layer the mean of a raster under it.
 
 Once the package is in a dataflow (**Add to project** in the Node Catalog
-drawer), its two nodes are under **Rasterization** in the Tools panel's **Node
+drawer), its three nodes are under **Rasterization** in the Tools panel's **Node
 Catalog** dropdown.
 
 ## Nodes
@@ -18,6 +19,7 @@ Catalog** dropdown.
 |---|---|---|---|
 | `curio.rasterization/raster-calculator` | Raster Calculator | One to three RASTERs on one grid, one per input circle; a GeoDataFrame on a circle is a layer its code reads as zones or a mask, and a JSON value one its code reads as it is, such as a region's corners | One RASTER, or a DATAFRAME of one row of statistics |
 | `curio.rasterization/rasterize-buildings` | Rasterize Buildings | A buildings GeoDataFrame: polygons, a CRS and a column of heights in metres | One RASTER of heights in metres |
+| `curio.rasterization/zonal-mean` | Zonal Mean | One RASTER and one GeoDataFrame of polygons, on its two input circles in either order | The polygons, with their columns and `mean` |
 
 ## Raster Calculator
 
@@ -55,10 +57,12 @@ option.
 
 The functions are the package's module, `scout_rasters`: `raster_algebra`
 holds the operations and the statistics, `web_tiles` the web map tile helpers
-`tile_bounds` and `mosaic_web_tiles`, and `mosaic` the mosaics:
+`tile_bounds` and `mosaic_web_tiles`, `zones` the means under polygons, and
+`mosaic` the mosaics:
 
 | Function | What it does |
 |---|---|
+| `zonal_mean(first, second)` | The mean of a raster's first band under each polygon of a GeoDataFrame, as the polygons' `mean`; the raster and the polygons come in either order |
 | `mosaic_rasters(tiles, path, *, crs, dtype, ...)` | Rasters that lie on one grid side by side in one raster at `path`: a GDAL VRT that points at their files when every tile names its file, a GeoTIFF of their cells when every tile holds its cells |
 | `mosaic_collection(tiles, output_file)` | A raster collection's rows side by side in one VRT that `output_file(name)` places, opened; it names the first way the tiles differ in CRS, resolution, bands, data type or no-data value |
 
@@ -111,6 +115,32 @@ else 3.4 m a level of its `levels` or `building:levels`, and else 6 m above its
 base (`min_height`, or 3.4 m a level of `min_level` or `building:min_level`). A
 building taller than the maximum height is drawn at the maximum.
 
+## Zonal Mean
+
+The mean of a raster under each polygon of a layer, such as the heat of each
+census tract:
+
+```python
+from scout_rasters.zones import zonal_mean
+
+return zonal_mean(input_0, input_1)
+```
+
+```
+[ Data Loading: raster ] ───┐
+                            ├──► [ Zonal Mean ] ──► the polygons with their mean
+[ Data Loading: polygons ] ─┘
+```
+
+- The raster and the polygons go on its two input circles, in either order.
+- The polygons can be in any coordinate system. They keep it, their columns and
+  their order, and gain `mean`.
+- A cell counts toward a polygon when its center is in it, and a cell with no
+  value counts toward none. A polygon over no cell with a value, or a row with
+  no shape, has no mean.
+
+`rasterstats` finds the cells and takes the mean.
+
 ## Dataflows
 
 ```
@@ -135,13 +165,14 @@ waterways, two layers, as zones and a mask.
 The package ships one skill for Curio's agents,
 [`skills/rasterization/SKILL.md`](skills/rasterization/SKILL.md): which of its
 nodes does what, the Raster Calculator's calls and its rules on grids, masks and
-zones, and what Rasterize Buildings writes. Every agent on a dataflow that uses
-Rasterization lists it, and a run that writes one of its two nodes is handed it
+zones, what Rasterize Buildings writes, and what Zonal Mean takes and gives.
+Every agent on a dataflow that uses Rasterization lists it, and a run that
+writes one of its three nodes is handed it
 ([a package's skills](../../docs/NODE-CATALOG.md#6-the-manifest)).
 
 ## Setup
 
 Curio installs the package's Python libraries with it: `datashader`,
-`spatialpandas`, `dask`, `rasterio`, `geopandas`, `numpy`, `pandas`, `pillow`,
-`pyarrow`, `pyproj` and `shapely`. The raster nodes use them. The package is installed for you when Curio starts with
+`spatialpandas`, `dask`, `rasterio`, `rasterstats`, `geopandas`, `numpy`,
+`pandas`, `pillow`, `pyarrow`, `pyproj` and `shapely`. The raster nodes use them. The package is installed for you when Curio starts with
 `--with-examples`; otherwise add it from the Node Catalog.

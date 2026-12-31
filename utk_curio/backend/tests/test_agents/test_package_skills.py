@@ -259,7 +259,7 @@ def test_a_run_writing_a_package_node_is_handed_its_packages_skill_and_one_writi
 
 
 def test_every_template_of_both_packages_is_handed_its_skill_and_every_agent_on_their_dataflow_lists_them(tmp_curio):
-    """Each of Rasterization's two templates and of the Vega-Lite package's
+    """Each of Rasterization's three templates and of the Vega-Lite package's
     fifteen, versioned or not, is handed its own package's skill and not the
     other's; so is a mode that reads a dataflow holding both packages' nodes,
     in the lockfile's order. A dataflow that uses both with none of their
@@ -268,7 +268,7 @@ def test_every_template_of_both_packages_is_handed_its_skill_and_every_agent_on_
     skill_runs = _skill_runs()
     _store_packages(KEY)
     spec = {"dataflow": {"packages": PACKAGES, "nodes": PACKAGE_NODES, "edges": []}}
-    for folder, skill, count, other in ((RASTERIZATION_DIR, "rasterization", 2, "vega-lite-charts"),
+    for folder, skill, count, other in ((RASTERIZATION_DIR, "rasterization", 3, "vega-lite-charts"),
                                         (VEGA_LITE_DIR, "vega-lite-charts", 15, "rasterization")):
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         templates = [template["id"] for template in manifest["templates"]]

@@ -34,9 +34,6 @@ CATALOG = REPO / "packages"
 #: Every declaration the shipped packages make, by ``(package folder, template
 #: id)``, the template id None for one at the top of the manifest.
 SHIPPED = {
-    # UHVI Zonal Stats and UTCI from raster + weather: what the imports in
-    # their code gave before it became a call into their package's module.
-    ("ai.utk.uhvi@1", "uhvi-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     # Activity Pulses finds the peaks of its grids by their persistence, and
     # draws the places as points.
     ("curio.activity-pulses@1", None): {"tags": ["Topology"], "dataTypes": ["Rasters", "Geometries"]},
@@ -56,19 +53,18 @@ SHIPPED = {
     # OpenStreetMap Buildings: its code is a call into its package's module.
     ("curio.openstreetmap@1", "openstreetmap-buildings"): {"dataTypes": ["Geometries", "OpenStreetMap"]},
     ("curio.parcel-history@1", "link-lots"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Geometries"]},
-    # Rasterization: SCOUT on every node, Rasters on its two raster nodes. The
+    # Rasterization: SCOUT on SCOUT's two nodes, Rasters on its three. The
     # Vega-Lite package declares none: its charts are not SCOUT's.
-    ("curio.rasterization@1", None): {"tags": ["SCOUT"]},
-    ("curio.rasterization@1", "raster-calculator"): {"dataTypes": ["Rasters"]},
-    ("curio.rasterization@1", "rasterize-buildings"): {"dataTypes": ["Rasters"]},
+    ("curio.rasterization@1", "raster-calculator"): {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+    ("curio.rasterization@1", "rasterize-buildings"): {"tags": ["SCOUT"], "dataTypes": ["Rasters"]},
+    ("curio.rasterization@1", "zonal-mean"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     # Match Trips: a table of trips and layers of shapes, in its package's module.
     ("curio.trips@1", "match-trips"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries"]},
-    ("curio.weather@1", "utci-compute"): {"dataTypes": ["Rasters"]},
-    # Weather's loaders: what the imports in their code gave before it became
-    # one read of the Data Catalog, which example 09's placement holds.
-    ("curio.weather@1", "mrt-load"): {"dataTypes": ["Rasters"]},
-    ("curio.weather@1", "weather-load"): {"tags": ["Pandas"], "dataTypes": ["Tables"]},
-    ("curio.weather@1", "census-load"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries"]},
+    # Weather: UTCI from raster + weather reads its hour from a pandas table,
+    # and UTCI Zonal Mean takes and gives a GeoDataFrame, which example 09's
+    # placement holds.
+    ("curio.weather@1", "utci-compute"): {"tags": ["Pandas"], "dataTypes": ["Rasters"]},
+    ("curio.weather@1", "utci-zonal"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries"]},
     # The segmentation models: what their type gave from the category table
     # until the table named no model type. SAM 3 and Tile2Net run torch in
     # their package's module, which no import in node code shows; Tile2Net

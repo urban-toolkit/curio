@@ -11,10 +11,11 @@ instead of writing GeoJSON and CSV files.
 What Curio does instead of SCOUT:
 
 - The roads are a Curio roads layer (road_graph.py), not SCOUT's pickled
-  Chicago graph, and the weather is the Data Catalog's SCOUT WRF group, a
-  NetCDF file per variable. SCOUT's ``load_static.DataLoader`` is not ported:
-  ``cut_graph`` is its graph cut, and its masked weather slices fed only the
-  training SCOUT runs when its model file is missing.
+  Chicago graph, and the weather is the forecast the node loads, a NetCDF file
+  per variable, each open as an xarray Dataset, not SCOUT's own files. SCOUT's
+  ``load_static.DataLoader`` is not ported: ``cut_graph`` is its graph cut, and
+  its masked weather slices fed only the training SCOUT runs when its model
+  file is missing.
 - The routes are a GeoDataFrame an Autark map draws, and their metrics a table
   the Vega-Lite package's charts draw.
 - ``GNN_weight_calculations`` runs the weather GNN, a model Curio loads, and
@@ -61,12 +62,10 @@ first line has one. Comment and docstring lines, and lines that differ from
 SCOUT's only in quotes, spacing, line breaks, order or punctuation, have none.
 """
 
-from contextlib import ExitStack  # Curio: Every call reads the weather at its own start time
 from datetime import datetime, timedelta, timezone as _utc_zone  # Curio: A start time is local time in the weather's time zone
 from zoneinfo import ZoneInfo  # Curio: A start time is local time in the weather's time zone
 
 import geopandas as gpd
-import netCDF4 as nc  # Curio: the weather is the Data Catalog's SCOUT WRF group, a NetCDF file per variable
 import networkx as nx
 import osmnx as ox
 import pandas as pd
@@ -81,7 +80,7 @@ __all__ = []  # Curio: __all__ names nothing
 #: SCOUT's route modes.
 MODES = ("Default weights", "Custom weights", "Single-factor weights")  # Curio: A mode SCOUT does not have is refused at once
 #: The weather variables: SCOUT's file names, which are the variables' own.
-WEATHER_VARIABLES = ("RAIN", "T2", "WSPD10", "WDIR10", "RH2")  # Curio: the weather is the Data Catalog's SCOUT WRF group, a NetCDF file per variable
+WEATHER_VARIABLES = ("RAIN", "T2", "WSPD10", "WDIR10", "RH2")  # Curio: the weather is the forecast the node loads, a NetCDF file per variable
 #: The minutes between two steps of the weather (SCOUT's WRF files are hourly).
 STEP_MINUTES = 60  # Curio: A start time is local time in the weather's time zone and reads the hourly step it falls in
 #: The metrics SCOUT gives each route, in its order.
@@ -138,8 +137,8 @@ def plan_weather_route(graph, bounds, weather, model, origin_, destination_, mod
     """SCOUT's routing, from the graph's bounds to its routes.
 
     *graph* is the road graph and *bounds* its ``(xmin, ymin, xmax, ymax)``;
-    *weather* maps RAIN, T2, WSPD10, WDIR10 and RH2 to their NetCDF files and
-    *model* is the weather GNN (``curio_load_model("model.scout.weather-gnn")``,
+    *weather* maps RAIN, T2, WSPD10, WDIR10 and RH2 to their NetCDF files, each
+    open as an xarray Dataset, and *model* is the weather GNN (``curio_load_model("model.scout.weather-gnn")``,
     or anything whose ``path`` is its ONNX file). The trip starts in step
     *time_index* of the weather, *minutes_into_step* minutes in.
 
@@ -181,59 +180,55 @@ def plan_weather_route(graph, bounds, weather, model, origin_, destination_, mod
     # The graph SCOUT routes on
     G = cut_graph(graph, (xmin, ymin, xmax, ymax))  # Curio: cut_graph is its graph cut
 
-    with ExitStack() as files:  # Curio: Every call reads the weather at its own start time
-        # The weather, a NetCDF file per variable
-        datasets = {name: files.enter_context(nc.Dataset(weather[name])) for name in WEATHER_VARIABLES}  # Curio: the weather is the Data Catalog's SCOUT WRF group, a NetCDF file per variable
+    # Obtain valid origin and destination points
+    orig_node = ox.distance.nearest_nodes(G, X=origin[1], Y=origin[0])
+    dest_node = ox.distance.nearest_nodes(G, X=destination[1], Y=destination[0])
 
-        # Obtain valid origin and destination points
-        orig_node = ox.distance.nearest_nodes(G, X=origin[1], Y=origin[0])
-        dest_node = ox.distance.nearest_nodes(G, X=destination[1], Y=destination[0])
+    # Calculate isochrones
+    route = nx.shortest_path(G, orig_node, dest_node, weight="travel_time")
+    trip_times_seconds = calculate_isochrones(G, orig_node, route)
 
-        # Calculate isochrones
-        route = nx.shortest_path(G, orig_node, dest_node, weight="travel_time")
-        trip_times_seconds = calculate_isochrones(G, orig_node, route)
+    # In the optimized mode we always use the default weights
+    if mode == "Default weights":
+        rain_weight = 0.85834
+        heat_weight = 0.02850
+        humidity_weight = 0.09648
+        wind_weight = 0.01657
+    # In maps mode we are able to create a (for example) rain + heat aware path, so we need to check that the sum of weights is less than 1.0
+    elif mode == "Custom weights":
+        rain_weight = weather_weights[weather_conditions.index('rain')] if 'rain' in weather_conditions else 0
+        heat_weight = weather_weights[weather_conditions.index('heat')] if 'heat' in weather_conditions else 0
+        wind_weight = weather_weights[weather_conditions.index('wind')] if 'wind' in weather_conditions else 0
+        humidity_weight = weather_weights[weather_conditions.index('humidity')] if 'humidity' in weather_conditions else 0
+        if sum(weather_weights) > 1.0:
+            raise ValueError("In 'Custom weights' mode, the weather weights must add up to at most 1.0.")  # Curio: The weight errors name the modes
+    # In variable mode we just assign the weights as per user input as long as they are between 0 and 1
+    else:
+        rain_weight = weather_weights[weather_conditions.index('rain')] if 'rain' in weather_conditions else 0
+        heat_weight = weather_weights[weather_conditions.index('heat')] if 'heat' in weather_conditions else 0
+        wind_weight = weather_weights[weather_conditions.index('wind')] if 'wind' in weather_conditions else 0
+        humidity_weight = weather_weights[weather_conditions.index('humidity')] if 'humidity' in weather_conditions else 0
 
-        # In the optimized mode we always use the default weights
-        if mode == "Default weights":
-            rain_weight = 0.85834
-            heat_weight = 0.02850
-            humidity_weight = 0.09648
-            wind_weight = 0.01657
-        # In maps mode we are able to create a (for example) rain + heat aware path, so we need to check that the sum of weights is less than 1.0
-        elif mode == "Custom weights":
-            rain_weight = weather_weights[weather_conditions.index('rain')] if 'rain' in weather_conditions else 0
-            heat_weight = weather_weights[weather_conditions.index('heat')] if 'heat' in weather_conditions else 0
-            wind_weight = weather_weights[weather_conditions.index('wind')] if 'wind' in weather_conditions else 0
-            humidity_weight = weather_weights[weather_conditions.index('humidity')] if 'humidity' in weather_conditions else 0
-            if sum(weather_weights) > 1.0:
-                raise ValueError("In 'Custom weights' mode, the weather weights must add up to at most 1.0.")  # Curio: The weight errors name the modes
-        # In variable mode we just assign the weights as per user input as long as they are between 0 and 1
-        else:
-            rain_weight = weather_weights[weather_conditions.index('rain')] if 'rain' in weather_conditions else 0
-            heat_weight = weather_weights[weather_conditions.index('heat')] if 'heat' in weather_conditions else 0
-            wind_weight = weather_weights[weather_conditions.index('wind')] if 'wind' in weather_conditions else 0
-            humidity_weight = weather_weights[weather_conditions.index('humidity')] if 'humidity' in weather_conditions else 0
+        if (rain_weight < 0 or rain_weight > 1 or
+            heat_weight < 0 or heat_weight > 1 or
+            wind_weight < 0 or wind_weight > 1 or
+            humidity_weight < 0 or humidity_weight > 1):
+            raise ValueError("In 'Single-factor weights' mode, each weather weight must be between 0 and 1.")  # Curio: The weight errors name the modes
 
-            if (rain_weight < 0 or rain_weight > 1 or
-                heat_weight < 0 or heat_weight > 1 or
-                wind_weight < 0 or wind_weight > 1 or
-                humidity_weight < 0 or humidity_weight > 1):
-                raise ValueError("In 'Single-factor weights' mode, each weather weight must be between 0 and 1.")  # Curio: The weight errors name the modes
-
-        gnn = GNN_weight_calculations(G,  # Curio: SCOUT's load_static.DataLoader is not ported; returns the GNN's input and output
-                                      rain_ds=datasets["RAIN"],
-                                      heat_ds=datasets["T2"],
-                                      wind_speed_ds=datasets["WSPD10"],
-                                      wind_dir_ds=datasets["WDIR10"],
-                                      humidity_ds=datasets["RH2"],
-                                      time=time,
-                                      trip_time_seconds=trip_times_seconds,
-                                      rain_weight=rain_weight,
-                                      heat_weight=heat_weight,
-                                      wind_weight=wind_weight,
-                                      humidity_weight=humidity_weight,
-                                      model=model,  # Curio: GNN_weight_calculations runs the weather GNN, a model Curio loads
-                                      minutes_into_step=minutes_into_step)  # Curio: A start time is local time in the weather's time zone and reads the hourly step it falls in
+    gnn = GNN_weight_calculations(G,  # Curio: SCOUT's load_static.DataLoader is not ported; returns the GNN's input and output
+                                  rain_ds=weather["RAIN"],
+                                  heat_ds=weather["T2"],
+                                  wind_speed_ds=weather["WSPD10"],
+                                  wind_dir_ds=weather["WDIR10"],
+                                  humidity_ds=weather["RH2"],
+                                  time=time,
+                                  trip_time_seconds=trip_times_seconds,
+                                  rain_weight=rain_weight,
+                                  heat_weight=heat_weight,
+                                  wind_weight=wind_weight,
+                                  humidity_weight=humidity_weight,
+                                  model=model,  # Curio: GNN_weight_calculations runs the weather GNN, a model Curio loads
+                                  minutes_into_step=minutes_into_step)  # Curio: A start time is local time in the weather's time zone and reads the hourly step it falls in
 
     routes_data = []
 
@@ -310,15 +305,20 @@ def calculate_weather_route(roads, weather, model, origin_, destination_, mode="
     """SCOUT's weather-aware routes over a roads layer: ``(routes, metrics)``.
 
     *roads* is a Curio roads layer (see road_graph.py); the routes run inside
-    its bounds. *weather* maps RAIN, T2, WSPD10, WDIR10 and RH2 to their NetCDF
-    files, *model* is the weather GNN (as ``plan_weather_route`` takes it), and *time_* is
-    the start time, local time in the weather's time zone (its ``timezone``
-    attribute, else UTC).
+    its bounds. *weather* is the forecast, RAIN, T2, WSPD10, WDIR10 and RH2 as
+    ``curio_load_data`` gives a group of their NetCDF files: a dict of open
+    xarray Datasets by variable. *model* is the weather GNN (as
+    ``plan_weather_route`` takes it), and *time_* is the start time, local time
+    in the weather's time zone (its ``timezone`` attribute, else UTC).
     """
-    with nc.Dataset(weather["RAIN"]) as ds:  # Curio: A start time is local time in the weather's time zone
-        start_date = ds.getncattr("START_DATE")
-        time_zone = ds.getncattr("timezone") if "timezone" in ds.ncattrs() else "UTC"
-        steps = len(ds.dimensions["Time"])
+    missing = [name for name in WEATHER_VARIABLES if not isinstance(weather, dict) or name not in weather]  # Curio: the weather is the forecast the node loads, a NetCDF file per variable
+    if missing:
+        raise ValueError(
+            f"The forecast has no {', '.join(missing)}. It is a group of NetCDF files, one for each of "
+            f"{', '.join(WEATHER_VARIABLES)}."
+        )
+    rain_ = weather["RAIN"]  # Curio: A start time is local time in the weather's time zone
+    start_date, time_zone, steps = rain_.attrs["START_DATE"], rain_.attrs.get("timezone", "UTC"), rain_.sizes["Time"]
     time_index, minutes_into_step = weather_time_index(time_, start_date, time_zone, steps)  # Curio: A start time is local time in the weather's time zone and reads the hourly step it falls in
     G, bounds = road_graph(roads)  # Curio: The roads are a Curio roads layer (road_graph.py)
     plan = plan_weather_route(G, bounds, weather, model, origin_, destination_, mode=mode,  # Curio: SCOUT's calculate_weather_route is split in two

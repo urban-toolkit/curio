@@ -16,7 +16,7 @@ shows for a given prop set.
 out after (the ``ui_node_in_catalog`` fixture), is the ONLY package a test may
 install: it declares no python dependencies, so nothing shells out to pip.
 ``curio.weather@1``,
-``ai.utk.uhvi@1`` and ``model.curio.ddrnet23-slim@1`` pull
+``curio.ensembles@1`` and ``model.curio.ddrnet23-slim@1`` pull
 rasterio/geopandas/onnxruntime through a synchronous call capped at 30 minutes, and
 the resulting user-store copy makes every later ``curio start`` re-resolve them
 (``utk_curio/cli/dependencies.py`` walks every user store on boot and exits on pip failure).

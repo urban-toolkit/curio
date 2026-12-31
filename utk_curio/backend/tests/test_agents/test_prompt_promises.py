@@ -498,7 +498,7 @@ def test_a_spec_is_kept_as_it_is_and_a_templates_widgets_set_in_a_plan_or_a_node
     assert len(charts) == 15, charts
     rasters = [(where, text) for where, text in texts
                if where.startswith("curio.rasterization/") and where.endswith(", its description")]
-    assert len(rasters) == 2, rasters
+    assert len(rasters) == 3, rasters
     unsaid = [(where, claim) for where, text in texts for claim in _claims(text) if _IN_BOTH not in claim]
     assert not unsaid, (
         "these tell an agent to keep a spec as it is or to set a template's widgets, which a plan and a "

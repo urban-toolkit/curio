@@ -75,7 +75,7 @@ import UpMenu from "../../components/menus/top/UpMenu";
 
 const SHARED = "3f2b8c1e-5d4a-4c3b-9a2e-1f0e9d8c7b6a";
 /** The copy's dataflow, which uses a package the account lacked. */
-const COPIED = { dataflow: { nodes: [], edges: [], packages: ["ai.urbanlab.uhvi@1"] } };
+const COPIED = { dataflow: { nodes: [], edges: [], packages: ["curio.weather@1"] } };
 
 function sharedView() {
   return {

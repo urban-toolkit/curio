@@ -85,7 +85,7 @@ over the image. What the image shows, who sees it and its limits are in
 [Large rasters as map tiles](../../docs/USAGE.md#large-rasters-as-map-tiles).
 
 **Mosaic Rasters** makes one raster of the collection, for a node that reads
-one, such as Raster Calculator or UHVI Zonal Stats.
+one, such as Raster Calculator or Zonal Mean.
 
 ## Functions
 
@@ -129,7 +129,7 @@ with `read_video_frames`.
 [ Data Loading: a walk ] ──► [ Split Video ] ──► [ Simple View: a block per card ]
 [ Python Computation: where each block starts ] ──► [ Split Video's bottom circle ]
 [ Data Loading: orthoimagery ] ──► [ Python Computation: keep one year ] ──► [ Mosaic Map ]
-[ Python Computation: keep one year ] ──► [ Mosaic Rasters ] ──► [ UHVI Zonal Stats ]
+[ Python Computation: keep one year ] ──► [ Mosaic Rasters ] ──► [ Zonal Mean ]
 ```
 
 ## Files
