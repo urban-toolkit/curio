@@ -540,7 +540,7 @@ def one_map(title: str, values: int, lens: int, colors: dict, lens_colors: dict)
         "layerRefs": [
             {"dataRef": f"[!! input_{values} !!]", "title": title, "getFnv": "band_1", **colors, "transferFunction": ZERO_IS_CLEAR, "legend": "[!! hidden !!]"},
             {"dataRef": "area", "title": "No value in the lens", "color": "#b5b5b5", "stroke": False, "isSkip": "[!! hidden !!]"},
-            {"dataRef": f"[!! input_{lens} !!]", "title": f"{title}, inside the lens", "getFnv": "band_1", **lens_colors,
+            {"dataRef": f"[!! input_{lens} !!]", "title": f"Lens on {title.lower()}", "getFnv": "band_1", **lens_colors,
              "transferFunction": {"opacityMin": 1, "opacityMax": 1}, "isSkip": "[!! hidden !!]"},
             EXTENT, BORDERS, EDGE,
         ],
@@ -665,7 +665,7 @@ TILES = {
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),
         CALCULATOR: (570, 260), ENSEMBLE_MAP: (570, 330), OVER_TIME: (570, 330)}
 SIZES = {
-    "runs-guide": (570, 480), "measure-settings": (570, 620), "three-maps": (1240, 500), "region-map": (700, 520),
+    "runs-guide": (570, 400), "measure-settings": (570, 400), "three-maps": (1240, 500), "region-map": (700, 520),
     "shown-now": (1100, 190), "run-matrices": (1400, 400), "scheme-lines": (760, 500), "time-values": (640, 290), "interval-bars": (600, 760),
 }
 

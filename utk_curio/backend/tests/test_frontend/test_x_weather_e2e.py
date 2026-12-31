@@ -258,7 +258,7 @@ class TestHeavyRain:
                 # The lens changes the region alone, on each map, and its scale takes the legend's place.
                 before = [_picture(seen, view) for view in range(3)]
                 node_locator(seen, MAPS).get_by_role("checkbox").uncheck()
-                visitor.waits_for("the lens", lambda: assert_map_legend(seen, MAPS, "Map 2, inside the lens", [0, 100], view=1))
+                visitor.waits_for("the lens", lambda: assert_map_legend(seen, MAPS, "Lens on map 2", [0, 100], view=1))
                 for view, was in enumerate(before):
                     left, top, right, bottom = _moved(was, _picture(seen, view)) or (0, 0, 0, 1)
                     assert (right - left) / (bottom - top) == pytest.approx(REGION_SHAPE, rel=0.06), f"map {view} changed in {(left, top, right, bottom)}"

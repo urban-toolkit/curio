@@ -184,7 +184,7 @@ shows, come a gray sheet and the second variable, both in the region alone.
       "layerRefs": [
         { "dataRef": "[!! input_0 !!]", "title": "Map 1", "getFnv": "band_1", "colorMapRange": [!! scale !!] },
         { "dataRef": "area", "color": "#b5b5b5", "isSkip": [!! hidden !!] },
-        { "dataRef": "[!! input_3 !!]", "title": "Map 1, inside the lens", "colorMapRange": [!! lens_scale !!], "isSkip": [!! hidden !!] }
+        { "dataRef": "[!! input_3 !!]", "title": "Lens on map 1", "colorMapRange": [!! lens_scale !!], "isSkip": [!! hidden !!] }
       ]
     }
   ]
