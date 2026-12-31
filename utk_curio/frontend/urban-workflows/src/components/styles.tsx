@@ -162,12 +162,11 @@ export const NodeContainer = ({
     const sizeLocked = useSharedView();
     const saveOutputDataset = resolveSaveOutputDataset(data, defaultSaveOutputDataset);
     // Nodes created from the dataset palette load an installed listing and can't
-    // regenerate a dataset — hide the save toggle and show the dataset chip instead.
+    // regenerate a dataset: they have a DATASET pill, and no Save output.
     const datasetPaletteNode = isDatasetPaletteNode(data);
     // Producer linkage: if this node generated an installed computed dataset, show
     // an OUTPUT chip linking to its palette row. Derived from the catalog (not
-    // stamped) so it tracks install/uninstall. Distinct from the save-lock above —
-    // producer nodes keep their save toggle.
+    // stamped) so it tracks install/uninstall. Such a node keeps its Save output.
     const { installedComputedByProducer: producerByNode, datasetsById } = useDatasetPalette();
     const producerDataset = producerByNode.get(nodeId);
     // A node a dataset was dropped onto reads it too, so it gets a DATASET
@@ -244,8 +243,8 @@ export const NodeContainer = ({
     useEffect(() => {
         setChipBox(minimizedChipBox({ minimizedWidth: data.minimizedWidth, minimizedHeight: data.minimizedHeight }));
     }, [data.minimizedWidth, data.minimizedHeight]);
-    // Hover state for the minimized chip's delete control (noContent nodes have
-    // no header band to put it in).
+    // Whether the pointer is over the chip, whose menu button an icon-only node
+    // shows then: it has no header to hold one.
     const [chipHovered, setChipHovered] = useState(false);
     const shownMinimized = minimized && !notebookCell;
     const boxWidth = notebookCell && cellBox ? cellBox.width : currentNodeWidth;
@@ -1155,7 +1154,7 @@ export const getNodeContainerStyles = (
         dashboardOn?: boolean;
         suggested?: boolean;
         acceptable?: boolean;
-        /** The resolved descriptor's category, the one the title-bar pill shows. */
+        /** The resolved descriptor's category, which tints its icon too. */
         category?: NodeCategory | null;
         /** The node is a notebook cell. */
         notebookCell?: boolean;
@@ -1163,9 +1162,9 @@ export const getNodeContainerStyles = (
         selected?: boolean;
     } = {},
 ): CSS.Properties => {
-    // Node border colour = node category, the same one the pill in the node's
-    // own title bar shows: the resolved descriptor's. Keyed off the type alone,
-    // every package node was grey beside a coloured pill (#524).
+    // Node border colour = node category, the same one the tile of its icon is
+    // tinted in: the resolved descriptor's. Keyed off the type alone, every
+    // package node was grey beside a coloured header (#524).
     const accent = colorForCategory(state.category);
     const base: CSS.Properties = {
         position: "relative",

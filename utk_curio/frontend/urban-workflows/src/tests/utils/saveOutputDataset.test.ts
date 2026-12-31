@@ -149,7 +149,7 @@ describe('a package chart that draws with Vega-Lite saves nothing of its own', (
     expect(isNonProducingNodeType('curio.vega-lite/donuts')).toBe(true);
   });
 
-  test('its footer has no save toggle', () => {
+  test('its menu has no Save output', () => {
     expect(showsSaveOutputToggle({ nodeType: VEGA_LITE_TEMPLATE }, false)).toBe(false);
   });
 
@@ -212,7 +212,7 @@ describe("DATA_POOL is a save-trigger extra, not a shared sink", () => {
 
 describe('a Data Export saves no dataset of its own', () => {
   // Its output is the name of the file its code wrote, no dataset: its
-  // footer has no save toggle, and a run or a save never installs it.
+  // menu has no Save output, and a run or a save never installs it.
   const { isNonProducingNodeType, showsSaveOutputToggle } = require('../../utils/saveOutputDataset');
 
   test('it is a sink, versioned or not', () => {
@@ -220,7 +220,7 @@ describe('a Data Export saves no dataset of its own', () => {
     expect(isNonProducingNodeType('curio.builtin/data-export@1')).toBe(true);
   });
 
-  test('its footer has no save toggle', () => {
+  test('its menu has no Save output', () => {
     expect(showsSaveOutputToggle({ nodeType: 'curio.builtin/data-export@1' }, false)).toBe(false);
   });
 
