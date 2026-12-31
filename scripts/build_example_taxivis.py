@@ -282,8 +282,9 @@ places["trips that end"] = (ends / trips["share"].iloc[0]).round()
 # With fewer than 50 ends in the file, there are too few trips to say. The map colors those as if in balance, under a gray.
 places["{BALANCE}"] = (100 * starts / ends.where(ends >= 50)).round(1)
 places["color"] = places["{BALANCE}"].fillna(100)
-# All fares over all kilometres, and the mean of the trips that start there.
-places["fare a km"] = (starting["fare"].sum(min_count=1) / starting["distance"].sum()).round(2)
+# Of the trips that start there: all fares over all kilometres, of those with both on record, and two means.
+both = trips[trips["fare"].notna() & trips["distance"].notna()].groupby("start_place")[["fare", "distance"]].sum()
+places["fare a km"] = (both["fare"] / both["distance"].where(both["distance"] > 0)).round(2)
 places["tip a trip"] = starting["tip"].mean().round(2)
 places["minutes a trip"] = starting["minutes"].mean().round(1)
 
