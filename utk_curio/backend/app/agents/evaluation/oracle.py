@@ -206,6 +206,8 @@ def plan_for(
                     "interaction edge; interaction links carry no input port",
                 )
             entry["toHandle"] = slot_handle_id(int(slot))
+        # The views that two interaction edges between the same nodes join.
+        entry |= {end: str(edge[end]) for end in ("fromView", "toView") if edge.get(end)}
         edges.append(entry)
     return OraclePlan(goal=goal, nodes=tuple(nodes), edges=tuple(edges))
 

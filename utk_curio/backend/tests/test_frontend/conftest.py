@@ -232,6 +232,10 @@ WORKFLOW_FILES = [
     # two scenarios, one for each of two maps, three maps in one node, and five
     # charts. test-gpu runs it, over a street map drawn for the tests.
     "docs/examples/49-x-weather-heavy-rain.json",
+    # New York's taxi trips by their two ends: a package's node matches them to
+    # places, drawn regions and arrows, and five charts and three nodes of maps
+    # show them. test-gpu runs it, over a street map drawn for the tests.
+    "docs/examples/51-taxivis-new-york-trips.json",
     # The lots of Downtown Brooklyn that split, merged and changed use: a
     # package's node links them year by year, and eight charts and three maps
     # show one block's, all of them, and what was built. test-gpu runs it, over

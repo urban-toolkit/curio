@@ -1,0 +1,31 @@
+{
+  "id": "data.nyc.yellow-taxi-trips-2013-01",
+  "name": "New York yellow taxi trips, January 2013 (1% sample)",
+  "version": "1.0.0",
+  "format": "parquet",
+  "description": "144,897 trips of New York's yellow taxis in January 2013, a random 1% of them, so each stands for 100: a row for each trip. id is its number. pickup_t and dropoff_t are when it started and ended, on the city's clock; px and py the longitude and latitude it started at, dx and dy those it ended at. duration is in seconds and distance in miles; fare and tip are in the US dollars of that year, and a tip paid in cash is not on record, so it reads 0. passengers is how many people rode, dow the weekday it started on, 0 for Sunday, and hour the hour. Trips that cannot be were left out: far outside the city, over 100 miles, over 500 dollars or over 4 hours. From the trip records of the city's Taxi and Limousine Commission, as Autark's TaxiVis holds them (urban-toolkit/autark at 12fb678011d, usecases/public/data/taxivis). Made by scripts/build_taxivis_datasets.py.",
+  "publisher": "NYC Taxi and Limousine Commission",
+  "license": "",
+  "tags": [
+    "new-york",
+    "taxi",
+    "trips",
+    "mobility",
+    "2013",
+    "taxivis",
+    "parquet"
+  ],
+  "dataFile": "data/trips.parquet",
+  "downloadOnFirstUse": [
+    "data/trips.parquet"
+  ],
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "TLC trip records, by way of Autark's TaxiVis",
+  "createdAt": "2026-11-16T00:00:00Z",
+  "updatedAt": "2026-11-16T00:00:00Z",
+  "rowCount": 144897,
+  "featureCount": null,
+  "schema": null
+}
