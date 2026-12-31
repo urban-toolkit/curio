@@ -1445,17 +1445,6 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v6
 
-      # As in test-isolated, which says why. The suite runs in the container
-      # that docker-compose.ci.yml hands the count to: on an arcade runner the
-      # View Field package's tests trained at a second a step on a thread per
-      # CPU, 13 minutes for what takes a laptop about 15 s (run 52918497904).
-      - name: 📏 Size the stack's library threads to this runner
-        if: env.CURIO_CI_HOLDS == 'true'
-        run: |
-          threads=$(nproc); [ "$threads" -gt 8 ] && threads=8
-          echo "CURIO_CI_LIBRARY_THREADS=$threads" >> "$GITHUB_ENV"
-          echo "OMP_NUM_THREADS=$threads" >> "$GITHUB_ENV"
-
       - if: env.CURIO_CI_HOLDS == 'true'
         uses: ./.github/actions/start-stack
         with:

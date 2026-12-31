@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend.tests._support import view_field_training
+from utk_curio.backend.tests._support import torch_threads, view_field_training
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLES = REPO / "docs" / "examples"
@@ -95,6 +95,12 @@ def test_a_package_node_runs_its_templates_code():
 # ---------------------------------------------------------------------------
 # A node's own code, run as the sandbox runs it
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module", autouse=True)
+def _a_runners_share():
+    with torch_threads.at_most(8):
+        yield
+
 
 @pytest.fixture(scope="module")
 def run(tmp_path_factory):

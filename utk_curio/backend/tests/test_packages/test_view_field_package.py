@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from utk_curio.backend.tests._support import torch_threads
+
 REPO = Path(__file__).resolve().parents[4]
 PACKAGE = REPO / "packages" / "curio.view-field@1"
 MODULE = "view_field"
@@ -39,6 +41,12 @@ CLASSES = ["lake", "brick", "sky"]
 # ---------------------------------------------------------------------------
 # A node's own code, run as the sandbox runs it
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(scope="module", autouse=True)
+def _a_runners_share():
+    with torch_threads.at_most(8):
+        yield
+
 
 @pytest.fixture(scope="module")
 def run_node(tmp_path_factory):
