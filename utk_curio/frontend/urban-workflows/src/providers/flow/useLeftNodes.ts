@@ -1,7 +1,9 @@
 /**
  * What this canvas held of the nodes that left it, so that one that comes
  * back, by the Undo of a delete or a version put back, whoever did it, shows
- * the result it had, with no run. Once the canvas has drawn the change, the
+ * the result it had, with no run. One that only draws its input draws it
+ * again, a chart or a map on the starter Curio chose too (`drewBefore`, which
+ * UniversalNode reads). Once the canvas has drawn the change, the
  * node's result, and those of the nodes the change joined it to, are looked at
  * again (`runLevels.nodesWhoseResultHolds`): one that is still what made it is
  * Done, any other is out of date.
@@ -28,6 +30,8 @@ interface LeftNode {
     type: unknown;
     result: Result | null;
     output: unknown;
+    /** It only draws its input, and it had. */
+    drew: boolean;
 }
 
 /** The result *node* shows, whose last output is *output*, and the key of what
@@ -72,7 +76,8 @@ export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInpu
             const node = reactFlow.getNode(id);
             if (!node) continue;
             const output = outputsRef.current.find((one) => one.nodeId === id)?.output;
-            leftRef.current.set(id, { type: node.data?.nodeType, result: resultOf(node, output), output });
+            const drew = isPassThroughNode(node) && node.data?.output?.code === "success";
+            leftRef.current.set(id, { type: node.data?.nodeType, result: resultOf(node, output), output, drew });
         }
     }, [reactFlow, outputsRef]);
 
@@ -85,7 +90,9 @@ export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInpu
         if (left.output != null && left.output !== "") {
             setOutputs((prev) => withOutputs(prev, [{ nodeId: node.id, output: left.output } as IOutput]));
         }
-        return left.result ? { ...node, data: { ...node.data, ...shownWith(left.result, node.data) } } : node;
+        if (!left.result && !left.drew) return node;
+        const shown = left.result ? shownWith(left.result, node.data) : { drewBefore: true };
+        return { ...node, data: { ...node.data, ...shown } };
     }, [setOutputs]);
 
     /** Look at the results of *nodeIds* again once the canvas has drawn a

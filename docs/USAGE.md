@@ -806,6 +806,11 @@ still holds the code you saw: if someone changed it meanwhile, nothing changes,
 and Curio says who did. A Map Editor node's **Undo** and **Redo** work the same
 way.
 
+A chart, a map, a Data Pool and a Simple View draw their data by themselves. That
+is a run in their list when a run or a connection you made brought new data. It
+is none when the dataflow opens, when **Undo** or a version put back brings the
+node or its data back, or when someone else changes or runs something.
+
 Your typing in a node is an entry too, named after you, and so is a change an
 agent made to the node's code, named after the agent, such as **Node Builder**;
 a node an agent added with its code starts with one. Deleting a node or a

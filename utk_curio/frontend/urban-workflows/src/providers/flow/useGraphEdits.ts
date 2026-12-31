@@ -24,7 +24,7 @@ import type { FollowedText } from "../../utils/references/followedNames";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { mayHoldSeveral, normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
-import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
+import { markOnlyShown, markRestored, unmarkedCopy } from "../../utils/restoredInput";
 import { nodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
@@ -192,13 +192,14 @@ export function useGraphEdits({
      * edges the load just built.
      *
      * *options* say what the delivery is, beside its value: a selection coming
-     * back (utils/selectionEcho), or what a load restored (utils/restoredInput).
+     * back (utils/selectionEcho), or what a load restored or is only shown here
+     * (utils/restoredInput).
      */
     const propagateDownstreamInputs = (
         sourceId: string,
         rawOutput: unknown,
         edgesOverride?: readonly { source?: unknown; target?: unknown; sourceHandle?: unknown; targetHandle?: unknown }[],
-        options?: SelectionEchoOptions & { restored?: boolean },
+        options?: SelectionEchoOptions & { restored?: boolean; onlyShown?: boolean },
     ) => {
         const currentEdges = (edgesOverride ?? reactFlow.getEdges()) as any[];
         const nodesAffected: string[] = [];
@@ -217,6 +218,7 @@ export function useGraphEdits({
         // and draws like any new input.
         if (options?.selectionEcho && inputPayload !== "") markSelectionEcho(inputPayload, options.selectionSource);
         if (options?.restored) markRestored(inputPayload);
+        if (options?.onlyShown) markOnlyShown(inputPayload);
 
         setNodes((nds: any) =>
             nds.map((node: any) => {
@@ -249,7 +251,8 @@ export function useGraphEdits({
      * Hand *outId*'s output to *inId* alone, along a new edge: the one hand-over
      * a new connection makes. *edges* is the graph the edge joins, which tells
      * a node with several circles which of them are wired; the new edge is not
-     * in it yet, and its circle counts as wired.
+     * in it yet, and its circle counts as wired. *onlyShown*: nobody drew that
+     * edge here (utils/restoredInput).
      */
     const applyOutput = (
         inNodeType: NodeType,
@@ -258,6 +261,7 @@ export function useGraphEdits({
         sourceHandle: string,
         targetHandle: string,
         edges: Edge[],
+        onlyShown = false,
     ) => {
         if (isInteractionEdge({ sourceHandle, targetHandle })) return;
 
@@ -272,6 +276,7 @@ export function useGraphEdits({
         const raw = entry?.output;
         const normalized =
             raw != null && raw !== "" ? unmarkedCopy(normalizeFlowInput(raw)) : "";
+        if (onlyShown) markOnlyShown(normalized);
 
         setNodes((nds: any) =>
             nds.map((node: any) => {

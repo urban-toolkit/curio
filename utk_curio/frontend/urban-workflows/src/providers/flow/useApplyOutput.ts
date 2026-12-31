@@ -4,7 +4,7 @@ import type React from "react";
 import type { ReactFlowInstance } from "reactflow";
 import { isPassThroughNode } from "../../utils/dashboardLayout";
 import { resultKeysOf } from "../../utils/references/runKeys";
-import { isRestoredInput } from "../../utils/restoredInput";
+import { bringsNothingNew, isRestoredInput } from "../../utils/restoredInput";
 import type { IOutput, NodeExecOutcome } from "./flowTypes";
 import { madeFrom, type Emitted } from "./runLevels";
 import type { useGraphEdits } from "./useGraphEdits";
@@ -24,13 +24,16 @@ export function useApplyOutput({
     // a box generated a new output. Propagate it to directly connected boxes
     const applyNewOutput = (newOutput: IOutput) => {
         const source = reactFlow.getNode(newOutput.nodeId);
+        const emitted = emittedForInputRef.current;
+        const handsOn = !!source && isPassThroughNode(source);
         propagateDownstreamInputs(newOutput.nodeId, newOutput.output, undefined, {
             selectionEcho: newOutput.selectionEcho,
             selectionSource: newOutput.selectionSource,
-            // A Data Pool or a map that hands on what a load restored to it.
-            restored: !!source && isRestoredInput(source.data?.input) && isPassThroughNode(source),
+            // A Data Pool or a map that hands on what a load restored to it, or
+            // nothing new since it last did.
+            restored: handsOn && isRestoredInput(source.data?.input),
+            onlyShown: handsOn && bringsNothingNew(source.data?.input, emitted.get(newOutput.nodeId)?.input),
         });
-        const emitted = emittedForInputRef.current;
         emitted.set(newOutput.nodeId, {
             input: source?.data?.input,
             // An output that is no new result leaves what made the last one.
@@ -73,12 +76,12 @@ export function useApplyOutput({
     // nodes/edges are committed to the React Flow store first. No exec
     // bookkeeping (signalNodeExecDone / install sync): nothing executed. A load
     // names the edges it built, and what it hands down is marked as restored; a
-    // step of a run on the server names none.
+    // step of a run another tab started names none, and is only shown here.
     const hydrateRestoredOutputs = (restored: IOutput[], edges?: readonly any[]) => {
         setTimeout(() => {
             for (const o of restored) {
                 if (o?.nodeId && o.output != null && o.output !== "") {
-                    propagateDownstreamInputs(o.nodeId, o.output, edges, { restored: edges !== undefined });
+                    propagateDownstreamInputs(o.nodeId, o.output, edges, { restored: edges !== undefined, onlyShown: true });
                 }
             }
         }, 0);

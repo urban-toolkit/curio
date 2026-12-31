@@ -117,7 +117,7 @@ import { useScenarioActions } from '../../components/scenarios/useScenarioAction
 import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, SupportedType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
-import { isRestoredInput } from '../../utils/restoredInput';
+import { bringsNothingNew, isRestoredInput } from '../../utils/restoredInput';
 
 const PROJECT_ID = '5f0c7a2e-91d4-4b6a-8c3e-2d7f1a9b4e60';
 
@@ -430,6 +430,60 @@ describe('what a load hands down can be told from what a person wires', () => {
     await handsOn(PRODUCER);
     await handsOn(POOL);
     expect(restored(POOL, CHART)).toEqual({ [POOL]: false, [CHART]: false });
+  });
+});
+
+// A node that draws its input lists a run only for what is new here
+// (`utils/restoredInput`): whoever opens a dataflow, or watches someone else's
+// run, runs nothing.
+describe('what is only shown here can be told from what somebody made here', () => {
+  /** Whether each node holds what is new here, to one that has drawn nothing. */
+  const isNew = (...ids: string[]) =>
+    Object.fromEntries(ids.map((id) => [id, !bringsNothingNew(dataOf(id)?.input, undefined)]));
+
+  test('what a load brought is only shown; a connection somebody draws hands down what is new', async () => {
+    open('dataflow');
+    await settle();
+    await addPythonNode(ADDED);
+    await connect(PRODUCER, ADDED);
+
+    expect(isNew(POOL, SUMMARY, JOIN, ADDED)).toEqual({ [POOL]: false, [SUMMARY]: false, [JOIN]: false, [ADDED]: true });
+  });
+
+  test("so is an outcome of another tab's run, which no load brought, and this tab's own run is new", async () => {
+    open('dataflow');
+    await settle();
+    const ranAgain = { path: 'art_again', dataType: 'dataframe' };
+    await act(async () => {
+      api.hydrateRestoredOutputs([{ nodeId: PRODUCER, output: ranAgain }] as any);
+    });
+    await wait(50);
+    expect(dataOf(SUMMARY).input).toEqual(ranAgain);
+    expect(isNew(POOL, SUMMARY)).toEqual({ [POOL]: false, [SUMMARY]: false });
+    expect(isRestoredInput(dataOf(SUMMARY).input)).toBe(false);
+
+    await act(async () => {
+      api.applyNewOutput({ nodeId: PRODUCER, output: ranAgain });
+    });
+    expect(isNew(POOL, SUMMARY)).toEqual({ [POOL]: true, [SUMMARY]: true });
+  });
+
+  test('a pool hands on what is new once, and the same rows again as nothing new', async () => {
+    open('dataflow');
+    await settle();
+    const rows = () => act(async () => {
+      api.applyNewOutput({ nodeId: POOL, output: { path: 'art_pool', dataType: 'dataframe' } });
+    });
+    await rows();
+    expect(isNew(CHART)).toEqual({ [CHART]: false });
+
+    await act(async () => {
+      api.applyNewOutput({ nodeId: PRODUCER, output: { path: 'art_again', dataType: 'dataframe' } });
+    });
+    await rows();
+    expect(isNew(CHART)).toEqual({ [CHART]: true });
+    await rows();
+    expect(isNew(CHART)).toEqual({ [CHART]: false });
   });
 });
 
