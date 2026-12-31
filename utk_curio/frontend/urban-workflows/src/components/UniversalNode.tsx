@@ -543,7 +543,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     // already holds, whichever of the node's inputs it comes back on. Rebuilding
     // the chart would throw its own selection away.
     if (echoedCircles(data.input, lastRenderedInputRef.current).length > 0) return;
-    const openedOnStarter = !!behavior.defaultValueIsStarter && (isRestoredInput(data.input) || !!data.drewBefore);
+    const cameBack = !!data.drewBefore && bringsNothingNew(data.input, undefined);
+    const openedOnStarter = !!behavior.defaultValueIsStarter && (isRestoredInput(data.input) || cameBack);
     if (starterFillInputRef.current === data.input && !openedOnStarter) return;
     if (lastRenderedInputRef.current === data.input) return;
     draw();

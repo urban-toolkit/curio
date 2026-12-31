@@ -397,6 +397,12 @@ describe.each([
       expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "", onlyShown: true });
     });
 
+    test("not from a connection somebody draws to it since", async () => {
+      await filled({ ...INPUT_A }, { drewBefore: true });
+
+      expect(mockSendCode).not.toHaveBeenCalled();
+    });
+
     test("not from the input of a connection somebody draws", async () => {
       await filled({ path: "art_a", dataType: "dataframe" });
 

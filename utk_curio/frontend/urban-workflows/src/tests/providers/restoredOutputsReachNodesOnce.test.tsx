@@ -468,22 +468,37 @@ describe('what is only shown here can be told from what somebody made here', () 
     expect(isNew(POOL, SUMMARY)).toEqual({ [POOL]: true, [SUMMARY]: true });
   });
 
-  test('a pool hands on what is new once, and the same rows again as nothing new', async () => {
+  test('what a pool hands on, once or again before the chart below draws, is as new as what came to it', async () => {
     open('dataflow');
     await settle();
     const rows = () => act(async () => {
       api.applyNewOutput({ nodeId: POOL, output: { path: 'art_pool', dataType: 'dataframe' } });
     });
-    await rows();
-    expect(isNew(CHART)).toEqual({ [CHART]: false });
-
+    for (let times = 0; times < 2; times += 1) {
+      await rows();
+      expect(isNew(CHART)).toEqual({ [CHART]: false });
+    }
     await act(async () => {
       api.applyNewOutput({ nodeId: PRODUCER, output: { path: 'art_again', dataType: 'dataframe' } });
     });
-    await rows();
-    expect(isNew(CHART)).toEqual({ [CHART]: true });
-    await rows();
-    expect(isNew(CHART)).toEqual({ [CHART]: false });
+    for (let times = 0; times < 2; times += 1) {
+      await rows();
+      expect(isNew(CHART)).toEqual({ [CHART]: true });
+    }
+  });
+
+  test('and so is what a node makes by itself of what is only shown here, or lets a selection pass', async () => {
+    open('dataflow');
+    await settle();
+    await addPythonNode(ADDED);
+    await connect(SUMMARY, ADDED);
+    const output = () => ({ path: 'art_made', dataType: 'dataframe' });
+    for (const [said, news] of [[{}, true], [{ onlyShown: true }, false], [{ ranNothing: true }, false]] as const) {
+      await act(async () => {
+        api.applyNewOutput({ nodeId: SUMMARY, output: output(), ...said });
+      });
+      expect(isNew(ADDED)).toEqual({ [ADDED]: news });
+    }
   });
 });
 

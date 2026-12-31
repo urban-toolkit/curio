@@ -1391,7 +1391,9 @@ export const useAutkGrammarBehavior = (
     // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
     // The file of the stored result it draws as its dataflow opens
     // (`opensWith`, NodeOutput): no run of the node, so it loads nothing on
-    // the server, hands nothing on, and leaves the node as it opened. On a
+    // the server, hands nothing on, and leaves the node as it opened. Whether
+    // its input brings nothing new here (`onlyShown`, NodeOutput), which what
+    // it hands on then says too. On a
     // dashboard, the outputs that name a raster it was told the dataflow no
     // longer has (`gone`, NodeOutput). The sheet a redraw draws in unseen, over
     // the drawing it is to replace (`sheet`), and whether the page shows it now
@@ -1399,6 +1401,7 @@ export const useAutkGrammarBehavior = (
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
         letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string; gone: string[];
+        onlyShown: boolean;
         sheet: HTMLElement | null; shown: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
@@ -1587,7 +1590,10 @@ export const useAutkGrammarBehavior = (
             // document of that run replaced, hands on what it drew as rows
             // that end no run: the run ends on its own drawing's hand-on, or
             // on why the node shows that it did not run (drawGrammar).
-            if (drawing?.overtaken) handOn(output, { endsNoRun: true });
+            const said = {
+                ...(drawing?.overtaken ? { endsNoRun: true } : {}), ...(drawing?.onlyShown ? { onlyShown: true } : {}),
+            };
+            if (Object.keys(said).length > 0) handOn(output, said);
             else handOn(output);
         };
         // The step this run is, which the dataflow keeps what it makes under:
@@ -3237,7 +3243,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, gone: [],
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, onlyShown, gone: [],
             sheet: null, shown: false,
         };
         drawingRef.current = drawing;

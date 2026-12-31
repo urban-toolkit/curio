@@ -1,7 +1,7 @@
 /** Which inputs a load brought: each value it hands down, and a bundle of nothing
  *  else. And which bring nothing new here, so drawing them is no run. */
 import { bringsNothingNew, isRestoredInput, markOnlyShown, markRestored, unmarkedCopy } from "../../utils/restoredInput";
-import { markSelectionEcho } from "../../utils/selectionEcho";
+import { isSelectionEcho, markSelectionEcho } from "../../utils/selectionEcho";
 
 const frame = (path: string) => ({ path, dataType: "dataframe" });
 const brought = (path: string) => {
@@ -75,10 +75,11 @@ describe("an input that brings nothing new here", () => {
     expect(bringsNothingNew(bundle(shown("art_a"), shown("art_b")), ran)).toBe(true);
   });
 
-  test("the same inputs in a new bundle, one of them alone, and none at all bring nothing", () => {
+  test("the same inputs in a new bundle, either alone once the other is taken off, and none at all bring nothing", () => {
     const [a, b] = [frame("art_a"), frame("art_b")];
     expect(bringsNothingNew(bundle(a, b), bundle(a, b))).toBe(true);
     expect(bringsNothingNew(a, bundle(a, b))).toBe(true);
+    expect(bringsNothingNew(b, bundle(a, b))).toBe(true);
     for (const empty of ["", null, undefined]) expect(bringsNothingNew(empty, a)).toBe(true);
   });
 
@@ -107,6 +108,15 @@ describe("the copy for a node somebody wires to it", () => {
       expect(isRestoredInput(copy)).toBe(false);
       // The nodes the load handed it to keep theirs.
       expect(isRestoredInput(input)).toBe(true);
+    }
+  });
+
+  test("and is no selection coming back, though the source handed one on last", () => {
+    const echo = () => markSelectionEcho(frame("art_a"), "chart");
+    for (const input of [echo(), bundle(echo(), frame("art_b")), markSelectionEcho(bundle(frame("art_a")))]) {
+      const copy = unmarkedCopy(input);
+      expect(bringsNothingNew(copy, undefined)).toBe(false);
+      expect(isSelectionEcho(copy)).toBe(false);
     }
   });
 

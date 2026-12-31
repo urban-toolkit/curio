@@ -24,18 +24,24 @@ export function useApplyOutput({
     // a box generated a new output. Propagate it to directly connected boxes
     const applyNewOutput = (newOutput: IOutput) => {
         const source = reactFlow.getNode(newOutput.nodeId);
+        const input = source?.data?.input;
         const emitted = emittedForInputRef.current;
+        const last = emitted.get(newOutput.nodeId);
         const handsOn = !!source && isPassThroughNode(source);
+        // A Data Pool or a map that hands its input on, once or again, hands on
+        // what is as new as that input was when it came.
+        const onlyShown = !!newOutput.onlyShown || !!newOutput.ranNothing || (handsOn && (
+            last && "input" in last && last.input === input ? !!last.onlyShown : bringsNothingNew(input, last?.input)));
         propagateDownstreamInputs(newOutput.nodeId, newOutput.output, undefined, {
             selectionEcho: newOutput.selectionEcho,
             selectionSource: newOutput.selectionSource,
-            // A Data Pool or a map that hands on what a load restored to it, or
-            // nothing new since it last did.
-            restored: handsOn && isRestoredInput(source.data?.input),
-            onlyShown: handsOn && bringsNothingNew(source.data?.input, emitted.get(newOutput.nodeId)?.input),
+            // One that hands on what a load restored to it.
+            restored: handsOn && isRestoredInput(input),
+            onlyShown,
         });
         emitted.set(newOutput.nodeId, {
-            input: source?.data?.input,
+            input,
+            onlyShown,
             // An output that is no new result leaves what made the last one.
             madeFrom: newOutput.ranNothing || newOutput.selectionEcho
                 ? emitted.get(newOutput.nodeId)?.madeFrom

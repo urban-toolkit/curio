@@ -17,7 +17,7 @@
  * The values are kept beside the inputs, not marked on them as a selection's echo
  * is (./selectionEcho): a copy of one is a value of its own.
  */
-import { isSelectionEcho } from "./selectionEcho";
+import { isSelectionEcho, SELECTION_ECHO, SELECTION_SOURCE } from "./selectionEcho";
 
 const restored = new WeakSet<object>();
 const onlyShown = new WeakSet<object>();
@@ -42,22 +42,25 @@ function circlesOf(input: unknown): unknown[] {
 }
 
 /** Whether a node that drew *previous* runs nothing by drawing *input*: each
- *  circle that changed since holds what is only shown here, or a selection
- *  coming back. A pool hands on several tables as one value, marked whole. */
+ *  value it did not hold then is only shown here, or a selection coming back.
+ *  A pool hands on several tables as one value, marked whole. */
 export function bringsNothingNew(input: unknown, previous: unknown): boolean {
-  if (isObject(input) && onlyShown.has(input)) return true;
+  const old = (value: unknown) => (isObject(value) && onlyShown.has(value)) || isSelectionEcho(value);
   const before = circlesOf(previous);
-  return circlesOf(input).every((value, circle) => value === before[circle]
-    || (isObject(value) && onlyShown.has(value)) || isSelectionEcho(value)) || isSelectionEcho(input);
+  return old(input) || circlesOf(input).every((value) => before.includes(value) || old(value));
 }
 
-/** *input* for a node somebody wires up now: a copy no load brought. The parts
+/** *input* for a node somebody wires up now: a copy no load brought, and no
+ *  selection coming back, which the source may have handed on last. The parts
  *  of a bundle, which keep their marks, are copied too. */
 export function unmarkedCopy<T>(input: T): T {
   if (!isObject(input) || Array.isArray(input)) return input;
   const { dataType, data } = input as { dataType?: unknown; data?: unknown };
   const parts = dataType === "outputs" && Array.isArray(data) ? { data: data.map(unmarkedCopy) } : {};
-  return { ...input, ...parts };
+  const copy: any = { ...input, ...parts };
+  delete copy[SELECTION_ECHO];
+  delete copy[SELECTION_SOURCE];
+  return copy;
 }
 
 /** Whether a load brought *input*. Several inputs arrive as one bundle, rebuilt
