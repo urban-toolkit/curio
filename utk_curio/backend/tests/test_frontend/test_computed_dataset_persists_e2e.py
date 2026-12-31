@@ -284,15 +284,6 @@ _WATCH_PLACEHOLDER = """(panel) => {
   new MutationObserver(look).observe(panel, { childList: true, subtree: true });
 }"""
 
-# Records whether the row's class list changes, which is how the reveal pulse
-# shows (a CSS-module class added, then removed 1.4 s later).
-_WATCH_ROW_CLASS = """(row) => {
-  window.__curioRowPulsed = false;
-  new MutationObserver(() => { window.__curioRowPulsed = true; })
-    .observe(row, { attributes: true, attributeFilter: ["class"] });
-}"""
-
-
 def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
     app_frontend: "FrontendPage",
     current_server: str,
@@ -356,6 +347,8 @@ def test_the_output_stays_in_the_tools_data_catalog_and_its_pill_reveals_it(
         "button", name=re.compile(r"^Reveal output ")
     )
     expect(pill).to_be_visible(timeout=30000)
-    row.evaluate(_WATCH_ROW_CLASS)
+    marked = panel.locator('[data-curio-revealed="true"]')
+    expect(marked).to_have_count(0)
     pill.click()
-    page.wait_for_function("() => window.__curioRowPulsed === true", timeout=10000)
+    expect(row).to_have_attribute("data-curio-revealed", "true", timeout=10000)
+    expect(marked).to_have_count(1)

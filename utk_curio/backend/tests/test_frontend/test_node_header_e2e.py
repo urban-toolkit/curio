@@ -229,6 +229,18 @@ def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
         pressed = [name for name, reached in rest["takes"].items() if reached and name not in ("Code", *EVERY_TAB)]
         check(not pressed, f"hidden, {pressed} take a press")
 
+    # A finger shows nothing before it lands: on a touch screen a hidden tab takes none either.
+    page.context.new_cdp_session(page).send("Emulation.setDeviceMetricsOverride", {
+        **page.viewport_size, "deviceScaleFactor": 1, "mobile": True,
+    })
+    assert page.evaluate("() => matchMedia('(hover: none)').matches"), "the page is on no touch screen"
+    for node_id in (PYTHON, CHART, PINNED):
+        frame_node(page, node_id, zoom=1.0)
+        park_pointer(page, bare=True)
+        settled_viewport(page)
+        pressed = [name for name, reached in _header(page, node_id)["takes"].items() if reached]
+        assert not pressed, f"on a touch screen, {node_id}'s hidden {pressed} take a press"
+
     # Past pytest's capture, so a passing run's log holds the sizes too.
     with capsys.disabled():
         print(f"\n[node-header] {json.dumps(seen)}", flush=True)
@@ -308,7 +320,8 @@ def test_the_menu_has_one_size_at_any_zoom_and_never_lies_over_its_node(
     window = page.viewport_size
     # Where the node's corner is, and at what zoom: low in the window, where
     # the menu fits above it, and under the top bar, where it goes beside it.
-    places = [((420, 430), 0.2), ((420, 430), 0.5), ((420, 430), 2.0), ((420, 100), 0.5), ((820, 100), 0.5)]
+    # Its whole header is in the window, or a click on "..." would scroll there.
+    places = [((420, 430), 0.2), ((420, 430), 0.5), ((180, 430), 2.0), ((420, 100), 0.5), ((820, 100), 0.5)]
     sizes = {}
     for (left, top), zoom in places:
         page.evaluate(_PUT_JS, [CHART, left, top, zoom])
