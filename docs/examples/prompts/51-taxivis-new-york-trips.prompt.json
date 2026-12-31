@@ -1,0 +1,494 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "51-taxivis-new-york-trips",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/51-taxivis-new-york-trips.json",
+    "sha256": "df35fde94dae285362562a354cb7955f142fb007238f934aa4552f3b693d358b",
+    "walkthrough": "docs/examples/51-taxivis-new-york-trips.md"
+  },
+  "prompt": "Where do New York's taxis drop people off but rarely pick anyone up? From the Data Catalog, take the New York yellow taxi trips of January 2013, a sample of one trip in 100, and the New York neighborhoods of TaxiVis. One step loads the trips, with their two ends, their times, kilometres, fare, tip and passengers under plain names, and another loads the neighborhoods, with a box around the part of the city that the maps show. No other step may name the city. Ask about four groups of neighborhoods at first: Harlem with East Harlem, Midtown, the Upper East Side, and the three Villages. For each, find the trips that start in it and those that end in it, and keep the two apart. The step that matches trips to places, regions and arrows is not part of the standard node set, so whatever provides it needs installing first. Let me change what is asked in a Map Editor: add a neighborhood, draw a region, or draw an arrow from one place to another, which asks for the trips between them. Menus filled from the data should let me ask about one more neighborhood, or for its trips to another one, and keep only some of the trips for every view: a day, a week or two from a day on, weekdays or weekends, rush hours or nights, or trips with an amount in a range. Show in Vega-Lite how many trips start and end in each query by the hour of the day, and in another chart how they change over the month, or how one of their amounts does. Count the starts for every 100 ends of each neighborhood. Rank the places where most trips end by that number in a chart, and color all of them by it on an Autark map, red under 100, blue over it and gray where the trips are too few to say, beside a map of where the trips of the place I ask about go. What I pick in the chart should light up on both maps, and a place I pick on a map should light up in the chart. Draw two more Autark maps side by side on one scale: how many trips start in each small square of the city, and how many end there. Beside them show one amount of the trips as a histogram and two others against each other, which I choose, and light on both maps the trips that I drag over there. Draw small maps too, side by side, of where the trips go in each part of the day, or on each day or weekday. The counts should be estimates for all trips, not those of the sample. Write the trips to a file, each with its query. Put every view but the map I draw on on a dashboard, with the menus that choose the place and the trips, and a note that says what is asked.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.nyc.yellow-taxi-trips-2013-01",
+      "data.taxivis.new-york-neighborhoods"
+    ],
+    "packages": [
+      "curio.trips@1"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "export1",
+        "type": "curio.builtin/data-export",
+        "role": "export",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader2",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint1",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis7",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis8",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization7",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization8",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis9",
+        "type": "curio.trips/match-trips",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "loader1",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader2",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "loader2",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform1",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis9",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis9",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis6",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "visualization7",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization7",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization8",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization8",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "analysis9",
+        "to": "export1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "analysis6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "analysis7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis9",
+        "to": "analysis8",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.nyc.yellow-taxi-trips-2013-01",
+        "data.taxivis.new-york-neighborhoods"
+      ],
+      "paths": [],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader2",
+      "mustMention": [
+        "trip"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "neighborhood"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "transform1",
+      "mustMention": [
+        "region"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "trip"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "neighborhood"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis9",
+      "mustMention": [
+        "trip"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis5",
+      "mustMention": [
+        "start"
+      ]
+    },
+    {
+      "ref": "analysis8",
+      "mustMention": [
+        "hour"
+      ]
+    },
+    {
+      "ref": "analysis7",
+      "mustMention": [
+        "amount"
+      ]
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "end"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis6",
+      "mustMention": [
+        "map"
+      ]
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "external-network",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "external-network",
+        "reason": "The maps stream OpenStreetMap's tiles; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      },
+      {
+        "when": "gpu",
+        "reason": "The Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "a model, from the example JSON and its walkthrough, 2026-12-31",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.nyc.yellow-taxi-trips-2013-01",
+        "licence": ""
+      },
+      {
+        "datasetId": "data.taxivis.new-york-neighborhoods",
+        "licence": ""
+      }
+    ]
+  },
+  "notes": "Match Trips, a package's node that takes a table of trips and layers of shapes and returns three tables, one of them a row for each trip that a query takes. Five Python nodes read them for the views. The two loading nodes alone know the city. One Map Editor holds places, regions and arrows, and a Python node with menus adds one more query to its layers. Two nodes of two maps each are linked to a chart, one by the place and the other by the trip."
+}
