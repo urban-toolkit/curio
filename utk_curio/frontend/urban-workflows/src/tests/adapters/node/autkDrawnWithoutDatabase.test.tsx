@@ -213,7 +213,7 @@ describe("a document that only draws its input", () => {
         expect(node.lastOutput()).toEqual(DREW);
         const box = [...inWorkspace(west, south), ...inWorkspace(east, north)].map((edge) => expect.closeTo(edge, 1));
         expect(mapsMade.map(({ lens }) => lens)).toEqual([box, box]);
-        expect(mapsMade[0].layerManager.layers[0].layerRenderInfo.isLens).toBe(true);
+        expect(mapsMade[1].layerManager.layers[0].layerRenderInfo.isLens).toBe(true);
         expect(mockMade).toEqual([]);
     });
 
