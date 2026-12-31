@@ -132,7 +132,6 @@ return {{
 }}
 """
 
-SPANS = {"to the last day": None, "a day": 1, "two days": 2, "a week": 7, "two weeks": 14}
 WEEKDAYS, HOURS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], [str(hour) for hour in range(24)]
 RANGED = ["any amount", "minutes", "kilometres", "fare", "tip"]
 WHICH_TRIPS = """\
@@ -178,7 +177,7 @@ return trips[keep].assign(shown=", ".join(said))
 """
 WHICH_TRIPS_WIDGETS = [
     menu("first", "From", FIRST_DAY, "input_1.days"),
-    menu("span", "For", "to the last day", [*SPANS]),
+    menu("span", "For", "to the last day", ["to the last day", "a day", "two days", "a week", "two weeks"]),
     menu("days", "Days", "every day", ["every day", "weekdays", "weekends", "the ticked days"]),
     ticks("ticked_days", "The ticked days (none: every one)", WEEKDAYS),
     menu("hours", "Hours (rush: 7 to 9 and 16 to 18, nights: 22 to 4)", "all day", ["all day", "rush hours", "nights", "the ticked hours"]),
@@ -208,9 +207,10 @@ import pandas as pd
 layers, place, going_to = dict([!! input_0 !!]), [!! place !!], [!! going_to !!]
 end = {{"start or end there": "either", "start there": "start", "end there": "end"}}[[!! end !!]]
 
-# The rows of the layers that ask for trips already, in the order of their queries.
-asking = {{name: layer for name, layer in layers.items() if "query" in layer.columns}}
-rows = pd.concat([layer[layer["query"].fillna("").str.strip() != ""] for layer in asking.values()])
+# The rows of the layers that ask for trips already, in the order of their queries. A name is a text, with no blanks around it.
+as_text = lambda names: names.convert_dtypes().astype("string").str.strip().replace("", pd.NA)
+asking = {{name: layer.assign(query=as_text(layer["query"])) for name, layer in layers.items() if "query" in layer.columns}}
+rows = pd.concat([layer[layer["query"].notna()] for layer in asking.values()])
 
 # The query asked about, by its name, and the row or the rows that add it to the others.
 places = layers["places"]
@@ -221,7 +221,7 @@ else:
     if place == "{FIRST}":
         name, own = rows["query"].iloc[0], rows[rows["query"] == rows["query"].iloc[0]]
     else:
-        name, own = place, places[places["place"].convert_dtypes().astype(str) == place]
+        name, own = place, places[as_text(places["place"]) == place]
     asked_for = rows[rows["query"] == name]
     if going_to != "{ANYWHERE}":
         name = f"{{name}} to {{going_to}}"
@@ -239,8 +239,8 @@ else:
 
 # Without the others, their rows ask for nothing.
 if not [!! others !!]:
-    for layer in asking:
-        layers[layer] = asking[layer].assign(query=asking[layer]["query"].where(asking[layer]["query"] == name))
+    asking = {{layer: held.assign(query=held["query"].where(held["query"] == name)) for layer, held in asking.items()}}
+layers.update(asking)
 if added is not None:
     layers["asked"] = added
 return {{**layers, "about": pd.DataFrame({{"name": [name]}})}}
@@ -283,7 +283,7 @@ places["trips that end"] = (ends / trips["share"].iloc[0]).round()
 places["{BALANCE}"] = (100 * starts / ends.where(ends >= 50)).round(1)
 places["color"] = places["{BALANCE}"].fillna(100)
 # All fares over all kilometres, and the mean of the trips that start there.
-places["fare a km"] = (starting["fare"].sum() / starting["distance"].sum()).round(2)
+places["fare a km"] = (starting["fare"].sum(min_count=1) / starting["distance"].sum()).round(2)
 places["tip a trip"] = starting["tip"].mean().round(2)
 places["minutes a trip"] = starting["minutes"].mean().round(1)
 
@@ -490,7 +490,7 @@ def a_map(layers: list, **more) -> dict:
 
 QUERY_MAP = {"map": a_map([
     {"dataRef": "places", "title": "Places", "color": "#8fa3b8", "opacity": 0.25, "stroke": "#5f7387", "isPick": True, "selectFields": ["place"]},
-    {"dataRef": "regions", "title": "Regions", "color": QUERIES[0], "opacity": 0.3, "stroke": QUERIES[0]},
+    {"dataRef": "regions", "title": "Regions", "color": LIT, "opacity": 0.15, "stroke": LIT},
     {"dataRef": "arrows", "title": "Arrows", "color": LIT, "width": 60},
     # From *By place*, on the second circle: what the last run asked about.
     {"dataRef": "input_1_2", "title": "What is asked about", **BY_QUERY, "width": 130},
