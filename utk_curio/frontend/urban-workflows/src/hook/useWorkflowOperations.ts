@@ -886,15 +886,18 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
     }, [reactFlow, onEdgesDelete, setEdges, onNodesDelete, onNodesChange]);
 
     // The node header's Delete node button: the node goes with every edge
-    // attached to it (#155), as with the Delete key.
-    const applyRemoveChanges = useCallback((changes: NodeRemoveChange[]) => {
+    // attached to it (#155), as with the Delete key, and leaves a dataflow
+    // bound to no doc Unsaved, as that key does. *alsoEdges* go too: those
+    // selected beside the nodes a delete asked about.
+    const applyRemoveChanges = useCallback((changes: NodeRemoveChange[], alsoEdges: readonly string[] = []) => {
         const nodeIds = new Set(changes.map((change) => change.id));
         const edgeIds = reactFlow
             .getEdges()
             .filter((edge: Edge) => nodeIds.has(edge.source) || nodeIds.has(edge.target))
             .map((edge: Edge) => edge.id);
-        applyReviewedRemovals([...nodeIds], edgeIds);
-    }, [reactFlow, applyReviewedRemovals]);
+        markDirty();
+        applyReviewedRemovals([...nodeIds], [...new Set([...edgeIds, ...alsoEdges])]);
+    }, [reactFlow, applyReviewedRemovals, markDirty]);
 
     // ---------------------------------------------------------------------------
     // Suggestion Management

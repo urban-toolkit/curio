@@ -72,9 +72,10 @@ function withoutInputs(node: Node, deleted: Edge[], remaining: Edge[]): Node {
     return { ...node, data };
 }
 
-/** A node's data once the names in its texts followed (*text*, followedOnCanvas), for its editor too. */
-const writtenText = ({ code, widgets }: FollowedText = {}) => ({
-    ...(code === undefined ? {} : { code, ...writtenCode(code) }), ...(widgets === undefined ? {} : { widgets }),
+/** *node*'s data once the names in its texts followed (*text*, followedOnCanvas), for its editor too. */
+const writtenText = (node: Node, { code, widgets }: FollowedText = {}) => ({
+    ...(code === undefined ? {} : { code, ...writtenCode(code, textOf(node)) }),
+    ...(widgets === undefined ? {} : { widgets }),
 });
 
 /** *ids*, nodes, each before those that stand above it along *edges*. */
@@ -367,7 +368,7 @@ export function useGraphEdits({
                 const held: unknown = node.data.widgets;
                 const picks = closed.reduce(renumberPicks, held);
                 const widgets = picks === held ? {} : { widgets: picks };
-                return { ...node, data: { ...node.data, ...inputs, ...widgets, ...writtenText(text) } };
+                return { ...node, data: { ...node.data, ...inputs, ...widgets, ...writtenText(node, text) } };
             }),
         );
     };
@@ -381,15 +382,18 @@ export function useGraphEdits({
         followed.step(edges, [...edges, drawn]);
         if (followed.texts.size === 0) return;
         setNodes((nds) => nds.map((node) => (
-            followed.texts.has(node.id) ? { ...node, data: { ...node.data, ...writtenText(followed.texts.get(node.id)) } } : node
+            followed.texts.has(node.id)
+                ? { ...node, data: { ...node.data, ...writtenText(node, followed.texts.get(node.id)) } }
+                : node
         )));
     };
 
     /** Remove connections. Another tab's removals (*remote*) reach each
      *  target in one keyed update, which reads the target as the canvas will
      *  hold it, so one an earlier change added that the canvas has not drawn
-     *  yet loses them too. *remaining* are the connections the canvas holds
-     *  without them (by default React Flow's). */
+     *  yet loses them too; the history has them from whoever made them.
+     *  *remaining* are the connections the canvas holds without them (by
+     *  default React Flow's). */
     const onEdgesDelete = useCallback(
         (connections: Edge[], options?: { remote?: boolean; remaining?: Edge[] }) => {
             const deletedIds = new Set(connections.map((c) => c.id));
@@ -404,15 +408,15 @@ export function useGraphEdits({
                 // interaction handle to an interaction handle alone, so an
                 // edge has one at both ends or at neither.
                 if (!isInteractionEdge(connection)) {
+                    if (options?.remote) {
+                        remote.set(connection.target, [...(remote.get(connection.target) ?? []), connection]);
+                        continue;
+                    }
                     TrillGenerator.addNewVersionProvenance(
                         reactFlow.getNodes(),
                         reactFlow.getEdges().filter((e: Edge) => e.id !== connection.id),
                         workflowNameRef.current, "", "Connection deleted"
                     );
-                    if (options?.remote) {
-                        remote.set(connection.target, [...(remote.get(connection.target) ?? []), connection]);
-                        continue;
-                    }
                     const targetNode = reactFlow.getNode(connection.target) as Node;
                     if (nodeGrowsInputs(targetNode)) {
                         growing.set(connection.target, [...(growing.get(connection.target) ?? []), connection]);

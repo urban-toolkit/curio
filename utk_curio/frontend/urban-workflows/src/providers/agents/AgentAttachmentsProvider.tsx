@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo } from "react";
 
 import { agentsApi, useAgentAttachments, type AgentAttachmentsState } from "../../services/agents";
+import { chatsByTarget, noteChatsOnCanvas } from "../../services/agents/chatsOnCanvas";
 import { useAgentsDataflowId } from "./useAgentsDataflowId";
 import { usePictureAnswers } from "./usePictureAnswers";
 import { useAgentSession, type AgentSessionSlice } from "./useAgentSession";
@@ -66,6 +67,12 @@ export const AgentAttachmentsProvider: React.FC<{
   useAttachmentsInTheRoom(effectiveProjectId, state.reload);
   const session = useAgentSession(effectiveProjectId, state);
   const { projectRef, refreshAfterMutation, setSelectedId, ...sessionValue } = session;
+  // The canvas asks before it deletes a node that takes a chat along.
+  useEffect(
+    () => noteChatsOnCanvas(chatsByTarget(state.attachments, session.transcripts)),
+    [state.attachments, session.transcripts],
+  );
+  useEffect(() => () => noteChatsOnCanvas(), []);
   // The pictures the turns ask of this account's tabs, drawn and sent from
   // here, whichever chat is open.
   usePictureAnswers(effectiveProjectId);
