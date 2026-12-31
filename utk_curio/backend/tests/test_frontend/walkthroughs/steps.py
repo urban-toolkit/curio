@@ -108,7 +108,7 @@ def open_provenance(ctx: Ctx):
     """
     page = ctx.page
     ctx.click(page.get_by_role("button", name="View menu", exact=True))
-    # Found by its test id: a node's header also has a Provenance button.
+    # Found by its test id: a node's menu also has Provenance.
     ctx.click(page.get_by_test_id("provenance-menu-item"))
     panel = page.locator(PROVENANCE_PANEL)
     panel.wait_for(state="visible", timeout=20000)

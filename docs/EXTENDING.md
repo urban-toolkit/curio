@@ -56,7 +56,7 @@ packages/<packageId>@<major>/
 
 A `template` inside `manifest.json` declares one node kind. It carries:
 
-- `id` + `label` + `description` + `iconRef`: palette presentation. `iconRef` names any Font Awesome solid or brands icon, as `fa-solid:<name>` or `fa-brands:<name>` (`fa-solid:tree`, `fa-brands:github`)
+- `id` + `label` + `description` + `iconRef`: how the palette and the node's own header show it. `iconRef` names any Font Awesome solid or brands icon, as `fa-solid:<name>` or `fa-brands:<name>` (`fa-solid:tree`, `fa-brands:github`)
 - `category` (`data` | `computation` | `vis_grammar` | `vis_simple` | `flow`): palette sectioning, and the node's color: its border on the canvas, and its box in a dataflow's thumbnail on the **Projects** page, in the Scenario Catalog and in the provenance drawer
 - `inputPorts` + `outputPorts`: port types and cardinalities (see [`docs/schemas/node-package.v4.json`](schemas/node-package.v4.json))
 - `editor` (`code` | `widgets` | `grammar` | `none`): what editor surface to mount
@@ -619,7 +619,7 @@ The smallest possible package adds one template plus its behavior hook. Use this
 
    **Packages built outside this repo** ship their own pre-built `scripts/behaviors.js`, with no `sources/index.tsx`, since Curio loads any `behaviorScript` it finds in an installed package regardless of who built it. There is no separate toolchain for that case: the practical route is to author inside a Curio checkout (where `registry/types` resolves and this build config exists), then distribute the resulting `.curio.zip`.
 
-7. **Pick an icon.** A template's `iconRef` names any icon of Font Awesome's free solid or brands set, by the name [fontawesome.com](https://fontawesome.com/icons) gives it: `"iconRef": "fa-solid:tree"` or `"iconRef": "fa-brands:github"`. Curio loads it when it builds the palette; nothing in Curio needs editing. A name Font Awesome does not have shows a cube, with a one-time console warning.
+7. **Pick an icon**, one for each node of your package, since a node people rename is told by its icon and the line under its name. A template's `iconRef` names any icon of Font Awesome's free solid or brands set, by the name [fontawesome.com](https://fontawesome.com/icons) gives it: `"iconRef": "fa-solid:tree"` or `"iconRef": "fa-brands:github"`. Curio loads it when it builds the palette; nothing in Curio needs editing. A name Font Awesome does not have shows a cube, with a one-time console warning.
 
 8. **Regenerate `integrity.json`**, the sha256 of every shipped file, keyed by
    its POSIX path *relative to the package root* (so `sources/foo.py` and
@@ -981,7 +981,7 @@ An agent on a dataflow that uses the package calls `test.line-tools/count` with 
 | `parameters` | The function's other parameters, each a JSON Schema by its name: a `type` (`string`, `number`, `integer`, `boolean`, `array` or `object`) with its `enum`, its bounds (`minimum`, `maximum`, `minLength`, `maxItems` and the like), its `items` or its `properties` and their `required`, or `oneOf`, the shapes one object may have. Curio checks every call by them |
 | `required` | The parameters every call gives, by name: each one the function has no default for |
 | `rows` | For a read that lists what it found: `name`, what the answer calls the rows, and, when they have some, `kinds`, one of which a call may ask for |
-| `saves` | For a change of lines: with `true`, a call may give `save`, which turns on the Map Editor's **Save output dataset** |
+| `saves` | For a change of lines: with `true`, a call may give `save`, which turns on the Map Editor's **Save output** |
 
 Curio adds the parameters that say where a call works and what it lists, so a tool declares none of these:
 

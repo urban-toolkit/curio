@@ -143,7 +143,7 @@ const FlowProvider = ({
 
     // The backend (CURIO_DEFAULT_SAVE_NODE_OUTPUT) is the authoritative source
     // for the workflow-wide default. Read it once from /api/config/public so
-    // the per-node "Save output dataset" default (and the save-time gate in
+    // the per-node "Save output" default (and the save-time gate in
     // buildOutputRefs) matches the deployment's runtime setting rather than the
     // build-time env baked into the bundle. Mirrors CollaborationProvider.
     useEffect(() => {

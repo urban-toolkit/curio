@@ -32,7 +32,9 @@ import pytest
 from .utils import (
     REPO_ROOT,
     api_json,
+    close_node_menu,
     node_locator,
+    open_node_menu,
     require_owner_view,
     save_dataflow,
     stub_login_and_enter_workflow,
@@ -152,9 +154,9 @@ def _python_node(node_id: str, x: int, metadata: dict) -> dict:
 
 
 def _config_spec() -> dict:
-    # Two Python nodes, whose template shows a Provenance button. One turned it
-    # off in the node settings modal; the other never opened the modal, so it
-    # shows that the locator finds a button that is there.
+    # Two Python nodes, whose template offers Provenance in its menu. One turned
+    # it off in the node settings modal; the other never opened the modal, so it
+    # shows that the menu has it where it is on.
     return {
         "dataflow": {
             "name": "Node config survives a load",
@@ -174,17 +176,20 @@ def _config_spec() -> dict:
     }
 
 
-def _pill(page, node_id: str, key: str):
-    return node_locator(page, node_id).locator(f'.nav-link[data-rr-ui-event-key="{key}"]')
+def _menu_rows(page, node_id: str) -> list[str]:
+    rows = open_node_menu(page, node_id).get_by_role("menuitem").all_inner_texts()
+    close_node_menu(page)
+    return rows
 
 
-def _assert_provenance_button_follows_the_config(page, when: str) -> None:
-    # The Code pill first: no pill at all would also mean no Provenance button.
+def _assert_provenance_follows_the_config(page, when: str) -> None:
+    # The Code tab first: Provenance comes to the menu with the node's editor.
     for node_id in (CONFIGURED_ID, PLAIN_ID):
-        _pill(page, node_id, "code").first.wait_for(state="visible", timeout=45000)
-    _pill(page, PLAIN_ID, "provenance").first.wait_for(state="visible", timeout=15000)
-    assert _pill(page, CONFIGURED_ID, "provenance").count() == 0, (
-        f"{when}, the node shows a Provenance button although its saved node "
+        node_locator(page, node_id).locator('.nav-link[data-rr-ui-event-key="code"]').first.wait_for(
+            state="visible", timeout=45000)
+    assert "Provenance" in _menu_rows(page, PLAIN_ID), f"{when}, no node's menu has Provenance"
+    assert "Provenance" not in _menu_rows(page, CONFIGURED_ID), (
+        f"{when}, the node's menu has Provenance although its saved node "
         "settings turned it off: metadata.packageTemplateConfig did not reach "
         "node.data.packageTemplateConfig"
     )
@@ -208,7 +213,7 @@ def test_the_node_settings_config_is_live_after_the_load_and_survives_a_save(
     require_owner_view(page)
     project_id = session["project"]["id"]
 
-    _assert_provenance_button_follows_the_config(page, "Right after the load")
+    _assert_provenance_follows_the_config(page, "Right after the load")
 
     # The canvas writes it back on a save, as the spec stores it...
     save_dataflow(page)
@@ -224,4 +229,4 @@ def test_the_node_settings_config_is_live_after_the_load_and_survives_a_save(
     page.goto(f"{app_frontend.base_url}/projects")
     page.wait_for_load_state("domcontentloaded")
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
-    _assert_provenance_button_follows_the_config(page, "After a save and reopen")
+    _assert_provenance_follows_the_config(page, "After a save and reopen")

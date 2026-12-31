@@ -1,4 +1,4 @@
-"""Playwright E2E: a node's Provenance button opens its runs in the provenance drawer.
+"""Playwright E2E: Provenance, in a node's menu, opens its runs in the provenance drawer.
 
 A Python node runs twice, its code typed in between: the typing is an entry of
 its own, named after the person, before the second run. The dataflow is saved,

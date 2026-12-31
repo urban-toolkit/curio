@@ -33,7 +33,7 @@ Sun Steps runs on the server. **A person runs Measure Shade and Shade Casters:**
 
 - Once you add one of the two, or change a widget of it, ask the person to run it. A run or a try on the server leaves both out.
 - node.runtime.read says how the last run went, in the node's own words.
-- node.output.read and node.check answer `browser-only` for both, after a run too. For their numbers, add a Python Computation node after one that returns the rows you need, and ask the person to turn on its **Save output dataset** and run it: that node's rows you can read. view.picture shows the map or the chart after them as the person sees it.
+- node.output.read and node.check answer `browser-only` for both, after a run too. For their numbers, add a Python Computation node after one that returns the rows you need, and ask the person to turn on its **Save output** and run it: that node's rows you can read. view.picture shows the map or the chart after them as the person sees it.
 - A visitor of a dashboard can change every widget of the two but the id column. Their browser needs WebGPU: without it the tile says so, and what was saved stays.
 
 ### Wire the circles

@@ -597,7 +597,7 @@ Then the model works as every model of the Model Catalog does
 - **Export**, in the model's details, saves `<id>@<major>.curio.zip` with the
   weights, which **Import package** reads in any Curio. **Publish**, on the
   `/catalog/models` page, lets every user of the install browse and add it.
-- **Save as package node…**, from the cog on a node's header, makes a model
+- **Save as package node…**, from **Node settings** in a node's menu, makes a model
   package of its own from a node whose code loads one of your models: it copies
   the model's weights and its `model` block, and the node's code names the new
   package's id.

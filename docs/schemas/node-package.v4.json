@@ -494,7 +494,7 @@
         "saves": {
           "type": "boolean",
           "default": false,
-          "description": "For a tool that changes lines: when true, Curio adds 'save' to its parameters, which turns on Save output dataset on the Map Editor the changes go into."
+          "description": "For a tool that changes lines: when true, Curio adds 'save' to its parameters, which turns on Save output on the Map Editor the changes go into."
         }
       },
       "additionalProperties": false,
@@ -686,7 +686,7 @@
         },
         "hasProvenance": {
           "type": "boolean",
-          "description": "Whether the node's header has a Provenance button, which opens its runs in the provenance drawer. Defaults to true; set to false to suppress (e.g. on display-only kinds)."
+          "description": "Whether the node's menu has Provenance, which opens its runs in the provenance drawer. Defaults to true; set to false to suppress (e.g. on display-only kinds)."
         },
         "backendHandler": {
           "type": "string",

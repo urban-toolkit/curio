@@ -135,7 +135,7 @@ Your canvas of such a dataflow draws the nodes of a package the owner added to i
 When you have only a dataflow's link, its canvas draws the nodes of a package the owner added to it that you do not have from the owner's copy too. That copy never runs for you, and none of its code reaches you:
 
 - A chart, a map, a Simple View or a Data Pool draws its input as the built-in one does.
-- On a node with code, **Run this node** shows the node's stored result while nothing that made it changed, after an update of Curio too. The node's output panel says when the result was made. **Save output dataset** adds nothing to your Data Catalog.
+- On a node with code, **Run this node** shows the node's stored result while nothing that made it changed, after an update of Curio too. The node's output panel says when the result was made. **Save output** adds nothing to your Data Catalog.
 - When the node's code or something above it changed, or no result is stored, its header reads **Needs a package**. Its last result stays, grayed, and the node says which package it needs and how to get it.
 
 How to get the package:
@@ -159,7 +159,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 ### Save as package node
 
 1. Drop a node onto the canvas, either a built-in or one from an installed package, and edit its code as usual.
-2. Click the **cog** on the node header to open the **Node settings** modal. Change the label, ports, or editor mode if you want.
+2. Open **Node settings** in the node's menu, which the **...** in its header opens. Change the label, ports, or editor mode if you want.
 3. Click **Save as package node…**. A picker appears.
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind. A node on someone else's dataflow stays as it is ([below](#on-someone-elses-dataflow)).

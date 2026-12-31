@@ -300,7 +300,9 @@ palette drag and the edge drag.
 | `watch_node_run(page, node_id)`, `wait_for_node_run_to_end(page, node_id, ...)` | For a node that already shows a result before the click: call `watch_node_run` before it, then the wait returns `"done"` / `"error"` only after the node has gone `running` and settled. `wait_for_node_settled` would return at once on the old result (#892). |
 | `run_node_and_wait_for_the_maps_it_feeds(page, node_id, map_ids, ...)`, `play_node_and_wait_for_its_run(page, node_id, ...)` | Run a node that feeds Autark maps, then play a map. A map draws an input that lands on its own once no run is going, so the node's run sets off a run of each map; the first waits for those drawings, and the second waits for the run its click started, never for a result from before it. |
 | `read_node_output_text(page, node_id)` | The inline output box's text: the `[N]:` counter, stdout, and `Saved to file: …`. The return value is never shown, so a result assertion has to `print` what it wants to check. |
-| `activate_header_icon(locator)` | Presses a node-header icon button (the title pencil, the settings gear). |
+| `activate_header_icon(locator)` | Presses a node header's button (the title's pencil, Minimize) wherever it is, hidden or under the top bar. `press_header_button(page, node_id, name)` presses it as a person does, with the mouse, which shows it first. |
+| `open_node_menu(page, node_id)`, `choose_in_node_menu(page, node_id, row)` | Opens a node's menu, from the **...** in its header or a right-click on a folded node's chip, and chooses a row by its words: **Rename**, **Node settings**, **About ...**, **Show in Node Catalog**, **Provenance**. The menu is on the page, not in the node (`node_menu(page)`), and `close_node_menu(page)` closes it. |
+| `node_menu_setting(page, node_id, row)`, `set_in_node_menu(...)`, `expect_in_node_menu(...)` | Reads, sets or waits for **Save output** or **Pin to dashboard** in a node's menu. `enable_save_output(page, node_id)` and `pin_node(page, node_id)` are the two, and `NODE_PINNED` is the mark a pinned node's header has. |
 | `dismiss_toasts(page)` | Closes visible toasts and waits for the toast region to stay quiet, so a late toast cannot drift into a screenshot. Safe when there are none. **Never call it before an assertion about a toast** - `test_computed_json_output_e2e.py` records toasts through a MutationObserver instead, because `showToast` removes each one after 5 s. |
 
 Five things here are easy to get wrong:
@@ -327,16 +329,17 @@ Five things here are easy to get wrong:
   updater makes of React Flow's own copy, which React Flow takes from the canvas
   in an effect after each commit. A node the canvas took from the dataflow's doc
   in that commit is dropped, and the canvas then writes its removal into the doc,
-  for every tab. Select a node as a person does: a click on its header where
-  it is bare (`select_node`), or the node focused and Enter (`_SELECT_ONLY_JS`
+  for every tab. Select a node as a person does: a click on its name
+  (`select_node`), or the node focused and Enter (`_SELECT_ONLY_JS`
   in `test_agent_queue_e2e.py`). Never click a node at a fixed offset from its
   corner: the canvas's own fit of a dataflow it opens can land after a test
   framed the node, at another zoom, and the offset then falls off the node.
 
-Node-header icons need `activate_header_icon` rather than `click()`: they activate
-on `pointerdown` + `pointerup` and swallow the native click (so press-and-drag
-still moves the node), and app chrome overlaps the header band at the top of the
-canvas, which means a real click at the button's centre lands on the overlay.
+A node header's buttons show while the pointer is over the node, and hidden they
+take no press (but for the tabs), which a `click()` checks before it moves the
+pointer: move it first (`point_at_node`, `press_header_button`), or use
+`activate_header_icon`, which skips hit-testing. They activate on `pointerdown` +
+`pointerup`, so press-and-drag still moves the node.
 
 A control's words are in its `data-tooltip`: Curio writes no `title` (Tooltips in
 `docs/ARCHITECTURE.md`), so select `[data-tooltip="Delete node"]`, never
@@ -878,7 +881,7 @@ Other things that surprise people here:
   `#pkg-meta-runtime` (`compatibility.curioRuntime`) is not carried on
   `PackagePayload`, so `PackageMetadataModal` opens it blank every time and a
   reopened modal can never show what was saved. The Node settings modal's
-  `Provenance button` checkbox is canvas-local: a saved node declares its
+  `Provenance` checkbox is canvas-local: a saved node declares its
   template's own `hasProvenance`, whatever the box says. Asserting the box
   through an archive fails for reasons that have nothing to do with the
   archive.

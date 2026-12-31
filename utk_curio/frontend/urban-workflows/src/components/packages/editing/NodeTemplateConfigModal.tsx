@@ -186,7 +186,7 @@ export function NodeTemplateConfigModal({
           </label>
         </div>
 
-        <p className={styles.sectionTitle}>Header</p>
+        <p className={styles.sectionTitle}>Menu</p>
         <div className={styles.checkGrid}>
           <label className={styles.checkRow}>
             <input
@@ -194,7 +194,7 @@ export function NodeTemplateConfigModal({
               checked={config.hasProvenance}
               onChange={(e) => patch({ hasProvenance: e.target.checked })}
             />
-            Provenance button
+            Provenance
           </label>
         </div>
 

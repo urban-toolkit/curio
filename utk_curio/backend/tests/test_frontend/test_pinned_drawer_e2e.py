@@ -126,7 +126,7 @@ def _open(page, opener: str, root: str):
     bar = page.locator(BAR)
     if opener == "Provenance":
         bar.get_by_role("button", name="View menu", exact=True).click()
-        # Found by its test id: a node's header has a Provenance button too.
+        # Found by its test id: a node's menu has Provenance too.
         page.get_by_test_id("provenance-menu-item").click()
     else:
         bar.get_by_role("button", name=opener, exact=True).click()

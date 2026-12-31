@@ -49,7 +49,7 @@ of what the product does with them rather than because they were forgotten:
 * ``#pkg-meta-runtime`` (``compatibility.curioRuntime``) is write-only in the UI.
   ``PackageMetadataModal`` initialises it blank on every open and never reads it
   back out of the payload, so a reopened modal cannot show it.
-* The ``Provenance button`` checkbox stays on the canvas node it is set on: a
+* The ``Provenance`` checkbox stays on the canvas node it is set on: a
   saved node's template declares its own (``palettePackageFactoryDraft.ts``,
   ``behaviorOfTheCopy``), whatever the box says.
   ``nodeTemplateConfigModal.test.tsx`` covers the box, and
