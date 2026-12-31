@@ -73,11 +73,12 @@ def _losses(page) -> dict[str, int]:
 
 
 class TestTower:
-    def test_a_run_gives_the_walkthroughs_losses(self, tower, workflow_page):
+    def test_a_run_gives_the_walkthroughs_losses(self, tower, workflow_page, record_property):
         page = workflow_page
         windows = _stored_rows(page, "window-changes")
-        assert len(windows) == pytest.approx(4_903, abs=60) and len({row["building_id"] for row in windows}) == 52
+        assert len(windows) == pytest.approx(4_963, abs=5) and len({row["building_id"] for row in windows}) == 52
         lost = _losses(page)
+        record_property("windows_and_losses", json.dumps([len(windows), lost]))
         assert (lost["sky"], lost["tree"], lost["water"]) == (pytest.approx(529, abs=10), pytest.approx(426, abs=10), pytest.approx(90, abs=6)), lost
         rows = _stored_rows(page, "loss-by-class")
         assert rows[0]["building_id"] == BEEKMAN and rows[0]["name"] == "100 Beekman Street"

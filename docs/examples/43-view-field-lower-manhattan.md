@@ -5,9 +5,9 @@ its pixels, place by place. The neural view field learns it once for a whole are
 74,020 looks around Lower Manhattan, and then says for any place, height and direction how much of the view
 is building, tree, water or sky. It also works backwards. Ask for a view, and it finds where to stand.
 
-The answers here: the windows of One World Trade Center below 60 m see 4% sky, and those above 250 m see 65%.
-And along the East River there are 26 places on the street, at least 10 m from each other, where the river
-fills 30 to 60% of what a person sees. Autark looks from each of them and confirms 19.
+The answers here: the windows of One World Trade Center below 60 m see 6% sky, and those above 250 m see 66%.
+And along the East River there are 23 places on the street, at least 10 m from each other, where the river
+fills 30 to 60% of what a person sees. Autark looks from each of them and confirms 21.
 
 Paper: Cobeli, Omar, Valença, Ferreira, Miranda. [A Neural Field-Based Approach for View Computation & Data Exploration in 3D Urban Environments](https://doi.org/10.1109/tvcg.2025.3635528). IEEE Transactions on Visualization and Computer Graphics 32(2), 1540-1553, 2026.
 

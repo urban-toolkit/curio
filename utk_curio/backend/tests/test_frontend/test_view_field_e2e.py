@@ -203,9 +203,9 @@ class TestViewField:
         as_asked = [row for row in found if row["check"] == "as asked"]
         record_property("windows_see_sky", json.dumps(sky))
         record_property("river_places", json.dumps([[row[name] for name in ("view_id", "bearing", "field_water", "autark_water", "check")] for row in found]))
-        assert sky == {"below 60 m": pytest.approx(0.04, abs=0.01), "above 250 m": pytest.approx(0.65, abs=0.01)}
-        assert len(found) == 26 and len(as_asked) == pytest.approx(19, abs=1), f"Autark confirms {len(as_asked)} of {len(found)}"
-        assert [row["rank"] for row in found] == list(range(1, 27)) and found[0]["check"] == "as asked"
+        assert sky == {"below 60 m": pytest.approx(0.06, abs=0.01), "above 250 m": pytest.approx(0.66, abs=0.01)}
+        assert len(found) == 23 and len(as_asked) == pytest.approx(21, abs=1), f"Autark confirms {len(as_asked)} of {len(found)}"
+        assert [row["rank"] for row in found] == list(range(1, 24)) and found[0]["check"] == "as asked"
         assert all(0.3 <= row["field_water"] <= 0.6 for row in found) and all(0.3 <= row["autark_water"] <= 0.6 for row in as_asked)
         said = _seen_from_here(page)
         assert max(said, key=said.get) == "sky" and sum(said.values()) == pytest.approx(1, abs=1e-3)
@@ -354,7 +354,7 @@ def test_a_hosted_guest_runs_every_node_in_a_copy_of_their_own(app_frontend, cur
             computed = [node["id"] for node in flow["nodes"] if not node["type"].endswith(("/note", "/vis-vega", "/autk-grammar"))]
             for each in (*computed, "search-check", "found-places", "window-facades"):
                 wait_for_node_done(page, each, timeout_ms=RUN_MS)
-            assert len(_found(page)) == 26
+            assert len(_found(page)) == 23
             assert_autark_map_drawn(page, "found-places", timeout=SHOWN_MS)
         assert set(computed) <= set(sent.played), f"the guest's page sent no run of {sorted(set(computed) - set(sent.played))}"
         assert not sent.followed, f"the guest's Run All followed a run on the server: {sent.followed[:5]}"

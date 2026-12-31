@@ -17,7 +17,7 @@
         "type": "curio.builtin/note",
         "x": 22,
         "y": 1215,
-        "content": "**What does a new tower take from the windows around it?**\n\nThe tower, in violet, is 100 m high. Autark looks out of the 4,900 windows within 80 m of it, with the tower and without it.\n\n- **Class to show** chooses what the colors count. Rust is a loss, blue a gain.\n- Click a bar to light the windows of its building, or a window to find its bar.\n\nOn the canvas, draw another building in **Proposal**, or take one away, and run the steps below it.\n",
+        "content": "**What does a new tower take from the windows around it?**\n\nThe tower, in violet, is 100 m high. Autark looks out of the 4,963 windows within 80 m of it, with the tower and without it.\n\n- **Class to show** chooses what the colors count. Rust is a loss, blue a gain.\n- Click a bar to light the windows of its building, or a window to find its bar.\n\nOn the canvas, draw another building in **Proposal**, or take one away, and run the steps below it.\n",
         "goal": "Say what this part shows.",
         "metadata": {
           "keywords": []

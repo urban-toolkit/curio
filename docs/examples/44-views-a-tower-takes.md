@@ -4,7 +4,7 @@ A tower 100 m high goes up at Water Street and Peck Slip, beside the East River 
 windows lose their sky, their water or their trees? This dataflow draws the tower on a map, looks out of each
 window near it with the tower and without it, and measures what changes.
 
-The answer: of the 4,900 windows within 80 m, 529 lose more than one point of sky, 426 of trees and 90 of water.
+The answer: of the 4,963 windows within 80 m, 529 lose more than one point of sky, 426 of trees and 90 of water.
 One point is 1% of the view. The window that loses most loses 28 points of sky. **100 Beekman Street** is hit
 hardest: 119 of its 679 windows lose sky, 113 trees and 78 water.
 
