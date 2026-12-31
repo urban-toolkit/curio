@@ -400,7 +400,7 @@ RUNS_SPEC = {
             "spacing": 14,
             "resolve": {"scale": {"x": "independent"}},
             "spec": {
-                "width": {"step": 5.6}, "height": {"step": 9}, "view": {"stroke": RULE},
+                "width": {"step": 7}, "height": {"step": 9}, "view": {"stroke": RULE},
                 "encoding": {
                     "x": {"field": "run", "type": "ordinal", "axis": None},
                     "y": {"field": "time", "type": "ordinal", "title": None,
@@ -473,19 +473,19 @@ VALUES_SPEC = {
     ],
     "layer": [
         words(f"datum.variable + ' over the region, ' + {when('datum.time', '%d %b, %H:%M')} + ': ' + datum.says"),
-        heading("0", "'Scheme'"), heading("0.31 * width", "'On'"), heading("0.52 * width", "'Value'", "right"),
-        heading("0.71 * width", "isValid(datum.low) ? 'Band' : ''", "right"), heading("width", "'Runs that reach ' + datum.limit_says", "right"),
+        heading("0", "'Scheme'"), heading("0.26 * width", "'On'"), heading("0.49 * width", "'Value'", "right"),
+        heading("0.67 * width", "isValid(datum.low) ? 'Band' : ''", "right"), heading("width", "'Runs that reach ' + datum.limit_says", "right"),
         {"mark": {"type": "square", "size": 130, "opacity": 1}, "encoding": {"x": {"value": 7}, "y": ROW, "color": SCHEME_COLOR}},
-        column("20", "datum.called"), column("0.31 * width", "(datum.on_1 ? 'map 1' : '') + (datum.on_1 && datum.on_2 ? ', ' : '') + (datum.on_2 ? 'map 2' : '')", color=MUTED),
-        column("0.52 * width", f"format(datum.value, '.1f') + {UNIT}", "right", fontWeight=600),
-        column("0.71 * width", RANGE_TEXT, "right", color=MUTED), column("width", "datum.runs_reached + ' of ' + datum.runs", "right"),
+        column("20", "datum.called"), column("0.26 * width", "datum.on_1 && datum.on_2 ? 'both' : datum.on_1 ? 'map 1' : datum.on_2 ? 'map 2' : ''", color=MUTED),
+        column("0.49 * width", f"format(datum.value, '.1f') + {UNIT}", "right", fontWeight=600),
+        column("0.67 * width", RANGE_TEXT, "right", color=MUTED), column("width", "datum.runs_reached + ' of ' + datum.runs", "right"),
     ],
 }
 
 INTERVAL = {"field": "interval", "type": "nominal", "title": None, "sort": {"field": "from_order", "op": "min", "order": "descending"}, "axis": {"domain": False, "ticks": False, "labelPadding": 4, "labelFontSize": 12}}
 BARS_SPEC = {
     "$schema": SCHEMA,
-    "description": "The share of each interval of values, over all the cells of a scheme's runs in the region: map 1's scheme to the left and map 2's to the right, before, at and after the chosen time.",
+    "description": "The share of each interval of values, over all the cells of a scheme's runs in the region: map 1's scheme to the left and map 2's to the right, before, at and after the chosen time, from the top down.",
     "transform": [
         at_the_time(), *on_a_map(2),
         {"window": [{"op": "dense_rank", "as": "step"}], "sort": [{"field": "hour"}]},
@@ -497,17 +497,18 @@ BARS_SPEC = {
         {"calculate": f"{when('datum.time', '%d %b, %H:%M')} + (datum.now ? ', the chosen time' : '')", "as": "called"},
     ],
     "vconcat": [
-        {"width": 900, "height": 48, "view": {"stroke": None}, "layer": [
+        {"width": 520, "height": 48, "view": {"stroke": None}, "layer": [
             words("datum.variable + ' over the region, in ' + datum.value_unit + ': share of the cells of a scheme\\'s runs in each interval, in %'"),
             *map_title(2, "0", "Left, map 1", 30), *map_title(3, "260", "Right, map 2", 30),
         ]},
         {
-            "facet": {"column": {"field": "called", "type": "nominal", "title": None, "sort": {"field": "hour", "op": "min"},
-                                 "header": {"labelAnchor": "middle", "labelFontSize": 13, "labelFontWeight": 600, "labelColor": INK}}},
-            "spacing": 18,
+            "facet": {"field": "called", "type": "nominal", "title": None, "sort": {"field": "hour", "op": "min"},
+                      "header": {"labelAnchor": "middle", "labelFontSize": 13, "labelFontWeight": 600, "labelColor": INK}},
+            "columns": 1,
+            "spacing": 14,
             "spec": {
-                "width": 270, "height": {"step": 21}, "view": {"stroke": None},
-                "encoding": {"x": {"field": "length", "type": "quantitative", "scale": {"domain": [-135, 135]}, "axis": None}},
+                "width": 440, "height": {"step": 26}, "view": {"stroke": None},
+                "encoding": {"x": {"field": "length", "type": "quantitative", "scale": {"domain": [-122, 122]}, "axis": None}},
                 "layer": [
                     {"mark": {"type": "bar", "height": {"band": 0.72}, "cornerRadiusEnd": 3},
                      "encoding": {"y": INTERVAL, "color": SCHEME_COLOR, "tooltip": [{"field": "group", "title": "Scheme"}, {"field": "interval", "title": "Interval"}, {"field": "unit", "title": ""}, {"field": "share", "title": "Share of the cells, %", "format": ".1f"}]}},
@@ -642,20 +643,22 @@ EDGES = [
     ("by-interval", "interval-bars"), ("chosen-time", "interval-bars"), ("map-1-scheme", "interval-bars"), ("map-2-scheme", "interval-bars"),
 ]
 LINKED = [("drawn-region", "region-map")]
-#: The dashboard: x, y, width and height of each tile.
+#: The dashboard: x, y, width and height of each tile. Its page fits them all into the window, so they lie wider than high.
 TILES = {
-    # To the left, what is asked. Each map's scheme has a frame of its scenario around it, with its name above, and the time stands beside them.
-    "runs-guide": (0, 0, 320, 440), "two-variables": (0, 450, 320, 200), "measure-settings": (0, 660, 320, 600),
-    "map-1-scheme": (360, 60, 350, 150), "map-2-scheme": (755, 60, 350, 150), "chosen-time": (1150, 60, 350, 150),
-    "three-maps": (340, 240, 1160, 690), "shown-now": (340, 940, 1160, 170), "run-matrices": (340, 1120, 1160, 450),
-    "scheme-lines": (340, 1580, 600, 460), "time-values": (950, 1580, 550, 460), "interval-bars": (340, 2050, 1160, 340),
+    # To the left, the question, its answer and what is asked.
+    "runs-guide": (0, 0, 480, 340), "time-values": (0, 350, 480, 320), "two-variables": (0, 680, 480, 185), "measure-settings": (0, 875, 480, 605),
+    # In the middle, the maps. Above each stands what sets it: the scheme, in the frame of its scenario with its name above, or the time.
+    "map-1-scheme": (518, 46, 436, 125), "map-2-scheme": (1000, 46, 436, 125), "chosen-time": (1464, 46, 436, 125),
+    "shown-now": (500, 199, 1400, 165), "three-maps": (500, 374, 1400, 665), "run-matrices": (500, 1049, 1400, 431),
+    # To the right, the schemes over time, and how the values are spread before, at and after the time.
+    "scheme-lines": (1920, 0, 600, 660), "interval-bars": (1920, 670, 600, 810),
 }
 #: Width and height of a node on the canvas, by type, but for those of SIZES.
 SIZE = {LOADING: (570, 330), PYTHON: (570, 330), EDITOR: (640, 520), AUTARK: (900, 600), CHART: (800, 420), NOTE: (570, 420),
         CALCULATOR: (570, 260), ENSEMBLE_MAP: (570, 330), OVER_TIME: (570, 330)}
 SIZES = {
     "runs-guide": (570, 480), "measure-settings": (570, 620), "three-maps": (1240, 500), "region-map": (700, 520),
-    "shown-now": (1100, 190), "run-matrices": (1180, 400), "scheme-lines": (760, 500), "time-values": (640, 290), "interval-bars": (1060, 320),
+    "shown-now": (1100, 190), "run-matrices": (1400, 400), "scheme-lines": (760, 500), "time-values": (640, 290), "interval-bars": (600, 760),
 }
 
 

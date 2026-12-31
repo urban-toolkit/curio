@@ -227,7 +227,7 @@ class TestHeavyRain:
         page.goto("about:blank")
         visitor = _Visitor(browser, current_server)
         seen = visitor.page
-        seen.set_viewport_size({"width": 1600, "height": 2560})
+        seen.set_viewport_size({"width": 2560, "height": 1600})
         seen.add_init_script(KEEP_VEGA_VIEWS_INIT)
         try:
             with street_tiles(seen) as asked:
