@@ -296,7 +296,7 @@
         "dashboardPinned": true,
         "dashboardX": 480,
         "dashboardY": 0,
-        "dashboardWidth": 950,
+        "dashboardWidth": 1000,
         "dashboardHeight": 740
       },
       {
@@ -317,7 +317,7 @@
         "dashboardPinned": true,
         "dashboardX": 730,
         "dashboardY": 750,
-        "dashboardWidth": 700,
+        "dashboardWidth": 750,
         "dashboardHeight": 210
       },
       {
@@ -336,7 +336,7 @@
         },
         "title": "Ranking",
         "dashboardPinned": true,
-        "dashboardX": 2400,
+        "dashboardX": 2500,
         "dashboardY": 0,
         "dashboardWidth": 560,
         "dashboardHeight": 480
@@ -488,7 +488,7 @@
         },
         "title": "Building score",
         "dashboardPinned": true,
-        "dashboardX": 1440,
+        "dashboardX": 1490,
         "dashboardY": 750,
         "dashboardWidth": 240,
         "dashboardHeight": 210
@@ -522,9 +522,9 @@
         },
         "title": "Building map",
         "dashboardPinned": true,
-        "dashboardX": 1440,
+        "dashboardX": 1490,
         "dashboardY": 0,
-        "dashboardWidth": 950,
+        "dashboardWidth": 1000,
         "dashboardHeight": 740
       },
       {
@@ -543,9 +543,9 @@
         },
         "title": "Building table",
         "dashboardPinned": true,
-        "dashboardX": 1690,
+        "dashboardX": 1740,
         "dashboardY": 750,
-        "dashboardWidth": 700,
+        "dashboardWidth": 750,
         "dashboardHeight": 210
       },
       {
@@ -564,7 +564,7 @@
         },
         "title": "Landmarks",
         "dashboardPinned": true,
-        "dashboardX": 2400,
+        "dashboardX": 2500,
         "dashboardY": 490,
         "dashboardWidth": 560,
         "dashboardHeight": 470
@@ -1025,7 +1025,7 @@
         "dashboardPinned": true,
         "dashboardX": 2132,
         "dashboardY": 970,
-        "dashboardWidth": 828,
+        "dashboardWidth": 928,
         "dashboardHeight": 290
       },
       {
@@ -1046,7 +1046,7 @@
         "dashboardPinned": true,
         "dashboardX": 1822,
         "dashboardY": 1270,
-        "dashboardWidth": 1138,
+        "dashboardWidth": 1238,
         "dashboardHeight": 210
       }
     ],

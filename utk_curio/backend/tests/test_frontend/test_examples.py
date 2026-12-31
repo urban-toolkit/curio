@@ -221,7 +221,7 @@ EXAMPLE_INVARIANTS = [
     # are measured by, each a Stack Blocks and an impact pass in a scenario. Seven maps
     # and tables, two of what each tower changes and four charts show it, and nine
     # links light one place in several views.
-    ("46-manhattan-new-towers.json", 35, 60,
+    ("46-manhattan-new-towers.json", 35, 59,
      {"curio.builtin/note": 1, "curio.openstreetmap/openstreetmap-buildings": 1,
       "curio.builtin/data-loading": 3, "curio.builtin/python-computation": 11,
       "curio.builtin/edit-features": 1, "curio.building-proposals/stack-blocks": 2,

@@ -925,11 +925,11 @@ SCENARIOS = [
 #: mark a lot of another on a dashboard.
 LAYOUT = {
     "the-question": (0, 0, 470, 290), "measure-weights": (0, 300, 470, 190), "measures-chart": (0, 500, 470, 460),
-    "neighborhood-map": (480, 0, 950, 740), "neighborhood-score": (480, 750, 240, 210), "neighborhood-table": (730, 750, 700, 210),
-    "building-map": (1440, 0, 950, 740), "building-score": (1440, 750, 240, 210), "building-table": (1690, 750, 700, 210),
-    "neighborhood-ranking": (2400, 0, 560, 480), "landmarks": (2400, 490, 560, 470),
+    "neighborhood-map": (480, 0, 1000, 740), "neighborhood-score": (480, 750, 240, 210), "neighborhood-table": (730, 750, 750, 210),
+    "building-map": (1490, 0, 1000, 740), "building-score": (1490, 750, 240, 210), "building-table": (1740, 750, 750, 210),
+    "neighborhood-ranking": (2500, 0, 560, 480), "landmarks": (2500, 490, 560, 470),
     "wide-tower": (18, 1034, 290, 428), "wide-changes": (318, 1034, 560, 428), "slender-tower": (934, 1034, 290, 428), "slender-changes": (1234, 1034, 560, 428),
-    "around-the-landmark": (1822, 970, 300, 290), "designs-chart": (2132, 970, 828, 290), "changes-by-row": (1822, 1270, 1138, 210),
+    "around-the-landmark": (1822, 970, 300, 290), "designs-chart": (2132, 970, 928, 290), "changes-by-row": (1822, 1270, 1238, 210),
 }
 
 
