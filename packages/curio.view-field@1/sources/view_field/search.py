@@ -229,7 +229,7 @@ def _said(text, low, high):
 
 def _within(area, known, crs):
     """One shape to look in: the part of *area* in the box *known* to the field, in its coordinate system *crs*, its corners in
-    one order on every machine. A line counts a metre wide."""
+    one order wherever its outline starts. A line counts a metre wide."""
     shape = (area.to_crs(crs) if area.crs is not None and crs is not None else area).geometry.union_all()
     if shape.is_empty:
         raise ValueError("The area to look in is empty. Draw one over ground that one can stand on.")
@@ -244,7 +244,7 @@ def _within(area, known, crs):
 
 
 def _spots_in(area, count, rng):
-    """Random points in *area*, by the triangles it is made of, which count in one order on every machine."""
+    """Random points in *area*, by the triangles it is made of, in one order however they come."""
     triangles = shapely.normalize(shapely.get_parts(shapely.constrained_delaunay_triangles(area)))
     triangles = triangles[np.lexsort(shapely.get_coordinates(triangles).reshape(-1, 8).T)]
     size = shapely.area(triangles)

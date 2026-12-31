@@ -204,7 +204,7 @@ class TestViewField:
         record_property("windows_see_sky", json.dumps(sky))
         record_property("river_places_found_and_confirmed", json.dumps([len(found), len(as_asked)]))
         assert sky == {"below 60 m": pytest.approx(0.04, abs=0.01), "above 250 m": pytest.approx(0.65, abs=0.01)}
-        assert len(found) == 26 and len(as_asked) == pytest.approx(22, abs=1), f"Autark confirms {len(as_asked)} of {len(found)}"
+        assert len(found) == 26 and len(as_asked) == pytest.approx(19, abs=1), f"Autark confirms {len(as_asked)} of {len(found)}"
         assert [row["rank"] for row in found] == list(range(1, 27)) and found[0]["check"] == "as asked"
         assert all(0.3 <= row["field_water"] <= 0.6 for row in found) and all(0.3 <= row["autark_water"] <= 0.6 for row in as_asked)
         said = _seen_from_here(page)

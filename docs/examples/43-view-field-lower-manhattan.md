@@ -7,7 +7,7 @@ is building, tree, water or sky. It also works backwards. Ask for a view, and it
 
 The answers here: the windows of One World Trade Center below 60 m see 4% sky, and those above 250 m see 65%.
 And along the East River there are 26 places on the street, at least 10 m from each other, where the river
-fills 30 to 60% of what a person sees. Autark looks from each of them and confirms 22.
+fills 30 to 60% of what a person sees. Autark looks from each of them and confirms 19.
 
 Paper: Cobeli, Omar, Valença, Ferreira, Miranda. [A Neural Field-Based Approach for View Computation & Data Exploration in 3D Urban Environments](https://doi.org/10.1109/tvcg.2025.3635528). IEEE Transactions on Visualization and Computer Graphics 32(2), 1540-1553, 2026.
 
@@ -236,8 +236,9 @@ These are findings of this port, not the paper's.
   Street toward the river, from 60 m up at 40.7050, -74.0070 to the southeast. In five trainings the field said each
   time that buildings fill about 90% of the view. Autark sees 22%, and sky and river at the end of the street.
 - **It finds rivers well and trees badly.** Over five trainings, Autark confirmed 86 to 91% of the places found on
-  the street with a view of the river, and 42 to 60% of those with a view of trees. A crown is 7 m wide, and
-  a step aside changes the view.
+  the street with a view of the river, and 42 to 60% of those with a view of trees. One search swings more:
+  of its 23 to 27 places by the river, 19 to 23 were confirmed. A crown is 7 m wide, and a step aside changes
+  the view.
 - **It learns this area alone.** Asked about a place outside the views it read, or higher up, it says that it knows
   nothing there. Another city needs a training of its own.
 - **Another machine learns another network,** as good and not the same. So the numbers of the search differ a

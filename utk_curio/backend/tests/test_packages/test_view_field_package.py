@@ -220,7 +220,7 @@ def test_a_seed_gives_the_same_looks_again(run_node, looks):
 
 
 def _from_another_corner(shape):
-    """The same outline, started two corners on and drawn the other way round, as another machine's geometry library may give it."""
+    """The same outline, started two corners on and drawn the other way round, as a person or a library may give it."""
     import shapely
 
     at = shapely.get_coordinates(shape)[:-1]
