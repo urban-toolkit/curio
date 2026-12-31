@@ -121,8 +121,8 @@ services:
       - CURIO_DISCOVERY_FIXTURES=/app/utk_curio/backend/tests/test_discovery/fixtures
       # See 4 above.
       - CURIO_SKIP_DEP_INSTALL=1
-      # The job's share of its runner's CPUs, which e2e-desktop and test-gpu
-      # size, for every library that starts a thread per CPU or core it sees:
+      # The job's share of its runner's CPUs, which e2e-desktop, test-gpu and
+      # unit size, for every library that starts a thread per CPU or core it sees:
       # torch, OpenBLAS, and onnxruntime through the code that makes its
       # sessions (the Segmentation, Deep Umbra and weather GNN packages, and
       # curio_load_data). Passed on only when the job sets it; the other

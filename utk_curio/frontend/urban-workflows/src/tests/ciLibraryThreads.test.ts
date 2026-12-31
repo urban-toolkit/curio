@@ -17,6 +17,10 @@
  * scripts/ci_library_threads.py (tested in the backend suite) fails the job
  * unless a node of the stack got the count.
  *
+ * The unit job's tests run in the stack's container and train there themselves
+ * (13 minutes for what takes a laptop about 15 s, run 52918497904), so it
+ * hands its stack the same count.
+ *
  * The backend suite runs in the image, which ships no workflow or compose
  * file, so these checks live here.
  */
@@ -25,8 +29,10 @@ import { read } from "./_support/workflowPaths";
 const WORKFLOW = ".github/workflows/docker-compose.yml";
 /** The jobs whose stack runs the shipped dataflows' nodes. */
 const SIZED = ["test-gpu", "e2e-desktop", "test-isolated"];
+/** The job whose tests run in the stack's container. */
+const IN_THE_CONTAINER = "unit";
 /** Those whose stack is docker-compose.ci.yml's, which passes on the job's own OMP_NUM_THREADS. */
-const THROUGH_THE_CI_OVERLAY = ["test-gpu", "e2e-desktop"];
+const THROUGH_THE_CI_OVERLAY = ["test-gpu", "e2e-desktop", IN_THE_CONTAINER];
 const SIZING = "Size the stack's library threads to this runner";
 const CHECK = "run: python3 scripts/ci_library_threads.py";
 const TESTS = "bash scripts/ci_repeat.sh bash scripts/test.sh --e2e-only";
@@ -50,7 +56,7 @@ function steps(name: string): string[] {
 }
 
 describe("A CI stack's library threads", () => {
-    test.each(SIZED)("%s sizes them to its runner, at most 8, before its stack starts", (name) => {
+    test.each([...SIZED, IN_THE_CONTAINER])("%s sizes them to its runner, at most 8, before its stack starts", (name) => {
         const all = steps(name);
         const sizing = all.findIndex((step) => step.includes(SIZING));
         expect([name, sizing >= 0]).toEqual([name, true]);
@@ -91,6 +97,6 @@ describe("A CI stack's library threads", () => {
         const sizing = Array.from(jobs())
             .filter(([, text]) => text.includes("CURIO_CI_LIBRARY_THREADS="))
             .map(([name]) => name);
-        expect(sizing.sort()).toEqual([...SIZED].sort());
+        expect(sizing.sort()).toEqual([...SIZED, IN_THE_CONTAINER].sort());
     });
 });
