@@ -33,23 +33,23 @@ type Fields = Record<string, any>;
 export interface DeleteWatch {
     /** A delete begins: nothing has left the canvas yet. */
     begins(): void;
-    /** It takes these nodes out: once the canvas has drawn that, the message
-     *  says so and offers Undo. */
+    /** It takes these nodes out: once it has, the message says so and offers
+     *  Undo. */
     takesOut(nodeIds: readonly string[]): void;
 }
 
-/** The dataflow as a delete found it, and where it was then. */
+/** The dataflow as a delete found it. */
 interface Found {
     dataflow: Fields;
-    /** The version the browser's history was on. */
+    /** The version the browser's history was on, on a canvas bound to no doc. */
     version: string;
-    load: LoadedDataflow | null;
 }
 
 /** A delete whose message is up. */
 interface Offer extends Found {
     /** The dataflow as the delete left it. */
     left: Fields;
+    load: LoadedDataflow | null;
     bound: boolean;
     /** How many changes the doc had taken when it was last looked at. */
     seen: number;
@@ -104,7 +104,7 @@ export function foundOn(now: Fields, before: Fields, left: Fields): Fields {
 export function useUndoDelete({
     bridge, nodes, edges, scenarios, scenarioSets, boundTo, loadedDataflowRef, showToast, markDirty,
 }: {
-    bridge: Pick<DataflowDocBridge, "bound" | "dataflowNow" | "takeBack" | "changes">;
+    bridge: Pick<DataflowDocBridge, "bound" | "dataflowNow" | "aroundRemoval" | "takeBack" | "changes">;
     nodes: Node[];
     edges: Edge[];
     scenarios: unknown;
@@ -170,40 +170,49 @@ export function useUndoDelete({
         changed();
     }, []);
 
-    const begins = useCallback(() => {
-        if (foundRef.current) return;
-        foundRef.current = {
-            dataflow: latest.current.bridge.dataflowNow(),
-            version: TrillGenerator.latestTrill,
-            load: loadedDataflowRef.current,
+    /** Say *message*, and offer to undo the delete that made *left* of what it found. */
+    const offers = useCallback((message: string, found: Found, left: Fields, bound: boolean) => {
+        const { bridge: now, showToast: say } = latest.current;
+        const offer: Offer = {
+            ...found, left, bound, load: loadedDataflowRef.current, seen: now.changes(), takeDown: () => undefined,
         };
+        offerRef.current = offer;
+        const takeDown = say(message, "info", {
+            stay: true,
+            action: { label: "Undo", onClick: () => undo(offer) },
+        });
+        if (takeDown) offer.takeDown = takeDown;
+    }, [loadedDataflowRef, undo]);
+
+    const begins = useCallback(() => {
+        const { bridge: now } = latest.current;
+        // A bound canvas's delete is told by its write into the doc, below.
+        if (foundRef.current || now.bound()) return;
+        foundRef.current = { dataflow: now.dataflowNow(), version: TrillGenerator.latestTrill };
         // A gesture is one task: the next one finds the canvas as it is then.
         queueMicrotask(() => {
             foundRef.current = null;
         });
-    }, [loadedDataflowRef]);
+    }, []);
 
     const takesOut = useCallback((nodeIds: readonly string[]) => {
-        begins();
-        const found = foundRef.current!;
         const ids = new Set(nodeIds);
         const gone = latest.current.nodes.filter((node) => ids.has(node.id));
         withdraw();
         if (gone.length === 0) return;
         const message = deletedMessage(gone);
+        if (latest.current.bridge.bound()) {
+            latest.current.bridge.aroundRemoval(nodeIds, (dataflow, left) => offers(message, { dataflow, version: "" }, left, true));
+            return;
+        }
+        begins();
+        const found = foundRef.current!;
+        // One person's canvas, which nobody else changes meanwhile.
         onceDrawn(() => {
-            const { bridge: now, showToast: say } = latest.current;
-            const offer: Offer = {
-                ...found, left: now.dataflowNow(), bound: now.bound(), seen: now.changes(), takeDown: () => undefined,
-            };
-            offerRef.current = offer;
-            const takeDown = say(message, "info", {
-                stay: true,
-                action: { label: "Undo", onClick: () => undo(offer) },
-            });
-            if (takeDown) offer.takeDown = takeDown;
+            const { bridge: now } = latest.current;
+            if (!now.bound()) offers(message, found, now.dataflowNow(), false);
         });
-    }, [begins, onceDrawn, undo, withdraw]);
+    }, [begins, offers, onceDrawn, withdraw]);
 
     return useMemo(() => ({ begins, takesOut }), [begins, takesOut]);
 }

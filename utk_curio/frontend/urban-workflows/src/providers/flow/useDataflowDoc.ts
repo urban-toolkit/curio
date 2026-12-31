@@ -250,24 +250,28 @@ function withoutDangling(base: Fields, doc: Y.Doc): Fields {
     return edges.length === base.edges.length ? base : { ...base, edges };
 }
 
-/** The writer's *base* holding, for each code the canvas rewrote in
- *  *target*, the code it rewrote (`writtenCode`'s *over*). What a person typed
- *  reaches the doc from the editor, so the base holds a node's code as
- *  something last wrote it, and the doc would keep the typed code. So the
- *  rewrite goes in with the change that made it, as the names below a deleted
- *  input do, and not from the editor after it. */
-function overRewritten(base: Fields, target: Fields, nodes: Node[]): Fields {
+/** The writer's *base* holding, for each code the canvas rewrote since the
+ *  last write (*taken*, the mark of each node's last one), the code it was
+ *  rewritten from (`writtenCode`'s *over*), where *doc* holds that code still.
+ *  What a person typed reaches the doc from the editor, so the base holds a
+ *  node's code as something last wrote it, and the doc would keep the typed
+ *  code, or, after an Undo, see no change in the same rewrite made again. So
+ *  the rewrite goes in with the change that made it, as the names below a
+ *  deleted input do, and not from the editor after it. */
+function overRewritten(base: Fields, nodes: Node[], doc: Y.Doc, taken: Map<string, number>): Fields {
     const over = new Map<string, string>();
     for (const { id, data } of nodes) {
-        if (data?.codeOver && data.codeOver.code === data.defaultCode) over.set(id, data.codeOver.over);
+        if (!data?.codeOver || data.codeOver.code !== data.defaultCode || taken.get(id) === data.codeWrite) continue;
+        taken.set(id, data.codeWrite);
+        const held = doc.getMap("nodes").get(id);
+        if (held !== undefined && (nodeOut(id, held) as Fields)[CONTENT] === data.codeOver.over) over.set(id, data.codeOver.over);
     }
     if (over.size === 0 || !Array.isArray(base.nodes)) return base;
-    const now = new Map((target.nodes as Fields[]).map((node) => [node[NODE_ID], node[CONTENT]]));
     return {
         ...base,
         nodes: (base.nodes as Fields[]).map((node) => {
             const id = node[NODE_ID] as string;
-            return over.has(id) && node[CONTENT] !== now.get(id) ? { ...node, [CONTENT]: over.get(id) } : node;
+            return over.has(id) ? { ...node, [CONTENT]: over.get(id) } : node;
         }),
     };
 }
@@ -492,9 +496,14 @@ export interface DataflowDocBridge {
     dataflowNow(): Fields;
     /** How many changes the doc has taken since the canvas bound to it. */
     changes(): number;
-    /** Take back the change that made *left* of *before*, two dataflows as
-     *  `dataflowNow` gave them, for every tab: only what it changed, and a
-     *  node's code only while it reads as *left*'s. */
+    /** On a bound canvas about to lose *nodeIds*: *then* gets the doc's
+     *  dataflow right before the write that takes them out and right after it,
+     *  which differ in nothing anyone else changed meanwhile. It is not told
+     *  of nodes that went with someone else's change, nor, asked again before
+     *  that write, of the ones asked about first. */
+    aroundRemoval(nodeIds: readonly string[], then: (found: Fields, left: Fields) => void): void;
+    /** Take back the change that made *left* of *before*, for every tab: only
+     *  what it changed, and a node's code only while it reads as *left*'s. */
     takeBack(left: Fields, before: Fields): void;
     /** This tab's drag: the others see it live. */
     noteDrag(changes: NodeChange[]): void;
@@ -606,6 +615,10 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
     const boundWaitersRef = useRef(new Set<() => void>());
     /** The bridge's `changes`. */
     const changesRef = useRef(0);
+    /** The bridge's `aroundRemoval`, until the write it waits for. */
+    const removalRef = useRef<{ nodeIds: readonly string[]; then: (found: Fields, left: Fields) => void } | null>(null);
+    /** The mark of the last rewrite of each node's code the writer took. */
+    const rewritesTakenRef = useRef(new Map<string, number>());
     /** Nodes another tab drags now, and those it dropped whose place is due. */
     const remoteDragRef = useRef(new Set<string>());
     const droppedRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -685,16 +698,22 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
         const last = writerBaseRef.current;
         writerBaseRef.current = target;
         if (!last) return;
-        const base = overRewritten(foldTaken(last, target, takenRef.current), target, latest.current.nodes);
+        const { doc } = bound.provider;
+        const base = overRewritten(
+            foldTaken(last, target, takenRef.current), latest.current.nodes, doc, rewritesTakenRef.current);
         const kept = new Set((target.nodes as Fields[]).map((n) => n.id as string));
         // Only this tab's own removals are noted: a node the doc no longer
         // holds went with someone else's change, which this canvas only took.
-        const inDoc = bound.provider.doc.getMap("nodes");
+        const inDoc = doc.getMap("nodes");
         const removed = (base.nodes as Fields[]).map((n) => n.id as string)
             .filter((id) => !kept.has(id) && inDoc.has(id));
         if (removed.length) noteRemoval(bound.provider.awareness, removed);
-        const doc = bound.provider.doc;
+        const told = removalRef.current?.nodeIds.every((id) => !kept.has(id)) ? removalRef.current : null;
+        if (told) removalRef.current = null;
+        // None of them is this tab's to take out once someone else did.
+        const found = told?.nodeIds.some((id) => removed.includes(id)) ? docToDataflow(doc) : null;
         doc.transact(() => applyDataflow(doc, withoutDangling(base, doc), target), CANVAS_ORIGIN);
+        if (found) told!.then(found, docToDataflow(doc));
     }, [canvasTrill]);
 
     // ------------------------------------------------------------------
@@ -1277,6 +1296,9 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
             };
         },
         changes: () => changesRef.current,
+        aroundRemoval: (nodeIds, then) => {
+            removalRef.current = { nodeIds, then };
+        },
         takeBack: (left: Fields, before: Fields) => {
             const held = boundRef.current?.provider;
             if (!held) {

@@ -8,7 +8,8 @@ history the dataflow has:
    other input up a circle and renumbers its code, all in one version. Undo
    brings back the node, its connections, the code, the circles and the
    results, with no run, and the Provenance drawer lists the version put back.
-   A reload finds the results too.
+   So do the same delete, made again, and its Undo. A reload finds the results
+   too.
 2. Two people on one dataflow: the other tab sees the node go and come back,
    and what the other person changes next takes the message away.
 3. A dataflow not saved yet: its history, the browser's, goes back to the
@@ -51,7 +52,6 @@ from .utils import (
     use_scripted_llm,
     wait_for_changes_kept,
 )
-from .walkthroughs import load_example_spec
 from .walkthroughs.steps import (
     PROVENANCE_ITEM, PROVENANCE_PANEL, await_canvas_nodes, await_drawer_at_rest, await_provenance_history, canvas_graph,
 )
@@ -180,39 +180,42 @@ def test_a_joins_first_input_comes_back_with_its_results_as_the_version_before(
     wait_for_changes_kept(page)
     base, token = f"{current_server}/api/projects/{session['project']['id']}", session["token"]
     before = api_json(base, token)["spec"]["dataflow"]
-    was = api_json(f"{base}/history", token)
     asked = _runs_asked(page)
 
-    # The delete: one version, the join's code in it.
-    select_node(page, PARKS)
-    page.keyboard.press("Delete")
-    _gone(page, PARKS)
-    _message(page, 'Deleted "Parks"').wait_for(state="visible", timeout=10000)
-    _waits(page, lambda: _inputs(page, JOIN), {TREES: "in"}, "the join's one input moved up")
-    _waits(page, lambda: read_node_code(page, JOIN), RENUMBERED, "the join's code once its first input is gone")
-    assert JOIN not in _executed(page), "the join still shows a result of the two inputs it had"
-    wait_for_changes_kept(page)
-    made = api_json(f"{base}/history", token)["versions"][len(was["versions"]):]
-    assert [(v["kind"], v["what"]) for v in made] == [("graph", "Node deleted")], made
+    # Twice: the second delete rewrites the join's code to what the first did.
+    for when in ("the delete", "the delete made again"):
+        was = api_json(f"{base}/history", token)
 
-    # Undo: everything as it was, the message gone, and nothing ran.
-    _undo(page, 'Deleted "Parks"')
-    _back(page, PARKS)
-    _waits(page, lambda: _inputs(page, JOIN), {PARKS: "in", TREES: "in_1"}, "the join's inputs")
-    _waits(page, lambda: read_node_code(page, JOIN), TYPED, "the join's code")
-    _waits(page, lambda: _circles(page, JOIN), ["in", "in_1", "in_2"], "the join's circles")
-    _waits(page, lambda: _executed(page), {PARKS, TREES, JOIN}, "the nodes whose results hold again")
-    assert PRINTED in read_node_output_text(page, JOIN)
-    wait_for_changes_kept(page)
-    assert asked == [], f"the Undo ran something: {asked}"
-    now = api_json(base, token)["spec"]["dataflow"]
-    assert [now[part] for part in ("nodes", "edges")] == [before[part] for part in ("nodes", "edges")]
+        # One version, the join's code in it.
+        select_node(page, PARKS)
+        page.keyboard.press("Delete")
+        _gone(page, PARKS)
+        _message(page, 'Deleted "Parks"').wait_for(state="visible", timeout=10000)
+        _waits(page, lambda: _inputs(page, JOIN), {TREES: "in"}, f"the join's one input moved up ({when})")
+        _waits(page, lambda: read_node_code(page, JOIN), RENUMBERED, f"the join's code once its first input is gone ({when})")
+        assert JOIN not in _executed(page), f"{when}: the join still shows a result of the two inputs it had"
+        wait_for_changes_kept(page)
+        made = api_json(f"{base}/history", token)["versions"][len(was["versions"]):]
+        assert [(v["kind"], v["what"]) for v in made] == [("graph", "Node deleted")], (when, made)
 
-    # The history: the version before the delete, put back, and on the canvas.
-    history = api_json(f"{base}/history", token)
-    made = history["versions"][len(was["versions"]):]
-    assert [(v["kind"], v.get("restores")) for v in made] == [("graph", None), ("putBack", was["head"])], made
-    assert (made[1]["parent"], history["head"]) == (was["head"], made[1]["id"])
+        # Undo: everything as it was, the message gone, and nothing ran.
+        _undo(page, 'Deleted "Parks"')
+        _back(page, PARKS)
+        _waits(page, lambda: _inputs(page, JOIN), {PARKS: "in", TREES: "in_1"}, f"the join's inputs ({when})")
+        _waits(page, lambda: read_node_code(page, JOIN), TYPED, f"the join's code ({when})")
+        _waits(page, lambda: _circles(page, JOIN), ["in", "in_1", "in_2"], f"the join's circles ({when})")
+        _waits(page, lambda: _executed(page), {PARKS, TREES, JOIN}, f"the nodes whose results hold again ({when})")
+        assert PRINTED in read_node_output_text(page, JOIN)
+        wait_for_changes_kept(page)
+        assert asked == [], f"{when}: its Undo ran something: {asked}"
+        now = api_json(base, token)["spec"]["dataflow"]
+        assert [now[part] for part in ("nodes", "edges")] == [before[part] for part in ("nodes", "edges")], when
+
+        # The history: the version before the delete, put back, and on the canvas.
+        history = api_json(f"{base}/history", token)
+        made = history["versions"][len(was["versions"]):]
+        assert [(v["kind"], v.get("restores")) for v in made] == [("graph", None), ("putBack", was["head"])], (when, made)
+        assert (made[1]["parent"], history["head"]) == (was["head"], made[1]["id"]), when
     _open_versions(page)
     expect(page.locator(ON_THE_CANVAS)).to_contain_text(re.compile(r"Put back version \d+"))
 

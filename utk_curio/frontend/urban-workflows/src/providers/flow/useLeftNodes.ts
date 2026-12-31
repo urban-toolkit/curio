@@ -14,6 +14,7 @@ import { isAutarkNodeType } from "../../registry/declaredNodes";
 import { isPassThroughNode } from "../../utils/dashboardLayout";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { sandboxArtifactId } from "../../utils/flowOutputRef";
+import { OUT_OF_DATE, runKeyOfData } from "../../utils/references/runKeys";
 import { restoredLine, withOutputs } from "../../utils/restoredOutputs";
 import { serverHistory } from "../history/serverHistory";
 import { useOnceDrawn } from "./agentDockAfterRemovals";
@@ -21,7 +22,7 @@ import type { IOutput } from "./flowTypes";
 import { nodesWhoseResultHolds, type Emitted } from "./runLevels";
 
 /** What a node that left is built with again. */
-type Result = Pick<CreateCodeNodeOptions, "output" | "executedCode" | "opensWith">;
+type Result = Required<Pick<CreateCodeNodeOptions, "output">> & Pick<CreateCodeNodeOptions, "executedCode" | "opensWith">;
 
 interface LeftNode {
     type: unknown;
@@ -29,21 +30,28 @@ interface LeftNode {
     output: unknown;
 }
 
-/** The result *node* shows, whose last output is *output*, with the key of
- *  what made it, by which a node edited since comes back out of date. None for
- *  a node that only draws or hands on its input, which it does again once it
- *  holds it, nor for one whose run was not over. */
+/** The result *node* shows, whose last output is *output*, and the key of what
+ *  made it. None for a node that only draws or hands on its input, which it
+ *  does again once it holds it, nor for one whose run was not over. */
 function resultOf(node: Node, output: unknown): Result | null {
     const shown = node.data?.output;
     if (!shown?.code || shown.code === "exec" || isPassThroughNode(node)) return null;
     const { executedCode } = node.data;
-    if (shown.code !== "success") return { output: shown, executedCode };
     const file = sandboxArtifactId(output);
-    if (file && isAutarkNodeType(getUnversionedFlowNodeType(node))) {
+    if (file && shown.code === "success" && isAutarkNodeType(getUnversionedFlowNodeType(node))) {
         // Drawn from its result, as when its dataflow opens, not run again.
-        return { output: { code: "success", content: restoredLine(file), runKey: executedCode }, executedCode, opensWith: file };
+        return { output: { code: "success", content: restoredLine(file) }, executedCode, opensWith: file };
     }
-    return { output: { ...shown, runKey: executedCode }, executedCode };
+    return { output: shown, executedCode };
+}
+
+/** *result* as *data*, what the node comes back with, can show it. A node that
+ *  mounts reports the result it shows as what its code made
+ *  (`useNodeState`), but one marked out of date, as a load marks one: so is
+ *  a result of other code, and a failure, which was reported as it came. */
+function shownWith({ output, executedCode, opensWith }: Result, data: Node["data"]): Result {
+    const its = output.code === "success" && executedCode === runKeyOfData(data);
+    return { output: { ...output, runKey: its ? executedCode : OUT_OF_DATE }, executedCode, ...(opensWith ? { opensWith } : {}) };
 }
 
 export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInputRef, markNodeExecutedRef, markNodeStaleRef }: {
@@ -77,7 +85,7 @@ export function useLeftNodes({ reactFlow, outputsRef, setOutputs, emittedForInpu
         if (left.output != null && left.output !== "") {
             setOutputs((prev) => withOutputs(prev, [{ nodeId: node.id, output: left.output } as IOutput]));
         }
-        return left.result ? { ...node, data: { ...node.data, ...left.result } } : node;
+        return left.result ? { ...node, data: { ...node.data, ...shownWith(left.result, node.data) } } : node;
     }, [setOutputs]);
 
     /** Look at the results of *nodeIds* again once the canvas has drawn a

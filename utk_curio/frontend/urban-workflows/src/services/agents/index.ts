@@ -26,5 +26,6 @@ export * from "./agentListUtils";
 export * from "./agentCapabilities";
 export * from "./agentEditors";
 export * from "./agentChanges";
+export * from "./chatsOnCanvas";
 export * from "./buildUploadPayload";
 export * from "./sanitizeAgentContent";

@@ -54,7 +54,7 @@ import type { NodeDescriptor } from "../../registry/types";
 import { type NodeType, SupportedType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
 import { noteCodeEdit } from "../../utils/references/codeEdits";
-import { runKeyOf } from "../../utils/references/runKeys";
+import { OUT_OF_DATE, runKeyOf } from "../../utils/references/runKeys";
 import { normalizeScenarios } from "../../utils/scenarios/scenarioModel";
 import { normalizeScenarioSets } from "../../utils/scenarios/scenarioSets";
 
@@ -312,6 +312,25 @@ describe("on a dataflow the server keeps", () => {
         expect(statuses()).toEqual(ALL_DONE);
     });
 
+    test("the same input deleted again after its Undo is one change again, which Undo takes back again", async () => {
+        await open(true);
+        await editorOfTheJoin().type(TYPED);
+        await flush();
+        await allRan();
+        const before = doc();
+        await del(["a"]);
+        await undo();
+        const changes = docChanges();
+
+        await del(["a"]);
+        expect([changes.count, docCode("t")]).toEqual([1, renumbered(TYPED)]);
+        expect(mockTakeDown).not.toHaveBeenCalled();
+
+        await undo();
+        expect(doc()).toEqual(before);
+        expect(statuses()).toEqual(ALL_DONE);
+    });
+
     test("two nodes deleted together come back together", async () => {
         await open(true);
         await allRan();
@@ -350,6 +369,45 @@ describe("on a dataflow the server keeps", () => {
         expect(doc()).toEqual(now);
     });
 
+    /** Another tab's change that reaches this one right after the header's
+     *  delete of *id*, before the canvas has drawn it, let alone sent it. */
+    async function delAsAnotherTabChanges(id: string, change: (dataflow: any) => void) {
+        const was = doc();
+        const theirs = JSON.parse(JSON.stringify(was));
+        change(theirs);
+        act(() => {
+            api.applyRemoveChanges([{ type: "remove" as const, id }]);
+            provider!.doc.transact(() => applyDataflow(provider!.doc, was, theirs), provider);
+        });
+        await flush();
+        return theirs;
+    }
+
+    test("what another tab changed as the node left is not the delete's, so Undo leaves it", async () => {
+        await open(true);
+        const theirs = await delAsAnotherTabChanges("a", (df) => {
+            df.nodes.find((n: any) => n.id === "u").x = 1234;
+            df.nodes.find((n: any) => n.id === "b").content = "return 22\n";
+        });
+        expect(doc().nodes.map((n: any) => n.id)).toEqual(["b", "t", "u"]);
+        expect([message().text, mockTakeDown.mock.calls.length]).toEqual(['Deleted "Parks"', 0]);
+        await undo();
+        expect(doc()).toEqual(theirs);
+    });
+
+    test("a node another tab took out first offers no Undo here", async () => {
+        await open(true);
+        const theirs = await delAsAnotherTabChanges("a", (df) => {
+            df.nodes = df.nodes.filter((n: any) => n.id !== "a");
+            df.edges = df.edges.filter((e: any) => e.source !== "a");
+            df.nodes.find((n: any) => n.id === "t").content = renumbered(LOADED);
+        });
+        expect(doc().nodes).toEqual(theirs.nodes);
+        expect(mockShowToast).not.toHaveBeenCalled();
+        await del(["u"]);
+        expect(mockShowToast.mock.calls.map(([text]) => text)).toEqual(['Deleted "Map"']);
+    });
+
     test("so does this tab's next change, such as another delete, which has a message of its own", async () => {
         await open(true);
         await del(["a"]);
@@ -380,7 +438,6 @@ describe("on a dataflow the server keeps", () => {
     test("a node edited since it ran comes back out of date, with the result it had", async () => {
         await open(true);
         await allRan();
-        const made = node("a").data.executedCode;
         await fromAnotherTab((df) => {
             df.nodes.find((n: any) => n.id === "a").content = "return 5\n";
         });
@@ -388,10 +445,19 @@ describe("on a dataflow the server keeps", () => {
         await del(["a"]);
         await undo();
         expect(docCode("a")).toBe("return 5\n");
-        // The key of the code that made it, which a node that mounts keeps
-        // (useNodeState): with none it would take that of the code it holds.
-        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a", runKey: made });
+        // Marked as a load marks one something changed since. With no mark, a
+        // node that mounts would report it as what its code made (useNodeState).
+        expect(node("a").data.output).toEqual({ code: "success", content: "Saved to file: result-a", runKey: OUT_OF_DATE });
         expect(statuses()).toEqual({ ...ALL_DONE, a: "stale" });
+    });
+
+    test("a node whose run failed comes back with its error, which it does not report again", async () => {
+        await open(true);
+        node("a").data.output = { code: "error", content: "no such file" };
+        await del(["a"]);
+        await undo();
+        expect(node("a").data.output).toEqual({ code: "error", content: "no such file", runKey: OUT_OF_DATE });
+        expect(api.nodeExecStatus.a).toBeUndefined();
     });
 
     test("a node deleted while it ran comes back as one that has yet to run", async () => {
