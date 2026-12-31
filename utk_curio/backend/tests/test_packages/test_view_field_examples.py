@@ -345,7 +345,7 @@ def test_every_question_of_43_is_answered_for_another_city(run, quarter):
         facing_west = np.array([normal[0] < -0.9 for normal in said["normal"]])
         assert said["share_water"][facing_west].mean() > 0.3 > 0.1 > said["share_water"][~facing_west & np.array([normal[0] > 0.9 for normal in said["normal"]])].mean()
 
-    lon, lat = _in_degrees(shapely.Point(WEST + 450, SOUTH + 470))
+    lon, lat = _in_degrees(shapely.Point(WEST + 430, SOUTH + 210))  # between two rows of buildings
     here = run(FIELD, "one-estimate", field, run(FIELD, "one-place", place={"lat": lat, "lon": lon}, height=20, bearing=270))
     assert here["share_water"].iloc[0] == pytest.approx(0.4, abs=0.06)
 
