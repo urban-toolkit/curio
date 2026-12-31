@@ -2,9 +2,11 @@ import React from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { faCheck, faClock, faExclamation, faSpinner, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { dataTypeVisual } from "../../constants/dataTypeVisuals";
 import { NODE_CATEGORY_KEY } from "../../constants/nodeCategoryPalette";
 import { resolveIconRef } from "../../registry/iconRegistry";
 import type { NodeDescriptor } from "../../registry/types";
+import type { LoaderDataType } from "../../services/datasetCatalog/loaderProfile";
 import type { NodeMark } from "../../utils/nodeRunStatus";
 import styles from "./NodeIconTile.module.css";
 
@@ -23,21 +25,27 @@ const MARKS: Record<NodeMark, { icon: IconDefinition; says: string }> = {
  * names, as in the palette it came from; none is named here
  * (manifestsNameNodeIcons.test.ts). A mark on the tile's corner says how its
  * last run went: a header marks a result that holds and says the rest in words,
- * and a summary, which can have room for the icon alone, marks them all.
+ * and a summary, which can have room for the icon alone, marks them all. A badge
+ * on another corner says which type of data a loader loads, by the icon its
+ * manifest names for it (`dataIconRefs`).
  */
 export function NodeIconTile({
     descriptor,
     tooltip,
     mark = null,
+    dataType,
     inSummary = false,
 }: {
-    descriptor: Pick<NodeDescriptor, "category" | "icon"> | undefined;
+    descriptor: Pick<NodeDescriptor, "category" | "icon" | "dataIconRefs"> | undefined;
     tooltip?: string;
     mark?: NodeMark | null;
+    /** The type of data a node that loads some loads. */
+    dataType?: LoaderDataType;
     /** Sized by the text it stands beside, and marked apart from the header's. */
     inSummary?: boolean;
 }) {
     const key = descriptor ? NODE_CATEGORY_KEY[descriptor.category] : "package";
+    const dataIconRef = dataType && descriptor?.dataIconRefs?.[dataType];
     return (
         <span
             className={`${styles.tile} ${styles[`tile_${key}`]} ${inSummary ? styles.tileInSummary : ""}`}
@@ -45,6 +53,11 @@ export function NodeIconTile({
             data-tooltip={tooltip}
         >
             <FontAwesomeIcon icon={descriptor?.icon ?? resolveIconRef(null)} aria-hidden />
+            {dataIconRef ? (
+                <span className={styles.badge} data-curio-data-type={dataType} data-tooltip={dataTypeVisual(dataType)?.label}>
+                    <FontAwesomeIcon icon={resolveIconRef(dataIconRef)} aria-hidden />
+                </span>
+            ) : null}
             {mark ? (
                 <span className={`${styles.mark} ${styles[`mark_${mark}`]}`} data-curio-node-mark={mark} data-tooltip={MARKS[mark].says}>
                     <FontAwesomeIcon icon={MARKS[mark].icon} spin={mark === "running"} aria-hidden />

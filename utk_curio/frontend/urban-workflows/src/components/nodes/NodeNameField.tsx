@@ -1,4 +1,5 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
+import { useSized } from "../../providers/flow/canvasLevel";
 
 /**
  * The field a node's name turns into while it is renamed, wherever the name
@@ -18,6 +19,8 @@ export function NodeNameField({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(name);
+  const field = useRef<HTMLInputElement>(null);
+  useSized(field);
   const keep = useCallback(() => {
     const next = draft.trim();
     if (next && next !== name) onRename(next);
@@ -26,6 +29,7 @@ export function NodeNameField({
 
   return (
     <input
+      ref={field}
       className={`nodrag nowheel ${className}`}
       value={draft}
       aria-label="Node title"

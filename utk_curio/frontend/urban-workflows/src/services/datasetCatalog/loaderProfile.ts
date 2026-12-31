@@ -1,5 +1,6 @@
 /**
- * What a Data Loading node loads, read from its code (plans/data-loading-expressive-preview-memo.md).
+ * What a node that loads data loads, read from its code: what its summary says
+ * and the badge on its icon.
  *
  * Two answers, both derived and never stored:
  *
@@ -7,9 +8,8 @@
  *   data defined in the code, or a loader the rules do not recognise;
  * - the **data type**: the strongest evidence wins, in this order:
  *   the catalog record's format, what the code reads (a reader call or a file
- *   extension), the node's last run in this tab, the run journal (only for the
- *   code that is in the node now), the template's single declared output type,
- *   a background run, and otherwise nothing.
+ *   extension), the node's last result, the template's single declared output
+ *   type, and otherwise nothing. It is never run to find out.
  *
  * The catalog ids come from `datasetIdsInCode`, the one scanner of
  * `curio_load_data` / `curio_data_path` / `curio_load_collection`, so the
@@ -32,16 +32,6 @@ export type LoaderDataType =
   | "raster"
   | "unknown";
 
-/** Where the data type came from, strongest first. */
-export type LoaderTypeEvidence =
-  | "catalog"
-  | "code"
-  | "run"
-  | "journal"
-  | "ports"
-  | "probe"
-  | "none";
-
 export interface LoaderSource {
   kind: LoaderSourceKind;
   /** What the preview prints: a dataset id, a file path, an API host, a call. Never a secret. */
@@ -56,15 +46,10 @@ export interface LoaderSource {
 
 export interface LoaderProfile {
   dataType: LoaderDataType;
-  typeEvidence: LoaderTypeEvidence;
   /** In order of first appearance in the code; empty only for empty code. */
   sources: LoaderSource[];
-  /** How many other data types the sources read (the preview shows "+N"). */
+  /** How many other data types the sources read (its summary shows "+N"). */
   extraTypes: number;
-  /** The code reads a saved connection key, so it is never run without a click. */
-  usesSecret: boolean;
-  /** The code is over the scan cap: only its head was read, and it is never probed. */
-  truncated: boolean;
 }
 
 /** What a catalog lookup gives the profile. */
@@ -78,12 +63,8 @@ export interface LoaderEvidence {
   lookupDataset?: (datasetId: string) => LoaderDatasetInfo | undefined;
   /** The `dataType` of the node's last artifact in this tab (flow outputs). */
   runDataType?: string | null;
-  /** The `dataType` of the journal's last run, already matched to this code. */
-  journalDataType?: string | null;
   /** The template's declared output types, when it declares exactly one. */
   portTypes?: readonly string[] | null;
-  /** The `dataType` a background run returned for this code. */
-  probeDataType?: string | null;
 }
 
 /** Only the head of a pasted literal or a generated loader is read. */
@@ -119,7 +100,6 @@ const READER_CALL_RE = /\b(?:read_csv|read_table|read_parquet|read_feather|read_
 const SOCRATA_RE = /\bSocrata\(\s*(["'])([A-Za-z0-9.-]{1,253})\1/g;
 const HTTP_CALL_RE = /\b(?:requests|httpx|session)\.(?:get|post|request)\(|\burlopen\(|\burllib\.request\b|\bfetch\(/;
 const INLINE_RE = /\b(?:pd|pandas)\.DataFrame\(\s*[[{]|\b(?:gpd|geopandas)\.GeoDataFrame\(\s*[[{]|\bGeoDataFrame\(\s*[[{]|\bDataFrame\.from_(?:dict|records)\(\s*[[{]|^\s*return\s+[[{]/m;
-const SECRET_RE = /\bcurio_secret\(/;
 
 /** Remove `#` comments, leaving `#` inside string literals alone. */
 export function stripPythonComments(code: string): string {
@@ -195,15 +175,6 @@ function codeReaderType(code: string): LoaderDataType | undefined {
   return undefined;
 }
 
-/** The middle of a long path elided, keeping its file name whole. */
-export function shortenPath(path: string, max = 48): string {
-  if (path.length <= max) return path;
-  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  const name = slash >= 0 ? path.slice(slash + 1) : path;
-  if (name.length + 2 >= max) return `…${name.slice(-(max - 1))}`;
-  return `${path.slice(0, max - name.length - 2)}…/${name}`;
-}
-
 interface Found {
   at: number;
   source: LoaderSource;
@@ -265,11 +236,8 @@ function findSources(code: string, lookup?: LoaderEvidence["lookupDataset"]): Lo
 
 const EMPTY_PROFILE: LoaderProfile = {
   dataType: "unknown",
-  typeEvidence: "none",
   sources: [],
   extraTypes: 0,
-  usesSecret: false,
-  truncated: false,
 };
 
 /** Whether *code* has anything to load: not empty, not only comments. */
@@ -284,64 +252,55 @@ export function hasLoaderCode(code: unknown): boolean {
 export function detectLoaderProfile(code: unknown, evidence: LoaderEvidence = {}): LoaderProfile {
   if (!hasLoaderCode(code)) return EMPTY_PROFILE;
   const raw = code as string;
-  const truncated = raw.length > LOADER_SCAN_CHARS;
-  const scanned = stripPythonComments(truncated ? raw.slice(0, LOADER_SCAN_CHARS) : raw);
+  const scanned = stripPythonComments(raw.slice(0, LOADER_SCAN_CHARS));
 
   let sources = findSources(scanned, evidence.lookupDataset);
   if (sources.length === 0) sources = [{ kind: "unknown", address: "" }];
-  const usesSecret = SECRET_RE.test(scanned);
 
   const sourceTypes = sources
     .map((s) => s.dataType)
     .filter((t): t is LoaderDataType => !!t && t !== "unknown");
   const distinct = Array.from(new Set(sourceTypes));
-  const fromCatalog = sources.find((s) => s.kind === "catalog" && s.dataType)?.dataType;
 
-  const pick = (): { dataType: LoaderDataType; typeEvidence: LoaderTypeEvidence } => {
-    // The first source's type leads; a catalog record outranks a guess from a
-    // file name only when it is that first source.
-    const first = sources.find((s) => s.dataType)?.dataType;
-    if (first) {
-      return { dataType: first, typeEvidence: first === fromCatalog && sources[0].kind === "catalog" ? "catalog" : "code" };
-    }
-    const reader = codeReaderType(scanned);
-    if (reader) return { dataType: reader, typeEvidence: "code" };
-    const run = loaderTypeFromRunType(evidence.runDataType);
-    if (run) return { dataType: run, typeEvidence: "run" };
-    const journal = loaderTypeFromRunType(evidence.journalDataType);
-    if (journal) return { dataType: journal, typeEvidence: "journal" };
-    const ports = (evidence.portTypes ?? []).map(loaderTypeFromPortType).filter(Boolean);
-    if (ports.length === 1 && evidence.portTypes?.length === 1) {
-      return { dataType: ports[0] as LoaderDataType, typeEvidence: "ports" };
-    }
-    const probe = loaderTypeFromRunType(evidence.probeDataType);
-    if (probe) return { dataType: probe, typeEvidence: "probe" };
-    return { dataType: "unknown", typeEvidence: "none" };
-  };
-
-  const { dataType, typeEvidence } = pick();
+  const ports = evidence.portTypes ?? [];
+  const dataType =
+    // The first source that says a type leads.
+    sourceTypes[0]
+    ?? codeReaderType(scanned)
+    ?? loaderTypeFromRunType(evidence.runDataType)
+    ?? (ports.length === 1 ? loaderTypeFromPortType(ports[0]) : undefined)
+    ?? "unknown";
   return {
     dataType,
-    typeEvidence,
     sources,
-    extraTypes: Math.max(0, distinct.filter((t) => t !== dataType).length),
-    usesSecret,
-    truncated,
+    extraTypes: distinct.filter((t) => t !== dataType).length,
   };
 }
 
-/**
- * Whether a background run may find this loader's type: the code says
- * nothing, it is short enough to have been read whole, and it does not spend a
- * saved connection key on an API the user did not ask to call.
- */
-export function needsTypeProbe(profile: LoaderProfile): boolean {
-  if (profile.dataType !== "unknown") return false;
-  if (profile.sources.length === 0) return false;
-  if (profile.truncated) return false;
-  if (profile.usesSecret && profile.sources.some((s) => s.kind === "api")) return false;
-  return true;
+/** The line under the type: what the node reads, in words a user knows. */
+export function loaderTitle(source: LoaderSource): string {
+  switch (source.kind) {
+    case "catalog":
+      return source.title || source.address;
+    case "disk":
+      return source.address.split(/[\\/]/).filter(Boolean).pop() ?? "File (path built in code)";
+    case "api":
+      return source.address || "API (address built in code)";
+    case "inline":
+      return "Defined in code";
+    default:
+      return "Custom loader";
+  }
 }
+
+/** Where a source is, for the line under its title: none for one in the code. */
+export const SOURCE_KIND_LABELS: Record<LoaderSourceKind, string | null> = {
+  catalog: "Data Catalog",
+  disk: "File",
+  api: "API",
+  inline: null,
+  unknown: null,
+};
 
 /** The `dataType` of an artifact as the flow's outputs hold it (an object or its JSON). */
 export function artifactDataType(output: unknown): string | null {

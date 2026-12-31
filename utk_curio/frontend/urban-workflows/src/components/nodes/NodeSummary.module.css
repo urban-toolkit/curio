@@ -87,6 +87,16 @@
   white-space: nowrap;
 }
 
+.head,
+.fact {
+  flex: none;
+}
+
+/* The last line shares its row with Play. */
+.inner:has(.play) > .fact:nth-last-child(-n + 2) {
+  padding-right: 3em;
+}
+
 /* The one button of a summary: 25 px. */
 .play {
   position: absolute;
@@ -98,8 +108,15 @@
   font-size: 2.3em;
 }
 
-/* Under 112 px tall: no facts. */
-@container (height < 10.2em) {
+/* Under 145 px tall: the state, and no other fact. */
+@container (height < 13.2em) {
+  .more {
+    display: none;
+  }
+}
+
+/* Under 90 px: no state either, which the icon's mark says. */
+@container (height < 8.2em) {
   .fact {
     display: none;
   }

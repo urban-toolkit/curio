@@ -31,6 +31,7 @@ import '../../registry/builtinBehaviors';
 import { resolveIconRef } from '../../registry/iconRegistry';
 import { loadInstalledPackages } from '../../registry/packagesClient';
 import { getAllNodeTypes } from '../../registry/nodeRegistry';
+import type { LoaderDataType } from '../../services/datasetCatalog/loaderProfile';
 
 const PACKAGES = path.resolve(__dirname, '../../../../../../packages');
 
@@ -39,6 +40,8 @@ interface ManifestTemplate {
   label: string;
   category: string;
   iconRef?: string;
+  loadsDataset?: boolean;
+  dataIconRefs?: Record<string, string>;
 }
 
 interface Manifest {
@@ -54,6 +57,7 @@ function iconRefs(value: unknown, into: Set<string>): Set<string> {
   else if (value && typeof value === 'object') {
     for (const [key, v] of Object.entries(value)) {
       if (key === 'iconRef' && typeof v === 'string') into.add(v);
+      else if (key === 'dataIconRefs') Object.values(v as Record<string, string>).forEach((ref) => into.add(ref));
       else iconRefs(v, into);
     }
   }
@@ -131,6 +135,7 @@ function installed(dir: string, manifest: Manifest) {
       description: '',
       icon: null,
       iconRef: t.iconRef ?? null,
+      dataIconRefs: t.dataIconRefs ?? null,
       behavior: null,
       paletteOrder: null,
       editor: 'code' as const,
@@ -169,6 +174,18 @@ describe('shipped package icons', () => {
     expect(templates.filter((t) => !t.iconRef || t.iconRef === CUBE).map((t) => t.id)).toEqual([]);
     const sharing = templates.filter((t) => templates.some((other) => other !== t && other.iconRef === t.iconRef));
     expect(sharing.map((t) => `${t.id}: ${t.iconRef}`)).toEqual([]);
+  });
+
+  it('Data Loading names an icon for each type of data a loader can load', () => {
+    const loader = manifests.find(([dir]) => dir === 'curio.builtin@1')![1].templates!.find((t) => t.id === 'data-loading')!;
+    const types: Record<Exclude<LoaderDataType, 'unknown'>, true> = {
+      geojson: true, shp: true, gpkg: true, csv: true, parquet: true, geotiff: true, netcdf: true, json: true,
+      osm: true, collection: true, gtfs: true, bundle: true, onnx: true, dataframe: true, geodataframe: true, raster: true,
+    };
+    expect(Object.keys(loader.dataIconRefs ?? {}).sort()).toEqual(Object.keys(types).sort());
+    expect(Object.values(loader.dataIconRefs ?? {})).not.toContain(CUBE);
+    const descriptor = getAllNodeTypes().find((d) => d.id === 'curio.builtin/data-loading@1');
+    expect(descriptor?.dataIconRefs).toEqual(loader.dataIconRefs);
   });
 
   it.each(refs)('%s names an icon Curio draws: %s', async (_dir, ref) => {

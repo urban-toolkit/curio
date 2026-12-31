@@ -69,6 +69,7 @@ import { registerNode } from "../../registry/nodeRegistry";
 import type { NodeDescriptor } from "../../registry/types";
 
 const LOADER = "curio.builtin/data-loading@1";
+const NOTE = "curio.builtin/note@1";
 const HEAT = "acme.maps/heat@1";
 const ICON_ONLY = "acme.maps/pin@1";
 
@@ -94,7 +95,10 @@ function register(id: string, over: Partial<NodeDescriptor> & { label: string })
 }
 
 beforeAll(() => {
-  register(LOADER, { label: "Data Loading", icon: faUpload });
+  register(LOADER, {
+    label: "Data Loading", icon: faUpload, loadsDataset: true, dataIconRefs: { csv: "fa-solid:cube" },
+  });
+  register(NOTE, { label: "Note", category: "flow" });
   register(HEAT, { label: "Heat", category: "vis_grammar" });
   register(ICON_ONLY, { label: "Pin", category: "computation" });
 });
@@ -601,6 +605,46 @@ describe("zoomed out", () => {
     zoom(0.3);
     expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent(word);
     expect(summary()!.querySelector("[data-curio-node-mark]")?.getAttribute("data-curio-node-mark") ?? null).toBe(mark);
+  });
+
+  const facts = () => Array.from(summary()!.querySelectorAll("[data-curio-summary-fact]"), (fact) => fact.textContent);
+
+  test("says its first settings and what it gives", () => {
+    mockFlow.outputs = [{ nodeId: "n1", output: { path: "a", dataType: "geodataframe" } }];
+    draw({
+      nodeType: HEAT,
+      widgets: [{ name: "area", type: "number", label: "Minimum area", default: 500, options: { units: "m²" } }],
+    });
+    zoom(0.3);
+    expect(facts()).toEqual(["Minimum area: 500 m²", "Gives a geo table"]);
+  });
+
+  test("a loader says what it loads, and its type on its icon at every zoom", () => {
+    draw({ title: "Trips", code: 'return pd.read_csv("a/trips.csv")' });
+    const badge = (icon: string) => document.querySelector(`[${icon}] [data-curio-data-type]`);
+    expect(badge("data-curio-node-icon")).toHaveAttribute("data-curio-data-type", "csv");
+    expect(badge("data-curio-node-icon")).toHaveAttribute("data-tooltip", "CSV");
+    zoom(0.3);
+    expect(badge("data-curio-summary-icon")).toHaveAttribute("data-curio-data-type", "csv");
+    expect(summary()!.querySelector("[data-curio-summary-data-type]")).toHaveTextContent("CSV");
+    expect(facts()).toEqual(["trips.csv", "File"]);
+  });
+
+  test("a type its manifest names no icon for has no badge, and nor has a node that loads nothing", () => {
+    const { unmount } = draw({ code: 'return pd.read_parquet("a.parquet")' });
+    expect(document.querySelector("[data-curio-data-type]")).toBeNull();
+    unmount();
+    draw({ nodeType: HEAT, code: 'return pd.read_csv("a.csv")' });
+    expect(document.querySelector("[data-curio-data-type]")).toBeNull();
+  });
+
+  test("a note says its heading and its text, on its color, with nothing to press", () => {
+    draw({ nodeType: NOTE, title: "Why noon", code: "- the sun is **high**" }, { disablePlay: true });
+    zoom(0.3);
+    expect(summary()!.querySelector("[data-curio-summary-name]")).toHaveTextContent("Why noon");
+    expect(summary()!.querySelector("li")).toHaveTextContent("the sun is high");
+    expect(summary()!.style.backgroundColor).not.toBe("");
+    expect(summary()!.querySelector("button, .curio-node-play, svg")).toBeNull();
   });
 
   test("its one button runs it, and a press elsewhere on it is the node's", () => {

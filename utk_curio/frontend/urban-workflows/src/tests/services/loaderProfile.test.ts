@@ -1,7 +1,4 @@
-/**
- * A loader's type and source are read from its code
- * (plans/data-loading-expressive-preview-memo.md, section 3.1).
- */
+/** A loader's type and source are read from its code. */
 import { buildDatasetLoaderCode } from "../../services/datasetCatalog/datasetLoaderSnippets";
 import type { DatasetFormat } from "../../services/datasetCatalog/datasetCatalogTypes";
 import {
@@ -10,8 +7,7 @@ import {
   formatOfPath,
   hasLoaderCode,
   LOADER_SCAN_CHARS,
-  needsTypeProbe,
-  shortenPath,
+  loaderTitle,
   stripPythonComments,
   urlHost,
 } from "../../services/datasetCatalog/loaderProfile";
@@ -32,7 +28,6 @@ describe("catalog loaders, as the Data Catalog writes them", () => {
     });
     expect(profile.sources[0]).toMatchObject({ kind: "catalog", address: id, datasetId: id, title: "Chicago community areas" });
     expect(profile.dataType).toBe(format);
-    expect(profile.typeEvidence).toBe("catalog");
   });
 
   it("names the dataset by its id while nothing knows it, and claims no type", () => {
@@ -106,11 +101,10 @@ describe("external APIs", () => {
     expect(profile.dataType).toBe("json");
   });
 
-  it("notes a saved connection key, which keeps the loader from a background run", () => {
+  it("shows the host of an API a saved connection key opens, and nothing of the key", () => {
     const profile = detectLoaderProfile('key = curio_secret("census")\nr = requests.get("https://api.census.gov/data", params={"key": key})');
-    expect(profile.usesSecret).toBe(true);
     expect(profile.sources[0].address).toBe("api.census.gov");
-    expect(needsTypeProbe(profile)).toBe(false);
+    expect(JSON.stringify(profile)).not.toContain('"census"');
   });
 
   it("treats a remote file read by pandas as an API", () => {
@@ -146,7 +140,6 @@ describe("the rest", () => {
     const profile = detectLoaderProfile("x = build_everything()\nreturn x");
     expect(profile.sources).toEqual([{ kind: "unknown", address: "" }]);
     expect(profile.dataType).toBe("unknown");
-    expect(profile.typeEvidence).toBe("none");
   });
 
   it("ignores commented-out sources", () => {
@@ -162,41 +155,21 @@ describe("the rest", () => {
     expect(profile.extraTypes).toBe(1);
   });
 
-  it("reads only the head of a huge loader, and never probes it", () => {
+  it("reads only the head of a huge loader", () => {
     const code = "x = 1\n" + "#".repeat(LOADER_SCAN_CHARS) + '\ndf = pd.read_csv("late.csv")';
     const profile = detectLoaderProfile(code);
-    expect(profile.truncated).toBe(true);
     expect(profile.sources[0].kind).toBe("unknown");
-    expect(needsTypeProbe(profile)).toBe(false);
   });
 });
 
 describe("evidence beyond the code, strongest first", () => {
   const silent = "x = build_everything()\nreturn x";
 
-  it("takes this tab's last run before the journal, the ports and a probe", () => {
-    const profile = detectLoaderProfile(silent, {
-      runDataType: "geodataframe",
-      journalDataType: "raster",
-      portTypes: ["DATAFRAME"],
-      probeDataType: "dataframe",
-    });
-    expect(profile).toMatchObject({ dataType: "geodataframe", typeEvidence: "run" });
-  });
-
-  it("falls to the journal, then to one declared port type, then to a probe", () => {
-    expect(detectLoaderProfile(silent, { journalDataType: "raster", portTypes: ["DATAFRAME"] })).toMatchObject({
-      dataType: "raster",
-      typeEvidence: "journal",
-    });
-    expect(detectLoaderProfile(silent, { portTypes: ["RASTER"], probeDataType: "dataframe" })).toMatchObject({
-      dataType: "raster",
-      typeEvidence: "ports",
-    });
-    expect(detectLoaderProfile(silent, { portTypes: ["RASTER", "DATAFRAME"], probeDataType: "dataframe" })).toMatchObject({
-      dataType: "dataframe",
-      typeEvidence: "probe",
-    });
+  it("takes the last result before the one type the template declares, and neither of two", () => {
+    const type = (evidence: object) => detectLoaderProfile(silent, evidence).dataType;
+    expect(type({ runDataType: "geodataframe", portTypes: ["DATAFRAME"] })).toBe("geodataframe");
+    expect(type({ portTypes: ["RASTER"] })).toBe("raster");
+    expect(type({ portTypes: ["RASTER", "DATAFRAME"] })).toBe("unknown");
   });
 
   it("lets what the code reads outrank a stale run of other code", () => {
@@ -206,12 +179,6 @@ describe("evidence beyond the code, strongest first", () => {
   it("ignores run types that say nothing about a loader", () => {
     expect(detectLoaderProfile(silent, { runDataType: "str" }).dataType).toBe("unknown");
     expect(detectLoaderProfile(silent, { runDataType: "outputs" }).dataType).toBe("unknown");
-  });
-
-  it("asks for a probe only when every piece of evidence is silent", () => {
-    expect(needsTypeProbe(detectLoaderProfile(silent))).toBe(true);
-    expect(needsTypeProbe(detectLoaderProfile(silent, { journalDataType: "dataframe" }))).toBe(false);
-    expect(needsTypeProbe(detectLoaderProfile(""))).toBe(false);
   });
 });
 
@@ -230,10 +197,17 @@ describe("helpers", () => {
     expect(stripPythonComments('a = "x#y"  # note')).toBe('a = "x#y"  ');
   });
 
-  it("shortenPath elides the middle and keeps the file name", () => {
-    const short = shortenPath("/Users/someone/projects/curio/datasets/chicago/very/deep/taxi_trips_2024.csv", 40);
-    expect(short.endsWith("/taxi_trips_2024.csv")).toBe(true);
-    expect(short.length).toBeLessThanOrEqual(40);
+  it.each([
+    [{ kind: "catalog", address: "data.x.areas", title: "Community areas" }, "Community areas"],
+    [{ kind: "catalog", address: "data.x.areas" }, "data.x.areas"],
+    [{ kind: "disk", address: "/data/chicago/trips.csv" }, "trips.csv"],
+    [{ kind: "disk", address: "" }, "File (path built in code)"],
+    [{ kind: "api", address: "data.cityofchicago.org" }, "data.cityofchicago.org"],
+    [{ kind: "api", address: "" }, "API (address built in code)"],
+    [{ kind: "inline", address: "" }, "Defined in code"],
+    [{ kind: "unknown", address: "" }, "Custom loader"],
+  ] as const)("loaderTitle of %j is %s", (source, title) => {
+    expect(loaderTitle(source)).toBe(title);
   });
 
   it("artifactDataType reads an artifact object or its JSON", () => {

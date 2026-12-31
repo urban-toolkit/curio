@@ -388,6 +388,12 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   initial-value: 1;
 }
 
+/* Each set on its own card (components/styles.tsx, canvasLevel). */
+.curio-node-card {
+  --curio-node-accent: transparent;
+  --curio-zoom: 1;
+}
+
 /* Zoomed out (canvasLevel), a node gives way to its summary, and a chart, a map
    or images keep in sight without their header. What gives way keeps its room, so
    no editor, chart or map changes size or is drawn again. A node somebody is at
@@ -396,6 +402,17 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 [data-curio-far] .curio-node-card:not([data-curio-held], [data-curio-picture]) > .curio-node-body,
 [data-curio-far] .curio-node-chip [data-curio-node-title-box]:not(:has(input)) {
   visibility: hidden;
+}
+
+/* A folded node's name while it is renamed: over the chip, at one size on screen. */
+[data-curio-far] .curio-node-chip input {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 18em;
+  max-width: none;
+  transform: translateY(-50%);
+  font-size: calc(11px / var(--curio-zoom));
 }
 
 /* The corner that resizes a node, and its rings, which keep their width on

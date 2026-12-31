@@ -5,6 +5,7 @@ import type { NodeDescriptor } from "../../registry/types";
 import { HeaderIconButton } from "../HeaderIconButton";
 import { EditableNodeHeaderLabel } from "../packages/editing/EditableNodeHeaderLabel";
 import { NodeDeleteTool } from "./NodeDeleteTool";
+import type { LoaderDataType } from "../../services/datasetCatalog/loaderProfile";
 import { NodeIconTile } from "./NodeIconTile";
 import { NodeRunControls, type NodeRunControlsProps } from "./NodeRunControls";
 import type { HeaderFit } from "./useHeaderFit";
@@ -14,7 +15,7 @@ export interface NodeHeaderProps {
     headerRef: (header: HTMLElement | null) => void;
     /** How it makes room for the name. */
     fit: HeaderFit;
-    descriptor: Pick<NodeDescriptor, "category" | "icon"> | undefined;
+    descriptor: Pick<NodeDescriptor, "category" | "icon" | "dataIconRefs"> | undefined;
     name: string;
     /** What the node is, whatever its name (`nodeTypeLine`), and the rest of it
      *  on hover (`nodeTypeTooltip`). */
@@ -24,6 +25,8 @@ export interface NodeHeaderProps {
     run?: Omit<NodeRunControlsProps, "part">;
     /** Its result holds. */
     executed: boolean;
+    /** The type of data it loads, of a node that loads some. */
+    dataType?: LoaderDataType;
     /** Rename the node; absent where it keeps its name. */
     onRename?: (name: string) => void;
     /** The name is its field, which the pencil or the node's menu opens. */
@@ -67,6 +70,7 @@ export function NodeHeader({
     typeTooltip,
     run,
     executed,
+    dataType,
     onRename,
     renaming,
     onRenaming,
@@ -89,7 +93,7 @@ export function NodeHeader({
             style={inert ? { pointerEvents: "none" } : undefined}
         >
             {run ? <NodeRunControls {...run} part="play" /> : null}
-            <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={executed ? "done" : null} />
+            <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={executed ? "done" : null} dataType={dataType} />
             <EditableNodeHeaderLabel
                 displayLabel={name}
                 typeLine={typeLine}

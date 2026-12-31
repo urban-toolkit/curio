@@ -21,7 +21,10 @@ const files = fs
 const read = (file: string) => fs.readFileSync(path.join(SRC, file), 'utf8');
 
 const named: string[] = shippedManifests()
-  .flatMap((manifest) => manifest.templates.map((template: { iconRef?: string }) => template.iconRef))
+  .flatMap((manifest) => manifest.templates.flatMap(
+    (template: { iconRef?: string; dataIconRefs?: Record<string, string> }) =>
+      [template.iconRef, ...Object.values(template.dataIconRefs ?? {})],
+  ))
   .filter((ref): ref is string => typeof ref === 'string');
 
 describe("a node's icon", () => {

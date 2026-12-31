@@ -189,6 +189,20 @@ These calls name the dataset by id instead of a file path, so the code keeps wor
 
 A node tied to a dataset shows a pill on its title bar: **DATASET** when it reads one dropped on the canvas or onto the node, **OUTPUT** when it produced one. Clicking a pill marks the dataset's row in the palette and selects every node tied to it, and the canvas stays where it is. Palette rows and drawer cards carry a **connection badge** such as `1↑ 2↓`: one upstream producer and two downstream consumers.
 
+### What a loader loads
+
+A node that loads data has a small badge on its icon for the type of its data, such as GeoJSON, CSV, Raster or Images. [Zoomed out](USAGE.md#zoomed-out), it says the type in words, then what it reads and where that is:
+
+| Source | Shown as |
+|---|---|
+| **Data Catalog** | The title of the dataset in its **Data** box, or the one its code loads. |
+| **File** | The file's name. |
+| **API** | The host alone, such as `data.cityofchicago.org`: the path, the query and any key are never shown. |
+| **Defined in code** | A table written out in the code, such as `pd.DataFrame({...})`. |
+| **Custom loader** | Code Curio cannot read a source from. |
+
+The type is the dataset's format in the catalog, else what the code reads, by a reader such as `read_csv` or a file's extension, else the type of the node's last result, else the one type its template gives. Curio never runs a node to find it, so a loader whose code says nothing shows its type once it has run.
+
 ### Collections
 
 A **collection** is a dataset made of many files that stay where they are: a folder of orthoimagery, video frames, photos and videos, audio recordings, or files of any type, added from a storage source in the [Discovery Catalog](DISCOVERY-CATALOG.md). Its data file is an index with one row per file. `curio_load_collection("<datasetId>")` returns those rows with a way to reach each file:

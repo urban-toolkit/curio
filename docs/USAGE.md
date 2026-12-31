@@ -618,6 +618,29 @@ the chip alone: a larger chip shows more of the title, and the node opens back a
 dataflow keeps it a chip at its size; click it to open the node again. Double-click a node where you
 would drag it, such as its header, to zoom the view onto it.
 
+### Zoomed out
+
+Under 50% zoom each node shows a summary in place of its header and its editor. Its
+text and its icon keep one size on screen, so a large dataflow can be read whole, and
+the farther out you zoom the less a node shows: its icon and its name stay last.
+
+- **Most nodes** show their icon, their name, what they are, their first settings, what
+  they give and how their last run went, with one large **Run this node** button.
+- **A node that loads data** shows the type of its data, the dataset and where it is
+  from ([Data Catalog](DATA-CATALOG.md#what-a-loader-loads)).
+- **A chart, a map, a table or images** keep their output, which you can still brush,
+  select in or pan, with their name above the card.
+- **A note** shows its heading and its first lines.
+- **A minimized node** shows its icon.
+
+A mark on the icon says how the last run went at every zoom: a check, a spinner while it
+runs, a clock for a stale result, a cross for an error, with a red ring around the
+node, and an exclamation mark for a package it needs.
+
+Click a summary, or the name above a chart, to select the node, drag it to move the node,
+double-click it to zoom onto the node, and right-click it for the node's menu, which runs,
+renames and deletes it from there. A node you are typing in stays whole until you leave it.
+
 ### Save a layer as vector map tiles
 
 Vector map tiles are a layer cut into pieces, in one file, of which another map

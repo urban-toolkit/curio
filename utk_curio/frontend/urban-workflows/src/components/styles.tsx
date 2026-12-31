@@ -73,6 +73,7 @@ import { ICodeData } from "types";
 import { NodeHeader } from "./nodes/NodeHeader";
 import { NodeIconTile } from "./nodes/NodeIconTile";
 import { NodeMenu, type NodeMenuAt } from "./nodes/NodeMenu";
+import { NoteSummary } from "./notes/NoteSummary";
 import { NodeCaption } from "./nodes/NodeCaption";
 import { NodeSummary, WhenFar } from "./nodes/NodeSummary";
 import { useHeldWhole } from "./nodes/useHeldWhole";
@@ -82,6 +83,11 @@ import { useGraphEditGates } from "../hook/useGraphEditGates";
 import { useSharedView } from "../hook/useSharedView";
 import { NodeHeaderSlotContext, NodeHeaderTabsContext, type NodeEditorHandle } from "./editing/nodeHeaderSlot";
 import { resolveSaveOutputDataset, showsSaveOutputToggle } from "../utils/saveOutputDataset";
+import { loadsData } from "../registry/declaredNodes";
+import { artifactDataType } from "../services/datasetCatalog/loaderProfile";
+import { givesFact, loadedByNode, loadedFacts, settingFacts } from "../utils/nodeFacts";
+import { storeOutputFor } from "../utils/nodeRuntimeSummary";
+import { isNoteType } from "../utils/nodeTitle";
 import { nodeMark, nodeRunStatus, nodeRunError, nodeStatusWord } from "../utils/nodeRunStatus";
 import { CanvasLevelContext, useSized } from "../providers/flow/canvasLevel";
 import { hasNodeDescription } from "../utils/nodeDescription";
@@ -159,6 +165,7 @@ export const NodeContainer = ({
         defaultSaveOutputDataset,
         recordOutputsSoon,
         viewerMode,
+        outputs,
     } = useFlowContext();
     // A notebook cell is never minimized or resized: its width comes from the
     // column and its height from its content, and the node's own size stays its
@@ -430,6 +437,19 @@ export const NodeContainer = ({
     const packageRequest = itsPackage && itsPackage.packageId !== BUILTIN_PACKAGE_ID
         ? requestFor(ownersRequests, { dirName: `${itsPackage.packageId}@${itsPackage.major}`, nodeId })
         : undefined;
+    const lastResult = storeOutputFor(outputs, nodeId);
+    const givenType = artifactDataType(lastResult) ?? (output?.code === "success" ? output.outputType : null);
+    // What it loads, of a node that loads data: a badge on its icon, and its summary.
+    const loadsSome = loadsData(data.nodeType);
+    const liveCode = code ?? data.code ?? data.defaultCode;
+    const widgetsKey = loadsSome ? JSON.stringify([data.widgets ?? null, data.datasetWidgets ?? null]) : "";
+    const loads = useMemo(() => loadsSome ? loadedByNode(data, liveCode, {
+        dataset: (id) => datasetsById?.get(id),
+        ran: givenType,
+        gives: packageDescriptor?.outputPorts.flatMap((port) => port.types),
+    }) : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadsSome, widgetsKey, liveCode, datasetsById, givenType, packageDescriptor]);
     const executed = nodeExecStatus[nodeId] === "executed";
     const canPlay = sendCodeToWidgets != undefined && !disablePlay;
     const stale = nodeExecStatus[nodeId] === "stale";
@@ -943,6 +963,7 @@ export const NodeContainer = ({
                         typeTooltip={typeTooltip}
                         run={run}
                         executed={executed}
+                        dataType={loads?.dataType}
                         // Any node's name can be changed on a canvas that is
                         // not read-only.
                         onRename={!sizeLocked && !suggestionActive ? rename : undefined}
@@ -1018,9 +1039,15 @@ export const NodeContainer = ({
                     <WhenFar always={renaming === "summary"}>
                         {held ? null : inPicture ? (
                             <NodeCaption {...standIn} nodeId={nodeId} card={resizableRef} width={boxWidth} />
+                        ) : isNoteType(data.nodeType) ? (
+                            <NoteSummary {...standIn} data={data} />
                         ) : (
                             <NodeSummary
                                 {...standIn}
+                                loads={loads}
+                                facts={() => loads
+                                    ? loadedFacts(loads)
+                                    : [...settingFacts(data.widgets), givesFact(givenType)].filter((fact): fact is string => fact !== null)}
                                 status={nodeStatusWord(output, stale) ?? (canPlay ? { text: "Not run yet", tone: "quiet" } : null)}
                                 run={canPlay ? run : undefined}
                             />
@@ -1072,7 +1099,7 @@ export const NodeContainer = ({
                         }
                     }}
                 >
-                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={executed ? "done" : null} />
+                    <NodeIconTile descriptor={packageDescriptor} tooltip={typeTooltip} mark={executed ? "done" : null} dataType={loads?.dataType} />
                     {/* The name, wrapped to as many lines as the chip holds
                         over the type's one, and cut with an ellipsis after the
                         last, the whole name on hover. A click on it opens the

@@ -17,7 +17,8 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from utk_curio.backend.app.packages import service as packages_services
-from utk_curio.backend.app.packages.domain.manifest import ManifestError, TemplateManifest
+from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest, TemplateManifest
+from utk_curio.backend.app.packages.schemas.responses import package_payload
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.tests.test_packages.conftest import _manifest_dict
 from utk_curio.backend.tests.test_packages.test_available_templates import (  # noqa: F401
@@ -49,6 +50,31 @@ def test_the_parser_keeps_the_flag():
 def test_the_parser_refuses_a_flag_that_is_not_a_boolean():
     with pytest.raises(ManifestError, match="loadsDataset"):
         TemplateManifest.from_json(_loader(loadsDataset="yes"), where="t")
+
+
+@pytest.mark.parametrize("refs, valid", [
+    ({"csv": "fa-solid:file-csv", "geodataframe": "fa-solid:draw-polygon"}, True),
+    ({"csv": 3}, False),
+    (["fa-solid:file-csv"], False),
+])
+def test_a_loader_names_the_icon_of_each_type_of_data(refs, valid):
+    loader = _loader(loadsDataset=True, dataIconRefs=refs)
+    errors = list(Draft202012Validator(SCHEMA).iter_errors(_manifest_dict("test.loaders", kinds=[loader])))
+    assert bool(errors) is not valid
+    if valid:
+        assert TemplateManifest.from_json(loader, where="t").data_icon_refs == refs
+        assert TemplateManifest.from_json(_loader(), where="t").data_icon_refs is None
+    else:
+        with pytest.raises(ManifestError, match="dataIconRefs"):
+            TemplateManifest.from_json(loader, where="t")
+
+
+def test_the_listing_gives_the_page_data_loadings_icons():
+    folder = REPO_ROOT / "packages" / "curio.builtin@1"
+    manifest = PackageManifest.from_json(json.loads((folder / "manifest.json").read_text(encoding="utf-8")))
+    listed = {template["templateId"]: template["dataIconRefs"] for template in package_payload(manifest)["templates"]}
+    assert listed["data-loading"]["geojson"] == "fa-solid:draw-polygon"
+    assert listed["python-computation"] is None
 
 
 def test_the_schema_describes_the_flag():

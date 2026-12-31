@@ -59,6 +59,24 @@
       ],
       "label": "Data Loading",
       "loadsDataset": true,
+      "dataIconRefs": {
+        "geojson": "fa-solid:draw-polygon",
+        "shp": "fa-solid:draw-polygon",
+        "gpkg": "fa-solid:draw-polygon",
+        "csv": "fa-solid:file-csv",
+        "parquet": "fa-solid:table",
+        "geotiff": "fa-solid:satellite",
+        "netcdf": "fa-solid:wind",
+        "json": "fa-solid:code",
+        "osm": "fa-solid:map",
+        "collection": "fa-solid:street-view",
+        "gtfs": "fa-solid:bus",
+        "bundle": "fa-solid:box-archive",
+        "onnx": "fa-solid:brain",
+        "dataframe": "fa-solid:table",
+        "geodataframe": "fa-solid:draw-polygon",
+        "raster": "fa-solid:satellite"
+      },
       "behavior": "code",
       "outputPorts": [
         {

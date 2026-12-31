@@ -1,0 +1,59 @@
+/* A note while the canvas is zoomed out. 1em is 11 px on screen at any zoom, as
+   in the other nodes' summaries (NodeSummary.module.css). */
+.summary {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  padding: 0.5em 0.6em;
+  overflow: hidden;
+  font-family: var(--curio-font-family);
+  font-size: calc(11px / var(--curio-zoom, 1));
+  line-height: 1.3;
+}
+
+.heading {
+  flex: none;
+  max-height: 2.6em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+/* Its markdown at one size, a heading among its lines told by its weight. Its
+   links are read here, not opened: a press is the note's. */
+.text {
+  min-height: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.text * {
+  margin: 0;
+  color: inherit;
+  font-size: 1em;
+  line-height: inherit;
+}
+
+.text :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+.field {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.1em 0.4em;
+  border: 0.09em solid var(--curio-top-bar-bg);
+  border-radius: 0.35em;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+  font: inherit;
+  font-weight: 700;
+}
+
+.field:focus {
+  outline: none;
+}

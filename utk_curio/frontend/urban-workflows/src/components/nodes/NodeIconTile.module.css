@@ -55,6 +55,23 @@
   font-size: 0.5em;
 }
 
+/* The type of data a loader loads, on the corner under the mark. */
+.badge {
+  position: absolute;
+  right: -0.6em;
+  bottom: -0.6em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.9em;
+  height: 1.9em;
+  border: 0.12em solid currentColor;
+  border-radius: 0.5em;
+  box-sizing: border-box;
+  background-color: var(--curio-card-bg);
+  font-size: 0.5em;
+}
+
 .mark_done {
   background-color: var(--curio-role-installed-fg);
 }
