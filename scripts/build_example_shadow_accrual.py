@@ -269,7 +269,7 @@ for number, (name, shade) in enumerate(zip(names, scenarios), start=1):
             "area": place, "number": number, "scenario": name, "open_ground_ha": cells.sum() * hectares, "shade_ha": share[cells].sum() * hectares,
             "mean_minutes": minutes[cells].mean(), "most_minutes": minutes[cells].max(), "geometry": shape,
         })
-return gpd.GeoDataFrame(rows, crs=areas.crs).round({"open_ground_ha": 1, "shade_ha": 1, "mean_minutes": 1, "most_minutes": 0})
+return {"scenarios": gpd.GeoDataFrame(rows, crs=areas.crs).round({"open_ground_ha": 1, "shade_ha": 1, "mean_minutes": 1, "most_minutes": 0})}
 """
 NAMES_WIDGET = [{"name": "names", "type": "text-list", "label": "The scenarios, in the order of the circles", "default": ["Without the towers", "As built", "Half as tall"]}]
 
@@ -280,7 +280,7 @@ import rasterio
 from rasterio.features import geometry_mask
 
 # What changes from one scenario to another, cell by cell, and in all on each study area.
-areas, scenarios = input_0, (input_1, input_2, input_3)
+areas, scenarios = [!! input_0:scenarios !!], (input_1, input_2, input_3)
 first, second = [!! before !!], [!! after !!]
 before, after = scenarios[first - 1], scenarios[second - 1]
 if (before.shape, before.transform, before.crs) != (after.shape, after.transform, after.crs):
@@ -313,7 +313,7 @@ for place in places["area"]:
         "past_30_minutes_ha": (more > 30).sum() * hectares, "past_60_minutes_ha": (more > 60).sum() * hectares,
         "mean_minutes": more.mean(), "most_minutes": more.max(),
     })
-return {"totals": pd.DataFrame(rows).round(1), "shade": rasterio.open(path)}
+return {"changes": pd.DataFrame(rows).round(1), "shade": rasterio.open(path)}
 """
 CHANGE_WIDGETS = [
     {"name": "before", "type": "number", "label": "From scenario", "default": 1, "options": {"min": 1, "max": 3, "step": 1}},

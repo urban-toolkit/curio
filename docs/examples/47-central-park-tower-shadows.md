@@ -126,9 +126,9 @@ Each scenario takes the buildings of **City layers** and changes the towers alon
 
 Run the dataflow with **Run All**, and open its dashboard from **Share → Open dashboard**.
 
-- **Totals** has two tables. The first is the shade in each scenario: on average, a spot of the park is in shade for
-  117 minutes a day without the towers, 135 as built and 124 with the shorter ones. The second is what changes from one
-  scenario to another, with the hectares above.
+- **Totals** has two tables, each under its own tab. **scenarios** is the shade in each of the three: on average, a spot of
+  the park is in shade for 117 minutes a day without the towers, 135 as built and 124 with the shorter ones. **changes** is
+  what changes from one of them to another, with the hectares above.
 - **Shade added and removed** shows where. The towers' shade falls on the park's south-west corner, by Columbus Circle,
   and fans out as far as the lake. It leaves out ground that changes by less than half an hour a day.
 - **Shade** colors the ground, the walls and the roofs of the city as built, on one scale.
@@ -141,8 +141,8 @@ Run the dataflow with **Run All**, and open its dashboard from **Share → Open 
 
 ## Step 4: Ask something else
 
-- **Summer:** on the Widgets tab of **Days and hours**, set **First day** to June 1, 2026, and click **Run All**. The
-  second row of each area in **Totals** then gives the streets' numbers of the table above.
+- **Summer:** on the Widgets tab of **Days and hours**, set **First day** to June 1, 2026, and click **Run All**.
+  Under **changes** in **Totals**, the rest of the ground then has the streets' numbers of the table above.
 - **Shorter towers:** in **Change in shade**, compare scenario 1 with scenario 3. They are numbered in the order of the
   three above.
 - **The longest shade without a break:** in both **Shade to show** nodes, pick **Continuous** in place of **Gross**. For
