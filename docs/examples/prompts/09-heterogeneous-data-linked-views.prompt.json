@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/09-heterogeneous-data-linked-views.json",
-    "sha256": "3128a5ea4520b52acaf4c594309945cfaf97ab51269bb14a304fb89ce570d97a",
+    "sha256": "8f1a4cd1065db885378f8333cf7a6ef335f843b1e05f80423efadb1526a4406a",
     "walkthrough": "docs/examples/09-heterogeneous-data-linked-views.md"
   },
   "prompt": "I want to see where Milan's heat exposure overlaps with its older residents. Three datasets in the Data Catalog hold the inputs: the mean radiant temperature raster, the hourly ERA5 weather table, and the census polygons carrying the over-65 share. Load the raster and the weather table, bundle them together as one input, and compute the universal thermal climate index on the raster grid at noon. Then load the census polygons, bundle them with the index result, and compute zonal statistics so each polygon carries its mean index value. Show the result two ways linked to each other: a thematic 3D map with Autark and a Vega-Lite scatter of the index against the older-adult share, beside a box plot of the older-adult share alone. The steps that compute the index and its zonal statistics are not part of the standard node set, so whatever provides them needs installing first.",
