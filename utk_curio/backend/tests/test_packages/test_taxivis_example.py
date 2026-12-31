@@ -244,7 +244,9 @@ def test_when_nothing_passes_no_node_stops_and_the_titles_say_so(run, settings):
     for view in VIEWED:
         usual, empty = _tables(run.of(view, settings)), _tables(run.of(view, nothing))
         assert [list(table.columns) for table in empty] == [list(table.columns) for table in usual], view
-    (places, few, _), (hours, series, queries), maps = (run.of(view, nothing) for view in ("counts-by-place", "counts-by-time")), run.of("small-map-cells", nothing)[0]
+    places, few, _ = run.of("counts-by-place", nothing)
+    _, series, queries = run.of("counts-by-time", nothing)
+    maps, *_ = run.of("small-map-cells", nothing)
     assert places["trips that start"].sum() == places["trips that end"].sum() == maps["trips"].sum() == 0 and len(few) == len(places) == 132 and series.empty
     assert queries["shown"].unique().tolist() == maps["shown"].unique().tolist() == ["no trip passes: choose more days or hours, or a wider range"]
 

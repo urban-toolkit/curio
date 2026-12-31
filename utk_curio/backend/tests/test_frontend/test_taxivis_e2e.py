@@ -442,16 +442,24 @@ class TestTaxiVis:
                 visitor.waits_for("the fares lit on both maps", lambda: _drag_over(visitor.page, BARS, (10, None), (20, None)))
                 assert len(_runs_started(visitor.asked)) == 3, "a drag started a run" + visitor.story()
 
-                # A range that no trip has: the views are empty and say so, and no node fails.
+                # A range that no trip has, one change at a time: the views are empty and say so, and no node fails.
+                def title(says: str) -> None:
+                    visitor.waits_for(says, lambda: _until(visitor.page, lambda: [_says(visitor.page, each, says) for each in (HOURS, SMALL)], [True, True], "the titles say what passes"))
+
+                ends = node_locator(visitor.page, WHICH).locator('[data-widget-row="range"] input')
                 pick(WHICH, "amount", "minutes")
-                for at, value in enumerate(("-5", "-1")):
-                    end = node_locator(visitor.page, WHICH).locator('[data-widget-row="range"] input').nth(at)
-                    end.fill(value)
-                    end.press("Tab")
-                empty = "no trip passes: choose more days or hours, or a wider range"
-                visitor.waits_for("the empty views", lambda: _until(visitor.page, lambda: [_says(visitor.page, each, empty) for each in (HOURS, SMALL)], [True, True], "the titles say that no trip passes"))
+                title("minutes from 0 to 60")
+                ends.nth(0).fill("-5")
+                title("minutes from -5 to 60")
+                ends.nth(1).fill("-1")
+                title("no trip passes: choose more days or hours, or a wider range")
                 visitor.waits_for("the empty ranking", lambda: _until(visitor.page, lambda: _says(visitor.page, RANKED, "No place has enough trips to say"), True, "no place has a number"))
+                # Every place is one of those with too few trips, and the maps of trip ends have the outlines and no dot.
+                visitor.waits_for("the empty map of places", lambda: _until(visitor.page, lambda: _drawn(visitor.page, PLACES, "input_1_1"), DRAWN[PLACES]["input_1"], "every place is gray"))
+                visitor.waits_for("the empty maps of trip ends", lambda: _until(
+                    visitor.page, lambda: [_drawn(visitor.page, ENDS, table) or 0 for table in ("queries", "starts", "ends")], [5, 0, 0], "the outlines and no dot"))
                 visitor.waits_for("no failure", lambda: expect(visitor.page.get_by_text("failed", exact=False)).to_have_count(0))
+                save_workflow_test_screenshot(visitor.page, STEM, test_name="dashboard-no-trip", sweep_toasts=True)
                 assert not visitor.page_errors, visitor.story()
         finally:
             visitor.close()

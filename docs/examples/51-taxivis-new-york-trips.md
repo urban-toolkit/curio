@@ -181,6 +181,9 @@ and click the eye beside **Dots: up to 1,500 trips of each query**. The eye besi
 | **Going to** | Only the trips from there to this other place |
 | **Beside the others** | Off, it leaves the other queries out |
 
+With **end there**, none of its trips starts there. Then choose where they come from on **Place map** and **Small maps**,
+which open on where they go and would show 0.
+
 Choose JFK Airport under **Place**. The charts get a fifth query, **Small maps** shows its trips, and the maps of trip
 ends draw back to show the airport too.
 
