@@ -20,24 +20,26 @@ more:
   under (``countAs``) and a count of each object's pixels (``coverage``), and
   with what Autark's main draws a city from the sun with and sends rays through
   it (``ComputeRender.prepare``, ``ComputeRaycast``, ``GpuWorkspace``);
-- autk-map 5.0.0-curio.5, release 5.0.0 with urban-toolkit/autark#162 (a map's
+- autk-map 5.0.0-curio.6, release 5.0.0 with urban-toolkit/autark#162 (a map's
   tiles can be selected), urban-toolkit/autark#163 (a tile's address can name
   the tile by its edges, ``{bbox-epsg-3857}``), urban-toolkit/autark#164 (no
   dark line beside the empty parts of a map tile or a raster),
   urban-toolkit/autark#174 (a raster is colored once, as it is drawn, each of
   its distinct values once) and urban-toolkit/autark#175 (the map draws its
   arrows itself, thin lines stay whole on terrain, the ground shows through a
-  lit area, and ``idle`` waits for the last map tiles to be drawn);
+  lit area, and ``idle`` waits for the last map tiles to be drawn), and with a
+  lens people drag over a map (``setLens``, ``isLens``);
 - autk-plot 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
   urban-toolkit/autark#175 (axis titles in their place at any scale of the
   page, and brushes on parallel coordinates that take what they cover);
-- autk-grammar 5.7.5-curio.4, release 5.7.5 with urban-toolkit/autk-grammar#55
+- autk-grammar 5.7.5-curio.5, release 5.7.5 with urban-toolkit/autk-grammar#55
   (a density plot of groups titles its axes by its numbers and their density)
   and the keys of a view: the ``impact`` pass, a render pass's looks by the
   columns of its rows and its count by class, a windows pass by the height of a
   row, a layer of windows, a camera that stands at a row and a plot's ``axis``
-  by the start of its columns' names; and the ``shade`` pass, the minutes
-  buildings keep the sun off a place and which of them do. Its passes, maps and
+  by the start of its columns' names; the ``shade`` pass, the minutes
+  buildings keep the sun off a place and which of them do; and a map's
+  ``lens``. Its passes, maps and
   plots use that autk-compute, that autk-map and that autk-plot.
 
 The repo root's tree runs no pass and draws no map and no plot: it takes
@@ -124,13 +126,13 @@ GRAMMAR_VERSION = "5.7.5"
 #: autk-compute 5.0.0-curio.2, release 5.0.0 with three options more of its
 #: render pipeline and with its main's pictures from the sun and rays; autk-db
 #: 5.0.0-curio.1, release 5.0.0 with
-#: urban-toolkit/autark#161; autk-map 5.0.0-curio.5, release 5.0.0 with
+#: urban-toolkit/autark#161; autk-map 5.0.0-curio.6, release 5.0.0 with
 #: urban-toolkit/autark#162, urban-toolkit/autark#163,
-#: urban-toolkit/autark#164, urban-toolkit/autark#174 and
-#: urban-toolkit/autark#175; autk-plot 5.0.0-curio.1, release 5.0.0 with
+#: urban-toolkit/autark#164, urban-toolkit/autark#174,
+#: urban-toolkit/autark#175 and a lens; autk-plot 5.0.0-curio.1, release 5.0.0 with
 #: autk-plot's changes of urban-toolkit/autark#175; and autk-grammar
-#: 5.7.5-curio.4, release 5.7.5 with urban-toolkit/autk-grammar#55, the keys of
-#: a view and the ``shade`` pass. For each its tarball in ``VENDOR``, its
+#: 5.7.5-curio.5, release 5.7.5 with urban-toolkit/autk-grammar#55, the keys of
+#: a view, the ``shade`` pass and a map's ``lens``. For each its tarball in ``VENDOR``, its
 #: version, its npm integrity, and the dependencies of its release on npm, which
 #: it keeps.
 VENDORED = {
@@ -159,9 +161,9 @@ VENDORED = {
         },
     },
     "autk-map": {
-        "tarball": "urban-toolkit-autk-map-5.0.0-curio.5.tgz",
-        "version": "5.0.0-curio.5",
-        "integrity": "sha512-E60QJA6gz2NSGBQfPlYSrvfISUOpoUY9fC2dg1WYJ/0DWSK13rW/dQ+0Rn2JQkfYJIJztY1NIJMg0SeyhJbq3w==",
+        "tarball": "urban-toolkit-autk-map-5.0.0-curio.6.tgz",
+        "version": "5.0.0-curio.6",
+        "integrity": "sha512-1u/xKufujHje38MAPIhGOZuWcIoOYttm3NA9l6Pfy9m1MYz0tBZYb+QgQqQqgMU1glXXVTvtdA2aDcGpB3hNvQ==",
         "dependencies": {
             "@kninnug/constrainautor": "^4.1.0",
             "@types/geojson": "^7946.0.16",
@@ -181,9 +183,9 @@ VENDORED = {
         },
     },
     "autk-grammar": {
-        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.4.tgz",
-        "version": "5.7.5-curio.4",
-        "integrity": "sha512-qejU/Gv2muyMdLbydMJr6oxINfckzSp17OaJ/l0ycRm3tQql+qxXNVkTDix5JYk72lnjxZ/Qna6X8fqF8CjZPQ==",
+        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.5.tgz",
+        "version": "5.7.5-curio.5",
+        "integrity": "sha512-x/6UhZ8MxIHlcVnpkZAvamZVngeADADWXgbLM129frKmNYaM3xo5StZOTCB2lLxhH8i+LKdToiwK+zoQPCkO/Q==",
         "dependencies": {
             "@types/geojson": "^7946.0.16",
             "@urban-toolkit/autk-compute": "^5.0.0",
@@ -600,8 +602,8 @@ def test_the_grammar_takes_the_keys_people_select_a_basemaps_tiles_by(tree):
 
 def test_the_grammar_draws_with_the_one_copy_of_autk_map_whose_tiles_can_be_selected():
     """autk-grammar's own range of autk-map, ``^5.0.0``, takes the 5.0.0 on
-    npm, whose tiles cannot be selected: with it a run refuses ``isPick`` on a
-    basemap. The copy the frontend's lockfile gives the grammar, one in the
+    npm, whose tiles cannot be selected and which has no lens: with it a run
+    refuses ``isPick`` on a basemap and every ``lens``. The copy the frontend's lockfile gives the grammar, one in the
     grammar's own ``node_modules`` before the tree's, is the vendored one, and
     the tree holds no other."""
     entries = _read(FRONTEND / "package-lock.json")["packages"]
@@ -611,7 +613,7 @@ def test_the_grammar_draws_with_the_one_copy_of_autk_map_whose_tiles_can_be_sele
     vendored = VENDORED["autk-map"]
     assert (taken.get("version"), taken.get("integrity")) == (vendored["version"], vendored["integrity"]), (
         f"the frontend lockfile gives autk-grammar autk-map {taken.get('version')}, not the vendored {vendored['version']}: "
-        f"the grammar would refuse isPick on a basemap"
+        f"the grammar would refuse isPick on a basemap, and every lens"
     )
     assert _autark_copies(entries)["autk-map"] == [trees]
 

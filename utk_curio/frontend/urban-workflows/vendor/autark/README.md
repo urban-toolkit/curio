@@ -38,7 +38,7 @@ Both of Curio's npm trees install it: the frontend's `package.json` names it as 
 
 ## autk-map
 
-`urban-toolkit-autk-map-5.0.0-curio.5.tgz` is `@urban-toolkit/autk-map` 5.0.0, from its tag `@urban-toolkit/autk-map@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of five pull requests on top, packed at `cfebb373a3723450650d22ff8216a9d37b3e78a9`:
+`urban-toolkit-autk-map-5.0.0-curio.6.tgz` is `@urban-toolkit/autk-map` 5.0.0, from its tag `@urban-toolkit/autk-map@5.0.0` (`27750076fdacf02151cc8eb27947717d54d32c59`), with the changes of five pull requests and a lens on top, packed at `32c36e176d126efa544712ad783e77b495de735d`:
 
 - urban-toolkit/autark#162: a map's tiles can be selected. The map's layer menu shows the Hover and Click button on a basemap too, and a layer that loses its selection in that menu reports an empty pick.
 - urban-toolkit/autark#163: a tile's address can name the tile by its edges, `{bbox-epsg-3857}`, as well as by `{z}`, `{x}` and `{y}`.
@@ -50,13 +50,14 @@ Both of Curio's npm trees install it: the frontend's `package.json` names it as 
   - a selected or hovered area keeps its layer's opacity, and never less than one half, where 5.0.0 fills it;
   - `updateRenderInfo(id, params, { keepSelection: true })` keeps what the other layers have selected as a layer takes the clicks;
   - `getTileStats` says `idle` once the last map tiles are drawn, where 5.0.0 says it once they came.
+- `423891332429e4b45deed8f35c62820c60e03766`: a lens, a rectangle on the ground that people drag over a map (`setLens`, `MapEvent.LENS`), which draws the layers whose render state has `isLens` inside it alone. 5.0.0 has none.
 
 Two fixes that Autark's main has of its own come with them. A double-click on a hidden layer is dropped, where 5.0.0 applies it once the layer is shown again. A message about a tile that failed leaves out the query of its address, where 5.0.0 shows the address whole.
 
-It was built with Node 26 from the tag's lockfile: `npm ci`, then autk-core's and autk-map's builds. Its `dist/` is 5.0.0's file for file but for `autk-map.js` and `autk-map.umd.cjs` with their maps, and the declarations of `api`, `index`, `layer`, `layer-raster`, `layer-tiles`, `map`, `map-flat`, `map-picking`, `map-style`, `map-terrain`, `map-ui`, `pipeline-triangle-raster`, `region-drawer`, `renderer`, `selection-overlay`, `tile-loader`, `tile-source`, `tile-view`, `types-events` and `types-layers`; the declarations of `drawn-shapes`, `mipmaps`, `pipeline-tile-marks`, `tile-marks` and `tile-set` are new. Its version was set to `5.0.0-curio.5` in autk-map's `package.json`, then `npm pack`. Its dependencies are 5.0.0's.
+It was built with Node 26 from the tag's lockfile: `npm ci`, then autk-core's and autk-map's builds. Its `dist/` is 5.0.0's file for file but for `autk-map.js` and `autk-map.umd.cjs` with their maps, and the declarations of `api`, `events-mouse`, `index`, `layer`, `layer-raster`, `layer-tiles`, `layer-triangles3D`, `map`, `map-flat`, `map-picking`, `map-style`, `map-terrain`, `map-ui`, `pipeline`, `pipeline-triangle-raster`, `region-drawer`, `renderer`, `selection-overlay`, `tile-loader`, `tile-source`, `tile-view`, `types-events` and `types-layers`; the declarations of `drawn-shapes`, `map-lens`, `mipmaps`, `pipeline-tile-marks`, `tile-marks` and `tile-set` are new. Its version was set to `5.0.0-curio.6` in autk-map's `package.json`, then `npm pack`. Its dependencies are 5.0.0's.
 
-- SHA-256: `416d729b1bb9bb828f4b52d66b5b56680e1ce11902cc5f441cc9802d0e134083`
-- npm integrity: `sha512-E60QJA6gz2NSGBQfPlYSrvfISUOpoUY9fC2dg1WYJ/0DWSK13rW/dQ+0Rn2JQkfYJIJztY1NIJMg0SeyhJbq3w==`
+- SHA-256: `6a3d72c6796973c95b0ae60862ac93044d2c677cfe01d3f97c382e0673db6465`
+- npm integrity: `sha512-1u/xKufujHje38MAPIhGOZuWcIoOYttm3NA9l6Pfy9m1MYz0tBZYb+QgQqQqgMU1glXXVTvtdA2aDcGpB3hNvQ==`
 
 ## autk-plot
 
@@ -72,7 +73,7 @@ It was built and packed as autk-map was. Its `dist/` is 5.0.0's file for file bu
 
 ## autk-grammar
 
-`urban-toolkit-autk-grammar-5.7.5-curio.4.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with seven commits on top, packed at `18b7230587ab78952b6fd8e9200d4e4515702e24`:
+`urban-toolkit-autk-grammar-5.7.5-curio.5.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with eight commits on top, packed at `622cc8bef68d88026f9c86a6e67749c93140508b`:
 
 - the one of urban-toolkit/autk-grammar#55, `d8bf5bdc99ee6709d705814fa6c9abdf363b2988`: a density plot of groups with no `axisLabels` titles its axes by its numbers and by their density. 5.7.5 titles them by the groups and the numbers;
 - `fbb37a3`: an entry of a plot's `axis` can be a group of columns, `{ "startsWith": "share_" }`, on parallel coordinates and tables;
@@ -80,19 +81,20 @@ It was built and packed as autk-map was. Its `dist/` is 5.0.0's file for file bu
 - `f46daf7`: a map's camera stands at a row of a table (`camera.standAt`);
 - `71aa768`: a render pass looks each row's own way (`viewpoints.direction`) and counts by class (`aggregation.by`, `classProperty`);
 - `12e6ac8`: the `impact` pass, which compares what is seen in two cities from the same places;
-- `18b7230`: the `shade` pass, which measures where buildings cast shade and for how long, or names those that cast it.
+- `18b7230`: the `shade` pass, which measures where buildings cast shade and for how long, or names those that cast it;
+- `622cc8b`: a map's `lens`, where it starts or whose lens it shares, and the layers in it (`isLens`).
 
-A map that stands at a row, and a pass with any of the keys of `71aa768` or `12e6ac8`, refuse a workspace that is not in meters. A `shade` pass measures in meters by itself, and a map refuses its raster in a workspace of another system than the one it was measured in.
+A map that stands at a row, and a pass with any of the keys of `71aa768` or `12e6ac8`, refuse a workspace that is not in meters. A `shade` pass measures in meters by itself, and a map refuses its raster in a workspace of another system than the one it was measured in. A run refuses a `lens` with an autk-map that has none, as 5.0.0.
 
-It was built with Node 26 from that commit's lockfile: `npm ci`, then the builds of `grammar` and `adapters/autk`. Its version was set to `5.7.5-curio.4` in `adapters/autk`'s `package.json`, then `npm pack`. Its dependencies are 5.7.5's.
+It was built with Node 26 from that commit's lockfile: `npm ci`, then the builds of `grammar` and `adapters/autk`. Its version was set to `5.7.5-curio.5` in `adapters/autk`'s `package.json`, then `npm pack`. Its dependencies are 5.7.5's.
 
-- SHA-256: `16715662183d8e5c61fa66a04f75442860c1c64d8544deb47e7c5800130c71bc`
-- npm integrity: `sha512-qejU/Gv2muyMdLbydMJr6oxINfckzSp17OaJ/l0ycRm3tQql+qxXNVkTDix5JYk72lnjxZ/Qna6X8fqF8CjZPQ==`
+- SHA-256: `2971f92f3f4ac4d3b85248eed57d8bf8e027c6311c490229e1034447cfb53fb4`
+- npm integrity: `sha512-x/6UhZ8MxIHlcVnpkZAvamZVngeADADWXgbLM129frKmNYaM3xo5StZOTCB2lLxhH8i+LKdToiwK+zoQPCkO/Q==`
 
-Curio's copy of the grammar's schema, `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json`, is this tarball's, written by `python scripts/sync_autk_schema.py --tarball utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.5-curio.4.tgz`. Its record names the tarball, and the script's `--check` compares the copy with it.
+Curio's copy of the grammar's schema, `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json`, is this tarball's, written by `python scripts/sync_autk_schema.py --tarball utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.5-curio.5.tgz`. Its record names the tarball, and the script's `--check` compares the copy with it.
 
 ## Who installs them
 
-The frontend's tree alone installs autk-compute, autk-map, autk-plot and autk-grammar from here: its `package.json` names each tarball as `file:vendor/autark/<tarball>`, and its `overrides` give autk-grammar, which asks for autk-compute, autk-map and autk-plot `^5.0.0`, these copies too. The repository's tree runs no pass and draws no map and no plot. It takes autk-grammar 5.7.5 from npm, for its data entry, which 5.7.5-curio.4 leaves as it was, and keeps the 5.0.0 of autk-compute, autk-map and autk-plot that autk-grammar brings. A pip install carries the page as it was built, so `MANIFEST.in` leaves these four out.
+The frontend's tree alone installs autk-compute, autk-map, autk-plot and autk-grammar from here: its `package.json` names each tarball as `file:vendor/autark/<tarball>`, and its `overrides` give autk-grammar, which asks for autk-compute, autk-map and autk-plot `^5.0.0`, these copies too. The repository's tree runs no pass and draws no map and no plot. It takes autk-grammar 5.7.5 from npm, for its data entry, which 5.7.5-curio.5 leaves as it was, and keeps the 5.0.0 of autk-compute, autk-map and autk-plot that autk-grammar brings. A pip install carries the page as it was built, so `MANIFEST.in` leaves these four out.
 
 Once a release holds a package's changes, Curio installs that release from npm again and its tarball goes, and with the last one this folder. For autk-grammar, `python scripts/sync_autk_schema.py --version <release>` then copies the release's schema.

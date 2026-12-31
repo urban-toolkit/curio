@@ -4546,6 +4546,82 @@
       },
       "type": "object"
     },
+    "LensSpec": {
+      "description": "A lens: a rectangle on the ground, outlined on the map, that people drag, by its inside to move it and by a side or a corner to resize it. The map draws its layers with `isLens` inside the lens alone, so a second variable is read in its place without a second map. A drag draws the map again and runs nothing. The lens stays on its ground as the view zooms, turns and tilts, and lies on a `terrain`. A run refuses it with an autk-map that has no lens, such as 5.0.0.",
+      "else": {
+        "required": [
+          "dataRef"
+        ]
+      },
+      "if": {
+        "required": [
+          "bbox"
+        ],
+        "type": "object"
+      },
+      "properties": {
+        "bbox": {
+          "description": "Where the lens starts, as `[west, south, east, north]` in degrees (WGS84), with west less than east and south less than north. The lens is upright in the CRS of the map's workspace: in one where parallels slant, such as a UTM zone, it is the rectangle around the box. Not with `dataRef`.",
+          "items": [
+            {
+              "description": "A longitude in degrees (WGS84).",
+              "maximum": 180,
+              "minimum": -180,
+              "title": "west",
+              "type": "number"
+            },
+            {
+              "description": "A latitude in degrees (WGS84).",
+              "maximum": 90,
+              "minimum": -90,
+              "title": "south",
+              "type": "number"
+            },
+            {
+              "description": "A longitude in degrees (WGS84).",
+              "maximum": 180,
+              "minimum": -180,
+              "title": "east",
+              "type": "number"
+            },
+            {
+              "description": "A latitude in degrees (WGS84).",
+              "maximum": 90,
+              "minimum": -90,
+              "title": "north",
+              "type": "number"
+            }
+          ],
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "dataRef": {
+          "description": "Name of the table whose extent the lens starts at, such as a region a person drew or a raster, in the workspace the map reads its layers from. No layer needs to draw it. With a table without a shape, the map has no lens. Not with `bbox`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "isSkip": {
+          "description": "Leave the lens out, and with it the layers in it. Defaults to `false`.",
+          "type": "boolean"
+        }
+      },
+      "propertyNames": {
+        "enum": [
+          "bbox",
+          "dataRef",
+          "isSkip"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "dataRef"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "LinePlotSpec": {
       "description": "A line chart over a `reduce-series` or `binning-events` transform, which it requires.",
       "properties": {
@@ -5049,6 +5125,10 @@
           "description": "Color the layer by the value read with `getFnv`.",
           "type": "boolean"
         },
+        "isLens": {
+          "description": "Draw the layer inside the map's `lens` alone, over the layers below it there. It is picked there alone too, and the map around the lens is as it is without the layer. The map needs a `lens`. A run refuses it on a layer of buildings or windows, which stand up, where the lens cuts what lies flat. Where a raster has no value, the layers below show through: a plain area under it, in the lens too, tells the two apart. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "type": "boolean"
+        },
         "isPick": {
           "description": "Allow picking features on this layer. autk-map lets one layer of a map pick: the last layer that sets it, unless a link or a plot's `mapRef` makes another layer of the map pick.",
           "type": "boolean"
@@ -5070,7 +5150,7 @@
           "description": "How the map draws the layer's table, in place of the table's own type, among the types of its kind of geometry: a table of polygons as `polygons`, `surface`, `parks`, `water` or `buildings` (each feature raised by its `height`, `building:height`, `levels` or `building:levels`; a buildings layer none of whose features has one is left out of the map, with a warning, unless `buildingsZeroHeight` raises them), a table of lines as `polylines` or `roads`, a table of points as `points`, or as `windows` when a windows pass placed them, and a raster as `raster`. autk-map draws surface, parks, water and roads layers below the others, in that order, whatever the order of `layerRefs`. Read by the Autark adapter; the deck.gl adapter ignores it.\n\n`windows` draws each window of a windows pass's table upright on its wall, at its size, with a roof over the walls its windows fill from corner to corner. Each row needs its point and the `center`, `normal`, `width` and `height` the pass gave it, and may have any other column to color it by. A window without a value, and every roof, is drawn in the map's `invalidValueColor`. A pick takes one window, and a pick of a roof takes none."
         },
         "legend": {
-          "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its legend. The layers pick as their `isPick` says. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Show this layer's color scale in the map's legend, which otherwise shows the last layer whose colors autk-map set, about the last layer colored by value. One layer of a map at most; a layer colored by value, or a raster, whose legend it shows; and a map that shows its legend. The layers pick as their `isPick` says. While the map's `lens` is left out, the legend shows no layer in it. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "boolean"
         },
         "normalization": {
@@ -5452,6 +5532,19 @@
             "$ref": "#/definitions/MapLayerSpec"
           },
           "type": "array"
+        },
+        "lens": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/LensSpec"
+            },
+            {
+              "description": "The `id` of a map.",
+              "minLength": 1,
+              "type": "string"
+            }
+          ],
+          "description": "A lens people drag over the map, which shows the layers with `isLens`: where it starts, or the `id` of another map of the specification, whose lens it is too. Maps that share a lens show it at one place, and a drag on any of them moves it on all. They read one `workspace`, and the map named gives the lens its place. Read by the Autark adapter; the deck.gl adapter ignores it."
         },
         "params": {
           "description": "Live map controls in display order. Layer targets name the layer title or, without one, its dataRef.",
