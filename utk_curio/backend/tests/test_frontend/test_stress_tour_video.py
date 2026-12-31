@@ -196,7 +196,6 @@ VEGA_SPEC = json.dumps(
 #: from the same interpreter, so find_spec here sees what a node would see.
 PACKAGE_DEPS: dict[str, tuple[str, ...]] = {
     "curio.weather@1": ("pythermalcomfort", "rasterio", "rasterstats"),
-    "ai.utk.uhvi@1": ("rasterio",),
     "model.curio.ddrnet23-slim@1": ("onnxruntime",),
 }
 
@@ -1227,7 +1226,7 @@ def chapter_nodes(run: StressRun) -> None:
             search.first.fill("")
             page.wait_for_timeout(800)
 
-    # Install every catalog package for real. curio.weather, ai.utk.uhvi and
+    # Install every catalog package for real. curio.weather, curio.ensembles and
     # model.curio.ddrnet23-slim each shell out to pip (rasterio / geopandas /
     # onnxruntime), so the response wait is generous by design rather than optimistic.
     installable = [
@@ -1560,7 +1559,7 @@ def chapter_nodes(run: StressRun) -> None:
         run.snap("catalog-nodes-page")
         search = page.get_by_placeholder(re.compile("Search packages", re.I))
         if search.count():
-            tour.type_into(search.first, "uhvi")
+            tour.type_into(search.first, "weather")
             page.wait_for_timeout(1200)
             search.first.fill("")
         card = page.locator("article").first

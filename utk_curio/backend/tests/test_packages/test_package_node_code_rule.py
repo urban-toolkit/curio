@@ -1,4 +1,5 @@
-"""Every shipped package node's code is its settings and one call.
+"""Every shipped package node's code is its settings and one call, and names no
+dataset.
 
 A package node's logic is functions of its package's modules, and its code,
 its template's source, holds its settings and returns one call of one of
@@ -18,8 +19,7 @@ value or the input it writes. The code holds:
   package its manifest names in ``dependencies.packages``, each name one
   that module's ``__all__`` offers;
 - settings, ``NAME = <value>``: a literal, a widget chip, a call of one of
-  Curio's catalog functions with the item's id written in it, or a list,
-  tuple or dict of those;
+  Curio's catalog functions, or a list, tuple or dict of those;
 - one line at most for map tiles, ``NAME = curio_load_tiles(input_<k>, ...)``,
   each argument after the input a literal, a widget chip, a plain cast of one,
   or a whole number times one of these. Curio downloads the tiles before the
@@ -28,17 +28,18 @@ value or the input it writes. The code holds:
 - one ``return`` of a call of a function it imports, each argument a
   literal, an input or its chip, a setting, a widget chip or a plain cast of
   one (``int``, ``float``, ``str``, ``bool``), one of Curio's functions
-  handed whole, a catalog call with the item's id written in it, or a list,
-  tuple or dict of those;
+  handed whole, a catalog call, or a list, tuple or dict of those;
 - or, for a loader, nothing but one ``return`` of a read of the Data
-  Catalog, the item's id written in it or held by a widget.
+  Catalog.
 
 Curio's catalog functions are those whose argument names an item of a
 catalog, as ``skills/node-functions/SKILL.md`` says (read by
 ``node_functions.read``): Curio reads the id from the code before the node
-runs, so the id is written in the call, and such a function is never handed
-whole. A read of the Data Catalog is one whose item is a dataset or a
-collection.
+runs, so a call has the id written in it or a widget that holds it, and such
+a function is never handed whole. A read of the Data Catalog is one whose item
+is a dataset or a collection. Its id is always a widget's: a dataset is one
+city's, and a package names no city, so any city's data can take its place. A
+model's id may be written, as a package's node runs the package's own model.
 
 The source of a template that draws with a grammar is a document of that
 grammar, a Vega-Lite chart's ``.vl.json`` or an Autark map's ``.json``, not
@@ -132,16 +133,21 @@ class Rule:
                 self.offered[dotted] = _all_of(path)
         python = [function for function in node_functions.read() if "python" in function.engines]
         self.catalog = {function.name for function in python if function.catalog_arguments}
+        #: Each read of the Data Catalog, with the place and the name of the
+        #: argument that names its dataset or collection.
         self.reads = {
-            function.name for function in python
-            if any(argument.catalog in DATA_CATALOG for argument in function.catalog_arguments)
+            function.name: (place, argument.name)
+            for function in python
+            for place, argument in enumerate(function.arguments)
+            if argument.catalog in DATA_CATALOG
         }
         self.handed_whole = {function.name for function in python if not function.catalog_arguments} - {TILES}
 
 
 def code_problems(code: str, rule: Rule) -> list[str]:
     """Each way *code* is more than its settings and one call, or than a
-    loader's one read; none when it is just that."""
+    loader's one read, and each dataset it names; none when it is just that
+    and names none."""
     from utk_curio.backend.app.execution.code_references import REFERENCE_RE, parse_reference
     from utk_curio.backend.app.execution.tile_calls import calls_in
 
@@ -234,6 +240,16 @@ def code_problems(code: str, rule: Rule) -> list[str]:
         return cast_of_widget(node) or collection_of(node, lambda element: argument(element, settings))
 
     problems: list[str] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in rule.reads):
+            continue
+        place, name = rule.reads[node.func.id]
+        items = [*node.args[place:place + 1], *(k.value for k in node.keywords if k.arg == name)]
+        problems += [
+            f"{at(node)}: the code names {written(item)}: a package names no dataset, and a widget holds the "
+            "one its node reads"
+            for item in items if literal(item)
+        ]
     statements = list(tree.body[0].body)
     first = statements[0] if statements else None
     if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
@@ -271,8 +287,8 @@ def code_problems(code: str, rule: Rule) -> list[str]:
                 of_map_tiles.append(statement)
             else:
                 problems.append(
-                    f"{at(statement)}: no setting: a setting is a literal, a widget, a catalog call with "
-                    "its id written in it, or a list, tuple or dict of those, and the one line beside them is "
+                    f"{at(statement)}: no setting: a setting is a literal, a widget, a catalog call of an id "
+                    "or a widget, or a list, tuple or dict of those, and the one line beside them is "
                     f"{TILES} of an input, each other argument a literal, a widget, its cast, or a whole number "
                     "times one of these"
                 )
@@ -301,14 +317,14 @@ def code_problems(code: str, rule: Rule) -> list[str]:
             if unnamed or not argument(value, settings):
                 problems.append(
                     f"{at(last)}: the argument {written(given)} is no literal, input, setting, widget or its "
-                    "cast, Curio function handed whole, catalog call with its id written in it, or a list, "
-                    "tuple or dict of those"
+                    "cast, Curio function handed whole, catalog call of an id or a widget, or a list, tuple or "
+                    "dict of those"
                 )
     elif call.func.id in rule.reads:
         if head:
             problems.append(f"{at(last)}: a loader's whole code is one read of the Data Catalog and its return")
         if not catalog_call(call):
-            problems.append(f"{at(last)}: the read's id is neither written in the code nor held by a widget")
+            problems.append(f"{at(last)}: no widget holds what the read loads")
     else:
         problems.append(
             f"{at(last)}: returns {call.func.id}(...), which the code does not import and which is no read "
@@ -388,8 +404,8 @@ PLANTED = {
         "media_collections's __all__ does not offer _timed",
     ),
     "an-import-from-a-package-its-manifest-does-not-name": (
-        lambda: _sample_video_frames((IMPORT, IMPORT + "\nfrom weather_census import gt65_column")),
-        "weather_census is no module of the package",
+        lambda: _sample_video_frames((IMPORT, IMPORT + "\nfrom weather_zones import utci_zonal_mean")),
+        "weather_zones is no module of the package",
     ),
     "an-import-of-a-library": (
         lambda: _sample_video_frames((IMPORT, "import numpy as np\n" + IMPORT)),
@@ -477,9 +493,25 @@ PLANTED = {
         ),
         "a loader's whole code is one read of the Data Catalog and its return",
     ),
+    "a-loader-that-names-its-dataset": (
+        lambda: ("curio.weather@1", 'return curio_load_data("data.example.mrt")\n', None),
+        "the code names 'data.example.mrt': a package names no dataset",
+    ),
+    "a-loader-that-names-its-collection": (
+        lambda: ("curio.weather@1", 'return curio_load_collection("data.example.photos")\n', None),
+        "the code names 'data.example.photos': a package names no dataset",
+    ),
+    "a-dataset-named-by-keyword": (
+        lambda: ("curio.weather@1", 'return curio_load_data(dataset_id="data.example.mrt")\n', None),
+        "the code names 'data.example.mrt': a package names no dataset",
+    ),
+    "a-setting-that-names-a-dataset": (
+        lambda: _sample_video_frames((IMPORT, IMPORT + '\nFILES = {"RAIN": curio_data_path("data.example.rain")}')),
+        "the code names 'data.example.rain': a package names no dataset",
+    ),
     "a-loader-whose-id-the-code-does-not-write": (
         lambda: ("curio.weather@1", "return curio_load_data(input_0)\n", None),
-        "the read's id is neither written in the code nor held by a widget",
+        "no widget holds what the read loads",
     ),
 }
 
@@ -512,11 +544,36 @@ def test_a_nodes_map_tiles_are_named_in_one_line_curio_can_read(arguments):
 
 
 @pytest.mark.parametrize("code", [
-    'return curio_load_data("data.example.mrt")\n',
+    "return curio_load_data([!! dataset !!])\n",
     '"""A loader."""\n\nreturn curio_load_data([!! dataset !!])\n',
-    'return curio_load_collection("data.example.photos")\n',
-], ids=["a-dataset-by-id", "a-dataset-a-widget-holds", "a-collection-by-id"])
+    "return curio_load_collection([!! photos !!])\n",
+], ids=["a-dataset", "a-dataset-after-a-docstring", "a-collection"])
 def test_a_loader_is_one_read_of_the_data_catalog_and_its_return(code):
     """A loader's whole code, a docstring aside, is the return of one read of
-    the Data Catalog, its item's id written in it or held by a widget."""
+    the Data Catalog, of the item a widget holds."""
     assert code_problems(code, Rule("curio.weather@1")) == []
+
+
+def _dataset_ids() -> list[str]:
+    """Every id a shipped dataset is read by: its own, and its group's."""
+    ids = set()
+    for path in (REPO / "datasets").glob("*/manifest.json"):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        ids |= {manifest["id"], manifest.get("groupId")}
+    return sorted(ids - {None, ""})
+
+
+@pytest.mark.parametrize("folder", [folder.name for folder, _manifest in _manifests()])
+def test_no_file_of_a_packages_code_names_a_shipped_dataset(folder):
+    """Nor does any other file of a package's code, its modules among them: a
+    dataset is one city's data, which a dataflow loads, or a widget holds."""
+    ids = _dataset_ids()
+    assert "data.utk.milan-mrt" in ids and "netcdf.scout-wrf" in ids, ids
+    pattern = re.compile(rf"(?<![\w.-])(?:{'|'.join(map(re.escape, ids))})(?![\w-])")
+    named = {
+        path.relative_to(PACKAGES).as_posix(): found
+        for path in sorted((PACKAGES / folder / "sources").rglob("*"))
+        if path.suffix in {".py", ".json", ".js", ".ts", ".tsx"}
+        and (found := sorted(set(pattern.findall(path.read_text(encoding="utf-8")))))
+    }
+    assert named == {}, named

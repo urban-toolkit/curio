@@ -394,14 +394,14 @@ def test_install_package_from_directory_uses_committed_fixture(tmp_curio):
 
     # The shipped catalog at the repo root. An assert, not a skip: when the
     # fixture moves, this should fail rather than quietly stop running.
-    fixture = Path(__file__).resolve().parents[4] / "packages" / "ai.utk.uhvi@1"
+    fixture = Path(__file__).resolve().parents[4] / "packages" / "curio.weather@1"
     assert fixture.is_dir(), f"missing catalog package {fixture}"
     result = install_package_from_directory("guest", fixture)
-    assert result.manifest.package_id == "ai.utk.uhvi"
-    target = package_dir("guest", "ai.utk.uhvi@1")
+    assert result.manifest.package_id == "curio.weather"
+    target = package_dir("guest", "curio.weather@1")
     manifest = json.loads((target / "manifest.json").read_text())
-    loader = next(t for t in manifest["templates"] if t["id"] == "uhvi-load")
-    assert (target / loader["source"]).is_file()
+    index = next(t for t in manifest["templates"] if t["id"] == "utci-compute")
+    assert (target / index["source"]).is_file()
 
 
 # ---------------------------------------------------------------------------

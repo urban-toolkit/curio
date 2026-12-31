@@ -26,6 +26,7 @@ from utk_curio.backend.app.agents.evaluation.canonical import (
 )
 from utk_curio.backend.app.agents.evaluation.dependencies import (
     declared_dependencies,
+    listed_dataset_ids,
     referenced_sources,
     url_allowed,
 )
@@ -104,7 +105,7 @@ def _edge(source, target, **extra):
 LOADER = "curio.builtin/data-loading"
 #: A data step: a data-category code template that declares no loadsDataset,
 #: a loader at the head of a flow and a transform once fed. Builtin has none.
-TRANSFORM = "ai.utk.uhvi/uhvi-zones"
+TRANSFORM = "curio.openstreetmap/openstreetmap-buildings"
 VEGA = "curio.builtin/vis-vega"
 POOL = "curio.builtin/data-pool"
 #: A node that takes several inputs, one per circle (what a Merge Flow fed).
@@ -412,6 +413,22 @@ class TestDependencies:
         # actually fetches is still here. See SCHEMA_DECLARATION_KEY.
         assert sources.urls == ("https://example.org/rows.csv",)
 
+    def test_a_group_of_layers_exists_when_the_catalog_lists_its_layers(self):
+        """A dataset widget holds a group's id, as Weather Routing's Forecast
+        does, and ``curio_load_data`` loads its layers by it, so a node that
+        names it invents nothing."""
+        items = [
+            {"id": "data.city.rain", "groupId": "netcdf.city-forecast"},
+            {"id": "data.city.wind", "groupId": "netcdf.city-forecast"},
+            {"id": "data.city.roads", "groupId": None},
+            {"id": "data.city.trees", "groupId": "a label, no group"},
+            {"title": "a row with no id", "groupId": "netcdf.nowhere"},
+        ]
+        assert listed_dataset_ids(items) == {
+            "data.city.rain", "data.city.wind", "data.city.roads", "data.city.trees", "netcdf.city-forecast",
+        }
+        assert listed_dataset_ids([]) == frozenset()
+
     def test_url_allowlist_is_prefix_matching_not_host_matching(self):
         allowed = ["https://vega.github.io/schema/"]
         assert url_allowed("https://vega.github.io/schema/vega-lite/v6.json", allowed)
@@ -505,7 +522,7 @@ class TestTheShippedCorpus:
         ``model.curio.ddrnet23-slim@1``, ``model.curio.sam3@1``,
         ``model.curio.tile2net@1``, ``model.scout.deep-umbra@1`` and
         ``model.scout.weather-gnn@1``).
-        Example 09's seven steps before its views are the Weather package's
+        Example 09's index and its zonal mean are the Weather package's
         nodes, which also bring the python libraries the package's manifest
         owns.
         Example 31's package node is SAM 3's
@@ -568,13 +585,8 @@ class TestTheShippedCorpus:
             "curio.shade/sun-steps",
         ]
         assert needs_package_templates["09-heterogeneous-data-linked-views"] == [
-            "curio.weather/census-load",
-            "curio.weather/census-reproject",
-            "curio.weather/gt65-projection",
-            "curio.weather/mrt-load",
             "curio.weather/utci-compute",
             "curio.weather/utci-zonal",
-            "curio.weather/weather-load",
         ]
         assert needs_package_templates["31-sideseeing-objects-along-a-walk"] == [
             "model.curio.sam3/track-objects",

@@ -38,7 +38,7 @@ from .test_brush_stays_on_a_resize_e2e import _MARKS_JS
 from .test_dashboard_page_e2e import _enter, _serve_hosted, _Visitor
 from .test_hosted_guest_spatial_joins_e2e import _Sent
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
-from .test_map_edits_e2e import _commit
+from .test_map_edits_e2e import _back_to_layers, _commit
 from .test_map_edits_e2e import _open as _open_layer
 from .test_map_edits_e2e import _wait_for_count_of_edits
 from .test_photo_tiles_map_e2e import _open as _open_canvas
@@ -248,10 +248,13 @@ class TestHeavyRain:
         before = edges()
         frame_nodes(page, [editor, REGION_MAP])
         dismiss_toasts(page)
+        edit = node_locator(page, editor)
+        # The region drawn before leaves the node at that layer.
+        if edit.get_by_role("button", name="← All layers").count():
+            _back_to_layers(page, editor)
         _open_layer(page, editor, "edit", "area")
         canvas = page.locator(f'canvas[id^="autk-grammar-map-{REGION_MAP}"]').first.bounding_box()
         assert canvas, "the map is not on the page"
-        edit = node_locator(page, editor)
         start = at_fraction(canvas, (0.55, 0.5))
         page.mouse.click(*start)
         edit.get_by_test_id("interaction-selection").wait_for(state="visible", timeout=10000)

@@ -66,7 +66,7 @@ import { ProjectLoader } from "../../components/ProjectLoader";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
 
 const SPEC_WITH_DEPS = {
-  dataflow: { nodes: [], edges: [], packages: ["ai.utk.uhvi@1"] },
+  dataflow: { nodes: [], edges: [], packages: ["curio.weather@1"] },
 };
 
 const notFound = () => Object.assign(new Error("not found"), { status: 404 });

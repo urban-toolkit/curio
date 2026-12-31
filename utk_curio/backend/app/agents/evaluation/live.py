@@ -37,6 +37,7 @@ from utk_curio.backend.app.agents.evaluation import attempt as attempt_mod
 from utk_curio.backend.app.agents.evaluation import authorization as auth_mod
 from utk_curio.backend.app.agents.evaluation import policy as policy_mod
 from utk_curio.backend.app.agents.evaluation.compare import Universe
+from utk_curio.backend.app.agents.evaluation.dependencies import listed_dataset_ids
 from utk_curio.backend.app.agents.evaluation.report import (
     AttemptRecord,
     Digests,
@@ -369,15 +370,11 @@ class LiveRun:
         status, body = self.client.request(
             f"/api/datasets/catalog?dataflowId={urllib.parse.quote(project_id)}"
         )
-        dataset_ids = set()
-        if status < 400:
-            for item in (body.get("items") or []):
-                if isinstance(item, Mapping) and item.get("id"):
-                    dataset_ids.add(str(item["id"]))
+        items = (body.get("items") or []) if status < 400 else []
         roster = set(self._roster_ids(project_id)) or set(self.templates)
         return Universe(
             templates=frozenset(roster),
-            dataset_ids=frozenset(dataset_ids),
+            dataset_ids=listed_dataset_ids(items),
             package_dir_names=frozenset(),
             allowed_paths=frozenset(fixture.required.get("paths") or ()),
         )

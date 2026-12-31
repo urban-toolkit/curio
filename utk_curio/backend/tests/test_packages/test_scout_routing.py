@@ -22,7 +22,8 @@ the hourly weather steps were read as 15-minute steps; and the origin's
 longitude was checked against the northern edge.
 
 The node: its template, with the widgets its manifest declares resolved as a run
-resolves them, reads the WRF group and the GNN model by id and runs in the sandbox
+resolves them, reads the forecast its Forecast widget holds, SCOUT's WRF group to
+start with, and the GNN model by id, and runs in the sandbox
 with its package's modules (#719), on the layers an Autark node hands on, whose
 roads layer its layer chip ``[!! input_0:table_osm_roads !!]`` reads. It returns
 ``(routes, metrics)``. Its widgets are checked on the Chicago Loop's roads (the
@@ -92,6 +93,8 @@ WEATHER_IDS = {
     "WDIR10": "data.scout.wrf-wdir10",
     "RH2": "data.scout.wrf-rh2",
 }
+#: The Data Catalog's group of those datasets, which Forecast holds in a new node.
+WEATHER_GROUP = "netcdf.scout-wrf"
 SCOUT_COMMIT = "b98369e50b2972c0fc22180f56da0ac99a98a545"
 #: SCOUT's recorded runs, each one process (``loader-time`` is two calls in one).
 CASES = ["default", "custom-k1", "custom-k2", "custom-k3", "single-factor", "default-later",
@@ -170,8 +173,30 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _forecast_paths(dataset_id: str) -> tuple[dict, dict]:
+    """``(paths, formats)`` a run of code that loads *dataset_id* gets, as the
+    backend resolves them: the file and the format of each variable, and for
+    the group the entry that names its variables."""
+    from utk_curio.sandbox.util.catalog_helpers import layer_group_entry
+
+    ids = list(WEATHER_IDS.values()) if dataset_id == WEATHER_GROUP else [dataset_id]
+    formats = {each: {"format": "netcdf"} for each in ids}
+    if dataset_id == WEATHER_GROUP:
+        formats[WEATHER_GROUP] = layer_group_entry(WEATHER_IDS.items())
+    return {each: str(_data_file(each)) for each in ids}, formats
+
+
 def _weather() -> dict:
-    return {name: str(_data_file(dataset_id)) for name, dataset_id in WEATHER_IDS.items()}
+    """The WRF group as the node gets it: what ``curio_load_data`` gives for
+    its id, each variable's file open as an xarray Dataset."""
+    from utk_curio.sandbox.util.catalog_helpers import install_catalog_helpers
+
+    paths, formats = _forecast_paths(WEATHER_GROUP)
+    namespace: dict = {}
+    install_catalog_helpers(
+        namespace, data_path=paths.__getitem__, formats=formats, collections=None, media_dir=None, models=None,
+    )
+    return namespace["curio_load_data"](WEATHER_GROUP)
 
 
 def _gnn_file() -> Path:
@@ -738,30 +763,36 @@ def test_the_template_declares_the_widgets_its_source_reads():
     template = _template()
     assert template["hasWidgets"] is True
     assert {w["name"]: w["default"] for w in template["widgets"]} == {
+        "forecast": WEATHER_GROUP,
         "origin": {"lat": 41.868, "lon": -87.636}, "destination": {"lat": 41.889, "lon": -87.624},
         "mode": "Default weights", "K": 1, "time": "2025-07-06T12:00:00", "rain": 0.85834, "wind": 0.01657,
     }
     mode = next(w for w in template["widgets"] if w["name"] == "mode")
     assert mode["options"] == {"choices": ["Default weights", "Custom weights", "Single-factor weights"],
                                "display": "dropdown"}
-    assert re.findall(r"\[!!\s*(\w+)\s*!!\]", _source()) == ["origin", "destination", "mode", "K", "time", "rain", "wind"]
+    labels = {w["name"]: (w["type"], w["label"]) for w in template["widgets"]}
+    assert (labels["forecast"], labels["time"]) == (("dataset", "Forecast"), ("datetime", "Start time"))
+    assert re.findall(r"\[!!\s*(\w+)\s*!!\]", _source()) == [
+        "forecast", "origin", "destination", "mode", "K", "time", "rain", "wind"]
 
 
-def test_the_template_reads_the_wrf_group_and_the_gnn_by_id():
-    """The weather is the Data Catalog's WRF group, read by dataset id; the GNN
-    is the package's own model, named by its id in a literal
-    ``curio_load_model`` call, and the code is the package's module's."""
+def test_the_template_reads_the_forecast_its_widget_holds_and_the_gnn_by_id():
+    """The weather is the forecast the Forecast widget holds, so the code names
+    no dataset, and a new node's is the Data Catalog's WRF group; the GNN is
+    the package's own model, named by its id in a literal ``curio_load_model``
+    call, and the code is the package's module's."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code, model_ids_in_code
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
     source = _source()
     assert source.startswith(f"from {MODULE} import calculate_weather_route\n"), source
     assert f'model = curio_load_model("{GNN_ID}")\n' in source
-    assert sorted(dataset_ids_in_code(source)) == sorted(WEATHER_IDS.values())
+    assert "weather = curio_load_data([!! forecast !!])\n" in source
+    assert dataset_ids_in_code(source) == []
     assert model_ids_in_code(source) == [GNN_ID]
     for name, dataset_id in WEATHER_IDS.items():
         manifest = json.loads((REPO / "datasets" / f"{dataset_id}@1" / "manifest.json").read_text(encoding="utf-8"))
-        assert (manifest["format"], manifest["groupId"], manifest["layerName"]) == ("netcdf", "netcdf.scout-wrf", name)
+        assert (manifest["format"], manifest["groupId"], manifest["layerName"]) == ("netcdf", WEATHER_GROUP, name)
         assert (manifest["publisher"], manifest["license"]) == ("SCOUT (urban-toolkit/scout)", "")
         assert "used with the permission of SCOUT's authors" in manifest["description"]
     manifest = load_package_manifest(PACKAGE)
@@ -888,12 +919,14 @@ def test_the_package_declares_the_libraries_it_imports():
     manifest = _manifest()
     assert (manifest["license"], manifest["publisher"]) == ("MIT", "Curio")
     assert sorted(manifest["dependencies"]["python"]) == [
-        "geopandas", "netCDF4", "networkx", "numpy", "onnxruntime", "osmnx", "pandas",
+        "geopandas", "networkx", "numpy", "onnxruntime", "osmnx", "pandas",
         "scikit-learn", "scipy", "shapely"]
     imported = set()
     for path in (SOURCES / MODULE).glob("*.py"):
         imported |= set(re.findall(r"^(?:import|from) (\w+)", path.read_text(encoding="utf-8"), re.MULTILINE))
-    assert {"netCDF4", "networkx", "osmnx", "scipy"} <= imported
+    assert {"networkx", "osmnx", "scipy"} <= imported
+    # The forecast comes open: Curio opens it, with the built-in package's libraries.
+    assert not imported & {"netCDF4", "xarray"}
     # No torch: the GNN runs as ONNX.
     assert not imported & {"torch", "torch_geometric"}
 
@@ -943,10 +976,11 @@ def test_the_shipped_dataflow_runs_scouts_example():
     values = _example_values()
     scout = _reference()["example"]["arguments"]
     assert {name: value for name, value in values.items() if name != "time"} == {
-        "origin": scout["origin_"], "destination": scout["destination_"], "mode": scout["mode"],
+        "forecast": WEATHER_GROUP, "origin": scout["origin_"], "destination": scout["destination_"], "mode": scout["mode"],
         "K": scout["K"], "rain": scout["rain"], "wind": scout["wind"]}
     code, problems = resolve_references(routing["content"], widgets, "python", inputs=[{"slot": 0}])
     assert problems == [], problems
+    assert f'curio_load_data("{WEATHER_GROUP}")' in code
     assert f'time_="{values["time"]}"' in code and 'mode="Default weights"' in code
     assert [(s["id"], s["name"], s["color"]) for s in spec["scenarios"]] == [
         (sid, name, color) for sid, (name, color, _route) in EXAMPLE_SCENARIOS.items()]
@@ -1278,9 +1312,11 @@ def run_node(workspace, *, fails=False, frame=False, layers=None, **values):
         artifact, data_type = _loop_roads_artifact(), "list"
     if not (package_dir("guest", PACKAGE.name) / "manifest.json").is_file():
         install_package_from_directory("guest", PACKAGE)
+    (forecast,) = dataset_ids_in_code(code)
+    paths, formats = _forecast_paths(forecast)
     result = _execute(
         code, artifact, NODE_TYPE, data_type, workspace,
-        dataset_paths={i: str(_data_file(i)) for i in dataset_ids_in_code(code)},
+        dataset_paths=paths, dataset_formats=formats,
         models=resolve_model_dirs("guest", model_ids_in_code(code)),
         package_modules={"root": str(SOURCES), "names": [MODULE]},
     )
@@ -1457,8 +1493,43 @@ def test_each_widget_reaches_the_call(workspace):
         ({"time": "2025-07-08T12:00:00"}, "is outside the weather data, which runs from 2025-07-05T19:00:00"),
         ({"mode": "Custom weights", "rain": 0.6, "wind": 0.6}, "the weather weights must add up to at most 1.0"),
         ({"mode": "Fastest"}, "There is no route mode 'Fastest'"),
+        # One variable's file in the place of a group of them.
+        ({"forecast": "data.scout.wrf-rain"}, "The forecast has no RAIN, T2, WSPD10, WDIR10, RH2. It is a group of"),
     ],
 )
 def test_a_setting_the_node_cannot_use_says_why(workspace, values, sentence):
     error = run_node(workspace, fails=True, **values)
     assert sentence in error, error
+
+
+def test_another_citys_forecast_is_read_at_its_own_place_and_time(tmp_path):
+    """The code names no city: a forecast 40 degrees east of SCOUT's, in Brazil's
+    time zone, with the Loop's roads moved there. The fastest route is the
+    Loop's own, moved, and the start time is read on the forecast's clock."""
+    import geopandas as gpd
+    import numpy as np
+
+    roads = gpd.read_parquet(LOOP_ROADS)[["highway", "oneway", "maxspeed", "geometry"]]
+    east = 40.0
+    moved_roads = roads.set_geometry(roads.geometry.translate(xoff=np.radians(east) * 6378137.0))
+    here = _weather()
+    there = {name: ds.assign_coords(XLONG=ds["XLONG"] + east).assign_attrs(timezone="America/Sao_Paulo")
+             for name, ds in here.items()}
+    origin, destination = ({w["name"]: w["default"] for w in _template()["widgets"]}[n] for n in ("origin", "destination"))
+
+    def route(m, layer, weather, shift, time_):
+        return m.routing.calculate_weather_route(
+            layer, weather, _model(), {**origin, "lon": origin["lon"] + shift},
+            {**destination, "lon": destination["lon"] + shift}, time_=time_, rain=0.85834, wind=0.01657)
+
+    with scout_routing(tmp_path) as m:
+        chicago, chicago_metrics = route(m, roads, here, 0.0, "2025-07-06T12:00:00")
+        away, away_metrics = route(m, moved_roads, there, east, "2025-07-06T14:00:00")
+        # The forecast begins at 00:00 UTC, 21:00 the evening before in Sao Paulo.
+        with pytest.raises(ValueError, match="which runs from 2025-07-05T21:00:00 to 2025-07-07T21:00:00 there"):
+            route(m, moved_roads, there, east, "2025-07-05T20:00:00")
+    assert list(away["weight_type"]) == list(chicago["weight_type"]) == ["fastest-route", "weighted-route"]
+    ours, theirs = np.array(away.geometry[0].coords), np.array(chicago.geometry[0].coords)
+    assert ours.shape == theirs.shape and np.abs(ours - theirs - [east, 0.0]).max() < 1e-6
+    for metric in ("distance", "duration"):
+        assert away_metrics[metric][0] == pytest.approx(chicago_metrics[metric][0], rel=1e-6)

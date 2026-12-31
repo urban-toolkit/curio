@@ -24,13 +24,20 @@
         "type": "model.scout.weather-gnn/weather-routing",
         "x": 700,
         "y": 560,
-        "content": "from weather_routing import calculate_weather_route\n\n# The Data Catalog's SCOUT WRF group, a NetCDF file per variable.\nweather = {\n    \"RAIN\": curio_data_path(\"data.scout.wrf-rain\"),\n    \"T2\": curio_data_path(\"data.scout.wrf-t2\"),\n    \"WSPD10\": curio_data_path(\"data.scout.wrf-wspd10\"),\n    \"WDIR10\": curio_data_path(\"data.scout.wrf-wdir10\"),\n    \"RH2\": curio_data_path(\"data.scout.wrf-rh2\"),\n}\nmodel = curio_load_model(\"model.scout.weather-gnn\")\nreturn calculate_weather_route(\n    [!! input_0:table_osm_roads !!],\n    weather,\n    model,\n    [!! origin !!],\n    [!! destination !!],\n    mode=[!! mode !!],\n    K=int([!! K !!]),\n    time_=[!! time !!],\n    rain=[!! rain !!],\n    wind=[!! wind !!],\n)\n",
+        "content": "from weather_routing import calculate_weather_route\n\n# The forecast: a group of NetCDF files, one per variable.\nweather = curio_load_data([!! forecast !!])\nmodel = curio_load_model(\"model.scout.weather-gnn\")\nreturn calculate_weather_route(\n    [!! input_0:table_osm_roads !!],\n    weather,\n    model,\n    [!! origin !!],\n    [!! destination !!],\n    mode=[!! mode !!],\n    K=int([!! K !!]),\n    time_=[!! time !!],\n    rain=[!! rain !!],\n    wind=[!! wind !!],\n)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Find SCOUT's two routes: the fastest, and the one its default weather weights favor.",
         "metadata": {
           "keywords": [],
           "widgets": [
+            {
+              "name": "forecast",
+              "type": "dataset",
+              "label": "Forecast",
+              "default": "netcdf.scout-wrf",
+              "value": "netcdf.scout-wrf"
+            },
             {
               "name": "origin",
               "type": "location",
@@ -87,7 +94,7 @@
             {
               "name": "time",
               "type": "datetime",
-              "label": "Start time (Chicago)",
+              "label": "Start time",
               "default": "2025-07-06T12:00:00",
               "value": "2025-07-05T20:00:00"
             },

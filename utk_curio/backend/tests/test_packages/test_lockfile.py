@@ -9,7 +9,7 @@ Covers the four pieces added in the lockfile epic:
   * REST endpoints under ``/api/packages/projects/...`` and
     ``/api/packages/defaults``.
 
-Uses real catalog packages (``ai.utk.uhvi@1``, ``curio.builtin``)
+Uses real catalog packages (``curio.weather@1``, ``curio.builtin``)
 so the install paths exercise the same code as production.
 """
 
@@ -43,8 +43,8 @@ from utk_curio.backend.app.projects.schemas import ProjectCreate
 
 
 REAL_CATALOG = Path(__file__).resolve().parents[4] / "packages"
-UHVI_DIR = "ai.utk.uhvi@1"
-UHVI_TEMPLATE_REF = "ai.utk.uhvi/uhvi-load@1"
+WEATHER_DIR = "curio.weather@1"
+WEATHER_NODE_TYPE = "curio.weather/utci-compute@1"
 #: A package neither an account nor the catalog has.
 NOWHERE_DIR = "curio.nowhere@1"
 
@@ -59,7 +59,7 @@ def _auth(token):
 
 class TestSpecPackagesHelpers:
     def test_versioned_type_yields_dir_name(self):
-        assert dir_name_from_node_type("ai.utk.uhvi/uhvi-load@1") == "ai.utk.uhvi@1"
+        assert dir_name_from_node_type("curio.weather/utci-compute@1") == "curio.weather@1"
 
     def test_unversioned_without_resolver_returns_none(self):
         assert dir_name_from_node_type("curio.builtin/data-loading") is None
@@ -78,21 +78,21 @@ class TestSpecPackagesHelpers:
             assert dir_name_from_node_type(bad) is None  # type: ignore[arg-type]
 
     def test_project_packages_prefers_declared(self):
-        spec = {"dataflow": {"packages": ["ai.utk.uhvi@1"], "nodes": []}}
-        assert project_packages(spec) == {"ai.utk.uhvi@1"}
+        spec = {"dataflow": {"packages": ["curio.weather@1"], "nodes": []}}
+        assert project_packages(spec) == {"curio.weather@1"}
 
     def test_project_packages_backfills_from_nodes(self):
         spec = {
             "dataflow": {
                 "packages": [],  # empty triggers backfill
                 "nodes": [
-                    {"type": "ai.utk.uhvi/uhvi-load@1"},
-                    {"type": "ai.utk.uhvi/uhvi-load@1"},  # dedupe
+                    {"type": "curio.weather/utci-compute@1"},
+                    {"type": "curio.weather/utci-compute@1"},  # dedupe
                     {"type": "curio.builtin/data-loading"},  # unversioned, no resolver
                 ],
             }
         }
-        assert project_packages(spec) == {"ai.utk.uhvi@1"}
+        assert project_packages(spec) == {"curio.weather@1"}
 
     def test_project_packages_backfill_uses_resolver(self):
         spec = {
@@ -118,9 +118,9 @@ class TestDefaults:
         assert defaults_io.load_defaults("guest") == set()
 
     def test_round_trip(self, tmp_curio):
-        defaults_io.save_defaults("guest", ["ai.utk.uhvi@1", "curio.builtin@1"])
+        defaults_io.save_defaults("guest", ["curio.weather@1", "curio.builtin@1"])
         assert defaults_io.load_defaults("guest") == {
-            "ai.utk.uhvi@1", "curio.builtin@1",
+            "curio.weather@1", "curio.builtin@1",
         }
 
     def test_corrupt_file_treated_as_empty(self, tmp_curio):
@@ -133,11 +133,11 @@ class TestDefaults:
         assert defaults_io.load_defaults("guest") == {"valid.pkg@1"}
 
     def test_add_and_remove_idempotent(self, tmp_curio):
-        defaults_io.add_to_defaults("guest", "ai.utk.uhvi@1")
-        defaults_io.add_to_defaults("guest", "ai.utk.uhvi@1")  # idempotent
-        assert defaults_io.load_defaults("guest") == {"ai.utk.uhvi@1"}
-        defaults_io.remove_from_defaults("guest", "ai.utk.uhvi@1")
-        defaults_io.remove_from_defaults("guest", "ai.utk.uhvi@1")  # idempotent
+        defaults_io.add_to_defaults("guest", "curio.weather@1")
+        defaults_io.add_to_defaults("guest", "curio.weather@1")  # idempotent
+        assert defaults_io.load_defaults("guest") == {"curio.weather@1"}
+        defaults_io.remove_from_defaults("guest", "curio.weather@1")
+        defaults_io.remove_from_defaults("guest", "curio.weather@1")  # idempotent
         assert defaults_io.load_defaults("guest") == set()
 
 
@@ -168,23 +168,23 @@ class TestProjectInstall:
         user, _ = user_and_token
         user_key = _user_key_for(user)
 
-        assert not (user_packages_dir(user_key) / UHVI_DIR).is_dir()
+        assert not (user_packages_dir(user_key) / WEATHER_DIR).is_dir()
 
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert result["packages"] == [UHVI_DIR]
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert result["packages"] == [WEATHER_DIR]
         assert result["addedToUserStore"] is True
 
         spec = projects_storage.read_spec(user_key, alice_project)
-        assert spec["dataflow"]["packages"] == [UHVI_DIR]
-        assert (package_dir(user_key, UHVI_DIR) / "manifest.json").is_file()
+        assert spec["dataflow"]["packages"] == [WEATHER_DIR]
+        assert (package_dir(user_key, WEATHER_DIR) / "manifest.json").is_file()
 
     def test_install_idempotent(self, app, user_and_token, alice_project):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
         # Second install: no user-store write needed.
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert result["packages"] == [UHVI_DIR]
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert result["packages"] == [WEATHER_DIR]
         assert result["addedToUserStore"] is False
 
     def test_install_rejects_unknown_catalog_pkg(self, app, user_and_token, alice_project):
@@ -205,14 +205,14 @@ class TestProjectInstall:
         user, _ = user_and_token
         user_key = _user_key_for(user)
         spec = projects_storage.read_spec(user_key, alice_project)
-        spec["dataflow"]["nodes"] = [{"id": "n-uhvi", "type": UHVI_TEMPLATE_REF}]
+        spec["dataflow"]["nodes"] = [{"id": "n-weather", "type": WEATHER_NODE_TYPE}]
         projects_storage.write_spec(user_key, alice_project, spec)
-        assert packages_services.get_project_lockfile(user_key, alice_project) == {UHVI_DIR}
+        assert packages_services.get_project_lockfile(user_key, alice_project) == {WEATHER_DIR}
 
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
 
-        assert result["packages"] == [UHVI_DIR]
-        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [UHVI_DIR], (
+        assert result["packages"] == [WEATHER_DIR]
+        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [WEATHER_DIR], (
             "the add left the lockfile naming no package"
         )
 
@@ -223,15 +223,15 @@ class TestProjectUninstall:
     ):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert (package_dir(user_key, UHVI_DIR) / "manifest.json").is_file()
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert (package_dir(user_key, WEATHER_DIR) / "manifest.json").is_file()
 
-        result = packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert result["packages"] == []
-        assert UHVI_DIR in result["pruned"]
+        assert WEATHER_DIR in result["pruned"]
         # Defaults was never populated for this package, so nothing to remove there.
         assert result["removedFromDefaults"] == []
-        assert not (user_packages_dir(user_key) / UHVI_DIR).is_dir()
+        assert not (user_packages_dir(user_key) / WEATHER_DIR).is_dir()
 
     def test_uninstall_skips_prune_when_other_project_references(
         self, app, user_and_token, alice_project, client,
@@ -239,7 +239,7 @@ class TestProjectUninstall:
         user, token = user_and_token
         user_key = _user_key_for(user)
 
-        # Second project owned by the same user, also referencing UHVI.
+        # Second project owned by the same user, also referencing Weather.
         resp = client.post(
             "/api/projects",
             json={"name": "p2", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": []},
@@ -248,17 +248,17 @@ class TestProjectUninstall:
         assert resp.status_code == 201
         second_id = resp.get_json()["id"]
 
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        packages_services.install_to_project(user_key, second_id, UHVI_DIR)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        packages_services.install_to_project(user_key, second_id, WEATHER_DIR)
 
-        result = packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert result["pruned"] == []
-        assert (package_dir(user_key, UHVI_DIR) / "manifest.json").is_file()
+        assert (package_dir(user_key, WEATHER_DIR) / "manifest.json").is_file()
 
         # Now uninstall from the last project: the prune should fire.
-        result = packages_services.uninstall_from_project(user_key, second_id, UHVI_DIR)
-        assert result["pruned"] == [UHVI_DIR]
-        assert not (user_packages_dir(user_key) / UHVI_DIR).is_dir()
+        result = packages_services.uninstall_from_project(user_key, second_id, WEATHER_DIR)
+        assert result["pruned"] == [WEATHER_DIR]
+        assert not (user_packages_dir(user_key) / WEATHER_DIR).is_dir()
 
     def test_uninstall_builtin_rejected(self, app, user_and_token, alice_project):
         user, _ = user_and_token
@@ -285,18 +285,18 @@ class TestDefaultsInstall:
             )
             ids.append(resp.get_json()["id"])
 
-        payload = packages_services.install_to_defaults(user, UHVI_DIR)
-        assert UHVI_DIR in payload["packages"]
+        payload = packages_services.install_to_defaults(user, WEATHER_DIR)
+        assert WEATHER_DIR in payload["packages"]
         assert {p["id"] for p in payload["projects"]} == set(ids)
         assert all(p["ok"] for p in payload["projects"])
         for project_id in ids:
             spec = projects_storage.read_spec(user_key, project_id)
-            assert UHVI_DIR in spec["dataflow"]["packages"]
+            assert WEATHER_DIR in spec["dataflow"]["packages"]
 
     def test_new_project_seeds_from_defaults(self, app, user_and_token):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        defaults_io.save_defaults(user_key, [UHVI_DIR])
+        defaults_io.save_defaults(user_key, [WEATHER_DIR])
 
         data = ProjectCreate(
             name="seeded",
@@ -305,7 +305,7 @@ class TestDefaultsInstall:
         )
         detail = projects_services.save_project(user, data)
         spec = projects_storage.read_spec(user_key, detail.id)
-        assert UHVI_DIR in spec["dataflow"]["packages"]
+        assert WEATHER_DIR in spec["dataflow"]["packages"]
 
 
 # ---------------------------------------------------------------------------
@@ -326,11 +326,11 @@ class TestHttpEndpoints:
         _, token = user_and_token
         resp = client.post(
             f"/api/packages/projects/{alice_project}/install",
-            json={"dirName": UHVI_DIR},
+            json={"dirName": WEATHER_DIR},
             headers=_auth(token),
         )
         assert resp.status_code == 201, resp.get_data(as_text=True)
-        assert UHVI_DIR in resp.get_json()["packages"]
+        assert WEATHER_DIR in resp.get_json()["packages"]
 
     def test_install_endpoint_rejects_bad_dir(self, client, user_and_token, alice_project):
         _, token = user_and_token
@@ -345,17 +345,17 @@ class TestHttpEndpoints:
         _, token = user_and_token
         client.post(
             f"/api/packages/projects/{alice_project}/install",
-            json={"dirName": UHVI_DIR},
+            json={"dirName": WEATHER_DIR},
             headers=_auth(token),
         )
         resp = client.delete(
-            f"/api/packages/projects/{alice_project}/{UHVI_DIR}",
+            f"/api/packages/projects/{alice_project}/{WEATHER_DIR}",
             headers=_auth(token),
         )
         assert resp.status_code == 200
         body = resp.get_json()
         assert body["packages"] == []
-        assert UHVI_DIR in body["pruned"]
+        assert WEATHER_DIR in body["pruned"]
 
     def test_get_defaults_seeds_builtin_for_new_user(self, client, user_and_token):
         """``GET /api/packages/defaults`` lazy-seeds ``curio.builtin@1`` on the
@@ -376,12 +376,12 @@ class TestHttpEndpoints:
         _, token = user_and_token
         resp = client.post(
             "/api/packages/defaults",
-            json={"dirName": UHVI_DIR},
+            json={"dirName": WEATHER_DIR},
             headers=_auth(token),
         )
         assert resp.status_code == 201, resp.get_data(as_text=True)
         body = resp.get_json()
-        assert UHVI_DIR in body["packages"]
+        assert WEATHER_DIR in body["packages"]
         # The existing project should have been patched.
         proj_ids = {p["id"] for p in body["projects"] if p["ok"]}
         assert alice_project in proj_ids
@@ -402,33 +402,33 @@ class TestHttpEndpoints:
         _, token = user_and_token
         client.post(
             "/api/packages/defaults",
-            json={"dirName": UHVI_DIR},
+            json={"dirName": WEATHER_DIR},
             headers=_auth(token),
         )
 
         resp = client.delete(
-            f"/api/packages/defaults/{UHVI_DIR}",
+            f"/api/packages/defaults/{WEATHER_DIR}",
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.get_data(as_text=True)
-        assert UHVI_DIR not in resp.get_json()["packages"]
+        assert WEATHER_DIR not in resp.get_json()["packages"]
 
         # The project the POST patched keeps it: removing a default is not a
         # retroactive uninstall.
         proj = client.get(
             f"/api/packages/projects/{alice_project}", headers=_auth(token)
         )
-        assert UHVI_DIR in proj.get_json()["packages"]
+        assert WEATHER_DIR in proj.get_json()["packages"]
 
     def test_delete_defaults_is_idempotent(self, client, user_and_token):
         """A second removal (a double click, a retry) is not an error."""
         _, token = user_and_token
         resp = client.delete(
-            f"/api/packages/defaults/{UHVI_DIR}",
+            f"/api/packages/defaults/{WEATHER_DIR}",
             headers=_auth(token),
         )
         assert resp.status_code == 200, resp.get_data(as_text=True)
-        assert UHVI_DIR not in resp.get_json()["packages"]
+        assert WEATHER_DIR not in resp.get_json()["packages"]
 
 
 class TestRestartHonestyOnCatalogInstall:
@@ -446,16 +446,16 @@ class TestRestartHonestyOnCatalogInstall:
                 copied=True, installed=["geo-sdk", "tiny-lib"],
             ),
         )
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
         assert result["restartRecommended"] == {"libs": ["geo-sdk", "tiny-lib"]}
 
     def test_silent_when_nothing_actually_installed(self, app, user_and_token,
                                                     alice_project):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert "restartRecommended" not in result  # UHVI declares no python deps
-        again = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert "restartRecommended" not in result  # pip installed none
+        again = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
         assert "restartRecommended" not in again
 
 
@@ -497,8 +497,8 @@ class TestCatalogOverlayRouting:
             raise AssertionError("host pip must not run for overlay-only routing")
 
         monkeypatch.setattr(pip_runner, "install_python_deps", _never_host)
-        result = packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert calls["overlay"] == (UHVI_DIR, {"tinylib": "1.0.0"})
+        result = packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert calls["overlay"] == (WEATHER_DIR, {"tinylib": "1.0.0"})
         # Host portion empty → no restart notice (dev/92 narrowed by dev/97).
         assert "restartRecommended" not in result
 
@@ -570,10 +570,10 @@ class TestUpdateFromCatalog:
 
 class TestPreserveProjectPackages:
     def test_disk_wins_over_the_client_mirror(self):
-        disk = {"dataflow": {"nodes": [], "packages": [UHVI_DIR]}}
+        disk = {"dataflow": {"nodes": [], "packages": [WEATHER_DIR]}}
         client = {"dataflow": {"nodes": [], "packages": []}}
         preserve_project_packages(client, disk)
-        assert client["dataflow"]["packages"] == [UHVI_DIR]
+        assert client["dataflow"]["packages"] == [WEATHER_DIR]
 
     def test_client_cannot_add_what_disk_lacks(self):
         disk = {"dataflow": {"nodes": [], "packages": []}}
@@ -585,10 +585,10 @@ class TestPreserveProjectPackages:
         """The reported state: ``[]`` on disk, a node of the package's type on
         the canvas. The carried-forward value is the EFFECTIVE lockfile, so the
         next save writes it down instead of leaving the backfill implicit."""
-        disk = {"dataflow": {"nodes": [{"type": UHVI_TEMPLATE_REF}], "packages": []}}
-        client = {"dataflow": {"nodes": [{"type": UHVI_TEMPLATE_REF}], "packages": []}}
+        disk = {"dataflow": {"nodes": [{"type": WEATHER_NODE_TYPE}], "packages": []}}
+        client = {"dataflow": {"nodes": [{"type": WEATHER_NODE_TYPE}], "packages": []}}
         preserve_project_packages(client, disk)
-        assert client["dataflow"]["packages"] == [UHVI_DIR]
+        assert client["dataflow"]["packages"] == [WEATHER_DIR]
 
     def test_no_dataflow_on_disk_leaves_the_client_value(self):
         client = {"dataflow": {"nodes": [], "packages": ["fresh.pkg@1"]}}
@@ -604,47 +604,47 @@ class TestPreserveProjectPackages:
 class TestReferencingNodes:
     def test_versioned_and_unversioned_types_are_counted(self):
         spec = {"dataflow": {"nodes": [
-            {"id": "a", "type": UHVI_TEMPLATE_REF},
-            {"id": "b", "type": "ai.utk.uhvi/uhvi-load"},
+            {"id": "a", "type": WEATHER_NODE_TYPE},
+            {"id": "b", "type": "curio.weather/utci-compute"},
             {"id": "c", "type": "curio.builtin/data-loading@1"},
             "garbage",
         ]}}
-        assert referencing_nodes(spec, UHVI_DIR, {"ai.utk.uhvi": [1]}) == ["a", "b"]
+        assert referencing_nodes(spec, WEATHER_DIR, {"curio.weather": [1]}) == ["a", "b"]
         # Without a resolver the unversioned reference cannot be attributed.
-        assert referencing_nodes(spec, UHVI_DIR) == ["a"]
+        assert referencing_nodes(spec, WEATHER_DIR) == ["a"]
 
     def test_nodes_without_ids_still_count(self):
-        spec = {"dataflow": {"nodes": [{"type": UHVI_TEMPLATE_REF}]}}
-        assert referencing_nodes(spec, UHVI_DIR) == ["#0"]
+        spec = {"dataflow": {"nodes": [{"type": WEATHER_NODE_TYPE}]}}
+        assert referencing_nodes(spec, WEATHER_DIR) == ["#0"]
 
     def test_no_dataflow_is_empty(self):
-        assert referencing_nodes(None, UHVI_DIR) == []
-        assert referencing_nodes({"dataflow": None}, UHVI_DIR) == []
+        assert referencing_nodes(None, WEATHER_DIR) == []
+        assert referencing_nodes({"dataflow": None}, WEATHER_DIR) == []
 
 
 class TestUninstallRefusesWhileNodesUseThePackage:
     """memo dev/101 D2 — the delete that silently did nothing."""
 
-    def _spec_with_uhvi_node(self, user_key, project_id):
+    def _spec_with_weather_node(self, user_key, project_id):
         spec = projects_storage.read_spec(user_key, project_id)
         spec["dataflow"]["nodes"] = [
-            {"id": "n-uhvi", "type": UHVI_TEMPLATE_REF, "data": {}},
+            {"id": "n-weather", "type": WEATHER_NODE_TYPE, "data": {}},
         ]
         projects_storage.write_spec(user_key, project_id, spec)
 
     def test_service_refuses_with_the_node_count(self, app, user_and_token, alice_project):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        self._spec_with_uhvi_node(user_key, alice_project)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        self._spec_with_weather_node(user_key, alice_project)
 
         with pytest.raises(packages_services.PackageServiceError) as exc:
-            packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+            packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert exc.value.status == 409
-        assert "1 node on this canvas uses ai.utk.uhvi@1" in str(exc.value)
+        assert "1 node on this canvas uses curio.weather@1" in str(exc.value)
         # Nothing moved: lockfile intact, store copy intact.
-        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [UHVI_DIR]
-        assert (package_dir(user_key, UHVI_DIR) / "manifest.json").is_file()
+        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [WEATHER_DIR]
+        assert (package_dir(user_key, WEATHER_DIR) / "manifest.json").is_file()
 
     def test_the_reported_state_is_refused_not_no_opped(self, app, user_and_token, alice_project):
         """``[]`` on disk + a node of the package's type: before, uninstall
@@ -652,42 +652,42 @@ class TestUninstallRefusesWhileNodesUseThePackage:
         node, nothing happened, 200. Now it says why."""
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
         spec = projects_storage.read_spec(user_key, alice_project)
-        spec["dataflow"]["nodes"] = [{"id": "n1", "type": UHVI_TEMPLATE_REF}, {"id": "n2", "type": UHVI_TEMPLATE_REF}]
+        spec["dataflow"]["nodes"] = [{"id": "n1", "type": WEATHER_NODE_TYPE}, {"id": "n2", "type": WEATHER_NODE_TYPE}]
         spec["dataflow"]["packages"] = []  # the clobbered lockfile
         projects_storage.write_spec(user_key, alice_project, spec)
 
         with pytest.raises(packages_services.PackageServiceError) as exc:
-            packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+            packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert exc.value.status == 409
-        assert str(exc.value) == "2 nodes on this canvas use ai.utk.uhvi@1. Delete them first."
+        assert str(exc.value) == "2 nodes on this canvas use curio.weather@1. Delete them first."
 
     def test_after_the_nodes_go_the_uninstall_succeeds(self, app, user_and_token, alice_project):
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        self._spec_with_uhvi_node(user_key, alice_project)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        self._spec_with_weather_node(user_key, alice_project)
         with pytest.raises(packages_services.PackageServiceError):
-            packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+            packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
 
         spec = projects_storage.read_spec(user_key, alice_project)
         spec["dataflow"]["nodes"] = []
         projects_storage.write_spec(user_key, alice_project, spec)
-        result = packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+        result = packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert result["packages"] == []
-        assert result["pruned"] == [UHVI_DIR]
+        assert result["pruned"] == [WEATHER_DIR]
 
     def test_route_returns_409_with_the_message(self, client, user_and_token, alice_project):
         user, token = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        self._spec_with_uhvi_node(user_key, alice_project)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        self._spec_with_weather_node(user_key, alice_project)
         resp = client.delete(
-            f"/api/packages/projects/{alice_project}/{UHVI_DIR}", headers=_auth(token),
+            f"/api/packages/projects/{alice_project}/{WEATHER_DIR}", headers=_auth(token),
         )
         assert resp.status_code == 409
-        assert resp.get_json()["error"] == "1 node on this canvas uses ai.utk.uhvi@1. Delete it first."
+        assert resp.get_json()["error"] == "1 node on this canvas uses curio.weather@1. Delete it first."
 
     def test_a_package_nobody_has_is_refused_by_a_type_that_names_no_major(
         self, app, user_and_token, alice_project,
@@ -709,14 +709,14 @@ class TestUninstallRefusesWhileNodesUseThePackage:
         """The dataflow lists a second major, which nobody has: no node uses it."""
         user, _ = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        _with_nodes(user_key, alice_project, [{"id": "n1", "type": "ai.utk.uhvi/uhvi-load"}],
-                    packages=[UHVI_DIR, "ai.utk.uhvi@2"])
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        _with_nodes(user_key, alice_project, [{"id": "n1", "type": "curio.weather/utci-compute"}],
+                    packages=[WEATHER_DIR, "curio.weather@2"])
 
-        result = packages_services.uninstall_from_project(user_key, alice_project, "ai.utk.uhvi@2")
-        assert result["packages"] == [UHVI_DIR]
+        result = packages_services.uninstall_from_project(user_key, alice_project, "curio.weather@2")
+        assert result["packages"] == [WEATHER_DIR]
         with pytest.raises(packages_services.PackageServiceError) as exc:
-            packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+            packages_services.uninstall_from_project(user_key, alice_project, WEATHER_DIR)
         assert exc.value.status == 409
 
 
@@ -738,7 +738,7 @@ def test_uninstall_detaches_the_package_from_every_project(
     """
     user, token = user_and_token
     user_key = _user_key_for(user)
-    dir_name = UHVI_DIR
+    dir_name = WEATHER_DIR
 
     packages_services.install_to_project(user_key, alice_project, dir_name)
     assert dir_name in packages_services.get_project_lockfile(user_key, alice_project)
@@ -760,11 +760,11 @@ def test_uninstall_leaves_other_packages_in_the_lockfile_alone(
     user, token = user_and_token
     user_key = _user_key_for(user)
 
-    packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+    packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
     before = packages_services.get_project_lockfile(user_key, alice_project)
-    others = before - {UHVI_DIR}
+    others = before - {WEATHER_DIR}
 
-    client.delete(f"/api/packages/{UHVI_DIR}", headers=_auth(token))
+    client.delete(f"/api/packages/{WEATHER_DIR}", headers=_auth(token))
 
     after = packages_services.get_project_lockfile(user_key, alice_project)
     assert after == others
@@ -790,23 +790,23 @@ class TestRemoveFromAccount:
     ):
         user, token = user_and_token
         user_key = _user_key_for(user)
-        store_install.install_from_catalog(user_key, UHVI_DIR, replace=False)
-        assert _store_rows(client, token, "?usage=true")[UHVI_DIR]["inUse"] is False
+        store_install.install_from_catalog(user_key, WEATHER_DIR, replace=False)
+        assert _store_rows(client, token, "?usage=true")[WEATHER_DIR]["inUse"] is False
 
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
-        assert _store_rows(client, token, "?usage=true")[UHVI_DIR]["inUse"] is True
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
+        assert _store_rows(client, token, "?usage=true")[WEATHER_DIR]["inUse"] is True
         # Without the flag the listing reads no dataflow.
-        assert "inUse" not in _store_rows(client, token)[UHVI_DIR]
+        assert "inUse" not in _store_rows(client, token)[WEATHER_DIR]
 
     def test_a_package_a_dataflow_uses_is_refused(self, client, user_and_token, alice_project):
         user, token = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        packages_services.install_to_project(user_key, alice_project, WEATHER_DIR)
 
-        resp = client.delete(f"/api/packages/{UHVI_DIR}?unusedOnly=true", headers=_auth(token))
+        resp = client.delete(f"/api/packages/{WEATHER_DIR}?unusedOnly=true", headers=_auth(token))
         assert resp.status_code == 409, resp.get_data(as_text=True)
-        assert (package_dir(user_key, UHVI_DIR) / "manifest.json").is_file()
-        assert UHVI_DIR in packages_services.get_project_lockfile(user_key, alice_project)
+        assert (package_dir(user_key, WEATHER_DIR) / "manifest.json").is_file()
+        assert WEATHER_DIR in packages_services.get_project_lockfile(user_key, alice_project)
 
     def test_a_package_no_dataflow_uses_leaves_the_store_and_the_defaults(
         self, client, user_and_token,
@@ -815,13 +815,13 @@ class TestRemoveFromAccount:
         package in the store and the defaults, and in no lockfile."""
         user, token = user_and_token
         user_key = _user_key_for(user)
-        packages_services.install_to_defaults(user, UHVI_DIR)
-        assert UHVI_DIR in defaults_io.load_defaults(user_key)
+        packages_services.install_to_defaults(user, WEATHER_DIR)
+        assert WEATHER_DIR in defaults_io.load_defaults(user_key)
 
-        resp = client.delete(f"/api/packages/{UHVI_DIR}?unusedOnly=true", headers=_auth(token))
+        resp = client.delete(f"/api/packages/{WEATHER_DIR}?unusedOnly=true", headers=_auth(token))
         assert resp.status_code == 204, resp.get_data(as_text=True)
-        assert not (user_packages_dir(user_key) / UHVI_DIR).is_dir()
-        assert UHVI_DIR not in defaults_io.load_defaults(user_key)
+        assert not (user_packages_dir(user_key) / WEATHER_DIR).is_dir()
+        assert WEATHER_DIR not in defaults_io.load_defaults(user_key)
 
 
 # ---------------------------------------------------------------------------

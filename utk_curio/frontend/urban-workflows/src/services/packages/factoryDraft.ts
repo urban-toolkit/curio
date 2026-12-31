@@ -56,7 +56,7 @@ export interface TemplateDraft {
   behavior?: string;
   iconRef?: string;
   paletteOrder?: number;
-  /** Package-relative source filename, e.g. "uhvi-load.py" or "chart.vl.json". Empty when the kind ships no starter. */
+  /** Package-relative source filename, e.g. "utci-compute.py" or "chart.vl.json". Empty when the kind ships no starter. */
   sourceFilename: string;
   /** Full source body, written to `sources/<sourceFilename>` on build. */
   sourceCode: string;

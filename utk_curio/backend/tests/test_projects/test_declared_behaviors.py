@@ -327,8 +327,8 @@ def test_the_committed_packages_hold_a_loader_and_other_nodes():
 def test_the_data_catalog_takes_a_node_for_a_loader_when_the_agents_do(node_type):
     """The Data Catalog's lineage and the agents read the same declaration,
     so a shipped node is a loader to both or to neither: Data Loading is one,
-    and the package loaders that declare nothing (curio.weather's, UHVI's)
-    are not."""
+    and a package's loader that declares nothing (curio.openstreetmap's) is
+    not."""
     from utk_curio.backend.app.agents.application import source_grounding
     from utk_curio.backend.app.datasets.application.export import loads_data
 

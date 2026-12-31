@@ -3,7 +3,7 @@
 Every shipped dataflow opens with its charts as nodes of the built-in
 Vega-Lite node or of the Vega-Lite package (``curio.vega-lite@1``), which
 carries no SCOUT tag: a chart is no SCOUT node. SCOUT's raster nodes are
-Rasterization's (``curio.rasterization@1``), whose SCOUT tag a dataflow that
+Rasterization's (``curio.rasterization@1``), and their SCOUT tag a dataflow that
 only charts does not get. Example 06's mean sunlight, a bar per scenario, is
 the Vega-Lite package's Bars, and the dataflow lists that package alone.
 
@@ -69,16 +69,25 @@ def test_every_shipped_chart_is_the_vega_lite_nodes_or_the_vega_lite_packages():
     )], packaged
 
 
+def _tags_of(manifest: dict, template_id: str) -> set[str]:
+    """The tags a node of *template_id* gets from its package and its template."""
+    template = next(t for t in manifest["templates"] if t["id"] == template_id)
+    return {tag for held in (manifest, template) for tag in (held.get("dataflowCategories") or {}).get("tags") or []}
+
+
 def test_no_package_whose_charts_a_shipped_dataflow_holds_carries_the_scout_tag():
-    """The Vega-Lite package declares no tag; Rasterization, whose nodes are
-    SCOUT's, declares SCOUT and draws no chart."""
+    """The Vega-Lite package declares no tag; Rasterization declares SCOUT on
+    SCOUT's two nodes, not on Zonal Mean beside them, and draws no chart."""
     manifests = _manifests()
     assert "dataflowCategories" not in manifests[VEGA_LITE]
-    assert manifests[RASTERIZATION]["dataflowCategories"] == {"tags": ["SCOUT"]}
+    rasters = manifests[RASTERIZATION]
+    assert {t["id"]: "SCOUT" in _tags_of(rasters, t["id"]) for t in rasters["templates"]} == {
+        "raster-calculator": True, "rasterize-buildings": True, "zonal-mean": False,
+    }
     assert not [t["id"] for t in manifests[RASTERIZATION]["templates"] if t.get("grammarId") == "vega-lite"]
     tagged = [
         chart for chart in _charts()
-        if "SCOUT" in ((manifests[chart[2].split("/", 1)[0]].get("dataflowCategories") or {}).get("tags") or [])
+        if "SCOUT" in _tags_of(manifests[chart[2].split("/", 1)[0]], chart[2].split("/", 1)[1].split("@")[0])
     ]
     assert tagged == []
 

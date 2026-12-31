@@ -1,8 +1,8 @@
-"""The settings of ten package nodes are widgets, read by chip in their call.
+"""The settings of nine package nodes are widgets, read by chip in their call.
 
 A pinned node's widgets are its dashboard tile's controls, and a scenario
 varies a node's widgets: a setting held only as a constant in a node's code
-is neither. So these ten nodes declare each setting their one call takes as
+is neither. So these nine nodes declare each setting their one call takes as
 a widget of their template, with the default the constant held, and the call
 reads it by chip, as Rasterization's Rasterize Buildings does
 (``zoom=int([!! zoom !!])``):
@@ -13,7 +13,7 @@ reads it by chip, as Rasterization's Rasterize Buildings does
 - Tile2Net: Extract Sidewalks, whose Maximum windows per run had no
   constant: the module's default, 48, is its widget's; and Screen Tiles,
   whose Seed and Tiles left out are its function's defaults, 709 and none;
-- Weather: UTCI from raster + weather and Reproject census.
+- Weather: UTCI from raster + weather.
 
 A number chip is cast to the type its constant had, ``float`` or ``int``, since
 a run writes a whole number as ``2``, not ``2.0`` (``widget_literal``). A list
@@ -92,28 +92,21 @@ SETTINGS = {
         ("timestamp", "slider", 12, "int"),
         ("upscale_factor", "number", 1.0, "float"),
     ],
-    "curio.weather/census-reproject": [
-        ("source_crs", "number", 32632, "int"),
-        ("target_crs", "number", 3395, "int"),
-    ],
 }
 #: The settings that may be None, kept as constants: ``{constant: (keyword,
 #: value)}``.
 CONSTANTS = {
     "model.curio.sam3/track-objects": {"FORGET_SECONDS": ("forget_seconds", 10), "TO_SECONDS": ("to_seconds", None)},
 }
-#: Each shipped dataflow's node of the ten, by file and node id, and the
+#: Each shipped dataflow's node of the nine, by file and node id, and the
 #: values its call got before its settings were widgets: what its widgets
 #: hold now, as their values or their defaults. Example 10's second node held
 #: ``classes = None``.
 EXAMPLE_VALUES = {
-    # Example 09's UTCI and reprojection: its Python nodes' constants, which
-    # are the two templates' defaults.
+    # Example 09's UTCI: its Python node's constants, which are the template's
+    # defaults.
     ("09-heterogeneous-data-linked-views.json", "ea821796-827b-47ac-8104-4bfb4dc5eb63"): {
         "timestamp": 12, "upscale_factor": 1.0,
-    },
-    ("09-heterogeneous-data-linked-views.json", "3cc268ee-ec4b-4921-ac69-6d0bb3691cb4"): {
-        "source_crs": 32632, "target_crs": 3395,
     },
     ("10-street-vision-cv-analysis.json", "4067fb98-3ed5-497a-97a5-41a98ce1085b"): {
         "classes": ["vegetation", "terrain", "sky", "road", "sidewalk", "building"],
@@ -291,7 +284,7 @@ def test_each_call_reads_its_settings_by_chip(node_type):
 
 
 def test_every_shipped_dataflow_that_holds_one_of_these_nodes_is_known():
-    """Each node of the ten in a shipped dataflow, curated or a test one, is
+    """Each node of the nine in a shipped dataflow, curated or a test one, is
     one whose values this file holds, so none is left with its constants."""
     found = set()
     for path in sorted([*EXAMPLES.glob("*.json"), *(EXAMPLES / "dataflows").glob("*.json")]):
@@ -320,7 +313,7 @@ def test_an_agent_can_write_every_widget_a_shipped_node_declares(package):
 
 @pytest.mark.parametrize(("file", "node_id"), sorted(EXAMPLE_VALUES), ids=lambda part: part.split(".json")[0][:24])
 def test_a_shipped_node_holds_its_templates_widgets_at_the_values_it_used(file, node_id):
-    """A shipped node of the ten has its template's widgets, each its
+    """A shipped node of the nine has its template's widgets, each its
     template's widget whole, default and all, and holds the value its call got
     before: as its ``value`` where that differs from the default, else as the
     default, with no ``value``. Its call is its template's; and resolved as a

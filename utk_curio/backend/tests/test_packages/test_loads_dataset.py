@@ -68,8 +68,8 @@ def test_only_the_builtin_data_loading_declares_it_in_the_shipped_catalog():
             for template in manifest.get("templates") or []
             if template.get("loadsDataset")
         }
-    # The package loaders (curio.weather's, ai.utk.uhvi's) declare nothing, so
-    # the nodes users already have keep the agents they get.
+    # A package's loader (curio.openstreetmap's) declares nothing, so the
+    # nodes users already have keep the agents they get.
     assert declared == {"curio.builtin/data-loading"}
 
 

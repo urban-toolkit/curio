@@ -56,19 +56,19 @@ describe('nodeRegistry', () => {
     });
 
     test('registers and retrieves a descriptor by canonical package id', () => {
-      const canonical = 'ai.utk.uhvi/uhvi-load@1';
+      const canonical = 'curio.weather/utci-compute@1';
       const desc = makeDescriptor({
         id: canonical,
         source: 'package',
-        package: { packageId: 'ai.utk.uhvi', major: 1, version: '1.0.0' },
-        label: 'UHVI Loader',
+        package: { packageId: 'curio.weather', major: 1, version: '1.0.0' },
+        label: 'UTCI from raster + weather',
       });
       registerNode(desc);
 
       const result = getNodeDescriptor(canonical);
       expect(result).toBe(desc);
       expect(result.source).toBe('package');
-      expect(result.package?.packageId).toBe('ai.utk.uhvi');
+      expect(result.package?.packageId).toBe('curio.weather');
     });
 
     test('silently overwrites same-version re-registration (refresh-loop case)', () => {

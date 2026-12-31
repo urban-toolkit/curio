@@ -5,7 +5,7 @@
  * expected to pick a preset from the Templates dropdown before running.
  *
  * Package nodes optionally ship a `source` field in the manifest. Reference package:
- * ``<repo_root>/packages/ai.utk.uhvi@1/manifest.json``. A model package's
+ * ``<repo_root>/packages/curio.weather@1/manifest.json``. A model package's
  * template without one opens with the default cell the backend writes for its
  * model's type (``packages/model.curio.ddrnet23-slim@1``).
  *
@@ -163,7 +163,7 @@ const packageStarterHooks = new WeakMap<NodeBehaviorHook, NodeBehaviorHook>();
  * package-shipped key, …). Resolving `"code"` yields the built-in no-op
  * `useCodeNodeBehavior`, which knows nothing about package starters — so
  * every package template declaring `behavior: "code"` alongside a `source`
- * (curio.weather, ai.utk.uhvi, and everything the node factory
+ * (curio.weather, and everything the node factory
  * scaffolds) used to open with an empty editor.
  *
  * The composed hook runs both: *inner* owns the whole behavior surface, and
