@@ -20,7 +20,7 @@ It does not have to look like the original, redraw the paper's figures or repeat
 |---|---|---|
 | A trained model | A model package: where the weights are, the code around them, and one or two node types | [Tile2Net](../packages/model.curio.tile2net@1/), [Deep Umbra](../packages/model.scout.deep-umbra@1/) |
 | A method: an index, a simulation, a statistic | A package with a node type or more, or a few Python Computation nodes when it is short | [Weather Analysis](../packages/curio.weather@1/), [rail crossings](examples/32-sage-idot-rail-crossings.md), [places with the same rhythm](examples/48-urban-pulse-city-rhythms.md) |
-| A system with screens of its own | The questions it answers, as dataflows of Curio's nodes | [A review of a sidewalk map](examples/42-west-loop-sidewalk-review.md) |
+| A system with screens of its own | The questions it answers, as dataflows of Curio's nodes | [A review of a sidewalk map](examples/42-west-loop-sidewalk-review.md), [160 runs of a weather model](examples/49-x-weather-heavy-rain.md) |
 | A system that Autark has rebuilt | The same, started from Autark's files ([section 8](#8-when-autark-has-the-paper-already)) | [Niterói's warming roads](examples/08-autark-spatial-join-regression.md), [the shade of seven towers](examples/47-central-park-tower-shadows.md) |
 | A way to draw | An option of Autark's grammar. A whole family of marks is a library of its own beside Autark, used through the grammar | |
 | A dataset | A source of the Discovery Catalog, or a dataset of the Data Catalog | [SideSeeing's source](../discovery/source.sideseeing.street-captures@1/) |
@@ -202,6 +202,8 @@ The method's functions keep their names and their arithmetic. What changes is ho
 
 *Neural view field:* [43](examples/43-view-field-lower-manhattan.md), [44](examples/44-views-a-tower-takes.md) and the dataflow that measured 43's views begin with the same loading nodes. [`test_view_field_examples.py`](../utk_curio/backend/tests/test_packages/test_view_field_examples.py) puts a made-up quarter of a town in Chile there, and the real blocks around Praça da República in São Paulo. They found four faults that Manhattan had hidden: a training that came to nothing on 4,000 views, a map with nowhere to stand when no building is near, a step that stopped where the map has no water or no trees, and a building with two names.
 
+*x-weather:* in [49](examples/49-x-weather-heavy-rain.md), the menus list the schemes, the limits and the times of whatever runs are loaded. Each opens on a text of its own at the head of its list, such as "the first" or "the usual one", so no setting names anything of this storm. [`test_x_weather_example.py`](../utk_curio/backend/tests/test_packages/test_x_weather_example.py) puts five made-up runs over some hills in Nepal in the three loading nodes.
+
 ### Give each step its package
 
 **Why a step that others should run is a node type:** a package's functions can be called by the code of its own nodes, and of nodes of packages that name it. The code of a Python Computation node can call those of the built-in package alone, such as `spatial_join`.
@@ -234,6 +236,7 @@ A port's views are new nodes of these types. It brings no page or screen of its 
 - **Draw a plot of many rows before you settle on it.** In [43](examples/43-view-field-lower-manhattan.md), 6,000 lines in parallel coordinates were one solid block. A thousand of them, drawn at random, show the shape.
 - **Look at the edge of the data.** What lies past it counts as the background, such as sky. In 43 that was 7% of all that is seen, so it has a class of its own.
 - **Leave room on the dashboard.** Put what the scenarios share first, then each scenario's tiles side by side, with about 60 free above them for its frame and name. The frame goes around all of a scenario's tiles, so keep them together, with no other tile between. A tile under 200 by 150 opens at 525 by 350, over its neighbors. The page fits every tile into the window, so lay them out wider than high.
+- **Keep large data off the page.** A menu that lists its choices from a node takes that node's output to the dashboard's page, which holds at most 25 MB. In [49](examples/49-x-weather-heavy-rain.md) a small node lists the choices, so no menu reads the 30 MB of runs.
 - **Say again what a layer is** when a Python node makes a new table of it: `table.metadata = {"layerType": "buildings"}`. An `assign` or a `merge` drops it, and a map then draws the buildings flat.
 - **A column that links two views has a value in every row.** A click on a row with nothing there lights every other row with nothing there.
 

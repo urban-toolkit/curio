@@ -271,6 +271,8 @@ export function useConnect({
                             conn.sourceHandle as string,
                             conn.targetHandle as string,
                             edges,
+                            // Only an edge somebody draws here makes a version here.
+                            provenance === false,
                         );
                     }
 

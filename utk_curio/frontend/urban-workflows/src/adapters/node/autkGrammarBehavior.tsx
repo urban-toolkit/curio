@@ -1377,7 +1377,7 @@ export const useAutkGrammarBehavior = (
     // one could not read from its input: the pre-run notice reads these.
     const hasRunRef = useRef(false);
     const runningRef = useRef(false);
-    const pendingSpecRef = useRef<{ spec: string; preview: boolean } | null>(null);
+    const pendingSpecRef = useRef<{ spec: string; preview: boolean; onlyShown?: boolean } | null>(null);
     // The drawing under way: the node's run trigger (`data.triggerExec`) as it
     // started, and whether a run reached the node while it drew, which takes
     // its outcome away (drawGrammar). Whether it is a redraw for a preview,
@@ -1391,7 +1391,9 @@ export const useAutkGrammarBehavior = (
     // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
     // The file of the stored result it draws as its dataflow opens
     // (`opensWith`, NodeOutput): no run of the node, so it loads nothing on
-    // the server, hands nothing on, and leaves the node as it opened. On a
+    // the server, hands nothing on, and leaves the node as it opened. Whether
+    // its input brings nothing new here (`onlyShown`, NodeOutput), which what
+    // it hands on then says too. On a
     // dashboard, the outputs that name a raster it was told the dataflow no
     // longer has (`gone`, NodeOutput). The sheet a redraw draws in unseen, over
     // the drawing it is to replace (`sheet`), and whether the page shows it now
@@ -1399,6 +1401,7 @@ export const useAutkGrammarBehavior = (
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
         letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string; gone: string[];
+        onlyShown: boolean;
         sheet: HTMLElement | null; shown: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
@@ -1587,7 +1590,10 @@ export const useAutkGrammarBehavior = (
             // document of that run replaced, hands on what it drew as rows
             // that end no run: the run ends on its own drawing's hand-on, or
             // on why the node shows that it did not run (drawGrammar).
-            if (drawing?.overtaken) handOn(output, { endsNoRun: true });
+            const said = {
+                ...(drawing?.overtaken ? { endsNoRun: true } : {}), ...(drawing?.onlyShown ? { onlyShown: true } : {}),
+            };
+            if (Object.keys(said).length > 0) handOn(output, said);
             else handOn(output);
         };
         // The step this run is, which the dataflow keeps what it makes under:
@@ -3188,9 +3194,13 @@ export const useAutkGrammarBehavior = (
      *
      * With *opensWith*, the map draws the stored result its dataflow opens
      * with (`Drawing.opensWith`): drawn or not, the node shows what it opened
-     * with, its tags stay as they are, and no run is listed.
+     * with, its tags stay as they are, and no run is listed. Nor is one with
+     * *onlyShown*: the map draws, by itself, an input that brings nothing new
+     * here (NodeOutput).
      */
-    const drawGrammar = async (specString: string, preview = false, opensWith?: string): Promise<void> => {
+    const drawGrammar = async (
+        specString: string, preview = false, opensWith?: string, onlyShown = false,
+    ): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
         // it left, or a run queued behind the one under way (see mountedRef).
         if (leftPage()) return;
@@ -3205,7 +3215,7 @@ export const useAutkGrammarBehavior = (
             const queued = pendingSpecRef.current;
             const pending = preview && queued && !queued.preview
                 ? queued
-                : { spec: text, preview: preview && (queued?.preview ?? true) };
+                : { spec: text, preview: preview && (queued?.preview ?? true), onlyShown };
             pendingSpecRef.current = pending;
             // What the node's tags keep is that run's own drawing's to tell.
             if (!preview) onTagsKeptRef.current?.(null);
@@ -3233,7 +3243,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, gone: [],
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, onlyShown, gone: [],
             sheet: null, shown: false,
         };
         drawingRef.current = drawing;
@@ -3246,11 +3256,13 @@ export const useAutkGrammarBehavior = (
         if (!preview) runReachedRef.current = null;
         const run = { startedAt: reached ?? new Date(), code: writtenRef.current, listed: false };
         const listRun = (outcome: string) => {
-            if (run.listed || leftPage() || preview || opensWith || drawing.overtaken) return;
+            if (run.listed || leftPage() || preview || opensWith || onlyShown || drawing.overtaken) return;
             run.listed = true;
             recordRun(run, outcome);
         };
-        const emit = (o: { code: string; content: string; waits?: boolean }) => {
+        const emit = (o: { code: string; content: string; waits?: boolean; onlyShown?: boolean }) => {
+            // A document that reaches the node while this drawing waits is one of the same.
+            if (onlyShown && o.code === 'exec') o = { ...o, onlyShown };
             // A dropped run says nothing (see mountedRef), nor does a drawing
             // no longer wanted (supersede), whatever it had done by then.
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
@@ -3322,11 +3334,12 @@ export const useAutkGrammarBehavior = (
         }
         const next = pendingSpecRef.current;
         pendingSpecRef.current = null;
-        if (next != null) await drawGrammarRef.current(next.spec, next.preview);
+        if (next != null) await drawGrammarRef.current(next.spec, next.preview, undefined, next.onlyShown);
         // No redraw is left to take the place of a drawing still held.
         if (!runningRef.current) letHeldDrawingGo();
     };
-    const applyGrammar = (specString: string): Promise<void> => drawGrammar(specString, false, nodeState.output?.opensWith);
+    const applyGrammar = (specString: string): Promise<void> =>
+        drawGrammar(specString, false, nodeState.output?.opensWith, nodeState.output?.onlyShown);
     // The run queued behind the one under way goes through the latest render's
     // drawGrammar, so it reads the node's input as it is when it starts, not
     // as it was when the run under way began.

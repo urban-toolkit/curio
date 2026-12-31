@@ -252,6 +252,15 @@ EXAMPLE_INVARIANTS = [
       "curio.activity-pulses/find-pulses": 2, "curio.activity-pulses/similar-pulses": 1,
       "curio.builtin/python-computation": 6, "curio.builtin/edit-features": 2,
       "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 3, "curio.builtin/note": 1}, True),
+    # 160 runs of a weather model: what to load, the runs, and the region with its
+    # Map Editor, its map and its edge; what there is to choose from, the settings
+    # and the time; for each of two maps its scheme and two Ensemble Maps; their
+    # differences and the three maps; Ensemble Over Time, a step for each of its
+    # three tables, and five charts. The Map Editor is linked to its map.
+    ("49-x-weather-heavy-rain.json", 28, 65,
+     {"curio.builtin/note": 1, "curio.builtin/data-loading": 2, "curio.builtin/python-computation": 10,
+      "curio.builtin/edit-features": 1, "curio.ensembles/ensemble-map": 4, "curio.ensembles/ensemble-over-time": 1,
+      "curio.rasterization/raster-calculator": 2, "curio.builtin/autk-grammar": 2, "curio.builtin/vis-vega": 5}, True),
     # The lots of Downtown Brooklyn, year by year: a package's node links those
     # that cover the same ground, and nine Python steps work out what eight
     # charts and three maps draw. Seven interaction edges link the views: each
@@ -333,6 +342,10 @@ FAN_IN_NODES = {
     # the time chosen, and the map of both; Similar Pulses, and the rows of the
     # beats at the time chosen.
     "48-urban-pulse-city-rhythms.json": 8,
+    # Each map's two Ensemble Maps, which take the runs, the settings, the scheme
+    # and the time; the two differences and the maps; Ensemble Over Time, the three
+    # steps that take its tables out, and the five charts.
+    "49-x-weather-heavy-rain.json": 16,
     # The three nodes in view, of what the settings choose and of the lots of
     # one block, the filter and the lots to plot.
     "52-downtown-brooklyn-lots.json": 5,
@@ -345,7 +358,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(45, 54)) - {47, 48, 52}
+KEPT_FOR_PORTS = set(range(45, 54)) - {47, 48, 49, 52}
 
 
 def test_examples_present():

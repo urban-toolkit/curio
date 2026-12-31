@@ -32,6 +32,7 @@ USE_CASES = [
     "44-views-a-tower-takes",
     "47-central-park-tower-shadows",
     "48-urban-pulse-city-rhythms",
+    "49-x-weather-heavy-rain",
     "52-downtown-brooklyn-lots",
 ]
 

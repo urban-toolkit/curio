@@ -80,6 +80,7 @@ NOT_SCANNED = {
     "scripts/build_example_urban_pulse.py": "builds the Urban Pulse example from its datasets and package",
     "scripts/build_example_view_field.py": "builds the two view field examples and the dataflow of their views from the package",
     "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
+    "scripts/build_example_x_weather.py": "builds the heavy rain example from its datasets and packages",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",
     "scripts/build_x_weather_datasets.py": "builds the datasets of x-weather's published runs",
