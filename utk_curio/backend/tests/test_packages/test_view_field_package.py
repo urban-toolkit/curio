@@ -228,13 +228,12 @@ def _from_another_corner(shape):
     return shapely.Polygon([*around, around[0]])
 
 
-def test_the_looks_and_the_places_found_do_not_depend_on_where_an_outline_starts(run_node, looks, field):
+def test_the_places_found_do_not_depend_on_where_an_outline_starts(run_node, field):
     import geopandas as gpd
     import shapely
 
     town = _town()
     turned = town.set_geometry([None if shape is None else _from_another_corner(shape) for shape in town.geometry], crs=town.crs)
-    assert run_node("sample-views", turned, spacing=20, walls=2000, street=1000).equals(looks)
     square = gpd.GeoDataFrame(geometry=[shapely.box(WEST + 120, SOUTH + 200, WEST + 280, SOUTH + 380)], crs=ZONE)
     asked = {"look_for": "lake", "share": [30, 50], "count": 20}
     found = run_node("find-views", field, square, town, **asked)

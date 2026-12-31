@@ -40,9 +40,9 @@ def test_the_training_itself_learns_on_the_graphics_card(app_frontend, current_s
 
 
 def test_the_dataflow_of_the_views_makes_those_of_the_dataset(app_frontend, current_server, page, record_property):
-    """The same places and directions, but for a few that a corner rounded the other way turns by a degree or so
-    (``test_view_field_examples.py``), and of each view the same shares, but for a few pixels that another graphics card fills
-    otherwise."""
+    """In the open and from the street the same places and directions, and of each view the same shares, but for a few pixels
+    that another graphics card fills otherwise. Out of the walls another draw (``test_view_field_examples.py``), which sees
+    as much of each class."""
     import geopandas as gpd
     import numpy as np
 
@@ -53,9 +53,11 @@ def test_the_dataflow_of_the_views_makes_those_of_the_dataset(app_frontend, curr
     run_all_and_wait(page, timeout_ms=RUN_MS)
     made = snapshot_artifact(page.evaluate(_OUTPUT_ARTIFACT_JS, "named-shares"))["table"].to_pandas()
     assert list(made["view_id"]) == list(kept["view_id"]) and (made["place_id"].to_numpy() == kept["place_id"].to_numpy()).all()
-    turned = np.abs((made["bearing"].to_numpy(float) - kept["bearing"].to_numpy() + 180) % 360 - 180)
-    assert np.abs(made["pitch"].to_numpy(float) - kept["pitch"].to_numpy()).max() < 1e-6 and turned.max() < 3 and (turned > 1e-6).sum() < 20, (int((turned > 1e-6).sum()), turned.max())
+    on_a_wall = kept["place_id"].str.startswith("w").to_numpy(bool)
+    turned = np.abs(made[["bearing", "pitch"]].to_numpy(float) - kept[["bearing", "pitch"]].to_numpy())[~on_a_wall]
+    assert on_a_wall.sum() == 10_000 and turned.max() < 1e-6
     shares = [f"share_{name}" for name in CLASSES]
-    off = np.abs(made[shares].to_numpy(float) - kept[shares].to_numpy(float))
-    record_property("shares_off_by", json.dumps({"mean": float(off.mean()), "most": float(off.max())}))
-    assert off.mean() < 5e-4 and np.quantile(off, 0.999) < 0.02
+    now, before = (table[shares].to_numpy(float) for table in (made, kept))
+    off, walls = np.abs(now - before)[~on_a_wall], np.abs(now[on_a_wall].mean(0) - before[on_a_wall].mean(0))
+    record_property("shares_off_by", json.dumps({"mean": float(off.mean()), "most": float(off.max()), "walls": float(walls.max())}))
+    assert off.mean() < 5e-4 and np.quantile(off, 0.999) < 0.02 and walls.max() < 0.02, (off.mean(), np.quantile(off, 0.999), dict(zip(shares, walls)))
