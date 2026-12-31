@@ -30,7 +30,7 @@ REPO = Path(__file__).resolve().parents[1]
 EXAMPLES = REPO / "docs" / "examples"
 FIELD, STREETMAP, VIEWS = "curio.view-field@1", "curio.openstreetmap@1", "data.curio.lower-manhattan-views"
 SCHEMA = "https://vega.github.io/schema/vega-lite/v6.json"
-STAMP = "2026-12-31T00:00:00Z"
+STAMP = "2026-11-17T00:00:00Z"
 #: The area, from the tip of Manhattan up to Canal Street: west, south, east, north.
 EXTRACT, BOX = "docs/examples/data/lower_mnt.osm.pbf", [-74.0194, 40.6988, -73.9900, 40.7190]
 
