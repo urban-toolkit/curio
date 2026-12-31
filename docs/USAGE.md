@@ -1943,8 +1943,9 @@ interaction dot of its own, which links that view alone (see
   input's layer is still its `input_<k>` when it is the only layer that input
   brings, and is left out otherwise; the node's message says which.
 - Of its input, the node loads only the tables its document names: its map's
-  layers, its plot's table and the map the plot links to, and the tables its
-  compute blocks read. A layer of an OpenStreetMap load (`table_osm_roads`)
+  layers and the one its map's lens starts at, its plot's table and the map the
+  plot links to, and the tables its compute blocks read. A layer of an
+  OpenStreetMap load (`table_osm_roads`)
   brings that load's surface (`table_osm_surface`) when the input has it,
   loaded first, whether or not the document draws it. The layers of an
   OpenStreetMap download from the Discovery Catalog, named `parks`, `roads` and
@@ -3218,7 +3219,9 @@ its place. A drag runs nothing.
 
 - **Where it starts.** `{"dataRef": "study_area"}` is the extent of a table,
   such as a region drawn in a Map Editor node, or a raster. No layer needs to
-  draw the table. `{"bbox": [west, south, east, north]}` is a box in degrees.
+  draw the table. Connect it to any of the node's inputs: it cuts no layer, and
+  the lens starts at the whole of it.
+  `{"bbox": [west, south, east, north]}` is a box in degrees.
 - **Where it stays.** The lens stays where you left it when the node runs
   again. When the place it starts at moves, as a region does that you edit, the
   lens goes there.
@@ -3232,8 +3235,8 @@ its place. A drag runs nothing.
 A raster, areas, lines and points can be in a lens. A layer of buildings or
 windows cannot, since they stand up, and the node's error says so. Where a
 raster has no value, the layers below it show through: put a plain area under
-it, in the lens too, to tell the two apart. A table with no rows gives the map
-no lens, which the node says.
+it, in the lens too, to tell the two apart. A table with no rows, or with no
+shape in them, gives the map no lens, which the node says.
 
 [Example 49](examples/49-x-weather-heavy-rain.md) has one lens on three maps.
 

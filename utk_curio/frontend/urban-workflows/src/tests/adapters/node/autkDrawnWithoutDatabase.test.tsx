@@ -217,6 +217,19 @@ describe("a document that only draws its input", () => {
         expect(mockMade).toEqual([]);
     });
 
+    test("draws all of its layers with a lens that starts at a region wired before them, and larger than they are", async () => {
+        const [west, south, east, north] = [-87.7, 41.83, -87.6, 41.848];
+        const region = { type: "Polygon", coordinates: [[[west, south], [east, south], [east, north], [west, north], [west, south]]] };
+        inputsByPath.current.region = table(collection(row(0, region)));
+        const node = mount({ dataType: "outputs", data: [{ path: "region", dataType: "geodataframe" }, FROM_LOTS] },
+            { map: { lens: { dataRef: "input_0" }, layerRefs: [{ dataRef: "input_1" }, { dataRef: "input_1", title: "in the lens", isLens: true }] } });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(mapsMade[0].layerManager.layers.map(({ components }: any) => components.length)).toEqual([2, 2]);
+        expect(mapsMade[0].lens).toEqual([...inWorkspace(west, south), ...inWorkspace(east, north)].map((edge) => expect.closeTo(edge, 1)));
+        expect(mockMade).toEqual([]);
+    });
+
     test("plots its rows in their order", async () => {
         const node = mount(FROM_LOTS, {
             plot: { dataRef: "input_0", mark: "bar", axis: ["id", "@transform"], transform: { preset: "binning-1d", options: { bins: 2 } } },

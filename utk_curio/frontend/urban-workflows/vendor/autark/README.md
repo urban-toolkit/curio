@@ -73,7 +73,7 @@ It was built and packed as autk-map was. Its `dist/` is 5.0.0's file for file bu
 
 ## autk-grammar
 
-`urban-toolkit-autk-grammar-5.7.5-curio.5.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with eight commits on top, packed at `622cc8bef68d88026f9c86a6e67749c93140508b`:
+`urban-toolkit-autk-grammar-5.7.5-curio.5.tgz` is `@urban-toolkit/autk-grammar` 5.7.5, from its tag `@urban-toolkit/autk-grammar@5.7.5` (`632c5f883751488ed7b4f76e944b4430ed4e9bb9`), with eight commits on top, packed at `86ab50330f2f3aa0fa37d74a4af8eb0dd518cd89`:
 
 - the one of urban-toolkit/autk-grammar#55, `d8bf5bdc99ee6709d705814fa6c9abdf363b2988`: a density plot of groups with no `axisLabels` titles its axes by its numbers and by their density. 5.7.5 titles them by the groups and the numbers;
 - `fbb37a3`: an entry of a plot's `axis` can be a group of columns, `{ "startsWith": "share_" }`, on parallel coordinates and tables;
@@ -82,14 +82,14 @@ It was built and packed as autk-map was. Its `dist/` is 5.0.0's file for file bu
 - `71aa768`: a render pass looks each row's own way (`viewpoints.direction`) and counts by class (`aggregation.by`, `classProperty`);
 - `12e6ac8`: the `impact` pass, which compares what is seen in two cities from the same places;
 - `18b7230`: the `shade` pass, which measures where buildings cast shade and for how long, or names those that cast it;
-- `622cc8b`: a map's `lens`, where it starts or whose lens it shares, and the layers in it (`isLens`).
+- `86ab503`: a map's `lens`, where it starts or whose lens it shares, and the layers in it (`isLens`).
 
 A map that stands at a row, and a pass with any of the keys of `71aa768` or `12e6ac8`, refuse a workspace that is not in meters. A `shade` pass measures in meters by itself, and a map refuses its raster in a workspace of another system than the one it was measured in. A run refuses a `lens` with an autk-map that has none, as 5.0.0.
 
 It was built with Node 26 from that commit's lockfile: `npm ci`, then the builds of `grammar` and `adapters/autk`. Its version was set to `5.7.5-curio.5` in `adapters/autk`'s `package.json`, then `npm pack`. Its dependencies are 5.7.5's.
 
-- SHA-256: `2971f92f3f4ac4d3b85248eed57d8bf8e027c6311c490229e1034447cfb53fb4`
-- npm integrity: `sha512-x/6UhZ8MxIHlcVnpkZAvamZVngeADADWXgbLM129frKmNYaM3xo5StZOTCB2lLxhH8i+LKdToiwK+zoQPCkO/Q==`
+- SHA-256: `cb2edd61177c8428632d64a397c07a513a5c9cb7131e7b79a06a9aa89e62ae7e`
+- npm integrity: `sha512-kDHyVVSK+RZFytfopfGldL5/8njdoMjutOUp28iTSPQtZamZ70x4AVct6MVxgFDkYkNBbIG/iuntGnvTB6uDuw==`
 
 Curio's copy of the grammar's schema, `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json`, is this tarball's, written by `python scripts/sync_autk_schema.py --tarball utk_curio/frontend/urban-workflows/vendor/autark/urban-toolkit-autk-grammar-5.7.5-curio.5.tgz`. Its record names the tarball, and the script's `--check` compares the copy with it.
 

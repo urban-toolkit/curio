@@ -134,10 +134,12 @@ export type PreparedAutkInput = {
  * after the passes reads (`sourcesAfterPasses`, `tablesReadBy`) that the data
  * section does not make (`sectionOwnTables`), in the source's workspace: the
  * tables of the node's input it reads, and those a pass writes. `trips: false`
- * leaves out the tables only a `flowData` reads, and `suns: false` those only a
- * shade pass's `sun` reads.
+ * leaves out the tables only a `flowData` reads, `suns: false` those only a
+ * shade pass's `sun` reads, and `lenses: false` those only a `lens` starts at.
  */
-export function documentTableRefs(spec: any, { trips = true, suns = true }: { trips?: boolean; suns?: boolean } = {}): string[] {
+export function documentTableRefs(
+  spec: any, { trips = true, suns = true, lenses = true }: { trips?: boolean; suns?: boolean; lenses?: boolean } = {},
+): string[] {
   const names = new Set<string>();
   const add = (entry: unknown, name: unknown) => {
     if (typeof name === "string" && name) names.add(autkTableKey(autkWorkspaceOf(entry), name));
@@ -146,7 +148,7 @@ export function documentTableRefs(spec: any, { trips = true, suns = true }: { tr
     for (const ref of asList((map as any)?.layerRefs)) add(map, (ref as any)?.dataRef);
     add(map, (map as any)?.terrain?.dataRef);
     if (trips) add(map, (map as any)?.flowData?.dataRef);
-    add(map, (map as any)?.lens?.dataRef);
+    if (lenses) add(map, (map as any)?.lens?.dataRef);
     add(map, (map as any)?.camera?.standAt?.dataRef);
   }
   for (const plot of asList(spec?.plot)) {
@@ -192,10 +194,25 @@ function sunKeyOf(pass: any): string | null {
  * (`tablesToLoad`): it cuts and orders a table by its shapes.
  */
 export function sunsAlone(spec: any): Set<string> {
+  return readAlone(spec, asList<any>(spec?.compute).map(sunKeyOf), { suns: false });
+}
+
+/**
+ * The tables, by key, *spec* reads as the place a map's `lens` starts at and in
+ * no other way but to drop them. autk-grammar takes that place from a table's
+ * rows as they were given, so nothing hangs on what autk-db keeps of them.
+ */
+export function lensPlacesAlone(spec: any): Set<string> {
+  const places = asList<any>(spec?.map).map((map) =>
+    (typeof map?.lens?.dataRef === "string" && map.lens.dataRef ? autkTableKey(autkWorkspaceOf(map), map.lens.dataRef) : null));
+  return readAlone(spec, places, { lenses: false });
+}
+
+/** Those of *keys* that nothing of *spec* reads but a drop, and what `documentTableRefs` leaves out by *without*. */
+function readAlone(spec: any, keys: Array<string | null>, without: { suns?: boolean; lenses?: boolean }): Set<string> {
   const reads = Array.isArray(spec?.data) ? { ...spec, data: spec.data.filter((source: any) => source?.type !== "drop") } : spec;
-  const otherwise = new Set([...documentTableRefs(reads, { suns: false }), ...sectionInputRefs(reads)]);
-  const suns = asList<any>(spec?.compute).map(sunKeyOf).filter((key): key is string => key !== null);
-  return new Set(suns.filter((key) => !otherwise.has(key)));
+  const otherwise = new Set([...documentTableRefs(reads, without), ...sectionInputRefs(reads)]);
+  return new Set(keys.filter((key): key is string => key !== null && !otherwise.has(key)));
 }
 
 /** *fc* with no shape in any of its rows, which keep their order. */
@@ -233,7 +250,9 @@ const OSM_LAYERS: ReadonlySet<string> = new Set([OSM_SURFACE, "parks", "water", 
  * the surface of its own workspace only.
  *
  * A table a map reads as its source gave it (`rowsAsGiven`) goes last: its
- * points, loaded first, would cut the map's other tables to their own box.
+ * points, loaded first, would cut the map's other tables to their own box. So
+ * does one that is where a lens starts and nothing else (`lensPlacesAlone`),
+ * whose region would cut them to itself.
  *
  * Each goes with feature ids autk-db takes (`withDistinctIds`), and the sun of
  * a shade pass with no shapes (`sunsAlone`).
@@ -275,8 +294,9 @@ export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: 
   };
   // The surfaces of the loads the document names a layer of, by key.
   const surfaces = new Set<string>();
+  const lensPlaces = lensPlacesAlone(spec);
   for (const table of tables) {
-    if (!named.has(tableKeyOf(table))) continue;
+    if (!named.has(tableKeyOf(table)) || lensPlaces.has(tableKeyOf(table))) continue;
     const load = layerLoad(table);
     if (load !== null) {
       surfaces.add(autkTableKey(autkWorkspaceOf(table), load === "" ? OSM_SURFACE : load + OSM_SURFACE_SUFFIX));
@@ -285,7 +305,7 @@ export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: 
   const brought = (table: T) => surfaceLoad(table) !== null && surfaces.has(tableKeyOf(table));
   const loaded = tables.filter((table) => own.includes(table) || named.has(tableKeyOf(table)) || brought(table));
   const asGiven = rowsAsGiven(spec);
-  const last = (table: T) => !brought(table) && asGiven.has(tableKeyOf(table));
+  const last = (table: T) => !brought(table) && (asGiven.has(tableKeyOf(table)) || lensPlaces.has(tableKeyOf(table)));
   const suns = sunsAlone(spec);
   return [
     ...loaded.filter(brought),

@@ -394,9 +394,11 @@ class TestHeavyRain:
                     visitor.waits_for_runs(over + 1, timeout_ms=RUN_MS)
 
                 assert menu("chosen-time", "Time").locator("option").count() == 26
+                at_the_storm = _picture(seen, 1)
                 picks("chosen-time", "Time", "2011-01-11 22:00")
                 visitor.waits_for("the time picked", lambda: _until(
                     seen, lambda: _says(seen)[3], "The storm in the mountains of Rio de Janeiro, Tue 11 Jan 2011, 22:00", "Shown now says the time"))
+                visitor.waits_for("the maps of that time", lambda: _until(seen, lambda: _moved(at_the_storm, _picture(seen, 1)) is not None, True, "map 2 shows another rain"))
                 visitor.waits_for("the lens where it was dragged", lambda: _until(
                     seen, lambda: [lens and lens["bounds"] for lens in _lenses(seen)], [dragged["bounds"]] * 3, "another time moved the lens"))
                 picks("measure-settings", "Compare the runs by", "Planetary Boundary Layer")

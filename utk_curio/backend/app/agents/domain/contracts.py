@@ -826,13 +826,29 @@ def _legend_refusal(view: object, index: int) -> str | None:
     return None
 
 
-def _lens_refusal(view: object) -> str | None:
-    """What autk-grammar's map adapter refuses of the layers of *view* that
-    set ``isLens``, in its words, else None: one on a map without a ``lens``,
-    and one drawn as ``buildings`` or ``windows``, which stand up where a lens
-    cuts what lies flat. Of a layer that names no ``layerType`` its table
-    says what it is, and the run alone knows it."""
-    for layer in _listed(view.get("layerRefs")) if isinstance(view, dict) else []:
+def _lens_refusal(view: object, index: int) -> str | None:
+    """What autk-grammar's map adapter refuses of the lens of *view*, map
+    *index* of its document, in its words, else None. Of the ``lens``, two
+    places to start at or none, and a ``bbox`` whose four numbers are out of
+    order: the schema says the first in no words a person would use, and the
+    last not at all. Of a layer that sets ``isLens``, a map without a ``lens``,
+    and ``buildings`` or ``windows``, which stand up where a lens cuts what lies
+    flat. Of a layer that names no ``layerType`` its table says what it is, and
+    the run alone knows it."""
+    if not isinstance(view, dict):
+        return None
+    lens = view.get("lens")
+    if isinstance(lens, dict):
+        if "bbox" in lens and "dataRef" in lens:
+            return _fill(AUTK_GRAMMAR_REFUSES["lensPlaces"], map=str(index))
+        if "bbox" not in lens and "dataRef" not in lens:
+            return _fill(AUTK_GRAMMAR_REFUSES["lensNoPlace"], map=str(index))
+        box = _listed(lens.get("bbox"))
+        if len(box) == 4 and all(isinstance(edge, (int, float)) and not isinstance(edge, bool) for edge in box):
+            west, south, east, north = box
+            if not (west < east and south < north):
+                return _fill(AUTK_GRAMMAR_REFUSES["lensBox"], map=str(index), bbox=json.dumps(box, separators=(",", ":")))
+    for layer in _listed(view.get("layerRefs")):
         if not isinstance(layer, dict) or layer.get("isLens") is not True:
             continue
         if "lens" not in view:
@@ -976,9 +992,9 @@ def autk_grammar_refusal(document: object) -> str | None:
     refuses of a pass (``_pass_refusal``), the passes in the order of
     ``compute``. Then what its map adapter refuses of a map: a camera that
     stands at a place (``standAt``) on a map with ``terrain``, its
-    ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``) and the layers in its
-    lens (``_lens_refusal``), which its schema only
-    describes, the maps in the order of ``map``. Last what its plot adapter
+    ``legend`` (autk-grammar 5.7.2, ``_legend_refusal``), and its lens with the
+    layers in it (``_lens_refusal``), the maps in the order of ``map``: of
+    these its schema only describes most. Last what its plot adapter
     refuses of a plot's groups of columns (``_axis_refusal``). What
     it refuses of a map that nothing places is ``autk_origin_refusal``."""
     if not isinstance(document, dict):
@@ -1017,7 +1033,7 @@ def autk_grammar_refusal(document: object) -> str | None:
         camera = view.get("camera") if isinstance(view, dict) else None
         if isinstance(camera, dict) and camera.get("standAt") and view.get("terrain"):
             return _fill(AUTK_GRAMMAR_REFUSES["standOnTerrain"], map=str(index))
-        refusal = _legend_refusal(view, index) or _lens_refusal(view)
+        refusal = _legend_refusal(view, index) or _lens_refusal(view, index)
         if refusal:
             return refusal
     for view in _listed(document.get("plot")):

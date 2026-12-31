@@ -1,10 +1,15 @@
 """A lens people drag over the maps of an Autark node (``lens``, ``isLens``).
 
 A node's data section loads a gray ``ground`` of the Chicago Loop, 2,000 by
-1,200 metres, a red sheet ``wet`` over all of it, and a ``region`` in its west.
-It hands them on to a node of two maps side by side, which draw the ground and,
-in their lens alone, the sheet. The first map's lens starts at the region, and
-the second shares it. Here a person:
+1,200 metres, and a red sheet ``wet`` over all of it, and another's a ``region``
+in its west, which reaches 100 metres past it. They hand them on to a node of
+two maps side by side, which draw the ground and, in their lens alone, the
+sheet. The first map's lens starts at the region, and the second shares it.
+
+The region is on the node's first circle. autk-db cuts every table to the first
+it loads, and a table that says only where a lens starts goes last: the ground
+is drawn whole. And it cuts the region to the ground, and the lens starts at the
+whole of it all the same. Here a person:
 
 - drags the lens on the second map, by its inside, then on the first by a
   corner: both maps show the sheet where the lens is now and nowhere else, and
@@ -38,11 +43,11 @@ from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
 
 pytestmark = pytest.mark.accounts
 
-LOADER, MAPS = "lens-tables", "lens-maps"
+PLACES, LOADER, MAPS = "lens-region", "lens-tables", "lens-maps"
 GRAY, RED = (128, 128, 128), (200, 0, 0)
 #: The ground's width and height, and the region and the box in degrees the lens starts at, in metres from its south-west corner.
 WIDE, HIGH = 2000, 1200
-REGION, IN_DEGREES = (200, 300, 700, 700), (1250, 250, 1750, 950)
+REGION, IN_DEGREES = (-100, 300, 400, 700), (1250, 250, 1750, 950)
 BBOX = [-87.619427, 41.824666, -87.614935, 41.829370]
 #: How far, in metres, the lens may be from where the pointer dropped it: a map draws the ground at about 5 metres a pixel.
 NEAR = 25
@@ -53,7 +58,7 @@ def _block(west: float, south: float, east: float, north: float) -> dict:
     return _feature({"type": "Polygon", "coordinates": [[[LOOP[0] + x, LOOP[1] + y] for x, y in corners]]})
 
 
-DATA = [_source("ground", [_block(0, 0, WIDE, HIGH)]), _source("wet", [_block(0, 0, WIDE, HIGH)]), _source("region", [_block(*REGION)])]
+DATA = [_source("ground", [_block(0, 0, WIDE, HIGH)]), _source("wet", [_block(0, 0, WIDE, HIGH)])]
 
 
 def _maps(lens: dict) -> str:
@@ -138,7 +143,9 @@ def test_one_lens_moves_on_both_maps_and_stays_where_a_person_left_it(app_fronte
     in_degrees = [*_world_mercator(*BBOX[:2]), *_world_mercator(*BBOX[2:])]
     assert in_degrees == pytest.approx([edge + LOOP[side % 2] for side, edge in enumerate(IN_DEGREES)], abs=1), "the box in degrees is another"
     maps = {**_node(MAPS, 820, 40, {}), "content": _maps({"dataRef": "region"}), "width": 1100, "height": 560}
-    errors = _open(page, app_frontend, current_server, "Autark Lens", [_node(LOADER, 120, 160, {"data": DATA}), maps], [_edge(LOADER, MAPS)])
+    loaders = [_node(PLACES, 120, 40, {"data": [_source("region", [_block(*REGION)])]}), _node(LOADER, 120, 560, {"data": DATA})]
+    edges = [_edge(PLACES, MAPS), {**_edge(LOADER, MAPS), "id": f"reactflow__edge-{LOADER}out-{MAPS}in_1", "targetHandle": "in_1"}]
+    errors = _open(page, app_frontend, current_server, "Autark Lens", [*loaders, maps], edges)
     play_node(page, MAPS)
     wait_for_node_done(page, MAPS, node_type=AUTARK_TYPE)
     frame_nodes(page, [MAPS])
@@ -152,11 +159,11 @@ def test_one_lens_moves_on_both_maps_and_stays_where_a_person_left_it(app_fronte
     # By its inside, on the map that shares it, 900 m east and 200 m north. Then by its north-east corner, on the other.
     placed = lambda: (page.evaluate("(id) => window.__curio_mapViews(id)", MAPS), node_locator(page, MAPS).bounding_box())  # noqa: E731
     before = placed()
-    _drag(page, 1, lens, (450, 500), (1350, 700))
-    lens = _lens_at(page, (1100, 500, 1600, 900), "dragged on the second map")
+    _drag(page, 1, lens, (150, 500), (1050, 700))
+    lens = _lens_at(page, (800, 500, 1300, 900), "dragged on the second map")
     _assert_red_in_the_lens_alone(page, lens, "dragged")
-    _drag(page, 0, lens, (1600, 900), (1800, 1100))
-    left = (1100, 500, 1800, 1100)
+    _drag(page, 0, lens, (1300, 900), (1500, 1100))
+    left = (800, 500, 1500, 1100)
     lens = _lens_at(page, left, "a corner dragged on the first map")
     _assert_red_in_the_lens_alone(page, lens, "resized")
     assert placed() == before, "dragging the lens moved a map's view, or the node"

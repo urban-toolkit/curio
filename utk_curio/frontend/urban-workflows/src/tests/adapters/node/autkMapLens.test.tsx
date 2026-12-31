@@ -51,6 +51,8 @@ function lensMap(index: number) {
 }
 
 const REGION: Box = [0, 0, 10, 10], MOVED: Box = [40, 30, 55, 42], ELSEWHERE: Box = [100, 0, 110, 10];
+/** The region as another way through a run gives it, off by less than a map shows. */
+const REGION_AGAIN: Box = [0.004, -0.003, 10.002, 9.996];
 
 const square = (x: number) => ({
   type: 'Feature', properties: {},
@@ -99,11 +101,12 @@ test('a lens stays where a person left it, until the place it starts at moves', 
   await node.run(withLens());
   grammarRuns[0].maps[0].setLens(MOVED);
 
-  // A run of the same place, such as a widget's, and one more that nobody touched the lens after.
-  await node.run(withLens());
-  expect(lensesNow()).toEqual([MOVED]);
-  await node.run(withLens());
-  expect(lensesNow()).toEqual([MOVED]);
+  // A run of the same place, such as a widget's, one more that nobody touched the lens after, and one that finds the place a hair off.
+  for (const place of [REGION, REGION, REGION_AGAIN]) {
+    starts = [place];
+    await node.run(withLens());
+    expect(lensesNow()).toEqual([MOVED]);
+  }
 
   // Left out, then back: its place is kept meanwhile.
   starts = [null];
@@ -133,7 +136,31 @@ test('a lens that maps share stays on all of them, run after run', async () => {
   }
 });
 
-test('says when the place a lens starts at has no rows, or cannot be read, and leaves the lens out', async () => {
+test('a lens that maps share is one, whichever of them draw in a run', async () => {
+  feed({ rain: [square(0)], humidity: [square(0)], region: [square(0)], snow: [] });
+  const node = mount('lens-of-maps-left-out');
+  /** A run in which the first map, or the second, has nothing to draw, or both draw: where each lens is then. */
+  const run = async (without?: 'first' | 'second') => {
+    const layersOf = (map: 'first' | 'second') => (map === without ? [{ dataRef: 'snow' }] : LAYERS);
+    starts = without ? [REGION] : [REGION, REGION];
+    await node.run({ map: [{ id: 'before', lens: { dataRef: 'region' }, layerRefs: layersOf('first') }, { lens: 'before', layerRefs: layersOf('second') }] });
+    return lensesNow();
+  };
+  const drag = (to: Box) => grammarRuns[grammarRuns.length - 1].maps[0].setLens(to);
+
+  expect(await run()).toEqual([REGION, REGION]);
+  drag(MOVED);
+  // The second map has no rows for a run, in which the lens is dragged on: both are there once it is back.
+  expect(await run('second')).toEqual([MOVED]);
+  drag(ELSEWHERE);
+  expect(await run()).toEqual([ELSEWHERE, ELSEWHERE]);
+  // So it is when the map that gives the lens its place is the one left out, and the other takes it on.
+  expect(await run('first')).toEqual([ELSEWHERE]);
+  drag(MOVED);
+  expect(await run()).toEqual([MOVED, MOVED]);
+});
+
+test('says when the place a lens starts at has no rows or no shapes, or cannot be read, and leaves the lens out', async () => {
   feed({ rain: [square(0)], humidity: [square(0)], region: [] });
   starts = [null];
   const node = mount('lens-of-no-rows');
@@ -141,14 +168,20 @@ test('says when the place a lens starts at has no rows, or cannot be read, and l
   expect(node.lastOutput()).toEqual({ code: 'success', content: 'The map has no lens: region, where it starts, has no rows.' });
   expect(grammarRuns[0].spec.map.lens).toEqual({ dataRef: 'region', isSkip: true });
 
+  feed({ rain: [square(0)], humidity: [square(0)], region: [{ ...square(0), geometry: null }] });
+  const bare = mount('lens-of-no-shapes');
+  await bare.run(withLens());
+  expect(bare.lastOutput().content).toBe('The map has no lens: region, where it starts, has no row with a shape.');
+  expect(grammarRuns[grammarRuns.length - 1].spec.map.lens).toEqual({ dataRef: 'region', isSkip: true });
+
   feed({ rain: [square(0)], humidity: [square(0)], region: null });
-  const unread = mount('lens-of-no-shapes');
+  const unread = mount('lens-of-no-geometry');
   await unread.run(withLens());
   expect(unread.lastOutput()).toMatchObject({ code: 'success' });
   expect(unread.lastOutput().content).toMatch(/^The map has no lens: region, where it starts, cannot be read\. .*region has no geometry column/);
 });
 
-test('a map keeps the lens of one that has nothing to draw', async () => {
+test('a map is handed the lens of one that has nothing to draw, as its own', async () => {
   feed({ rain: [square(0)], humidity: [square(0)], region: [square(0)], snow: [] });
   const node = mount('lens-of-a-map-left-out');
   await node.run({ map: [
@@ -161,12 +194,15 @@ test('a map keeps the lens of one that has nothing to draw', async () => {
 describe('the maps drawn when the one whose lens they share is left out', () => {
   const LENS = { bbox: [0, 0, 1, 1] };
   const owner = { id: 'before', lens: LENS };
-  const lensesOf = (...drawn: object[]) =>
-    lensesAtHand(drawn.map((entry) => ({ entry })), [owner, ...drawn]).map(({ entry }: { entry: any }) => entry.lens);
+  const atHand = (...drawn: object[]) => lensesAtHand(drawn.map((entry) => ({ entry })), [owner, ...drawn]).map(({ entry }: { entry: any }) => entry);
+  const lensesOf = (...drawn: object[]) => atHand(...drawn).map(({ lens }) => lens);
 
-  test('share the lens of the first with an id, or else each start one there', () => {
+  test('share the lens of the first with an id, or else of the first, by an id it gets for that', () => {
     expect(lensesOf({ lens: 'before' }, { id: 'after', lens: 'before' }, { id: 'last', lens: 'before' })).toEqual(['after', LENS, 'after']);
-    expect(lensesOf({ lens: 'before' }, { lens: 'before' })).toEqual([LENS, LENS]);
+    const [holder, second, third] = atHand({ lens: 'before' }, { lens: 'before' }, { lens: 'before' });
+    expect(holder).toEqual({ id: expect.any(String), lens: LENS });
+    expect([second, third]).toEqual([{ lens: holder.id }, { lens: holder.id }]);
+    expect(holder.id).not.toBe('before');
   });
 
   test('are as they are written when it is drawn, and so is a map with a lens of its own', () => {

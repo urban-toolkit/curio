@@ -103,7 +103,7 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { lensesAtHand, lensesLeft, putLensesBack, type LensesLeft } from './autkMapLens';
+import { lensesAtHand, lensesLeft, lensKeys, putLensesBack, type LensesLeft } from './autkMapLens';
 import {
     attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
 } from './autkMapView';
@@ -111,7 +111,7 @@ import { NO_TILES, tilesForRun } from './autkMapTileLinks';
 import { areaLines, countedLoads, loadedAlone, rowsNoMapDraws, workspacesForPlaces } from './autkPlaces';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { sayingWhatIsTooLarge, whyDatabase } from './autkDrawnDirectly';
-import { LayersInMemory } from './autkLayersInMemory';
+import { hasCorner, LayersInMemory } from './autkLayersInMemory';
 import { destroyFailedGrammar, grammarMaps, mapPicture, mapsShown, plotPicture, runShown, trackMaps } from './autkMapDrawing';
 import {
     holdInPlace, layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries,
@@ -575,7 +575,7 @@ export const useAutkGrammarBehavior = (
             ?? (grammarRef.current && destroyMapsRef.current ? { grammar: grammarRef.current, panes: panesRef.current } : null);
         if (last) {
             if (keepView) keptViewsRef.current = mapViews(last.grammar, last.panes);
-            lensesLeftRef.current = lensesLeft(last.grammar, last.panes, lensesLeftRef.current);
+            lensesLeftRef.current = lensesLeft(last.grammar, lensesLeftRef.current);
         }
         destroyLastMaps();
         letHeldDrawingGo();
@@ -598,7 +598,7 @@ export const useAutkGrammarBehavior = (
             destroyMapsRef.current = null;
             // A redraw can end with nothing drawn: the draw after it keeps this view.
             keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
-            lensesLeftRef.current = lensesLeft(grammarRef.current, panesRef.current, lensesLeftRef.current);
+            lensesLeftRef.current = lensesLeft(grammarRef.current, lensesLeftRef.current);
             grammarMaps(grammarRef.current).forEach(leaveEditMap);
             heldDrawingRef.current = {
                 grammar: grammarRef.current, spec: specRef.current, panes: panesRef.current,
@@ -1789,14 +1789,18 @@ export const useAutkGrammarBehavior = (
                 // step, which draws nothing, reads what it was fed.
                 let prepared = drawnSourcesFrom(await ((hasMaps || hasPlot) ? readDrawnInput(data.input) : readInput(data.input)), spec);
                 // The new layers a Map Editor node feeding the map makes are
-                // drawn on top of its first map, once they have features.
+                // drawn on top of its first map, once they have features, but
+                // under the layers in its lens: over them, a region drawn to
+                // start the lens at would hide what the lens shows.
                 const made = newLayerTables(feedsRef.current).filter((table) =>
                     prepared.sources.some((source) => source.outputTableName === table && hasFeatures(source.geojsonObject)));
                 const firstMap = mapEntries(spec)[0];
                 if (made.length > 0 && firstMap) {
                     const refs: any[] = Array.isArray(firstMap.layerRefs) ? firstMap.layerRefs : [];
                     const missing = made.filter((table) => !refs.some((r: any) => r?.dataRef === table));
-                    const drawn = { ...firstMap, layerRefs: [...refs, ...missing.map((table) => ({ dataRef: table }))] };
+                    const inLens = refs.findIndex((r: any) => r?.isLens === true);
+                    const top = inLens < 0 ? refs.length : inLens;
+                    const drawn = { ...firstMap, layerRefs: [...refs.slice(0, top), ...missing.map((table) => ({ dataRef: table })), ...refs.slice(top)] };
                     spec = { ...spec, map: Array.isArray(spec.map) ? [drawn, ...spec.map.slice(1)] : drawn };
                 }
                 if ((hasMaps || hasPlot) && prepared.rasters.length > 0) {
@@ -2323,14 +2327,18 @@ export const useAutkGrammarBehavior = (
                         const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
                         throw new Error(`The map's camera stands at a row of ${key}, which ${why}`.trim());
                     }
-                    // A lens that starts at such a table has no place, and is
-                    // left out with the layers in it, which the node says.
+                    // A lens that starts at such a table, or at one with no
+                    // shape, has no place, and is left out with the layers in
+                    // it, which the node says.
                     maps = maps.map((view) => {
                         const { lens } = view.entry ?? {};
                         if (typeof lens?.dataRef !== 'string' || lens.isSkip) return view;
                         const key = mapRefKey(view.entry, lens);
-                        if (!knownNames.has(key) || availableNames.has(key)) return view;
-                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}` : 'has no rows.';
+                        const held = dataSectionSources.find((source: any) => tableKeyOf(source) === key);
+                        const isBare = held?.type === 'geojson' && !held.geojsonObject.features.some(hasCorner);
+                        if (!knownNames.has(key) || (availableNames.has(key) && !isBare)) return view;
+                        const why = refusedTables.has(key) ? `cannot be read. ${preparedInput?.inputProblem ?? ''}`
+                            : isBare ? 'has no row with a shape.' : 'has no rows.';
                         leftOut.push(`The map has no lens: ${key}, where it starts, ${why}`.trim());
                         return { ...view, entry: { ...view.entry, lens: { ...lens, isSkip: true } } };
                     });
@@ -2353,10 +2361,9 @@ export const useAutkGrammarBehavior = (
                 // without one (autkMapTiles `basemapsDrawn`), draws nothing: it
                 // is left out, as a plot of no table is, and its pane stays
                 // empty. A map that shared its lens has it still (autkMapLens).
-                maps = lensesAtHand(
-                    maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]),
-                    maps.map(({ entry }) => entry),
-                );
+                const drawable = maps.filter(({ index, entry }) => refsOf(entry).length > 0 || basemaps.draws[index]);
+                const lenses = lensKeys(drawable);
+                maps = lensesAtHand(drawable, maps.map(({ entry }) => entry));
                 // The document the grammar runs holds the views it draws, one
                 // object for one view of a kind, and the links between them:
                 // a link to a view or a layer left out is left out too, which
@@ -2670,7 +2677,7 @@ export const useAutkGrammarBehavior = (
                 }
                 // Each lens is where a person left it, unless the document now
                 // starts it elsewhere (autkMapLens).
-                putLensesBack(grammar, panes, lensesLeftRef.current);
+                putLensesBack(grammar, lenses, lensesLeftRef.current);
                 if (editFedRef.current) {
                     // What was set on each layer through the map's menu, the
                     // layer a Map Editor node shows alone and the layer its

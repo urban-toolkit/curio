@@ -4597,7 +4597,7 @@
           "type": "array"
         },
         "dataRef": {
-          "description": "Name of the table whose extent the lens starts at, such as a region a person drew or a raster, in the workspace the map reads its layers from. No layer needs to draw it. With a table without a shape, the map has no lens. Not with `bbox`.",
+          "description": "Name of the table whose extent the lens starts at, such as a region a person drew or a raster, in the workspace the map reads its layers from. No layer needs to draw it. A GeoJSON source's table counts whole, also where autk-db cut it to the first one it loaded. With a table without a shape, the map has no lens. Not with `bbox`.",
           "minLength": 1,
           "type": "string"
         },
@@ -5126,7 +5126,7 @@
           "type": "boolean"
         },
         "isLens": {
-          "description": "Draw the layer inside the map's `lens` alone, over the layers below it there. It is picked there alone too, and the map around the lens is as it is without the layer. The map needs a `lens`. A run refuses it on a layer of buildings or windows, which stand up, where the lens cuts what lies flat. Where a raster has no value, the layers below show through: a plain area under it, in the lens too, tells the two apart. Read by the Autark adapter; the deck.gl adapter ignores it.",
+          "description": "Draw the layer inside the map's `lens` alone, over the layers below it there. It is picked there alone too, and around the lens the map draws as it does without the layer. The map needs a `lens`. A run refuses it on a layer of buildings or windows, which stand up, where the lens cuts what lies flat. Where a raster has no value, the layers below show through: a plain area under it, in the lens too, tells the two apart. Read by the Autark adapter; the deck.gl adapter ignores it.",
           "type": "boolean"
         },
         "isPick": {

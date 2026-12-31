@@ -185,7 +185,7 @@ VENDORED = {
     "autk-grammar": {
         "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.5.tgz",
         "version": "5.7.5-curio.5",
-        "integrity": "sha512-x/6UhZ8MxIHlcVnpkZAvamZVngeADADWXgbLM129frKmNYaM3xo5StZOTCB2lLxhH8i+LKdToiwK+zoQPCkO/Q==",
+        "integrity": "sha512-kDHyVVSK+RZFytfopfGldL5/8njdoMjutOUp28iTSPQtZamZ70x4AVct6MVxgFDkYkNBbIG/iuntGnvTB6uDuw==",
         "dependencies": {
             "@types/geojson": "^7946.0.16",
             "@urban-toolkit/autk-compute": "^5.0.0",
