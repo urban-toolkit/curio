@@ -307,7 +307,7 @@ trips, matches, queries = [!! input_0:trips !!], [!! input_0:matches !!], [!! in
 matches = matches.assign(at=matches["started"].dt.floor("h"), minutes=(matches["ended"] - matches["started"]).dt.total_seconds() / 60)
 rows = pd.concat([matches[matches["starts_here"]].assign(of="start there"), matches[matches["ends_here"]].assign(of="end there")], ignore_index=True)
 keys, sums = ["number", "of", "at"], {"fare": "fares", "tip": "tips", "distance": "kilometres", "minutes": "minutes"}
-series = rows.groupby(keys)[[*sums]].sum().rename(columns=sums)
+series = rows.groupby(keys)[[*sums]].sum(min_count=1).rename(columns=sums)
 series.insert(0, "trips", rows.groupby(keys).size())
 # A trip is under way in each hour from the one it starts in to the one it ends in.
 spans = ((rows["ended"].dt.floor("h") - rows["at"]) // pd.Timedelta(hours=1)).fillna(0).clip(lower=0).astype(int) + 1
@@ -315,9 +315,12 @@ under = rows.loc[rows.index.repeat(spans), keys]
 under["at"] += pd.to_timedelta(under.groupby(level=0).cumcount(), unit="h")
 series["under way"] = under.groupby(keys).size()
 
-# Every hour in which a trip of the file starts, also where a query has none. One in the file stands for several.
+# Every hour in which a trip of the file starts, also where a query has none. An amount that no trip of an hour has on
+# record stays empty. One trip in the file stands for several.
 grid = pd.MultiIndex.from_product([queries["number"], ["start there", "end there"], np.sort(trips["started"].dt.floor("h").unique())], names=keys)
-series = (series.reindex(grid).fillna(0) / trips["share"].iloc[0]).round().astype(int).reset_index()
+series = series.reindex(grid)
+series[["trips", "under way"]] = series[["trips", "under way"]].fillna(0)
+series = (series.where(series["trips"] > 0, series.fillna(0)) / trips["share"].iloc[0]).round().reset_index()
 
 # By the hour of the day. An hour that no trip of the file starts in has no value.
 hours = series.groupby(["number", "of", series["at"].dt.hour.rename("hour")])["trips"].sum()
@@ -346,6 +349,9 @@ amounts = pd.DataFrame({
     "passengers": rides["passengers"],
     "hour of the day": (rides["started"].dt.hour + rides["started"].dt.minute / 60).round(2),
 })
+# Any other number that the trips came with, such as a toll, is here too. Add its column's name to the menus to show it.
+known = ["number", "trip", "start_lon", "start_lat", "end_lon", "end_lat", "distance", "fare", "tip", "passengers", "share", "start_place", "end_place"]
+amounts = amounts.join(rides.select_dtypes("number").drop(columns=known, errors="ignore"))
 # The farthest 1% of each amount is left out, or a few trips would squeeze the others into one bar.
 farthest = amounts.drop(columns="hour of the day").quantile(0.99)
 amounts = amounts.mask(amounts > farthest.reindex(amounts.columns))
@@ -552,9 +558,9 @@ def key(table: str, width: int, columns: int = 0, height: int = 16, left: int = 
         "data": {"name": table}, "width": width - left, "height": height,
         "transform": [
             {"joinaggregate": [{"op": "count", "as": "queries"}]}, across,
-            {"calculate": f"((datum.number - 1) % {turn}) * datum.room - {left}", "as": "left"}, {"calculate": f"8 + 17 * floor((datum.number - 1) / {turn})", "as": "top"},
+            {"calculate": f"((datum.number - 1) % {turn}) * datum.room - {left}", "as": "left"}, {"calculate": f"8 + min(17, {height} / ceil(datum.queries / {turn})) * floor((datum.number - 1) / {turn})", "as": "top"},
         ],
-        "encoding": {"x": at("left"), "y": at("top")},
+        "encoding": {"x": at("left"), "y": at("top"), "tooltip": {"field": "query", "type": "nominal", "title": "Query"}},
         "layer": [
             {"mark": {"type": "square", "size": 110, "opacity": 1, "xOffset": 6}, "encoding": {"color": QUERY_COLOR}},
             {"mark": {"type": "text", "align": "left", "dx": 17, "fontSize": 13, "color": INK, "limit": {"expr": "datum.room - 24"}}, "encoding": {"text": {"field": "query", "type": "nominal"}}},
@@ -680,7 +686,8 @@ PLACES_COMPARED = {
     ],
     "vconcat": [
         says("'Trips that start for every 100 that end'", "input_0", PLACES_WIDTH, left=NAMES_WIDTH, **HEADING),
-        says(f"order === '{ORDERS[1]}' ? 'The places with the most trips' : 'The lowest of the 40 places where most trips ended'", "input_0", PLACES_WIDTH, left=NAMES_WIDTH),
+        says(f"!datum.known ? 'No place has enough trips to say' : order === '{ORDERS[1]}' ? 'The places with the most trips' : 'The lowest of the 40 places where most trips ended'", "input_0", PLACES_WIDTH,
+             {"joinaggregate": [{"op": "valid", "field": BALANCE, "as": "known"}]}, left=NAMES_WIDTH),
         {
             "spacing": 14,
             "hconcat": [
@@ -763,7 +770,7 @@ BY_HOUR = {
         },
         {
             "facet": {"field": "query", "type": "nominal", "sort": {"field": "number", "op": "min"},
-                      "header": {"title": None, "labelAnchor": "start", "labelFontSize": 13.5, "labelFontWeight": 600, "labelColor": INK, "labelLimit": HOUR_PANE, "labelPadding": 2}}, "columns": HOUR_COLUMNS, "spacing": {"row": 62, "column": 10},
+                      "header": {"title": None, "labelAnchor": "start", "labelFontSize": 13.5, "labelFontWeight": 600, "labelColor": INK, "labelLimit": HOUR_PANE, "labelPadding": 2}}, "columns": HOUR_COLUMNS, "spacing": {"row": 14, "column": 10},
             "resolve": {"scale": {"y": "independent"}, "axis": {"x": "independent"}},
             "spec": {
                 "width": HOUR_PANE, "height": HOUR_HEIGHT,
@@ -800,7 +807,7 @@ SERIES = {
     "km a trip": ("datum.kilometres / datum.trips", False), "minutes a trip": ("datum.minutes / datum.trips", False), "km an hour": ("60 * datum.kilometres / datum.minutes", False),
 }
 STEPS = {"hour": 1, "3 hours": 3, "6 hours": 6, "day": 24}
-DAYS_PANE, DAYS_HEIGHT, DAYS_WIDTH = 246, 116, 286
+DAYS_PANE, DAYS_HEIGHT, DAYS_WIDTH = 246, 110, 286
 MONEY = " || ".join(f"show === '{name}'" for name, (_, money) in SERIES.items() if money)
 THROUGH_THE_DAYS = {
     "$schema": VEGA,
