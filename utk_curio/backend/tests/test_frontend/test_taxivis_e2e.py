@@ -163,6 +163,30 @@ def _drew(page, maps=MAPS) -> None:
         assert_vega_canvas_rendered(page, each, timeout=SHOWN_MS)
 
 
+def _drawn(page, node: str, table: str) -> int | None:
+    """How many features of a table a node's maps draw. None while they are being drawn again: the old map gone is not the new
+    one there."""
+    return ((page.evaluate("(id) => window.__curio_mapState?.(id) ?? null", node) or {}).get(table) or {}).get("drawn")
+
+
+def _seconds_until(page, changed: float, shows: dict) -> dict[str, float]:
+    """How many seconds after *changed* each view of *shows* first shows what its check says, a map once its picture is there."""
+    left, took = dict(shows), {}
+    while left:
+        for node, check in list(left.items()):
+            if not check():
+                continue
+            if node in MAPS:
+                for view in (0, 1):
+                    assert_autark_map_drawn(page, node, view=view, timeout=SHOWN_MS)
+            took[node] = round(time.monotonic() - changed, 1)
+            left.pop(node)
+        if left and time.monotonic() - changed > RUN_MS / 1000:
+            raise AssertionError(f"{sorted(left)} did not show the change in {RUN_MS / 1000:.0f} s; the others took {took}")
+        page.wait_for_timeout(100)
+    return took
+
+
 def _drag_over(page, pane: tuple[str, str], start: tuple, end: tuple) -> list[str]:
     """Drag over a pane of What trips are like from *start* to *end*, values of its axes, and give the trips it holds: the
     chart's own rows inside the range that its brush tells, by the brushed columns' names. Those are the trips it shows as
@@ -352,20 +376,29 @@ class TestTaxiVis:
                 record_property("dashboard_page_mb", round(carried / 1e6, 2))
                 assert carried < 25e6 / 2
 
-                pick(ASK, "place", "JFK Airport")
+                # Another place: each query draws up to 1,500 of its trips, and the outline of the fifth is on both pairs of maps.
+                def follow(what: str, change, checks: dict) -> None:
+                    changed = time.monotonic()
+                    change()
+                    visitor.waits_for(what, lambda: record_property(f"seconds_until_{what.replace(' ', '_')}", json.dumps(_seconds_until(visitor.page, changed, checks))))
+
+                follow("another place", lambda: pick(ASK, "place", "JFK Airport"), {
+                    ENDS: lambda: [_drawn(visitor.page, ENDS, table) for table in ("queries", "starts", "ends")] == [5, 7500, 7500],
+                    PLACES: lambda: _drawn(visitor.page, PLACES, "input_1_2") == 5,
+                    HOURS: lambda: _says(visitor.page, HOURS, "246 for every 100 that end"),
+                    SMALL: lambda: _says(visitor.page, SMALL, "JFK Airport: where the trips that start there end"),
+                })
                 visitor.waits_for_runs(1, timeout_ms=RUN_MS)
-                visitor.waits_for("another place", shows("JFK Airport"))
-                five = {"area": 1, "density": 1, "queries": 5, "starts": 7500, "ends": 7500}
-                visitor.waits_for("the trips of another place", lambda: _wait_for_drawn(visitor.page, {ENDS: five}, "with another place", timeout_s=SHOWN_MS / 1000))
-                visitor.waits_for("its small maps", lambda: _until(visitor.page, lambda: _says(visitor.page, SMALL, "JFK Airport: where the trips that start there end"), True, "Small maps shows the place"))
-                assert _says(visitor.page, HOURS, "246 for every 100 that end")
+                visitor.waits_for("the charts of another place", shows("JFK Airport"))
 
                 # A second change goes on from the first.
-                pick(WHICH, "hours", "nights")
+                follow("the nights", lambda: pick(WHICH, "hours", "nights"), {
+                    ENDS: lambda: [_drawn(visitor.page, ENDS, table) for table in ("queries", "starts", "ends")] == [5, 5632, 5632],
+                    HOURS: lambda: _says(visitor.page, HOURS, "822 for every 100 that end"),
+                    SMALL: lambda: _says(visitor.page, SMALL, "1 to 31 January 2013, nights"),
+                })
                 visitor.waits_for_runs(2, timeout_ms=RUN_MS)
-                visitor.waits_for("the nights", lambda: _until(visitor.page, lambda: _says(visitor.page, HOURS, "1 to 31 January 2013, nights"), True, "By hour of the day shows the nights"))
                 visitor.waits_for("the place asked about before", shows("JFK Airport"))
-                visitor.waits_for("its nights", lambda: _until(visitor.page, lambda: _says(visitor.page, HOURS, "822 for every 100 that end"), True, "the place keeps its pane"))
                 visitor.waits_for("the maps of the nights", lambda: _drew(visitor.page, (PLACES, ENDS)))
 
                 # Another amount is the chart's own, and so are the trips under a drag: no run.
