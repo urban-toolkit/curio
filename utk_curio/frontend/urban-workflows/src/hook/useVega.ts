@@ -152,8 +152,9 @@ export const useVega = ({
   const { showToast } = useToastContext();
   const [interactions, _setInteractions] = useState<any>({}); // {signal: {type: point/interval, data: }} // if type point data contains list of object ids. If type is interval data is an object where each key is an attribute with intervals or lists
 
-  const [currentView, _setCurrentView] = useState<any>(null);
-  const currentViewRef = React.useRef(currentView);
+  // The chart's view, with every row it draws. Never a state: React keeps the
+  // one before beside it, and each function of a render the one of its render.
+  const currentViewRef = React.useRef<any>(null);
   // Whether the node is on the page.
   const mountedRef = React.useRef(true);
   /**
@@ -167,7 +168,6 @@ export const useVega = ({
   const setCurrentView = (view: any) => {
     currentViewRef.current?.finalize();
     currentViewRef.current = view;
-    _setCurrentView(view);
     if (!mountedRef.current) view.finalize();
   };
 
@@ -447,11 +447,9 @@ export const useVega = ({
   };
   const processData = async () => {
     // hot reload visualizations with new incoming data
-    if (currentView == null) {
+    if (currentViewRef.current == null) {
       throw new Error("Current view is not initialized");
     }
-
-    // let currentViewState = currentView.getState();
 
     // Must go through the same preparation as compileGrammar, against the same
     // spec. Hot reload bypasses compileGrammar entirely, so parsing the rows
@@ -521,7 +519,7 @@ export const useVega = ({
   useEffect(() => {
     const before = inputBeforeRef.current;
     inputBeforeRef.current = data.input;
-    if (currentView == null) return;
+    if (currentViewRef.current == null) return;
     // A selection back on the rows the view holds goes in at once, and one on
     // rows a draw under way still brings when that draw ends (compileGrammar).
     if (echoedCircles(data.input, before).length > 0 && (heldInputRef.current !== before || takeSelection())) return;

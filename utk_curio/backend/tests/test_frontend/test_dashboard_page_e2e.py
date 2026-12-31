@@ -1614,7 +1614,7 @@ def test_a_charts_own_slider_draws_that_chart_alone_and_the_page_keeps_no_old_on
     times draws that chart three times, and the chart beside it not once. And
     a view of Vega's that another took the place of leaves the page's memory
     with every row it drew: three redraws later the page keeps the one it
-    shows, and at most the one before it, which React holds until the next.
+    shows, and at most the one before it.
     """
     session = _pinned_and_saved(
         page, app_frontend, current_server, prefix="dash_one_alone", spec=_two_charts_spec(),
@@ -1653,6 +1653,7 @@ def test_a_charts_own_slider_draws_that_chart_alone_and_the_page_keeps_no_old_on
         visitor.page.wait_for_timeout(1000)
 
         assert _files_read(visitor.asked), "the visitor's five rows came from no run" + visitor.story()
+        assert len(_runs_started(visitor.asked)) == 4, "four changes started other than four runs" + visitor.story()
         visitor.ctx.new_cdp_session(visitor.page).send("HeapProfiler.collectGarbage")
         moved = visitor.page.evaluate(_VIEWS_OF_JS, CHART)
         beside = visitor.page.evaluate(_VIEWS_OF_JS, BESIDE)
