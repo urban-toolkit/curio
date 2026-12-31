@@ -213,7 +213,7 @@ def test_a_list_beside_a_large_table_of_one_dict_is_read_without_the_tables_rows
             'return {"names": ["Bronx", "Queens"], "lots": lots}')
     menu = _menu("borough", "Queens")
     menu["widgets"][0]["options"]["choicesFrom"] = "input_0.names"
-    picked = _node("picked", 'return f"{[!! borough !!]}, {len(input_0[\'lots\']):,} lots"', title="Picked", metadata=menu)
+    picked = _node("picked", 'return ", ".join([[!! borough !!], f"{len(input_0[\'lots\']):,} lots"])', title="Picked", metadata=menu)
 
     project_id, made = _ran(client, people, ([_node("city", city), picked], [_edge("city", "picked")]))
 

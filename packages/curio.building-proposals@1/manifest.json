@@ -41,7 +41,7 @@
       "inputPorts": [
         {
           "cardinality": "1",
-          "types": ["GEODATAFRAME"]
+          "types": ["GEODATAFRAME", "LIST", "JSON"]
         }
       ],
       "label": "Stack Blocks",
