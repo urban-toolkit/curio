@@ -414,11 +414,11 @@ names = names.where(~names.duplicated(keep=False), names + " (" + tallest.index 
 whole["landmark"] = names
 buildings = buildings.drop(columns="name").merge(whole.reset_index(), on="building_id", how="left")
 around = streets[["piece_id", "name", "sky", "geometry"]]
-# The ground under them all comes first, since a map cuts what it draws to its first layer.
-box = shapely.box(*pd.concat([buildings.geometry, around.geometry]).total_bounds)
-ground = gpd.GeoDataFrame({{"name": ["The ground under them"]}}, geometry=[box], crs=buildings.crs)
-buildings.metadata, around.metadata = {{"layerType": "buildings"}}, {{"layerType": "roads"}}
-return {{"ground": ground, "buildings": buildings, "streets": around, "kinds": ["{SCORE}", *measures["kind"]], "tallest": ["The tallest of them", *names]}}
+# A line around them all, which goes first, since a map cuts what it draws to the box of its first layer.
+box = shapely.box(*pd.concat([buildings.geometry, around.geometry]).total_bounds).buffer(10).envelope
+edge = gpd.GeoDataFrame({{"name": ["The edge of the map"]}}, geometry=[box.boundary], crs=buildings.crs)
+edge.metadata, buildings.metadata, around.metadata = {{"layerType": "polylines"}}, {{"layerType": "buildings"}}, {{"layerType": "roads"}}
+return {{"edge": edge, "buildings": buildings, "streets": around, "kinds": ["{SCORE}", *measures["kind"]], "tallest": ["The tallest of them", *names]}}
 """
 REACH = [{"name": "reach", "type": "number", "label": "What counts as near", "default": 300, "options": {"min": 10, "units": "m"}}]
 
@@ -442,6 +442,7 @@ return scored
 """
 
 AROUND = """\
+import geopandas as gpd
 import shapely
 
 # The landmark, and the buildings that stand within reach of it: what can be seen from it. One of them can be marked as
@@ -454,10 +455,14 @@ near = buildings.loc[buildings.dwithin(landmark.union_all(), reach), "building_i
 around = buildings[buildings["building_id"].isin(near) & (buildings["building_id"] != landmark_id)].assign(design=0)
 print(f"{tall.loc[tall['building_id'] == landmark_id, 'landmark'].iloc[0]}, {landmark['height'].max():.0f} m tall, with {len(near) - 1:,} buildings within {reach:,} m.")
 
-# The ground they all stand on, a little wider.
-ground = [!! input_0:ground !!].clip(shapely.box(*buildings[buildings["building_id"].isin(near)].total_bounds).buffer(150).envelope)
-ground.metadata, around.metadata, landmark.metadata = {"layerType": "surface"}, {"layerType": "buildings"}, {"layerType": "buildings"}
-return {"ground": ground, "around": around, "landmark": landmark}
+# The ground they all stand on, a little wider, with the landmark in the middle, where the maps then look. A line around it
+# goes first, since a map cuts what it draws to the box of its first layer.
+west, south, east, north = buildings[buildings["building_id"].isin(near)].total_bounds
+middle = landmark.union_all().centroid
+box = middle.buffer(150 + max(middle.x - west, east - middle.x, middle.y - south, north - middle.y)).envelope
+ground, edge = [!! input_0:ground !!].clip(box), gpd.GeoDataFrame({"name": ["The edge of the map"]}, geometry=[box.boundary], crs=buildings.crs)
+edge.metadata, ground.metadata, around.metadata, landmark.metadata = {"layerType": "polylines"}, {"layerType": "surface"}, {"layerType": "buildings"}, {"layerType": "buildings"}
+return {"edge": edge, "ground": ground, "around": around, "landmark": landmark}
 """
 AROUND_WIDGETS = [
     {"name": "landmark", "type": "choice", "label": "Landmark", "default": "The tallest of them", "options": {"choicesFrom": "input_1.tallest"}},
@@ -603,6 +608,8 @@ STREET_MAP = {"style": "light", "basemap": {"source": "osmLight"}, "highlightCol
 #: A page has one color for the marks of all its Autark plots, and one for those that are lit.
 PLOT = {"markColor": PLAIN, "highlightColor": LIT}
 TILTED, CLOSE = {"pitch": 45}, {"pitch": 45, "zoom": 15}
+#: What a map loads first and does not show: the line around all that it draws.
+EDGE = {"dataRef": "edge", "title": "The edge of the map", "isSkip": True}
 
 
 def streets_by_sky(source: str, width: int) -> dict:
@@ -628,7 +635,7 @@ NEIGHBORHOOD_MAP = {
 BUILDING_MAP = {
     "layout": {"type": "horizontal", "gap": 10},
     "map": {"id": "map", **STREET_MAP, "camera": TILTED, "layerRefs": [
-        {"dataRef": "ground", "title": "The ground under them", "isSkip": True}, streets_by_sky("streets", 12),
+        EDGE, streets_by_sky("streets", 12),
         {"dataRef": "input_1", "title": "What the map is colored by: see Building score", "layerType": "buildings", "getFnv": "shown", "getFnvType": "quantitative",
          "colorMapInterpolator": "interpolateYlGnBu", "opacity": "[!! opacity !!]", "legend": True, "isPick": True, "selectFields": ["building_id"]},
     ]},
@@ -651,7 +658,7 @@ DENSITY_MAP = {"map": {**STREET_MAP, "layerRefs": [
 ]}}
 
 EXISTING = {"map": {**STREET_MAP, "camera": CLOSE, "layerRefs": [
-    {"dataRef": "ground"}, {"dataRef": "around", "title": "The buildings around the landmark", "color": GRAY, "isPick": True, "selectFields": ["building_id"]},
+    EDGE, {"dataRef": "ground"}, {"dataRef": "around", "title": "The buildings around the landmark", "color": GRAY, "isPick": True, "selectFields": ["building_id"]},
     {"dataRef": "landmark", "title": "The landmark", "color": "#0f766e"},
 ]}}
 
@@ -661,7 +668,7 @@ def by_class(source: str, title: str, colors: dict, **more) -> dict:
 
 
 WHAT_CHANGES = {"map": {**STREET_MAP, "camera": CLOSE, "layerRefs": [
-    {"dataRef": "ground"},
+    EDGE, {"dataRef": "ground"},
     by_class("streets", "Sky over the streets", SKY_SEEN, width=10),
     {"dataRef": "landmark", "title": "The landmark", "color": "#0f766e"},
     by_class("buildings", "The view from the landmark", SEEN, legend=True, isPick=True, selectFields=["place_id"]),
