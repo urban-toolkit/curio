@@ -1,0 +1,294 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "44-views-a-tower-takes",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/44-views-a-tower-takes.json",
+    "sha256": "aeea1d3489f1cea0842d879177c0079b7b7f42bd7880567ae0cd5c7a37ad4bd6",
+    "walkthrough": "docs/examples/44-views-a-tower-takes.md"
+  },
+  "prompt": "What would a new tower take from the windows around it? In Lower Manhattan, put a building of 45 by 45 m, 100 m high, at Water Street and Peck Slip, and tell me for every window of the buildings within 80 m how much more or less it then sees of the sky, trees, water, streets, sidewalks, other ground, other buildings and what lies past the data. Everything comes from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf. Load its ground, water, streets, sidewalks and trees with Autark, in UTM zone 18N, and its buildings one by one, a step that is not part of the standard node set, so whatever provides it needs installing first. No step after those that load and the one that holds the tower may name the city. Make ground whose pieces do not overlap, each with the class it is seen as, and crowns for the trees. I draw the tower on a map of the city, where I can also change it, or take a building away and measure that. Place a window every few meters on the walls of the buildings near it, in rows of about 3.5 m, and let Autark look out of each straight ahead and 30 degrees to both sides, through a lens of 35 degrees, at the city without the tower and with it, on the graphics card. Count for each building the windows that lose more than one point of each class. Show me an Autark map of the windows colored by what they lose or gain of the class I choose, on a scale I can set, which opens looking at the site, and a Vega-Lite chart of the buildings that lose the most, in colors by class. A click on a bar should light the windows of its building. Put the map, the chart and the settings on a dashboard, with a note that says what is asked.",
+  "context": null,
+  "required": {
+    "datasets": [],
+    "packages": [
+      "curio.openstreetmap@1"
+    ],
+    "paths": [
+      "docs/examples/data/lower_mnt.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint1",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization4",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization5",
+        "to": "visualization6",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform1",
+        "to": "analysis4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis1",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization5",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader1",
+        "to": "analysis3",
+        "kind": "data",
+        "slot": 1
+      }
+    ],
+    "sources": {
+      "datasetIds": [],
+      "paths": [
+        "docs/examples/data/lower_mnt.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "ground"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "transform1",
+      "mustMention": [
+        "tower"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "near"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "window"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "window"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/vis-vega"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "Autark's maps, windows and the views it compares need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-31",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the OpenStreetMap extract appears only as its path."
+  },
+  "notes": "The change that a building makes to the view out of each window around it, measured by one impact pass of an Autark node and with no network. The nodes that load and the Map Editor with the tower alone know the city. A Python node compares the city as loaded with the city as edited, so a building drawn, changed or taken away is told by itself, and hands on where the map opens."
+}

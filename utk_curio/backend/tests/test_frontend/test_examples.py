@@ -213,6 +213,23 @@ EXAMPLE_INVARIANTS = [
       "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
       "curio.builtin/data-export": 1}, True),
+    # The neural view field: the city loaded and shaped, the views loaded and
+    # learned, and three questions, each a part under a note: what a building's
+    # windows see, what one place sees, and where such a view can be had, which a
+    # render pass then checks. Seven interaction edges link the plots of the
+    # views, the places found, and the Map Editor of the area to its map.
+    ("43-view-field-lower-manhattan.json", 34, 43,
+     {"curio.builtin/note": 5, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/data-loading": 1, "curio.view-field/train-view-field": 1,
+      "curio.view-field/estimate-views": 2, "curio.view-field/find-views": 1,
+      "curio.builtin/python-computation": 8, "curio.builtin/autk-grammar": 11,
+      "curio.builtin/edit-features": 1, "curio.builtin/vis-vega": 3}, True),
+    # A tower drawn in a Map Editor, the windows around it, and an impact pass
+    # that looks out of each with it and without it, to a map and a linked chart.
+    ("44-views-a-tower-takes.json", 13, 16,
+     {"curio.builtin/note": 1, "curio.openstreetmap/openstreetmap-buildings": 1,
+      "curio.builtin/python-computation": 4, "curio.builtin/autk-grammar": 5,
+      "curio.builtin/edit-features": 1, "curio.builtin/vis-vega": 1}, True),
     # The shade of seven towers on Central Park, in three scenarios: Measure
     # Shade once in each, two of them after a Map Editor with a map of its own and
     # one after Stack Blocks too, then for the walls and roofs and for each month,
@@ -298,6 +315,14 @@ FAN_IN_NODES = {
     # The screen of the photo and its sidewalks, the Map Editor of the network
     # and the tiles, and the map of what it holds, the photo and the areas.
     "42-west-loop-sidewalk-review.json": 3,
+    # The city's shapes, of its layers and its buildings; the field with the
+    # windows, with one place, and with the ground and the buildings to search;
+    # the places found and the city, for the pass and two maps; the facades; and
+    # the views held out with those found.
+    "43-view-field-lower-manhattan.json": 9,
+    # The city's shapes; the city as loaded and as drawn; the pass, of the
+    # windows and of the two cities; and the map of the windows.
+    "44-views-a-tower-takes.json": 4,
     # Each Shade node (the buildings, the sun's steps, its place) and each map
     # (the ground, the city, what was measured, the study area); the buildings that
     # stand on the area, the measure to show with that of the buildings, the study
@@ -320,7 +345,7 @@ FAN_IN_NODES = {
 
 #: The numbers kept for ports of papers on their way (docs/PORTING.md), which
 #: land in any order. A port that lands takes its own out of here.
-KEPT_FOR_PORTS = set(range(43, 54)) - {47, 48, 52}
+KEPT_FOR_PORTS = set(range(45, 54)) - {47, 48, 52}
 
 
 def test_examples_present():

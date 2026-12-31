@@ -212,6 +212,14 @@ WORKFLOW_FILES = [
     # Tile2Net's mask and its lines disagree in a plot linked to a map, and a
     # Map Editor that holds what the person found. test-gpu runs it as 41.
     "docs/examples/42-west-loop-sidewalk-review.json",
+    # The neural view field on Lower Manhattan: the package's network learns
+    # what is seen there, colors the windows of a building, and finds places
+    # with a view, which Autark then looks from. test-gpu runs it, on a recorded
+    # training (utils/stand_ins.py).
+    "docs/examples/43-view-field-lower-manhattan.json",
+    # What a new tower takes from the windows around it: an Autark pass looks
+    # out of each in two cities, and a map and a chart, linked, show the loss.
+    "docs/examples/44-views-a-tower-takes.json",
     # The shade that seven towers cast on Central Park, in three scenarios
     # measured by the Shade package's nodes in the page: test-gpu runs it, over a
     # street map drawn for the tests.
@@ -228,6 +236,9 @@ WORKFLOW_FILES = [
     # Lunchtime sun at five kinds of place around a park, measured by the Shade
     # package's nodes in the page: test-gpu runs it, for those and its maps.
     "docs/examples/54-lunchtime-sun.json",
+    # The views that 43 learns from: the package's Sample Views, a render pass
+    # that says what is seen from each, and a Data Export. test-gpu runs it.
+    "docs/examples/dataflows/views-of-a-city.json",
 ]
 
 

@@ -1,0 +1,657 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "43-view-field-lower-manhattan",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/43-view-field-lower-manhattan.json",
+    "sha256": "3e0bc58520408e181a998fbf6e04fba6013133c1018a7b99d4f4adab7ab63950",
+    "walkthrough": "docs/examples/43-view-field-lower-manhattan.md"
+  },
+  "prompt": "What does each window of a building in Lower Manhattan see, and where else could a person stand to see the river, trees or the sky? Use the method of the paper A Neural Field-Based Approach for View Computation & Data Exploration in 3D Urban Environments: a small network that learns, from what was seen from some places of an area, how much of a view is building, tree, water, road, sidewalk, other ground, what lies past the data, or sky, and then says it for any place, height and direction. Take what was seen from the Data Catalog's Views of Lower Manhattan, and the city from the OpenStreetMap extract in this checkout at docs/examples/data/lower_mnt.osm.pbf: its ground, water, streets, sidewalks and trees with Autark, in UTM zone 18N, and its buildings one by one. No step after those that load may name the city. The steps that load those buildings, train the network, ask it what is seen and search with it are not part of the standard node set, so whatever provides them needs installing first. From what was loaded make ground whose pieces do not overlap, each with the class it is seen as, and crowns for the trees. Hold a tenth of the places out of the training. Chart in Vega-Lite how far off the network is there for each class, beside the mean of the nearest views. Show the views held out as parallel coordinates in Autark, one axis for each share, and again by indices worked out from the shares, such as greenness and openness. Then let me ask in three ways. First, what the windows of a building see: the tallest until I pick another on a map of the city, with a window every few meters of its walls colored by the class I choose, in a view that turns to the building, and a brush that lights some of its windows. Second, what is seen from one place, at a height and toward a direction I set, as a bar chart. Third, backwards: where in an area that I draw on a map, on ground one can stand on and in no building, does a person see 30 to 60% water, or any other class and share I set, or views like those I brush in the first parallel coordinates? Let Autark look from each place found and say which are as I asked. Give me a table of them, the best first, a map that tells those Autark confirms from the others, and a view from the place I pick in the table. Last, a chart that lays the views held out and those found on a plane, by the network's own last layer, linked to the other views. Explain each part in a note, and put the facades, the one place, the search and what it found on the dashboard with their settings.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.curio.lower-manhattan-views"
+    ],
+    "packages": [
+      "curio.openstreetmap@1",
+      "curio.view-field@1"
+    ],
+    "paths": [
+      "docs/examples/data/lower_mnt.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization7",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization8",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization9",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization10",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization11",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint1",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint2",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint3",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint4",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "endpoint5",
+        "type": "curio.builtin/note",
+        "role": "endpoint",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis7",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis8",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization12",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization13",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization14",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "loader2",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis9",
+        "type": "curio.view-field/estimate-views",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis10",
+        "type": "curio.view-field/estimate-views",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis11",
+        "type": "curio.view-field/find-views",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis12",
+        "type": "curio.view-field/train-view-field",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "visualization2",
+        "to": "visualization12",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization3",
+        "to": "visualization12",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization6",
+        "to": "analysis9",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization8",
+        "to": "visualization2",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization8",
+        "to": "visualization12",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization10",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization11",
+        "to": "visualization3",
+        "kind": "interaction"
+      },
+      {
+        "from": "visualization11",
+        "to": "visualization12",
+        "kind": "interaction"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis12",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization4",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform1",
+        "to": "analysis4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "analysis10",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization8",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "analysis6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization7",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization9",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization10",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis3",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis3",
+        "to": "analysis11",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis4",
+        "to": "analysis11",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization9",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis6",
+        "to": "visualization12",
+        "kind": "data"
+      },
+      {
+        "from": "analysis7",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis8",
+        "to": "visualization13",
+        "kind": "data"
+      },
+      {
+        "from": "loader2",
+        "to": "analysis3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis9",
+        "to": "visualization9",
+        "kind": "data"
+      },
+      {
+        "from": "analysis10",
+        "to": "visualization14",
+        "kind": "data"
+      },
+      {
+        "from": "analysis11",
+        "to": "visualization10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "visualization11",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis7",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis8",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis9",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis10",
+        "kind": "data"
+      },
+      {
+        "from": "analysis12",
+        "to": "analysis11",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.curio.lower-manhattan-views"
+      ],
+      "paths": [
+        "docs/examples/data/lower_mnt.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "loader2",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "ground"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "loader1",
+      "mustMention": [
+        "view"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis12",
+      "mustMention": [
+        "train"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis8",
+      "mustMention": [
+        "error"
+      ],
+      "outputKind": "dataframe"
+    },
+    {
+      "ref": "analysis7",
+      "mustMention": [
+        "greenness"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis5",
+      "mustMention": [
+        "building"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis9",
+      "mustMention": [
+        "window"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "place"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis10",
+      "mustMention": [
+        "place"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "transform1",
+      "mustMention": [
+        "area"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "ground"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis11",
+      "mustMention": [
+        "find"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "found"
+      ],
+      "outputKind": "json"
+    },
+    {
+      "ref": "analysis6",
+      "mustMention": [
+        "found"
+      ],
+      "outputKind": "dataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/vis-vega"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "gpu",
+        "scope": "execution",
+        "reason": "Autark's maps, windows and views from a place need hardware WebGPU; the plan and apply half of this fixture still runs offline."
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-31",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the views appear only as a dataset id and the OpenStreetMap extract only as its path.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.curio.lower-manhattan-views",
+        "licence": "ODbL-1.0 (OpenStreetMap)"
+      }
+    ]
+  },
+  "notes": "The neural view field on Lower Manhattan, on the View Field package's nodes. The nodes that load alone know the city: the extract twice, the views measured there once, and a place and an area that a person sets on its map. One training feeds two Estimate Views, the windows of a building and one place, and one Find Views, whose places an Autark node looks from. A Python node sets both answers side by side, for a table, a map and a map that stands where the eye was. Each result map stands where a table says, so none names a place."
+}
