@@ -141,7 +141,7 @@ second = settings(input_0["second"], [!! lens_shows !!], [!! lens_limit !!], [!!
 
 # Inside the lens, all the runs count, or only those that reach the first variable's limit there.
 second["given"] = first["limit"] if [!! given !!] else None
-return {"process": process, "runs": schemes[process], "schemes": ["the first", "the second", *schemes[process]], "first": first, "second": second}
+return {"process": process, "counts": schemes[process], "schemes": ["the first", "the second", *schemes[process]], "first": first, "second": second}
 """
 
 TIME_CODE = """\
@@ -158,11 +158,11 @@ SCHEME_CODE = """\
 import pandas as pd
 
 # The scheme of this map, by its place among those of the process or by its name, and what the map says of it.
-runs, first, second, scheme = input_0["runs"], input_0["first"], input_0["second"], [!! scheme !!]
-names = list(runs)
+counts, first, second, scheme = input_0["counts"], input_0["first"], input_0["second"], [!! scheme !!]
+names = list(counts)
 scheme = {"the first": names[0], "the second": names[min(1, len(names) - 1)]}.get(scheme, scheme)
 return pd.DataFrame([{
-    "scheme": scheme, "number": names.index(scheme) + 1, "runs": runs[scheme], "process": input_0["process"],
+    "scheme": scheme, "number": names.index(scheme) + 1, "runs": counts[scheme], "process": input_0["process"],
     "variable": first["variable"], "says": first["says"], "unit": first["unit"], "means": first["means"],
     "lens_variable": second["variable"], "lens_says": second["says"], "lens_given": None if second["given"] is None else first["limit_says"],
 }])
