@@ -443,8 +443,8 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 48, [p.name for p in curated]
-        assert len(legacy) == 34, [p.name for p in legacy]
+        assert len(curated) == 50, [p.name for p in curated]
+        assert len(legacy) == 35, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
     def test_every_example_canonicalizes_with_known_templates(self, path):
@@ -474,8 +474,9 @@ class TestTheShippedCorpus:
         """The examples whose graphs carry an interaction edge: views linked
         to each other or to a pool (31's player to its swimlane and its map,
         33's blocks' player to its map, 40's chart to its map, 42's plot to
-        its map, and 52's and 54's maps to their charts, among them), and Map Editor
-        nodes linked to the Autark maps they feed and edit on (06's, 42's, chicago-loop-shadow-towers' and
+        its map, 43's plots of its views, 44's map to its chart, and 52's and
+        54's maps to their charts, among them), and Map Editor
+        nodes linked to the Autark maps they feed and edit on (06's, 42's, 43's, 44's, chicago-loop-shadow-towers' and
         lower-manhattan-park-shade's levers among them)."""
         with_interaction = set()
         for path in example_paths():
@@ -493,6 +494,8 @@ class TestTheShippedCorpus:
             "33-sideseeing-frames-segments-blocks",
             "40-loop-tallest-buildings-linked-views",
             "42-west-loop-sidewalk-review",
+            "43-view-field-lower-manhattan",
+            "44-views-a-tower-takes",
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
@@ -512,13 +515,14 @@ class TestTheShippedCorpus:
         }
 
     def test_these_are_the_examples_whose_templates_need_a_package(self):
-        """Examples 06, 07, 09, 10, 18, 21, 22, 24, 31, 33, 38, 41, 42 and 52 and the
+        """Examples 06, 07, 09, 10, 18, 21, 22, 24, 31, 33, 38, 41 to 44 and 52 and the
         chicago-loop-shadow-towers, chicago-rain-wind-routing,
         crown-heights-1550-bedford-shadow, lower-manhattan-park-shade,
-        quad-cities-flood-vulnerability and scenario-comparison-charts test
-        dataflows, whose templates themselves live in a package
-        (``curio.media@1``, ``curio.parcel-history@1``,
-        ``curio.rasterization@1``, ``curio.shade@1``, ``curio.vega-lite@1``,
+        quad-cities-flood-vulnerability, scenario-comparison-charts and
+        views-of-a-city test dataflows, whose templates themselves live in a
+        package (``curio.media@1``, ``curio.openstreetmap@1``,
+        ``curio.parcel-history@1``, ``curio.rasterization@1``,
+        ``curio.shade@1``, ``curio.vega-lite@1``, ``curio.view-field@1``,
         ``curio.weather@1``, and the model packages
         ``model.curio.ddrnet23-slim@1``, ``model.curio.sam3@1``,
         ``model.curio.tile2net@1``, ``model.scout.deep-umbra@1`` and
@@ -530,7 +534,9 @@ class TestTheShippedCorpus:
         Track Objects, and example 33's are Media's Sample Video Frames and
         Split Video and SAM 3's Segment Images. Example 41's is Tile2Net's
         Extract Sidewalks, and example 42's are that and its Screen Tiles.
-        Example 52's is Parcel History's Link Lots Across Years.
+        Example 52's is Parcel History's Link Lots Across Years. Example 43's
+        are three of the View Field package's, views-of-a-city's is its
+        fourth, and both and example 44 load with OpenStreetMap Buildings.
         quad-cities-flood-vulnerability's raster nodes are its Raster
         Calculators, Rasterization's, and scenario-comparison-charts' package
         nodes are its nine charts, all the Vega-Lite package's.
@@ -568,6 +574,8 @@ class TestTheShippedCorpus:
             "38-autark-solstice-sun-two-cities",
             "41-tile2net-south-loop-sidewalks",
             "42-west-loop-sidewalk-review",
+            "43-view-field-lower-manhattan",
+            "44-views-a-tower-takes",
             "47-central-park-tower-shadows",
             "48-urban-pulse-city-rhythms",
             "49-x-weather-heavy-rain",
@@ -580,6 +588,17 @@ class TestTheShippedCorpus:
             "lower-manhattan-park-shade",
             "quad-cities-flood-vulnerability",
             "scenario-comparison-charts",
+            "views-of-a-city",
+        ]
+        assert needs_package_templates["43-view-field-lower-manhattan"] == [
+            "curio.openstreetmap/openstreetmap-buildings",
+            "curio.view-field/estimate-views",
+            "curio.view-field/find-views",
+            "curio.view-field/train-view-field",
+        ]
+        assert needs_package_templates["views-of-a-city"] == [
+            "curio.openstreetmap/openstreetmap-buildings",
+            "curio.view-field/sample-views",
         ]
         assert needs_package_templates["crown-heights-1550-bedford-shadow"] == [
             "curio.rasterization/raster-calculator",

@@ -1,0 +1,297 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "New York"
+      ],
+      "topic": [
+        "Building and energy"
+      ],
+      "complexity": [
+        "Beginner"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "city-extract",
+        "type": "curio.builtin/autk-grammar",
+        "x": 0,
+        "y": 0,
+        "content": "{\n  \"workspaces\": [\n    {\n      \"coordinateFormat\": \"EPSG:32618\",\n      \"precisionGrid\": 0.01\n    }\n  ],\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/lower_mnt.osm.pbf\",\n      \"queryArea\": {\n        \"bbox\": [\n          -74.0194,\n          40.6988,\n          -73.99,\n          40.719\n        ]\n      },\n      \"outputTableName\": \"city\",\n      \"autoLoadLayers\": {\n        \"layers\": [\n          \"surface\",\n          \"water\",\n          \"roads\"\n        ]\n      },\n      \"tagSets\": [\n        {\n          \"name\": \"trees\",\n          \"type\": \"points\",\n          \"tags\": [\n            {\n              \"key\": \"natural\",\n              \"value\": \"tree\"\n            }\n          ]\n        },\n        {\n          \"name\": \"sidewalks\",\n          \"type\": \"polylines\",\n          \"tags\": [\n            {\n              \"key\": \"footway\",\n              \"value\": \"sidewalk\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the tip of Manhattan up to Canal Street from OpenStreetMap, in meters: ground, water, streets, trees and sidewalks.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "City"
+      },
+      {
+        "id": "extract-buildings",
+        "type": "curio.openstreetmap/openstreetmap-buildings",
+        "x": 0,
+        "y": 430,
+        "content": "\"\"\"OpenStreetMap Buildings.\n\nReturns the buildings of an OpenStreetMap extract, an .osm.pbf file, with a\nrow for each piece of a building: `building_id`, one for each building;\n`osm_type` and `osm_id`, what OpenStreetMap draws the piece as; `name`;\n`height` and `min_height`, in meters above the ground; and `height_from`,\n`mapped` or `levels`. A height OpenStreetMap does not give is left empty.\n\nThe Widgets tab sets the path of the extract and, for less than all of it, a\nbox: its west, south, east and north in degrees.\n\"\"\"\n\nfrom openstreetmap_buildings import read_buildings\n\nreturn read_buildings([!! extract !!], bounds=[!! bounds !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the area's buildings, a row for each piece, with one building_id for each building.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "extract",
+              "type": "text",
+              "label": "Path of the extract (.osm.pbf)",
+              "default": "",
+              "value": "docs/examples/data/lower_mnt.osm.pbf"
+            },
+            {
+              "name": "bounds",
+              "type": "number-list",
+              "label": "Box: west, south, east, north",
+              "default": [],
+              "value": [
+                -74.0194,
+                40.6988,
+                -73.99,
+                40.719
+              ]
+            }
+          ]
+        },
+        "title": "Buildings of the area"
+      },
+      {
+        "id": "city-shapes",
+        "type": "curio.builtin/python-computation",
+        "x": 645,
+        "y": 215,
+        "content": "import geopandas as gpd\nimport pandas as pd\nimport shapely\n\n# Meters from the middle of a street to its edge, by kind, as Autark draws them.\nHALF = {\"motorway\": 10, \"motorway_link\": 3.5, \"trunk\": 8, \"trunk_link\": 3.5, \"primary\": 6, \"primary_link\": 3, \"secondary\": 5, \"secondary_link\": 2.5, \"tertiary\": 4,\n        \"tertiary_link\": 2, \"unclassified\": 3.5, \"residential\": 3.5, \"service\": 2.5, \"living_street\": 2.5, \"road\": 3.5, \"track\": 1.5, \"path\": 0.75}\nland, streets = [!! input_0:city_surface !!], [!! input_0:city_roads !!]\n\n\ndef mapped(name):\n    # A city can have no water, or no trees or sidewalks on its map. Its load then hands on no such table.\n    try:\n        return curio_layer(input_0, name)\n    except LookupError:\n        return land.iloc[:0]\n\n\nwater, walks, trees = mapped(\"city_water\"), mapped(\"city_sidewalks_polylines\"), mapped(\"city_trees_points\")\n\n\ndef table(shapes, **columns):\n    # To a centimeter, without the slivers that are nothing then.\n    made = gpd.GeoDataFrame(columns, geometry=shapely.set_precision(list(shapes), 0.01), crs=land.crs)\n    return made[made.area >= 0.1].reset_index(drop=True)\n\n\n# A height OpenStreetMap does not give is 6 m, as an Autark map draws it. A building has one building_id and one name.\npieces = input_1.to_crs(land.crs)\nbase = pieces[\"min_height\"].fillna(0)\nnamed = pieces.groupby(\"building_id\")[\"name\"].transform(\"first\").fillna(\"Building \" + pieces[\"building_id\"].str.split(\"/\").str[-1])\nbuildings = table(pieces.geometry, part_id=(pieces[\"osm_type\"] + \"/\" + pieces[\"osm_id\"].astype(str)).to_numpy(), building_id=pieces[\"building_id\"].to_numpy(),\n                  name=named.to_numpy(), height=pieces[\"height\"].fillna(base + 6).to_numpy(), min_height=base.to_numpy())\n\n# A crown is 7 m wide, from 3 m up to its mapped height, or 9 m.\ntall = pd.to_numeric(trees[\"height\"], errors=\"coerce\").fillna(9).clip(lower=4) if \"height\" in trees else pd.Series(9.0, trees.index)\ncrowns = table(shapely.buffer(trees.geometry.to_numpy(), 3.5, quad_segs=2), tree_id=[f\"t{i}\" for i in range(len(trees))], height=tall.to_numpy(), min_height=3.0)\n\n# A sidewalk is 3 m wide and lies on a road, and both lie on the rest.\nif \"tunnel\" in streets:\n    streets = streets[streets[\"tunnel\"].isna() | (streets[\"tunnel\"] == \"no\")]\narea = shapely.box(*pd.concat([land.geometry, water.geometry]).total_bounds)\nsidewalk = shapely.union_all(walks.buffer(1.5, cap_style=\"flat\").to_numpy())\nroad = shapely.union_all(streets.buffer(streets[\"highway\"].map(HALF).fillna(3.5), cap_style=\"flat\").to_numpy()).difference(sidewalk)\nwet = shapely.union_all(water.geometry.make_valid().to_numpy()).difference(shapely.union(sidewalk, road))\nparts = {\"water\": wet, \"road\": road, \"sidewalk\": sidewalk, \"surface\": area.difference(shapely.union_all([sidewalk, road, wet]))}\nrows = [(name, part) for name, shape in parts.items() for part in shapely.get_parts(shape.intersection(area)) if part.geom_type == \"Polygon\"]\nground = table([part for _, part in rows], **{\"class\": [name for name, _ in rows]})\n# What lies past the area, up to 2.6 km away, is told apart from the sky.\nwest, south, east, north = area.bounds\nbeyond = table([shapely.box(*sides) for sides in ((west - 2600, south - 2600, east + 2600, south), (west - 2600, north, east + 2600, north + 2600),\n                                                  (west - 2600, south, west, north), (east, south, east + 2600, north))], **{\"class\": [\"beyond\"] * 4})\n# The line around the city, which a map loads first: Autark cuts what comes after to it.\ncity = shapely.box(*pd.concat([ground.geometry, buildings.geometry, crowns.geometry]).total_bounds).buffer(1, join_style=\"mitre\")\nedge = gpd.GeoDataFrame({\"name\": [\"Edge of the city\"]}, geometry=[city.boundary], crs=land.crs)\n\nbuildings[\"class\"], crowns[\"class\"] = \"building\", \"tree\"\nfor made, kind in ((edge, \"polylines\"), (ground, \"surface\"), (beyond, \"surface\"), (buildings, \"buildings\"), (crowns, \"buildings\")):\n    made.metadata = {\"layerType\": kind}\nprint(len(buildings), \"pieces of\", buildings[\"building_id\"].nunique(), \"buildings,\", len(crowns), \"trees,\", ground[\"class\"].value_counts().to_dict())\nreturn {\"edge\": edge, \"ground\": ground, \"beyond\": beyond, \"buildings\": buildings, \"trees\": crowns}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Name each surface's class, and shape trees, sidewalks and roads, so that no piece of the ground overlaps another.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Buildings, trees and ground"
+      },
+      {
+        "id": "places-to-look-from",
+        "type": "curio.view-field/sample-views",
+        "x": 1290,
+        "y": 215,
+        "content": "\"\"\"Sample Views: places and directions to look from, all over an area.\n\nInput: the area's buildings, a row for each piece, with its height and\nmin_height above the ground in metres, or a node's tables with one named\nbuildings.\nOutput: points whose third coordinate is the eye's height, each with a bearing\nand a pitch. A render pass of an Autark node measures what is seen from each.\nThe Widgets tab sets how many looks there are, from the open, out of walls and\nfrom the street.\nThe first step of the neural view field (IEEE TVCG, 2026).\n\"\"\"\nfrom view_field.looks import sample_views\n\nreturn sample_views(\n    [!! input_0:buildings !!],\n    spacing=float([!! spacing !!]),\n    distance=float([!! distance !!]),\n    lowest=float([!! lowest !!]),\n    heights=int([!! heights !!]),\n    looks=int([!! looks !!]),\n    walls=int([!! walls !!]),\n    street=int([!! street !!]),\n    seed=int([!! seed !!]),\n)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Choose places and directions to look from.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "spacing",
+              "type": "number",
+              "label": "Between places",
+              "default": 30,
+              "options": {
+                "min": 1,
+                "step": 1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "distance",
+              "type": "number",
+              "label": "From a building",
+              "default": 2,
+              "options": {
+                "min": 0,
+                "step": 1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "lowest",
+              "type": "number",
+              "label": "Lowest height",
+              "default": 1.7,
+              "options": {
+                "min": 0.1,
+                "step": 0.1,
+                "units": "m"
+              }
+            },
+            {
+              "name": "heights",
+              "type": "number",
+              "label": "Heights, up to the tallest roof",
+              "default": 10,
+              "options": {
+                "min": 1,
+                "step": 1
+              }
+            },
+            {
+              "name": "looks",
+              "type": "number",
+              "label": "Looks at each height",
+              "default": 2,
+              "options": {
+                "min": 1,
+                "step": 1
+              }
+            },
+            {
+              "name": "walls",
+              "type": "number",
+              "label": "Looks out of walls",
+              "default": 10000,
+              "options": {
+                "min": 0,
+                "step": 1000
+              }
+            },
+            {
+              "name": "street",
+              "type": "number",
+              "label": "More looks from the lowest height",
+              "default": 10000,
+              "options": {
+                "min": 0,
+                "step": 1000
+              }
+            },
+            {
+              "name": "seed",
+              "type": "number",
+              "label": "Seed",
+              "default": 1,
+              "options": {
+                "min": 0,
+                "step": 1
+              }
+            }
+          ]
+        },
+        "title": "Sample Views"
+      },
+      {
+        "id": "each-view",
+        "type": "curio.builtin/autk-grammar",
+        "x": 1935,
+        "y": 215,
+        "content": "{\n  \"compute\": [\n    {\n      \"type\": \"render\",\n      \"outputTableName\": \"seen\",\n      \"layers\": [\n        {\n          \"id\": \"buildings\",\n          \"dataRef\": \"[!! input_1:buildings !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"trees\",\n          \"dataRef\": \"[!! input_1:trees !!]\",\n          \"type\": \"buildings\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"ground\",\n          \"dataRef\": \"[!! input_1:ground !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        },\n        {\n          \"id\": \"beyond\",\n          \"dataRef\": \"[!! input_1:beyond !!]\",\n          \"type\": \"surface\",\n          \"classProperty\": \"class\"\n        }\n      ],\n      \"viewpoints\": {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"direction\": {\n          \"bearing\": \"bearing\",\n          \"pitch\": \"pitch\"\n        }\n      },\n      \"camera\": {\n        \"fov\": 35,\n        \"clip\": {\n          \"near\": 1,\n          \"far\": 2500\n        }\n      },\n      \"tileSize\": 64,\n      \"aggregation\": {\n        \"type\": \"classes\",\n        \"by\": \"class\",\n        \"includeBackground\": true,\n        \"backgroundLayerType\": \"sky\"\n      }\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw each view and count what share of it each class fills.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "What each view shows"
+      },
+      {
+        "id": "named-shares",
+        "type": "curio.builtin/python-computation",
+        "x": 2580,
+        "y": 215,
+        "content": "import json\n\nimport pandas as pd\n\nseen = [!! input_0:seen !!]\nshares = pd.DataFrame([(json.loads(row) if isinstance(row, str) else row)[\"render\"][\"classes\"] for row in seen[\"compute\"]]).fillna(0.0)\nreturn seen.drop(columns=\"compute\").assign(**{f\"share_{name}\": shares[name].astype(\"float32\") for name in shares})\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Give each class's share the name that training reads.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Shares of each view"
+      },
+      {
+        "id": "views-file",
+        "type": "curio.builtin/data-export",
+        "x": 3225,
+        "y": 215,
+        "content": "return curio_export(input_0, [!! file_name !!], part=[!! part !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Hand on the views as a file.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "file_name",
+              "type": "text",
+              "label": "File name",
+              "default": "",
+              "value": "views"
+            },
+            {
+              "name": "part",
+              "type": "text",
+              "label": "Part",
+              "default": ""
+            }
+          ]
+        },
+        "title": "Views"
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-city-extractout-city-shapesin",
+        "source": "city-extract",
+        "sourceHandle": "out",
+        "target": "city-shapes",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-extract-buildingsout-city-shapesin_1",
+        "source": "extract-buildings",
+        "sourceHandle": "out",
+        "target": "city-shapes",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-city-shapesout-places-to-look-fromin",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "places-to-look-from",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-places-to-look-fromout-each-viewin",
+        "source": "places-to-look-from",
+        "sourceHandle": "out",
+        "target": "each-view",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-city-shapesout-each-viewin_1",
+        "source": "city-shapes",
+        "sourceHandle": "out",
+        "target": "each-view",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-each-viewout-named-sharesin",
+        "source": "each-view",
+        "sourceHandle": "out",
+        "target": "named-shares",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-named-sharesout-views-filein",
+        "source": "named-shares",
+        "sourceHandle": "out",
+        "target": "views-file",
+        "targetHandle": "in"
+      }
+    ],
+    "name": "Views of a city",
+    "description": "What can be seen from thousands of places of a city? Sample Views chooses where to look from, in the open, out of walls and from the street, and a render pass of an Autark node says how much of each view is building, tree, water, road, sidewalk or sky. The table it exports is what Train View Field learns from: example 43's dataset is this dataflow's, for Lower Manhattan. Another city goes in its first three nodes.",
+    "task": "Measure what is seen from thousands of places of a city, for the view field to learn.",
+    "timestamp": 0,
+    "provenance_id": "views-of-a-city",
+    "packages": [
+      "curio.openstreetmap@1",
+      "curio.view-field@1"
+    ],
+    "datasets": []
+  }
+}

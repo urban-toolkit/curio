@@ -23,13 +23,14 @@ asked for:
   ``anyOf`` of its members, and every other conditional is dropped;
 - descriptions, types, enums (a constant is a one-value enum), ``required`` and
   ``$ref`` (into ``$defs``) are kept, and every other keyword is dropped;
-- in OpenAI's strict mode (:data:`FLAVOR_STRICT`) every key is required and the
-  optional ones may be null. Anthropic's flavor (:data:`FLAVOR_CLOSED`) keeps
-  optional keys optional.
+- in OpenAI's strict mode (:data:`FLAVOR_STRICT`) every key is required, and null
+  leaves an optional one out, or a word where null is a value of the key's own
+  (:data:`LEFT_OUT`). Anthropic's flavor (:data:`FLAVOR_CLOSED`) keeps optional
+  keys optional.
 
 A reply is decoded back into a document (:meth:`ReplySchema.decode`): entries
-into maps, JSON strings into what they encode, and the null an optional key was
-given removed. The projection only shapes what the model writes: the vendored
+into maps, JSON strings into what they encode, and the optional keys left out
+removed. The projection only shapes what the model writes: the vendored
 schema and ``document_validation`` still decide whether the document is valid,
 including what the projection drops (the conditionals, ``minItems``).
 """
@@ -50,6 +51,10 @@ GRAMMAR_AUTK = "autk-grammar"
 
 #: OpenAI's strict mode: closed objects, every key required, optional ones nullable.
 FLAVOR_STRICT = "strict"
+#: What leaves out, in strict mode, an optional key whose own value may be null:
+#: an impact layer's ``afterRef`` is null where nothing takes the layer's place in
+#: the second city, and left out where the layer stands in both.
+LEFT_OUT = "(left out)"
 #: Anthropic's: closed objects, optional keys optional.
 FLAVOR_CLOSED = "closed"
 
@@ -64,7 +69,8 @@ _FLAVORS = {"anthropic": FLAVOR_CLOSED, "openai_compatible": FLAVOR_STRICT, "tes
 #: instruction written for it arrive together.
 from utk_curio.backend.app.agents.domain.contracts import AUTK_PROMPT_KEY
 
-#: Decode marks: kept beside the schema, removed from what is sent.
+#: Decode marks: kept beside the schema, removed from what is sent. The optional
+#: keys of an object are marked with what leaves each out.
 _MARK = "x-curio"
 _OPTIONAL = "x-curio-optional"
 _MARK_MAP = "map"
@@ -87,6 +93,14 @@ def _any_scalar(description: str = "") -> dict:
 
 def _joined(*parts: str) -> str:
     return " ".join(p.strip() for p in parts if p and p.strip())
+
+
+def _may_be_null(node) -> bool:
+    """Whether the vendored schema gives *node* null as a value of its own."""
+    if not isinstance(node, dict):
+        return False
+    kind = node.get("type")
+    return kind == "null" or (isinstance(kind, list) and "null" in kind) or any(map(_may_be_null, node.get("anyOf") or ()))
 
 
 def _def_name(ref: str) -> str:
@@ -221,16 +235,22 @@ class _Projector:
             return self._opaque(node)
         required = [k for k in node.get("required") or () if k in properties]
         out_properties: dict = {}
-        optional: list[str] = []
+        optional: dict[str, str | None] = {}
         for key, value in properties.items():
             projected = self.project(value)
             if self.flavor == FLAVOR_STRICT and key not in required:
-                # Strict mode requires every key: an optional one may be null.
+                # Strict mode requires every key: null leaves an optional one out,
+                # or a word where null is a value of its own.
+                optional[key] = LEFT_OUT if _may_be_null(value) else None
+                absent = {"type": "null"}
+                if optional[key]:
+                    absent = {"type": "string", "enum": [LEFT_OUT]}
+                    projected = {**projected, "description": _joined(
+                        projected.get("description", ""), f'Write "{LEFT_OUT}" to leave it out.')}
                 if "anyOf" in projected:
-                    projected = {**projected, "anyOf": [*projected["anyOf"], {"type": "null"}]}
+                    projected = {**projected, "anyOf": [*projected["anyOf"], absent]}
                 else:
-                    projected = {"anyOf": [projected, {"type": "null"}]}
-                optional.append(key)
+                    projected = {"anyOf": [projected, absent]}
             out_properties[key] = projected
         out = {
             "type": "object",
@@ -339,10 +359,10 @@ class _Codec:
             return value
         if schema.get("type") == "object" and isinstance(value, dict):
             properties = schema.get("properties") or {}
-            optional = set(schema.get(_OPTIONAL) or ())
+            optional = schema.get(_OPTIONAL) or {}
             out = {}
             for key, item in value.items():
-                if item is None and key in optional:
+                if key in optional and item == optional[key]:
                     continue
                 out[key] = self.decode(item, properties[key]) if key in properties else item
             return out
@@ -368,13 +388,13 @@ class _Codec:
                     return encoded
             return value
         if schema.get("type") == "object" and isinstance(value, dict):
-            properties = schema.get("properties") or {}
+            properties, optional = schema.get("properties") or {}, schema.get(_OPTIONAL) or {}
             out = {}
             for key, sub in properties.items():
                 if key in value:
                     out[key] = self.encode(value[key], sub, f"{where}.{key}")
-                elif key in set(schema.get(_OPTIONAL) or ()):
-                    out[key] = None
+                elif key in optional:
+                    out[key] = optional[key]
             self.dropped.extend(f"{where}.{key}" for key in value if key not in properties)
             return out
         if schema.get("type") == "array" and isinstance(value, list):

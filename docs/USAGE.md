@@ -2616,7 +2616,10 @@ into a new one, `outputTableName`.
   walls, each window at its own size and in its value's color, with a roof over
   them. `replaces` names a column the windows and the map's buildings share,
   such as one `columns` carried, and those buildings are hidden. A double-click
-  picks the window under it, and one on a roof clears the picks:
+  picks the window under it, and one on a roof clears the picks. The roofs need
+  the five columns that name each window's wall, `sourceFeatureIndex`,
+  `geometryIndex`, `polygonIndex`, `ringIndex` and `edgeIndex`: a node between
+  the pass and the map keeps them too, or the buildings are drawn hollow:
 
   ```json
   {

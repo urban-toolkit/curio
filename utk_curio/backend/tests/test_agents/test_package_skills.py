@@ -79,6 +79,8 @@ BUILDING_PROPOSALS = "curio.building-proposals@1"
 BUILDING_PROPOSALS_SKILL = REPO_ROOT / "packages" / BUILDING_PROPOSALS / "skills" / "building-proposals"
 OPENSTREETMAP = "curio.openstreetmap@1"
 OPENSTREETMAP_SKILL = REPO_ROOT / "packages" / OPENSTREETMAP / "skills" / "openstreetmap"
+VIEW_FIELD = "curio.view-field@1"
+VIEW_FIELD_SKILL = REPO_ROOT / "packages" / VIEW_FIELD / "skills" / "view-field"
 SHADE = "curio.shade@1"
 SHADE_SKILL = REPO_ROOT / "packages" / SHADE / "skills" / "shade"
 TRIPS = "curio.trips@1"
@@ -458,12 +460,13 @@ def test_every_skill_a_shipped_package_ships_serves_its_own_templates_by_names_t
     assert list(served) == [
         f"{ACTIVITY_PULSES}/activity-pulses", f"{BUILDING_PROPOSALS}/building-proposals", f"{ENSEMBLES}/ensembles",
         f"{OPENSTREETMAP}/openstreetmap", f"{PARCEL_HISTORY}/parcel-history", f"{RASTERIZATION}/rasterization",
-        f"{SHADE}/shade", f"{TRIPS}/trips", f"{VEGA_LITE}/vega-lite-charts", f"{SAM3}/sam3-tracking", f"{TILE2NET}/tile2net"], list(served)
+        f"{SHADE}/shade", f"{TRIPS}/trips", f"{VEGA_LITE}/vega-lite-charts", f"{VIEW_FIELD}/view-field",
+        f"{SAM3}/sam3-tracking", f"{TILE2NET}/tile2net"], list(served)
     for package, folder in ((ACTIVITY_PULSES, ACTIVITY_PULSES_SKILL), (BUILDING_PROPOSALS, BUILDING_PROPOSALS_SKILL),
                             (ENSEMBLES, ENSEMBLES_SKILL), (OPENSTREETMAP, OPENSTREETMAP_SKILL),
                             (PARCEL_HISTORY, PARCEL_HISTORY_SKILL), (RASTERIZATION, RASTERIZATION_SKILL),
-                            (SHADE, SHADE_SKILL), (TRIPS, TRIPS_SKILL), (VEGA_LITE, VEGA_LITE_SKILL), (SAM3, SAM3_SKILL),
-                            (TILE2NET, TILE2NET_SKILL)):
+                            (SHADE, SHADE_SKILL), (TRIPS, TRIPS_SKILL), (VEGA_LITE, VEGA_LITE_SKILL),
+                            (VIEW_FIELD, VIEW_FIELD_SKILL), (SAM3, SAM3_SKILL), (TILE2NET, TILE2NET_SKILL)):
         skill = skills.parse(folder)
         assert (skill.license, skill.metadata["author"]) == ("MIT", "curio")
         manifest = json.loads((folder.parents[1] / "manifest.json").read_text(encoding="utf-8"))

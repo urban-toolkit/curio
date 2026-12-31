@@ -466,8 +466,10 @@ def test_a_box_spec_loads_the_box_its_extract_is_cut_at_or_one_inside_it():
     inside that extract. The park shade test dataflow's loader loads two boxes of
     Lower Manhattan's extract: its parks' box, and the box of the buildings
     around them, which reaches the extract's edge; example 35's loader loads
-    the box around Wall Street, inside it. Example 47's loads the ground whose
-    shade is measured, inside the box of the buildings that can shade it."""
+    the box around Wall Street, inside it. Examples 43 and 44, and the
+    dataflow that measures 43's views, load the tip of Manhattan up to Canal
+    Street, inside it. Example 47's loads the ground whose shade is measured,
+    inside the box of the buildings that can shade it."""
     boxes = [(dataflow, node_id, extract, area["bbox"])
              for dataflow, node_id, extract, area in PBF_LOADS if "bbox" in area]
 
@@ -478,11 +480,14 @@ def test_a_box_spec_loads_the_box_its_extract_is_cut_at_or_one_inside_it():
         ("35-autark-sky-seen-from-the-street.json", "docs/examples/data/lower_mnt.osm.pbf"),
         ("39-autark-sidewalk-problems-heatmap.json", "docs/examples/data/chicago_loop.osm.pbf"),
         ("41-tile2net-south-loop-sidewalks.json", "docs/examples/data/chicago_loop.osm.pbf"),
+        ("43-view-field-lower-manhattan.json", "docs/examples/data/lower_mnt.osm.pbf"),
+        ("44-views-a-tower-takes.json", "docs/examples/data/lower_mnt.osm.pbf"),
         ("47-central-park-tower-shadows.json", "docs/examples/data/central_park_south.osm.pbf"),
         ("dataflows/chicago-loop-layers.json", "docs/examples/data/chicago_downtown.osm.pbf"),
         ("dataflows/chicago-rain-wind-routing.json", "docs/examples/data/chicago_downtown.osm.pbf"),
         ("dataflows/lower-manhattan-park-shade.json", "docs/examples/data/lower_mnt.osm.pbf"),
         ("dataflows/lower-manhattan-park-shade.json", "docs/examples/data/lower_mnt.osm.pbf"),
+        ("dataflows/views-of-a-city.json", "docs/examples/data/lower_mnt.osm.pbf"),
     ]
     for dataflow, node_id, extract, (west, south, east, north) in boxes:
         cut = read_pbf(REPO_ROOT / extract).box

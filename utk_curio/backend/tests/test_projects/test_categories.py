@@ -37,7 +37,10 @@ views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with
 Media's Mosaic Map, the Autark map that draws its photos (2026-12-23).
 Example 41, the South Loop's sidewalks from an aerial photo, is placed by the
 same rules (2026-12-23), and so are example 42, a review of the West Loop's
-sidewalks (2026-12-23), example 48, Urban Pulse on the photos of two cities,
+sidewalks (2026-12-23), examples 43 and 44, the neural view field on Lower
+Manhattan and what a new tower takes from the windows around it, with the test
+dataflow that makes 43's views, whose package, View Field, declares ``PyTorch``
+(2026-12-31), example 48, Urban Pulse on the photos of two cities,
 whose package, Activity Pulses, declares ``Topology`` (2026-12-27), and example
 52, the lots of Downtown Brooklyn, the first under the topic Land use
 (2026-12-27). The autark-grammar-wgsl-pass, autark-grammar-wgsl-widget and
@@ -95,7 +98,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 82
+    assert len(SHIPPED) == 85
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -128,6 +131,8 @@ def test_sources():
         "33-sideseeing-frames-segments-blocks",
         "41-tile2net-south-loop-sidewalks",
         "42-west-loop-sidewalk-review",
+        "43-view-field-lower-manhattan",
+        "44-views-a-tower-takes",
         "47-central-park-tower-shadows",
         "48-urban-pulse-city-rhythms",
         "49-x-weather-heavy-rain",
@@ -135,7 +140,7 @@ def test_sources():
         "52-downtown-brooklyn-lots",
     ]
     assert len(by_source[SOURCE_EXAMPLE]) == 36
-    assert len(by_source[SOURCE_TEST]) == 34
+    assert len(by_source[SOURCE_TEST]) == 35
 
 
 def test_no_spec_stores_a_source():

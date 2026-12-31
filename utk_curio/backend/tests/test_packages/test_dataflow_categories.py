@@ -60,6 +60,8 @@ SHIPPED = {
     ("curio.rasterization@1", "zonal-mean"): {"tags": ["GeoPandas"], "dataTypes": ["Geometries", "Rasters"]},
     # Match Trips: a table of trips and layers of shapes, in its package's module.
     ("curio.trips@1", "match-trips"): {"tags": ["GeoPandas", "Pandas"], "dataTypes": ["Tables", "Geometries"]},
+    # View Field learns with torch in its package's module, which no import in node code shows.
+    ("curio.view-field@1", None): {"tags": ["PyTorch"]},
     # Weather: UTCI from raster + weather reads its hour from a pandas table,
     # and UTCI Zonal Mean takes and gives a GeoDataFrame, which example 09's
     # placement holds.

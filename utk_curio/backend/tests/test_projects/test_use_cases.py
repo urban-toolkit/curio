@@ -28,6 +28,8 @@ USE_CASES = [
     "33-sideseeing-frames-segments-blocks",
     "41-tile2net-south-loop-sidewalks",
     "42-west-loop-sidewalk-review",
+    "43-view-field-lower-manhattan",
+    "44-views-a-tower-takes",
     "47-central-park-tower-shadows",
     "48-urban-pulse-city-rhythms",
     "49-x-weather-heavy-rain",

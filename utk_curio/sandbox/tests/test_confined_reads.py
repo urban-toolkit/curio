@@ -465,6 +465,28 @@ def test_get_reads_a_geo_table_in_a_child(read_children, monkeypatch, kept):
     assert json.loads(isolated[1]) == json.loads(in_process[1])
 
 
+def test_a_read_without_rows_takes_the_words_beside_a_table_and_none_of_its_rows(read_children, monkeypatch):
+    """``/get`` with ``withoutRows``, as a menu's list is read beside the tables
+    of the node that hands it on: each table beside it is its columns alone, and
+    one that is the whole output is as it was, with isolation on and off alike."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    table = _a_geo_table()
+    outputs = [save_to_duckdb(value) for value in ({"places": table, "names": ["elm", "oak"]}, table)]
+    whole = [json.loads(_get(output)[1]) for output in outputs]
+    isolated = [_get(output, withoutRows=1) for output in outputs]
+    monkeypatch.setattr(api, "_isolation_state", False)
+    in_process = [_get(output, withoutRows=1) for output in outputs]
+
+    assert [status for status, _body in isolated + in_process] == [200] * 4, isolated
+    held, alone = (json.loads(body) for _status, body in isolated)
+    assert [held, alone] == [json.loads(body) for _status, body in in_process]
+    assert held["data"]["names"] == whole[0]["data"]["names"]
+    assert len(whole[0]["data"]["places"]["data"]["features"]) == len(table) > 0 and held["data"]["places"]["data"]["features"] == []
+    assert alone == whole[1]
+
+
 def test_a_geo_tables_preview_reads_only_its_first_rows(read_children, monkeypatch):
     """With reads held to 128 MB, ``/get`` of a geo table's first 100 rows
     is served from a child, as a page of it, while the whole table, whose
