@@ -41,6 +41,19 @@ describe("a node's icon", () => {
     expect(imported).toEqual(['faCube']);
   });
 
+  it('is imported by nothing that draws it: a node\'s tile, and the rows of the palettes', () => {
+    // The tile's own check, for a node whose result holds, is no node's icon.
+    const own: Record<string, string[]> = {
+      [path.join('components', 'nodes', 'NodeIconTile.tsx')]: ['faCheck'],
+      [path.join('components', 'menus', 'nodes', 'toolsMenuPackagePalette', 'PackagePaletteRows.tsx')]: [],
+      [path.join('components', 'menus', 'nodes', 'modelsPalette', 'ModelPaletteRow.tsx')]: [],
+    };
+    for (const [file, icons] of Object.entries(own)) {
+      expect(files).toContain(file);
+      expect([file, [...new Set(read(file).match(/\bfa[A-Z][A-Za-z0-9]*\b/g) ?? [])]]).toEqual([file, icons]);
+    }
+  });
+
   it('is the cube until its package loads, a built-in node too', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {

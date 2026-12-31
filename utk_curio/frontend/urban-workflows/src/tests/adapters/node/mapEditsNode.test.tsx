@@ -54,6 +54,7 @@ jest.mock("../../../components/editing/WidgetsEditor", () => ({ __esModule: true
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
 import { useAutkViewBehavior } from "../../../adapters/node/autkViewBehavior";
 import NodeEditor from "../../../components/editing/NodeEditor";
+import { NodeHeaderTabsContext, type NodeEditorHandle } from "../../../components/editing/nodeHeaderSlot";
 import { loadEditor } from "../../../components/editing/Editor";
 import { useNodeState } from "../../../hook/useNodeState";
 import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../../providers/ProvenanceProvider";
@@ -170,6 +171,8 @@ function mountCanvas({
   const fns = { markNodeStale: jest.fn(), markNodeErrored: jest.fn(), clearSelectionTagsOf: jest.fn(), runDownstream: jest.fn(), requestAutoRun: jest.fn() };
   const openNodeProvenance = jest.fn<void, [NodeProvenanceTarget]>();
   const drawer = { openDataflowProvenance: jest.fn(), openNodeProvenance, closeProvenance: jest.fn(), isProvenanceOpen: false };
+  // What the node's menu asks of its editor (NodeContainer).
+  const tabs = { words: true, editor: { current: null as NodeEditorHandle | null } };
   const provenance: { current: ReturnType<typeof useProvenanceContext> | null } = { current: null };
   const play: { current: (spec: string) => Promise<void> } = { current: async () => {} };
 
@@ -200,7 +203,9 @@ function mountCanvas({
       <ProvenanceDrawerContext.Provider value={drawer}>
         <Canvas>
           <div data-testid="interaction-node">
-            <InteractionNode editor={editor} />
+            <NodeHeaderTabsContext.Provider value={tabs}>
+              <InteractionNode editor={editor} />
+            </NodeHeaderTabsContext.Provider>
           </div>
           {map ? <MapNode play={play} /> : null}
         </Canvas>
@@ -214,7 +219,11 @@ function mountCanvas({
       return "problem" in read ? undefined : read.settings;
     },
     markDirty,
-    openNodeProvenance,
+    /** Provenance, in the node's menu: what it hands the drawer. */
+    chooseProvenance: () => {
+      act(() => tabs.editor.current!.openProvenance!());
+      return openNodeProvenance.mock.calls[0][0];
+    },
     /** The map's play: its document run, to the end of the run. */
     playMap: async () => {
       await act(async () => {
@@ -278,12 +287,9 @@ test("a put-back restores the edits in the panel and on the map", async () => {
 
   // A run that made only the first removal, put back in the node as the
   // Provenance drawer's "Put this code back in the node" does: the drawer
-  // calls the restore its pill handed it.
+  // calls the restore the node's menu handed it.
   const firstRun = editFeaturesCode({ ...TWO_REMOVALS, edits: [TWO_REMOVALS.edits![0]] }, 1);
-  await act(async () => {
-    fireEvent.click(document.querySelector('[data-rr-ui-event-key="provenance"]') as HTMLElement);
-  });
-  const { restore } = canvas.openNodeProvenance.mock.calls[0][0];
+  const { restore } = canvas.chooseProvenance();
   await act(async () => {
     restore(firstRun);
   });

@@ -1092,7 +1092,9 @@ export const NodeContainer = ({
                         settings: hasPackageMetaHeader,
                         about: hasNodeDescription(packageDescriptor),
                         provenance: !!menu.editor?.openProvenance,
-                        savesOutput: showsSaveOutputToggle(data, !!disablePlay) ? !!saveOutputDataset : null,
+                        savesOutput: sendCodeToWidgets != undefined && showsSaveOutputToggle(data, !!disablePlay)
+                            ? !!saveOutputDataset
+                            : null,
                         pinned: pinnedToDashboard,
                         tabs: fit.tabsInMenu && !shownMinimized ? menu.editor?.tabs ?? [] : [],
                         fold: noContent || notebookCell ? null : shownMinimized ? "Open" : "Minimize",

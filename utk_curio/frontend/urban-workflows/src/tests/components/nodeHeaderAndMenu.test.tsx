@@ -1,0 +1,510 @@
+/**
+ * A node's header and its menu, drawn by the real container: what a press on
+ * each part does, and what it leaves alone.
+ *
+ * - A press on the name, the icon or the empty header is the node's, which
+ *   React Flow selects: nothing is renamed, run or removed by it.
+ * - The pencil, and Rename in the menu, turn the name into its field, on a
+ *   folded node too, which stays folded.
+ * - A right-click opens the menu where a press drags the node, never presses
+ *   what is under it, and leaves an editor its own.
+ * - Nothing pressed or typed in the menu reaches the node, which an arrow key
+ *   would move.
+ * - Each row does what it says, and is there only where it can.
+ *
+ * The editor is a stand-in that hands the header its tabs as NodeEditor does
+ * (nodeEditorForItsMenu.test.tsx). What needs a browser's layout, such as what
+ * moves as the pointer arrives, is test_node_header_e2e.py's.
+ */
+import React, { useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import "@testing-library/jest-dom";
+import { ReactFlowProvider, useStoreApi } from "reactflow";
+import { faCode, faCube, faUpload } from "@fortawesome/free-solid-svg-icons";
+
+jest.mock("vega", () => ({}), { virtual: true });
+jest.mock("vega-lite", () => ({}), { virtual: true });
+jest.mock("../../hook/useVega", () => ({ useVega: () => ({ handleCompileGrammar: jest.fn() }) }));
+
+const mockFlow: Record<string, any> = {};
+jest.mock("../../providers/FlowProvider", () => ({ useFlowContext: () => mockFlow }));
+const mockCollab: { role: string | null } = { role: null };
+jest.mock("../../providers/CollaborationProvider", () => ({ useCollab: () => mockCollab }));
+jest.mock("../../providers/ToastProvider", () => ({ useToastContext: () => ({ showToast: jest.fn() }) }));
+const mockProducers = new Map<string, any>();
+jest.mock("../../providers/DatasetPaletteContext", () => ({
+  useDatasetPalette: () => ({
+    datasetRevealId: null,
+    setDatasetRevealId: jest.fn(),
+    installedComputedByProducer: mockProducers,
+    datasetsById: new Map(),
+  }),
+}));
+const mockRequests: { dataflowId: string; viewer: string; requests: any[] } = { dataflowId: "d1", viewer: "editor", requests: [] };
+jest.mock("../../services/editorRequests", () => ({
+  ...jest.requireActual("../../services/editorRequests"),
+  useHeldEditorRequests: () => mockRequests,
+}));
+jest.mock("../../hook/useCode", () => ({ useCode: () => ({}) }));
+jest.mock("../../components/datasets/useDataFileImport", () => ({
+  useDataFileImport: () => jest.fn(),
+  hasFileDrag: () => false,
+}));
+jest.mock("../../components/datasets/useAskTheOwner", () => ({ useAskTheOwner: () => null }));
+jest.mock("../../components/packages/useAskForPackage", () => ({ useAskForPackage: () => null }));
+jest.mock("../../components/packages/editing/NodeSaveAsModal", () => ({ NodeSaveAsModal: () => null }));
+jest.mock("../../components/packages/editing/NodeTemplateConfigModal", () => ({
+  NodeTemplateConfigModal: ({ show }: { show: boolean }) =>
+    show ? <div role="dialog" aria-label="Node settings" /> : null,
+}));
+
+import { NodeContainer } from "../../components/styles";
+import { useNodeHeaderSlot, useNodeHeaderTabs } from "../../components/editing/nodeHeaderSlot";
+import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
+import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
+import { registerNode } from "../../registry/nodeRegistry";
+import type { NodeDescriptor } from "../../registry/types";
+
+const LOADER = "curio.builtin/data-loading@1";
+const HEAT = "acme.maps/heat@1";
+const ICON_ONLY = "acme.maps/pin@1";
+
+function register(id: string, over: Partial<NodeDescriptor> & { label: string }) {
+  const packageId = id.split("/")[0];
+  registerNode({
+    id,
+    source: "package",
+    package: { packageId, major: 1, version: "1.0.0", name: packageId === "acme.maps" ? "Maps" : "Curio" },
+    category: "data",
+    icon: faCube,
+    inputPorts: [],
+    outputPorts: [],
+    editor: "code",
+    inPalette: true,
+    description: "What it does.",
+    hasCode: true,
+    hasWidgets: false,
+    hasGrammar: false,
+    adapter: { handles: [], editor: null, container: {}, useNodeBehavior: () => ({}) },
+    ...over,
+  } as unknown as NodeDescriptor);
+}
+
+beforeAll(() => {
+  register(LOADER, { label: "Data Loading", icon: faUpload });
+  register(HEAT, { label: "Heat", category: "vis_grammar" });
+  register(ICON_ONLY, { label: "Pin", category: "computation" });
+});
+
+beforeEach(() => {
+  mockCollab.role = null;
+  mockRequests.requests = [];
+  mockProducers.clear();
+  for (const key of Object.keys(mockFlow)) delete mockFlow[key];
+  Object.assign(mockFlow, {
+    applyRemoveChanges: jest.fn(),
+    setPinForDashboard: jest.fn(),
+    dashboardPins: {},
+    allMinimized: 0,
+    setExpandStatus: jest.fn(),
+    updateDataNode: jest.fn(),
+    updateDefaultCode: jest.fn(),
+    acceptSuggestion: jest.fn(),
+    nodeExecStatus: {},
+    playNodesUpTo: jest.fn(),
+    dashboardOn: false,
+    dashboardLocked: false,
+    markDirty: jest.fn(),
+    markNodeStale: jest.fn(),
+    requestAutoRun: jest.fn(),
+    defaultSaveOutputDataset: false,
+    recordOutputsSoon: jest.fn(),
+    viewerMode: "owner",
+  });
+});
+
+const editor = { openProvenance: jest.fn(), showTab: jest.fn() };
+
+/** The node's editor, as far as its header goes. */
+function Editor() {
+  const slot = useNodeHeaderSlot();
+  const tabs = useNodeHeaderTabs();
+  useLayoutEffect(() => {
+    if (tabs) tabs.editor.current = { tabs: [{ key: "code", word: "Code", icon: faCode }], ...editor };
+  });
+  return (
+    <>
+      {slot ? createPortal(<button type="button">Code</button>, slot) : null}
+      <div className="nodrag" data-testid="editor">
+        return df
+      </div>
+    </>
+  );
+}
+
+/** What reaches the node from what is drawn in it, as React Flow and the room's lock hear it. */
+const heard = { onClick: jest.fn(), onKeyDown: jest.fn(), onFocus: jest.fn(), onContextMenu: jest.fn() };
+
+/** React Flow holds the node, as the canvas's store does. */
+function Holds({ data }: { data: any }) {
+  const store = useStoreApi();
+  useLayoutEffect(() => {
+    store.getState().setNodes([{ id: "n1", position: { x: 0, y: 0 }, data }]);
+  }, [store, data]);
+  return null;
+}
+
+function draw(
+  data: Record<string, unknown> = {},
+  { notebook = false, ...over }: Partial<React.ComponentProps<typeof NodeContainer>> & { notebook?: boolean } = {},
+) {
+  const given = { nodeId: "n1", nodeType: LOADER, ...data };
+  const promptDescription = jest.fn();
+  const node = (
+    <ReactFlowProvider>
+      <PackagePaletteProvider>
+        <NotebookViewContext.Provider value={{ on: notebook, laneX: new Map(), cellWidth: 1065, reveal: () => false }}>
+          <Holds data={given} />
+          <div {...heard}>
+            <NodeContainer
+              data={given}
+              nodeId="n1"
+              promptDescription={promptDescription}
+              setOutputCallback={jest.fn()}
+              sendCodeToWidgets={jest.fn()}
+              output={{ code: "", content: "" } as any}
+              nodeWidth={525}
+              nodeHeight={350}
+              cellBox={notebook ? { width: 1065, minHeight: 100 } : undefined}
+              {...over}
+            >
+              <Editor />
+            </NodeContainer>
+          </div>
+        </NotebookViewContext.Provider>
+      </PackagePaletteProvider>
+    </ReactFlowProvider>
+  );
+  const drawn = render(node);
+  Object.values(heard).forEach((mock) => mock.mockClear());
+  Object.values(editor).forEach((mock) => mock.mockClear());
+  return { ...drawn, promptDescription };
+}
+
+const header = () => document.querySelector<HTMLElement>(".curio-node-header")!;
+const chip = () => document.querySelector<HTMLElement>(".curio-node-chip");
+const menu = () => screen.queryByRole("menu", { name: "Node menu" });
+/** Each row of the menu, and what it says. */
+const menuRows = () => Array.from(menu()!.querySelectorAll("button"));
+const says = (row: Element) => row.querySelector("span")!.textContent;
+const rows = () => menuRows().map(says);
+const field = () => screen.queryByRole("textbox", { name: "Node title" });
+const button = (name: string | RegExp) => within(header()).queryByRole("button", { name });
+
+/** A mouse's whole press of *element*, its main button. */
+function press(element: Element) {
+  fireEvent.pointerDown(element, { button: 0, clientX: 5, clientY: 5 });
+  fireEvent.pointerUp(element, { button: 0, clientX: 5, clientY: 5 });
+  fireEvent.click(element, { detail: 1 });
+}
+function openMenu() {
+  press(button("Node menu")!);
+  expect(menu()).not.toBeNull();
+}
+function choose(label: string) {
+  fireEvent.click(menuRows().find((row) => says(row) === label)!, { detail: 1 });
+}
+
+describe("a press on the header outside its buttons", () => {
+  test.each([
+    ["the name", () => document.querySelector("[data-curio-node-title]")!],
+    ["the line under it", () => document.querySelector("[data-curio-node-type]")!],
+    ["the icon", () => document.querySelector("[data-curio-node-icon]")!],
+    ["the empty header", () => header()],
+  ])("on %s is the node's, and does nothing else", (_part, part) => {
+    draw({ title: "Open-air parks" });
+    press(part());
+    expect(heard.onClick).toHaveBeenCalledTimes(1);
+    expect(field()).toBeNull();
+    expect(menu()).toBeNull();
+    for (const write of ["updateDataNode", "applyRemoveChanges", "playNodesUpTo", "setPinForDashboard"]) {
+      expect(mockFlow[write]).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("what the header says", () => {
+  test("a renamed node's type, under its name, with its package and what it does on hover", () => {
+    draw({ title: "Hot blocks", nodeType: HEAT });
+    expect(document.querySelector("[data-curio-node-title]")).toHaveTextContent("Hot blocks");
+    const type = document.querySelector("[data-curio-node-type]")!;
+    expect(type).toHaveTextContent("Heat · Maps");
+    expect(type).toHaveAttribute("data-tooltip", "Heat\nWhat it does.\nacme.maps@1, version 1.0.0");
+    expect(document.querySelector("[data-curio-node-icon]")).toHaveAttribute("data-tooltip", type.getAttribute("data-tooltip"));
+  });
+
+  test("the icon its type's manifest names, on its category's tint, with a check once its result holds", () => {
+    const { unmount } = draw();
+    const tile = () => document.querySelector("[data-curio-node-icon]")!;
+    expect(tile().querySelector("svg.fa-upload")).not.toBeNull();
+    expect(tile()).toHaveClass("tile_data");
+    expect(tile().querySelector('[data-tooltip="Executed"]')).toBeNull();
+    unmount();
+    mockFlow.nodeExecStatus = { n1: "executed" };
+    draw();
+    expect(tile().querySelector('[data-tooltip="Executed"]')).not.toBeNull();
+  });
+
+  test("that a result is out of date", () => {
+    mockFlow.nodeExecStatus = { n1: "stale" };
+    draw({}, { output: { code: "success", content: "" } as any });
+    expect(header()).toHaveTextContent("Stale");
+    expect(header()).not.toHaveTextContent("Done");
+  });
+
+  test("the pin, and keeps its tools' room beside a pin or a pill, which then never moves", () => {
+    const { unmount } = draw();
+    expect(header()).not.toHaveAttribute("data-curio-keeps-room");
+    unmount();
+    mockFlow.dashboardPins = { n1: true };
+    const pinned = draw();
+    expect(within(header()).getByRole("img", { name: "Pinned to the dashboard" })).toBeInTheDocument();
+    expect(header()).toHaveAttribute("data-curio-keeps-room", "true");
+    pinned.unmount();
+    mockFlow.dashboardPins = {};
+    mockProducers.set("n1", { id: "computed.n1", title: "Parks", format: "parquet", origin: "computed" });
+    draw();
+    expect(within(header()).getByRole("button", { name: /^Reveal output Parks/ })).toBeInTheDocument();
+    expect(header()).toHaveAttribute("data-curio-keeps-room", "true");
+  });
+});
+
+describe("a node's WAITING pill", () => {
+  // What an invited editor asked the dataflow's owner to add: a package, or a
+  // model he dropped on a node, which the request names.
+  const asks = (dirName: string, nodeIds: string[] = []) => ({
+    proposalId: "r1", kind: "packages", tool: "package.install", status: "pending", summary: "", preview: "",
+    by: { kind: "person", account: "bob", name: "Bob Test" }, dirName, packageName: "Heat maps", nodeIds,
+  });
+  const pill = () => header().querySelector('[data-curio-waits-for-owner="true"]');
+
+  test.each([
+    ["its package waits for the owner", HEAT, asks("acme.maps@1"), true],
+    ["a model dropped on it does", HEAT, asks("model.acme.trees@1", ["n1"]), true],
+    ["another package does", HEAT, asks("acme.charts@1"), false],
+    ["a model dropped on another node does", HEAT, asks("model.acme.trees@1", ["n2"]), false],
+    ["it is one of Curio's own", LOADER, asks("model.acme.trees@1", ["n1"]), false],
+  ])("while %s", (_why, nodeType, request, shown) => {
+    mockRequests.requests = [request];
+    draw({ nodeType });
+    expect(!!pill()).toBe(shown);
+    if (shown) expect(pill()).toHaveTextContent("WAITING");
+  });
+
+  test("is not there while nothing waits, and no other pill says a node is a package's", () => {
+    draw({ nodeType: HEAT });
+    expect(pill()).toBeNull();
+    expect(button(/^Open package /)).toBeNull();
+    expect(header()).not.toHaveTextContent("PACKAGE");
+  });
+});
+
+describe("renaming", () => {
+  test("the pencil turns the name into its field, selected whole, and Enter keeps the new name", async () => {
+    draw({ title: "Parks" });
+    press(button("Edit node title: Parks")!);
+    expect(field()).toHaveFocus();
+    expect((field() as HTMLInputElement).selectionEnd).toBe("Parks".length);
+    await userEvent.keyboard("Open-air parks{Enter}");
+    expect(mockFlow.updateDataNode).toHaveBeenCalledTimes(1);
+    expect(mockFlow.updateDataNode.mock.calls[0]).toEqual(["n1", expect.objectContaining({ title: "Open-air parks" })]);
+    expect(field()).toBeNull();
+  });
+
+  test("Rename in the menu does too: the field keeps the focus as the menu closes", async () => {
+    draw({ title: "Parks" });
+    openMenu();
+    await act(async () => choose("Rename"));
+    expect(menu()).toBeNull();
+    expect(field()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(field()).toBeNull();
+    expect(mockFlow.updateDataNode).not.toHaveBeenCalled();
+  });
+
+  test("a folded node is renamed on its chip, and stays folded", async () => {
+    draw({ title: "Parks", minimized: true });
+    fireEvent.contextMenu(chip()!, { clientX: 20, clientY: 20 });
+    await act(async () => choose("Rename"));
+    expect(chip()).toContainElement(field());
+    fireEvent.click(field()!, { detail: 1 });
+    await userEvent.keyboard("Trees{Enter}");
+    expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Trees", minimized: true })]]);
+  });
+});
+
+describe("a right-click", () => {
+  test.each([
+    ["the name", () => document.querySelector("[data-curio-node-title]")!],
+    ["Play", () => header().querySelector("svg.fa-circle-play")!],
+    ["Delete node", () => button("Delete node")!],
+    ["Minimize", () => button("Minimize")!],
+  ])("on %s opens the menu, and presses nothing", (_part, part) => {
+    draw();
+    fireEvent.pointerDown(part(), { button: 2, clientX: 5, clientY: 5 });
+    const taken = !fireEvent.contextMenu(part(), { button: 2, clientX: 5, clientY: 5 });
+    fireEvent.pointerUp(part(), { button: 2, clientX: 5, clientY: 5 });
+    expect(taken).toBe(true);
+    expect(menu()).not.toBeNull();
+    for (const write of ["updateDataNode", "applyRemoveChanges", "playNodesUpTo"]) {
+      expect(mockFlow[write]).not.toHaveBeenCalled();
+    }
+  });
+
+  test("in an editor, a field or a chart is theirs", () => {
+    draw({ title: "Parks" });
+    expect(fireEvent.contextMenu(screen.getByTestId("editor"))).toBe(true);
+    press(button(/^Edit node title/)!);
+    expect(fireEvent.contextMenu(field()!)).toBe(true);
+    expect(menu()).toBeNull();
+  });
+
+  test("on a dashboard's tile is the browser's", () => {
+    mockFlow.dashboardOn = true;
+    draw();
+    expect(fireEvent.contextMenu(document.querySelector(".curio-dashboard-tile-handle")!)).toBe(true);
+    expect(menu()).toBeNull();
+  });
+});
+
+describe("the menu", () => {
+  test("opens at its button, and the button closes it", () => {
+    draw();
+    openMenu();
+    expect(button("Node menu")).toHaveAttribute("aria-expanded", "true");
+    // Its tools stay in sight, though the pointer and the focus are in the menu.
+    expect(document.querySelector(".curio-node-card")).toHaveClass("has-menu");
+    press(button("Node menu")!);
+    expect(menu()).toBeNull();
+    expect(document.querySelector(".curio-node-card")).not.toHaveClass("has-menu");
+  });
+
+  test("opens from the keyboard, and Escape gives the focus back to its button", async () => {
+    draw();
+    act(() => button("Node menu")!.focus());
+    await userEvent.keyboard("{Enter}");
+    expect(menuRows()[0]).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(menu()).toBeNull();
+    expect(button("Node menu")).toHaveFocus();
+  });
+
+  test("keeps its keys, presses and focus from the node, which an arrow would move and a focus would lock", async () => {
+    draw();
+    openMenu();
+    Object.values(heard).forEach((mock) => mock.mockClear());
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+    fireEvent.contextMenu(menu()!);
+    choose("Provenance");
+    expect(editor.openProvenance).toHaveBeenCalledTimes(1);
+    for (const [what, mock] of Object.entries(heard)) expect([what, mock.mock.calls.length]).toEqual([what, 0]);
+  });
+
+  test("runs, pins, saves, describes, folds and removes the node", () => {
+    const { promptDescription } = draw();
+    const chosen = (label: string) => {
+      openMenu();
+      choose(label);
+      expect(menu()).toBeNull();
+    };
+    chosen("Run this node");
+    expect(mockFlow.playNodesUpTo.mock.calls).toEqual([["n1", { fresh: false }]]);
+    chosen("Pin to dashboard");
+    expect(mockFlow.setPinForDashboard.mock.calls).toEqual([["n1", true]]);
+    chosen("Save output");
+    expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ saveOutputDataset: true })]]);
+    expect(mockFlow.recordOutputsSoon).toHaveBeenCalledTimes(1);
+    chosen("About Data Loading");
+    expect(promptDescription).toHaveBeenCalledTimes(1);
+    chosen("Node settings");
+    expect(screen.getByRole("dialog", { name: "Node settings" })).toBeInTheDocument();
+    chosen("Minimize");
+    expect(mockFlow.updateDataNode).toHaveBeenLastCalledWith("n1", expect.objectContaining({ minimized: true }));
+    expect(mockFlow.applyRemoveChanges).not.toHaveBeenCalled();
+    chosen("Delete node");
+    expect(mockFlow.applyRemoveChanges.mock.calls).toEqual([[[{ id: "n1", type: "remove" }]]]);
+  });
+
+  test("on the owner's canvas has every row the node has", () => {
+    draw();
+    openMenu();
+    expect(rows()).toEqual([
+      "Run this node", "Rename", "Node settings", "About Data Loading", "Show in Built-in nodes", "Provenance",
+      "Save output", "Pin to dashboard", "Minimize", "Delete node",
+    ]);
+  });
+
+  test("on a read-only canvas neither renames nor removes, and the header has no pencil or bin", () => {
+    mockFlow.viewerMode = "shared";
+    draw();
+    expect(button(/^Edit node title/)).toBeNull();
+    expect(button("Delete node")).toBeNull();
+    openMenu();
+    expect(rows()).not.toContain("Rename");
+    expect(rows()).not.toContain("Delete node");
+    expect(rows()).toContain("Node settings");
+  });
+
+  test("in a notebook cell, which keeps its size and has no palettes, neither folds nor shows the node's type there", () => {
+    draw({}, { notebook: true });
+    expect(button("Minimize")).toBeNull();
+    openMenu();
+    expect(rows()).toEqual([
+      "Run this node", "Rename", "Node settings", "About Data Loading", "Provenance", "Save output", "Pin to dashboard",
+    ]);
+  });
+
+  test("a folded node opens from its menu", () => {
+    draw({ minimized: true });
+    fireEvent.contextMenu(chip()!, { clientX: 20, clientY: 20 });
+    expect(rows()).toContain("Open");
+    expect(rows()).not.toContain("Minimize");
+    choose("Open");
+    expect(mockFlow.updateDataNode).toHaveBeenCalledWith("n1", expect.objectContaining({ minimized: undefined }));
+  });
+
+  test("a node with nothing to run has no Play and no Save output", () => {
+    draw({}, { disablePlay: true });
+    expect(header().querySelector("svg.fa-circle-play")).toBeNull();
+    openMenu();
+    expect(rows()).not.toContain("Run this node");
+    expect(rows()).not.toContain("Save output");
+    expect(rows()).toContain("Pin to dashboard");
+  });
+});
+
+/**
+ * An icon-only node (its manifest's `containerStyle.noContent`) is its chip
+ * alone, on which no header is ever drawn: drop one by mistake and the only way
+ * to remove it was the Delete key, which nothing on screen suggests. No
+ * built-in template is one (noContentNodeDelete.test.ts); a package's can be.
+ */
+describe("an icon-only node", () => {
+  test("has its menu on its chip: what it is, and a way to remove it", () => {
+    const { promptDescription } = draw({ nodeType: ICON_ONLY }, { noContent: true, nodeWidth: 50, nodeHeight: 180 });
+    expect(header()).toBeNull();
+    const opener = within(chip()!).getByRole("button", { name: "Node menu" });
+    press(opener);
+    expect(rows()).toEqual([
+      "Run this node", "Node settings", "About Pin", "Show in Node Catalog", "Provenance", "Save output",
+      "Pin to dashboard", "Delete node",
+    ]);
+    choose("About Pin");
+    expect(promptDescription).toHaveBeenCalledTimes(1);
+    press(opener);
+    choose("Delete node");
+    expect(mockFlow.applyRemoveChanges.mock.calls).toEqual([[[{ id: "n1", type: "remove" }]]]);
+  });
+});
