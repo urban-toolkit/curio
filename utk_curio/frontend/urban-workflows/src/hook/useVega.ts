@@ -152,11 +152,23 @@ export const useVega = ({
   const { showToast } = useToastContext();
   const [interactions, _setInteractions] = useState<any>({}); // {signal: {type: point/interval, data: }} // if type point data contains list of object ids. If type is interval data is an object where each key is an attribute with intervals or lists
 
-  const [currentView, _setCurrentView] = useState<any>(null);
-  const currentViewRef = React.useRef(currentView);
-  const setCurrentView = (data: any) => {
-    currentViewRef.current = data;
-    _setCurrentView(data);
+  // The chart's view, with every row it draws. Never a state: React keeps the
+  // one before beside it, and each function of a render the one of its render.
+  const currentViewRef = React.useRef<any>(null);
+  // Whether the node is on the page.
+  const mountedRef = React.useRef(true);
+  /**
+   * Takes *view* as the chart's, in place of the one before it, which vega is
+   * told is over. A view listens on the window, for the drag of its brush and
+   * for the window's size, and watches the size of its mount: one that is
+   * replaced and not told so stays in memory with every row it draws, and so
+   * does the next, until the page has no more. So does one drawn after the
+   * node left the page.
+   */
+  const setCurrentView = (view: any) => {
+    currentViewRef.current?.finalize();
+    currentViewRef.current = view;
+    if (!mountedRef.current) view.finalize();
   };
 
   const interactionsRef = React.useRef(interactions);
@@ -435,11 +447,9 @@ export const useVega = ({
   };
   const processData = async () => {
     // hot reload visualizations with new incoming data
-    if (currentView == null) {
+    if (currentViewRef.current == null) {
       throw new Error("Current view is not initialized");
     }
-
-    // let currentViewState = currentView.getState();
 
     // Must go through the same preparation as compileGrammar, against the same
     // spec. Hot reload bypasses compileGrammar entirely, so parsing the rows
@@ -509,7 +519,7 @@ export const useVega = ({
   useEffect(() => {
     const before = inputBeforeRef.current;
     inputBeforeRef.current = data.input;
-    if (currentView == null) return;
+    if (currentViewRef.current == null) return;
     // A selection back on the rows the view holds goes in at once, and one on
     // rows a draw under way still brings when that draw ends (compileGrammar).
     if (echoedCircles(data.input, before).length > 0 && (heldInputRef.current !== before || takeSelection())) return;
@@ -625,11 +635,11 @@ export const useVega = ({
   flowNodesRef.current = flowNodes;
   const clearTagsRef = React.useRef(clearSelectionTagsOf);
   clearTagsRef.current = clearSelectionTagsOf;
-  const mountedRef = React.useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      currentViewRef.current?.finalize();
     };
   }, []);
   const clearTags = () => {
