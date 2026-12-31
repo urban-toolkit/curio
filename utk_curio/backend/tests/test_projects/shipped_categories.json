@@ -506,6 +506,20 @@
       "Rasters"
     ]
   },
+  "49-x-weather-heavy-rain": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "SCOUT"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "Rasters"
+    ]
+  },
   "52-downtown-brooklyn-lots": {
     "tags": [
       "Autark",
