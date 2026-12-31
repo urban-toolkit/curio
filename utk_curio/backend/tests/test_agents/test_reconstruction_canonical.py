@@ -26,6 +26,7 @@ from utk_curio.backend.app.agents.evaluation.canonical import (
 )
 from utk_curio.backend.app.agents.evaluation.dependencies import (
     declared_dependencies,
+    listed_dataset_ids,
     referenced_sources,
     url_allowed,
 )
@@ -411,6 +412,22 @@ class TestDependencies:
         # node loads, and the production scanner skips it; the url the spec
         # actually fetches is still here. See SCHEMA_DECLARATION_KEY.
         assert sources.urls == ("https://example.org/rows.csv",)
+
+    def test_a_group_of_layers_exists_when_the_catalog_lists_its_layers(self):
+        """A dataset widget holds a group's id, as Weather Routing's Forecast
+        does, and ``curio_load_data`` loads its layers by it, so a node that
+        names it invents nothing."""
+        items = [
+            {"id": "data.city.rain", "groupId": "netcdf.city-forecast"},
+            {"id": "data.city.wind", "groupId": "netcdf.city-forecast"},
+            {"id": "data.city.roads", "groupId": None},
+            {"id": "data.city.trees", "groupId": "a label, no group"},
+            {"title": "a row with no id", "groupId": "netcdf.nowhere"},
+        ]
+        assert listed_dataset_ids(items) == {
+            "data.city.rain", "data.city.wind", "data.city.roads", "data.city.trees", "netcdf.city-forecast",
+        }
+        assert listed_dataset_ids([]) == frozenset()
 
     def test_url_allowlist_is_prefix_matching_not_host_matching(self):
         allowed = ["https://vega.github.io/schema/"]
