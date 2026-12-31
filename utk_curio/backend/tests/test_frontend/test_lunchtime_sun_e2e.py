@@ -141,8 +141,12 @@ def _answers(page, day: str) -> None:
     assert (sum(sun >= 180 for sun in benches), sum(sun >= 90 for sun in benches)) == (told["always"], told["half"])
     street, minutes = max(_rows(page, STREETS, "street", "sun_minutes"), key=lambda row: row[1])
     assert street == told["street"] and minutes == pytest.approx(told["minutes"], abs=1)
-    building, part, _first = min(_rows(page, CASTERS, "name", "share", "rank"), key=lambda row: row[2])
-    assert building == told["building"] and part == pytest.approx(told["part"], abs=0.01)
+    # The buildings' chart reads its day from an input of its own, which can reach it before that day's buildings do.
+    def first_building() -> list:
+        return min(_rows(page, CASTERS, "name", "share", "rank"), key=lambda row: row[2], default=[None, None, None])
+
+    _wait_until(page, lambda: first_building()[0], told["building"], "the building that shades the park most", timeout_ms=RUN_MS)
+    assert first_building()[1] == pytest.approx(told["part"], abs=0.01)
 
     for chart in CHARTS:
         _wait_until(page, lambda chart=chart: set(WRITTEN[day]) <= set(page.evaluate(_WORDS_JS, chart) or []), True, f"{chart} writes {WRITTEN[day]}")

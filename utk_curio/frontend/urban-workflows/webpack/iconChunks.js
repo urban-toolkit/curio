@@ -1,7 +1,7 @@
 /**
  * Ship the Font Awesome icon chunks as webpack writes them.
  *
- * registry/iconRegistry.ts loads every icon it does not bundle with an
+ * registry/iconRegistry.ts loads every icon a manifest names with an
  * `import()` of that icon's own module in @fortawesome's solid or brands pack,
  * so webpack splits each of the 2,582 modules into a chunk of its own (an
  * alias name's chunk also holds the module of the icon it names). A module is

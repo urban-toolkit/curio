@@ -405,6 +405,7 @@ describe("a node of bob's package", () => {
         <DatasetCatalogDrawerProvider>
           <Header
             pkg={{ packageId: "test.bus-counts", major: 1, version: "1.0.0", name: "Bus counts" }}
+            nodeType="test.bus-counts/bus-counts@1"
             category="computation"
             suggestionActive={false}
             nodeId="bus-node"
@@ -429,6 +430,7 @@ describe("a node of bob's package", () => {
         <DatasetCatalogDrawerProvider>
           <Header
             pkg={{ packageId: "test.bus-counts", major: 1, version: "1.0.0", name: "Bus counts" }}
+            nodeType="test.bus-counts/bus-counts@1"
             category="computation"
             suggestionActive={false}
             nodeId="bus-node"

@@ -949,6 +949,7 @@ export const NodeContainer = ({
                         {hasPackageMetaHeader && packageDescriptor?.package ? (
                             <PackageMetaHeader
                                 pkg={packageDescriptor.package}
+                                nodeType={packageDescriptor.id}
                                 category={packageDescriptor.category}
                                 suggestionActive={suggestionActive}
                                 nodeId={nodeId}

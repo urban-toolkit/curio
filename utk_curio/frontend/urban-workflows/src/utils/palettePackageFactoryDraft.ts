@@ -175,6 +175,7 @@ export function descriptorToTemplateDraft(
     // A copy of a node that loads a dataset loads it too (`loadsData`).
     ...(desc.loadsDataset ? { loadsDataset: true } : {}),
     ...(desc.opensOnControls ? { opensOnControls: true } : {}),
+    ...(desc.iconRef ? { iconRef: desc.iconRef } : {}),
   };
 }
 

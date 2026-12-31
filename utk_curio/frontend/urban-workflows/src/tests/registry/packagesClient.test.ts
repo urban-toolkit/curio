@@ -15,12 +15,11 @@
  *   - badge passthrough (vega), behavior/icon registry lookups
  */
 
-import {
-  faChartLine,
-  faNoteSticky,
-  faServer,
-  faUpload,
-} from '@fortawesome/free-solid-svg-icons';
+// The modules the registry loads the fixture's icons from.
+import { faChartLine } from '@fortawesome/free-solid-svg-icons/faChartLine';
+import { faNoteSticky } from '@fortawesome/free-solid-svg-icons/faNoteSticky';
+import { faServer } from '@fortawesome/free-solid-svg-icons/faServer';
+import { faUpload } from '@fortawesome/free-solid-svg-icons/faUpload';
 import { Position } from 'reactflow';
 
 // vega and vega-lite ship ESM that Jest's default transform skips. Stubbing
@@ -30,7 +29,7 @@ jest.mock('vega', () => ({}), { virtual: true });
 jest.mock('vega-lite', () => ({}), { virtual: true });
 
 import '../../registry/builtinBehaviors'; // side-effect: registers the built-in behaviors
-import '../../registry/iconRegistry'; // side-effect: registers FA icons used by the fixture
+import { loadIconRefs } from '../../registry/iconRegistry';
 import { registerPackageTemplates } from '../../registry/packagesClient';
 import { clearPackageNodes } from '../../registry/nodeRegistry';
 import { getBehavior } from '../../registry/behaviorRegistry';
@@ -120,6 +119,11 @@ const FIXTURE_PACK = {
     },
   ],
 };
+
+// `loadInstalledPackages` loads the icons its packages name before it registers them.
+beforeAll(async () => {
+  await loadIconRefs(['fa-solid:upload', 'fa-solid:chart-line', 'fa-solid:server', 'fa-solid:note-sticky']);
+});
 
 describe('registerPackageTemplates → NodeDescriptor', () => {
   beforeEach(() => clearPackageNodes());
