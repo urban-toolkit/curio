@@ -108,8 +108,15 @@
   font-size: 2.3em;
 }
 
-/* Under 145 px tall: the state, and no other fact. */
+/* Under 145 px tall: the state and two other facts. */
 @container (height < 13.2em) {
+  .more ~ .more ~ .more {
+    display: none;
+  }
+}
+
+/* Under 116 px: the state alone. */
+@container (height < 10.5em) {
   .more {
     display: none;
   }

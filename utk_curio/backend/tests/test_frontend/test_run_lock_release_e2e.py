@@ -42,6 +42,7 @@ from .utils import (
     wait_for_run_all_to_end,
     wait_for_server_part_to_end,
     watch_run_all,
+    zoom_in_on,
 )
 from .walkthroughs import load_example_spec
 
@@ -190,7 +191,9 @@ def _run_all_until_the_autark_node_refuses(page, dataflow: dict) -> None:
     wait_for_server_part_to_end(page, dataflow["token"], dataflow["project"], timeout_ms=RUN_BUDGET_MS)
     autark = page.locator(f'.react-flow__node[data-id="{dataflow["autark"]}"]')
     alert = autark.locator('[role="alert"]').first
-    expect(alert).to_be_visible(timeout=60000)
+    expect(alert).to_be_attached(timeout=60000)
+    zoom_in_on(page, dataflow["autark"])
+    expect(alert).to_be_visible(timeout=15000)
     expect(alert).to_contain_text(re.compile("WebGPU", re.I))
 
 

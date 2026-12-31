@@ -808,7 +808,10 @@ describe("zoomed out", () => {
       card().addEventListener("mousedown", pressed);
       fireEvent.mouseDown(name(), { button: 0, clientX: 7, clientY: 9, shiftKey: true });
       expect(pressed).toHaveBeenCalledTimes(1);
-      expect(pressed.mock.calls[0][0]).toMatchObject({ button: 0, clientX: 7, clientY: 9, shiftKey: true, view: window });
+      const { button, clientX, clientY, shiftKey, view } = pressed.mock.calls[0][0] as MouseEvent;
+      expect({ button, clientX, clientY, shiftKey }).toEqual({ button: 0, clientX: 7, clientY: 9, shiftKey: true });
+      // Where React Flow's drag hears the moves; compared apart, or Jest walks the whole window.
+      expect(view === window).toBe(true);
       fireEvent.mouseDown(name(), { button: 2 });
       expect(pressed).toHaveBeenCalledTimes(1);
       fireEvent.click(name());

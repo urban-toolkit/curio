@@ -58,6 +58,7 @@ from .utils import (
     save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
     wait_for_node_still,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -177,6 +178,7 @@ def _below_its_floor(header: dict) -> bool:
 def _point_at(page, node_id: str) -> None:
     """The pointer on the node's own bottom edge, its card's padding: over the
     node, on none of its controls."""
+    zoom_in_on(page, node_id)
     card = page.locator(f'[id="{node_id}resizable"]').bounding_box()
     assert card, f"{node_id}'s card is not on screen"
     page.mouse.move(card["x"] + card["width"] / 2, card["y"] + card["height"] - 2)

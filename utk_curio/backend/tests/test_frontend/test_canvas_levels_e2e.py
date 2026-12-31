@@ -162,6 +162,9 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     assert (loader["name"], loader["dataType"]) == ("Shade readings", "Table"), loader
     assert (code["name"], code["type"]) == ("Only the mornings", "Python Computation"), code
     assert (chart["name"], note["name"]) == ("Shade by hour", "Why mornings"), (chart, note)
+    # A card of 184 by 122 px has room for how the last run went and what there is to say besides.
+    assert (loader["facts"], loader["status"]) == (["Defined in code"], "Done"), loader
+    assert (code["facts"], code["status"]) == (["Gives a table"], "Done"), code
     for shown in (loader, code, chart, note):
         assert not shown["header"] and not shown["corner"], shown
         assert abs(shown["text"] - TEXT_PX) < 0.6, shown

@@ -325,7 +325,8 @@ _PUT_JS = """([id, left, top, zoom]) => {
 
 _BOXES_JS = """(id) => {
     const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom].map(Math.round); };
-    return {menu: box(document.querySelector('[role="menu"][aria-label="Node menu"]')),
+    const menu = document.querySelector('[role="menu"][aria-label="Node menu"]');
+    return {menu: box(menu), size: [menu.offsetWidth, menu.offsetHeight],
             node: box(document.getElementById(`${id}resizable`))};
 }"""
 
@@ -354,7 +355,7 @@ def test_the_menu_has_one_size_at_any_zoom_and_never_lies_over_its_node(
             expect(node_menu(page)).to_be_visible(timeout=5000)
             boxes = page.evaluate(_BOXES_JS, CHART)
             (l, t, r, b), (nl, nt, nr, nb) = boxes["menu"], boxes["node"]
-            sizes[what] = (r - l, b - t)
+            sizes[what] = tuple(boxes["size"])
             assert l >= 0 and t >= 0 and r <= window["width"] and b <= window["height"], f"{what}: the menu leaves the window: {boxes}"
             assert r <= nl or l >= nr or b <= nt or t >= nb, f"{what}: the menu lies over its node: {boxes}"
             close_node_menu(page)

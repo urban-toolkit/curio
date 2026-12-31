@@ -1112,11 +1112,14 @@ class TestWorkflowCanvas:
                 # leaves open when it runs first.
                 code_tab = node_el.locator('.nav-link[data-rr-ui-event-key="code"]')
                 if node.type in CODE_EDITOR_TYPES and "active" not in (code_tab.get_attribute("class") or ""):
-                    code_tab.click(force=True)
+                    # On the tab itself: a forced click can land on the tool rail over it.
+                    code_tab.dispatch_event("click")
                 output_area = node_el.locator("[data-curio-node-output]").filter(
                     has_text=re.compile(r"\[\d+\]:")
                 ).first
                 output_area.wait_for(state="visible", timeout=10000)
+        # The last node looked at can fill the window: the whole dataflow again.
+        _wait_for_reactflow_ready(self.page)
         self.__class__._executed_workflow = self.spec.filepath
 
     # -- 1. Node & edge counts --------------------------------------------
@@ -1247,8 +1250,9 @@ class TestWorkflowCanvas:
                     # 3. Click on the code tab (if not already active) and wait for the editor
                     is_active = "active" in (code_tab.get_attribute("class") or "")
                     if not is_active:
-                        code_tab.click(force=True)
+                        # On the tab itself: a forced click can land on the tool rail over it.
                         code_tab.wait_for(state="visible", timeout=3000)
+                        code_tab.dispatch_event("click")
                     editor = node_el.locator(".monaco-editor")
                     editor.first.wait_for(state="visible", timeout=5000)
                     assert editor.count() >= 1, (

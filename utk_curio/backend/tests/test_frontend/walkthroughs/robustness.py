@@ -290,6 +290,7 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
     expect(autark).to_contain_text("The node feeding this one", timeout=45000)
 
     # Check again while WebGPU is still missing: the panel stays.
+    zoom_in_on(page, compute_id)
     check_again = fallback.first.get_by_role("button", name=re.compile("check", re.I))
     check_again.wait_for(state="visible", timeout=5000)
     ctx.focus(check_again, hold=900)

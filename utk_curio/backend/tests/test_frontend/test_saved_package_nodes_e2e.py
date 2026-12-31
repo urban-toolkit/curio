@@ -80,6 +80,7 @@ from .utils import (
     wait_for_changes_kept,
     wait_for_dataflow_open,
     wait_for_drawer_closed,
+    zoom_in_on,
 )
 
 if TYPE_CHECKING:
@@ -229,6 +230,7 @@ def _draw_problems(page, draws: dict[str, tuple[str, str]], when: str) -> list[s
     problems = []
     for node_id, (selector, words) in draws.items():
         node = node_locator(page, node_id)
+        zoom_in_on(page, node_id)
         try:
             expect(node.locator(selector).filter(has_text=words).first).to_be_visible(timeout=15000)
         except AssertionError:

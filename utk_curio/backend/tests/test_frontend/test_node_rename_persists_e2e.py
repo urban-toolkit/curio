@@ -157,6 +157,7 @@ def test_a_renamed_node_survives_save_and_reopen(
         f"the name is gone from the node after save and reopen; "
         f"node.data.title = {reopened!r}"
     )
+    zoom_in_on(page, node_id)
     expect(_header_title(page, node_id, NEW_NAME)).to_be_visible(timeout=15000)
 
 
@@ -253,4 +254,5 @@ def test_a_renamed_node_survives_a_dashboard_layout_save(
         f"the dashboard's layout save dropped the name from the node, so the "
         f"spec on disk no longer has it; node.data.title = {survived!r}"
     )
+    zoom_in_on(page, node_id)
     expect(_header_title(page, node_id, NEW_NAME)).to_be_visible(timeout=15000)
