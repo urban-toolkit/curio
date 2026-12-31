@@ -5,9 +5,9 @@ its name over its card (``test_canvas_levels_e2e.py`` has the other nodes). At 3
 
 - the map is the one drawn before, on the same canvas element at the same size,
   and a double-click on it picks the square under the pointer;
-- nothing of Curio's lies over it, though a second map stands so close under it
-  that the second one's name falls on the first one's card: the names are drawn
-  under every node.
+- nothing of Curio's lies over it, though a second map stands 12 px of the canvas
+  under it: the second one's name takes a line in the gap between them and in
+  its own card's empty strip, and reaches neither map.
 
 It runs an Autark map, which needs WebGPU: without an adapter it fails.
 
@@ -59,9 +59,13 @@ _CANVAS_JS = """(id) => {
     return {was, size: [canvas.offsetWidth, canvas.offsetHeight], box: [box.left, box.top, box.right, box.bottom]};
 }"""
 
-_CAPTION_JS = """(id) => {
-    const b = document.querySelector(`[data-curio-caption-of="${id}"]`).getBoundingClientRect();
-    return [b.left, b.top, b.right, b.bottom];
+_BOXES_JS = """([over, under]) => {
+    const box = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.right, b.bottom]; };
+    return {
+        over: box(document.getElementById(`${over}resizable`)),
+        name: box(document.querySelector(`[data-curio-caption-of="${under}"]`)),
+        map: box(document.getElementById('autk-grammar-map-' + under)),
+    };
 }"""
 
 
@@ -70,7 +74,7 @@ def _two_maps() -> dict:
     nodes, edges = spec["dataflow"]["nodes"], spec["dataflow"]["edges"]
     first = nodes[1]
     first["title"] = "Squares"
-    # 12 px under it, so its name, about 26 px on screen, falls on the first one's card.
+    # 12 px under it, 4 on screen, where no name has room for itself alone.
     nodes.append({**first, "id": SECOND, "title": "The same squares", "y": first["y"] + first["height"] + 12})
     edges.append({**edges[0], "id": f"reactflow__edge-{DATA}out-{SECOND}in", "target": SECOND})
     return spec
@@ -108,15 +112,11 @@ def test_zoomed_out_a_map_is_still_drawn_and_picked_with_nothing_over_it(
     now = page.evaluate(_CANVAS_JS, MAP)
     assert now["was"] and now["size"] == before["size"], f"the map was made again: {before} then {now}"
 
-    # The second one's name does reach the first one's canvas, which is what shows there.
-    left, top, right, bottom = now["box"]
-    name_left, name_top, _name_right, _name_bottom = page.evaluate(_CAPTION_JS, SECOND)
-    at = [name_left + 30, (name_top + bottom) / 2]
-    assert name_top < bottom - 2 and left < at[0] < right, (now, name_left, name_top)
-    assert page.evaluate(
-        "([id, x, y]) => document.elementFromPoint(x, y) === document.getElementById('autk-grammar-map-' + id)", [MAP, *at]
-    ), "the second map's name lies over the first map"
+    # The second one's name stands between the first one's card and its own map.
+    boxes = page.evaluate(_BOXES_JS, [MAP, SECOND])
+    assert boxes["over"][3] - 1 <= boxes["name"][1] and boxes["name"][3] <= boxes["map"][1] + 1, boxes
 
+    left, top, right, bottom = now["box"]
     page.mouse.dblclick((left + right) / 2, (top + bottom) / 2)
     lit = _wait_for(lambda: _lit_names(page), ["middle"])
     assert lit == ["middle"], f"a double-click on the middle of the map lit {lit}"

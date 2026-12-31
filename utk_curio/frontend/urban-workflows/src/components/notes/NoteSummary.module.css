@@ -16,8 +16,11 @@
 
 .heading {
   flex: none;
-  max-height: 2.6em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   overflow: hidden;
+  hyphens: auto;
   overflow-wrap: anywhere;
   font-weight: 700;
 }

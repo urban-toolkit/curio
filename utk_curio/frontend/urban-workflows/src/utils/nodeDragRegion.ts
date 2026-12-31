@@ -1,25 +1,17 @@
 import type { Node } from "reactflow";
 
-/** On a node's name over its chart or map (NodeCaption), which lies outside the
- *  node's element: the node's id. */
-export const CAPTION_OF_ATTR = "data-curio-caption-of";
-
 /**
  * Whether a press on `target` would drag the node `nodeEl`: React Flow's own
  * rule (its useDrag filter), nothing from the target up to the node marked
  * `nodrag`. Editors, outputs, charts, maps and the connection dots carry it, so
  * they keep their own gestures there. The rule reads `nodrag` only, so it finds
- * the same region on a node that cannot drag, as on a read-only canvas. A node's
- * name over its chart or map is of its region too (NodeCaption).
+ * the same region on a node that cannot drag, as on a read-only canvas.
  */
 export function isNodeDragRegion(target: EventTarget | null, nodeEl: Element | null): boolean {
-    if (!(target instanceof Element) || !nodeEl) return false;
-    const caption = target.closest(`[${CAPTION_OF_ATTR}]`);
-    const nodeId = nodeEl.closest(".react-flow__node")?.getAttribute("data-id");
-    const region = caption && caption.getAttribute(CAPTION_OF_ATTR) === nodeId ? caption : nodeEl;
+    if (!(target instanceof Element) || !nodeEl || !nodeEl.contains(target)) return false;
     for (let el: Element | null = target; el; el = el.parentElement) {
         if (el.classList.contains("nodrag")) return false;
-        if (el === region) return true;
+        if (el === nodeEl) return true;
     }
     return false;
 }

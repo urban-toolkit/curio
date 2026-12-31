@@ -254,8 +254,9 @@ describe("the keyboard in a menu", () => {
     { id: "delete", label: "Delete" },
   ];
 
-  /** A menu that opens over a page with a field, which had the focus. */
-  function openOver(onSelect: (id: string) => void = jest.fn()) {
+  /** A menu that opens over a page with a field, which had the focus: by its
+   *  key, or with the mouse. */
+  function openOver(onSelect: (id: string) => void = jest.fn(), by: "key" | "mouse" = "key") {
     function Page() {
       const [open, setOpen] = React.useState(false);
       const [renaming, setRenaming] = React.useState(false);
@@ -283,10 +284,22 @@ describe("the keyboard in a menu", () => {
     render(<Page />);
     const card = screen.getByRole("button", { name: "card" });
     act(() => card.focus());
+    if (by === "key") fireEvent.keyDown(card, { key: "ContextMenu" });
+    else fireEvent.pointerDown(card, { button: 2 });
     fireEvent.contextMenu(card);
     return card;
   }
   const row = (name: string) => screen.getByRole("menuitem", { name });
+
+  test("opened with the mouse, it rings no row, and its keys work at once", async () => {
+    const card = openOver(jest.fn(), "mouse");
+    expect(screen.getByRole("menu")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(row("Rename")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(card).toHaveFocus();
+  });
 
   test("the menu takes the focus at its first row that can be chosen, and the arrows, Home and End move it", async () => {
     openOver();

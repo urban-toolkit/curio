@@ -30,6 +30,15 @@ describe("nodeRunKey", () => {
     expect(nodeRunKey("return 1", [])).toBe("return 1");
   });
 
+  test("line ends alone change no key: a file's from Windows are the editor's own once it is open", () => {
+    const code = "import pandas as pd\n\nreturn [!! season !!]";
+    for (const other of [code.replace(/\n/g, "\r\n"), code.replace("\n", "\r\n")]) {
+      expect(nodeRunKey(other)).toBe(nodeRunKey(code));
+      expect(nodeRunKey(other, [season])).toBe(nodeRunKey(code, [season]));
+    }
+    expect(nodeRunKey(`${code}\n`)).not.toBe(nodeRunKey(code));
+  });
+
   test("a changed value changes the key, the same value does not", () => {
     const before = nodeRunKey("x = [!! season !!]", [season]);
     expect(nodeRunKey("x = [!! season !!]", [{ ...season }])).toBe(before);

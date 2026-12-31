@@ -6,7 +6,8 @@ gestures is checked here:
 
 1. At 35% and at 16% each kind of node shows what its card has room for, its
    text at one size on screen; at 75% it is whole. A chart keeps its output, with
-   its name over its card and nothing over the chart.
+   its name over its card and nothing over the chart. One that stands close under
+   another has its name on a line between the two, which reaches neither chart.
 2. The name over a chart is the node's: a click selects it, a drag moves it, a
    right-click opens its menu and a double-click zooms onto it.
 3. A wheel past 50% while somebody types keeps their editor, what they typed and
@@ -53,6 +54,10 @@ pytestmark = pytest.mark.accounts
 
 SCREENSHOT_STEM = "canvas-levels"
 LOADER, CODE, CHART, NOTE, FOLDED = "levels-loader", "levels-code", "levels-chart", "levels-note", "levels-folded"
+#: A chart 80 px of the canvas under the other, as the examples stack theirs.
+BELOW = "levels-chart-below"
+#: Where a card's own strip ends, over its chart: its padding, its header and the gap under it.
+STRIP = 42
 #: A card's box in the canvas's own px, and the gap between two.
 WIDTH, HEIGHT, STEP = 525, 350, 625
 #: The one size of a summary's text on screen, in px.
@@ -74,12 +79,13 @@ def _dataflow() -> dict:
         _node(LOADER, "curio.builtin/data-loading", "Shade readings", (0, 0), ROWS),
         _node(CODE, "curio.builtin/python-computation", "Only the mornings", (STEP, 0), "return input_0[input_0.hour < 12]\n"),
         _node(CHART, "curio.builtin/vis-vega", "Shade by hour", (2 * STEP, 0), BARS),
+        _node(BELOW, "curio.builtin/vis-vega", "The same hours", (2 * STEP, HEIGHT + 80), BARS),
         _node(NOTE, "curio.builtin/note", "Why mornings", (0, 450), "- The park closes at noon."),
         {**_node(FOLDED, "curio.builtin/python-computation", "Folded away", (STEP, 450), "return [1]\n"), "minimized": True},
     ]
     for node in nodes:
         node.update(width=WIDTH, height=HEIGHT)
-    return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), _edge(CODE, CHART)])
+    return _spec("Levels of detail", nodes, [_edge(LOADER, CODE), _edge(CODE, CHART), _edge(CODE, BELOW)])
 
 
 def _enter(page, app_frontend, current_server, username: str) -> None:
@@ -149,12 +155,29 @@ def _shown(page, node_id: str) -> dict:
     return page.evaluate(_SHOWN_JS, node_id)
 
 
+def _name_between_two_charts(page, zoom: float) -> None:
+    """The lower chart's name can be read, on a line between the upper chart's
+    card and the lower one's own chart."""
+    upper, lower = _shown(page, CHART), _shown(page, BELOW)
+    assert lower["name"] == "The same hours" and 9 <= lower["text"] <= TEXT_PX + 0.6, lower
+    assert not lower["icon"] and lower["type"] is None, lower
+    (_l, top, right, bottom), card = lower["stand"], lower["card"]
+    assert top >= upper["card"][3] - 1, f"at {zoom:.0%} the lower chart's name reaches the upper one: {upper} {lower}"
+    assert bottom <= card[1] + (STRIP + 1) * zoom + 1 and right <= card[2] + 1, f"at {zoom:.0%} its name reaches its own chart: {lower}"
+
+
 def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, "levels_shown")
+    # Never run, a node has nothing to be out of date, though the canvas has yet to run it.
+    _at(page, 0.35)
+    assert _shown(page, CODE)["status"] == "Not run yet", _shown(page, CODE)
+    expect(page.locator("[data-curio-node-summary] [data-curio-node-mark]")).to_have_count(0)
+
     run_all_and_wait(page)
-    wait_for_node_done(page, CHART, node_type="vis-vega")
+    for node_id in (CHART, BELOW):
+        wait_for_node_done(page, node_id, node_type="vis-vega")
     park_pointer(page)
 
     _at(page, 0.35)
@@ -175,6 +198,7 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
     # The chart's name stands over its card, no wider than it.
     (left, top, right, _bottom), (l, _t, r, b) = chart["card"], chart["stand"]
     assert b <= top + 1 and l >= left - 1 and r <= right + 1, chart
+    _name_between_two_charts(page, 0.35)
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="summaries", fit_reactflow=False)
 
     # A card of 84 by 56 px: the icon and the name, still as large.
@@ -183,6 +207,7 @@ def test_each_node_shows_what_its_card_has_room_for_at_one_size_on_screen(
         shown = _shown(page, node_id)
         assert shown["icon"] and shown["name"] == name and abs(shown["text"] - TEXT_PX) < 0.6, shown
         assert shown["plays"] == [] and shown["status"] is None and shown["facts"] == [], shown
+    _name_between_two_charts(page, 0.16)
     save_workflow_test_screenshot(page, SCREENSHOT_STEM, test_name="far-out", fit_reactflow=False)
 
     # Nearer, everything has room: what the node gives, and how its run went.
@@ -231,7 +256,8 @@ def test_the_name_over_a_chart_is_the_nodes_to_click_drag_and_open(
     assert abs(after["x"] - before["x"] - 100) < 12 and abs(after["y"] - before["y"] - 200) < 12, (before, after)
     # Its name goes with it.
     (left, top, _r, _b), (l, _t, _r2, b) = (_shown(page, CHART)[part] for part in ("card", "stand"))
-    assert abs(l - left) < 1.5 and 0 <= top - b + 1 < 15, _shown(page, CHART)
+    # From the card's edge on, past its stripe.
+    assert abs(l - left) < 2.5 and 0 <= top - b + 1 < 15, _shown(page, CHART)
 
     name.click(button="right")
     expect(node_menu(page)).to_be_visible(timeout=5000)

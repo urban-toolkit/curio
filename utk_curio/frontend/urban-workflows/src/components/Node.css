@@ -108,7 +108,7 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
 }
 
 /* A node's header, on the canvas and in a notebook cell (NodeHeader): Play, the
-   node's icon, its name over what it is, its pin and its pills, then the word
+   node's icon, its pin, its name over what it is and its pills, then the word
    for its last run at the right end. While the pointer is over the node, or the
    node is selected, holds the focus or has its menu open, its tools take that
    word's place, and nothing else that shows at rest moves. */
@@ -281,8 +281,8 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   width: max-content;
 }
 
-/* Two arrangements at rest. With a pill or a pin after the name, the hidden
-   tools keep their room in the row. Without, they leave the row to the name and
+/* Two arrangements at rest. With a pill after the name, the hidden tools keep
+   their room in the row. Without, they leave the row to the name and
    wait at the place they show in. */
 .curio-node-card:not(:hover, :focus-within, .is-selected, .has-menu)
   .curio-node-header:not([data-curio-keeps-room]) .curio-node-tools {
@@ -304,8 +304,8 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
   display: none;
 }
 
-/* Beside a pill or a pin the hidden word keeps its room too, or one wider than
-   the tools would let the pill move as it goes. */
+/* Beside a pill the hidden word keeps its room too, or one wider than the
+   tools would let the pill move as it goes. */
 .curio-node-card:is(:hover, :focus-within, .is-selected, .has-menu)
   .curio-node-header[data-curio-keeps-room] .curio-node-status {
   display: block;
@@ -446,9 +446,16 @@ div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed
     0 0 0 calc(4.5px / var(--curio-zoom)) var(--curio-node-accent) !important;
 }
 
-/* A name's field has its width though the card is a small one. */
+/* A picture's name stands over its card (NodeCaption), and a name's field has its
+   width though the card is a small one. */
+.curio-node-card:has(> [data-curio-caption-of]),
 [data-curio-far] .curio-node-card:has([data-curio-node-summary] input) {
   overflow: visible;
+}
+
+/* A dot is pressed through no name. */
+[data-curio-far] .react-flow__handle {
+  z-index: 1;
 }
 
 /* A node's menu has one width, whatever its rows say (NodeMenu): a long name in

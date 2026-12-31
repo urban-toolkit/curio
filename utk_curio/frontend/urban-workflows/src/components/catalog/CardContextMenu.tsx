@@ -8,6 +8,13 @@ import menuStyles from "../menus/darkMenu.module.css";
 /** Space kept between a menu and the window's edges. */
 export const WINDOW_MARGIN = 8;
 
+/** Whether what a person did last was at the keyboard: a menu they open then
+ *  starts on its first row, and one the mouse opens on none, whose ring would
+ *  read as a choice. */
+let atTheKeyboard = false;
+window.addEventListener("keydown", () => void (atTheKeyboard = true), true);
+window.addEventListener("pointerdown", () => void (atTheKeyboard = false), true);
+
 /** *start* moved back just enough for *size* to end inside *limit*, but
  *  never past the margin at its start. */
 export function fitInside(start: number, size: number, limit: number): number {
@@ -135,7 +142,7 @@ export const CardContextMenu: React.FC<CardContextMenuProps> = ({
 
   useLayoutEffect(() => {
     const before = document.activeElement;
-    rows()[0]?.focus({ preventScroll: true });
+    ((atTheKeyboard && rows()[0]) || panelRef.current)?.focus({ preventScroll: true });
     return () => {
       if (pressedElsewhere.current) return;
       // Once the menu is gone, unless what was chosen took the focus, as the
@@ -181,6 +188,7 @@ export const CardContextMenu: React.FC<CardContextMenuProps> = ({
       ref={panelRef}
       role="menu"
       aria-label={ariaLabel}
+      tabIndex={-1}
       data-curio-card-context-menu="true"
       className={menuStyles.panel}
       onKeyDown={onKeyDown}

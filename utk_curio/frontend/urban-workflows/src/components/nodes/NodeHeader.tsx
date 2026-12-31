@@ -50,16 +50,16 @@ export interface NodeHeaderProps {
 
 /**
  * A node's header, on the canvas and in a notebook cell alike: Play, the
- * node's icon, its name over what it is, its pin, its pills, and at the right
+ * node's icon, its pin, its name over what it is, its pills, and at the right
  * end the word for its last run.
  *
  * While the pointer is over the node, or the node is selected or holds the
- * focus, its tools take that word's place: the pencil after the name and its
- * pin, and at the end the editor's tabs, Minimize, the node's menu and, set apart,
- * Delete node (Node.css). What shows at rest stays where it is. So a name
- * alone in its row runs on to the word, and the tools cut it as they show; one
- * with a pill or a pin after it stops where the tools leave it, or a press
- * aimed at the pill would land beside it.
+ * focus, its tools take that word's place: the pencil after the name, and at the
+ * end the editor's tabs, Minimize, the node's menu and, set apart, Delete node
+ * (Node.css). What shows at rest stays where it is. So a name with nothing after
+ * it runs on to the word, and the tools cut it as they show; one with a pill
+ * after it stops where the tools leave it, or a press aimed at the pill would
+ * land beside it.
  */
 export function NodeHeader({
     headerRef,
@@ -89,11 +89,16 @@ export function NodeHeader({
         <div
             className="curio-node-header"
             ref={headerRef}
-            data-curio-keeps-room={pills || pinned ? "true" : undefined}
+            data-curio-keeps-room={pills ? "true" : undefined}
             style={inert ? { pointerEvents: "none" } : undefined}
         >
             {run ? <NodeRunControls {...run} part="play" /> : null}
             <NodeIconTile descriptor={descriptor} tooltip={typeTooltip} mark={executed ? "done" : null} dataType={dataType} />
+            {pinned ? (
+                <span className="curio-node-pin" role="img" aria-label="Pinned to the dashboard" data-tooltip="Pinned to the dashboard">
+                    <FontAwesomeIcon icon={faThumbtack} aria-hidden />
+                </span>
+            ) : null}
             <EditableNodeHeaderLabel
                 displayLabel={name}
                 typeLine={typeLine}
@@ -103,11 +108,6 @@ export function NodeHeader({
                 onLabelCommit={(label) => onRename?.(label)}
                 keywordHighlighted={keywordHighlighted}
             />
-            {pinned ? (
-                <span className="curio-node-pin" role="img" aria-label="Pinned to the dashboard" data-tooltip="Pinned to the dashboard">
-                    <FontAwesomeIcon icon={faThumbtack} aria-hidden />
-                </span>
-            ) : null}
             {onRename && !fit.bare ? (
                 <HeaderIconButton
                     icon={faPen}

@@ -1,43 +1,92 @@
-/* A node's name over its chart or map while the canvas is zoomed out. 1em is
-   11 px on screen at any zoom, as in its summary (NodeSummary.module.css). */
-.caption {
+/* The name of a chart, a map or images while the canvas is zoomed out, in free
+   room alone (NodeCaption). 1em is 11 px on screen at any zoom, as in a
+   summary (NodeSummary.module.css). */
+.over,
+.line {
+  /* Each set on the element, in the canvas's px. */
+  --curio-caption-room: 0px;
+  --curio-caption-dot: 0px;
   position: absolute;
-  top: 0;
   left: 0;
-  container-type: inline-size;
-  /* React Flow's layer takes no press. */
-  pointer-events: all;
-  /* A finger's drag is the node's, as on its card. */
-  touch-action: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
   font-family: var(--curio-font-family);
   font-size: calc(11px / var(--curio-zoom, 1));
   line-height: 1.3;
   color: var(--curio-text-primary);
 }
 
-.line {
-  display: flex;
-  align-items: center;
+/* Over the card and the dot on its top edge, as wide as the card, with room over
+   the icon for its mark. */
+.over {
+  right: 0;
+  bottom: calc(100% + var(--curio-caption-dot));
+  container-type: inline-size;
   gap: 0.5em;
-  /* Room for the mark on the icon's corner. */
   padding: 0.5em 0 0.35em;
+  /* It is read over the edges and the scenario boxes behind it. */
+  text-shadow:
+    0 0 0.2em var(--curio-page-bg),
+    0 0 0.2em var(--curio-page-bg),
+    0 0 0.2em var(--curio-page-bg);
 }
 
-/* One line: a type that does not fit beside the name wraps out of sight. */
+/* A line at the card's top edge, like the tab of a folder. It ends where the
+   card's empty strip does, 42 px down, and starts in the gap over the card, as
+   high as a line is or as the two leave room for. */
+.line {
+  --curio-caption-tall: min(1.5em, calc(var(--curio-caption-room) + 42px));
+  top: calc(42px - var(--curio-caption-tall));
+  max-width: 100%;
+  height: var(--curio-caption-tall);
+  gap: 0.35em;
+  padding: 0 0.5em 0 0.35em;
+  font-size: min(calc(11px / var(--curio-zoom, 1)), calc((var(--curio-caption-room) + 42px) / 1.15));
+  line-height: 1.15;
+  /* The card's own, which is dark on a node a keyword highlights. */
+  background: inherit;
+  border-radius: 0.45em 0.45em 0 0;
+}
+
+:global(.curio-node-card.is-highlighted) > .line {
+  color: var(--curio-text-on-dark);
+}
+
+/* The card's ring goes around the line too, but not between the two. */
+:global([data-curio-far] .curio-node-card.is-selected) > .line {
+  box-shadow: 0 0 0 calc(2px / var(--curio-zoom)) var(--curio-node-accent);
+  clip-path: inset(-1em -1em 0 -1em);
+}
+
+:global([data-curio-far] .curio-node-card[data-curio-node-status="error"]) > .line {
+  box-shadow: 0 0 0 calc(2.5px / var(--curio-zoom)) var(--curio-danger-text);
+  clip-path: inset(-1em -1em 0 -1em);
+}
+
 .words {
-  flex: 1;
   min-width: 0;
-  height: 1.3em;
   display: flex;
-  flex-wrap: wrap;
   column-gap: 0.6em;
   overflow: hidden;
 }
 
-.words:has(input) {
+/* One line: a type that does not fit beside the name wraps out of sight. */
+.over .words {
+  flex: 1;
+  flex-wrap: wrap;
+  height: 1.3em;
+}
+
+.over .words:has(input),
+.line .words:has(input) {
   flex: none;
   width: 16em;
   height: auto;
+}
+
+.line:has(input) {
+  max-width: none;
 }
 
 .name,

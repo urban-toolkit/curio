@@ -64,6 +64,7 @@ export function NodeSummary({
   const box = useRef<HTMLDivElement>(null);
   useSized(box);
   const dataType = loads && dataTypeVisual(loads.dataType);
+  const said = facts();
   return (
     <div ref={box} className={styles.summary} {...{ [SUMMARY_ATTR]: "true" }}>
       <div className={styles.inner}>
@@ -89,11 +90,15 @@ export function NodeSummary({
             ) : null}
           </span>
         </div>
-        {facts().map((fact, at) => (
-          <span key={at} className={`${styles.fact} ${styles.more}`} data-curio-summary-fact="true" data-tooltip={fact}>
-            {fact}
-          </span>
-        ))}
+        {said.length > 0 ? (
+          <div className={styles.facts}>
+            {said.map((fact, at) => (
+              <span key={at} className={styles.fact} data-curio-summary-fact="true" data-tooltip={fact}>
+                {fact}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {status ? (
           <span className={`${styles.fact} curio-node-status-${status.tone}`} data-curio-summary-status="true">
             {status.text}

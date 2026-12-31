@@ -222,7 +222,7 @@ def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
             check(_same(box, pointed["still"][part]), f"{part} moved from {box} to {pointed['still'][part]}")
         pin = rest["still"]["pin"]
         check((pin is not None) == pinned, f"its pin is {pin}")
-        check(not pin or 0 <= pin[0] - rest["title"][2] <= 8, f"its pin, {pin}, stands apart from its name, {rest['title']}")
+        check(not pin or 0 <= rest["title"][0] - pin[2] <= 8, f"its pin, {pin}, stands apart from its name, {rest['title']}")
         for part in ("title", "type"):
             start = [rest[part][k] for k in (0, 1, 3)], [pointed[part][k] for k in (0, 1, 3)]
             check(_same(*start), f"the {part} moved from {rest[part]} to {pointed[part]}")
@@ -231,7 +231,7 @@ def test_nothing_moves_as_the_pointer_arrives_but_the_status_which_gives_way(
         if node_id == PYTHON:
             check(rest["status"] == "Done", f"at rest it says {rest['status']!r}")
         # At rest a name shows whole where the row has room; beside the tools it keeps its floor.
-        if width == 525 and not pinned:
+        if width == 525:
             check(rest["titleShown"] >= rest["titleWhole"], f"at rest its name shows {rest['titleShown']} of {rest['titleWhole']} px")
         check(rest["titleShown"] >= pointed["titleShown"], "its name shows more under the pointer than at rest")
         floor = min(TITLE_FLOOR_PX, pointed["titleWhole"]) - 1

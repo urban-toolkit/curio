@@ -444,7 +444,10 @@ export const NodeContainer = ({
     const liveCode = code ?? data.code ?? data.defaultCode;
     const widgetsKey = loadsSome ? JSON.stringify([data.widgets ?? null, data.datasetWidgets ?? null]) : "";
     const loads = useMemo(() => loadsSome ? loadedByNode(data, liveCode, {
-        dataset: (id) => datasetsById?.get(id),
+        dataset: (id) => {
+            const listed = datasetsById?.get(id);
+            return listed && { title: listed.title, format: listed.formatGuessed ? undefined : listed.format };
+        },
         ran: givenType,
         gives: packageDescriptor?.outputPorts.flatMap((port) => port.types),
     }) : undefined,
@@ -1042,7 +1045,7 @@ export const NodeContainer = ({
                 {!noContent && !dashboardOn && !shownMinimized ? (
                     <WhenFar always={renaming === "summary"}>
                         {held ? null : inPicture ? (
-                            <NodeCaption {...standIn} nodeId={nodeId} card={resizableRef} width={boxWidth} />
+                            <NodeCaption {...standIn} nodeId={nodeId} />
                         ) : isNoteType(data.nodeType) ? (
                             <NoteSummary {...standIn} data={data} />
                         ) : (

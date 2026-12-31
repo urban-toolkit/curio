@@ -55,6 +55,13 @@
   font-size: 0.5em;
 }
 
+/* Before a name: as tall as its letters. */
+.markAlone {
+  position: static;
+  flex: none;
+  font-size: 0.6em;
+}
+
 /* The type of data a loader loads, on the corner under the mark. */
 .badge {
   position: absolute;

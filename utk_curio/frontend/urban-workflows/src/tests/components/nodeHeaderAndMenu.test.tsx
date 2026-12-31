@@ -34,12 +34,13 @@ const mockCollab: { role: string | null } = { role: null };
 jest.mock("../../providers/CollaborationProvider", () => ({ useCollab: () => mockCollab }));
 jest.mock("../../providers/ToastProvider", () => ({ useToastContext: () => ({ showToast: jest.fn() }) }));
 const mockProducers = new Map<string, any>();
+const mockDatasets = new Map<string, any>();
 jest.mock("../../providers/DatasetPaletteContext", () => ({
   useDatasetPalette: () => ({
     datasetRevealId: null,
     setDatasetRevealId: jest.fn(),
     installedComputedByProducer: mockProducers,
-    datasetsById: new Map(),
+    datasetsById: mockDatasets,
   }),
 }));
 const mockRequests: { dataflowId: string; viewer: string; requests: any[] } = { dataflowId: "d1", viewer: "editor", requests: [] };
@@ -162,15 +163,18 @@ function Editor() {
 /** What reaches the node from what is drawn in it, as React Flow and the room's lock hear it. */
 const heard = { onClick: jest.fn(), onKeyDown: jest.fn(), onFocus: jest.fn(), onContextMenu: jest.fn() };
 
-/** React Flow's own element, of a test that draws in its layers. */
-let flowElement: HTMLDivElement | null = null;
+/** What else stands on the canvas, and its zoom. */
+let canvas: { around: any[]; zoom: number } = { around: [], zoom: 1 };
+beforeEach(() => {
+  canvas = { around: [], zoom: 1 };
+});
 
-/** React Flow holds the node, as the canvas's store does. */
+/** React Flow holds them and the node, as the canvas's store does. */
 function Holds({ data }: { data: any }) {
   const store = useStoreApi();
   useLayoutEffect(() => {
-    store.getState().setNodes([{ id: "n1", position: { x: 40, y: 90 }, data }]);
-    if (flowElement) store.setState({ domNode: flowElement });
+    store.getState().setNodes([{ id: "n1", position: { x: 0, y: 1000 }, width: 525, height: 350, data }, ...canvas.around]);
+    store.setState({ transform: [0, 0, canvas.zoom] });
   }, [store, data]);
   return null;
 }
@@ -296,16 +300,12 @@ describe("what the header says", () => {
     expect(running()).toBeNull();
   });
 
-  test("the pin, and keeps its tools' room beside a pin or a pill, which then never moves", () => {
-    const { unmount } = draw();
-    expect(header()).not.toHaveAttribute("data-curio-keeps-room");
-    unmount();
+  test("the pin, before the name, which has the rest of the row; beside a pill its tools keep their room, so it never moves", () => {
     mockFlow.dashboardPins = { n1: true };
     const pinned = draw();
-    // Right after the name, with nothing hidden between them.
-    expect(within(header()).getByRole("img", { name: "Pinned to the dashboard" }).previousElementSibling)
+    expect(within(header()).getByRole("img", { name: "Pinned to the dashboard" }).nextElementSibling)
       .toHaveAttribute("data-curio-node-title-box");
-    expect(header()).toHaveAttribute("data-curio-keeps-room", "true");
+    expect(header()).not.toHaveAttribute("data-curio-keeps-room");
     pinned.unmount();
     mockFlow.dashboardPins = {};
     mockProducers.set("n1", { id: "computed.n1", title: "Parks", format: "parquet", origin: "computed" });
@@ -607,6 +607,14 @@ describe("zoomed out", () => {
     expect(summary()!.querySelector("[data-curio-node-mark]")?.getAttribute("data-curio-node-mark") ?? null).toBe(mark);
   });
 
+  test("a node that never ran has no mark, though the canvas has yet to run it", () => {
+    mockFlow.nodeExecStatus = { n1: "stale" };
+    draw();
+    zoom(0.3);
+    expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent("Not run yet");
+    expect(summary()!.querySelector("[data-curio-node-mark]")).toBeNull();
+  });
+
   const facts = () => Array.from(summary()!.querySelectorAll("[data-curio-summary-fact]"), (fact) => fact.textContent);
 
   test("says its first settings and what it gives", () => {
@@ -628,6 +636,21 @@ describe("zoomed out", () => {
     expect(badge("data-curio-summary-icon")).toHaveAttribute("data-curio-data-type", "csv");
     expect(summary()!.querySelector("[data-curio-summary-data-type]")).toHaveTextContent("CSV");
     expect(facts()).toEqual(["trips.csv", "File"]);
+  });
+
+  test("a loader says the format its dataset has in the catalog, and none that is a guess", () => {
+    const code = 'return curio_load_data("data.x.parks")';
+    const type = () => summary()!.querySelector("[data-curio-summary-data-type]")?.textContent ?? null;
+    mockDatasets.set("data.x.parks", { id: "data.x.parks", title: "Chicago parks", format: "geojson" });
+    const { unmount } = draw({ code });
+    zoom(0.3);
+    expect([type(), facts()]).toEqual(["GeoJSON", ["Chicago parks", "Data Catalog"]]);
+    unmount();
+    // Not on this machine, nor in the Data Catalog: the server lists it as a table.
+    mockDatasets.set("data.x.parks", { id: "data.x.parks", title: "data.x.parks@1", format: "csv", formatGuessed: true });
+    draw({ code });
+    expect([type(), facts()]).toEqual([null, ["data.x.parks@1", "Data Catalog"]]);
+    mockDatasets.clear();
   });
 
   test("a type its manifest names no icon for has no badge, and nor has a node that loads nothing", () => {
@@ -761,36 +784,59 @@ describe("zoomed out", () => {
     expect(summary()).toBeNull();
   });
 
-  describe("the name over a chart, a map or images", () => {
+  describe("the name of a chart, a map or images", () => {
     const caption = () => document.querySelector<HTMLElement>("[data-curio-caption-of]");
     const name = () => caption()!.querySelector("[data-curio-summary-name]")!;
-    beforeEach(() => {
-      flowElement = document.createElement("div");
-      flowElement.innerHTML = '<div class="react-flow__edgelabel-renderer"></div>';
-      document.body.appendChild(flowElement);
-    });
-    afterEach(() => {
-      flowElement!.remove();
-      flowElement = null;
-    });
     const drawPicture = (over = {}) => {
-      draw({ title: "Shade by hour", nodeType: HEAT }, { drawsPicture: true, output: { code: "success", content: "" }, ...over });
+      const drawn = draw(
+        { title: "Shade by hour", nodeType: HEAT },
+        { drawsPicture: true, output: { code: "success", content: "" }, ...over },
+      );
       showPane("output");
       zoom(0.3);
+      return drawn;
     };
 
-    test("says what it is and how its last run went, outside its card and as wide", () => {
+    test("says what it is and how its last run went, and is part of its card, which hears its presses", () => {
       mockFlow.nodeExecStatus = { n1: "stale" };
       drawPicture();
-      expect(card()).not.toContainElement(caption());
+      expect(card()).toContainElement(caption());
       expect(name()).toHaveTextContent("Shade by hour");
       expect(caption()!.querySelector("[data-curio-summary-type]")).toHaveTextContent("Heat · Maps");
       expect(caption()!.querySelector("[data-curio-node-mark]")).toHaveAttribute("data-curio-node-mark", "stale");
-      expect(caption()!.style.width).toBe("525px");
-      expect(caption()!.style.transform).toContain("translate(40px, 90px)");
       expect(caption()!.querySelector("button, .curio-node-play")).toBeNull();
+      press(name());
+      expect(heard.onClick).toHaveBeenCalledTimes(1);
       zoom(0.8);
       expect(caption()).toBeNull();
+    });
+
+    // A node over it, *gap* px of the canvas above its card.
+    const above = (gap: number, more = {}) => ({
+      id: "n2", position: { x: 100, y: 650 - gap }, width: 525, height: 350, data: {}, ...more,
+    });
+    test.each([
+      ["nothing stands over it", 0.3, [], "over"],
+      ["a node far enough over it", 0.3, [above(100)], "over"],
+      ["a node close over it", 0.16, [above(80)], "line"],
+      ["a gap that the empty strip of its card adds to", 0.117, [above(60)], "line"],
+      ["a node that overlaps it, and a strip as high as a line", 0.3, [above(-40)], "line"],
+      ["no room for a line", 0.1, [above(6)], null],
+      ["a node close over it but beside", 0.1, [above(6, { position: { x: 525, y: 644 } })], "over"],
+      ["one that is hidden", 0.1, [above(6, { hidden: true })], "over"],
+      ["one under it", 0.1, [above(-900)], "over"],
+    ])("with %s, it stands where it has room", (_what, at, around, place) => {
+      canvas = { around, zoom: at };
+      drawPicture();
+      if (place === null) {
+        expect(caption()).not.toBeVisible();
+        return;
+      }
+      expect(caption()).toHaveClass(place);
+      expect(name()).toHaveTextContent("Shade by hour");
+      // On a line there is room for its mark and its name.
+      expect(caption()!.querySelectorAll("[data-curio-node-mark]")).toHaveLength(1);
+      expect(caption()!.querySelectorAll("[data-curio-summary-icon], [data-curio-summary-type]")).toHaveLength(place === "over" ? 2 : 0);
     });
 
     test.each([
@@ -802,52 +848,20 @@ describe("zoomed out", () => {
       expect(summary()!.querySelector("[data-curio-summary-status]")).toHaveTextContent(word);
     });
 
-    test("a press on it is made on the node, whose drag listens there, and a click on it is the node's", () => {
-      drawPicture();
-      const pressed = jest.fn();
-      card().addEventListener("mousedown", pressed);
-      fireEvent.mouseDown(name(), { button: 0, clientX: 7, clientY: 9, shiftKey: true });
-      expect(pressed).toHaveBeenCalledTimes(1);
-      const { button, clientX, clientY, shiftKey, view } = pressed.mock.calls[0][0] as MouseEvent;
-      expect({ button, clientX, clientY, shiftKey }).toEqual({ button: 0, clientX: 7, clientY: 9, shiftKey: true });
-      // Where React Flow's drag hears the moves; compared apart, or Jest walks the whole window.
-      expect(view === window).toBe(true);
-      fireEvent.mouseDown(name(), { button: 2 });
-      expect(pressed).toHaveBeenCalledTimes(1);
-      fireEvent.click(name());
-      expect(heard.onClick).toHaveBeenCalledTimes(1);
-      expect(caption()).toHaveClass("nopan");
-    });
-
-    test("a dataset dropped on it is dropped on the node", () => {
-      drawPicture();
-      const heardOnCard = jest.fn((event: Event) => event.preventDefault());
-      for (const type of ["dragover", "drop"]) card().addEventListener(type, heardOnCard);
-      // jsdom has no DragEvent.
-      const real = (window as any).DragEvent;
-      (window as any).DragEvent = MouseEvent;
-      try {
-        expect(fireEvent.dragOver(name())).toBe(false);
-        expect(fireEvent.drop(name())).toBe(false);
-      } finally {
-        (window as any).DragEvent = real;
-      }
-      expect(heardOnCard.mock.calls.map(([event]) => event.type)).toEqual(["dragover", "drop"]);
-    });
-
-    test("a right-click on it opens the node's menu, whose Rename opens the field there", async () => {
-      drawPicture();
-      fireEvent.contextMenu(name(), { clientX: 20, clientY: 20 });
-      expect(rows()[0]).toBe("Run this node");
-      await act(async () => choose("Rename"));
-      expect(caption()).toContainElement(field());
-      const pressed = jest.fn();
-      card().addEventListener("mousedown", pressed);
-      fireEvent.mouseDown(field()!, { button: 0 });
-      expect(pressed).not.toHaveBeenCalled();
-      await userEvent.keyboard("Shadow{Enter}");
-      expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Shadow" })]]);
-    });
+    test.each([["over it", 0.3, []], ["nowhere to stand", 0.1, [above(6)]]])(
+      "a right-click opens the node's menu, whose Rename opens the field there, with room %s", async (_where, at, around) => {
+        canvas = { around, zoom: at };
+        drawPicture();
+        fireEvent.contextMenu(card(), { clientX: 20, clientY: 20 });
+        expect(rows()[0]).toBe("Run this node");
+        await act(async () => choose("Rename"));
+        expect(caption()).toContainElement(field());
+        expect(field()).toBeVisible();
+        expect(field()).toHaveFocus();
+        await userEvent.keyboard("Shadow{Enter}");
+        expect(mockFlow.updateDataNode.mock.calls).toEqual([["n1", expect.objectContaining({ title: "Shadow" })]]);
+      },
+    );
   });
 
   test("a node whose output is no picture has a summary, whatever pane shows", () => {

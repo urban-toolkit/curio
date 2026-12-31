@@ -19,6 +19,20 @@ const MARKS: Record<NodeMark, { icon: IconDefinition; says: string }> = {
     package: { icon: faExclamation, says: "Needs a package" },
 };
 
+/** The sign of how a node's last run went: on the corner of its icon or, *alone*,
+ *  before its name. */
+export function NodeMarkSign({ mark, alone = false }: { mark: NodeMark; alone?: boolean }) {
+    return (
+        <span
+            className={`${styles.mark} ${styles[`mark_${mark}`]} ${alone ? styles.markAlone : ""}`}
+            data-curio-node-mark={mark}
+            data-tooltip={MARKS[mark].says}
+        >
+            <FontAwesomeIcon icon={MARKS[mark].icon} spin={mark === "running"} aria-hidden />
+        </span>
+    );
+}
+
 /**
  * A node's icon on its category's tint: what says at a glance which node it is,
  * whatever somebody named it. The icon is the one its template's manifest
@@ -58,11 +72,7 @@ export function NodeIconTile({
                     <FontAwesomeIcon icon={resolveIconRef(dataIconRef)} aria-hidden />
                 </span>
             ) : null}
-            {mark ? (
-                <span className={`${styles.mark} ${styles[`mark_${mark}`]}`} data-curio-node-mark={mark} data-tooltip={MARKS[mark].says}>
-                    <FontAwesomeIcon icon={MARKS[mark].icon} spin={mark === "running"} aria-hidden />
-                </span>
-            ) : null}
+            {mark ? <NodeMarkSign mark={mark} /> : null}
         </span>
     );
 }

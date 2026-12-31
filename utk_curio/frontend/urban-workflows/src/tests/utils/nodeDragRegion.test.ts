@@ -44,21 +44,6 @@ describe("isNodeDragRegion", () => {
     expect(isNodeDragRegion(el.querySelector("#dot"), el)).toBe(false);
   });
 
-  test("is true on the node's own name over its picture, but for its field, and false on another node's", () => {
-    const el = node('<div class="resizable"></div>');
-    el.dataset.id = "n1";
-    const layer = document.createElement("div");
-    layer.innerHTML =
-      '<div data-curio-caption-of="n1"><span id="mine">Shade</span><input class="nodrag" id="field"></div>' +
-      '<div data-curio-caption-of="n2"><span id="other">Parks</span></div>';
-    document.body.appendChild(layer);
-    const card = el.querySelector(".resizable");
-    const at = (id: string) => [el, card].map((asked) => isNodeDragRegion(layer.querySelector(id), asked));
-    expect(at("#mine")).toEqual([true, true]);
-    expect(at("#field")).toEqual([false, false]);
-    expect(at("#other")).toEqual([false, false]);
-  });
-
   test("looks no further up than the node, and is false off the node", () => {
     const outer = document.createElement("div");
     outer.className = "nodrag";

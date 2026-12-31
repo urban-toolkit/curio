@@ -63,8 +63,10 @@ export function nodeStatusWord(
 /** What the mark on a node's icon says of its last run (NodeIconTile). */
 export type NodeMark = "done" | "running" | "stale" | "error" | "package";
 
-/** The mark of a node: *executed*, its result holds; *stale*, something that
- *  made it has changed since. None for a node that never ran, or was left out. */
+/** The mark of a node, which says what its word does (`nodeStatusWord`):
+ *  *executed*, its result holds; *stale*, something that made its result has
+ *  changed since. None for a node that never ran, though it is stale on a canvas
+ *  that has yet to run it, nor for one a run left out. */
 export function nodeMark(output: ICodeData | undefined, executed: boolean, stale: boolean): NodeMark | null {
     switch (output?.code) {
         case "exec":
@@ -73,8 +75,10 @@ export function nodeMark(output: ICodeData | undefined, executed: boolean, stale
             return "error";
         case NEEDS_PACKAGE:
             return "package";
+        case "success":
+            return stale ? "stale" : "done";
         default:
-            return stale ? "stale" : executed ? "done" : null;
+            return executed ? "done" : null;
     }
 }
 
