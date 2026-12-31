@@ -187,7 +187,7 @@ def test_the_places_with_the_fewest_starts_for_their_ends(run):
     assert lowest["place"].tolist() == ["Bushwick", "Bedford-Stuyvesant", "Washington Heights", "Park Slope", "Fort Greene", "Jackson Heights", "Harlem", "East Harlem"]
     for _, row in lowest.iterrows():
         starts, ends = ((trips[end] == row["place"]).sum() for end in ("start_place", "end_place"))
-        assert (row["trips that start"], row["trips that end"], row["starts for every 100 ends"]) == (100 * starts, 100 * ends, round(100 * starts / ends, 1))
+        assert (row["trips that start"], row["trips that end"], row["starts for every 100 ends"]) == (100 * starts, 100 * ends, round(100 * starts / ends, 2))
     # Too few trips say nothing: that place has no number, and the map draws it under a gray.
     assert (len(places), len(known), len(few)) == (132, 60, 72) and (places.loc[places["starts for every 100 ends"].isna(), "color"] == 100).all()
     assert known["trips that end"].min() >= 5_000 > places.loc[places["starts for every 100 ends"].isna(), "trips that end"].max()
@@ -372,6 +372,95 @@ def test_the_dashboards_page_stays_far_from_its_limit(run, settings, most):
 
 
 # ---------------------------------------------------------------------------
+# The walkthrough
+# ---------------------------------------------------------------------------
+
+def _walkthrough() -> str:
+    """The walkthrough's words, each run of white space one space."""
+    return " ".join(EXAMPLE.with_suffix(".md").read_text(encoding="utf-8").split())
+
+
+def test_the_walkthrough_draws_every_node_and_prints_the_code_of_match_trips():
+    said = EXAMPLE.with_suffix(".md").read_text(encoding="utf-8")
+    assert sorted(re.findall(r"\[([a-z-]+) · ", said)) == sorted(set(NODES) - {"taxi-note"})
+    assert f"```python\n{NODES['matched-trips']['content'].strip()}\n```" in said
+
+
+def _told(run) -> list[str]:
+    """What the walkthrough tells of a run, each sentence written with what the nodes give."""
+    matched, matches = run.of("matched-trips"), run.of("matched-trips")["matches"]
+    hours, series, _ = run.of("counts-by-time")
+    places = run.of("counts-by-place")[0].set_index("place")
+    dots, rows, _ = run.of("amounts-of-trips")
+    balance = places["starts for every 100 ends"].dropna()
+
+    def ratio(table):
+        return f"{100 * table['start there'].sum() / table['end there'].sum():.0f}"
+
+    parts = {"morning": [7, 8, 9], "day": list(range(10, 22)), "night": [22, 23, 0, 1, 2, 3, 4]}
+    by_query = {name: held.pivot(index="hour", columns="of", values="trips") for name, held in hours.groupby("query")}
+    of = {name: {part: ratio(held.loc[within]) for part, within in parts.items()} for name, held in by_query.items()}
+    harlem = by_query["Harlem, East Harlem"]
+    closest = 100 * harlem["start there"] / harlem["end there"]
+    # The trips of each query that start in it: their fares and tips over their distance and their number.
+    names = matches.drop_duplicates("number").set_index("number")["query"]
+    sums = series[series["of"] == "start there"].groupby("number")[["trips", "fares", "tips", "kilometres"]].sum().rename(index=names).astype(float)
+    fare, tip = sums["fares"] / sums["kilometres"], sums["tips"] / sums["trips"]
+    from_there = matches[matches["starts_here"]]
+    with_tip = from_there[from_there["tip"] > 0].groupby("query")["tip"].agg(["mean", "size"])
+    recorded = with_tip["size"] / from_there.groupby("query").size()
+    # Which trips a drag over the histogram from 20 to 32 minutes keeps, and where those lie that the maps light.
+    known = rows.dropna(subset="minutes")
+    long = known["minutes"].between(20, 32).groupby(known["number"].map(names)).mean()
+    lit = matches.set_index("match").loc[dots.loc[dots["minutes"].between(20, 32), "match"]]
+    ends, starts = (lit[end].isin(["Harlem", "East Harlem"]).sum() for end in ("end_place", "start_place"))
+    night = run.of("counts-by-time", {**ask(place="JFK Airport"), **which(hours="nights")})[0].set_index("query").loc["JFK Airport"].iloc[0]
+    others = ["Midtown", "Upper East Side", "The Villages"]
+    assert (closest < 100).all() and with_tip["mean"].idxmax() == recorded.idxmin() == "Harlem, East Harlem"
+    return [
+        f"for every 100 taxi trips that ended in Harlem and East Harlem, {ratio(harlem)} started there. In Midtown it was {ratio(by_query['Midtown'])}.",
+        f"from 22:00 to 5:00 Harlem's number is {of['Harlem, East Harlem']['night']}, and from 7:00 to 10:00 in the morning it is {of['Harlem, East Harlem']['morning']}.",
+        f"Washington Heights has {balance['Washington Heights']:.0f}, Bedford-Stuyvesant {balance['Bedford-Stuyvesant']:.0f} and Bushwick {balance['Bushwick']:.0f}, "
+        f"and in {(balance < 50).sum()} of the {len(balance)} neighborhoods with enough trips to say, fewer than half as many trips start as end.",
+        f"{len(matched['trips']):,} trips of yellow taxis in January 2013, one in {1 / matched['trips']['share'].iloc[0]:.0f} of all",
+        f"The outlines of {len(places)} neighborhoods",
+        f"The query for Harlem takes {matched['queries']['trips'].iloc[0]:,} trips of the file.",
+        f"the four take {len(matches):,} rows of {matches['trip'].nunique():,} trips.",
+        *(f"| {name} | {held['start there'].sum():,.0f} | {held['end there'].sum():,.0f} | {ratio(held)} | {of[name]['morning']} | {of[name]['day']} | {of[name]['night']} |"
+          for name, held in by_query.items()),
+        f"In Harlem they bring more people than they take in every hour of the day. It comes closest at {closest.idxmax()}:00, with {closest.max():.0f}.",
+        f"{balance['JFK Airport']:.0f} trips start at JFK Airport for every 100 that end there, and {balance['LaGuardia Airport']:.0f} at LaGuardia.",
+        "{:.1f}% of those from Harlem and East Harlem stay in Harlem, {:.1f}% go to the Upper East Side and {:.1f}% to the Upper West Side.".format(
+            *places["where its trips go (%)"].nlargest(3)[["Harlem", "Upper East Side", "Upper West Side"]]),
+        f"cells of {run.of('trip-ends')['density'].res[0]:.0f} metres",
+        f"{long['Harlem, East Harlem']:.0%} of Harlem's trips take that long, and {long[others].max():.0%} of the others'.",
+        f"about {round(ends, -1)} of the lit trips end in Harlem or East Harlem, and about {round(starts, -1)} start there.",
+        f"At **nights**, {100 * night['start there'] / night['end there']:.0f} trips start at JFK Airport for every 100 that end there.",
+        f"a tip is {tip['Harlem, East Harlem']:.2f} dollars, less than from Midtown ({tip['Midtown']:.2f}) or the Villages ({tip['The Villages']:.2f}).",
+        f"Over the trips with a tip on record it is {with_tip['mean'].max():.2f}, the most of the four.",
+        f"Harlem has the fewest trips with one: {recorded['Harlem, East Harlem']:.0%}, where the others have {recorded[others].min():.0%} to {recorded[others].max():.0%}.",
+        f"{fare['Harlem, East Harlem']:.2f} dollars a kilometre on trips from Harlem, where the others have {fare[others].min():.2f} to {fare[others].max():.2f}.",
+    ]
+
+
+def test_the_walkthrough_tells_the_numbers_of_a_run(run):
+    text = _walkthrough()
+    missing = [sentence for sentence in _told(run) if sentence not in text]
+    assert not missing, "the walkthrough does not say, word for word:\n" + "\n".join(missing)
+
+
+def test_the_walkthrough_says_how_right_the_estimates_are(run):
+    """The interval of 95% of a ratio of two counts, as if the trips were independent."""
+    def within(starts, ends):
+        return 100 * starts / ends * 1.96 * math.sqrt(1 / starts + 1 / ends)
+
+    harlem = run.of("matched-trips")["matches"].query("number == 1")
+    assert 3 < within(harlem["starts_here"].sum(), harlem["ends_here"].sum()) < 4 and within(50, 100) / 50 == pytest.approx(1 / 3, abs=0.01)
+    text = _walkthrough()
+    assert "Harlem's 45 is right to within 4. The number of a place with 100 ends and 50 starts in the file is right to about a third." in text
+
+
+# ---------------------------------------------------------------------------
 # Another city
 # ---------------------------------------------------------------------------
 
@@ -416,7 +505,7 @@ def test_a_rough_city_comes_out_as_worked_out_by_hand(run):
     # 32 trips of the file start in 11 and 62 end there. 30 end in 12, which is too few to say. The fare of the trip whose
     # distance nobody knows is in no kilometre's: 605 reais over 121 km.
     assert by_place.to_dict("index") == {
-        11: dict(zip(measures, (64, 124, 51.6, 51.6, 3.1, 1.6, 5.0, 15.5))), 12: dict(zip(measures, (120, 60, None, 100, 93.8, 96.8, 6.0, 10.0))),
+        11: dict(zip(measures, (64, 124, 51.61, 51.61, 3.1, 1.6, 5.0, 15.5))), 12: dict(zip(measures, (120, 60, None, 100, 93.8, 96.8, 6.0, 10.0))),
         13: dict(zip(measures, (0, 0, None, 100, 0, 0, None, None))), 14: dict(zip(measures, (0, 0, None, 100, 0, 0, None, None)))}
     assert places["tip a trip"].isna().all() and len(few) == 3 and outlines["query"].tolist() == ["centro"]
 
